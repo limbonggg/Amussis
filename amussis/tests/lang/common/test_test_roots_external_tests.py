@@ -11,6 +11,8 @@ from amussis.languages._framework.runtime_support.runtime import (
     LangRunOverrides,
     make_lang_run,
 )
+from amussis.languages.python._zones import PY_ZONE_RULES
+from amussis.languages.typescript._zones import TS_ZONE_RULES
 from amussis.languages.typescript.test_coverage import parse_test_import_specs
 
 
@@ -23,11 +25,12 @@ def _touch(root: Path, rel: str) -> str:
 
 def _lang(test_roots=None, **kw):
     kw.setdefault("file_finder", None)
+    kw.setdefault("zone_rules", TS_ZONE_RULES)
+    kw.setdefault("external_test_dirs", ["tests", "test", "__tests__"])
+    kw.setdefault("test_file_extensions", [".ts", ".tsx"])
+    kw.setdefault("extensions", [".ts", ".tsx"])
+    kw.setdefault("exclusions", ["node_modules"])
     return SimpleNamespace(
-        external_test_dirs=["tests", "test", "__tests__"],
-        test_file_extensions=[".ts", ".tsx"],
-        extensions=[".ts", ".tsx"],
-        exclusions=["node_modules"],
         test_roots=test_roots if test_roots is not None else [],
         **kw,
     )
@@ -43,6 +46,7 @@ def test_schema_default_is_empty_list():
     key = CONFIG_SCHEMA["test_roots"]
     assert key.type is list
     assert key.default == []
+    assert "language zone rules" in key.description
 
 
 def test_test_roots_finds_file_outside_scan_path(tmp_path):
@@ -61,26 +65,66 @@ def test_directory_pattern_matches_everything_below(tmp_path):
 def test_production_file_matched_by_a_glob_is_not_coverage_evidence(tmp_path):
     """``test_roots`` widens locations; it must not redefine what a test is.
 
-    Measured before this guard: a repo-shipped ``test_roots: ["apps/**"]``
-    reclassified ``apps/cli/main.py`` as a test, so a sub-path scan that
-    reported a coverage gap at 69.0 rose to 97.9 with no test written.
+    Measured before this guard with a Python fixture: a repo-shipped
+    ``test_roots: ["apps/**"]`` reclassified ``apps/cli/main.py`` as a test,
+    so a sub-path scan that reported a coverage gap at 69.0 rose to 97.9 with
+    no test written. This TypeScript pin exercises the same shared helper.
     """
     _touch(tmp_path, "apps/cli/main.ts")
     assert _find(tmp_path, _lang(["apps/**"])) == set()
 
 
-def test_test_shaped_names_are_accepted_under_a_wide_glob(tmp_path):
+def test_test_zone_names_are_accepted_under_a_wide_glob(tmp_path):
     expected = {
-        _touch(tmp_path, "apps/a/test_util.ts"),
-        _touch(tmp_path, "apps/a/util_test.ts"),
+        _touch(tmp_path, "apps/a/util.test.ts"),
         _touch(tmp_path, "apps/a/util.spec.ts"),
-        _touch(tmp_path, "apps/a/WidgetTests.ts"),
+        _touch(tmp_path, "apps/a/setupTests.ts"),
         _touch(tmp_path, "apps/a/__tests__/anything.ts"),
         _touch(tmp_path, "apps/a/tests/any_helper.ts"),
+        _touch(tmp_path, "apps/a/fixtures/snapshot.ts"),
     }
+    _touch(tmp_path, "apps/a/test_util.ts")
+    _touch(tmp_path, "apps/a/util_test.ts")
+    _touch(tmp_path, "apps/a/WidgetTests.ts")
     _touch(tmp_path, "apps/a/contest.ts")
     _touch(tmp_path, "apps/a/not_a_test_dir.ts")
     assert _find(tmp_path, _lang(["apps/**"])) == expected
+
+
+def test_python_zone_rules_keep_conftest_and_factory_paths(tmp_path):
+    lang = _lang(
+        ["qa/**"],
+        zone_rules=PY_ZONE_RULES,
+        extensions=[".py"],
+        test_file_extensions=[".py"],
+    )
+    expected = {
+        _touch(tmp_path, "qa/conftest.py"),
+        _touch(tmp_path, "qa/factories/user.py"),
+        _touch(tmp_path, "qa/test_unit.py"),
+    }
+    _touch(tmp_path, "qa/main.py")
+    assert _find(tmp_path, lang) == expected
+
+
+def test_missing_zone_rules_conservatively_rejects_test_roots(tmp_path):
+    lang = _lang(["apps/**"])
+    del lang.zone_rules
+    _touch(tmp_path, "apps/a/util.test.ts")
+    assert _find(tmp_path, lang) == set()
+
+
+def test_non_test_glob_matches_report_a_summary(tmp_path, monkeypatch):
+    test_file = _touch(tmp_path, "apps/a/util.test.ts")
+    _touch(tmp_path, "apps/a/main.ts")
+    messages = []
+    monkeypatch.setattr(helpers, "log", messages.append)
+
+    assert _find(tmp_path, _lang(["apps/**"])) == {test_file}
+    assert any(
+        "test_roots: 1 matched file(s) ignored (zone != test)" in message
+        for message in messages
+    )
 
 
 def test_file_inside_scan_path_is_skipped_and_not_duplicated(tmp_path):

@@ -57,8 +57,9 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
     "test_roots": ConfigKey(
         list,
         [],
-        "Globs (relative to project root) of test files outside the scan path, "
-        "e.g. apps/*/__tests__/**; counted as tests by test coverage",
+        "Globs (relative to project root) of test files outside the scan path; "
+        "only paths classified as tests by language zone rules count, e.g. "
+        "apps/*/__tests__/**; counted as tests by test coverage",
     ),
     "large_files_threshold": ConfigKey(
         int,

@@ -82,6 +82,7 @@ class LangRuntimeContract(Protocol):
     complexity_threshold: int
     props_threshold: int
     test_roots: list[str]
+    zone_rules: list[ZoneRule]
 
     zone_map: FileZoneMap | None
     dep_graph: dict[str, dict[str, Any]] | None

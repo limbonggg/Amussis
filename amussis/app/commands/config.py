@@ -176,8 +176,10 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
 #: Keys with a dedicated gated command are refused outright rather than
 #: partially written. The remaining operator-scoped keys are attestation-gated
 #: in ``_OPERATOR_LEVER_GATES`` above; the non-operator keys
-#: (``test_roots``, ``issue_noise_budget``) keep their generic write, because
-#: they tune presentation rather than decide behaviour.
+#: (``test_roots``, ``issue_noise_budget``) keep their generic write:
+#: ``test_roots`` widens test discovery locations while canonical zone rules
+#: still decide what counts as a test, and ``issue_noise_budget`` tunes
+#: presentation.
 _SET_REFUSALS: dict[str, str] = {
     "ignore": (
         "cannot set 'ignore' via config set: suppressing an issue is a decision "

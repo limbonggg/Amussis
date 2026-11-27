@@ -13,7 +13,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
 from amussis.engine._state.filtering import make_issue
-from amussis.engine.contracts.zones import should_skip_issue
+from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     DetectorEntry,
@@ -124,44 +124,6 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out) + "(?:/.*)?$")
 
 
-#: Directory segments that mark a tree as holding tests, matched
-#: case-insensitively.
-_TEST_DIR_SEGMENTS = frozenset({"test", "tests", "__tests__", "testing", "spec", "specs"})
-
-#: Bare file stems that are test modules on their own.
-_TEST_NAME_TOKENS = frozenset({"test", "tests", "spec", "specs"})
-
-
-def _is_test_shaped(rel_path: str) -> bool:
-    """Whether a project-relative path looks like a test module.
-
-    ``test_roots`` is repository-supplied configuration, so it must widen only
-    *where* a language looks for tests, never *what counts* as one: a glob
-    matching ``apps/**`` would otherwise turn ``apps/cli/main.py`` into
-    coverage evidence for every module it imports. Measured before this guard:
-    a repo-shipped ``test_roots: ["apps/**"]`` moved a sub-path scan from 69.0
-    to 97.9 with no test written.
-
-    Accepts a conventional test directory anywhere in the path, or a test-shaped
-    stem in either convention — ``test_foo`` / ``foo_test`` / ``foo.spec``
-    (separator-delimited) and ``FooTest`` / ``FooSpec`` (capitalised suffix,
-    C#/Java style). A word that merely contains "test" (``contest``,
-    ``not_a_test_dir``) is not a test.
-    """
-    parts = rel_path.split("/")
-    if any(part.lower() in _TEST_DIR_SEGMENTS for part in parts[:-1]):
-        return True
-    stem = Path(parts[-1]).stem
-    low = stem.lower()
-    if low in _TEST_NAME_TOKENS:
-        return True
-    if low.startswith(("test_", "tests_", "spec_", "specs_")):
-        return True
-    if low.endswith(("_test", "_tests", "_spec", "_specs", ".test", ".spec")):
-        return True
-    return stem.endswith(("Test", "Tests", "Spec", "Specs"))
-
-
 def _find_test_root_files(
     path_root: Path,
     project_root: Path,
@@ -174,8 +136,9 @@ def _find_test_root_files(
     Candidates come from the same file discovery the scan uses (the language's
     ``file_finder``, else ``find_source_files`` with the language exclusions),
     so ``amussis exclude`` entries and language file exclusions apply. A glob
-    can widen *where* the language looks; only test-shaped paths count, so it
-    cannot reclassify production code as coverage evidence.
+    can widen *where* the language looks; only paths classified as ``TEST`` by
+    ``lang.zone_rules`` count, so it cannot reclassify production code as
+    coverage evidence. Matched non-test paths are counted in a one-line summary.
     """
     regexes = [_glob_to_regex(p) for p in patterns if isinstance(p, str) and p.strip()]
     if not regexes:
@@ -191,7 +154,9 @@ def _find_test_root_files(
                 exclusions=tuple(exclusions), project_root=project_root
             ),
         )
+    zone_rules = getattr(lang, "zone_rules", None) or []
     found: set[str] = set()
+    ignored_non_test = 0
     for candidate in candidates:
         if not candidate.endswith(exts):
             continue
@@ -204,10 +169,17 @@ def _find_test_root_files(
             rel_path = full.relative_to(project_root).as_posix()
         except ValueError:
             continue
-        if not _is_test_shaped(rel_path):
+        if not any(rx.match(rel_path) for rx in regexes):
             continue
-        if any(rx.match(rel_path) for rx in regexes):
-            found.add(str(full))
+        if classify_file(rel_path, zone_rules) != Zone.TEST:
+            ignored_non_test += 1
+            continue
+        found.add(str(full))
+    if ignored_non_test:
+        log(
+            "         test_roots: "
+            f"{ignored_non_test} matched file(s) ignored (zone != test)"
+        )
     return found
 
 

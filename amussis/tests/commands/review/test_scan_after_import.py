@@ -17,8 +17,8 @@ Mutation-kill map (each test names the wrong implementation it rejects):
 - M3 scan after a dry-run preview (nothing was written, so nothing to rescan)
   → ``test_dry_run_does_not_scan``
 - M4 adopt the child's exit code as ours / swallow the child failure
-  (the defect class documented in CHANGELOG: a child's status never becomes
-  ours) → ``test_failed_followup_scan_maps_to_exit_1_with_child_code``
+  (the defect class the follow-up contract rejects: a child's status never
+  becomes ours) → ``test_failed_followup_scan_maps_to_exit_1_with_child_code``
 - M5 raise the deferred badge error before the scan (skipping it)
   → ``test_pending_badge_error_scans_before_being_raised``
 - M6 parser drops ``--scan-after-import`` again
@@ -161,7 +161,7 @@ def test_dry_run_does_not_scan(tmp_path, monkeypatch):
 def test_failed_followup_scan_maps_to_exit_1_with_child_code(tmp_path, monkeypatch):
     """Kills M4: a failing child scan surfaces as our exit 1, carrying the code.
 
-    The child's status must never become ours (PLAN-D §3.4 / CHANGELOG: exit 1
+    The child's status must never become ours (the follow-up contract maps exit 1
     with ``details.child_exit_code``), and the failure must not be swallowed.
     """
     runtime = _fake_runtime(tmp_path)
