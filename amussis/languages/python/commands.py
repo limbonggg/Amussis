@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel, rel_to_project
 
 from amussis.base.discovery.source import find_py_files
 from amussis.base.exception_sets import CommandError
@@ -136,7 +136,18 @@ def cmd_unused(args: argparse.Namespace) -> None:
             "  This is NOT a clean result."
         )
     if getattr(args, "json", False):
-        print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
+        # The detector speaks its tool's spelling: ruff reports absolute
+        # paths, pyflakes whatever directory it ran under. The machine
+        # channel must speak the same project-root-relative path as the
+        # human channel and TypeScript, so normalize here, at the
+        # serialization boundary only, and never inside the detector (the
+        # scan consumes the same entries). Each entry is copied, so a
+        # consumer of the payload cannot mutate the detector's dict and the
+        # other fields -- line/col/category/name -- pass through untouched.
+        normalized = [
+            {**entry, "file": rel_to_project(entry["file"])} for entry in entries
+        ]
+        print(json.dumps({"count": len(entries), "entries": normalized}, indent=2))
         return
     if not entries:
         print(colorize("No unused symbols found.", "green"))

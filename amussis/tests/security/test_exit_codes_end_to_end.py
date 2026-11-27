@@ -960,27 +960,35 @@ def test_scanned_project_still_answers(tmp_path: Path, argv: tuple[str, ...]) ->
     assert result.stdout.strip(), f"{' '.join(argv)} produced no output"
 
 
-def test_no_scan_gate_leaves_json_stdout_machine_readable(tmp_path: Path) -> None:
-    """A refused ``next --format json`` owes its caller a document, not silence.
+@pytest.mark.parametrize("command", ["next", "backlog"])
+def test_no_scan_gate_leaves_json_stdout_machine_readable(
+    tmp_path: Path, command: str
+) -> None:
+    """A refused ``--format json`` view owes its caller a document, not silence.
 
     This pin used to assert ``stdout == ""`` — that a refused JSON run wrote
-    nothing at all. That is the behaviour Wave 66 removed: an agent polling
-    ``next --format json`` cannot distinguish "refused, run a scan" from "the
-    tool crashed before it printed", and its loop ends silently either way.
-    ``status --json`` already answered with an error document; ``next`` now
-    matches it. What the pin still guards — prose never lands on stdout — is
-    unchanged, just expressed positively: stdout is *data* in both cases.
+    nothing at all. That is the behaviour Wave 66 removed for ``next`` and
+    Wave 77 removes for ``backlog``: an agent polling ``--format json`` cannot
+    distinguish "refused, run a scan" from "the tool crashed before it
+    printed", and its loop ends silently either way. ``status --json`` already
+    answered with an error document; both queue views now match it. What the
+    pin still guards — prose never lands on stdout — is unchanged, just
+    expressed positively: stdout is *data* in both cases.
     """
     root = _fixture_project(tmp_path)
 
-    result = _run_cli(tmp_path, root, "next", "--format", "json")
+    result = _run_cli(tmp_path, root, command, "--format", "json")
 
     assert result.returncode == 3, result.stdout + result.stderr
     document = json.loads(result.stdout)
-    assert document["error"]["exit_code"] == 3
-    assert document["error"]["code"] == "blocked"
-    assert _NO_SCAN in document["error"]["message"]
-    assert isinstance(document["error"]["details"], dict)
+    assert document == {
+        "error": {
+            "code": "blocked",
+            "exit_code": 3,
+            "message": _NO_SCAN,
+            "details": {},
+        }
+    }
     # The human remedy still reaches stderr, where diagnostics belong.
     assert _NO_SCAN in result.stderr
 

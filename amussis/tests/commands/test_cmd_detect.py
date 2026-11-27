@@ -968,6 +968,65 @@ def test_python_unused_clean_result_is_not_a_refusal(monkeypatch, capsys):
 
     assert "No unused symbols found." in capsys.readouterr().out
 
+
+@pytest.mark.parametrize("spelling", ["absolute", "project-relative"])
+def test_python_unused_json_paths_are_project_relative_and_do_not_mutate_entries(
+    spelling, tmp_path, monkeypatch, capsys
+):
+    """The JSON channel must normalize the detector's own path spelling.
+
+    Ruff reports an absolute ``filename``; pyflakes reports whatever spelling
+    it was handed. The human branch prints ``rel()`` and TypeScript already
+    stores project-relative files, so JSON was the one channel a harness could
+    not reconcile with either. Normalization belongs at this serialization
+    boundary and must be anchored at the project root, not the CWD -- which
+    here is the subdirectory ``pkg/sub``.
+
+    The two spellings pin different defects, and both matter: serializing the
+    raw absolute entry leaks the machine path, while normalizing with
+    ``rel()`` leaves an absolute entry alone (both helpers resolve it against
+    the filesystem) but re-anchors the project-relative entry at the CWD,
+    answering ``pkg/sub/pkg/mod.py``. The entry must also be copied, because
+    the detector owns the dict and the scan reads the same objects.
+    """
+    from amussis.languages.python import commands as py_commands
+
+    root = tmp_path / "proj"
+    (root / "pkg" / "sub").mkdir(parents=True)
+    (root / "pkg" / "mod.py").write_text("import os\n", encoding="utf-8")
+    monkeypatch.setenv("AMUSSIS_ROOT", str(root))
+    monkeypatch.chdir(root / "pkg" / "sub")
+
+    raw_file = (
+        str(root / "pkg" / "mod.py") if spelling == "absolute" else "pkg/mod.py"
+    )
+    entry = {
+        "file": raw_file,
+        "line": 3,
+        "col": 9,
+        "name": "os",
+        "category": "imports",
+    }
+    detector_owned = dict(entry)
+    entries = [entry]
+
+    monkeypatch.setattr(
+        py_commands.unused_detector_mod,
+        "detect_unused_checked",
+        lambda path, category="all": (entries, 1, None),
+    )
+
+    py_commands.cmd_unused(SimpleNamespace(path=".", json=True, top=20))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["count"] == 1
+    assert payload["entries"] == [{**detector_owned, "file": "pkg/mod.py"}]
+    # A rewrite in place would have changed the dict the detector (and scan)
+    # sees; a CWD-anchored rewrite would have answered pkg/sub/pkg/mod.py.
+    assert entry == detector_owned
+    assert entries == [detector_owned]
+
+
 # ---------------------------------------------------------------------------
 # The real javascript plugin, end to end through cmd_detect
 # ---------------------------------------------------------------------------

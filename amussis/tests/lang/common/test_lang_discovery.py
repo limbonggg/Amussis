@@ -170,6 +170,47 @@ def test_load_all_propagates_unexpected_user_plugin_errors(monkeypatch, tmp_path
         load_all()
 
 
+def test_user_plugin_discovery_is_direct_child_only(monkeypatch, tmp_path):
+    """Nested plugin files are neither executed nor counted as user plugins.
+
+    Containment pruning treats ordinary subdirectories of ``.amussis/plugins``
+    -- a ``vendor/`` tree included -- as inert: the state-directory hardening
+    prunes them because discovery reads direct ``*.py`` entries only
+    (``glob("*.py")``) and nothing is written through them.  A recursive walk
+    would turn those pruned subdirectories into an unchecked execution path,
+    so this pins the boundary -- and proves the direct-child case still runs,
+    so the tripwire cannot pass by never executing anything.
+    """
+    monkeypatch.setenv("AMUSSIS_TRUST_PLUGINS", "1")
+
+    plugins_dir = tmp_path / ".amussis" / "plugins"
+    nested_plugin = plugins_dir / "vendor" / "nested" / "nested_plugin.py"
+    nested_plugin.parent.mkdir(parents=True)
+    marker = tmp_path / "plugin_executed.marker"
+    body = (
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('executed', encoding='utf-8')\n"
+    )
+    nested_plugin.write_text(body, encoding="utf-8")
+    assert nested_plugin.is_file()
+
+    failures: dict[str, BaseException] = {}
+    discovery_mod._load_user_plugins(plugins_dir, failures)
+
+    assert failures == {}
+    assert not marker.exists(), "a nested plugin must never be executed"
+    assert discovery_mod.user_plugins_present(tmp_path) is False
+
+    # Same body, direct child: the loader must execute it and report presence.
+    (plugins_dir / "direct_plugin.py").write_text(body, encoding="utf-8")
+
+    discovery_mod._load_user_plugins(plugins_dir, failures)
+
+    assert failures == {}
+    assert marker.exists(), "a direct plugin must execute"
+    assert discovery_mod.user_plugins_present(tmp_path) is True
+
+
 def test_reset_runtime_state_clears_registry_and_hooks():
     saved_registry = {name: registry_state.get(name) for name in registry_state.all_keys()}
     saved_attempted = registry_state.was_load_attempted()

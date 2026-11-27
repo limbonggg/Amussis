@@ -1,22 +1,26 @@
-"""``detect --json`` answers a refusal with a document, not an empty stdout.
+"""Commands the funnel owns answer a JSON refusal with a document, not silence.
 
 The machine contract the CLI publishes is that stdout carries the payload and
 stderr carries the prose.  ``status --json`` honoured it on both paths;
-``detect --json`` honoured it only on success.  A refused invocation --
-``detect large --json --path <nowhere>``, or an unknown detector name -- raised
-``CommandError``, and the CLI's top-level funnel printed the message to stderr
-and exited ``2`` with *nothing on stdout*.  So ``amussis detect --json | jq``
-got an empty input and a parse error, and a wrapper could not tell "refused for
-a reason in the document" from "crashed before it printed anything": the exit
-code was the only signal, and it does not say which.
+``detect --json`` and ``backlog --format json`` honoured it only on success.
+A refused invocation -- ``detect large --json --path <nowhere>``, an unknown
+detector name, or ``backlog --format json`` on a never-scanned project --
+raised ``CommandError``, and the CLI's top-level funnel printed the message to
+stderr and exited with the command's code and *nothing on stdout*.  So
+``amussis ... --format json | jq`` got an empty input and a parse error, and a
+wrapper could not tell "refused for a reason in the document" from "crashed
+before it printed anything": the exit code was the only signal, and it does
+not say which.
 
-The fix is one funnel-level emit in ``cli.main``: when the invocation asked for
-JSON, the refusal is written through ``emit_document`` in the same shape
-``status`` writes (``{"error": {code, exit_code, message, details}}``), the prose
-still goes to stderr, and the exit code still says it a third way.  It is gated
-on the command rather than applied to every ``--json`` flag because ``status``
-already emits its own document inside the command -- an ungated funnel would put
-two documents on stdout for one request, which is worse than none.
+The fix is one funnel-level emit in ``cli.main``: when the invocation asked
+for JSON from a command that does not self-emit, the refusal is written
+through ``emit_document`` in the same shape ``status`` writes
+(``{"error": {code, exit_code, message, details}}``), the prose still goes to
+stderr, and the exit code still says it a third way.  It is gated on the
+command rather than applied to every JSON flag because ``status --json`` and
+``next --format json`` already emit their own document inside the command --
+an ungated funnel would put two documents on stdout for one request, which is
+worse than none.
 """
 
 from __future__ import annotations
@@ -172,13 +176,24 @@ def test_the_details_reach_the_document_as_a_copy() -> None:
     assert exc.details == {"detector": "large"}
 
 
-def test_the_gate_covers_detect_and_nothing_else() -> None:
-    """``status`` self-emits, so the funnel must stay out of its way."""
+def test_the_gate_covers_the_commands_that_do_not_self_emit() -> None:
+    """``status``/``next`` self-emit; the funnel owns the other JSON modes.
+
+    A command that already wrote its refusal and re-raised must stay out of
+    the gate, or one request gets two documents.  A command with no
+    in-command emission (``detect --json``, ``backlog --format json``) must be
+    in it, in JSON mode only.
+    """
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=True)) is True
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=False)) is False
+    assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="json")) is True
+    assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="terminal")) is False
+    assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="md")) is False
     assert cli_mod._wants_error_document(SimpleNamespace(command="status", json=True)) is False
-    # ``next`` uses --format, and its JSON half belongs to another slice.
+    # ``next`` writes its own document inside ``cmd_next`` and re-raises.
     assert cli_mod._wants_error_document(SimpleNamespace(command="next", format="json")) is False
+    # ``backlog`` defaults to terminal when ``--format`` is omitted.
+    assert cli_mod._wants_error_document(SimpleNamespace(command="backlog")) is False
 
 
 def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
@@ -195,3 +210,57 @@ def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
     document = json.loads(out)
     assert document["error"]["code"] == "blocked"
     assert "No scans yet" in err
+
+
+# ── backlog joins the funnel, pre-dispatch refusals included ───────────────
+
+
+def test_backlog_json_refusal_is_the_canonical_document(invoke) -> None:
+    """The refusal is one document in the shape ``status`` publishes.
+
+    Pinning the whole envelope (not only its fields) keeps the two funnels
+    agreeing on the machine contract a consumer parses.
+    """
+    code, out, err = invoke("backlog", "--format", "json")
+
+    assert code == EXIT_BLOCKED
+    assert json.loads(out) == {
+        "error": {
+            "code": "blocked",
+            "exit_code": EXIT_BLOCKED,
+            "message": "No scans yet. Run: amussis scan",
+            "details": {},
+        }
+    }
+    # Prose still reaches stderr through the same funnel.
+    assert "No scans yet. Run: amussis scan" in err
+
+
+@pytest.mark.parametrize("argv", [("backlog",), ("backlog", "--format", "md")])
+def test_backlog_prose_forms_do_not_gain_a_document(invoke, argv) -> None:
+    """Only the machine channel is owed the document; terminal/md stay prose."""
+    code, out, err = invoke(*argv)
+
+    assert code == EXIT_BLOCKED
+    assert out == ""
+    assert "No scans yet. Run: amussis scan" in err
+
+
+def test_a_predispatch_refusal_in_json_mode_is_the_same_document(invoke) -> None:
+    """The funnel owns the contract, not just the dispatched handler.
+
+    ``refuse_empty_target_args`` runs in ``cli.main`` before the command is
+    dispatched, so this refusal never reaches ``cmd_backlog``.  A JSON caller
+    must still get a parseable document, and the code on it must match the
+    exit status rather than a generic failure.
+    """
+    code, out, err = invoke("backlog", "--format", "json", "--state", "")
+
+    assert code == EXIT_USAGE
+    document = json.loads(out)
+    assert document["error"]["code"] == "usage"
+    assert document["error"]["exit_code"] == EXIT_USAGE
+    assert "--state must name a file" in document["error"]["message"]
+    assert document["error"]["details"] == {}
+    # The remedy is still prose on stderr.
+    assert "--state must name a file" in err

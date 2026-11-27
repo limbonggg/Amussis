@@ -749,27 +749,32 @@ def _warn_if_running_installed_package_from_checkout() -> None:
 
 
 def _wants_error_document(args: argparse.Namespace) -> bool:
-    """Whether this invocation asked for a JSON payload on stdout.
+    """Whether this invocation's JSON refusal is the funnel's to write.
 
-    Gated on the command rather than applied to every ``--json`` flag:
-    ``status --json`` already writes its own refusal document inside the
-    command, and emitting here too would put two documents on stdout for one
-    request.  ``next --format json`` is the same story with a different flag.
+    Gated on the command rather than applied to every JSON-shaped flag:
+    ``status --json`` and ``next --format json`` already write their own
+    refusal document inside the command and then re-raise, so emitting here
+    too would put two documents on stdout for one request.  ``detect --json``
+    and ``backlog --format json`` have no in-command emission, so the funnel
+    owns their refusal -- including one raised before the handler runs.
     """
-    return getattr(args, "command", None) == "detect" and bool(
-        getattr(args, "json", False)
-    )
+    command = getattr(args, "command", None)
+    if command == "detect":
+        return bool(getattr(args, "json", False))
+    if command == "backlog":
+        return getattr(args, "format", "terminal") == "json"
+    return False
 
 
 def _command_error_document(exc: CommandError) -> dict[str, object]:
     """The machine-readable refusal for a command that asked for JSON.
 
-    ``detect --json`` refused a bad invocation with prose on stderr and an
-    *empty stdout*, so ``amussis detect --json | jq`` got nothing to parse
-    and a wrapper could not tell a refusal from a crash.  The shape is the one
-    ``status --json`` already writes (``app/commands/status/cmd.py``), so one
-    parser reads both, and the prose remedy still reaches stderr through the
-    same funnel.
+    ``detect --json`` and ``backlog --format json`` refused a bad invocation
+    with prose on stderr and an *empty stdout*, so ``... | jq`` got nothing to
+    parse and a wrapper could not tell a refusal from a crash.  The shape is
+    the one ``status --json`` already writes (``app/commands/status/cmd.py``),
+    so one parser reads all of them, and the prose remedy still reaches stderr
+    through the same funnel.
     """
     return {
         "error": {
