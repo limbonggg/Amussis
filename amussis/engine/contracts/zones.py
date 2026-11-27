@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import PurePath
 from dataclasses import dataclass, field
 from enum import Enum
@@ -135,19 +135,95 @@ COMMON_ZONE_RULES = [
 ]
 
 
+def _override_entries(
+    overrides: object | None,
+) -> Mapping[str, object] | None:
+    """Return *overrides* only when it is a usable mapping.
+
+    A non-mapping root (``null``/list/string/number) is not override data, so
+    it is reported once and ignored instead of raising ``AttributeError`` from
+    ``.get`` for every file a caller would otherwise classify.
+    """
+    if not overrides:
+        return None
+    if isinstance(overrides, Mapping):
+        return overrides
+    log_best_effort_failure(
+        logger,
+        "read zone overrides",
+        TypeError(
+            f"expected an object of {{path: zone}}, got {type(overrides).__name__}"
+        ),
+    )
+    return None
+
+
+def _resolve_zone_override(rel_path: str, override: object) -> Zone | None:
+    """Resolve one stored override value, or ``None`` when it is unusable.
+
+    Overrides live in the hand-editable operator config, so a value can be
+    anything JSON allows -- ``null``, a list, an object, a number -- while only
+    a zone name may decide a classification. Returning ``None`` leaves the path
+    rules in charge, the same fallback an unknown zone name has always taken,
+    and nothing here raises: one bad entry must not abort a scan, a review, or
+    ``zone show``.
+    """
+    if not isinstance(override, str):
+        log_best_effort_failure(
+            logger,
+            f"parse zone override for {rel_path}",
+            TypeError(f"expected a zone name string, got {type(override).__name__}"),
+        )
+        return None
+    try:
+        return Zone(override)
+    except ValueError as exc:
+        log_best_effort_failure(logger, f"parse zone override for {rel_path}", exc)
+        return None
+
+
+def _sanitize_zone_overrides(
+    overrides: Mapping[str, object] | None,
+) -> dict[str, str] | None:
+    """Keep only the override entries that name a real zone.
+
+    The map is validated once, when the ``FileZoneMap`` is built, so a
+    malformed entry is reported once rather than once per classified file.
+    Falsy values (``null``, ``""``, ``{}``) keep their existing meaning: no
+    override and no diagnostic.
+    """
+    entries = _override_entries(overrides)
+    if entries is None:
+        return None
+    usable: dict[str, str] = {}
+    for rel_path, raw_value in entries.items():
+        if not isinstance(rel_path, str) or not raw_value:
+            continue
+        zone = _resolve_zone_override(rel_path, raw_value)
+        if zone is not None:
+            usable[rel_path] = zone.value
+    return usable or None
+
+
 def classify_file(
-    rel_path: str, rules: list[ZoneRule], overrides: dict[str, str] | None = None
+    rel_path: str,
+    rules: list[ZoneRule],
+    overrides: Mapping[str, object] | None = None,
 ) -> Zone:
-    """Classify a file by its relative path. Overrides take priority."""
-    if overrides:
-        override = overrides.get(rel_path)
+    """Classify a file by its relative path. Overrides take priority.
+
+    Only an override that resolves to a real zone wins; malformed values fall
+    through to the path rules instead of raising. ``FileZoneMap`` validates the
+    whole map once, so per-file classification normally sees only usable
+    entries.
+    """
+    entries = _override_entries(overrides)
+    if entries is not None:
+        override = entries.get(rel_path)
         if override:
-            try:
-                return Zone(override)
-            except ValueError as exc:
-                log_best_effort_failure(
-                    logger, f"parse zone override for {rel_path}", exc
-                )
+            override_zone = _resolve_zone_override(rel_path, override)
+            if override_zone is not None:
+                return override_zone
     for rule in rules:
         for pattern in rule.patterns:
             if _match_pattern(rel_path, pattern):
@@ -166,16 +242,20 @@ class FileZoneMap:
         files: list[str],
         rules: list[ZoneRule],
         rel_fn: Callable[[str], str] | None = None,
-        overrides: dict[str, str] | None = None,
+        overrides: Mapping[str, object] | None = None,
     ):
-        """Build a zone map from files, ordered rules, and optional overrides."""
+        """Build a zone map from files, ordered rules, and optional overrides.
+
+        Overrides are validated once here, so a malformed stored value is
+        reported once instead of once per file and can never abort the build.
+        """
         self._map: dict[str, Zone] = {}
         self._rel_map: dict[str, Zone] = {}
         self._rel_fn = rel_fn
-        self._overrides = overrides
+        self._overrides = _sanitize_zone_overrides(overrides)
         for file_path in files:
             rel_path = rel_fn(file_path) if rel_fn else file_path
-            zone = classify_file(rel_path, rules, overrides)
+            zone = classify_file(rel_path, rules, self._overrides)
             self._map[file_path] = zone
             self._rel_map[rel_path] = zone
 

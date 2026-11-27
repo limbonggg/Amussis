@@ -197,19 +197,24 @@ Everything the tool remembers is under `.amussis/` at the project root
 
 Operator configuration lives **outside** the project
 (`~/.config/amussis/config.json`, `%APPDATA%\amussis\config.json`,
-override `AMUSSIS_OPERATOR_CONFIG`) because five keys decide what the tool
-*does* rather than what it reports: `trust_plugins`, `trusted_plugins` (the
-path→sha256 pin map that `plugins trust` writes), `exclude`,
-`target_strict_score`, `badge_path` — `OPERATOR_SCOPE_KEYS` in
-`base/config/operator.py`.
+override `AMUSSIS_OPERATOR_CONFIG`) because `OPERATOR_SCOPE_KEYS` in
+`base/config/operator.py` decides what the tool *does* rather than what it
+reports: plugin trust, exclusions, score target, badge destination, issue
+suppression, zone overrides, bandit skips, and structural thresholds.
 
 `config migrate --operator-scope` reports those keys when a repo ships them and
-refuses **all** of them (`MIGRATION_REFUSED_KEYS` is the same object, so a sixth
-key inherits the refusal): a bulk copy of repo-supplied values is not a
+refuses **all** of them (`MIGRATION_REFUSED_KEYS` is the same object, so any
+newly added key inherits the refusal): a bulk copy of repo-supplied values is not a
 deliberate act for any of them, and the grant has to go through the per-key route
 `MIGRATION_REFUSED_REMEDIES` names. `config set` is deny-by-default inside
 operator scope too — a key with no row in `_OPERATOR_LEVER_GATES` and no row in
 `_SET_REFUSALS` is refused rather than written ungated.
+
+`zone_overrides` is operator-scoped but project-scoped in value. Its v2 envelope
+stores `{version, projects: {resolved_project_root: {rel_path: zone}}, global:
+{rel_path: zone}}`; `operator_scope_overrides()` projects the current project's
+bucket over the global map into the flat view scan and review consume. Legacy
+flat entries stay global until an operator adopts or removes them per file.
 
 Two flag surfaces cross the project boundary. `--state <file>` is a **write
 door**, not a pointer: the file is loaded, repaired on load, moved aside on a

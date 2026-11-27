@@ -17,13 +17,16 @@ from .operator import (
     MIGRATION_REFUSED_REMEDIES,
     OPERATOR_SCOPE_KEYS,
     OperatorConfigInTreeError,
+    clear_zone_override_warning_cache_for_tests,
     load_operator_config,
     mutate_operator_config,
     operator_config_path,
     operator_scope_overrides,
+    operator_zone_override_view,
     require_out_of_tree_operator_config,
     save_operator_config,
 )
+from .zone_scope import zone_overrides_empty
 from .schema import (
     CONFIG_SCHEMA,
     DEFAULT_TARGET_STRICT_SCORE,
@@ -185,8 +188,13 @@ def clear_operator_scope_warning_cache_for_tests() -> None:
     but a pin that asserts on firing *counts* has to own its own state, so it
     does not pass by accident and break when an earlier test happens to reuse a
     path. Same shape as ``clear_coverage_read_warning_cache_for_tests``.
+
+    The malformed ``zone_overrides`` warning is a second, narrower cache in
+    ``operator.py`` (it reports storage repair, not repository scope); both are
+    reset here so a test that counts warnings owns all of the state.
     """
     _OPERATOR_SCOPE_WARNED.clear()
+    clear_zone_override_warning_cache_for_tests()
 
 
 def _operator_scope_setting_keys(payload: dict[str, Any]) -> list[str]:
@@ -204,12 +212,25 @@ def _operator_scope_setting_keys(payload: dict[str, Any]) -> list[str]:
     replaced by operator scope or the schema default in ``load_config``. Only
     the *reports* (the load warning and ``migrate_operator_scope``) filter, so
     the operator reads news, not upgrade noise.
+
+    ``zone_overrides`` cannot be compared to its schema default with ``!=``
+    once the version-2 envelope exists: ``{"version": 2, "projects": {},
+    "global": {}}`` is an empty setting with a different spelling, and every
+    explicit write normalises to it. :func:`zone_overrides_empty` is the
+    shape-aware predicate, so the empty envelope neither warns nor counts as a
+    lever.
     """
-    return sorted(
-        key
-        for key in OPERATOR_SCOPE_KEYS
-        if key in payload and payload[key] != CONFIG_SCHEMA[key].default
-    )
+    keys: list[str] = []
+    for key in OPERATOR_SCOPE_KEYS:
+        if key not in payload:
+            continue
+        if key == "zone_overrides":
+            if not zone_overrides_empty(payload[key]):
+                keys.append(key)
+            continue
+        if payload[key] != CONFIG_SCHEMA[key].default:
+            keys.append(key)
+    return sorted(keys)
 
 
 def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]:
@@ -677,6 +698,7 @@ __all__ = [
     "migrate_operator_scope",
     "mutate_operator_config",
     "operator_config_path",
+    "operator_zone_override_view",
     "require_out_of_tree_operator_config",
     "save_config",
     "save_operator_config",

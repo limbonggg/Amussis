@@ -27,6 +27,10 @@ import amussis.app.commands.zone as zone_mod
 import amussis.base.config as config_mod
 from amussis import state as state_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
+from amussis.base.config.zone_scope import (
+    canonical_project_key,
+    read_zone_overrides,
+)
 from amussis.engine.contracts.zones import Zone
 from amussis.engine.planning.scan import (
     PlanScanOptions,
@@ -187,13 +191,17 @@ def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
 
     zone_mod._zone_set(args)
 
-    stored = json.loads(
+    envelope = json.loads(
         (project.root.parent / "operator-config.json").read_text(encoding="utf-8")
     )["zone_overrides"]
-    assert stored == {"sub/helper.py": "test"}
+    assert envelope["version"] == 2
+    project_key = canonical_project_key(project_root=project.root)
+    assert envelope["projects"][project_key] == {"sub/helper.py": "test"}
+    assert envelope["global"] == {}
 
     # And the stored key is exactly what discovery yields for that file, so the
     # override applies on the next scan regardless of the scan CWD.
+    stored = read_zone_overrides(envelope, project_root=project.root).effective
     run = _python_run()
     _build_zone_map(project.root, run, stored)
     assert run.zone_map is not None
@@ -206,12 +214,23 @@ def test_zone_clear_uses_the_same_cwd_relative_key(project, monkeypatch, capsys)
         config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
     )
     config = {"zone_overrides": {"sub/helper.py": "test"}}
+    project_key = canonical_project_key(project_root=project.root)
     operator_path = project.root.parent / "operator-config.json"
     operator_path.write_text(
-        json.dumps({"zone_overrides": {"sub/helper.py": "test"}}), encoding="utf-8"
+        json.dumps(
+            {
+                "zone_overrides": {
+                    "version": 2,
+                    "projects": {project_key: {"sub/helper.py": "test"}},
+                    "global": {},
+                }
+            }
+        ),
+        encoding="utf-8",
     )
     args = SimpleNamespace(
         zone_path="helper.py",
+        global_scope=False,
         lang=None,
         path=".",
         runtime=CommandRuntime(config=config, state={}, state_path=None),
@@ -219,7 +238,14 @@ def test_zone_clear_uses_the_same_cwd_relative_key(project, monkeypatch, capsys)
 
     zone_mod._zone_clear(args)
 
-    assert config["zone_overrides"] == {}
-    assert json.loads(operator_path.read_text(encoding="utf-8"))[
+    envelope = json.loads(operator_path.read_text(encoding="utf-8"))[
         "zone_overrides"
-    ] == {}
+    ]
+    assert envelope["version"] == 2
+    assert envelope["projects"].get(project_key, {}) == {}
+    assert read_zone_overrides(
+        envelope, project_root=project.root
+    ).effective == {}
+    assert config["zone_overrides"] == {"sub/helper.py": "test"}, (
+        "the loaded flat map is a read-only projection, not a write buffer"
+    )

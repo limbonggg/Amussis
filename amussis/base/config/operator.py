@@ -57,6 +57,8 @@ from typing import Any, TypeVar
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.file_lock import exclusive_file_lock
 
+from .zone_scope import ZoneOverrideView, read_zone_overrides
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -179,8 +181,11 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
         '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`'
     ),
     "zone_overrides": (
-        "`amussis zone set <file> <zone>` (a finding-removing zone requires "
-        '`--attest "<anti-gaming attestation>"`)'
+        "`amussis zone set <file> <zone>` records this project's override "
+        '(a finding-removing zone requires `--attest "<anti-gaming '
+        'attestation>"`); `amussis zone adopt <file>` moves one legacy/global '
+        "entry into this project; `amussis zone clear --global <file>` removes "
+        "one global entry for every project"
     ),
     "bandit_skip_tests": (
         '`amussis config set bandit_skip_tests B104 --attest '
@@ -219,12 +224,21 @@ __all__ = [
     "operator_config_in_project",
     "operator_config_path",
     "operator_scope_overrides",
+    "operator_zone_override_view",
     "require_out_of_tree_operator_config",
     "save_operator_config",
 ]
 
 #: Paths already warned about, so a per-scan call site does not spam the log.
 _CONTAINMENT_WARNED: set[str] = set()
+
+#: ``(resolved operator path, malformed entries)`` pairs already warned about.
+#:
+#: ``operator_scope_overrides`` runs once per config load -- a dozen times per
+#: scan -- so a hand-edited envelope with one bad value must not produce a
+#: dozen warnings.  Keyed on the malformed content too: repairing one entry and
+#: breaking another is new news.
+_ZONE_OVERRIDES_WARNED: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
 
 #: Repository top level per project root. ``None`` is a real answer ("not a git
 #: tree"), so the cache stores it too rather than re-asking every call.
@@ -567,22 +581,14 @@ def mutate_operator_config(
         return result
 
 
-def operator_scope_overrides() -> dict[str, Any]:
-    """Return the operator-scoped values to overlay onto a loaded config.
+def _authorized_operator_document() -> dict[str, Any]:
+    """The operator document when it carries authority, ``{}`` otherwise.
 
-    Missing keys are simply absent: the caller keeps the schema default. An
-    absent key is *not* the same as a ``False``/``[]`` value, because "the
-    operator never said" and "the operator said no" must stay distinguishable
-    in the warning text.
-
-    Returns ``{}`` when the operator config sits inside the scanned tree (D-9b).
-    Containment is not a plugin-trust special case: ``exclude`` decides what the
-    tool is allowed to look at (a repository hiding its own findings),
-    ``target_strict_score`` moves the pass mark, ``badge_path`` is a filesystem
-    write target, and ``ignore`` / ``zone_overrides`` decide which findings are
-    suppressed or re-zoned before scoring. A file the repository can write is
-    the repository speaking, whichever key it names, so no key from it is
-    applied at all.
+    The one place the D-9 containment gate is applied for reads: a file the
+    repository can write is the repository speaking, whichever key it names.
+    Shared by :func:`operator_scope_overrides` and
+    :func:`operator_zone_override_view` so the flat seam and the raw view can
+    never disagree about whether the file is authoritative.
     """
     stored = load_operator_config()
     if not stored:
@@ -599,4 +605,86 @@ def operator_scope_overrides() -> dict[str, Any]:
             _default_operator_config_path(),
         )
         return {}
-    return {key: stored[key] for key in OPERATOR_SCOPE_KEYS if key in stored}
+    return stored
+
+
+def _warn_malformed_zone_overrides(view: ZoneOverrideView) -> None:
+    """Report entries a zonemap read had to skip, once per distinct breakage.
+
+    Malformed data must not fail a scan, but silence would make a hand-edited
+    envelope look like it took effect. The dedupe key includes the reasons, so
+    repairing one value and breaking another still speaks.
+    """
+    if not view.malformed:
+        return
+    path = str(operator_config_path())
+    detail = tuple(sorted(view.malformed.items()))
+    key = (path, detail)
+    if key in _ZONE_OVERRIDES_WARNED:
+        return
+    _ZONE_OVERRIDES_WARNED.add(key)
+    logger.warning(
+        "Ignoring malformed zone_overrides entries in %s: %s. Valid entries "
+        "still apply; repair the operator config (see `amussis zone show`).",
+        path,
+        "; ".join(f"{where}: {why}" for where, why in detail),
+    )
+
+
+def clear_zone_override_warning_cache_for_tests() -> None:
+    """Reset the malformed-envelope warning de-duplication state."""
+    _ZONE_OVERRIDES_WARNED.clear()
+
+
+def operator_scope_overrides() -> dict[str, Any]:
+    """Return the operator-scoped values to overlay onto a loaded config.
+
+    Missing keys are simply absent: the caller keeps the schema default. An
+    absent key is *not* the same as a ``False``/``[]`` value, because "the
+    operator never said" and "the operator said no" must stay distinguishable
+    in the warning text.
+
+    ``zone_overrides`` is the exception that gets projected: its stored value
+    is the version-2 envelope (or a legacy flat map), while every consumer
+    downstream -- scan, review, ``load_config`` -- expects one flat
+    ``{rel_path: zone}`` map. This function is that single storage-to-flat
+    seam: global/legacy entries first, the current project's bucket over them.
+    Consumers never re-parse the envelope.
+
+    Returns ``{}`` when the operator config sits inside the scanned tree (D-9b).
+    Containment is not a plugin-trust special case: ``exclude`` decides what the
+    tool is allowed to look at (a repository hiding its own findings),
+    ``target_strict_score`` moves the pass mark, ``badge_path`` is a filesystem
+    write target, and ``ignore`` / ``zone_overrides`` decide which findings are
+    suppressed or re-zoned before scoring. A file the repository can write is
+    the repository speaking, whichever key it names, so no key from it is
+    applied at all.
+    """
+    stored = _authorized_operator_document()
+    if not stored:
+        return {}
+    overrides = {key: stored[key] for key in OPERATOR_SCOPE_KEYS if key in stored}
+    if "zone_overrides" in overrides:
+        view = read_zone_overrides(overrides["zone_overrides"])
+        _warn_malformed_zone_overrides(view)
+        overrides["zone_overrides"] = view.effective
+    return overrides
+
+
+def operator_zone_override_view() -> ZoneOverrideView:
+    """Return the raw parsed zone-override view for authorized operator scope.
+
+    ``zone show`` needs the storage scopes, not just the flat effective map:
+    which entries belong to this project, which are global, how many another
+    project holds, and which parts of a hand-edited envelope were ignored. The
+    return value is a pure parse of the operator document's ``zone_overrides``
+    value; it is never written back.
+
+    Empty when the operator config is absent, sets no overrides, or resolves
+    inside the scanned tree -- the same authority rule as
+    :func:`operator_scope_overrides`, applied by the same helper.
+    """
+    stored = _authorized_operator_document()
+    if not stored:
+        return read_zone_overrides(None)
+    return read_zone_overrides(stored.get("zone_overrides"))

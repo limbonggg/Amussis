@@ -224,7 +224,7 @@ read from the operator's own configuration and never from the scanned repo:
 | `target_strict_score` | Decides whether a run passes |
 | `badge_path` | Decides where a file gets written |
 | `ignore` / `ignore_metadata` | Decide which findings leave a scoring channel |
-| `zone_overrides` | Decides which detectors run for a path, and which findings leave the score |
+| `zone_overrides` | Decides which detectors run for a path and which findings leave the score; each entry is scoped to the project root that recorded it |
 | `bandit_skip_tests` | Suppresses security findings without ever reporting them |
 | `large_files_threshold` | Decides whether a large-file finding is produced at all |
 | `props_threshold` | Decides whether a bloated-interface finding is produced at all |
@@ -275,6 +275,14 @@ The operator configuration lives outside the project
 (`%APPDATA%\amussis\config.json` on Windows,
 `~/.config/amussis/config.json` elsewhere; override with
 `AMUSSIS_OPERATOR_CONFIG`).
+
+Zone overrides are operator-scoped but project-scoped in value. `amussis zone set`
+records the current project's resolved root alongside each project-relative path,
+so the same path in another repository is unaffected. Older flat entries remain
+global and are labelled as such; move one deliberately with `amussis zone adopt
+<file>` in its project, or remove one global entry with `amussis zone clear
+--global <file>`. A moved or cloned checkout has a new project identity, so re-run
+`zone set` there.
 
 ### Plugins
 

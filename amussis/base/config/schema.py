@@ -49,7 +49,12 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
         dict, {}, "Ignore metadata {pattern: {note, added_at}} (operator scope)"
     ),
     "zone_overrides": ConfigKey(
-        dict, {}, "Manual zone overrides {rel_path: zone_name} (operator scope)"
+        dict,
+        {},
+        "Manual zone overrides: v2 {version, projects: {project_root: "
+        "{rel_path: zone}}, global: {rel_path: zone}}; a project entry applies "
+        "only to that resolved checkout and shadows a global entry for the "
+        "same path (operator scope)",
     ),
     "bandit_skip_tests": ConfigKey(
         list, [], "Bandit test IDs to skip, e.g. [\"B104\"] (operator scope)"

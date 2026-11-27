@@ -1,6 +1,7 @@
 """Tests for amussis.config — project-wide configuration management."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -16,11 +17,14 @@ from amussis.base.config import (
     config_for_query,
     default_config,
     load_config,
+    operator_scope_overrides,
+    operator_zone_override_view,
     save_config,
     set_config_value,
     set_ignore_metadata,
     unset_config_value,
 )
+from amussis.base.config.zone_scope import canonical_project_key
 
 
 @pytest.fixture(autouse=True)
@@ -486,6 +490,295 @@ class TestOperatorScopeWarningDedupe:
         assert "zone_overrides" in warnings[0]
         assert "ignore_metadata" not in warnings[0]
         assert "amussis zone set" in warnings[0]
+
+
+# ===========================================================================
+# zone_overrides: project-scoped storage -> flat effective seam
+# ===========================================================================
+
+
+@pytest.fixture()
+def zone_scope_env(tmp_path, monkeypatch):
+    """A current project root plus an operator config outside it.
+
+    The operator file must live outside the scanned tree (D-9) or the
+    containment gate refuses it and every assertion here would pass for the
+    wrong reason.
+    """
+    root = tmp_path / "project"
+    root.mkdir()
+    operator = tmp_path / "operator-zone" / "config.json"
+    operator.parent.mkdir()
+    monkeypatch.setenv("AMUSSIS_ROOT", str(root))
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator))
+    return root, operator
+
+
+def _write_operator_zone_overrides(operator: Path, value) -> None:
+    operator.write_text(
+        json.dumps({"zone_overrides": value}), encoding="utf-8"
+    )
+
+
+class TestZoneOverrideProjection:
+    """``operator_scope_overrides`` is the one storage-to-flat seam.
+
+    Everything downstream -- ``load_config``, scan, review -- consumes a flat
+    ``{rel_path: zone}`` map. A raw v2 envelope reaching ``FileZoneMap`` would
+    make it look up a project root as a file zone, so these pins assert the
+    projection, not just that the helper returns a dict.
+    """
+
+    def test_legacy_flat_operator_map_stays_global(self, zone_scope_env):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(
+            operator, {"src/a.py": "vendor", "src/b.py": "test"}
+        )
+
+        overrides = operator_scope_overrides()
+        assert overrides["zone_overrides"] == {
+            "src/a.py": "vendor",
+            "src/b.py": "test",
+        }
+
+        cfg = load_config(root / ".amussis" / "config.json")
+        assert cfg["zone_overrides"] == {
+            "src/a.py": "vendor",
+            "src/b.py": "test",
+        }
+
+    def test_v2_project_bucket_shadows_global_and_stays_flat(
+        self, zone_scope_env
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(
+            operator,
+            {
+                "version": 2,
+                "projects": {
+                    canonical_project_key(): {"src/a.py": "generated"}
+                },
+                "global": {"src/a.py": "vendor", "src/b.py": "test"},
+            },
+        )
+
+        cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {
+            "src/a.py": "generated",
+            "src/b.py": "test",
+        }
+        assert all(
+            isinstance(value, str) for value in cfg["zone_overrides"].values()
+        ), "a nested project bucket must never reach FileZoneMap"
+
+        view = operator_zone_override_view()
+        assert view.project == {"src/a.py": "generated"}
+        assert view.global_ == {"src/a.py": "vendor", "src/b.py": "test"}
+        assert view.legacy == {}
+
+    def test_another_project_bucket_is_counted_but_never_applied(
+        self, zone_scope_env, tmp_path
+    ):
+        _root, operator = zone_scope_env
+        other_root = canonical_project_key(tmp_path / "elsewhere")
+        _write_operator_zone_overrides(
+            operator,
+            {
+                "version": 2,
+                "projects": {other_root: {"src/a.py": "vendor"}},
+                "global": {},
+            },
+        )
+
+        assert operator_scope_overrides()["zone_overrides"] == {}
+        view = operator_zone_override_view()
+        assert view.effective == {}
+        assert view.other_projects == {other_root: {"src/a.py": "vendor"}}
+
+    def test_alias_spelling_of_the_project_root_selects_the_bucket(
+        self, zone_scope_env
+    ):
+        root, operator = zone_scope_env
+        alias = str(root / "nested" / "..")
+        _write_operator_zone_overrides(
+            operator,
+            {
+                "version": 2,
+                "projects": {alias: {"src/a.py": "vendor"}},
+                "global": {},
+            },
+        )
+
+        cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {"src/a.py": "vendor"}
+
+    def test_reading_operator_overrides_never_rewrites_the_file(
+        self, zone_scope_env
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(operator, {"src/a.py": "vendor"})
+        before = operator.read_bytes()
+
+        operator_scope_overrides()
+        operator_zone_override_view()
+        load_config(root / ".amussis" / "config.json")
+
+        assert operator.read_bytes() == before
+
+
+class TestMalformedZoneOverrides:
+    """Malformed storage is visible and ignored, never fatal or authoritative."""
+
+    def test_unknown_version_applies_nothing_and_warns(
+        self, zone_scope_env, caplog
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(
+            operator,
+            {"version": 9, "global": {"src/a.py": "vendor"}},
+        )
+
+        with caplog.at_level("WARNING", logger="amussis.base.config.operator"):
+            cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {}
+        assert "Ignoring malformed zone_overrides" in caplog.text
+        assert "version" in caplog.text
+
+    def test_valid_entries_survive_a_malformed_sibling(
+        self, zone_scope_env, caplog
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(
+            operator,
+            {
+                "version": 2,
+                "projects": {
+                    canonical_project_key(): {
+                        "src/broken.py": 7,
+                        "src/kept.py": "vendor",
+                    }
+                },
+                "global": {},
+            },
+        )
+
+        with caplog.at_level("WARNING", logger="amussis.base.config.operator"):
+            cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {"src/kept.py": "vendor"}
+        assert "Ignoring malformed zone_overrides" in caplog.text
+
+    @pytest.mark.parametrize("value", [["not", "a", "map"], "vendor", 3])
+    def test_non_object_operator_value_never_crashes(
+        self, zone_scope_env, value, caplog
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(operator, value)
+
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {}
+        assert "zone_overrides" in caplog.text
+
+    def test_null_operator_value_is_the_quiet_empty_spelling(
+        self, zone_scope_env, caplog
+    ):
+        root, operator = zone_scope_env
+        _write_operator_zone_overrides(operator, None)
+
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            cfg = load_config(root / ".amussis" / "config.json")
+
+        assert cfg["zone_overrides"] == {}
+        assert "malformed zone_overrides" not in caplog.text
+
+
+class TestEmptyZoneEnvelopeIsNotARepositoryLever:
+    def test_empty_v2_envelope_in_the_repo_config_is_silent(
+        self, tmp_path, caplog
+    ):
+        """Every explicit write normalises to this spelling; it decides nothing."""
+        path = tmp_path / ".amussis" / "config.json"
+        path.parent.mkdir()
+        path.write_text(
+            json.dumps(
+                {
+                    "zone_overrides": {
+                        "version": 2,
+                        "projects": {},
+                        "global": {},
+                    },
+                    "review_max_age_days": 7,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            cfg = load_config(path)
+
+        assert _scope_warnings(caplog) == []
+        assert cfg["zone_overrides"] == {}
+
+    def test_v2_envelope_with_an_entry_is_still_news(self, tmp_path, caplog):
+        path = tmp_path / ".amussis" / "config.json"
+        path.parent.mkdir()
+        path.write_text(
+            json.dumps(
+                {
+                    "zone_overrides": {
+                        "version": 2,
+                        "projects": {
+                            "/some/other/checkout": {"src/a.py": "generated"}
+                        },
+                        "global": {},
+                    },
+                    "review_max_age_days": 7,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            cfg = load_config(path)
+
+        warnings = _scope_warnings(caplog)
+        assert len(warnings) == 1
+        assert "zone_overrides" in warnings[0]
+        assert cfg["zone_overrides"] == {}
+
+
+class TestInTreeZoneAuthority:
+    def test_in_tree_operator_config_grants_no_zone_override(
+        self, tmp_path, monkeypatch
+    ):
+        """D-9: the repository can write the file, so it carries no authority."""
+        root = tmp_path / "project"
+        root.mkdir()
+        inside = root / ".amussis" / "operator.json"
+        inside.parent.mkdir()
+        _write_operator_zone_overrides(
+            inside,
+            {
+                "version": 2,
+                "projects": {
+                    canonical_project_key(root): {"src/a.py": "generated"}
+                },
+                "global": {"src/b.py": "vendor"},
+            },
+        )
+        monkeypatch.setenv("AMUSSIS_ROOT", str(root))
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(inside))
+
+        assert operator_scope_overrides() == {}
+        view = operator_zone_override_view()
+        assert view.effective == {}
+        assert view.project == {}
+        assert view.global_ == {}
 
 
 # ===========================================================================

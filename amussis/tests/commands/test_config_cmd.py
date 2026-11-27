@@ -591,22 +591,99 @@ def test_config_set_ignore_metadata_is_refused_and_points_at_suppress(
     assert not operator_path.exists()
 
 
-def test_config_set_zone_overrides_is_refused_and_points_at_zone_set(
+def test_config_set_zone_overrides_is_refused_and_names_project_scope(
     monkeypatch, tmp_path
 ):
-    """An override decides detectors and the denominator: only `zone set` is honest."""
+    """An override decides detectors and the denominator, and the map is
+    per-project, so the refusal names the audited write and the cross-project
+    routes instead of only repeating that the write is special.
+    """
     config, _state_path, operator_path, saved_project = _lever_scope(
         monkeypatch, tmp_path
     )
+    operator_path.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "projects": {"/repos/a": {"src/a.py": "vendored"}},
+                "global": {"src/legacy.py": "vendored"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = operator_path.read_bytes()
 
     with pytest.raises(UsageError) as exc_info:
         config_cmd._config_set(
             _args(config_key="zone_overrides", config_value={"src/a.py": "vendor"})
         )
 
-    assert "amussis zone set" in exc_info.value.message
-    assert saved_project == []
-    assert not operator_path.exists()
+    message = exc_info.value.message
+    assert exc_info.value.exit_code == 2
+    assert "amussis zone set <file> <zone>" in message
+    assert "amussis zone adopt <file>" in message
+    assert "amussis zone clear --global <file>" in message
+    assert "version 2" in message
+    assert "legacy" in message.lower(), (
+        "the remedy has to disclose that flat pre-v2 entries stay global"
+    )
+    assert operator_path.read_bytes() == before, (
+        "the refused write replaced a map holding another project's overrides"
+    )
+    assert saved_project == [], "the refused write marked the scores stale"
+    assert config.get("zone_overrides") in (None, {}), "the generic write landed"
+
+
+def test_config_unset_zone_overrides_is_refused_and_preserves_every_project(
+    monkeypatch, tmp_path
+):
+    """`unset` is a cross-project wipe, not a default reset.
+
+    The key holds a bucket per project, so popping it from one checkout deletes
+    the overrides of every project the operator ever configured, including ones
+    this run never scanned. The refusal must leave the file byte-identical and
+    name the per-file routes plus the operator file.
+    """
+    _config, _state_path, operator_path, saved_project = _lever_scope(
+        monkeypatch, tmp_path
+    )
+    envelope = {
+        "version": 2,
+        "projects": {
+            "/repos/a": {"src/app.py": "vendored"},
+            "/repos/b": {"src/app.py": "generated"},
+        },
+        "global": {"legacy/third_party.py": "vendored"},
+    }
+    operator_path.write_text(json.dumps(envelope), encoding="utf-8")
+    before = operator_path.read_bytes()
+    monkeypatch.setattr(
+        config_cmd,
+        "mutate_operator_config",
+        lambda *_a, **_k: pytest.fail(
+            "a generic unset reached the operator writer"
+        ),
+    )
+
+    with pytest.raises(UsageError) as exc_info:
+        config_cmd._config_unset(SimpleNamespace(config_key="zone_overrides"))
+
+    message = exc_info.value.message
+    assert exc_info.value.exit_code == 2
+    assert "amussis zone clear <file>" in message
+    assert "amussis zone adopt <file>" in message
+    assert "amussis zone clear --global <file>" in message
+    assert "version 2" in message
+    assert "legacy" in message.lower(), (
+        "the refusal has to disclose that flat pre-v2 entries are global data"
+    )
+    # Rendered from the live env override, not from the path at import time:
+    # this is the file a cross-project unset would have rewritten.
+    assert str(operator_path.resolve()) in message
+    assert operator_path.read_bytes() == before, (
+        "the refusal deleted every project's overrides"
+    )
+    assert saved_project == [], "the refusal fell through to the project config"
 
 
 def test_config_set_ungated_keys_still_work_without_attestation(monkeypatch):

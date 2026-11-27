@@ -32,6 +32,7 @@ import amussis.app.commands.exclude as exclude_mod
 import amussis.app.commands.suppress as suppress_mod
 import amussis.app.commands.zone as zone_mod
 from amussis.app.commands.helpers import attestation as attestation_mod
+from amussis.base.config.zone_scope import canonical_project_key
 from amussis.base.exception_sets import CommandError
 from amussis.engine._state.filtering import make_issue
 from amussis.engine._state.persistence import save_state
@@ -94,6 +95,28 @@ def _zone_args(**overrides) -> SimpleNamespace:
     }
     args.update(overrides)
     return SimpleNamespace(**args)
+
+
+def _adopt_args(**overrides) -> SimpleNamespace:
+    args = {
+        "zone_path": "src/notes.txt",
+        "attest": ATTEST,
+        "lang": None,
+        "path": ".",
+        "state": None,
+        "command": "zone",
+        "runtime": None,
+    }
+    args.update(overrides)
+    return SimpleNamespace(**args)
+
+
+def _zone_project_entries(operator_path: Path, root: Path) -> dict:
+    """The current project's bucket in the version-2 operator envelope."""
+    envelope = json.loads(operator_path.read_text(encoding="utf-8"))[
+        "zone_overrides"
+    ]
+    return envelope["projects"].get(canonical_project_key(project_root=root), {})
 
 
 def _exclude_args(**overrides) -> SimpleNamespace:
@@ -252,9 +275,11 @@ def test_no_state_file_warns_and_never_creates_one(
     operator = json.loads(
         (tmp_path / "operator.json").read_text(encoding="utf-8")
     )
-    assert operator["zone_overrides"] == {"src/notes.txt": "vendor"}, (
-        "the lever still applies — it lands in the operator config"
-    )
+    assert _zone_project_entries(tmp_path / "operator.json", root) == {
+        "src/notes.txt": "vendor"
+    }, "the lever still applies — it lands in the current project's bucket"
+    assert operator["zone_overrides"]["version"] == 2
+    assert operator["zone_overrides"]["global"] == {}
 
     assert not (state_dir / "state.json").exists(), (
         "a state file was created just to hold the audit entry"
@@ -373,6 +398,87 @@ def test_zone_failed_operator_write_leaves_audit_and_disclosure(
         "the project config is not a second place for the operator lever"
     )
     assert not list(operator_dir.iterdir()), "the lever still moved"
+
+
+def test_zone_adopt_audits_before_the_project_scoped_lever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``zone adopt`` moves a global entry with the same audit-first order.
+
+    The adopted zone is finding-removing (``vendor``), so the gate applies:
+    the signed statement is durable before the global entry leaves and the
+    project bucket gains it. ``needs_rescan`` marks this project stale
+    because the next scan must rebuild its zone map.
+    """
+    root = _project(
+        tmp_path,
+        monkeypatch,
+        "state.json",
+        "state-python.json",
+        "state-typescript.json",
+    )
+    operator = tmp_path / "operator.json"
+    operator.write_text(
+        json.dumps({"zone_overrides": {"src/notes.txt": "vendor"}}),
+        encoding="utf-8",
+    )
+
+    zone_mod._zone_adopt(_adopt_args())
+
+    entries = _audit_log(root / ".amussis" / "state.json")
+    assert [entry["command"] for entry in entries] == ["zone adopt"]
+    assert entries[0]["pattern"] == "src/notes.txt"
+    assert entries[0]["attestation"] == ATTEST
+
+    config = json.loads(
+        (root / ".amussis" / "config.json").read_text(encoding="utf-8")
+    )
+    assert config["needs_rescan"] is True
+    envelope = json.loads(operator.read_text(encoding="utf-8"))["zone_overrides"]
+    assert envelope["version"] == 2
+    assert envelope["global"] == {}
+    assert _zone_project_entries(operator, root) == {"src/notes.txt": "vendor"}
+
+
+def test_zone_adopt_failed_lever_still_leaves_audit_and_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The audit and ``needs_rescan`` land before the operator write fails.
+
+    The operator document is valid and readable, so the adopt pre-flight sees
+    the global entry; the sidecar lock path is a directory, so the atomic
+    write raises a genuine ``CommandError`` after the audit entry and the
+    marker. The global entry never moved, and the record of the attested
+    attempt remains.
+    """
+    root = _project(
+        tmp_path,
+        monkeypatch,
+        "state.json",
+        "state-python.json",
+        "state-typescript.json",
+    )
+    operator = tmp_path / "operator.json"
+    operator.write_text(
+        json.dumps({"zone_overrides": {"src/notes.txt": "vendor"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "operator.json.lock").mkdir()
+
+    with pytest.raises(CommandError):
+        zone_mod._zone_adopt(_adopt_args())
+
+    entries = _audit_log(root / ".amussis" / "state.json")
+    assert [entry["command"] for entry in entries] == ["zone adopt"]
+    assert entries[0]["pattern"] == "src/notes.txt"
+
+    config = json.loads(
+        (root / ".amussis" / "config.json").read_text(encoding="utf-8")
+    )
+    assert config["needs_rescan"] is True
+    assert json.loads(operator.read_text(encoding="utf-8"))["zone_overrides"] == {
+        "src/notes.txt": "vendor"
+    }, "the global entry moved before the failed write"
 
 
 # ── suppress: the same rule from the other direction ─────────────────────────

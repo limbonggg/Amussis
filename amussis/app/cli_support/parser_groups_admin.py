@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 
 from amussis.app.commands.helpers.attestation import (
@@ -79,39 +80,124 @@ def _add_zone_parser(sub) -> None:
         FINDING_REMOVING_ZONE_VALUES,
     )
 
-    p_zone = sub.add_parser("zone", help="Show/set/clear zone classifications")
-    p_zone.add_argument("--path", type=str, default=None, help=TARGET_PATH_HELP)
-    p_zone.add_argument("--state", type=str, default=None, help="Path to state file")
+    # `--path`/`--state` are accepted on both sides of the subcommand:
+    # `zone --state S show` (the historical spelling the CLI resolves before
+    # dispatch) and `zone show --state S` (what an operator actually types).
+    # A subparser parses into a fresh namespace and copies it over the parent's,
+    # so the subcommand copies use SUPPRESS: when the flag is absent there, the
+    # value parsed before the subcommand survives instead of being reset.
+    def _zone_target_parent(*, suppress: bool) -> argparse.ArgumentParser:
+        parent = argparse.ArgumentParser(add_help=False)
+        default = argparse.SUPPRESS if suppress else None
+        parent.add_argument(
+            "--path", type=str, default=default, help=TARGET_PATH_HELP
+        )
+        parent.add_argument(
+            "--state",
+            type=str,
+            default=default,
+            help=(
+                "Path to state file; a state file under another tree's "
+                ".amussis/ re-anchors the project identity for this command"
+            ),
+        )
+        return parent
+
+    zone_target = _zone_target_parent(suppress=False)
+    zone_target_sub = _zone_target_parent(suppress=True)
+
+    p_zone = sub.add_parser(
+        "zone",
+        help="Show/set/clear/adopt per-file zone classifications",
+        parents=[zone_target],
+        description=(
+            "Zone overrides are project-scoped by default. Global entries "
+            "(legacy flat maps and v2 'global') are stored for every project; "
+            "a valid zone applies there until removed or adopted, while a "
+            "value outside the zone names is ignored by scans and zone show."
+        ),
+    )
     zone_sub = p_zone.add_subparsers(dest="zone_action")
-    zone_sub.add_parser("show", help="Show zone classifications for all files")
-    z_set = zone_sub.add_parser("set", help="Override zone for a file")
+    zone_sub.add_parser(
+        "show",
+        help="Show classifications, override sources and scope counts",
+        parents=[zone_target_sub],
+    )
+    # `sorted`: the derived set is a frozenset, so unsorted iteration would make
+    # the help text vary between interpreter runs.
+    attest_help = (
+        "Anti-gaming attestation. Required when the zone removes findings "
+        "from any detector or excludes the file from scoring ("
+        + ", ".join(sorted(FINDING_REMOVING_ZONE_VALUES))
+        + "). "
+        + attestation_requirement_help(
+            JUDGMENT_ATTESTATION_PHRASES,
+            JUDGMENT_ATTESTATION_ALTERNATIVES,
+        )
+        + " Example: "
+        + f'--attest "{ATTEST_EXAMPLE}"'
+    )
+    z_set = zone_sub.add_parser(
+        "set",
+        help="Override a file's zone in this project",
+        parents=[zone_target_sub],
+        description=(
+            "Writes this project's bucket only. A matching valid global entry "
+            "is shadowed, not removed, and other projects are untouched. An "
+            "invalid global value is ignored and is not shadowed."
+        ),
+    )
     z_set.add_argument("zone_path", type=str, help="Relative file path")
     z_set.add_argument(
         "zone_value",
         type=str,
         help="Zone (production, test, config, generated, script, vendor)",
     )
-    # `sorted`: the derived set is a frozenset, so unsorted iteration would make
-    # the help text vary between interpreter runs.
     z_set.add_argument(
         "--attest",
         type=str,
         default=None,
-        help=(
-            "Anti-gaming attestation. Required when the zone removes findings "
-            "from any detector or excludes the file from scoring ("
-            + ", ".join(sorted(FINDING_REMOVING_ZONE_VALUES))
-            + "). "
-            + attestation_requirement_help(
-                JUDGMENT_ATTESTATION_PHRASES,
-                JUDGMENT_ATTESTATION_ALTERNATIVES,
-            )
-            + " Example: "
-            + f'--attest "{ATTEST_EXAMPLE}"'
+        help=attest_help,
+    )
+    z_adopt = zone_sub.add_parser(
+        "adopt",
+        help="Move a valid global (all-project) override into this project",
+        parents=[zone_target_sub],
+        description=(
+            "Moves one valid global (all-project) entry into this project. "
+            "Other projects stop inheriting it; a finding-removing zone "
+            "requires --attest and is recorded in the audit log. An invalid "
+            "global value is refused; remove it with `zone clear --global`."
         ),
     )
-    z_clear = zone_sub.add_parser("clear", help="Remove zone override for a file")
+    z_adopt.add_argument("zone_path", type=str, help="Relative file path")
+    z_adopt.add_argument(
+        "--attest",
+        type=str,
+        default=None,
+        help=attest_help,
+    )
+    z_clear = zone_sub.add_parser(
+        "clear",
+        help="Remove this project's override for a file",
+        parents=[zone_target_sub],
+        description=(
+            "Removes this project's entry only; a valid global entry keeps "
+            "applying to every project (use --global to remove that one). An "
+            "invalid global value is ignored and is removed with --global."
+        ),
+    )
     z_clear.add_argument("zone_path", type=str, help="Relative file path")
+    z_clear.add_argument(
+        "--global",
+        dest="global_scope",
+        action="store_true",
+        help=(
+            "Remove the global (all-project) entry instead; a valid value "
+            "applies to every project, while an invalid value is already "
+            "ignored"
+        ),
+    )
 
 
 def _add_config_parser(sub) -> None:

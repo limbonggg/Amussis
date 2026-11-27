@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 17 -->
+<!-- amussis-skill-version: 18 -->
 
 # Amussis
 
@@ -132,7 +132,7 @@ exit **0** is the only code that means the item was resolved.
 
 - **Tiers**: T1 auto-fix → T2 quick manual → T3 judgment call → T4 major refactor.
 - **Auto-clusters**: related findings are auto-grouped in `next`. Drill in with `next --cluster <name>`.
-- **Zones**: production/script (scored), test/config/generated/vendor (not scored). Fix with `zone set`.
+- **Zones**: production/script (scored), test/config/generated/vendor (not scored). Fix with `zone set` (scoped to the current project); legacy global entries need `zone adopt` or `zone clear --global`.
 - **Wontfix cost**: widens the lenient↔strict gap. Challenge past decisions when the gap grows.
 
 ### Scoring

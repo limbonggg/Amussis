@@ -506,6 +506,63 @@ class TestCreateParser:
         args = parser.parse_args(["zone", "clear", "src/foo.py"])
         assert args.zone_action == "clear"
         assert args.zone_path == "src/foo.py"
+        assert args.global_scope is False
+
+    def test_zone_clear_global(self, parser):
+        args = parser.parse_args(["zone", "clear", "--global", "src/foo.py"])
+        assert args.zone_action == "clear"
+        assert args.zone_path == "src/foo.py"
+        assert args.global_scope is True
+
+    def test_zone_adopt(self, parser):
+        args = parser.parse_args(["zone", "adopt", "src/foo.py"])
+        assert args.zone_action == "adopt"
+        assert args.zone_path == "src/foo.py"
+        assert args.attest is None
+
+    def test_zone_adopt_attestation(self, parser):
+        args = parser.parse_args(
+            ["zone", "adopt", "src/foo.py", "--attest", "I have actually reviewed it and I am not gaming the score"]
+        )
+        assert args.zone_action == "adopt"
+        assert args.attest.startswith("I have actually")
+
+    def test_zone_help_states_project_scope(self, parser, capsys):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["zone", "--help"])
+        out = capsys.readouterr().out
+        assert "project-scoped by default" in out
+        assert "global" in out.lower()
+
+    def test_zone_clear_help_names_the_global_flag(self, parser, capsys):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["zone", "clear", "--help"])
+        out = " ".join(capsys.readouterr().out.split())
+        assert "--global" in out
+        assert "invalid value is already ignored" in out
+
+    def test_zone_options_work_after_the_subcommand(self, parser):
+        args = parser.parse_args(
+            ["zone", "show", "--state", "state.json", "--path", "src"]
+        )
+        assert args.state == "state.json"
+        assert args.path == "src"
+
+    def test_zone_options_before_the_subcommand_survive(self, parser):
+        args = parser.parse_args(
+            ["zone", "--state", "state.json", "--path", "src", "show"]
+        )
+        assert args.state == "state.json", (
+            "a subparser default must not reset an option parsed before it"
+        )
+        assert args.path == "src"
+
+    def test_zone_set_options_work_after_the_subcommand(self, parser):
+        args = parser.parse_args(
+            ["zone", "set", "a.py", "test", "--state", "state.json"]
+        )
+        assert args.zone_path == "a.py"
+        assert args.state == "state.json"
 
     def test_dev_scaffold_lang(self, parser):
         args = parser.parse_args(

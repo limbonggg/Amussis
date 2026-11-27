@@ -47,7 +47,7 @@ from amussis.state_io import StateModel
 #: The contract ``config set`` carries for one attestation-gated operator lever.
 #:
 #: One row per key the generic setter may write in operator scope. Every member
-#: of ``OPERATOR_SCOPE_KEYS`` is therefore decided: three rows here, two
+#: of ``OPERATOR_SCOPE_KEYS`` is therefore decided: the rows here, the
 #: refusals in ``_SET_REFUSALS``, and anything else -- a key a future commit
 #: adds to the set without writing its policy -- hits the deny-by-default
 #: branch in :func:`_config_set` rather than the old generic write.
@@ -158,9 +158,11 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
 #: ``ignore_metadata`` fingerprints, ``needs_rescan``, and pruning the matched
 #: records via ``remove_ignored_issues``) and a bare key write reproduces none of
 #: them. ``zone_overrides`` is the same shape through ``amussis zone set``
-#: (attestation for finding-removing zones, the marker, the exact-file check).
-#: Attestation-gating such a write would not make it honest, only a licensed
-#: inconsistency, so the answer is refuse-and-point.
+#: (attestation for finding-removing zones, the marker, the exact-file check),
+#: and the stored map is one bucket per project -- a raw value write would
+#: flatten every project's bucket in one command issued from whichever project
+#: happened to be the cwd. Attestation-gating such a write would not make it
+#: honest, only a licensed inconsistency, so the answer is refuse-and-point.
 #:
 #: ``needs_rescan`` is refused for the same reason from the other side: it is the
 #: disclosure channel that makes a pending scope lever visible
@@ -196,10 +198,15 @@ _SET_REFUSALS: dict[str, str] = {
     ),
     "zone_overrides": (
         "cannot set 'zone_overrides' via config set: an override decides which "
-        "detectors run and which findings leave the score, and only "
-        "'amussis zone set' performs the attestation gate and the staleness "
-        "marker. Use: amussis zone set <file> <zone> (a finding-removing "
-        'zone requires --attest "<attestation>")'
+        "detectors run and which findings leave the score, and the stored map "
+        "holds one bucket per project (version 2), so a raw value write would "
+        "replace every project's overrides with the keys of this command. "
+        "'amussis zone set' is the write that audits the decision and lands in "
+        "the current project's bucket. Use: amussis zone set <file> <zone> (a "
+        'finding-removing zone requires --attest "<attestation>"). Legacy flat '
+        "entries stay global to every project until you move one into this "
+        "project with amussis zone adopt <file> or remove it with amussis zone "
+        "clear --global <file>."
     ),
     "needs_rescan": (
         "cannot set 'needs_rescan' via config set: it is managed by the tools "
@@ -224,8 +231,14 @@ _SET_REFUSALS: dict[str, str] = {
     ),
 }
 
-#: Same policy for ``config unset``. Only ``needs_rescan`` appears here: its
+#: Same policy for ``config unset``. ``needs_rescan`` is here because its
 #: default is ``False``, so resetting it is exactly the write refused above.
+#: ``zone_overrides`` is here because the key holds one bucket per project:
+#: popping it from whichever checkout the operator was standing in deletes
+#: every project's overrides at once, including projects this run never saw.
+#: The honest routes are per-file ``zone clear`` / ``zone adopt`` /
+#: ``zone clear --global``. ``{operator_config}`` in a message is substituted
+#: at call time so the refusal names the file this run would have rewritten.
 #: ``ignore`` stays unsettable on purpose -- no ``unsuppress`` command exists, so
 #: ``config unset ignore`` is the only route that lifts a suppression, and lifting
 #: one can only widen scope back, never inflate a score.
@@ -234,6 +247,17 @@ _UNSET_REFUSALS: dict[str, str] = {
         "cannot reset 'needs_rescan' via config unset: its default is False, so "
         "unsetting it clears the 'scores may be stale' warning that discloses a "
         "pending scope lever. It is managed by the tools that change scope."
+    ),
+    "zone_overrides": (
+        "cannot reset 'zone_overrides' via config unset: the key holds one "
+        "override map per project (version 2), so a generic reset would delete "
+        "every project's overrides at once, including projects this run never "
+        "scanned. Legacy flat entries live in the same key and stay global to "
+        "every project until adopted or removed. Remove entries one file at a "
+        "time: 'amussis zone clear <file>' (this project only), 'amussis zone "
+        "adopt <file>' (move a global or legacy entry into this project), or "
+        "'amussis zone clear --global <file>' (remove a global or legacy entry "
+        "for every project). Operator config: {operator_config}"
     ),
 }
 
@@ -532,11 +556,18 @@ def _config_unset(args: argparse.Namespace):
     """Reset a config key to its default."""
     key = args.config_key
 
-    # Resetting a system-managed key to its default is a write, and for
-    # ``needs_rescan`` that default is the revocation described in the table.
+    # Resetting a system-managed key to its default is a write. For
+    # ``needs_rescan`` the default is the revocation described in the table;
+    # for ``zone_overrides`` it is the cross-project wipe. Both refuse before
+    # any operator read or write. ``{operator_config}`` in a table message is
+    # substituted here (plain replace, not ``str.format``: a future message may
+    # legitimately contain JSON braces) so the refusal names the path this run
+    # would have written, not the one active at import time.
     refusal = _UNSET_REFUSALS.get(key)
     if refusal is not None:
-        raise UsageError(refusal)
+        raise UsageError(
+            refusal.replace("{operator_config}", str(operator_config_path()))
+        )
 
     if key in OPERATOR_SCOPE_KEYS:
         operator_config = load_operator_config()

@@ -497,6 +497,27 @@ class TestZoneParser:
         args = parser.parse_args(["zone", "clear", "foo.py"])
         assert args.zone_action == "clear"
         assert args.zone_path == "foo.py"
+        assert args.global_scope is False
+
+    def test_zone_clear_global(self):
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="command")
+        parser_admin_mod._add_zone_parser(sub)
+
+        args = parser.parse_args(["zone", "clear", "--global", "foo.py"])
+        assert args.zone_action == "clear"
+        assert args.zone_path == "foo.py"
+        assert args.global_scope is True
+
+    def test_zone_adopt(self):
+        parser = argparse.ArgumentParser()
+        sub = parser.add_subparsers(dest="command")
+        parser_admin_mod._add_zone_parser(sub)
+
+        args = parser.parse_args(["zone", "adopt", "foo.py"])
+        assert args.zone_action == "adopt"
+        assert args.zone_path == "foo.py"
+        assert args.attest is None
 
 
 class TestConfigParser:
