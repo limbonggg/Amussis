@@ -96,6 +96,14 @@ def test_public_framework_facade_exposes_operational_accessors(monkeypatch) -> N
     assert forwarded == ["/tmp/scan"]
 
 
+
+def test_public_framework_facade_keeps_coverage_and_prewarm_exports() -> None:
+    """Star-import consumers retain the coverage type and review prewarm hook."""
+    assert {"DetectorCoverageRecord", "prewarm_review_phase_detectors"} <= set(
+        public_framework_mod.__all__
+    )
+
+
 def test_languages_registry_surface_keeps_legacy_exports_compat_only() -> None:
     """`registry_state` is internal to the framework facade, not public here."""
     assert "registry_state" not in languages_mod.__all__

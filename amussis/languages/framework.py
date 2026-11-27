@@ -164,6 +164,7 @@ def drop_excluded_entries(
 
 __all__ = [
     "BoundaryRule",
+    "DetectorCoverageRecord",
     "LangConfig",
     "LangRun",
     "LangRunOverrides",
@@ -186,7 +187,7 @@ __all__ = [
     "load_all",
     "make_lang_run",
     "make_lang_config",
-    "normalize_coverage_record",
+    "prewarm_review_phase_detectors",
     "record_detector_coverage",
     "record_phase_failure",
     "reset_script_import_caches",
