@@ -736,6 +736,34 @@ def phase_boilerplate_duplication(
                 entries=entries,
             )
     if entries is None:
+        # ``None`` is the adapter's "nothing measured" answer (no command,
+        # non-zero exit, timeout, missing/unparsable report). Publishing a
+        # reduced record here keeps the phase's own output from being
+        # recomputed as ``full / 1.0`` by persistence; it does not claim a
+        # specific cause. A completed empty report is a list and stays clean.
+        _record_detector_coverage(
+            lang,
+            DetectorCoverageStatus(
+                detector="boilerplate_duplication",
+                status="reduced",
+                confidence=0.0,
+                summary=(
+                    "Boilerplate duplication was not measured: jscpd produced "
+                    "no usable report."
+                ),
+                impact=(
+                    "Repeated code blocks in this language are unreported, so "
+                    "duplication evidence and the duplication score may be "
+                    "incomplete."
+                ),
+                remediation=(
+                    "Verify that jscpd can run on this path and emit its JSON "
+                    "report, then rerun the scan."
+                ),
+                tool="jscpd",
+                reason="jscpd_unavailable",
+            ),
+        )
         return [], {}
     entries = _filter_boilerplate_entries_by_zone(
         entries, lang.zone_map, scan_root=path
@@ -917,17 +945,22 @@ def phase_security(
     else:
         _log_phase_summary("security", results, potential, "files scanned")
 
-    if "security" not in lang.detector_coverage:
-        lang.detector_coverage["security"] = {
-            "detector": "security",
-            "status": "full",
-            "confidence": 1.0,
-            "summary": "Security coverage complete for enabled detectors.",
-            "impact": "",
-            "remediation": "",
-            "tool": "",
-            "reason": "",
-        }
+    # The full fallback goes through the canonical recorder (the only runtime
+    # writer), but only when no security record exists: merging it into a
+    # reduced record (unreadable files, a missing-bandit prerequisite, TS SQL
+    # security) would keep the reduced status but append a contradictory
+    # "complete" summary.
+    coverage_map = getattr(lang, "detector_coverage", None)
+    if not isinstance(coverage_map, dict) or "security" not in coverage_map:
+        _record_detector_coverage(
+            lang,
+            DetectorCoverageStatus(
+                detector="security",
+                status="full",
+                confidence=1.0,
+                summary="Security coverage complete for enabled detectors.",
+            ),
+        )
 
     return results, {"security": potential}
 

@@ -135,7 +135,9 @@ def _make_structural_phase(
             god_extractor_fn=god_extractor_fn,
         )
 
-    return DetectorPhase("Structural analysis", run)
+    return DetectorPhase(
+        "Structural analysis", run, detector_ids=("structural", "flat_dirs")
+    )
 
 
 def _make_god_extractor(treesitter_spec, file_finder, lang):
@@ -196,7 +198,6 @@ def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
         if lang is not None:
             from amussis.languages._framework.base.shared_phases_helpers import (
                 _record_detector_coverage,
-                _sync_coverage_warning,
             )
             from amussis.languages._framework.base.shared_phases_structural import (
                 STRUCTURAL_COVERAGE_DETECTOR,
@@ -224,7 +225,6 @@ def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
                 reason=_GOD_CLASS_GRAMMAR_UNAVAILABLE_REASON,
             )
             _record_detector_coverage(lang, record)
-            _sync_coverage_warning(lang, STRUCTURAL_COVERAGE_DETECTOR)
             logger.warning(
                 "tree-sitter class extraction skipped for %s: %s",
                 grammar,
@@ -254,7 +254,11 @@ def _make_coupling_phase(
             log_fn=log,
         )
 
-    return DetectorPhase("Coupling + cycles + orphaned", run)
+    return DetectorPhase(
+        "Coupling + cycles + orphaned",
+        run,
+        detector_ids=("single_use", "cycles", "orphaned"),
+    )
 
 
 __all__ = ["_make_coupling_phase", "_make_structural_phase"]

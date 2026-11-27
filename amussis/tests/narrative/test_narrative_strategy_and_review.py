@@ -50,6 +50,11 @@ class TestComputeHeadline:
         assert result == "Crossed 90% strict!"
 
     def test_first_scan_with_dimensions(self):
+        """The count is measured from open issues, never the capped score list.
+
+        ``dimensions`` carries three placeholder rows; the measured count is
+        two. Reading the capped list would say three and fail the exact text.
+        """
         result = compute_headline(
             phase="first_scan",
             dimensions={
@@ -66,11 +71,9 @@ class TestComputeHeadline:
             obj_score=70.0,
             stats={"open": 15},
             history=[],
+            open_dimension_count=2,
         )
-        assert result is not None
-        assert "First scan complete" in result
-        assert "15 open issues" in result
-        assert "3 dimensions" in result
+        assert result == "First scan complete. 15 open issues; 2 dimensions affected."
 
     def test_first_scan_no_dimensions(self):
         result = compute_headline(
@@ -84,9 +87,9 @@ class TestComputeHeadline:
             stats={"open": 8},
             history=[],
         )
-        assert result is not None
-        assert "First scan complete" in result
-        assert "8 issues detected" in result
+        assert result == "First scan complete. 8 open issues."
+        assert "issues detected" not in result
+        assert "dimension" not in result.lower()
 
     def test_regression_message(self):
         history = [

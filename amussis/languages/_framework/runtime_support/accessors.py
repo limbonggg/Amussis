@@ -135,6 +135,14 @@ class LangRunStateAccessors:
         self.state.coverage_warnings = value
 
     @property
+    def phase_failures(self) -> list[dict[str, Any]]:
+        return self.state.phase_failures
+
+    @phase_failures.setter
+    def phase_failures(self, value: list[dict[str, Any]]) -> None:
+        self.state.phase_failures = value
+
+    @property
     def semantic_corrections(self) -> dict[str, dict[str, str]]:
         """Detector-proven historical findings invalidated during this scan."""
 

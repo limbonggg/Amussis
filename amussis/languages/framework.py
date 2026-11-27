@@ -21,6 +21,7 @@ from amussis.languages._framework.base.types import (
     LangSecurityResult,
     ScanCoverageRecord,
 )
+from amussis.languages._framework.base.types_shared import PHASE_FAILURE_REASON
 from amussis.languages._framework.runtime_support.runtime import (
     LangRun,
     LangRunOverrides,
@@ -109,6 +110,20 @@ def clear_review_phase_prefetch(lang) -> None:
 
     _clear_review_phase_prefetch(lang)
 
+
+def record_phase_failure(lang, phase, exc) -> None:
+    """Record a crashed detector phase as reduced coverage plus one human entry.
+
+    Imported lazily so the facade stays importable without loading the shared
+    phase helper tree.
+    """
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        record_phase_failure as _record_phase_failure,
+    )
+
+    _record_phase_failure(lang, phase, exc)
+
+
 def drop_excluded_entries(
     entries: list[dict],
     run_path,
@@ -139,6 +154,7 @@ __all__ = [
     "FixResult",
     "LangRuntimeContract",
     "LangSecurityResult",
+    "PHASE_FAILURE_REASON",
     "ScanCoverageRecord",
     "auto_detect_lang",
     "available_langs",
@@ -152,6 +168,7 @@ __all__ = [
     "make_lang_run",
     "make_lang_config",
     "prewarm_review_phase_detectors",
+    "record_phase_failure",
     "reset_script_import_caches",
     "registry_state",
     "shared_phase_labels",

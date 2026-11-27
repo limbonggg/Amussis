@@ -56,10 +56,13 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     package_file.write_text(json.dumps({"version": version}))
     calls = []
 
-    def fake_make_tool_phase(label, command, *args, **kwargs):
+    def fake_make_tool_phase(label, command, _fmt, tool_id, _tier, **kwargs):
+        # The real factory declares the tool's detector id; the framework
+        # wrapper copies it so a crash can publish coverage under that id.
         return SimpleNamespace(
             label=label,
             slow=False,
+            detector_ids=(tool_id,),
             run=lambda root, lang: (calls.append((command, root)) or ([], {})),
         )
 
@@ -67,6 +70,7 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     tool = next(tool for tool in NEXTJS_SPEC.tools if tool.id == "next_lint")
     phase = framework_phases._framework_tool_phase(NEXTJS_SPEC, tool)
 
+    assert phase.detector_ids == ("next_lint",)
     assert phase.run(project_root, SimpleNamespace()) == ([], {})
     assert calls == [(expected_command, project_root.resolve())]
 

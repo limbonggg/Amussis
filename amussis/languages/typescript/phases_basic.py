@@ -10,7 +10,6 @@ from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.base.shared_phases_helpers import (
-    _coverage_to_dict,
     _record_detector_coverage,
 )
 from amussis.languages._framework.issue_factories import make_unused_issues
@@ -76,19 +75,7 @@ def _record_exports_coverage(
     """
     if status is None:
         return
-    coverage = status.coverage()
-    if coverage is None:
-        return
-    if isinstance(getattr(lang, "detector_coverage", None), dict):
-        _record_detector_coverage(lang, coverage)
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict)
-        and entry.get("detector") == coverage.detector
-        and entry.get("reason") == coverage.reason
-        for entry in warnings
-    ):
-        warnings.append(_coverage_to_dict(coverage))
+    _record_detector_coverage(lang, status.coverage())
 
 
 def phase_exports(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:

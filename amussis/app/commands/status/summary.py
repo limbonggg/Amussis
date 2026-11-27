@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from amussis.app.commands.helpers.by_language import reduced_coverage_message
 from amussis.base.coercions import coerce_mapping
-from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize
+from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
 from amussis.engine._state.filtering import open_scope_breakdown
 from amussis.engine._state.schema import work_items_of
@@ -115,7 +116,7 @@ def print_scan_metrics(state: dict) -> None:
 
 
 def print_scan_completeness(state: dict) -> None:
-    """Warn when one or more language scans were partial."""
+    """Warn when one or more language scans were partial or coverage was reduced."""
     completeness = coerce_mapping(state.get("scan_completeness"))
     incomplete = [lang for lang, status in completeness.items() if status != "full"]
     if incomplete:
@@ -125,6 +126,12 @@ def print_scan_completeness(state: dict) -> None:
                 "yellow",
             )
         )
+    # The caveat sits beside the completeness line on purpose: both answer
+    # "how much of this scan actually ran?". A fully covered state prints
+    # nothing, so a clean scan keeps its quiet summary.
+    reduced_message = reduced_coverage_message(state.get("scan_coverage"))
+    if reduced_message:
+        print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))
 
 
 def print_open_scope_breakdown(state: dict) -> None:

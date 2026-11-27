@@ -19,7 +19,6 @@ from amussis.base.output.terminal import log
 from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.shared_phases_helpers import (
-    _coverage_to_dict,
     _record_detector_coverage,
 )
 from amussis.languages._framework.base.smell_contracts import normalize_smell_matches
@@ -91,16 +90,6 @@ def _record_grammar_unavailable(
     )
     _record_detector_coverage(lang, record)
 
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict)
-        and entry.get("detector") == detector
-        and entry.get("reason") == GRAMMAR_UNAVAILABLE_REASON
-        and grammar in str(entry.get("summary", ""))
-        for entry in warnings
-    ):
-        warnings.append(_coverage_to_dict(record))
-
 def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
     """Report files the tree-sitter cache could not read as one coverage gap.
 
@@ -145,16 +134,6 @@ def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
         reason="unreadable_file",
     )
     _record_detector_coverage(lang, record)
-
-    # The persisted scan-level `warnings` list is built from `coverage_warnings`,
-    # not from `detector_coverage`; the sibling framework/tool recorders write
-    # both, so a gap visible in one channel is visible in the other.
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict) and entry.get("detector") == _PARSE_COVERAGE_DETECTOR
-        for entry in warnings
-    ):
-        warnings.append(_coverage_to_dict(record))
 
 # ── Phase factories ────────────────────────────────────────
 
@@ -269,7 +248,7 @@ def make_ast_smells_phase(
         _record_parse_read_failures(lang)
         return issues, potentials
 
-    return DetectorPhase("AST smells", run)
+    return DetectorPhase("AST smells", run, detector_ids=("smells",))
 
 
 def make_cohesion_phase(
@@ -338,7 +317,9 @@ def make_cohesion_phase(
         _record_parse_read_failures(lang)
         return issues, potentials
 
-    return DetectorPhase("Responsibility cohesion", run)
+    return DetectorPhase(
+        "Responsibility cohesion", run, detector_ids=("responsibility_cohesion",)
+    )
 
 
 def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
@@ -397,7 +378,7 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         _record_parse_read_failures(lang)
         return issues, potentials
 
-    return DetectorPhase("Unused imports", run)
+    return DetectorPhase("Unused imports", run, detector_ids=("unused",))
 
 
 # ── Convenience: all tree-sitter phases for a named language ──

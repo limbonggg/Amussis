@@ -59,7 +59,13 @@ def _init_template(
         "            entry_patterns=[],\n"
         "            barrel_names=set(),\n"
         "            phases=[\n"
-        '                DetectorPhase("Placeholder", _phase_placeholder),\n'
+        "                # Declare the detector ids this phase can emit so a crash\n"
+        "                # publishes reduced coverage instead of looking clean.\n"
+        "                DetectorPhase(\n"
+        '                    "Placeholder",\n'
+        "                    _phase_placeholder,\n"
+        '                    detector_ids=("placeholder",),\n'
+        "                ),\n"
         "                detector_phase_test_coverage(),\n"
         "                detector_phase_security(),\n"
         "                *shared_subjective_duplicates_tail(),\n"

@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 18 -->
+<!-- amussis-skill-version: 20 -->
 
 # Amussis
 

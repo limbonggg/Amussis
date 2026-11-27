@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.output.terminal import log as _log
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+)
 from amussis.languages._framework.base.types import (
+    DetectorCoverageStatus,
     DetectorPhase,
     LangRuntimeContract,
 )
@@ -44,38 +48,18 @@ def _record_capability_degradation(
     summary = (
         f"Skipped {detector} framework rule '{rule_id}' (missing: {', '.join(missing)})."
     )
-    record = {
-        "detector": detector,
-        "status": "reduced",
-        "confidence": 0.5,
-        "summary": summary,
-        "impact": "Some framework-specific issues may be under-reported for this scan.",
-        "remediation": "Enable the required language capabilities and rerun scan.",
-        "tool": "",
-        "reason": "missing_capability",
-    }
-    detector_coverage = getattr(lang, "detector_coverage", None)
-    if isinstance(detector_coverage, dict):
-        existing = detector_coverage.get(detector)
-        if isinstance(existing, dict):
-            merged = dict(existing)
-            merged["status"] = "reduced"
-            merged["confidence"] = min(float(existing.get("confidence", 1.0)), 0.5)
-            merged_summary = str(merged.get("summary", "") or "").strip()
-            if merged_summary and summary not in merged_summary:
-                merged["summary"] = f"{merged_summary} | {summary}"
-            elif not merged_summary:
-                merged["summary"] = summary
-            detector_coverage[detector] = merged
-        else:
-            detector_coverage[detector] = dict(record)
-
-    coverage_warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(coverage_warnings, list):
-        if not any(
-            isinstance(entry, dict) and entry.get("detector") == detector for entry in coverage_warnings
-        ):
-            coverage_warnings.append(dict(record))
+    _record_detector_coverage(
+        lang,
+        DetectorCoverageStatus(
+            detector=detector,
+            status="reduced",
+            confidence=0.5,
+            summary=summary,
+            impact="Some framework-specific issues may be under-reported for this scan.",
+            remediation="Enable the required language capabilities and rerun scan.",
+            reason="missing_capability",
+        ),
+    )
 
 
 def _run_scanner_rules(
@@ -131,7 +115,7 @@ def _framework_smells_phase(spec: FrameworkSpec) -> DetectorPhase:
         )
         return issues, ({spec.id: potential} if potential > 0 else {})
 
-    return DetectorPhase(label, run)
+    return DetectorPhase(label, run, detector_ids=(spec.id,))
 
 
 def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> DetectorPhase:
@@ -160,7 +144,12 @@ def _framework_tool_phase(spec: FrameworkSpec, tool: ToolIntegration) -> Detecto
         )
         return resolved_phase.run(scan_root, lang)
 
-    return DetectorPhase(tool_phase.label, run, slow=tool_phase.slow)
+    return DetectorPhase(
+        tool_phase.label,
+        run,
+        slow=tool_phase.slow,
+        detector_ids=tool_phase.detector_ids,
+    )
 
 
 def framework_phases(lang_name: str) -> list[DetectorPhase]:

@@ -385,3 +385,155 @@ def test_all_treesitter_phases_excludes_imports_when_no_import_query():
     assert "AST smells" in labels
     assert "Responsibility cohesion" in labels
     assert "Unused imports" not in labels
+
+
+# ── Shipped phase metadata ────────────────────────────────────
+
+
+def test_every_shipped_phase_declares_the_detector_ids_it_emits():
+    """Invariant 1 at the phase layer: a crashed phase must name real ids.
+
+    The ids are what ``record_phase_failure`` publishes coverage under, so a
+    shipped phase that omits them would let its crash look clean. Every phase
+    here is instantiated from its shipped factory or config directly -- never
+    through ``available_langs()`` -- so import-order mutation of the global
+    plugin registry cannot change what this audit sees. The expected ids are
+    the phases' own emitted potential keys, not registry membership: generic
+    tool/framework ids (``golangci_lint``, ``astro``, ...) are not in the
+    static detector catalog and adding them is a non-goal.
+    """
+    from amussis.languages._framework.frameworks.phases import framework_phases
+    from amussis.languages._framework.generic_parts.tool_factories import (
+        make_tool_phase,
+    )
+    from amussis.languages._framework.generic_support.structural import (
+        _make_coupling_phase,
+        _make_structural_phase,
+    )
+    from amussis.languages._framework.treesitter import JS_SPEC
+    from amussis.languages._framework.treesitter.phases import (
+        make_ast_smells_phase,
+        make_cohesion_phase,
+        make_unused_imports_phase,
+    )
+    from amussis.languages.csharp import CSharpConfig
+    from amussis.languages.cxx import CxxConfig
+    from amussis.languages.dart import DartConfig
+    from amussis.languages.gdscript import GdscriptConfig
+    from amussis.languages.go import GoConfig
+    from amussis.languages.python import PythonConfig
+    from amussis.languages.rust import RustConfig
+    from amussis.languages.typescript import TypeScriptConfig
+
+    # Shared factories: one phase per detector family.
+    expected_shared = {
+        "Test coverage": {"test_coverage"},
+        "Security": {"security"},
+        "Signature analysis": {"signature"},
+        "Subjective review": {"subjective_review"},
+        "Duplicates": {"dupes"},
+        "Boilerplate duplication": {"boilerplate_duplication"},
+    }
+    shared = [factory() for factory in SHARED_PHASE_FACTORIES.values()]
+    assert {phase.label: set(phase.detector_ids) for phase in shared} == expected_shared
+
+    tail = shared_subjective_duplicates_tail()
+    assert [phase.label for phase in tail] == [
+        "Subjective review",
+        "Boilerplate duplication",
+        "Duplicates",
+    ]
+    assert all(
+        set(phase.detector_ids) == expected_shared[phase.label] for phase in tail
+    )
+
+    # Generic factories. The generic structural phase emits flat-directory
+    # findings but never prop findings; only the Python/TS dedicated phases
+    # add ``props``.
+    for phase in (_make_structural_phase(), _make_structural_phase(JS_SPEC)):
+        assert set(phase.detector_ids) == {"structural", "flat_dirs"}
+    assert set(_make_coupling_phase(lambda _path: {}).detector_ids) == {
+        "single_use",
+        "cycles",
+        "orphaned",
+    }
+    tool_phase = make_tool_phase(
+        "golangci-lint", "golangci-lint", "golangci", "golangci_lint", 2
+    )
+    assert tool_phase.detector_ids == ("golangci_lint",)
+
+    treesitter = {
+        phase.label: set(phase.detector_ids)
+        for phase in (
+            make_ast_smells_phase(JS_SPEC),
+            make_cohesion_phase(JS_SPEC),
+            make_unused_imports_phase(JS_SPEC),
+        )
+    }
+    assert treesitter == {
+        "AST smells": {"smells"},
+        "Responsibility cohesion": {"responsibility_cohesion"},
+        "Unused imports": {"unused"},
+    }
+
+    # Framework wrappers copy their wrapped phase's metadata; no id is lost.
+    assert {
+        phase.label: set(phase.detector_ids)
+        for phase in framework_phases("typescript")
+    } == {
+        "Next.js framework smells": {"nextjs"},
+        "Next.js lint": {"next_lint"},
+        "Astro framework smells": {"astro"},
+        "Svelte framework smells": {"svelte"},
+        "Vue framework smells": {"vue"},
+    }
+
+    # Every phase in a shipped full-language config declares ids.
+    configs = [
+        PythonConfig(),
+        TypeScriptConfig(),
+        RustConfig(),
+        GoConfig(),
+        CSharpConfig(),
+        CxxConfig(),
+        DartConfig(),
+        GdscriptConfig(),
+    ]
+    undeclared = [
+        f"{config.name}:{phase.label}"
+        for config in configs
+        for phase in config.phases
+        if not phase.detector_ids
+    ]
+    assert undeclared == []
+
+    # Exact structural ids, including the two dedicated phases that emit props.
+    for config in (PythonConfig(), TypeScriptConfig()):
+        structural = next(
+            phase for phase in config.phases if phase.label == "Structural analysis"
+        )
+        assert set(structural.detector_ids) == {
+            "structural",
+            "flat_dirs",
+            "props",
+        }, config.name
+    for config in (
+        RustConfig(),
+        GoConfig(),
+        CSharpConfig(),
+        CxxConfig(),
+        DartConfig(),
+        GdscriptConfig(),
+    ):
+        structural = next(
+            phase for phase in config.phases if phase.label == "Structural analysis"
+        )
+        assert set(structural.detector_ids) == {
+            "structural",
+            "flat_dirs",
+        }, config.name
+
+    # The field stays additive: a third-party phase may omit metadata and
+    # keeps the legacy label-keyed failure record.
+    custom = DetectorPhase("Custom detector", lambda _path, _lang: ([], {}))
+    assert custom.detector_ids == ()

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from amussis import state as state_mod
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+    normalize_coverage_record,
+)
 from amussis.languages.framework import DetectorCoverageRecord, LangRun
 
 
@@ -44,48 +48,14 @@ def _coerce_text(value: object) -> str:
     return str(value or "").strip()
 
 
-def _coverage_payload_dict(raw: object) -> dict | None:
-    if raw is None:
-        return None
-    if hasattr(raw, "__dataclass_fields__"):
-        return {
-            key: getattr(raw, key)
-            for key in getattr(raw, "__dataclass_fields__", {})
-            if hasattr(raw, key)
-        }
-    if isinstance(raw, dict):
-        return dict(raw)
-    return None
-
-
 def normalize_coverage_warning(raw: object) -> DetectorCoverageRecord | None:
-    """Normalize runtime coverage payloads to a stable typed shape."""
-    payload = _coverage_payload_dict(raw)
-    if payload is None:
-        return None
+    """Normalize runtime coverage payloads to a stable typed shape.
 
-    detector = _coerce_text(payload.get("detector"))
-    if not detector:
-        return None
-
-    status = _coerce_text(payload.get("status", "full")).lower() or "full"
-    confidence = coerce_float(payload.get("confidence"), default=1.0)
-    summary = _coerce_text(payload.get("summary"))
-    impact = _coerce_text(payload.get("impact"))
-    remediation = _coerce_text(payload.get("remediation"))
-    tool = _coerce_text(payload.get("tool"))
-    reason = _coerce_text(payload.get("reason"))
-
-    return {
-        "detector": detector,
-        "status": "reduced" if status == "reduced" or confidence < 1.0 else "full",
-        "confidence": max(0.0, min(1.0, confidence)),
-        "summary": summary,
-        "impact": impact,
-        "remediation": remediation,
-        "tool": tool,
-        "reason": reason,
-    }
+    The canonical implementation lives with the recorder, so the runtime write
+    and the persisted projection cannot drift apart about what ``reduced``
+    means.
+    """
+    return normalize_coverage_record(raw)
 
 
 def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
@@ -122,55 +92,83 @@ def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
 
 
 def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverageRecord]:
-    """Collect preflight scan-coverage warnings and seed runtime coverage state."""
+    """Seed runtime coverage from preflight records and rebuild warnings.
+
+    Prerequisites go through the same recorder phases use, so a prerequisite
+    and a later phase loss for one detector merge into one canonical record
+    instead of becoming two. The warning list is rebuilt in place -- the scan
+    runtime holds this list as its preflight channel -- from every reduced
+    record in the map, including records written before seeding.
+    """
     if lang is None:
         return []
 
-    warnings: list[DetectorCoverageRecord] = []
-    raw_entries = lang.scan_coverage_prerequisites()
-    for raw in raw_entries:
-        normalized = normalize_coverage_warning(raw)
+    coverage_map = getattr(lang, "detector_coverage", None)
+    warnings = getattr(lang, "coverage_warnings", None)
+    if not isinstance(coverage_map, dict):
+        return warnings if isinstance(warnings, list) else []
+
+    existing = list(coverage_map.items())
+    coverage_map.clear()
+    for detector, payload in existing:
+        normalized = normalize_coverage_record(payload)
         if normalized is None:
             continue
-        detector = str(normalized.get("detector", "")).strip()
-        if detector:
-            lang.detector_coverage[detector] = dict(normalized)
-        if normalized.get("status") == "reduced":
-            warnings.append(dict(normalized))
-    lang.coverage_warnings = warnings
-    return warnings
+        normalized["detector"] = _coerce_text(detector) or normalized["detector"]
+        _record_detector_coverage(lang, normalized)
+
+    for raw in lang.scan_coverage_prerequisites():
+        _record_detector_coverage(lang, raw)
+
+    projected: list[DetectorCoverageRecord] = [
+        dict(payload)
+        for payload in coverage_map.values()
+        if isinstance(payload, dict) and payload.get("status") == "reduced"
+    ]
+    if isinstance(warnings, list):
+        warnings[:] = projected
+        return warnings
+    return projected
 
 
 def persist_scan_coverage(
     state: state_mod.StateModel,
     lang: LangRun | None,
 ) -> None:
-    """Persist detector coverage confidence for the active language scan."""
+    """Persist detector coverage confidence for the active language scan.
+
+    ``detectors`` is canonical and keyed by detector id: every payload is
+    normalized and stamped with its map key. ``warnings`` is derived here as
+    copies of the reduced records in insertion order -- the runtime warning
+    list is never persisted, so a stale, duplicate, or orphan entry cannot
+    outlive the canonical record it was supposed to mirror.
+    """
     if lang is None:
         return
 
     detectors: dict[str, DetectorCoverageRecord] = {}
-    for detector, payload in lang.detector_coverage.items():
-        normalized = normalize_coverage_warning(payload)
-        if normalized is None:
-            continue
-        detectors[str(detector)] = normalized
+    coverage_map = getattr(lang, "detector_coverage", None)
+    if isinstance(coverage_map, dict):
+        for detector, payload in coverage_map.items():
+            normalized = normalize_coverage_warning(payload)
+            if normalized is None:
+                continue
+            detector_id = _coerce_text(detector) or _coerce_text(
+                normalized.get("detector")
+            )
+            if not detector_id:
+                continue
+            normalized["detector"] = detector_id
+            detectors[detector_id] = normalized
 
-    warnings: list[DetectorCoverageRecord] = []
-    for warning in lang.coverage_warnings:
-        normalized_warning = normalize_coverage_warning(warning)
-        if normalized_warning is not None and normalized_warning.get("status") == "reduced":
-            warnings.append(normalized_warning)
-
-    reduced_entries = [
-        payload
+    warnings: list[DetectorCoverageRecord] = [
+        payload.copy()
         for payload in detectors.values()
         if payload.get("status") == "reduced"
     ]
-    if reduced_entries:
+    if warnings:
         confidence = min(
-            coerce_float(entry.get("confidence"), default=1.0)
-            for entry in reduced_entries
+            coerce_float(entry.get("confidence"), default=1.0) for entry in warnings
         )
         status = "reduced"
     else:

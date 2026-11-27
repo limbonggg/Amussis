@@ -31,7 +31,6 @@ from amussis.languages._framework.base.structural import (
 )
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
-    _sync_coverage_warning,
 )
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
@@ -79,9 +78,6 @@ def _record_grammar_unavailable(
     must therefore name only the signals *it* lost: an "X findings are
     unaffected" clause is false whenever the sibling record reports X missing.
     """
-    if not isinstance(getattr(lang, "detector_coverage", None), dict):
-        return
-
     grammar = str(error.grammar)
     cause = f" ({error.cause})" if error.cause is not None else ""
     record = DetectorCoverageStatus(
@@ -104,7 +100,7 @@ def _record_grammar_unavailable(
         reason=_COMPLEXITY_GRAMMAR_UNAVAILABLE_REASON,
     )
     _record_detector_coverage(lang, record)
-    _sync_coverage_warning(lang, STRUCTURAL_COVERAGE_DETECTOR)
+
 
 def _detect_complexity_with_coverage(
     path: Path,

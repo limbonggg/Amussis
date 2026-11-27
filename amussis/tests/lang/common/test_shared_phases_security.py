@@ -35,6 +35,7 @@ def _lang_stub(*, files_scanned: int):
             files_scanned=files_scanned,
         ),
         detector_coverage={},
+        coverage_warnings=[],
     )
 
 
@@ -81,6 +82,8 @@ def test_phase_security_records_reduced_coverage_for_unreadable_files(
     coverage = lang.detector_coverage["security"]
     assert coverage["status"] != "full"
     assert coverage["reason"] == "unreadable_files"
+    # The warning channel carries one copy of the same reduced record.
+    assert lang.coverage_warnings == [coverage]
     err = capsys.readouterr().err
     assert "1 unreadable file" in err
     # The all-unreadable case used to print "security: clean (0 files scanned)".
@@ -104,6 +107,7 @@ def test_phase_security_partial_skip_lowers_coverage_confidence(tmp_path, capsys
     coverage = lang.detector_coverage["security"]
     assert coverage["status"] == "reduced"
     assert coverage["confidence"] == 0.5
+    assert lang.coverage_warnings == [coverage]
     err = capsys.readouterr().err
     assert "1 unreadable file" in err
     assert "clean (" not in err
@@ -127,7 +131,9 @@ def test_phase_security_keeps_skip_count_when_lang_detector_scanned_more(
 
     assert issues == []
     assert potentials == {"security": 5}
-    assert lang.detector_coverage["security"]["status"] == "reduced"
+    coverage = lang.detector_coverage["security"]
+    assert coverage["status"] == "reduced"
+    assert lang.coverage_warnings == [coverage]
     assert "1 unreadable file" in capsys.readouterr().err
 
 def test_phase_security_stays_full_when_every_file_was_read(tmp_path, capsys):
@@ -143,5 +149,8 @@ def test_phase_security_stays_full_when_every_file_was_read(tmp_path, capsys):
     )
 
     assert issues == []
-    assert lang.detector_coverage["security"]["status"] == "full"
+    coverage = lang.detector_coverage["security"]
+    assert coverage["status"] == "full"
+    # A full record is not a gap: it appears only in the canonical map.
+    assert lang.coverage_warnings == []
     assert "unreadable" not in capsys.readouterr().err

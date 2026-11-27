@@ -42,7 +42,7 @@ generic_tool_lang(
     external_test_dirs=["tests/testthat"],
     test_file_extensions=[".R", ".r"],
     custom_phases=[
-        DetectorPhase("R code smells", phase_smells),
+        DetectorPhase("R code smells", phase_smells, detector_ids=("smells",)),
     ],
     test_coverage_module=r_test_coverage_hooks,
 )

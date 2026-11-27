@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +15,15 @@ from amussis.base.output.terminal import log
 from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
+    DetectorCoverageRecord,
     DetectorCoverageStatus,
     DetectorEntry,
+    DetectorPhase,
     LangRuntimeContract,
+)
+from amussis.languages._framework.base.types_shared import (
+    CoverageStatus,
+    PHASE_FAILURE_REASON,
 )
 from amussis.state_io import Issue
 
@@ -280,92 +286,276 @@ def _coverage_to_dict(coverage: DetectorCoverageStatus) -> dict[str, Any]:
     }
 
 
+def _coverage_payload_dict(raw: object) -> dict[str, Any] | None:
+    """Return a plain mapping for a typed or legacy coverage payload."""
+    if raw is None:
+        return None
+    if hasattr(raw, "__dataclass_fields__"):
+        return {
+            key: getattr(raw, key)
+            for key in getattr(raw, "__dataclass_fields__", {})
+            if hasattr(raw, key)
+        }
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    return None
+
+
+def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
+    """Normalize one coverage payload onto the canonical record shape.
+
+    This is the single normalization the runtime recorder and the persisted
+    projection both use, so ``reduced`` means the same thing before and after a
+    scan is written. Status is compared case- and whitespace-insensitively; a
+    ``full`` record whose confidence is below 1.0 is downgraded to ``reduced``,
+    exactly like a detector that admitted it only partially ran. A payload with
+    no detector id is unidentifiable and reads as ``None``.
+    """
+    payload = _coverage_payload_dict(raw)
+    if payload is None:
+        return None
+
+    detector = str(payload.get("detector") or "").strip()
+    if not detector:
+        return None
+
+    status = str(payload.get("status") or "full").strip().lower() or "full"
+    confidence = coerce_confidence(payload.get("confidence"))
+    normalized_status: CoverageStatus = (
+        "reduced" if status == "reduced" or confidence < 1.0 else "full"
+    )
+    return {
+        "detector": detector,
+        "status": normalized_status,
+        "confidence": confidence,
+        "summary": str(payload.get("summary") or "").strip(),
+        "impact": str(payload.get("impact") or "").strip(),
+        "remediation": str(payload.get("remediation") or "").strip(),
+        "tool": str(payload.get("tool") or "").strip(),
+        "reason": str(payload.get("reason") or "").strip(),
+    }
+
+
+def _coverage_is_reduced(payload: dict[str, Any]) -> bool:
+    return str(payload.get("status") or "").strip().lower() == "reduced"
+
+
 def _merge_detector_coverage(
     existing: dict[str, Any],
     incoming: dict[str, Any],
 ) -> dict[str, Any]:
+    """Merge one detector's coverage without losing either loss.
+
+    A detector that lost coverage twice keeps one record that says so: reduced
+    if either contributor was reduced, the lowest confidence seen, and every
+    non-empty explanation retained. Explanatory text is combined without
+    repeating one value inside another, so recording the same loss twice stays
+    idempotent.
+    """
     merged = dict(existing)
-    merged["status"] = (
-        "reduced"
-        if str(existing.get("status", "full")) == "reduced"
-        or str(incoming.get("status", "full")) == "reduced"
-        else "full"
+    confidence = min(
+        coerce_confidence(existing.get("confidence")),
+        coerce_confidence(incoming.get("confidence")),
     )
-    merged["confidence"] = round(
-        min(
-            coerce_confidence(existing.get("confidence")),
-            coerce_confidence(incoming.get("confidence")),
-        ),
-        2,
+    reduced = (
+        _coverage_is_reduced(existing)
+        or _coverage_is_reduced(incoming)
+        or confidence < 1.0
     )
+    merged["status"] = "reduced" if reduced else "full"
+    merged["confidence"] = round(confidence, 2)
 
     for key in ("summary", "impact", "remediation", "tool", "reason"):
         current = str(merged.get(key, "") or "").strip()
         update = str(incoming.get(key, "") or "").strip()
-        if update and not current:
+        if not update:
+            continue
+        if not current:
             merged[key] = update
-        elif update and current and update not in current:
+        elif update in current:
+            merged[key] = current
+        elif current in update:
+            merged[key] = update
+        else:
             merged[key] = f"{current} | {update}"
     return merged
 
 
-def _record_detector_coverage(
-    lang: LangRuntimeContract,
-    coverage: DetectorCoverageStatus | None,
+def _publish_coverage_warning(
+    warnings: list[Any],
+    detector: str,
+    record: dict[str, Any],
 ) -> None:
-    """Merge one coverage record into ``lang.detector_coverage`` by detector id.
+    """Make the runtime warning list carry exactly one copy of a reduced record.
 
-    The mapping is keyed by the registered detector id, so a second record for
-    the same detector merges into the first instead of opening a new entry.
-    Callers that publish such a second record follow this with
-    :func:`_sync_coverage_warning`, so the two channels keep one record each.
+    Mutates the list in place: the scan runtime holds this list as its preflight
+    channel, so rebinding it would leave readers on a stale list. A reduced
+    record replaces its first matching entry and removes later duplicates; a
+    full record removes every entry for the detector.
     """
-    if coverage is None:
+    matches = [
+        index
+        for index, entry in enumerate(warnings)
+        if isinstance(entry, dict)
+        and str(entry.get("detector") or "").strip() == detector
+    ]
+    if not _coverage_is_reduced(record):
+        for index in reversed(matches):
+            del warnings[index]
         return
-    normalized = _coverage_to_dict(coverage)
-    detector = str(normalized.get("detector", "")).strip()
+    payload = dict(record)
+    if matches:
+        warnings[matches[0]] = payload
+        for index in reversed(matches[1:]):
+            del warnings[index]
+    else:
+        warnings.append(payload)
+
+
+def _record_detector_coverage(
+    lang: LangRuntimeContract | None,
+    coverage: DetectorCoverageStatus | DetectorCoverageRecord | Mapping[str, Any] | None,
+) -> None:
+    """Merge one coverage record into the runtime's canonical coverage state.
+
+    This is the only runtime writer of ``detector_coverage`` and
+    ``coverage_warnings``. It accepts the typed status, a legacy dataclass, or
+    a mapping, normalizes it, merges by the registered detector id, and
+    publishes the merged reduced record to the warning channel in place -- so
+    the two channels cannot disagree about one detector.
+
+    Partial runtimes are tolerated: a missing/non-mapping ``detector_coverage``
+    is a no-op (there is no canonical channel to write), and a missing/non-list
+    ``coverage_warnings`` still keeps the canonical map write.
+    """
+    if lang is None:
+        return
+    coverage_map = getattr(lang, "detector_coverage", None)
+    if not isinstance(coverage_map, dict):
+        return
+
+    if isinstance(coverage, DetectorCoverageStatus):
+        normalized = normalize_coverage_record(_coverage_to_dict(coverage))
+    else:
+        normalized = normalize_coverage_record(coverage)
+    if normalized is None:
+        return
+
+    detector = str(normalized.get("detector") or "").strip()
     if not detector:
         return
-    existing = lang.detector_coverage.get(detector)
-    if isinstance(existing, dict):
-        lang.detector_coverage[detector] = _merge_detector_coverage(existing, normalized)
-    else:
-        lang.detector_coverage[detector] = normalized
+    normalized["detector"] = detector
 
+    existing = coverage_map.get(detector)
+    merged = (
+        _merge_detector_coverage(existing, normalized)
+        if isinstance(existing, dict)
+        else normalized
+    )
+    merged["detector"] = detector
+    coverage_map[detector] = merged
 
-def _sync_coverage_warning(lang: LangRuntimeContract, detector: str) -> None:
-    """Publish the merged ``detector_coverage`` entry on ``coverage_warnings``.
-
-    Both channels report the same gaps, so they must report the same number of
-    records. ``detector_coverage`` is keyed by detector id, which means a second
-    record for one detector merges into the first; the warnings list has to
-    follow that identity instead of appending a second entry. An existing entry
-    is replaced with the merged payload, so the later record's loss is published
-    rather than dropped. Only a ``reduced`` entry is a warning -- a full record
-    is not a gap.
-
-    Call this right after ``_record_detector_coverage`` for a detector whose
-    records are written from more than one site. It is not folded into that
-    recorder because the recorder also serves detectors published only through
-    ``detector_coverage`` (the review phase's security, test-coverage and
-    signature gaps); changing what the runtime list and the persisted
-    ``scan_coverage.warnings`` carry for those is a separate decision.
-    """
     warnings = getattr(lang, "coverage_warnings", None)
-    coverage = getattr(lang, "detector_coverage", None)
-    if not isinstance(warnings, list) or not isinstance(coverage, dict):
+    if isinstance(warnings, list):
+        _publish_coverage_warning(warnings, detector, merged)
+
+
+_PHASE_FAILURE_IMPACT = (
+    "Findings this phase would have reported are missing from this scan."
+)
+_PHASE_FAILURE_REMEDIATION = (
+    "Rerun `amussis scan`; if the phase fails again, report it."
+)
+
+
+def _phase_failure_detail(exc: BaseException) -> str:
+    """Render an exception as one short line naming its type and message."""
+    message = " ".join(str(exc).split())
+    if len(message) > 200:
+        message = message[:197] + "..."
+    name = type(exc).__name__
+    return f"{name}: {message}" if message else name
+
+
+def _phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
+    """Return the registered ids a crashed phase can emit, defensively.
+
+    Third-party phase metadata is input: ``None``, a bare string, or a
+    non-iterable must not turn one crash into a second crash inside the scan's
+    isolation boundary. Non-string entries are dropped, ids are stripped, and
+    order is preserved.
+    """
+    declared = getattr(phase, "detector_ids", ())
+    if declared is None:
+        declared = ()
+    if isinstance(declared, str):
+        declared = (declared,)
+    try:
+        raw_ids = tuple(declared)
+    except TypeError:
+        raw_ids = ()
+    ids: list[str] = []
+    for raw in raw_ids:
+        if not isinstance(raw, str):
+            continue
+        detector = raw.strip()
+        if detector and detector not in ids:
+            ids.append(detector)
+    return tuple(ids)
+
+
+def record_phase_failure(
+    lang: LangRuntimeContract | None,
+    phase: DetectorPhase,
+    exc: BaseException,
+) -> None:
+    """Record a crashed detector phase as a gap in every channel it owned.
+
+    One human failure entry goes on the runtime's phase ledger -- per phase, not
+    per detector, so a phase that can emit several ids still reads as one
+    crash. Coverage is recorded against each registered detector id the phase
+    declared, because those are the ids the merge guard and the persisted
+    coverage map understand; a phase that omits the metadata keeps the legacy
+    label-key record rather than failing.
+
+    The write is synchronous: the scan calls this at the isolation boundary
+    before running the next phase, so a sibling's later success cannot
+    corroborate absence for the crashed phase's detectors.
+    """
+    if lang is None:
         return
-    merged = coverage.get(detector)
-    if not isinstance(merged, dict):
-        return
-    if str(merged.get("status", "full")).strip().lower() != "reduced":
-        return
-    payload = dict(merged)
-    for index, entry in enumerate(warnings):
-        if isinstance(entry, dict) and str(entry.get("detector", "")).strip() == detector:
-            warnings[index] = payload
-            return
-    warnings.append(payload)
+
+    label = str(getattr(phase, "label", phase) or "").strip() or "unknown phase"
+    detail = _phase_failure_detail(exc)
+    summary = f"Detector phase '{label}' failed with {detail}."
+    failure: dict[str, Any] = {
+        "detector": label,
+        "status": "reduced",
+        "confidence": 0.0,
+        "summary": summary,
+        "impact": _PHASE_FAILURE_IMPACT,
+        "remediation": _PHASE_FAILURE_REMEDIATION,
+        "tool": "",
+        "reason": PHASE_FAILURE_REASON,
+    }
+    ledger = getattr(lang, "phase_failures", None)
+    if isinstance(ledger, list):
+        ledger.append(dict(failure))
+
+    detector_ids = _phase_detector_ids(phase) or (label,)
+    for detector in detector_ids:
+        _record_detector_coverage(
+            lang,
+            DetectorCoverageStatus(
+                detector=detector,
+                status="reduced",
+                confidence=0.0,
+                summary=summary,
+                impact=_PHASE_FAILURE_IMPACT,
+                remediation=_PHASE_FAILURE_REMEDIATION,
+                reason=PHASE_FAILURE_REASON,
+            ),
+        )
 
 
 __all__ = [
@@ -376,5 +566,6 @@ __all__ = [
     "_log_phase_summary",
     "_merge_detector_coverage",
     "_record_detector_coverage",
-    "_sync_coverage_warning",
+    "normalize_coverage_record",
+    "record_phase_failure",
 ]

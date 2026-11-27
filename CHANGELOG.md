@@ -25,6 +25,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   supplemental ruff smell run as a clean detector. Refusals publish reduced
   coverage with remediation, omit an unmeasured denominator, and cannot
   auto-resolve or verify findings by absence.
+- Machine-readable scan coverage now publishes one warning per reduced detector,
+  identical to its canonical `scan_coverage.detectors` record. Repeated losses
+  for one detector merge into a single warning and full detectors emit none, so
+  `scan_coverage.warnings` no longer reports missing, duplicate, or stale gaps.
+  No scoring weight, formula, or confidence policy changed; preventing a prior
+  false auto-resolution can correctly leave that finding open.
+- Coverage gaps no longer disappear between scan and status. A crashed phase
+  records reduced coverage under its registered detector ids instead of its
+  display label, an unavailable jscpd run records reduced
+  `boilerplate_duplication` with no potential, and `status` re-emits the
+  persisted `scan_coverage`/`score_confidence` in its `query.json` and both
+  `--json` forms and prints a reduced-coverage caveat. Third-party phases that
+  declare no ids keep the legacy label fallback.
+- First-scan narrative headlines count only scored dimensions that actually
+  contain open issues, instead of the three lowest-scoring dimensions (normally
+  unassessed subjective placeholders), and use honest zero- and
+  one-dimension wording.
 
 
 ## [0.1.1] - 2026-11-27

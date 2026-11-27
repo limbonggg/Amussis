@@ -102,20 +102,62 @@ class PythonConfig(LangConfig):
             entry_patterns=PY_ENTRY_PATTERNS,
             barrel_names={"__init__.py"},
             phases=[
-                DetectorPhase("Unused (ruff)", phase_unused),
-                DetectorPhase("Structural analysis", phase_structural),
-                DetectorPhase("Responsibility cohesion", phase_responsibility_cohesion),
-                DetectorPhase("Coupling + cycles + orphaned", phase_coupling),
-                DetectorPhase("Uncalled functions", phase_uncalled_functions),
+                DetectorPhase(
+                    "Unused (ruff)", phase_unused, detector_ids=("unused",)
+                ),
+                DetectorPhase(
+                    "Structural analysis",
+                    phase_structural,
+                    detector_ids=("structural", "flat_dirs", "props"),
+                ),
+                DetectorPhase(
+                    "Responsibility cohesion",
+                    phase_responsibility_cohesion,
+                    detector_ids=("responsibility_cohesion",),
+                ),
+                DetectorPhase(
+                    "Coupling + cycles + orphaned",
+                    phase_coupling,
+                    detector_ids=(
+                        "single_use",
+                        "cycles",
+                        "orphaned",
+                        "facade",
+                        "coupling",
+                    ),
+                ),
+                DetectorPhase(
+                    "Uncalled functions",
+                    phase_uncalled_functions,
+                    detector_ids=("uncalled_functions",),
+                ),
                 detector_phase_test_coverage(),
                 detector_phase_signature(),
-                DetectorPhase("Code smells", phase_smells),
-                DetectorPhase("Mutable state", phase_mutable_state),
+                DetectorPhase("Code smells", phase_smells, detector_ids=("smells",)),
+                DetectorPhase(
+                    "Mutable state",
+                    phase_mutable_state,
+                    detector_ids=("global_mutable_config",),
+                ),
                 detector_phase_security(),
-                DetectorPhase("Private imports", phase_private_imports),
-                DetectorPhase("Layer violations", phase_layer_violation),
-                DetectorPhase("Dict key flow", phase_dict_keys),
-                DetectorPhase("Unused enums", phase_unused_enums),
+                DetectorPhase(
+                    "Private imports",
+                    phase_private_imports,
+                    detector_ids=("private_imports",),
+                ),
+                DetectorPhase(
+                    "Layer violations",
+                    phase_layer_violation,
+                    detector_ids=("layer_violation",),
+                ),
+                DetectorPhase(
+                    "Dict key flow", phase_dict_keys, detector_ids=("dict_keys",)
+                ),
+                DetectorPhase(
+                    "Unused enums",
+                    phase_unused_enums,
+                    detector_ids=("unused_enums",),
+                ),
                 *shared_subjective_duplicates_tail(),
             ],
             fixers={},

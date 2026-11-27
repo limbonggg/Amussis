@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
+from amussis.base.coercions import (
+    coerce_confidence,
+    coerce_count,
+    coerce_mapping,
+    coerce_optional_mapping,
+    coerce_percent,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.rounding import display_score
 from amussis.languages.framework import available_langs, get_lang
@@ -50,8 +56,92 @@ def language_score_row(lang_name: str, state: dict) -> dict[str, object]:
         "open": coerce_count(stats.get("open")),
         "scan_count": coerce_count(state.get("scan_count")),
         "last_scan": state.get("last_scan"),
+        # The scan's coverage proof travels with the language row: a consumer
+        # reading the score can tell a full-coverage result from a reduced one
+        # without joining back to ``state-<lang>.json``. ``coerce_optional_mapping``
+        # keeps absent (``null``) distinct from measured-empty (``{}``).
+        "scan_coverage": coerce_optional_mapping(state.get("scan_coverage")),
+        "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "state_file": str(language_state_path(lang_name)),
     }
+
+
+def _coverage_record_is_reduced(record: object) -> bool:
+    """Whether one persisted coverage record reports a reduction.
+
+    The rule is the one ``normalize_coverage_warning`` applies when a record is
+    written: an explicit ``reduced`` status, or a confidence below ``1.0``
+    (persistence normalizes that to ``reduced``). One predicate reads both the
+    language roll-up and every detector record, so the terminal caveat cannot
+    disclose a reduced language while hiding the detector that caused it. A
+    record with no readable status or confidence reads as full: status reports
+    the gaps it can prove, never one invented from corrupt input.
+
+    Only ``scan_coverage`` records are read through this; the
+    ``score_confidence.detectors`` list is a different shape (entries derived
+    from this same data, not a language -> detector map) and must not be
+    handed here.
+    """
+    payload = coerce_mapping(record)
+    status = str(payload.get("status") or "full").strip().lower()
+    if status == "reduced":
+        return True
+    return coerce_confidence(payload.get("confidence"), default=1.0) < 1.0
+
+
+def reduced_coverage_entries(scan_coverage: object) -> dict[str, tuple[str, ...]]:
+    """Reduced languages and the detector ids that reduced them.
+
+    *scan_coverage* is a persisted ``state["scan_coverage"]`` mapping:
+    ``language -> {status, confidence, detectors: {detector_id: record}}``.
+    ``detectors`` is the canonical channel (``warnings`` is a projection a
+    legacy state can leave stale), so ids come from its keys. A language is
+    reported when its roll-up is reduced or when any detector record is; a
+    reduced language whose detector map is missing or empty is still disclosed,
+    without ids, rather than hidden. An absent, full or corrupt mapping answers
+    ``{}``, which is what keeps a fully covered scan quiet.
+    """
+    coverage = coerce_optional_mapping(scan_coverage)
+    if not coverage:
+        return {}
+
+    reduced: dict[str, tuple[str, ...]] = {}
+    for lang_name, raw_entry in coverage.items():
+        entry = coerce_mapping(raw_entry)
+        detectors = coerce_mapping(entry.get("detectors"))
+        reduced_ids: list[str] = []
+        for detector_id, record in detectors.items():
+            detector = str(detector_id).strip()
+            if (
+                detector
+                and detector not in reduced_ids
+                and _coverage_record_is_reduced(record)
+            ):
+                reduced_ids.append(detector)
+        if reduced_ids or _coverage_record_is_reduced(entry):
+            reduced[str(lang_name)] = tuple(reduced_ids)
+    return reduced
+
+
+def reduced_coverage_message(scan_coverage: object) -> str | None:
+    """One human caveat naming reduced languages and detectors, or ``None``.
+
+    Callers print this only when a gap exists; ``None`` for a fully covered (or
+    absent/unreadable) mapping keeps a clean scan quiet. Detector ids are named
+    because a reduced score is qualified only if the reader can see which
+    detectors did not run fully.
+    """
+    entries = reduced_coverage_entries(scan_coverage)
+    if not entries:
+        return None
+    details = "; ".join(
+        f"{lang}: {', '.join(detectors)}" if detectors else lang
+        for lang, detectors in entries.items()
+    )
+    return (
+        f"Reduced coverage ({details}) — "
+        "scores may be optimistic where coverage is incomplete"
+    )
 
 
 _SCORE_KEYS = ("overall_score", "objective_score", "strict_score", "verified_strict_score")
@@ -119,4 +209,6 @@ __all__ = [
     "detect_present_languages",
     "language_score_row",
     "language_state_path",
+    "reduced_coverage_entries",
+    "reduced_coverage_message",
 ]

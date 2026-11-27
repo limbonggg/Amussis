@@ -66,6 +66,25 @@ RUST_RUSTDOC_LABEL = "cargo rustdoc"
 RUST_POLICY_LABEL = "Rust API + cargo policy"
 RUST_SIGNATURE_LABEL = "Signature analysis"
 
+# The policy phase emits one potential/issue id per detector in this table.
+# Keep the ids here (and in DetectorPhase metadata) derived from one source.
+_RUST_POLICY_DETECTORS = (
+    ("rust_import_hygiene", detect_import_hygiene),
+    ("rust_feature_hygiene", detect_feature_hygiene),
+    ("rust_doctest", detect_doctest_hygiene),
+    ("rust_api_convention", detect_public_api_conventions),
+    ("rust_error_boundary", detect_error_boundaries),
+    ("rust_future_proofing", detect_future_proofing),
+    ("rust_thread_safety", detect_thread_safety_contracts),
+    ("rust_async_locking", detect_async_locking),
+    ("rust_drop_safety", detect_drop_safety),
+    ("rust_unsafe_api", detect_unsafe_api_usage),
+)
+
+RUST_POLICY_DETECTOR_IDS = tuple(
+    detector for detector, _ in _RUST_POLICY_DETECTORS
+)
+
 RUST_SIGNATURE_ALLOWLIST = {
     "new",
     "default",
@@ -175,21 +194,9 @@ def phase_custom_policy(
     lang: LangRuntimeContract,
 ) -> tuple[list[Issue], dict[str, int]]:
     """Run Rust-specific API, manifest, and docs policy detectors."""
-    detector_fns = (
-        ("rust_import_hygiene", detect_import_hygiene),
-        ("rust_feature_hygiene", detect_feature_hygiene),
-        ("rust_doctest", detect_doctest_hygiene),
-        ("rust_api_convention", detect_public_api_conventions),
-        ("rust_error_boundary", detect_error_boundaries),
-        ("rust_future_proofing", detect_future_proofing),
-        ("rust_thread_safety", detect_thread_safety_contracts),
-        ("rust_async_locking", detect_async_locking),
-        ("rust_drop_safety", detect_drop_safety),
-        ("rust_unsafe_api", detect_unsafe_api_usage),
-    )
     results: list[Issue] = []
     counts: dict[str, int] = {}
-    for detector, fn in detector_fns:
+    for detector, fn in _RUST_POLICY_DETECTORS:
         entries, total = fn(path)
         entries = filter_entries(lang.zone_map, entries, detector)
         counts[detector] = adjust_potential(lang.zone_map, total)
@@ -268,7 +275,7 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
         ]
         return issues, {detector: len(result.entries)}
 
-    return DetectorPhase(label, run)
+    return DetectorPhase(label, run, detector_ids=(detector,))
 
 
 def tool_phase_clippy():
@@ -308,6 +315,7 @@ __all__ = [
     "RUST_CLIPPY_CMD",
     "RUST_CLIPPY_LABEL",
     "RUST_COMPLEXITY_SIGNALS",
+    "RUST_POLICY_DETECTOR_IDS",
     "RUST_POLICY_LABEL",
     "RUST_RUSTDOC_CMD",
     "RUST_RUSTDOC_LABEL",

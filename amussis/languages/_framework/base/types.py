@@ -48,11 +48,17 @@ class DetectorPhase:
     Each phase runs one or more detectors and returns normalized issues.
     The `run` function handles both detection AND normalization (converting
     raw detector output to issues with tiers/confidence).
+
+    `detector_ids` lists every registered detector id the phase can emit. It is
+    additive and optional, so third-party phase constructors keep working; a
+    phase that omits it keeps the legacy label-keyed coverage record if it
+    crashes.
     """
 
     label: str
     run: Callable[[Path, LangRuntimeContract], tuple[list[DetectorEntry], dict[str, int]]]
     slow: bool = False
+    detector_ids: tuple[str, ...] = ()
 
 
 class LangRuntimeContract(Protocol):
@@ -94,6 +100,7 @@ class LangRuntimeContract(Protocol):
     subjective_assessments: dict[str, Any]
     detector_coverage: dict[str, DetectorCoverageRecord]
     coverage_warnings: list[DetectorCoverageRecord]
+    phase_failures: list[dict[str, Any]]
     semantic_corrections: dict[str, dict[str, str]]
 
     def runtime_setting(self, key: str, default: Any = None) -> Any: ...

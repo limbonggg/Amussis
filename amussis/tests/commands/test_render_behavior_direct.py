@@ -34,6 +34,33 @@ def _request(**overrides) -> render_io.StatusQueryRequest:
             "scan_count": 3,
             "last_scan": "2026-01-01T00:00:00Z",
             "scan_path": None,
+            # The coverage proof a status consumer needs to qualify the score.
+            "scan_coverage": {
+                "python": {
+                    "status": "reduced",
+                    "confidence": 0.5,
+                    "detectors": {
+                        "smells": {
+                            "detector": "smells",
+                            "status": "reduced",
+                            "confidence": 0.5,
+                            "reason": "ruff_unavailable",
+                        }
+                    },
+                    "warnings": [
+                        {
+                            "detector": "smells",
+                            "status": "reduced",
+                            "confidence": 0.5,
+                            "reason": "ruff_unavailable",
+                        }
+                    ],
+                }
+            },
+            "score_confidence": {
+                "confidence": 0.5,
+                "detectors": [{"detector": "smells", "confidence": 0.5}],
+            },
             "work_items": {
                 "naming::src/a.py::1": {
                     "status": "open",
@@ -77,8 +104,9 @@ def _capture_query_payloads(monkeypatch) -> list[dict]:
 
 def test_write_status_query_emits_state_specific_payload(monkeypatch) -> None:
     payloads = _capture_query_payloads(monkeypatch)
+    request = _request()
 
-    render_io.write_status_query(_request())
+    render_io.write_status_query(request)
 
     assert len(payloads) == 1, "write_status_query must emit exactly one query payload"
     payload = payloads[0]
@@ -95,6 +123,12 @@ def test_write_status_query_emits_state_specific_payload(monkeypatch) -> None:
     assert payload["next_command"] == "amussis next --count 5"
     assert payload["scorecard_dimensions"] == [{"name": "naming_quality", "score": 80.0}]
     assert payload["subjective_measures"] == [{"dimension": "naming_quality", "score": 80.0}]
+    # The coverage evidence travels exactly as stored, so a query consumer can
+    # qualify the score without reading state-<lang>.json.
+    assert payload["scan_coverage"] == request.state["scan_coverage"]
+    assert payload["score_confidence"] == request.state["score_confidence"]
+    assert payload["scan_coverage"]["python"]["status"] == "reduced"
+    assert payload["score_confidence"]["confidence"] == 0.5
     # Only the open work item counts, and scan_path=None means everything is in scope.
     assert payload["open_scope"] == {"in_scope": 1, "out_of_scope": 0, "global": 1}
     # No plan supplied -> no plan payload key at all.
@@ -123,6 +157,10 @@ def test_write_status_query_reflects_a_second_state(monkeypatch) -> None:
     assert payload["scan_count"] == 11
     assert payload["overall_score"] == 42.0
     assert payload["last_scan"] is None
+    # The keys are unconditional while absence stays distinguishable from a
+    # measured-empty mapping: ``coerce_optional_mapping(None)`` is ``None``.
+    assert payload["scan_coverage"] is None
+    assert payload["score_confidence"] is None
     assert payload["open_scope"] == {"in_scope": 0, "out_of_scope": 0, "global": 0}
     # Empty narrative falls back to the canonical next command.
     assert payload["next_command"] == "amussis next --count 20"

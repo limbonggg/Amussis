@@ -39,6 +39,9 @@ from amussis.intelligence.narrative.signals import (
     count_open_by_detector as _count_open_by_detector,
 )
 from amussis.intelligence.narrative.signals import (
+    count_open_dimensions as _count_open_dimensions,
+)
+from amussis.intelligence.narrative.signals import (
     history_for_lang as _history_for_lang,
 )
 from amussis.intelligence.narrative.signals import (
@@ -87,6 +90,7 @@ def compute_narrative(
     issues = _scoped_issues(state)
 
     by_detector = _count_open_by_detector(issues)
+    open_dimension_count = _count_open_dimensions(issues)
     badge = _compute_badge_status()
 
     phase = detect_phase(history, strict_score)
@@ -122,6 +126,7 @@ def compute_narrative(
         history,
         open_by_detector=by_detector,
         scan_source=scan_source(state) or None,
+        open_dimension_count=open_dimension_count,
     )
     reminders, updated_reminder_history = compute_reminders(
         state, lang, phase, debt, actions, dimensions, badge, command, config=config

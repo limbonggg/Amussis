@@ -45,6 +45,11 @@ SCORE_KEYS = (
     "verified_strict_score",
 )
 
+#: The coverage evidence keys. Both JSON forms publish them; the plain form and
+#: each by-language row carry the persisted mappings, the by-language envelope
+#: keeps the shared empty defaults.
+COVERAGE_KEYS = ("scan_coverage", "score_confidence")
+
 #: The single-state detail keys of the plain form. They are part of the
 #: published contract; a rename or a removal would break a consumer silently.
 PLAIN_DETAIL_KEYS = (
@@ -60,6 +65,7 @@ PLAIN_DETAIL_KEYS = (
     "scan_count",
     "last_scan",
     "scan_metadata",
+    *COVERAGE_KEYS,
 )
 
 
@@ -76,6 +82,29 @@ def _runtime(*, state: dict | None = None) -> SimpleNamespace:
     )
 
 
+def _reduced_coverage() -> tuple[dict, dict]:
+    """The persisted coverage evidence a reduced scan writes."""
+    record = {
+        "detector": "smells",
+        "status": "reduced",
+        "confidence": 0.5,
+        "reason": "ruff_unavailable",
+    }
+    scan_coverage = {
+        "python": {
+            "status": "reduced",
+            "confidence": 0.5,
+            "detectors": {"smells": dict(record)},
+            "warnings": [dict(record)],
+        }
+    }
+    score_confidence = {
+        "confidence": 0.5,
+        "detectors": [{"detector": "smells", "confidence": 0.5}],
+    }
+    return scan_coverage, score_confidence
+
+
 def _scanned_state() -> dict:
     """A state a real scan could have written: measured scores, a timestamp."""
     state = empty_state()
@@ -86,6 +115,7 @@ def _scanned_state() -> dict:
     state["strict_score"] = 70.0
     state["verified_strict_score"] = 65.0
     state["stats"] = {"open": 4, "total": 9}
+    state["scan_coverage"], state["score_confidence"] = _reduced_coverage()
     return state
 
 
@@ -101,6 +131,9 @@ def _language_states() -> dict[str, dict]:
         state["verified_strict_score"] = strict
         state["stats"] = {"open": 2}
         states[lang] = state
+    states["python"]["scan_coverage"], states["python"]["score_confidence"] = (
+        _reduced_coverage()
+    )
     return states
 
 
@@ -243,9 +276,15 @@ def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) 
     by_language = json.loads(capsys.readouterr().out)
 
     assert set(plain) == set(by_language)
-    for key in SCORE_KEYS:
+    for key in SCORE_KEYS + COVERAGE_KEYS:
         assert key in plain
         assert key in by_language
+    # The evidence belongs to the state/row, so the shared envelope keeps the
+    # empty defaults in the by-language form without dropping the keys.
+    assert plain["scan_coverage"] == state["scan_coverage"]
+    assert plain["score_confidence"] == state["score_confidence"]
+    assert by_language["scan_coverage"] == {}
+    assert by_language["score_confidence"] == {}
 
 
 def test_both_json_forms_expose_the_same_overall_score(monkeypatch, capsys, tmp_path) -> None:
@@ -280,6 +319,12 @@ def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> Non
     assert plain["scan_count"] == 3
     assert plain["last_scan"] == "2026-01-01T00:00:00+00:00"
     assert plain["stats"]["open"] == 4
+    # The coverage mappings are the persisted ones, not recomputed or dropped.
+    assert plain["scan_coverage"] == state["scan_coverage"]
+    assert plain["score_confidence"] == state["score_confidence"]
+    assert plain["scan_coverage"]["python"]["detectors"]["smells"]["reason"] == (
+        "ruff_unavailable"
+    )
 
 
 def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp_path) -> None:
@@ -295,6 +340,15 @@ def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp
     ]
     assert payload["languages"] == expected_rows
     assert [row["language"] for row in payload["languages"]] == ["python", "rust"]
+    # Each row carries that language's exact evidence; the shared envelope keeps
+    # the empty default rather than copying one language's coverage project-wide.
+    python_row, rust_row = payload["languages"]
+    assert python_row["scan_coverage"] == states["python"]["scan_coverage"]
+    assert python_row["score_confidence"] == states["python"]["score_confidence"]
+    assert rust_row["scan_coverage"] == {}
+    assert rust_row["score_confidence"] == {}
+    assert payload["scan_coverage"] == {}
+    assert payload["score_confidence"] == {}
     assert payload["aggregate"]["method"] == "equal_weight_per_scanned_language"
     assert payload["aggregate"]["language_count"] == 2
     assert payload["aggregate"]["overall_score"] == 70.0
@@ -326,3 +380,8 @@ def test_cli_both_json_forms_expose_overall_score_after_a_scan(tmp_path: Path) -
     assert by_language_document["overall_score"] == 80.0
     assert set(plain_document) == set(by_language_document)
     assert by_language_document["languages"][0]["language"] == "python"
+    # End to end, both forms preserve the same persisted coverage evidence.
+    coverage, confidence = _reduced_coverage()
+    for document in (plain_document, by_language_document["languages"][0]):
+        assert document["scan_coverage"] == coverage
+        assert document["score_confidence"] == confidence

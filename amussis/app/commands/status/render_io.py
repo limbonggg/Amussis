@@ -5,7 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from amussis.app.commands.helpers.query import write_query
-from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.coercions import (
+    coerce_count,
+    coerce_mapping,
+    coerce_optional_mapping,
+    coerce_sequence,
+)
 from amussis.base.output.terminal import (
     colorize,
     format_count_cell,
@@ -169,6 +174,14 @@ def write_status_query(request: StatusQueryRequest) -> None:
             "scan_count": state.get("scan_count", 0),
             "last_scan": state.get("last_scan"),
             "scan_metadata": coerce_mapping(state.get("scan_metadata")),
+            # The scan's coverage proof travels with the status document,
+            # exactly as persisted: a consumer of ``query.json`` must be able
+            # to tell a reported score from a fully covered one without
+            # reading state.
+            "score_confidence": coerce_optional_mapping(
+                state.get("score_confidence")
+            ),
+            "scan_coverage": coerce_optional_mapping(state.get("scan_coverage")),
             "by_tier": by_tier,
             "ignores": ignores,
             "suppression": suppression,

@@ -10,9 +10,21 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 CoverageStatus = Literal["full", "reduced"]
 
+#: ``reason`` marker on coverage records written when a detector phase raised.
+#: Persisted legacy records carry this exact literal, so it must not drift.
+PHASE_FAILURE_REASON = "phase_error"
+
 
 class DetectorCoverageRecord(TypedDict, total=False):
-    """Persisted detector-level coverage confidence metadata."""
+    """One detector's canonical coverage record.
+
+    Records live in :class:`ScanCoverageRecord` ``detectors`` keyed by the
+    registered detector id, never by a phase display label. Repeated losses for
+    one detector merge into a single record: ``status`` is ``reduced`` if any
+    contributor was reduced, ``confidence`` is the lowest seen, and every
+    non-empty explanatory field is retained. The shared recorder normalizes a
+    record before writing it.
+    """
 
     detector: str
     status: CoverageStatus
@@ -37,7 +49,16 @@ class DetectorEntry(TypedDict):
 
 
 class ScanCoverageRecord(TypedDict, total=False):
-    """Persisted scan-level coverage snapshot for one language run."""
+    """Persisted scan-level coverage snapshot for one language run.
+
+    ``detectors`` is canonical: one merged :class:`DetectorCoverageRecord` per
+    registered detector id. ``warnings`` is a projection of it computed at
+    persistence time -- exactly one copy of every ``reduced`` record, none for a
+    ``full`` one, in ``detectors`` insertion order. The runtime warning list is
+    never an independent evidence source. ``status``/``confidence`` roll up the
+    reduced detectors (lowest confidence), or read ``full`` / ``1.0`` when none
+    is reduced.
+    """
 
     status: CoverageStatus
     confidence: float
@@ -49,7 +70,11 @@ class ScanCoverageRecord(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class DetectorCoverageStatus:
-    """Coverage-confidence metadata for a detector in the current scan."""
+    """Coverage-confidence metadata for a detector in the current scan.
+
+    Input shape accepted by the shared recorder; it is normalized onto the
+    canonical :class:`DetectorCoverageRecord` shape before the write.
+    """
 
     detector: str
     status: CoverageStatus
@@ -122,5 +147,6 @@ __all__ = [
     "FixResult",
     "LangSecurityResult",
     "LangValueSpec",
+    "PHASE_FAILURE_REASON",
     "ScanCoverageRecord",
 ]

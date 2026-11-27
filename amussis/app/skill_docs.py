@@ -13,7 +13,7 @@ from amussis.base.discovery.paths import get_project_root
 # pick up (new commands, changed workflows, removed sections, corrected rules).
 # `setup`/`update-skill` skip an install already stamped at this value, so an
 # unbumped overlay edit ships to nobody.
-SKILL_VERSION = 18
+SKILL_VERSION = 20
 
 SKILL_VERSION_RE = re.compile(r"<!--\s*amussis-skill-version:\s*(\d+)\s*-->")
 SKILL_OVERLAY_RE = re.compile(r"<!--\s*amussis-overlay:\s*(\w+)\s*-->")

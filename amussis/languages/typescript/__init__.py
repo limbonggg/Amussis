@@ -220,31 +220,57 @@ class TypeScriptConfig(LangConfig):
             entry_patterns=TS_ENTRY_PATTERNS,
             barrel_names=TS_BARREL_NAMES,
             phases=[
-                DetectorPhase("Logs", phase_logs),
-                DetectorPhase("Unused (tsc)", phase_unused),
+                DetectorPhase("Logs", phase_logs, detector_ids=("logs",)),
+                DetectorPhase("Unused (tsc)", phase_unused, detector_ids=("unused",)),
                 # knip is an npx-launched external tool with a hard 120 s
                 # subprocess ceiling (`knip_adapter._run_knip`), so it belongs
                 # with the other tool phases that a fast scan may skip
                 # (Duplicates, Boilerplate duplication, next lint). Declared
                 # unskippable, `--skip-slow`/`--profile ci` paid that ceiling
                 # while stdout reported "Fast scan — slow phases ... skipped".
-                DetectorPhase("Dead exports", phase_exports, slow=True),
-                DetectorPhase("Deprecated", phase_deprecated),
-                DetectorPhase("Structural analysis", phase_structural),
+                DetectorPhase(
+                    "Dead exports",
+                    phase_exports,
+                    slow=True,
+                    detector_ids=("exports",),
+                ),
+                DetectorPhase(
+                    "Deprecated", phase_deprecated, detector_ids=("deprecated",)
+                ),
+                DetectorPhase(
+                    "Structural analysis",
+                    phase_structural,
+                    detector_ids=("structural", "flat_dirs", "props"),
+                ),
                 DetectorPhase(
                     "Coupling + single-use + patterns + naming",
                     phase_coupling,
+                    detector_ids=(
+                        "single_use",
+                        "cycles",
+                        "orphaned",
+                        "facade",
+                        "coupling",
+                        "patterns",
+                        "naming",
+                    ),
                 ),
                 *_ts_treesitter_phases(),
                 detector_phase_signature(),
                 detector_phase_test_coverage(),
-                DetectorPhase("Code smells", phase_smells),
+                DetectorPhase(
+                    "Code smells",
+                    phase_smells,
+                    detector_ids=("smells", "react"),
+                ),
                 *framework_phases("typescript"),
                 detector_phase_security(),
                 # After the shared Security phase on purpose: it contributes no
                 # potential, so it must never be the phase that lands last and
                 # overwrites the "security" denominator with dict.update.
-                DetectorPhase("SQL security", phase_sql_security),
+                DetectorPhase(
+                    "SQL security", phase_sql_security, detector_ids=("security",)
+                ),
                 *shared_subjective_duplicates_tail(),
             ],
             fixers=get_ts_fixers(),

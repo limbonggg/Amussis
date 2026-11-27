@@ -10,7 +10,6 @@ from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
-    _sync_coverage_warning,
 )
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
@@ -142,8 +141,6 @@ def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
     """
     if total_files <= 0:
         return
-    if not isinstance(getattr(lang, "detector_coverage", None), dict):
-        return
     record = DetectorCoverageStatus(
         detector=_UNUSED_COVERAGE_DETECTOR,
         status="reduced",
@@ -162,7 +159,6 @@ def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
         reason=_UNUSED_REFUSAL_REASON,
     )
     _record_detector_coverage(lang, record)
-    _sync_coverage_warning(lang, _UNUSED_COVERAGE_DETECTOR)
 
 
 def phase_unused(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:

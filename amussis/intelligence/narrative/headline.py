@@ -22,6 +22,8 @@ def compute_headline(
     history: list[dict],
     open_by_detector: dict | None = None,
     scan_source: str | None = None,
+    *,
+    open_dimension_count: int = 0,
 ) -> str | None:
     """Compute one computed sentence for terminal display."""
     # Security callout prefix — prepended to any headline when security issues exist
@@ -55,6 +57,7 @@ def compute_headline(
         stats,
         history,
         scan_source=scan_source,
+        open_dimension_count=open_dimension_count,
     )
 
     if headline is None and not security_prefix and not review_suffix:
@@ -74,6 +77,7 @@ def _compute_headline_inner(
     history: list[dict],
     *,
     scan_source: str | None = None,
+    open_dimension_count: int = 0,
 ) -> str | None:
     """Compute the base headline (without security prefix)."""
     if scan_source == "plan_reconstruction":
@@ -92,13 +96,18 @@ def _compute_headline_inner(
     if milestone:
         return milestone
 
-    # First scan framing
+    # First scan framing — the dimension count is measured from the scoped
+    # open issues, never the capped lowest-score list: unassessed placeholders
+    # do not name an affected dimension.
     if phase == "first_scan":
-        dims = len(dimensions.get("lowest_dimensions", [])) if dimensions else 0
         open_count = stats.get("open", 0)
-        if dims:
-            return f"First scan complete. {open_count} open issues across {dims} dimensions."
-        return f"First scan complete. {open_count} issues detected."
+        if open_count and open_dimension_count > 0:
+            noun = "dimension" if open_dimension_count == 1 else "dimensions"
+            return (
+                f"First scan complete. {open_count} open issues; "
+                f"{open_dimension_count} {noun} affected."
+            )
+        return f"First scan complete. {open_count} open issues."
 
     # Regression — acknowledge that drops after fixes are normal
     if phase == "regression":

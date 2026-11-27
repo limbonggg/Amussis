@@ -22,6 +22,7 @@ def _make_detector_phase_factory(
     *,
     slow: bool = False,
     exclusive_detector: str | None = None,
+    detector_ids: tuple[str, ...] = (),
 ):
     """Return a phase factory with explicit label/run/slow semantics.
 
@@ -29,7 +30,7 @@ def _make_detector_phase_factory(
     Language-specific phase files must not import that module directly.
     """
     def factory() -> DetectorPhase:
-        return DetectorPhase(label, run_fn, slow=slow)
+        return DetectorPhase(label, run_fn, slow=slow, detector_ids=detector_ids)
     factory.exclusive_detector = exclusive_detector
     return factory
 
@@ -38,6 +39,7 @@ SHARED_PHASE_FACTORIES = {
     "test_coverage": _make_detector_phase_factory(
         "Test coverage", phase_test_coverage,
         exclusive_detector="amussis.engine.detectors.test_coverage",
+        detector_ids=("test_coverage",),
     ),
     "security": _make_detector_phase_factory(
         "Security",
@@ -46,21 +48,26 @@ SHARED_PHASE_FACTORIES = {
             detect_security_issues=_detect_security_issues_default,
         ),
         exclusive_detector="amussis.engine.detectors.security",
+        detector_ids=("security",),
     ),
     "signature": _make_detector_phase_factory(
         "Signature analysis", phase_signature,
         exclusive_detector="amussis.engine.detectors.signature",
+        detector_ids=("signature",),
     ),
     "subjective_review": _make_detector_phase_factory(
         "Subjective review", phase_subjective_review,
+        detector_ids=("subjective_review",),
     ),
     "duplicates": _make_detector_phase_factory(
         "Duplicates", phase_dupes, slow=True,
         exclusive_detector="amussis.engine.detectors.dupes",
+        detector_ids=("dupes",),
     ),
     "boilerplate_duplication": _make_detector_phase_factory(
         "Boilerplate duplication", phase_boilerplate_duplication, slow=True,
         exclusive_detector="amussis.engine.detectors.jscpd_adapter",
+        detector_ids=("boilerplate_duplication",),
     ),
 }
 

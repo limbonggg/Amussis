@@ -71,7 +71,6 @@ from amussis.engine.detectors.test_coverage.io import (
 )
 from amussis.engine.planning.scan import phase_failures
 from amussis.languages._framework.base.shared_phases_helpers import (
-    _coverage_to_dict,
     _record_detector_coverage,
 )
 from amussis.languages._framework.base.types import DetectorCoverageStatus
@@ -195,16 +194,12 @@ def _record_coverage_read_loss(
     files it could not open simply stopped being untested -- the score rose by
     the amount of the code it had never looked at.
 
-    The record goes to both channels the tree-sitter parse record goes to:
-    ``detector_coverage`` (which lowers the persisted scan coverage and, with
-    it, the score confidence) and ``coverage_warnings`` (which the post-scan
-    report prints).  The framework's own recorder does the write so a
-    hook-degradation record already held under this detector is merged with
-    rather than overwritten.
+    The framework's recorder owns both channels: it merges the record with a
+    hook-degradation record already held under this detector, writes the
+    canonical ``detector_coverage`` entry, and reconciles the runtime warning
+    list in place.
     """
     if loss is None or not loss.failures:
-        return
-    if not isinstance(getattr(lang, "detector_coverage", None), dict):
         return
 
     paths = sorted(loss.failures)
@@ -226,15 +221,6 @@ def _record_coverage_read_loss(
         reason=_COVERAGE_READ_LOSS_REASON,
     )
     _record_detector_coverage(lang, record)
-
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict)
-        and entry.get("detector") == _COVERAGE_READ_LOSS_DETECTOR
-        and entry.get("reason") == _COVERAGE_READ_LOSS_REASON
-        for entry in warnings
-    ):
-        warnings.append(_coverage_to_dict(record))
 
 
 def _unscanned_language_counts(

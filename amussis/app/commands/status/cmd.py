@@ -9,17 +9,23 @@ from amussis.app.commands.helpers.by_language import (
     detect_present_languages,
     language_score_row,
     language_state_path,
+    reduced_coverage_message,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import (
     ScanRequiredError,
     require_issue_inventory,
 )
-from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
+from amussis.base.coercions import (
+    coerce_count,
+    coerce_mapping,
+    coerce_optional_mapping,
+    coerce_percent,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.emit import emit_document
-from amussis.base.output.terminal import colorize
+from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
 from amussis.engine._state.filtering import open_scope_breakdown
 from amussis.engine._scoring.results.core import compute_health_breakdown
@@ -183,6 +189,15 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
             f"Strict {_fmt(aggregate['strict_score'])} | "
             f"Open {_fmt_count(aggregate['open'])}"
         )
+    # The terminal view is the human-readable counterpart of the JSON rows:
+    # printing a reduced language's score without naming the affected
+    # detectors would present an incomplete scan as a measured one.
+    coverage: dict[str, object] = {}
+    for row in rows:
+        coverage.update(coerce_mapping(row.get("scan_coverage")))
+    reduced_message = reduced_coverage_message(coverage)
+    if reduced_message:
+        print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))
     print()
     for row in rows:
         print(
@@ -218,6 +233,11 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "scan_count": None,
         "last_scan": None,
         "scan_metadata": None,
+        # The coverage evidence keeps empty defaults in the shared envelope:
+        # per-language rows own the exact mappings, and the plain form fills
+        # these two in from its state. Both JSON forms publish one key set.
+        "scan_coverage": {},
+        "score_confidence": {},
         "languages": [],
         "aggregate": None,
     }
@@ -257,6 +277,8 @@ def _status_json_payload(
         scan_count=state.get("scan_count", 0),
         last_scan=state.get("last_scan"),
         scan_metadata=coerce_mapping(state.get("scan_metadata")),
+        scan_coverage=coerce_optional_mapping(state.get("scan_coverage")),
+        score_confidence=coerce_optional_mapping(state.get("score_confidence")),
         # The plain form is one project's state, not a per-language breakdown:
         # both keys are present and empty so a consumer can read one envelope.
         languages=[],
@@ -278,7 +300,9 @@ def _by_language_json_payload(
 
     ``stats`` carries the one count the aggregate knows (the open issues
     across the scanned languages), so ``stats["open"]`` reads the same in
-    both forms.
+    both forms. Each ``languages`` row owns that language's exact
+    ``scan_coverage``/``score_confidence`` evidence; the envelope's copies of
+    those two keys keep their empty defaults so both JSON forms stay one shape.
     """
     scores: dict[str, object] = aggregate or {}
     return _status_envelope(

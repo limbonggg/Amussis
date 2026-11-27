@@ -1,10 +1,10 @@
 """A knip timeout must not read as a clean exports measurement.
 
 ``_run_knip`` catches ``TimeoutExpired`` and returns an empty entry list
-(``knip_adapter.py``), so ``_record_phase_failure`` (engine/planning/scan.py)
-never fires: the scan completes, exits 0, and reports zero dead exports for a
-tree it never read. Measured on a fixture whose knip never exits, before this
-fix, a *default* scan produced Code quality 99.4 with
+(``knip_adapter.py``), so the public ``record_phase_failure`` recorder
+(``amussis.languages.framework``) never fires: the scan completes, exits 0, and
+reports zero dead exports for a tree it never read. Measured on a fixture whose
+knip never exits, before this fix, a *default* scan produced Code quality 99.4 with
 ``state["scan_coverage"]`` claiming ``{"status": "full", "warnings": []}`` —
 false assurance the coverage channel is built to prevent.
 

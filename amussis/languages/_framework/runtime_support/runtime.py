@@ -37,6 +37,8 @@ class LangRuntimeState:
     external_test_file_count: int = 0
     detector_coverage: dict[str, DetectorCoverageRecord] = field(default_factory=dict)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
+    #: Ephemeral human failure records, one per crashed phase. Never persisted.
+    phase_failures: list[dict[str, Any]] = field(default_factory=list)
     semantic_corrections: dict[str, dict[str, str]] = field(default_factory=dict)
 
 

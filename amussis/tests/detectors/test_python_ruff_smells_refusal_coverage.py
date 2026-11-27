@@ -440,8 +440,8 @@ def test_phase_records_the_module_gate_as_missing_dependency(tmp_path):
 
 
 def test_repeated_refusals_keep_one_matching_warning(tmp_path):
-    """Appending on every phase call would duplicate the gap; the sync helper
-    has to replace the warning for a detector it already published."""
+    """Appending on every phase call would duplicate the gap; the shared
+    recorder has to replace the warning for a detector it already published."""
     lang = _lang()
 
     with (

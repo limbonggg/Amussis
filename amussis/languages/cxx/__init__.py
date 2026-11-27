@@ -72,9 +72,21 @@ class CxxConfig(LangConfig):
             entry_patterns=CXX_ENTRY_PATTERNS,
             barrel_names=set(),
             phases=[
-                DetectorPhase("Structural analysis", phase_structural),
-                DetectorPhase("Coupling + cycles + orphaned", phase_coupling),
-                DetectorPhase("cppcheck", phase_cppcheck_issue),
+                DetectorPhase(
+                    "Structural analysis",
+                    phase_structural,
+                    detector_ids=("structural", "flat_dirs"),
+                ),
+                DetectorPhase(
+                    "Coupling + cycles + orphaned",
+                    phase_coupling,
+                    detector_ids=("single_use", "cycles", "orphaned"),
+                ),
+                DetectorPhase(
+                    "cppcheck",
+                    phase_cppcheck_issue,
+                    detector_ids=("cppcheck_issue",),
+                ),
                 *make_cxx_treesitter_phases(),
                 detector_phase_signature(),
                 detector_phase_test_coverage(),

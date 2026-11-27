@@ -20,17 +20,16 @@ from amussis.languages.framework import (
     DetectorPhase,
     LangConfig,
     LangRun,
+    PHASE_FAILURE_REASON,
     auto_detect_lang,
     capability_report,
     clear_review_phase_prefetch,
     get_lang,
     make_lang_run,
     prewarm_review_phase_detectors,
+    record_phase_failure,
 )
 from amussis.state_io import Issue
-
-#: ``reason`` marker that identifies a coverage gap caused by a crashed phase.
-PHASE_FAILURE_REASON = "phase_error"
 
 
 @dataclass
@@ -53,51 +52,41 @@ def _phase_failure_detail(exc: BaseException) -> str:
     name = type(exc).__name__
     return f"{name}: {message}" if message else name
 
-def _record_phase_failure(lang: LangRun, label: str, exc: BaseException) -> None:
-    """Record a crashed phase as a coverage gap on the language runtime.
-
-    Detector coverage is the channel the scan already persists
-    (``persist_scan_coverage`` -> ``state["scan_coverage"]``) and prints, so a
-    crashed phase degrades the same way a reduced detector does instead of
-    disappearing from the report.  ``confidence`` is 0.0: none of this phase's
-    findings are present.
-    """
-    detail = _phase_failure_detail(exc)
-    record: DetectorCoverageRecord = {
-        "detector": label,
-        "status": "reduced",
-        "confidence": 0.0,
-        "summary": f"Detector phase '{label}' failed with {detail}.",
-        "impact": "Findings this phase would have reported are missing from this scan.",
-        "remediation": "Rerun `amussis scan`; if the phase fails again, report it.",
-        "tool": "",
-        "reason": PHASE_FAILURE_REASON,
-    }
-    coverage = getattr(lang, "detector_coverage", None)
-    if isinstance(coverage, dict):
-        coverage[label] = record
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict)
-        and entry.get("detector") == label
-        and entry.get("reason") == PHASE_FAILURE_REASON
-        for entry in warnings
-    ):
-        warnings.append(dict(record))
-
 def phase_failures(lang: LangRun | None) -> list[DetectorCoverageRecord]:
-    """Return the coverage gaps recorded for crashed detector phases."""
+    """Return one human failure record per crashed detector phase.
+
+    The ephemeral ``phase_failures`` ledger is authoritative when the runtime
+    carries one: it holds one entry per crashed phase even when that phase
+    declared several detector ids and published several coverage records.
+    Runtimes that predate the ledger (older or partial ``LangRun`` shapes) fall
+    back to the ``phase_error`` records in ``detector_coverage``, grouped by
+    their shared summary so a multi-id phase still counts once.
+    """
     if lang is None:
         return []
+
+    ledger = getattr(lang, "phase_failures", None)
+    if isinstance(ledger, list):
+        return [dict(entry) for entry in ledger if isinstance(entry, dict)]
+
     coverage = getattr(lang, "detector_coverage", None)
     if not isinstance(coverage, dict):
         return []
-    return [
-        dict(payload)
-        for payload in coverage.values()
-        if isinstance(payload, dict)
-        and payload.get("reason") == PHASE_FAILURE_REASON
-    ]
+
+    grouped: dict[str, DetectorCoverageRecord] = {}
+    for detector_key, payload in coverage.items():
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("reason") != PHASE_FAILURE_REASON:
+            continue
+        record = dict(payload)
+        detector = str(record.get("detector", "") or "").strip() or str(
+            detector_key
+        ).strip()
+        record["detector"] = detector
+        summary = str(record.get("summary", "") or "").strip()
+        grouped.setdefault(summary or detector, record)
+    return list(grouped.values())
 
 
 def _resolve_lang(
@@ -176,8 +165,10 @@ def _run_phases(
         except Exception as exc:  # noqa: BLE001 - isolation boundary, see below
             # One detector's crash must not discard every other phase's
             # findings: the scan still merges and persists, and the phase is
-            # reported as a coverage gap so the result is visibly partial.
-            _record_phase_failure(lang, phase.label, exc)
+            # reported as a coverage gap under every detector id it declared.
+            # Recording is synchronous so a sibling phase cannot corroborate
+            # absence for those ids before the merge guard sees them.
+            record_phase_failure(lang, phase, exc)
             _stderr(
                 f"  [{idx}/{total}] {phase.label} FAILED: "
                 f"{_phase_failure_detail(exc)} — continuing with remaining phases.",

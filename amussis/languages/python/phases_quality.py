@@ -9,9 +9,7 @@ from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.issue_factories import make_smell_issues
 from amussis.languages._framework.base.shared_phases_helpers import (
-    _coverage_to_dict,
     _record_detector_coverage,
-    _sync_coverage_warning,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages.python.detectors import dict_keys as dict_keys_detector_mod
@@ -44,7 +42,6 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     # outcome, so the coverage record can never disagree with what was merged.
     ruff_run = detect_with_ruff_smells_status(path)
     _record_detector_coverage(lang, ruff_run.coverage())
-    _sync_coverage_warning(lang, "smells")
     # Supplement with ruff B/E/W rules not covered by the regex smells above.
     if ruff_run.report.diagnostics is not None:
         entries = entries + (ruff_run.entries or [])
@@ -89,21 +86,11 @@ def _record_layer_violation_coverage(
 
     The coverage channel is the existing visibility surface (``persist_scan_coverage``
     -> ``state["scan_coverage"]`` -> the post-scan integrity report); it is
-    deliberately not a new failure mode, so the exit code is unchanged.
+    deliberately not a new failure mode, so the exit code is unchanged. The
+    shared recorder owns merging and warning publication, so repeated losses
+    for ``layer_violation`` stay one canonical record.
     """
-    coverage = status.coverage()
-    if coverage is None:
-        return
-    if isinstance(getattr(lang, "detector_coverage", None), dict):
-        _record_detector_coverage(lang, coverage)
-    warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(warnings, list) and not any(
-        isinstance(entry, dict)
-        and entry.get("detector") == coverage.detector
-        and entry.get("reason") == coverage.reason
-        for entry in warnings
-    ):
-        warnings.append(_coverage_to_dict(coverage))
+    _record_detector_coverage(lang, status.coverage())
 
 def phase_layer_violation(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
     """Find package/layer boundary violations via import-linter.

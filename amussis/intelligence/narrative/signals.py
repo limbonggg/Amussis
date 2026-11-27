@@ -14,9 +14,14 @@ from amussis.base.config import (
     load_config as _load_config,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._state.issue_semantics import (
-    is_review_finding,
+    SYNTHETIC_TASK_ORIGIN,
     is_assessment_request,
+    is_review_finding,
+    is_review_work_item,
+    normalized_work_item_origin,
 )
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
@@ -122,6 +127,36 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
             and not coerce_mapping(issue.get("detail")).get("investigation")
         )
     return by_detector
+
+
+def count_open_dimensions(issues: dict) -> int:
+    """Count distinct dimensions represented by open, unsuppressed issues.
+
+    Review work items and concerns name their dimension in ``detail``; every
+    other issue inherits it from its detector's scoring policy. Unmapped and
+    synthetic items contribute nothing, so the count cannot exceed the
+    dimensions the scoped inventory actually names.
+    """
+    dimensions: set[str] = set()
+    for issue in issues.values():
+        if issue["status"] != "open" or issue.get("suppressed"):
+            continue
+        if is_assessment_request(issue) or (
+            normalized_work_item_origin(issue) == SYNTHETIC_TASK_ORIGIN
+        ):
+            continue
+        if is_review_work_item(issue):
+            raw_dimension = coerce_mapping(issue.get("detail")).get("dimension")
+        else:
+            raw_dimension = detector_policy(
+                str(issue.get("detector") or "unknown")
+            ).dimension
+        if not isinstance(raw_dimension, str):
+            continue
+        dimension = normalize_dimension_name(raw_dimension)
+        if dimension:
+            dimensions.add(dimension)
+    return len(dimensions)
 
 
 def resolve_badge_path(project_root: Path) -> tuple[str, Path]:
@@ -292,6 +327,7 @@ __all__ = [
     "compute_verification_step",
     "compute_why_now",
     "count_open_by_detector",
+    "count_open_dimensions",
     "history_for_lang",
     "resolve_target_strict_score",
     "score_snapshot",

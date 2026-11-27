@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.exception_sets import CommandError
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+)
 from amussis.languages._framework.base.types import (
+    DetectorCoverageStatus,
     DetectorPhase,
     FixerConfig,
     FixResult,
@@ -39,27 +43,19 @@ def _record_tool_failure_coverage(
     if result.status != "error":
         return
 
-    record = {
-        "detector": detector,
-        "status": "reduced",
-        "confidence": 0.0,
-        "summary": f"{label} tooling unavailable ({result.error_kind or 'error'})",
-        "impact": "Detector results may be under-reported for this scan.",
-        "remediation": "Install/fix the tool command and rerun scan.",
-        "tool": label,
-        "reason": result.error_kind or "tool_error",
-    }
-    detector_coverage = getattr(lang, "detector_coverage", None)
-    if isinstance(detector_coverage, dict):
-        detector_coverage[detector] = dict(record)
-
-    coverage_warnings = getattr(lang, "coverage_warnings", None)
-    if isinstance(coverage_warnings, list):
-        if not any(
-            isinstance(entry, dict) and entry.get("detector") == detector
-            for entry in coverage_warnings
-        ):
-            coverage_warnings.append(dict(record))
+    _record_detector_coverage(
+        lang,
+        DetectorCoverageStatus(
+            detector=detector,
+            status="reduced",
+            confidence=0.0,
+            summary=f"{label} tooling unavailable ({result.error_kind or 'error'})",
+            impact="Detector results may be under-reported for this scan.",
+            remediation="Install/fix the tool command and rerun scan.",
+            tool=label,
+            reason=result.error_kind or "tool_error",
+        ),
+    )
 
 
 def make_tool_phase(
@@ -114,7 +110,7 @@ def make_tool_phase(
         ]
         return issues, {smell_id: potential if potential > 0 else len(entries)}
 
-    return DetectorPhase(label, run)
+    return DetectorPhase(label, run, detector_ids=(smell_id,))
 
 
 def tool_failure_message(cmd: str, result: ToolRunResult) -> str:

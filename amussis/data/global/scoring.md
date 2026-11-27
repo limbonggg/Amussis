@@ -169,6 +169,77 @@ For Python, `unused` needs either ruff or pyflakes. Install one with
 supplies supplemental smell rules; when that run is refused, Amussis reports
 the reduced `smells` coverage while retaining the custom smell results.
 
+## Detector coverage evidence
+
+The machine-readable counterpart of that reduction is persisted at
+`state["scan_coverage"][<language>]` and copied into the scan's `query.json` as
+`scan_coverage`:
+
+| Key | Meaning |
+|-----|---------|
+| `detectors` | Canonical coverage map keyed by registered detector id: one merged record per detector, `full` or `reduced`. |
+| `warnings` | Exactly one copy of every `reduced` record in `detectors`; no `full` record and no stale, duplicate, or orphan entry. |
+| `status`, `confidence` | Scan-level roll-up: `reduced` when any detector is reduced, carrying the lowest reduced confidence; `full` with `1.0` otherwise. |
+
+`scan_coverage.detectors` is canonical, and `scan_coverage.warnings` is a
+projection of it, not an independently maintained list. Each warning is the
+same record as its `scan_coverage.detectors` counterpart, field for field, not
+a summary of it. A warning whose detector has no matching reduced entry is a
+projection defect, not additional evidence.
+
+When one detector loses coverage more than once in a scan, the losses merge into
+that detector's single record: `status` stays `reduced`, `confidence` is the
+lowest seen, and every non-empty explanatory field is retained. The detector's
+one warning is replaced with the merged record; repeated losses never append a
+second warning. A detector that ran in full appears only in `detectors`.
+
+Shipped phases record registered detector ids, never their display labels, and a
+phase declares the ids it can emit through optional, additive `detector_ids`
+phase metadata. When a shipped phase raises, each declared id is recorded as reduced,
+so a successful run elsewhere in the same scan cannot confirm that the detector's
+findings disappeared; human failure output still names the phase label and the
+exception, once per failed phase. A custom phase that omits the metadata keeps
+the legacy fallback that records its label, so existing third-party phases keep
+loading.
+
+An unavailable external tool is the same kind of gap. A jscpd run that produces
+no report records reduced `boilerplate_duplication` coverage with confidence
+`0.0`, tool `jscpd`, reason `jscpd_unavailable`, and no potential, and persists
+one matching warning. A completed jscpd run, even one that finds no duplicates,
+stays `full`.
+
+`status` preserves that evidence in its machine-readable outputs. The plain
+terminal command's `query.json` carries the persisted `scan_coverage` and
+`score_confidence` mappings unchanged, and the plain and by-language
+`status --json` envelopes carry the same keys, with each by-language row
+carrying its own language's evidence, so a consumer reads one shape without
+branching. Plain terminal status prints reduced-coverage caveats beside scan
+completeness, naming the reduced languages and detectors; a fully covered state
+stays quiet.
+
+The record fields are `detector`, `status`, `confidence`, `summary`, `impact`,
+`remediation`, `tool`, and `reason`.
+
+This channel reports measurement coverage only. It changes no scoring weight,
+formula, or confidence level; it corrects the inputs the existing policy reads.
+A detector whose coverage is honestly reduced can no longer auto-resolve an open
+finding by absence, so that finding keeps counting. That is a coverage-truth
+repair, not a scoring-policy change. Reduced coverage still cannot corroborate
+absence (see "When a detector cannot run").
+
+## First-scan headlines
+
+On a first scan, the headline reads `N open issues; M dimensions affected`,
+where `N` is the scan's open-issue count and `M` is the number of distinct
+issue-bearing dimensions. The dimension set is derived from the scoped open
+issues themselves: a detector with a scoring dimension contributes that
+dimension, and a `review` or `concerns` finding contributes the detail dimension
+it names, so review findings count as affected dimensions instead of being
+folded into a mechanical total. Only open, non-suppressed issues inside the scan
+path count. The count is not the length of the capped lowest-score list, so an
+unassessed subjective placeholder cannot inflate it. With no open issues the
+headline omits the dimension clause; one dimension reads in the singular.
+
 ## Lenient, strict, and verified scoring
 
 Amussis tracks three score variants:

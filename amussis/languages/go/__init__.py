@@ -53,7 +53,11 @@ class GoConfig(LangConfig):
             entry_patterns=GO_ENTRY_PATTERNS,
             barrel_names=set(),
             phases=[
-                DetectorPhase("Structural analysis", phase_structural),
+                DetectorPhase(
+                    "Structural analysis",
+                    phase_structural,
+                    detector_ids=("structural", "flat_dirs"),
+                ),
                 make_tool_phase(
                     "golangci-lint",
                     "golangci-lint run --output.json.path stdout --show-stats=false",

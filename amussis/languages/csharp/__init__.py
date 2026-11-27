@@ -54,8 +54,16 @@ class CSharpConfig(LangConfig):
             entry_patterns=CSHARP_ENTRY_PATTERNS,
             barrel_names={"Program.cs"},
             phases=[
-                DetectorPhase("Structural analysis", phase_structural),
-                DetectorPhase("Coupling + cycles + orphaned", phase_coupling),
+                DetectorPhase(
+                    "Structural analysis",
+                    phase_structural,
+                    detector_ids=("structural", "flat_dirs"),
+                ),
+                DetectorPhase(
+                    "Coupling + cycles + orphaned",
+                    phase_coupling,
+                    detector_ids=("single_use", "cycles", "orphaned"),
+                ),
                 *all_treesitter_phases("csharp"),
                 detector_phase_signature(),
                 detector_phase_test_coverage(),

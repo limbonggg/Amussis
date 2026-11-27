@@ -167,7 +167,12 @@ def _compilation_aware_phase(factory: Callable[..., DetectorPhase]) -> DetectorP
                 issue["detail"]["compilation_languages"] = ["c", "cpp"]
         return issues, potentials
 
-    return DetectorPhase(base.label, run, slow=base.slow)
+    return DetectorPhase(
+        base.label,
+        run,
+        slow=base.slow,
+        detector_ids=base.detector_ids,
+    )
 
 
 def make_cxx_treesitter_phases() -> list[DetectorPhase]:
