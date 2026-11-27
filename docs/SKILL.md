@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 15 -->
+<!-- amussis-skill-version: 16 -->
 
 # Amussis
 
@@ -140,6 +140,7 @@ exit **0** is the only code that means the item was resolved.
 Scores blend two pools whose weights adapt to what has actually been reviewed. `amussis status` prints the live split under **Score recipe**:
 
 - **Mechanical pool**: auto-detected issues — duplication, dead code, smells, unused imports, security. Fixed by changing code and rescanning.
+- **Test health is static**: coverage maps test files to production files by imports and naming; the scan never runs tests. A sub-path scan can also use the language's project-root test directories and `test_roots` globs outside the scan path. The coverage summary reports how many external test files were considered; that count is discovery, not proof that each file mapped to a module.
 - **Subjective pool**: design quality review — naming, error handling, abstractions, clarity. Dimensions you haven't reviewed carry **zero weight**, not 0% — they don't count against you until assessed. The scan tells you when a review is needed.
 - **No subjective assessment yet**: `Score recipe (objective-only): overall = 100% mechanical` — the overall score is just the mechanical pool average.
 - **After a subjective review**: `overall = 25% mechanical + 75% subjective` (both pool averages printed). If the mechanical pool is empty, it prints `overall = 100% subjective`.
@@ -267,7 +268,7 @@ amussis show --status open                     # all open findings
 amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
 amussis exclude <path>                         # exclude a directory from scanning
 amussis config show                            # show all config including excludes
-amussis config set test_roots 'apps/*/__tests__/**'  # tests outside the scan path that count for test coverage (globs relative to project root)
+amussis config set test_roots 'apps/*/__tests__/**' # additional test-zone globs outside the scan path; coverage is static mapping and never runs tests
 amussis scan --path . --reset-subjective       # reset subjective baseline to 0
 ```
 

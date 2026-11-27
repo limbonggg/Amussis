@@ -132,3 +132,40 @@ def test_measured_state_still_writes_a_health_breakdown() -> None:
     assert isinstance(breakdown, dict)
     assert breakdown["entries"]
     assert breakdown["overall_score"] == 80.0
+
+
+def test_external_test_file_count_survives_the_query_payload():
+    state = {
+        "scan_coverage": {
+            "python": {
+                "status": "full",
+                "confidence": 1.0,
+                "detectors": {},
+                "warnings": [],
+                "external_test_file_count": 4,
+            }
+        }
+    }
+
+    payload = _build(state)
+
+    coverage = payload["scan_coverage"]["python"]
+    assert coverage["external_test_file_count"] == 4
+
+
+def test_legacy_scan_coverage_without_external_count_stays_absent():
+    state = {
+        "scan_coverage": {
+            "python": {
+                "status": "full",
+                "confidence": 1.0,
+                "detectors": {},
+                "warnings": [],
+            }
+        }
+    }
+
+    payload = _build(state)
+
+    coverage = payload["scan_coverage"]["python"]
+    assert "external_test_file_count" not in coverage

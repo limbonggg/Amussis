@@ -149,6 +149,9 @@ def persist_scan_coverage(
         "confidence": round(max(0.0, min(1.0, confidence)), 2),
         "detectors": detectors,
         "warnings": warnings,
+        "external_test_file_count": coerce_int(
+            getattr(lang, "external_test_file_count", 0), default=0
+        ),
         "updated_at": state_mod.utc_now(),
     }
 

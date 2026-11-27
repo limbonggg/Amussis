@@ -188,6 +188,13 @@ Not all files are scored equally. Files are classified into zones, and most non-
 
 Issues in your test files, generated code, or vendored dependencies do not drag down your health score.
 
+## Test coverage evidence
+
+`test_coverage` is a static mapping, not a test-execution measurement. It maps test files to production files by imports and naming; amussis never runs your tests. For `scan --path <subdir>`, evidence can also come from the language's external test directories at the project root and from `test_roots` globs outside the scan path.
+
+The coverage phase reports how many external test files were considered. This is a discovery count, not a count of files that mapped to a module or of modules that received credit. The count is persisted as `state["scan_coverage"][<language>]["external_test_file_count"]` and included in scan `query.json`; it does not reduce coverage confidence.
+
+
 ## File-based detectors
 
 Some detectors (smells, dict_keys, test_coverage, security, concerns, review, nextjs, next_lint) use file-based scoring. Instead of counting individual issues against a raw potential, failures are capped per file so that a single problematic file cannot overwhelm the score. A file with 1-2 issues contributes up to 1.0 failure units, 3-5 issues up to 1.5, and 6+ issues up to 2.0.

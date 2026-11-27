@@ -111,6 +111,14 @@ class LangRunStateAccessors:
         self.state.test_roots = value
 
     @property
+    def external_test_file_count(self) -> int:
+        return self.state.external_test_file_count
+
+    @external_test_file_count.setter
+    def external_test_file_count(self, value: int) -> None:
+        self.state.external_test_file_count = int(value)
+
+    @property
     def detector_coverage(self) -> dict[str, DetectorCoverageRecord]:
         return self.state.detector_coverage
 

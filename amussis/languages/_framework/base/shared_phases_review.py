@@ -1005,6 +1005,7 @@ def phase_test_coverage(
     lang: LangRuntimeContract,
 ) -> tuple[list[Issue], dict[str, int]]:
     """Shared phase: detect test coverage gaps."""
+    lang.external_test_file_count = 0
     zone_map = lang.zone_map
     if zone_map is None:
         return [], {}
@@ -1023,10 +1024,29 @@ def phase_test_coverage(
     entries = filter_entries(zone_map, entries, "test_coverage")
 
     results = _entries_to_issues("test_coverage", entries, default_name="")
+    scan_root = path.resolve()
+    external_test_file_count = sum(
+        not Path(test_file).resolve().is_relative_to(scan_root)
+        for test_file in extra
+    )
+    lang.external_test_file_count = external_test_file_count
+    note = ""
+    if external_test_file_count:
+        noun = "file" if external_test_file_count == 1 else "files"
+        note = (
+            f"{external_test_file_count} external test {noun} "
+            "outside the scan path considered"
+        )
     # ``potential`` is the LOC-weighted scoring denominator, not a file count.
     # Label it accordingly so large projects do not appear to contain thousands
     # more production files than discovery actually found.
-    _log_phase_summary("test coverage", results, potential, "weighted coverage units")
+    _log_phase_summary(
+        "test coverage",
+        results,
+        potential,
+        "weighted coverage units",
+        note=note,
+    )
 
     return results, {"test_coverage": potential}
 

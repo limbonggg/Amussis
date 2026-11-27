@@ -254,13 +254,17 @@ def _log_phase_summary(
     potential: int,
     unit: str,
     *,
+    note: str = "",
     log_fn: Callable[[str], None] = log,
 ) -> None:
     """Emit standardized shared-phase summary logging."""
     if results:
-        log_fn(f"         {label}: {len(results)} issues ({potential} {unit})")
+        summary = f"         {label}: {len(results)} issues ({potential} {unit})"
     else:
-        log_fn(f"         {label}: clean ({potential} {unit})")
+        summary = f"         {label}: clean ({potential} {unit})"
+    if note:
+        summary += f" — {note}"
+    log_fn(summary)
 
 
 def _coverage_to_dict(coverage: DetectorCoverageStatus) -> dict[str, Any]:

@@ -82,6 +82,7 @@ class LangRuntimeContract(Protocol):
     complexity_threshold: int
     props_threshold: int
     test_roots: list[str]
+    external_test_file_count: int
     zone_rules: list[ZoneRule]
 
     zone_map: FileZoneMap | None

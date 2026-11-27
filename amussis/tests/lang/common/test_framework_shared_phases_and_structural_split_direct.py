@@ -570,9 +570,11 @@ def test_review_function_extraction_cached_across_signature_and_dupes(monkeypatc
     assert calls["count"] == 1
 
 
-def test_phase_test_coverage_and_private_imports_paths(monkeypatch) -> None:
+def test_phase_test_coverage_and_private_imports_paths(monkeypatch, tmp_path) -> None:
     lang_without_zones = SimpleNamespace(zone_map=None)
     assert review_mod.phase_test_coverage(Path("."), lang_without_zones) == ([], {})
+    scan_root = tmp_path / "src"
+    external_test = tmp_path / "tests" / "a_test.py"
 
     test_calls: dict[str, object] = {}
     lang = SimpleNamespace(
@@ -595,7 +597,7 @@ def test_phase_test_coverage_and_private_imports_paths(monkeypatch) -> None:
         ),
     )
 
-    monkeypatch.setattr(review_mod, "_find_external_test_files", lambda _path, _lang: {"tests/a_test.py"})
+    monkeypatch.setattr(review_mod, "_find_external_test_files", lambda _path, _lang: {str(external_test)})
 
     def _fake_detect_test_coverage(graph, zone_map, name, *, extra_test_files, complexity_map):
         test_calls["graph"] = graph
@@ -624,12 +626,13 @@ def test_phase_test_coverage_and_private_imports_paths(monkeypatch) -> None:
     )
     monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
 
-    issues, potentials = review_mod.phase_test_coverage(Path("."), lang)
+    issues, potentials = review_mod.phase_test_coverage(scan_root, lang)
     assert len(issues) == 1
     assert potentials == {"test_coverage": 6}
     assert test_calls["name"] == "python"
-    assert test_calls["extra_test_files"] == {"tests/a_test.py"}
+    assert test_calls["extra_test_files"] == {str(external_test)}
     assert test_calls["complexity_map"] == {"src/a.py": 2.0}
+    assert lang.external_test_file_count == 1
 
     private_issues, private_potentials = review_mod.phase_private_imports(Path("."), lang)
     assert len(private_issues) == 1

@@ -6,6 +6,7 @@ import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.zones import FileZoneMap
+from amussis.languages._framework.base import shared_phases_review as review_mod
 from amussis.languages._framework.base.shared_phases_helpers import (
     _find_external_test_files,
 )
@@ -27,6 +28,8 @@ def language(**changes):
         external_test_dirs=["tests"],
         test_file_extensions=[".py"],
         extensions=[".py"],
+        zone_rules=PY_ZONE_RULES,
+        file_finder=None,
         **changes,
     )
 
@@ -98,3 +101,148 @@ def test_coverage_summary_labels_weighted_potential_not_file_count(
     output = captured.err + captured.out
     assert "10 weighted coverage units" in output
     assert "10 production files" not in output
+    assert lang.external_test_file_count == 0
+    assert "external test file" not in output
+
+
+def test_external_test_evidence_is_counted_and_disclosed(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    write(
+        tmp_path,
+        "src/owner.py",
+        "def owner():\n" + "    value = 1\n" * 98 + "    return value\n",
+    )
+    external = write(
+        tmp_path,
+        "tests/test_owner.py",
+        "from src.owner import owner\n\ndef test_owner():\n    assert owner()\n",
+    )
+    root_test = write(
+        tmp_path,
+        "qa/test_more.py",
+        "from src.owner import owner\n\ndef test_more():\n    assert owner()\n",
+    )
+    lang = language(
+        zone_map=FileZoneMap(["src/owner.py"], PY_ZONE_RULES),
+        dep_graph={"src/owner.py": {"imports": set(), "importer_count": 0}},
+        name="python",
+        complexity_map={},
+        test_roots=["qa/**"],
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        phase_test_coverage(tmp_path / "src", lang)
+    output = capsys.readouterr()
+    text = output.err + output.out
+    assert lang.external_test_file_count == 2
+    assert "2 external test files outside the scan path considered" in text
+    assert str(external) not in text
+    assert str(root_test) not in text
+    assert text.count("test coverage:") == 1
+
+
+def test_full_scan_reports_no_external_evidence(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    write(
+        tmp_path,
+        "src/owner.py",
+        "def owner():\n" + "    value = 1\n" * 98 + "    return value\n",
+    )
+    write(
+        tmp_path,
+        "tests/test_owner.py",
+        "from src.owner import owner\n\ndef test_owner():\n    assert owner()\n",
+    )
+    lang = language(
+        zone_map=FileZoneMap(["src/owner.py"], PY_ZONE_RULES),
+        dep_graph={"src/owner.py": {"imports": set(), "importer_count": 0}},
+        name="python",
+        complexity_map={},
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        phase_test_coverage(tmp_path, lang)
+    output = capsys.readouterr()
+    text = output.err + output.out
+    assert lang.external_test_file_count == 0
+    assert "external test file" not in text
+
+
+def test_single_external_test_file_uses_singular_disclosure(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    write(
+        tmp_path,
+        "src/owner.py",
+        "def owner():\n" + "    value = 1\n" * 98 + "    return value\n",
+    )
+    write(
+        tmp_path,
+        "tests/test_owner.py",
+        "from src.owner import owner\n\ndef test_owner():\n    assert owner()\n",
+    )
+    lang = language(
+        zone_map=FileZoneMap(["src/owner.py"], PY_ZONE_RULES),
+        dep_graph={"src/owner.py": {"imports": set(), "importer_count": 0}},
+        name="python",
+        complexity_map={},
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        phase_test_coverage(tmp_path / "src", lang)
+    output = capsys.readouterr()
+    text = output.err + output.out
+    assert lang.external_test_file_count == 1
+    assert "1 external test file outside the scan path considered" in text
+    assert "1 external test files" not in text
+
+
+def test_in_scan_supplemental_file_is_not_counted_as_external(
+    tmp_path, monkeypatch, capsys
+):
+    scan_root = tmp_path / "src"
+    scan_root.mkdir()
+    external = write(tmp_path, "tests/test_owner.py")
+    supplemental = write(tmp_path, "src/test_owner.py")
+    lang = language(
+        zone_map=FileZoneMap(["src/owner.py"], PY_ZONE_RULES),
+        dep_graph={"src/owner.py": {"imports": set(), "importer_count": 0}},
+        name="python",
+        complexity_map={},
+    )
+    monkeypatch.setattr(
+        review_mod,
+        "_find_external_test_files",
+        lambda *_args: {str(external), str(supplemental)},
+    )
+    monkeypatch.setattr(
+        review_mod, "detect_test_coverage", lambda *_args, **_kwargs: ([], 0)
+    )
+
+    phase_test_coverage(scan_root, lang)
+
+    output = capsys.readouterr()
+    text = output.err + output.out
+    assert lang.external_test_file_count == 1
+    assert "1 external test file outside the scan path considered" in text
+
+
+def test_failed_detection_leaves_external_count_at_zero(tmp_path, monkeypatch):
+    external = write(tmp_path, "tests/test_owner.py")
+    lang = language(
+        zone_map=FileZoneMap(["src/owner.py"], PY_ZONE_RULES),
+        dep_graph={"src/owner.py": {"imports": set(), "importer_count": 0}},
+        name="python",
+        complexity_map={},
+    )
+    monkeypatch.setattr(
+        review_mod, "_find_external_test_files", lambda *_args: {str(external)}
+    )
+
+    def fail_detection(*_args, **_kwargs):
+        raise RuntimeError("coverage detector failed")
+
+    monkeypatch.setattr(review_mod, "detect_test_coverage", fail_detection)
+
+    with pytest.raises(RuntimeError, match="coverage detector failed"):
+        phase_test_coverage(tmp_path / "src", lang)
+
+    assert lang.external_test_file_count == 0

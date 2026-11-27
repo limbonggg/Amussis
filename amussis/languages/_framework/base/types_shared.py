@@ -43,6 +43,7 @@ class ScanCoverageRecord(TypedDict, total=False):
     confidence: float
     detectors: dict[str, DetectorCoverageRecord]
     warnings: list[DetectorCoverageRecord]
+    external_test_file_count: int
     updated_at: str
 
 
