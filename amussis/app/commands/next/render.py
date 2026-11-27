@@ -5,7 +5,7 @@ from __future__ import annotations
 from amussis.base.coercions import coerce_mapping
 from amussis.base.coercions import coerce_percent, coerce_sequence
 from amussis.base.rounding import display_score
-from amussis.base.discovery.paths import read_code_snippet
+from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.output.terminal import (
     colorize,
     log,
@@ -184,7 +184,7 @@ def _render_issue_snippet(item: dict, detail: dict) -> None:
     file_path = item.get("file")
     if not target_line or file_path in (".", ""):
         return
-    snippet = read_code_snippet(file_path, target_line)
+    snippet = read_contained_code_snippet(file_path, target_line)
     if not snippet:
         return
     print(colorize("\n  Code:", "dim"))

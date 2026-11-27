@@ -1,6 +1,6 @@
 """Code excerpts keep their layout but lose hostile bytes (wave 48).
 
-``read_code_snippet`` renders repository file content as gutter lines
+``read_contained_code_snippet`` renders repository file content as gutter lines
 (``    →    7 │ code``) joined by newlines, and both ``next`` and ``show``
 print that block.  Newlines and indentation are structure, so the block is
 cleaned with ``safe_block`` -- non-printable characters become one space each,
@@ -41,7 +41,9 @@ def _assert_no_hostile_bytes(text: str) -> None:
 
 
 def _render_next(monkeypatch, capsys, snippet: str) -> str:
-    monkeypatch.setattr(next_render_mod, "read_code_snippet", lambda *a, **k: snippet)
+    monkeypatch.setattr(
+        next_render_mod, "read_contained_code_snippet", lambda *a, **k: snippet
+    )
     monkeypatch.setattr(next_render_mod, "colorize", lambda text, _style: text)
     item = {
         "id": "smells::blocks.py::deep_fn",
@@ -54,7 +56,9 @@ def _render_next(monkeypatch, capsys, snippet: str) -> str:
 
 
 def _render_show(monkeypatch, capsys, snippet: str) -> str:
-    monkeypatch.setattr(show_render_mod, "read_code_snippet", lambda *a, **k: snippet)
+    monkeypatch.setattr(
+        show_render_mod, "read_contained_code_snippet", lambda *a, **k: snippet
+    )
     monkeypatch.setattr(show_render_mod, "colorize", lambda text, _style: text)
     issue = {
         "id": "smells::blocks.py::deep_fn",

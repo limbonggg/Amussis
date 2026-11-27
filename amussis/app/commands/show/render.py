@@ -18,7 +18,7 @@ from amussis.app.commands.scan.reporting import (
 )
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import safe_write_text
-from amussis.base.discovery.paths import read_code_snippet
+from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.enums import canonical_issue_status
 from amussis.base.output.fallbacks import print_write_error
 from amussis.base.output.terminal import colorize, safe_block, safe_display
@@ -94,7 +94,7 @@ def _print_single_issue(issue: dict, *, show_code: bool) -> None:
             detail.get("line") or (detail.get("lines", [None]) or [None])[0]
         )
         if target_line and issue["file"] not in (".", ""):
-            snippet = read_code_snippet(issue["file"], target_line)
+            snippet = read_contained_code_snippet(issue["file"], target_line)
             if snippet:
                 print(safe_block(snippet))
     if issue.get("reopen_count", 0) >= 2:

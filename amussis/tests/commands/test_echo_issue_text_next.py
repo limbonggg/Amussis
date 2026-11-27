@@ -34,7 +34,7 @@ def _assert_not_a_line(text: str, forged: str) -> None:
 
 
 def _render_issue_card(monkeypatch, item: dict) -> None:
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda text, _style: text)
     render_mod.render_terminal_items([item], {}, {}, group="item", explain=False)
 

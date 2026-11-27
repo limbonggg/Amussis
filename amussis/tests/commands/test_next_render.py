@@ -177,7 +177,7 @@ def test_item_label_multiple_items_no_queue_pos() -> None:
 
 def test_render_single_issue_item_basic(monkeypatch, capsys) -> None:
     """A single issue item prints confidence, separator, summary, file, and ID."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(
@@ -200,7 +200,7 @@ def test_render_single_issue_item_basic(monkeypatch, capsys) -> None:
 
 def test_render_single_issue_detail_string(monkeypatch, capsys) -> None:
     """When detail is a plain string, it should be treated as a suggestion."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(detail="Just a string suggestion")
@@ -213,7 +213,7 @@ def test_render_single_issue_detail_string(monkeypatch, capsys) -> None:
 
 def test_render_single_issue_with_plan_description(monkeypatch, capsys) -> None:
     """Plan description is shown when present."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(plan_description="Merge into shared helper")
@@ -226,7 +226,7 @@ def test_render_single_issue_with_plan_description(monkeypatch, capsys) -> None:
 
 def test_render_single_issue_with_plan_cluster_and_steps(monkeypatch, capsys) -> None:
     """Plan cluster info and action steps shown for single-item render."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(
@@ -250,7 +250,7 @@ def test_render_single_issue_with_plan_cluster_and_steps(monkeypatch, capsys) ->
 
 def test_render_single_issue_with_category_and_importers(monkeypatch, capsys) -> None:
     """Category and importers are shown when present in detail."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(detail={"category": "complexity", "importers": 3})
@@ -268,7 +268,7 @@ def test_render_single_issue_with_category_and_importers(monkeypatch, capsys) ->
 
 def test_render_auto_fix_type_label(monkeypatch, capsys) -> None:
     """An auto-fixable item shows the Type: Auto-fixable label."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(
@@ -285,7 +285,7 @@ def test_render_auto_fix_type_label(monkeypatch, capsys) -> None:
 
 def test_render_auto_fix_batch_hint(monkeypatch, capsys) -> None:
     """When there are multiple similar auto-fixable issues, a batch hint is shown."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(
@@ -306,7 +306,7 @@ def test_render_auto_fix_batch_hint(monkeypatch, capsys) -> None:
 
 def test_render_review_type_label(monkeypatch, capsys) -> None:
     """A review item shows the design review type label."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(detector="review", summary="Review naming")
@@ -456,7 +456,7 @@ def test_render_workflow_action(monkeypatch, capsys) -> None:
 
 def test_render_subjective_dimension(monkeypatch, capsys) -> None:
     """Subjective dimension items show dimension name, score, and re-review note."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _subjective_item()
@@ -471,7 +471,7 @@ def test_render_subjective_dimension(monkeypatch, capsys) -> None:
 
 def test_render_subjective_dimension_explain_mode(monkeypatch, capsys) -> None:
     """In explain mode, subjective items show policy explanation."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _subjective_item(explain={"policy": "subjective items are deprioritized"})
@@ -488,7 +488,7 @@ def test_render_subjective_dimension_explain_mode(monkeypatch, capsys) -> None:
 
 def test_render_explain_mode_shows_ranking_info(monkeypatch, capsys) -> None:
     """Explain mode shows confidence, count, and ID in the explain line."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(
@@ -538,7 +538,7 @@ def test_render_grouped_output(monkeypatch, capsys) -> None:
 
 def test_cluster_drill_in_first_full_rest_compact(monkeypatch, capsys) -> None:
     """With active_cluster, first item is full, rest are compact one-liners."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
 
@@ -576,7 +576,7 @@ def test_stale_active_cluster_does_not_render_a_drill_header(monkeypatch, capsys
     cluster that does not exist — the same fabricated-claim class as the
     ``--cluster <typo>`` refusal at the command seam.
     """
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
 
@@ -600,7 +600,7 @@ def test_stale_active_cluster_does_not_render_a_drill_header(monkeypatch, capsys
 
 def test_render_plan_note_shown(monkeypatch, capsys) -> None:
     """A plan_note on an item is printed."""
-    monkeypatch.setattr(render_mod, "read_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
 
     item = _issue_item(plan_note="Handle edge case first")

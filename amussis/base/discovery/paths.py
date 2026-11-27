@@ -168,6 +168,60 @@ def read_code_snippet(
     )
 
 
+def _resolved_within_root(resolved: Path, root: Path) -> bool:
+    """True when *resolved* names a location at or under *root*.
+
+    ``os.path.commonpath`` compares canonical strings, so it handles a
+    case-insensitive filesystem (Windows) that ``Path.is_relative_to`` does
+    not; a different drive raises ``ValueError`` and reads as outside.
+    """
+    try:
+        return os.path.commonpath(
+            [os.path.normcase(str(root)), os.path.normcase(str(resolved))]
+        ) == os.path.normcase(str(root))
+    except ValueError:
+        return False
+
+
+def read_contained_code_snippet(
+    filepath: str,
+    line: int,
+    context: int = 1,
+    *,
+    project_root: Path | str | None = None,
+) -> str | None:
+    """Read a snippet only when *filepath* resolves inside the project root.
+
+    ``read_code_snippet`` deliberately honours absolute paths and trusts
+    relative ones; issue entries come from persisted state and are untrusted,
+    so rendering them must not reach host files outside the project.  The
+    containment check runs on the *resolved* path, which refuses ``..``
+    escapes and in-project symlinks whose target lies outside the root.
+
+    ``line`` is persisted alongside the path, so a non-integer (including a
+    ``bool``, which is an ``int`` subclass) is refused here rather than raising
+    a comparison error inside the generic reader.
+    """
+    if not isinstance(filepath, str):
+        return None
+    if not isinstance(line, int) or isinstance(line, bool):
+        return None
+    root = get_project_root(project_root=project_root)
+    try:
+        candidate = Path(filepath)
+        resolved = (
+            candidate.resolve()
+            if candidate.is_absolute()
+            else (root / candidate).resolve()
+        )
+    except (OSError, RuntimeError, ValueError):
+        # NUL bytes, symlink loops and unresolvable paths cannot name a file.
+        return None
+    if not _resolved_within_root(resolved, root):
+        return None
+    return read_code_snippet(str(resolved), line, context, project_root=root)
+
+
 def get_area(filepath: str, *, min_depth: int = 2) -> str:
     """Derive an area name from a file path (generic: first 2 components)."""
     text = (filepath or "").strip()
@@ -189,4 +243,5 @@ __all__ = [
     "get_default_scan_path",
     "get_src_path",
     "read_code_snippet",
+    "read_contained_code_snippet",
 ]
