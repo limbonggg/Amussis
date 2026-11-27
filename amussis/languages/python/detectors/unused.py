@@ -71,44 +71,71 @@ def _parse_ruff_diagnostics(
     return entries
 
 
+# pyflakes has spelled a diagnostic's location three ways across its releases:
+#
+#   pyflakes <= 2.1   ``path:line: message``      -- no column at all
+#   pyflakes 2.2-2.4  ``path:line:col message``   -- column, no trailing colon
+#   pyflakes >= 2.5   ``path:line:col: message``  -- current; 4.1 emits this
+#
+# Each pattern anchors on the message text and matches the path lazily, so a
+# Windows drive letter (``C:\repo\app.py``) or an absolute path keeps its
+# spelling and the filename can never absorb ``:line``: the digits that follow
+# must be the line (and optional column). A greedy path is exactly what made
+# ``src/app.py:1`` the filename and the column the line number.
+_PYFLAKES_LOCATION = (
+    r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<col>\d+))?(?::|\s)\s*"
+)
+
+# ``%r`` renders the name in single quotes.
+_PYFLAKES_UNUSED_IMPORT_RE = re.compile(
+    _PYFLAKES_LOCATION + r"'(?P<name>[^']+)' imported but unused\s*$"
+)
+_PYFLAKES_UNUSED_VARIABLE_RE = re.compile(
+    _PYFLAKES_LOCATION
+    + r"local variable '(?P<name>[^']+)' is assigned to but never used\s*$"
+)
+
+
 def _parse_pyflakes_lines(
     lines: list[str],
     *,
     category: str,
 ) -> list[dict]:
-    entries = []
-    import_re = re.compile(r"^(.+):(\d+):\d*\s+'([^']+)'\s+imported but unused")
-    var_re = re.compile(
-        r"^(.+):(\d+):\d*\s+local variable '([^']+)' is assigned to but never used"
-    )
+    """Extract unused imports/variables from a pyflakes report.
 
+    A message this detector does not recognise (``undefined name``, a
+    redefinition, a syntax error) matches neither pattern, so a completed run
+    that found only those stays a clean result rather than a refusal.
+    """
+    entries = []
     for line in lines:
-        import_match = import_re.match(line)
-        if import_match and category in ("all", "imports"):
-            filepath = import_match.group(1)
+        import_match = _PYFLAKES_UNUSED_IMPORT_RE.match(line)
+        if import_match is not None:
+            if category not in ("all", "imports"):
+                continue
+            filepath = import_match.group("path")
             # F401 in __init__.py = re-export, not dead code
             if filepath.endswith("__init__.py"):
                 continue
             entries.append(
                 {
                     "file": filepath,
-                    "line": int(import_match.group(2)),
-                    "col": 0,
-                    "name": import_match.group(3),
+                    "line": int(import_match.group("line")),
+                    "col": int(import_match.group("col") or 0),
+                    "name": import_match.group("name"),
                     "category": "imports",
                 }
             )
             continue
 
-        var_match = var_re.match(line)
-        if var_match and category in ("all", "vars"):
-            filepath = var_match.group(1)
+        var_match = _PYFLAKES_UNUSED_VARIABLE_RE.match(line)
+        if var_match is not None and category in ("all", "vars"):
             entries.append(
                 {
-                    "file": filepath,
-                    "line": int(var_match.group(2)),
-                    "col": 0,
-                    "name": var_match.group(3),
+                    "file": var_match.group("path"),
+                    "line": int(var_match.group("line")),
+                    "col": int(var_match.group("col") or 0),
+                    "name": var_match.group("name"),
                     "category": "vars",
                 }
             )

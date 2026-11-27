@@ -330,7 +330,7 @@ def test_a_crashing_pyflakes_install_is_a_refusal(tmp_path, monkeypatch):
     _pyflakes_run(
         monkeypatch,
         returncode=1,
-        stdout="src/app.py:1:1 'os' imported but unused\n",
+        stdout="src/app.py:1:1: 'os' imported but unused\n",
         stderr=(
             "Traceback (most recent call last):\n"
             '  File "<frozen runpy>", line 198, in _run_module_as_main\n'
@@ -350,19 +350,22 @@ def test_pyflakes_exit_one_with_no_output_is_a_refusal(tmp_path, monkeypatch):
 
 
 def test_pyflakes_exit_one_findings_are_kept(tmp_path, monkeypatch):
-    """A legitimate finding on exit 1 is a completed run, not a refusal."""
+    """A legitimate finding on exit 1 is a completed run, not a refusal.
+
+    The line is literal pyflakes 4.1.0 output (``path:line:col: message``).
+    """
     _pyflakes_finds_module(monkeypatch)
     _pyflakes_run(
         monkeypatch,
         returncode=1,
-        stdout="src/app.py:1:1 'os' imported but unused\n",
+        stdout="src/app.py:1:1: 'os' imported but unused\n",
     )
 
     assert unused_mod._try_pyflakes(tmp_path, "imports") == [
         {
             "file": "src/app.py",
             "line": 1,
-            "col": 0,
+            "col": 1,
             "name": "os",
             "category": "imports",
         }
@@ -382,7 +385,7 @@ def test_non_unused_pyflakes_diagnostics_are_a_completed_run(
     _pyflakes_run(
         monkeypatch,
         returncode=1,
-        stdout="src/app.py:3:1 undefined name 'missing'\n",
+        stdout="src/app.py:3:12: undefined name 'missing'\n",
     )
     monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
 
