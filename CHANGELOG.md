@@ -42,6 +42,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   contain open issues, instead of the three lowest-scoring dimensions (normally
   unassessed subjective placeholders), and use honest zero- and
   one-dimension wording.
+- `backlog --format json` now answers refusals with the canonical machine error
+  document on stdout and the remedy on stderr, including refusals raised before
+  command dispatch. Terminal and Markdown output are unchanged.
+- Python `detect unused --json` now reports project-relative file paths like the
+  human and TypeScript channels, without mutating detector-owned entries or
+  changing detector internals.
 
 
 ## [0.1.1] - 2026-11-27
