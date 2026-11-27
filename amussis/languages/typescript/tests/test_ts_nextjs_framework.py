@@ -246,7 +246,12 @@ def test_next_lint_uses_installed_version(tmp_path, monkeypatch, version, eslint
         def run(root, lang):
             calls.append((cmd, root))
             return [], {"next_lint": 1}
-        return SimpleNamespace(label=label, run=run, slow=False)
+        return SimpleNamespace(
+            label=label,
+            run=run,
+            slow=False,
+            detector_ids=("next_lint",),
+        )
 
     monkeypatch.setattr(phases, "make_tool_phase", fake_phase)
     phase = phases._framework_tool_phase(NEXTJS_SPEC, NEXTJS_SPEC.tools[0])

@@ -13,6 +13,7 @@ from amussis.languages._framework.registry import state as registry_state
 from amussis.languages._framework.base.types import (
     BoundaryRule,
     DetectorCoverageRecord,
+    DetectorCoverageStatus,
     DetectorPhase,
     FixerConfig,
     FixResult,
@@ -124,6 +125,24 @@ def record_phase_failure(lang, phase, exc) -> None:
     _record_phase_failure(lang, phase, exc)
 
 
+def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
+    """Normalize one detector-coverage payload through the public boundary."""
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        normalize_coverage_record as _normalize_coverage_record,
+    )
+
+    return _normalize_coverage_record(raw)
+
+
+def record_detector_coverage(lang, coverage) -> None:
+    """Merge one detector-coverage record through the public runtime boundary."""
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        _record_detector_coverage,
+    )
+
+    _record_detector_coverage(lang, coverage)
+
+
 def drop_excluded_entries(
     entries: list[dict],
     run_path,
@@ -148,7 +167,7 @@ __all__ = [
     "LangConfig",
     "LangRun",
     "LangRunOverrides",
-    "DetectorCoverageRecord",
+    "DetectorCoverageStatus",
     "DetectorPhase",
     "FixerConfig",
     "FixResult",
@@ -167,7 +186,8 @@ __all__ = [
     "load_all",
     "make_lang_run",
     "make_lang_config",
-    "prewarm_review_phase_detectors",
+    "normalize_coverage_record",
+    "record_detector_coverage",
     "record_phase_failure",
     "reset_script_import_caches",
     "registry_state",

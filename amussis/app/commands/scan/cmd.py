@@ -70,11 +70,12 @@ from amussis.engine.detectors.test_coverage.io import (
     track_coverage_read_loss,
 )
 from amussis.engine.planning.scan import phase_failures
-from amussis.languages._framework.base.shared_phases_helpers import (
-    _record_detector_coverage,
+from amussis.languages.framework import (
+    DetectorCoverageStatus,
+    available_langs,
+    get_lang,
+    record_detector_coverage,
 )
-from amussis.languages._framework.base.types import DetectorCoverageStatus
-from amussis.languages.framework import available_langs, get_lang
 
 from . import preflight as scan_preflight_mod
 
@@ -220,7 +221,7 @@ def _record_coverage_read_loss(
         remediation="Fix the file permissions or remove the broken path, then rescan.",
         reason=_COVERAGE_READ_LOSS_REASON,
     )
-    _record_detector_coverage(lang, record)
+    record_detector_coverage(lang, record)
 
 
 def _unscanned_language_counts(

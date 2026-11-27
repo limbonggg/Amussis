@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from amussis import state as state_mod
-from amussis.languages._framework.base.shared_phases_helpers import (
-    _record_detector_coverage,
+from amussis.languages.framework import (
+    DetectorCoverageRecord,
+    LangRun,
     normalize_coverage_record,
+    record_detector_coverage,
 )
-from amussis.languages.framework import DetectorCoverageRecord, LangRun
 
 
 def coerce_int(value: object, *, default: int) -> int:
@@ -115,10 +116,10 @@ def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverag
         if normalized is None:
             continue
         normalized["detector"] = _coerce_text(detector) or normalized["detector"]
-        _record_detector_coverage(lang, normalized)
+        record_detector_coverage(lang, normalized)
 
     for raw in lang.scan_coverage_prerequisites():
-        _record_detector_coverage(lang, raw)
+        record_detector_coverage(lang, raw)
 
     projected: list[DetectorCoverageRecord] = [
         dict(payload)
