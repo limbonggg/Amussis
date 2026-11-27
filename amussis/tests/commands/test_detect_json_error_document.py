@@ -12,15 +12,19 @@ wrapper could not tell "refused for a reason in the document" from "crashed
 before it printed anything": the exit code was the only signal, and it does
 not say which.
 
-The fix is one funnel-level emit in ``cli.main``: when the invocation asked
-for JSON from a command that does not self-emit, the refusal is written
+The fix is one funnel-level emit in ``cli.main``: a refusal is written
 through ``emit_document`` in the same shape ``status`` writes
 (``{"error": {code, exit_code, message, details}}``), the prose still goes to
-stderr, and the exit code still says it a third way.  It is gated on the
-command rather than applied to every JSON flag because ``status --json`` and
-``next --format json`` already emit their own document inside the command --
-an ungated funnel would put two documents on stdout for one request, which is
-worse than none.
+stderr, and the exit code still says it a third way.  ``detect --json`` and
+``backlog --format json`` have no in-command emission, so the funnel owns
+every refusal of theirs.  ``status --json`` and ``next --format json`` have
+self-emitting handler-time refusals (the scan-required gate) that write their
+own document and re-raise; for those the funnel owns only the refusals raised
+*before* dispatch, where nothing has emitted yet.  The seam assumes the
+handler-time refusals on those commands are the self-emitting ones; a
+handler-time refusal raised before that emission is outside this contract.
+An ungated funnel would put two documents on stdout for one request; a silent
+one leaves stdout empty for a refusal the handler never saw.
 """
 
 from __future__ import annotations
@@ -176,24 +180,41 @@ def test_the_details_reach_the_document_as_a_copy() -> None:
     assert exc.details == {"detector": "large"}
 
 
-def test_the_gate_covers_the_commands_that_do_not_self_emit() -> None:
-    """``status``/``next`` self-emit; the funnel owns the other JSON modes.
+def test_the_gate_owns_the_commands_that_do_not_self_emit() -> None:
+    """``detect``/``backlog`` never write their own refusal document.
 
-    A command that already wrote its refusal and re-raised must stay out of
-    the gate, or one request gets two documents.  A command with no
-    in-command emission (``detect --json``, ``backlog --format json``) must be
-    in it, in JSON mode only.
+    A command with no in-command emission must be in the gate in JSON mode
+    only, whether the refusal was raised before or after dispatch.
     """
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=True)) is True
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=False)) is False
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="json")) is True
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="terminal")) is False
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="md")) is False
-    assert cli_mod._wants_error_document(SimpleNamespace(command="status", json=True)) is False
-    # ``next`` writes its own document inside ``cmd_next`` and re-raises.
-    assert cli_mod._wants_error_document(SimpleNamespace(command="next", format="json")) is False
     # ``backlog`` defaults to terminal when ``--format`` is omitted.
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog")) is False
+
+
+def test_the_gate_fills_only_the_predispatch_gap_for_self_emitters() -> None:
+    """``status``/``next`` own their handler-time refusal, the funnel the gap.
+
+    Before the handler runs nothing has emitted a document -- an empty
+    ``--state`` is refused by ``cli.main`` itself -- so the funnel owes one.
+    Once the handler has started, the self-emitting refusal paths write their
+    own document and re-raise, so the funnel must stay out or one request
+    gets two documents; a handler-time refusal that does not self-emit is
+    outside this seam's contract.
+    """
+    status_json = SimpleNamespace(command="status", json=True)
+    assert cli_mod._wants_error_document(status_json) is True
+    assert cli_mod._wants_error_document(status_json, handler_started=True) is False
+    assert cli_mod._wants_error_document(SimpleNamespace(command="status", json=False)) is False
+
+    next_json = SimpleNamespace(command="next", format="json")
+    assert cli_mod._wants_error_document(next_json) is True
+    assert cli_mod._wants_error_document(next_json, handler_started=True) is False
+    assert cli_mod._wants_error_document(SimpleNamespace(command="next", format="terminal")) is False
+    assert cli_mod._wants_error_document(SimpleNamespace(command="next", format="md")) is False
 
 
 def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
@@ -210,6 +231,77 @@ def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
     document = json.loads(out)
     assert document["error"]["code"] == "blocked"
     assert "No scans yet" in err
+
+
+# ── ``next``/``status``: the funnel fills only the pre-dispatch gap ────────
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("next", "--format", "json", "--state", ""),
+        ("status", "--json", "--state", ""),
+    ],
+)
+def test_self_emitting_json_commands_answer_a_predispatch_refusal_with_one_document(
+    invoke, argv
+) -> None:
+    """``--state ""`` is refused in ``cli.main`` before any handler runs.
+
+    Neither command's in-command emission is reachable from there, so before
+    the seam the caller got exit 2 and an empty stdout.  ``json.loads`` of the
+    whole stdout proves there is no second document appended either.
+    """
+    code, out, err = invoke(*argv)
+
+    assert code == EXIT_USAGE
+    document = json.loads(out)
+    assert document["error"]["code"] == "usage"
+    assert document["error"]["exit_code"] == EXIT_USAGE
+    assert document["error"]["details"] == {}
+    assert "--state must name a file" in document["error"]["message"]
+    assert out.endswith("\n")
+    # Prose still reaches stderr through the same funnel.
+    assert "--state must name a file" in err
+
+
+def test_next_json_handler_refusal_prints_exactly_one_document(invoke) -> None:
+    """``cmd_next`` self-emits and re-raises; the funnel must not add a second.
+
+    This is the handler-started half of the seam end to end: a gate that
+    emitted for every ``next`` JSON refusal would append a second document to
+    this one.  The pre-dispatch half is covered by the parametrized test
+    above.
+    """
+    code, out, err = invoke("next", "--format", "json")
+
+    assert code == EXIT_BLOCKED
+    assert json.loads(out) == {
+        "error": {
+            "code": "blocked",
+            "exit_code": EXIT_BLOCKED,
+            "message": "No scans yet. Run: amussis scan",
+            "details": {},
+        }
+    }
+    assert "No scans yet. Run: amussis scan" in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("next", "--state", ""),
+        ("next", "--format", "md", "--state", ""),
+        ("status", "--state", ""),
+    ],
+)
+def test_predispatch_refusal_in_prose_forms_gains_no_document(invoke, argv) -> None:
+    """Only the machine channel is owed the document; terminal/md stay prose."""
+    code, out, err = invoke(*argv)
+
+    assert code == EXIT_USAGE
+    assert out == ""
+    assert "--state must name a file" in err
 
 
 # ── backlog joins the funnel, pre-dispatch refusals included ───────────────

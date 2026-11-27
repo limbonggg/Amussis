@@ -748,21 +748,36 @@ def _warn_if_running_installed_package_from_checkout() -> None:
     )
 
 
-def _wants_error_document(args: argparse.Namespace) -> bool:
+def _wants_error_document(
+    args: argparse.Namespace, *, handler_started: bool = False
+) -> bool:
     """Whether this invocation's JSON refusal is the funnel's to write.
 
-    Gated on the command rather than applied to every JSON-shaped flag:
-    ``status --json`` and ``next --format json`` already write their own
-    refusal document inside the command and then re-raise, so emitting here
-    too would put two documents on stdout for one request.  ``detect --json``
-    and ``backlog --format json`` have no in-command emission, so the funnel
-    owns their refusal -- including one raised before the handler runs.
+    Gated on the command rather than applied to every JSON-shaped flag.
+    ``detect --json`` and ``backlog --format json`` have no in-command
+    emission, so the funnel owns their refusal -- including one raised before
+    the handler runs.
+
+    ``status --json`` and ``next --format json`` have handler-time refusal
+    paths that write their own document and then re-raise (the scan-required
+    gate).  The funnel therefore stays out once the handler has run, so those
+    paths keep exactly one document; it assumes the handler-time refusals on
+    these commands are the self-emitting ones, and a handler-time refusal
+    raised before that emission is outside this seam's contract.  A refusal
+    raised *before* dispatch (an empty ``--state``, an untrusted state entry)
+    never reaches the in-command emission, so the funnel fills that gap and
+    the caller still gets exactly one document.  ``handler_started`` is the
+    seam; ``main`` sets it immediately before invoking the resolved handler.
     """
     command = getattr(args, "command", None)
     if command == "detect":
         return bool(getattr(args, "json", False))
     if command == "backlog":
         return getattr(args, "format", "terminal") == "json"
+    if command == "status":
+        return not handler_started and bool(getattr(args, "json", False))
+    if command == "next":
+        return not handler_started and getattr(args, "format", "terminal") == "json"
     return False
 
 
@@ -827,6 +842,10 @@ def main() -> None:
         parser.print_help()
         return
 
+    # False until the resolved handler is about to run.  It is the funnel's
+    # seam for telling a pre-dispatch refusal (nothing emitted a document) from
+    # a handler-time one (the command owns its document and re-raised).
+    handler_started = False
     try:
         # Refuse an empty --path/--state before anything is written or read:
         # Path("") is Path("."), so the value would silently become "the whole
@@ -889,6 +908,7 @@ def main() -> None:
             # Lightweight commands that don't need state/config/exclusions.
             if not uses_shared_runtime:
                 handler = _resolve_handler(args.command)
+                handler_started = True
                 handler(args)
             else:
                 if inferred is not None and inferred != pre_anchor_root:
@@ -896,6 +916,7 @@ def main() -> None:
                 _resolve_default_path(args)
                 _load_shared_runtime(args)
                 handler = _resolve_handler(args.command)
+                handler_started = True
                 if args.command == "scan":
                     # One CLI scan is one process over static package sources:
                     # --by-language merges once per language and each merge used
@@ -908,7 +929,7 @@ def main() -> None:
         # A command that asked for a JSON payload answers a refusal in the same
         # channel it answered success with: stdout carries the document, stderr
         # carries the prose remedy. The exit code says it a third way.
-        if _wants_error_document(args):
+        if _wants_error_document(args, handler_started=handler_started):
             emit_document(_command_error_document(exc))
         emit_error(exc.message)
         sys.exit(exc.exit_code)
