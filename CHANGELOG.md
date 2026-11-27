@@ -48,6 +48,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Python `detect unused --json` now reports project-relative file paths like the
   human and TypeScript channels, without mutating detector-owned entries or
   changing detector internals.
+- `show --code` and `next` issue previews now refuse persisted paths that
+  resolve outside the active project, including `..` escapes, absolute host
+  paths, and escaping in-project symlinks. In-project snippets and the generic
+  absolute-path snippet helper keep their existing contracts.
+- Python's pyflakes fallback now parses real diagnostic locations across
+  legacy and current output formats, preserving the file, line, and column so
+  findings cannot persist against a nonexistent `file:line` path or bypass
+  `__init__.py` re-export suppression.
+- `next --format json` and `status --json` now answer refusals raised before
+  command dispatch with exactly one canonical error document on stdout and
+  prose on stderr. Handler self-emission and terminal/Markdown output are
+  unchanged.
 
 
 ## [0.1.1] - 2026-11-27
