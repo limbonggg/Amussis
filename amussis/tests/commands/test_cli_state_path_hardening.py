@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -1033,3 +1034,681 @@ def test_state_path_predicates_fail_closed_on_a_symlink_loop(tmp_path: Path) -> 
     assert resolve_state_path(loop) is None
     assert state_dir_anchor(loop) is None
     assert is_addressable_state_path(loop) is False
+
+
+# --- Wave 76: bounded state-containment verification --------------------
+#
+# Budgets are module constants, so a test can lower them instead of building
+# 100,000 real entries.  ``raising=False`` keeps the baseline red behavioral
+# (missing budget enforcement) instead of failing on a missing attribute.
+
+
+class _ScandirEntries:
+    """A ``with``-able iterable over real ``os.scandir`` entries.
+
+    ``fail_after`` raises instead of yielding entry ``fail_after + 1``.  A
+    walk that streams refuses at the over-budget entry before reaching it; a
+    walk that materialises the directory first fails the test, which is the
+    mutation this harness rejects.
+    """
+
+    def __init__(
+        self,
+        entries: list[os.DirEntry[str]],
+        *,
+        fail_after: int | None = None,
+    ) -> None:
+        self._entries = entries
+        self._index = 0
+        self._fail_after = fail_after
+
+    def __enter__(self) -> "_ScandirEntries":
+        return self
+
+    def __exit__(self, *_exc_info: object) -> bool:
+        return False
+
+    def __iter__(self) -> "_ScandirEntries":
+        return self
+
+    def __next__(self) -> os.DirEntry[str]:
+        if self._fail_after is not None and self._index >= self._fail_after:
+            raise AssertionError(
+                "the state walk read an entry past the budget: it must stream "
+                "the directory and refuse at the over-budget entry"
+            )
+        if self._index >= len(self._entries):
+            raise StopIteration
+        entry = self._entries[self._index]
+        self._index += 1
+        return entry
+
+
+def _record_scandir(monkeypatch: pytest.MonkeyPatch, scanned: list[Path]) -> None:
+    """Record every directory the production walk hands to ``os.scandir``."""
+    real_scandir = os.scandir
+
+    def recording_scandir(path: str | os.PathLike[str]):
+        scanned.append(Path(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", recording_scandir)
+
+
+def _cap_scandir(monkeypatch: pytest.MonkeyPatch, target: Path, *, cap: int) -> None:
+    """Yield at most *cap* entries for *target*, then fail the test."""
+    real_scandir = os.scandir
+
+    def capped_scandir(path: str | os.PathLike[str]):
+        if Path(path) != target:
+            return real_scandir(path)
+        with real_scandir(path) as scanned:
+            entries = list(scanned)
+        return _ScandirEntries(entries, fail_after=cap)
+
+    monkeypatch.setattr(os, "scandir", capped_scandir)
+
+
+def _ordered_scandir(
+    monkeypatch: pytest.MonkeyPatch, target: Path, *, reverse: bool
+) -> None:
+    """Force the entry order of one directory, independent of the filesystem."""
+    real_scandir = os.scandir
+
+    def ordering_scandir(path: str | os.PathLike[str]):
+        if Path(path) != target:
+            return real_scandir(path)
+        with real_scandir(path) as scanned:
+            entries = list(scanned)
+        entries.sort(key=lambda entry: entry.name, reverse=reverse)
+        return _ScandirEntries(entries)
+
+    monkeypatch.setattr(os, "scandir", ordering_scandir)
+
+
+_BUDGET_REASON = {
+    "depth": ("_STATE_WALK_MAX_DEPTH", "depth"),
+    "directory": ("_STATE_WALK_MAX_DIRS", "directory"),
+    "entry": ("_STATE_WALK_MAX_ENTRIES", "entry"),
+}
+
+
+def _budget_reason(kind: str) -> str:
+    """The frozen reason with the effective (possibly monkeypatched) budget."""
+    attribute, label = _BUDGET_REASON[kind]
+    return (
+        f"it exceeds the state verification {label} budget of "
+        f"{getattr(cli_mod, attribute)}"
+    )
+
+
+def _install_status_handler(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Replace the command handler and report whether dispatch happened."""
+    ran: list[bool] = []
+
+    def handler(_args: object) -> None:
+        ran.append(True)
+
+    _install_handler(monkeypatch, handler)
+    return ran
+
+
+def _point_cli_at(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["amussis", "status"])
+
+
+def _patch_small_walk_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 8, raising=False)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 16, raising=False)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 1000, raising=False)
+
+
+def test_state_walk_budgets_are_the_frozen_values() -> None:
+    """The published verification budgets are the frozen module constants.
+
+    Kills a mutation that raises, lowers, or renames one of the three numbers
+    the refusal and the README name.
+    """
+    assert cli_mod._STATE_WALK_MAX_DEPTH == 32
+    assert cli_mod._STATE_WALK_MAX_DIRS == 4096
+    assert cli_mod._STATE_WALK_MAX_ENTRIES == 100_000
+
+
+def test_directory_budget_refuses_the_third_unique_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The start counts as one scanned directory; the third is over budget.
+
+    Given ``_STATE_WALK_MAX_DIRS = 2`` and ``.amussis/a/b``, when the gate
+    walks the state tree, then ``b`` is refused with the directory-budget
+    reason, exit 3 and no traceback.  Kills an off-by-one that permits the
+    third directory or omits the start directory from the count.
+    """
+    project = tmp_path / "project"
+    (project / ".amussis" / "a" / "b").mkdir(parents=True)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    ran = _install_status_handler(monkeypatch)
+    _point_cli_at(monkeypatch, project)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_BLOCKED
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "This project's .amussis state directory is refused:" in err
+    assert _budget_reason("directory") in err
+    assert "Reduce the state tree's depth, directory count, or entry count" in err
+    assert "Remove the offending symlink" not in err
+    assert ran == []
+
+
+def test_directory_budget_allows_the_start_and_one_more_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two unique directories fit a budget of two; the handler still runs."""
+    project = tmp_path / "project"
+    (project / ".amussis" / "a").mkdir(parents=True)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    ran = _install_status_handler(monkeypatch)
+    _point_cli_at(monkeypatch, project)
+
+    cli_mod.main()
+
+    assert ran == [True]
+
+
+def test_depth_budget_refuses_the_third_level_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``.amussis/a/b/c`` crosses a depth budget of two at ``c``.
+
+    Kills a walk that checks depth too late (after scanning the fourth level)
+    or not at all.
+    """
+    project = tmp_path / "project"
+    (project / ".amussis" / "a" / "b" / "c").mkdir(parents=True)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    ran = _install_status_handler(monkeypatch)
+    _point_cli_at(monkeypatch, project)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+
+    assert excinfo.value.code == EXIT_BLOCKED
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    assert "This project's .amussis state directory is refused:" in err
+    assert _budget_reason("depth") in err
+    assert "Reduce the state tree's depth, directory count, or entry count" in err
+    assert "Remove the offending symlink" not in err
+    assert ran == []
+
+
+def test_depth_budget_allows_a_depth_two_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A depth-2 tree fits a budget of two; the handler still runs.
+
+    Kills an off-by-one that refuses the directory exactly at the limit.
+    """
+    project = tmp_path / "project"
+    (project / ".amussis" / "a" / "b").mkdir(parents=True)
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    ran = _install_status_handler(monkeypatch)
+    _point_cli_at(monkeypatch, project)
+
+    cli_mod.main()
+
+    assert ran == [True]
+
+
+def test_top_level_entry_budget_allows_two_and_refuses_the_third(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The top-level gate streams entries and refuses the third at budget 2.
+
+    Two direct entries pass; a fourth entry is never read once the third
+    exceeds the budget.  Kills an ``iterdir`` materialisation and an
+    off-by-one that refuses the second entry.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    for name in ("a.txt", "b.txt"):
+        (state_dir / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+
+    cli_mod._refuse_untrusted_state_top_level(project)
+
+    for name in ("c.txt", "d.txt"):
+        (state_dir / name).write_text("x", encoding="utf-8")
+    _cap_scandir(monkeypatch, state_dir, cap=3)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_top_level(project)
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert excinfo.value.code == "blocked"
+    assert _budget_reason("entry") in str(excinfo.value)
+    assert "Reduce the state tree's depth, directory count, or entry count" in str(
+        excinfo.value
+    )
+    assert "Remove the offending symlink" not in str(excinfo.value)
+
+
+def test_nested_entry_budget_allows_two_and_refuses_the_third(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The nested walker counts inspected entries and refuses the third.
+
+    Same boundary and streaming pin as the top-level gate, at the walker that
+    covers artifact roots.  Kills a walker that materialises the whole
+    directory before checking its budget.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    for name in ("a.txt", "b.txt"):
+        (state_dir / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+
+    cli_mod._refuse_nested_state_entries(project)
+
+    for name in ("c.txt", "d.txt"):
+        (state_dir / name).write_text("x", encoding="utf-8")
+    _cap_scandir(monkeypatch, state_dir, cap=3)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_nested_state_entries(project)
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert excinfo.value.code == "blocked"
+    assert _budget_reason("entry") in str(excinfo.value)
+    assert "Reduce the state tree's depth, directory count, or entry count" in str(
+        excinfo.value
+    )
+    assert "Remove the offending symlink" not in str(excinfo.value)
+
+
+def test_real_plugin_subdirectories_are_not_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real ``plugins/vendor/**`` tree is not scanned below the plugin root.
+
+    Discovery reads direct ``*.py`` entries only, so walking vendor is pure
+    cost and can refuse a tree nobody writes through.  The plugin root itself
+    is still scanned (the direct ``*.py`` exception lives there).  Kills a
+    mutation that descends every real plugin subdirectory or skips the plugin
+    root.
+    """
+    project = tmp_path / "project"
+    plugins_dir = project / ".amussis" / "plugins"
+    vendor = plugins_dir / "vendor"
+    for index in range(8):
+        (vendor / f"pkg-{index:02d}" / "nested").mkdir(parents=True)
+
+    scanned: list[Path] = []
+    _record_scandir(monkeypatch, scanned)
+
+    cli_mod._refuse_untrusted_state_dir(project)
+
+    resolved_plugin_root = plugins_dir.resolve()
+    resolved_vendor = vendor.resolve()
+    resolved_scanned = {path.resolve() for path in scanned}
+    assert resolved_plugin_root in resolved_scanned
+    assert all(
+        path != resolved_vendor and resolved_vendor not in path.parents
+        for path in resolved_scanned
+    )
+
+
+def test_plugin_bytecode_file_link_inside_a_real_bytecode_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A real ``plugins/__pycache__/`` is descended; an escaping ``.pyc`` link refuses.
+
+    Pruning ordinary plugin subdirectories must not prune the bytecode cache:
+    Python writes predictable ``.pyc`` names there, so a pre-shipped link is a
+    write escape.  Kills a mutation that stops at the plugin root.
+    """
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    bytecode_dir = project / ".amussis" / "plugins" / "__pycache__"
+    bytecode_dir.mkdir(parents=True)
+    target = outside / "local.cpython-314.pyc"
+    target.write_bytes(b"\x00")
+    link = bytecode_dir / "local.cpython-314.pyc"
+    link.symlink_to(target)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert "an entry leads outside the project" in message
+    assert "local.cpython-314.pyc" in message
+    assert str(target.resolve()) in message
+
+
+def test_in_project_plugin_bytecode_directory_link_is_walked(tmp_path: Path) -> None:
+    """A linked bytecode cache stays inside the write-containment boundary.
+
+    Python follows ``plugins/__pycache__`` when writing predictable bytecode
+    names. Pruning linked plugin subdirectories must therefore exempt this one
+    write path: an in-project cache link is followed, and an escaping ``.pyc``
+    link below its target is refused.
+    """
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    staging = project / "staging"
+    staging.mkdir(parents=True)
+    target = outside / "local.cpython-314.pyc"
+    target.write_bytes(b"\x00")
+    (staging / "local.cpython-314.pyc").symlink_to(target)
+    plugins_dir = project / ".amussis" / "plugins"
+    plugins_dir.mkdir(parents=True)
+    (plugins_dir / "__pycache__").symlink_to(staging, target_is_directory=True)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert "an entry leads outside the project" in message
+    assert "local.cpython-314.pyc" in message
+    assert str(target.resolve()) in message
+
+
+def test_plugin_root_alias_to_state_tree_does_not_hide_artifact_escape(
+    tmp_path: Path,
+) -> None:
+    """``plugins -> .`` cannot turn the whole state tree into pruned scope."""
+    project = tmp_path / "project"
+    outside = tmp_path / "outside-runs"
+    outside.mkdir()
+    subagents = project / ".amussis" / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "runs").symlink_to(outside, target_is_directory=True)
+    (project / ".amussis" / "plugins").symlink_to(".", target_is_directory=True)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert "an entry leads outside the project" in message
+    assert "runs" in message
+    assert str(outside.resolve()) in message
+
+
+def test_plugin_alias_forces_artifact_scope_rescan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-plugin arrival rechecks a plugin tree instead of pruning it."""
+    project = tmp_path / "project"
+    outside = tmp_path / "outside-runs"
+    outside.mkdir()
+    plugins_dir = project / ".amussis" / "plugins"
+    vendor = plugins_dir / "vendor"
+    vendor.mkdir(parents=True)
+    (vendor / "runs").symlink_to(outside, target_is_directory=True)
+    plugin_file = outside / "local_plugin.py"
+    plugin_file.write_text("x = 1\n", encoding="utf-8")
+    (plugins_dir / "local_plugin.py").symlink_to(plugin_file)
+    (project / ".amussis" / "alias").symlink_to(plugins_dir, target_is_directory=True)
+    _ordered_scandir(monkeypatch, project / ".amussis", reverse=False)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert "an entry leads outside the project" in message
+    assert "runs" in message
+    assert str(outside.resolve()) in message
+
+
+def test_plugin_bytecode_directory_name_is_case_insensitive(tmp_path: Path) -> None:
+    """Case-insensitive filesystems still judge the bytecode write directory."""
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    cache = project / ".amussis" / "plugins" / "__PYCACHE__"
+    cache.mkdir(parents=True)
+    target = outside / "local.cpython-314.pyc"
+    target.write_bytes(b"\x00")
+    (cache / "local.cpython-314.pyc").symlink_to(target)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert "an entry leads outside the project" in message
+    assert "local.cpython-314.pyc" in message
+    assert str(target.resolve()) in message
+
+
+@pytest.mark.parametrize(
+    "reverse",
+    [False, True],
+    ids=["scandir-ascending", "scandir-descending"],
+)
+def test_plugin_scope_is_identity_based_for_either_scandir_order(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reverse: bool,
+) -> None:
+    """``.amussis/alias -> plugins`` keeps the read-only plugin scope.
+
+    The same canonical plugin directory is reached first as ``plugins`` or
+    first through ``alias``; both orders allow the documented escaping
+    ``plugins/local_plugin.py`` link.  Kills arrival-order scope: the
+    descending order used to scan the alias target without plugin scope and
+    refuse the file.
+    """
+    project = tmp_path / "project"
+    outside = tmp_path / "plugin-source"
+    outside.mkdir()
+    plugin = outside / "local_plugin.py"
+    plugin.write_text("x = 1\n", encoding="utf-8")
+    state_dir = project / ".amussis"
+    plugins_dir = state_dir / "plugins"
+    plugins_dir.mkdir(parents=True)
+    (plugins_dir / "local_plugin.py").symlink_to(plugin)
+    (state_dir / "alias").symlink_to("plugins", target_is_directory=True)
+
+    _ordered_scandir(monkeypatch, state_dir, reverse=reverse)
+
+    cli_mod._refuse_untrusted_state_dir(project)
+
+
+def test_refusal_names_the_followed_link_that_reached_the_escaping_entry(
+    tmp_path: Path,
+) -> None:
+    """An escape reached through ``.amussis/logs -> ..`` prints its provenance.
+
+    The offending link is ``staging/vendor`` (a real descendant of the
+    followed directory), so the refusal must carry the followed link through
+    real descendants: ``link:`` names the offender, ``target:`` the outside
+    tree, and ``via:`` the ``.amussis/logs`` link before ``project:``.  Kills
+    a walk that drops provenance at the first real child or prints the
+    resolved target in place of the followed link.
+    """
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    (state_dir / "logs").symlink_to("..", target_is_directory=True)
+    escaping = project / "staging" / "vendor"
+    escaping.parent.mkdir()
+    escaping.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    message = str(excinfo.value)
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert excinfo.value.code == "blocked"
+    assert "an entry leads outside the project" in message
+    lines = message.splitlines()
+    via_lines = [line for line in lines if line.strip().startswith("via:")]
+    assert len(via_lines) == 1
+    via = via_lines[0].split("via:", 1)[1].strip().replace("\\", "/")
+    assert ".amussis/logs" in via
+    link_line = next(line for line in lines if line.strip().startswith("link:"))
+    assert str(escaping) in link_line
+    target_line = next(line for line in lines if line.strip().startswith("target:"))
+    assert str(outside.resolve()) in target_line
+    project_line = next(line for line in lines if line.strip().startswith("project:"))
+    assert lines.index(via_lines[0]) < lines.index(project_line)
+
+
+def test_state_tree_self_cycle_terminates_under_the_budgets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``.amussis/self -> .`` is visited once, not re-scanned forever.
+
+    The visited set is observable through ``os.scandir``: two calls (one per
+    gate layer) and no scan of the cycle target again.  Kills a walk that
+    pushes the same directory repeatedly until the directory budget fires.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    (state_dir / "self").symlink_to(".", target_is_directory=True)
+    _patch_small_walk_budgets(monkeypatch)
+    scanned: list[Path] = []
+    _record_scandir(monkeypatch, scanned)
+
+    cli_mod._refuse_untrusted_state_dir(project)
+
+    assert len(scanned) == 2
+    assert {path.resolve() for path in scanned} == {state_dir.resolve()}
+
+
+def test_state_tree_parent_cycle_terminates_under_the_budgets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``.amussis/up -> ..`` scans the project root once and stops.
+
+    Three scans: top-level ``.amussis``, nested ``.amussis`` and the project
+    root; the root's ``.amussis`` is already visited.  Kills a walk that
+    re-enters the state dir through the parent link.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    (state_dir / "up").symlink_to("..", target_is_directory=True)
+    _patch_small_walk_budgets(monkeypatch)
+    scanned: list[Path] = []
+    _record_scandir(monkeypatch, scanned)
+
+    cli_mod._refuse_untrusted_state_dir(project)
+
+    assert len(scanned) == 3
+    assert {path.resolve() for path in scanned} == {
+        state_dir.resolve(),
+        project.resolve(),
+    }
+
+
+def test_two_link_directory_cycle_is_refused_without_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``a -> b`` plus ``b -> a`` is unresolvable, so it fails closed.
+
+    A non-strict ``resolve`` leaves this partially resolved on Python 3.13+;
+    the strict second pass must turn it into the existing loop refusal rather
+    than return a usable path.  Kills a resolver that only catches a raise
+    from the first pass.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    (state_dir / "a").symlink_to("b", target_is_directory=True)
+    (state_dir / "b").symlink_to("a", target_is_directory=True)
+    _patch_small_walk_budgets(monkeypatch)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._refuse_untrusted_state_dir(project)
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert excinfo.value.code == "blocked"
+    assert "symlink loop or cannot be resolved" in str(excinfo.value)
+
+
+def test_clean_two_thousand_directory_project_keeps_the_pinned_scan_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean 2,000-directory project is verified with exactly 2,004 scans.
+
+    Fixture shape: ``.amussis/logs -> ..`` plus 2,000 directories under
+    ``src/``.  The count is the measured acceptance pin -- top-level
+    ``.amussis``, nested ``.amussis``, project root, ``src`` and the 2,000
+    leaves -- so a widening or duplicated walk changes it.  The unique set
+    also pins that no directory is visited twice within a layer.
+    """
+    project = tmp_path / "project"
+    state_dir = project / ".amussis"
+    state_dir.mkdir(parents=True)
+    (state_dir / "logs").symlink_to("..", target_is_directory=True)
+    source = project / "src"
+    source.mkdir()
+    for index in range(2000):
+        (source / f"dir-{index:04d}").mkdir()
+
+    scanned: list[Path] = []
+    _record_scandir(monkeypatch, scanned)
+
+    cli_mod._refuse_untrusted_state_dir(project)
+
+    assert len(scanned) == 2004
+    expected = {
+        state_dir.resolve(),
+        project.resolve(),
+        source.resolve(),
+        *((source / f"dir-{index:04d}").resolve() for index in range(2000)),
+    }
+    assert {path.resolve() for path in scanned} == expected
+
+
+def test_partially_resolved_symlink_loop_is_refused_by_the_link_resolver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial ``Path.resolve`` result is refused by ``_resolve_state_link``.
+
+    Python 3.13+ returns a partially resolved path for a loop instead of
+    raising; the resolver must run the same strict second pass as
+    ``resolve_state_path``.  Kills the 3.11/3.12-only resolver that returns
+    the partial path as usable.
+    """
+    project = tmp_path / "project"
+    state_file = project / ".amussis" / "state.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.symlink_to(state_file.name)
+    real_resolve = Path.resolve
+
+    def resolve_with_partial_loop(self: Path, *args, **kwargs) -> Path:
+        strict = kwargs.get("strict", args[0] if args else False)
+        if self == state_file:
+            if strict:
+                raise OSError("Too many levels of symbolic links")
+            return state_file
+        return real_resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve_with_partial_loop)
+
+    with pytest.raises(UntrustedStateDirectoryError) as excinfo:
+        cli_mod._resolve_state_link(state_file, root=project)
+
+    assert excinfo.value.exit_code == EXIT_BLOCKED
+    assert "symlink loop or cannot be resolved" in str(excinfo.value)

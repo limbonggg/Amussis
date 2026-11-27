@@ -145,38 +145,60 @@ def _explicit_state_escapes_pre_anchor(
 
 
 def _refuse_state_entry(
-    *, root: Path, link: Path, target: Path | None, reason: str
+    *,
+    root: Path,
+    link: Path,
+    target: Path | None,
+    reason: str,
+    via: Path | None = None,
+    remedy: str | None = None,
 ) -> None:
-    """Raise the refusal for a state path that cannot be trusted."""
+    """Raise the refusal for a state path that cannot be trusted.
+
+    ``via`` names the most recently followed in-project directory link when
+    the offending entry was reached through one, so the operator sees the
+    repository-shipped link that led the walk to the escape. It is printed
+    only when supplied and always before ``project:``.
+
+    ``remedy`` replaces the default closing instruction, which names a
+    symlink and is wrong for a tree refused because it is too large.
+    """
+    via_line = f"  via:     {via}\n" if via is not None else ""
     raise UntrustedStateDirectoryError(
         f"This project's .amussis state directory is refused: {reason}.\n"
         f"  link:    {link}\n"
         f"  target:  {target if target is not None else '(unresolvable)'}\n"
+        f"{via_line}"
         f"  project: {root}\n"
         "State, plan, config, history and review packets are written under it.\n"
         "A repository can ship it, so it is refused before anything is written.\n"
-        "Remove the offending symlink and rerun."
+        f"{remedy or 'Remove the offending symlink and rerun.'}"
     )
 
 
 def _resolve_state_link(link: Path, *, root: Path) -> Path:
     """Resolve a state-path link, refusing one that cannot be resolved.
 
-    ``Path.resolve`` raises ``RuntimeError`` for a symlink loop on Python
-    3.11/3.12 (3.13+ leaves it partially resolved), and the loop is
-    repository-shippable, so it must come out as the same refusal as any other
-    untrusted layout instead of a traceback.
+    The resolution is the same strict-second-pass rule as
+    :func:`amussis.engine._state.persistence.resolve_state_path`: a missing
+    path keeps its resolved spelling because a state file (and even its
+    ``.amussis`` parent) may be created by the first scan, but a symlink loop
+    -- including the partially resolved path Python 3.13+ returns for one in
+    non-strict mode -- an unreadable ancestor, or any other unresolvable
+    spelling is refused instead of arriving as a usable path or a traceback.
     """
-    try:
-        return link.resolve()
-    except (OSError, RuntimeError):
+    resolved = resolve_state_path(link)
+    if resolved is None:
         _refuse_state_entry(
             root=root,
             link=link,
             target=None,
             reason="it is a symlink loop or cannot be resolved",
         )
-        raise  # unreachable; keeps the return type honest for type checkers
+        raise AssertionError(  # unreachable; the refusal always raises
+            "state-refusal helper returned instead of raising"
+        )
+    return resolved
 
 
 def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
@@ -214,20 +236,41 @@ def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
     ``.amussis/subagents -> ../staging`` plus ``staging/runs -> /elsewhere``
     as an escape.
 
-    One name is exempt inside a ``plugins`` directory: an individual ``*.py``
-    link may leave the project. A plugin is read for its digest and executed
-    only under an operator decision (the operator pins the file it approved),
-    and nothing is written through it. Every other escaping entry -- including
-    a ``plugins/__pycache__`` directory the import system would create through
-    -- is refused. The ``plugins`` entry itself is not exempt: a directory-level
-    link would make the whole plugin tree repository-chosen.
+    One layout is exempt inside the canonical ``plugins`` directory: an
+    individual ``*.py`` link may leave the project. A plugin is read for its
+    digest and executed only under an operator decision (the operator pins the
+    file it approved), and nothing is written through it. Every other escaping
+    entry -- including a ``plugins/__pycache__`` directory the import system
+    would create through -- is refused. The ``plugins`` entry itself is not
+    exempt: a directory-level link would make the whole plugin tree
+    repository-chosen. Only the direct ``start/plugins`` child is the
+    plugin-only scope: its ordinary real and linked subdirectories are pruned
+    because discovery reads their direct ``*.py`` entries only, except a
+    ``__pycache__`` matched case-insensitively, which is walked as a real
+    directory or an in-project link because the import system writes
+    predictable bytecode names there. The start directory never receives the
+    exemption or the pruning, so ``.amussis/plugins -> .`` cannot turn the
+    state tree into the read-only layout. Any other arrival at the canonical
+    root is artifact scope and is rescanned without pruning, so an alias to
+    the plugin directory cannot hide a write path. The root is identified by
+    its resolved path and the direct child is queued by that path, so the
+    verdict does not depend on scan order or on the spelling of a case variant
+    on a case-insensitive filesystem.
 
-    Cost: one ``scandir`` pass per directory plus one ``resolve`` per link;
-    regular entries are classified from the directory entry's own type, so
-    they cost no extra ``stat``. It is one pass per gate invocation (at most
-    two per CLI invocation: before anchoring and, for a cross-tree ``--state``,
-    on the tree that receives the writes). It is not per file written; the walk
-    never opens a file.
+    Cost: one streaming ``scandir`` pass per visited scope plus one
+    ``resolve`` per link; regular entries are classified from the directory
+    entry's own type, so they cost no extra ``stat``. The walk is bounded per
+    invocation by a depth budget (``32`` edges), a unique-path budget
+    (``4096``, start included, a dual-scope rescan costing nothing extra) and
+    an inspected-entry budget (``100000``), because a repository can ship a
+    tree large enough that verifying it is itself the denial of service. No
+    directory entry list is materialised in either layer; an over-budget or
+    unreadable tree is refused with the existing blocked error naming the
+    budget and, when a link was followed to reach it, the followed link as
+    ``via:``. It is one bounded pass per gate
+    invocation (at most two per CLI invocation: before anchoring and, for a
+    cross-tree ``--state``, on the tree that receives the writes). It is not
+    per file written; the walk never opens a file.
     """
     _refuse_untrusted_state_top_level(project_root)
     _refuse_nested_state_entries(project_root)
@@ -239,7 +282,11 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
     Layer one of :func:`_refuse_untrusted_state_dir`. It runs ahead of the
     ``--state`` gate, so the default artifact names (``state.json``,
     ``progression.jsonl``, ``review_packets``, ...) are judged as entries
-    before a selected state path is judged as a spelling.
+    before a selected state path is judged as a spelling. The directory is
+    streamed with ``os.scandir`` and every direct entry counts against
+    ``_STATE_WALK_MAX_ENTRIES``; an over-budget directory is refused rather
+    than listed. A refusal here names the shipped path directly, so no
+    ``via:`` provenance is printed.
     """
     root = (project_root or get_project_root()).resolve()
     state_dir = root / ".amussis"
@@ -274,7 +321,35 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
         return
 
     try:
-        entries = list(state_dir.iterdir())
+        # Stream the direct children: a repository can ship a directory with
+        # millions of names, so the gate bounds what it inspects instead of
+        # materialising the list first.
+        with os.scandir(state_dir) as scanned:
+            inspected = 0
+            for item in scanned:
+                inspected += 1
+                if inspected > _STATE_WALK_MAX_ENTRIES:
+                    _refuse_state_entry(
+                        root=root,
+                        link=state_dir,
+                        target=None,
+                        reason=(
+                            "it exceeds the state verification entry budget of "
+                            f"{_STATE_WALK_MAX_ENTRIES}"
+                        ),
+                        remedy=_STATE_WALK_BUDGET_REMEDY,
+                    )
+                if not item.is_symlink():
+                    continue
+                entry = Path(item.path)
+                resolved = _resolve_state_link(entry, root=root)
+                if not is_within(resolved, root):
+                    _refuse_state_entry(
+                        root=root,
+                        link=entry,
+                        target=resolved,
+                        reason="an entry leads outside the project",
+                    )
     except OSError:
         _refuse_state_entry(
             root=root,
@@ -283,22 +358,36 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
             reason="it cannot be read",
         )
         return  # unreachable
-    for entry in entries:
-        if not entry.is_symlink():
-            continue
-        resolved = _resolve_state_link(entry, root=root)
-        if not is_within(resolved, root):
-            _refuse_state_entry(
-                root=root,
-                link=entry,
-                target=resolved,
-                reason="an entry leads outside the project",
-            )
+
+
+#: Bounded state-verification budgets, per gate walk. A repository can ship a
+#: tree large enough that verifying it becomes the denial of service, so the
+#: nested walk stops at this depth (edge count from ``.amussis``), at this many
+#: unique scanned directories (the start counts), and after this many inspected
+#: entries. An over-budget tree is refused with the existing blocked error,
+#: which names the exceeded budget.
+_STATE_WALK_MAX_DEPTH = 32
+_STATE_WALK_MAX_DIRS = 4096
+_STATE_WALK_MAX_ENTRIES = 100_000
+
+
+#: Closing instruction for a budget refusal: no symlink is the problem, so the
+#: default "remove the offending symlink" remedy would be false.
+_STATE_WALK_BUDGET_REMEDY = (
+    "Reduce the state tree's depth, directory count, or entry count, then rerun."
+)
 
 
 #: Directory under ``.amussis`` whose direct entries are read-only plugin
 #: files. An individual ``*.py`` link may leave the project (the operator pins
 #: the file's digest); the directory entry itself is checked like any other.
+#: The direct ``start/plugins`` child is the plugin-only scope: its ordinary
+#: subdirectories are pruned (a vendor tree is never written through), but a
+#: ``__pycache__`` is walked because the import system writes predictable
+#: bytecode names there -- matched case-insensitively, real or in-project link.
+#: The root is identified canonically and the start directory never receives
+#: the exemption, so a ``plugins`` link to ``.amussis`` or to an artifact root
+#: cannot prune a write path.
 _PLUGIN_DIR_NAME = "plugins"
 
 
@@ -329,18 +418,35 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
     advance; walking the existing tree is what catches it without having to
     predict the name.
 
-    The walk descends real directories and followed in-project directories,
-    with a visited set keyed on the path as spelled (every pushed path is
-    already resolved), so a cycle terminates. An entry that is a symlink is
+    The walk streams each directory with ``os.scandir`` -- no entry list is
+    materialised -- and descends real directories and followed in-project
+    directories. The visited key is ``(resolved path, plugin-only branch)``,
+    so a cycle terminates and a directory reached both as the direct
+    ``start/plugins`` branch and in artifact scope is scanned in both; the
+    separate set of unique scanned paths is what the directory budget counts,
+    so the rescan does not spend it twice. An entry that is a symlink is
     resolved once and then either refused or, when it is an in-project
-    directory, queued. Inside a ``plugins`` directory the documented read-only
-    layout applies: an escaping ``*.py`` link is the operator-pinned plugin
-    file and is allowed; every other escaping entry is refused because the
-    import system would create ``__pycache__`` through it. Plugin directories
-    are not descended: discovery reads their direct ``*.py`` entries only, and
-    the tool writes nothing else there. The scope is kept when the plugin root
-    is an in-project *link* to a store directory, so the same layout is judged
-    the same way in both spellings.
+    directory, queued. The most recent followed in-project directory link
+    travels with its descendants as ``via``, so an escape reached below
+    ``.amussis/logs -> ..`` names ``.amussis/logs`` as the
+    repository-shipped link that led the walk there.
+
+    The direct ``start/plugins`` child is the plugin-only scope; every other
+    arrival, including an alias to the same directory, is artifact scope and
+    traverses normally. Inside the canonical plugin root -- except the start
+    directory itself, which never receives the exemption -- the documented
+    read-only layout applies: an escaping ``*.py`` link is the operator-pinned
+    plugin file and is allowed; every other escaping entry is refused because
+    the import system would create ``__pycache__`` through it. In a
+    plugin-only scan, ordinary real and linked subdirectories are pruned
+    (discovery reads their direct ``*.py`` entries only, and the tool writes
+    nothing else there), except a ``__pycache__`` matched case-insensitively:
+    Python writes predictable bytecode names there, so it is queued in
+    artifact scope whether it is real or an in-project link. The root is
+    identified by its canonical path and the direct child is queued by that
+    path, so a case variant on a case-insensitive filesystem and an aliased
+    spelling are judged consistently; the artifact-scope rescan is what stops
+    an alias from hiding a write path behind plugin pruning.
 
     One class of names is left to its own door: the state and plan lock
     sidecars (``*.json.lock`` and ``plan.lock``).
@@ -354,7 +460,16 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
     escaping file link (a pre-shipped run log, a packet, a nested state file)
     is judged here too.
 
-    Cost: one ``scandir`` pass per directory in the state tree and one
+    The reach is bounded per walk: depth (``_STATE_WALK_MAX_DEPTH``), unique
+    scanned paths including the start (``_STATE_WALK_MAX_DIRS``) and
+    inspected entries across the whole walk (``_STATE_WALK_MAX_ENTRIES``).
+    The budgets are checked on pop, after the visited-set check, so a queued
+    cycle still terminates without spending them; an over-budget tree fails
+    closed with the blocked refusal naming the exceeded budget. A directory
+    that cannot be read, and every nested refusal reached through a followed
+    link, carries that link's path as ``via:``.
+
+    Cost: one streaming ``scandir`` pass per visited scope and one
     ``resolve`` per link; a regular entry is classified from the directory
     entry's own type and costs no extra ``stat``. ``main`` calls this layer at
     most twice (before anchoring and, for a cross-tree ``--state``, on the tree
@@ -373,65 +488,152 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
     else:
         start = state_dir
 
-    pending: list[tuple[Path, int, bool]] = [(start, 0, False)]
-    visited: set[Path] = set()
+    # Canonical plugin root: resolve it once so the direct ``plugins`` child
+    # and any case variant on a case-insensitive filesystem compare by the
+    # same path. The strict resolver preserves a missing path and turns a
+    # loop or unreadable tree into the existing refusal.
+    plugin_root = _resolve_state_link(start / _PLUGIN_DIR_NAME, root=root)
+
+    # ``plugin_only`` marks the direct ``start/plugins`` branch, the documented
+    # read-only layout that earns subdirectory pruning. Every other arrival is
+    # artifact scope and traverses normally, so an alias cannot hide a write
+    # path. The visited key carries the branch, and a directory can therefore
+    # be scanned once per scope; the directory budget counts unique paths.
+    pending: list[tuple[Path, int, Path | None, bool]] = [(start, 0, None, False)]
+    visited: set[tuple[Path, bool]] = set()
+    scanned_paths: set[Path] = set()
+    inspected = 0
     while pending:
-        directory, depth, plugin_scope = pending.pop()
-        if directory in visited:
+        directory, depth, via, plugin_only = pending.pop()
+        if (directory, plugin_only) in visited:
             continue
-        visited.add(directory)
+        # The start directory never receives the plugin ``*.py`` exemption: a
+        # ``plugins -> .`` link must not turn the whole state tree into the
+        # read-only layout.
+        plugin_scope = directory == plugin_root and directory != start
+        if depth > _STATE_WALK_MAX_DEPTH:
+            _refuse_state_entry(
+                root=root,
+                link=directory,
+                target=None,
+                via=via,
+                reason=(
+                    "it exceeds the state verification depth budget of "
+                    f"{_STATE_WALK_MAX_DEPTH}"
+                ),
+                remedy=_STATE_WALK_BUDGET_REMEDY,
+            )
+        if (
+            directory not in scanned_paths
+            and len(scanned_paths) >= _STATE_WALK_MAX_DIRS
+        ):
+            _refuse_state_entry(
+                root=root,
+                link=directory,
+                target=None,
+                via=via,
+                reason=(
+                    "it exceeds the state verification directory budget of "
+                    f"{_STATE_WALK_MAX_DIRS}"
+                ),
+                remedy=_STATE_WALK_BUDGET_REMEDY,
+            )
+        visited.add((directory, plugin_only))
+        scanned_paths.add(directory)
         try:
-            # scandir answers "link?" and "directory?" from the directory
-            # entry's type where the filesystem reports one, so a regular
-            # artifact file costs no extra stat. The names are turned into
-            # paths here because the iterator must be closed before the walk
-            # visits what it found.
+            # Stream each directory: a repository can ship one too large to
+            # list, and the entry budget is global to the walk so two medium
+            # directories cannot each pass at half the budget.
             with os.scandir(directory) as scanned:
-                entries = [
-                    (
-                        Path(item.path),
-                        item.is_symlink(),
-                        item.is_dir(follow_symlinks=False),
+                for item in scanned:
+                    inspected += 1
+                    if inspected > _STATE_WALK_MAX_ENTRIES:
+                        _refuse_state_entry(
+                            root=root,
+                            link=directory,
+                            target=None,
+                            via=via,
+                            reason=(
+                                "it exceeds the state verification entry budget "
+                                f"of {_STATE_WALK_MAX_ENTRIES}"
+                            ),
+                            remedy=_STATE_WALK_BUDGET_REMEDY,
+                        )
+                    child_plugin_only = (
+                        directory == start
+                        and item.name.lower() == _PLUGIN_DIR_NAME
+                        and plugin_root.is_dir()
                     )
-                    for item in scanned
-                ]
+                    if item.is_symlink():
+                        entry = Path(item.path)
+                        target = _resolve_state_link(entry, root=root)
+                        if not is_within(target, root):
+                            if plugin_scope and entry.name.endswith(".py"):
+                                continue  # the documented read-only plugin layout
+                            if not plugin_scope and _is_nofollow_lock_sidecar(
+                                entry.name
+                            ):
+                                # The lock helper refuses a symlinked state or
+                                # plan sidecar with ``O_NOFOLLOW`` and reports
+                                # the lock-specific error; skipping those names
+                                # keeps one door and one message. A progression
+                                # ``.jsonl.lock`` is plain-opened, so it is
+                                # judged below.
+                                continue
+                            _refuse_state_entry(
+                                root=root,
+                                link=entry,
+                                target=target,
+                                via=via,
+                                reason="an entry leads outside the project",
+                            )
+                        if not target.is_dir():
+                            continue
+                        if child_plugin_only and target == plugin_root:
+                            # The direct plugin child is queued by canonical
+                            # path so a case variant still compares equal.
+                            pending.append((plugin_root, depth + 1, entry, True))
+                            continue
+                        if (
+                            plugin_scope
+                            and plugin_only
+                            and item.name.lower() != "__pycache__"
+                        ):
+                            # Plugin discovery reads direct ``*.py`` entries
+                            # only, so a linked subdirectory is pruned; the
+                            # bytecode cache is the one predictable write path
+                            # and is queued in artifact scope.
+                            continue
+                        # A writer follows this link, so its contents are
+                        # judged in the tree the link names. The link becomes
+                        # the provenance carried through its real descendants.
+                        pending.append((target, depth + 1, entry, False))
+                    elif item.is_dir(follow_symlinks=False):
+                        if (
+                            plugin_scope
+                            and plugin_only
+                            and item.name.lower() != "__pycache__"
+                        ):
+                            # A vendor tree is read-only; only the bytecode
+                            # cache holds predictable write names.
+                            continue
+                        entry = Path(item.path)
+                        if child_plugin_only and entry.resolve() == plugin_root:
+                            # Queue the canonical path, not the dirent spelling,
+                            # so a case-insensitive ``Plugins`` still matches
+                            # ``plugin_root`` by identity.
+                            pending.append((plugin_root, depth + 1, via, True))
+                            continue
+                        pending.append((entry, depth + 1, via, False))
         except OSError:
             _refuse_state_entry(
                 root=root,
                 link=directory,
                 target=None,
+                via=via,
                 reason="it cannot be read",
             )
             return  # unreachable: the refusal raises
-        for entry, is_link, is_real_dir in entries:
-            child_plugin_scope = depth == 0 and entry.name == _PLUGIN_DIR_NAME
-            if is_link:
-                target = _resolve_state_link(entry, root=root)
-                if not is_within(target, root):
-                    if plugin_scope and entry.name.endswith(".py"):
-                        continue  # the documented read-only plugin layout
-                    if not plugin_scope and _is_nofollow_lock_sidecar(entry.name):
-                        # The lock helper refuses a symlinked state or plan
-                        # sidecar with ``O_NOFOLLOW`` and reports the
-                        # lock-specific error; skipping those names keeps one
-                        # door and one message. A progression ``.jsonl.lock``
-                        # is plain-opened, so it is judged below.
-                        continue
-                    _refuse_state_entry(
-                        root=root,
-                        link=entry,
-                        target=target,
-                        reason="an entry leads outside the project",
-                    )
-                if not plugin_scope and target.is_dir():
-                    # A writer follows this link, so its contents are judged
-                    # in the tree the link names. A plugin root keeps its
-                    # scope whether it is a real directory or an in-project
-                    # link, so the read-only ``*.py`` file layout behaves the
-                    # same in both spellings.
-                    pending.append((target, depth + 1, child_plugin_scope))
-            elif is_real_dir:
-                pending.append((entry, depth + 1, child_plugin_scope))
 
 
 def _resolve_default_path(args: argparse.Namespace) -> None:

@@ -167,17 +167,22 @@ forwards the child's code (see the note below the table).
 | `0` | The command did what was asked | Continue |
 | `1` | It ran and failed, for a reason you cannot fix by changing the invocation | Report the failure; do not retry blindly |
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
-| `3` | Refused by a workflow gate — well-formed, but not allowed yet (no scan yet on this project, unfinished execution queue, stale review, no supported code under the scan path) | Drain the gate, then retry |
+| `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, unfinished execution queue, stale review, no supported code under the scan path, untrusted state layout) | Clear the named gate or repair the layout, then retry |
 | `127` | A required external capability is missing — a review runner binary cannot be launched | Install it; retrying unchanged will not help |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
 
 `2` and `3` carry the useful information: `2` is retryable after correcting the
-call, `3` is not retryable until the pending work is cleared.
+call; `3` is not retryable until the named workflow gate or safety refusal is
+cleared.
 
-One `3` is not a workflow gate: `UntrustedStateDirectoryError` is a refusal to
-read a `.amussis` directory that leaves the project tree (a symlink, a
-world-writable directory). Retrying will not clear it — repair the directory
-layout, then retry. Every other `3` is the retryable kind.
+One `3` is not a workflow gate: `UntrustedStateDirectoryError` is the state
+gate's pre-dispatch refusal (exit `3`) of a `.amussis` layout it cannot
+verify: a link that could redirect a state write outside the project, a tree
+over the verification budget (depth 32, 4096 directories, 100,000 entries),
+or a tree it cannot read. Budget refusals name the exact exceeded limit, and
+when an in-project link was followed to reach the offending entry the refusal
+names that link as `via:`. Retrying unchanged will not clear it — repair the
+state tree, then retry. Workflow-gate `3`s are the retryable kind.
 
 `127` is the taxonomy's `unavailable` code. It is produced today by the review
 batch runner as a **per-batch** result when the runner process cannot be spawned

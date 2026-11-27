@@ -165,8 +165,13 @@ class UntrustedStateDirectoryError(CommandError):
     symlinked *file* instead of replacing it: the progression log is appended
     with ``open(..., "a")``, and ``Path.write_bytes`` and ``shutil.copy2`` open
     their destination for writing. So both the directory and each of its entries
-    are checked. The invocation is well-formed and nothing failed -- the
-    environment is refused, like a gate.
+    are checked.
+
+    The verification walk is bounded by depth, unique-directory and
+    inspected-entry budgets, so a tree too large to verify is refused with the
+    exceeded budget named in the reason; a tree that cannot be resolved or read
+    is refused as unreadable. The invocation is well-formed and nothing failed
+    -- the environment is refused, like a gate.
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
