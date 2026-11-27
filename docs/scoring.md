@@ -149,6 +149,26 @@ Each detected issue has a confidence level that determines how heavily it counts
 
 A low-confidence issue pulls the score down only 30% as much as a high-confidence one. This means uncertain detections have a lighter touch on your score.
 
+## When a detector cannot run
+
+A detector that cannot produce a report is **unknown**, not clean. The scan
+records reduced coverage with the failure reason and a remediation instead of
+fabricating a pass rate. If nothing was measured, the detector publishes no
+denominator; if only an optional supplement failed, the measurements that did
+run keep their denominator and the coverage record names the missing rule
+families.
+
+Reduced coverage cannot corroborate absence: it does not auto-resolve an open
+finding, verify a manual resolution, or apply a detector semantic correction.
+Direct facts still stand on their own -- a deleted file, an operator-attested
+exclusion, or a zone policy that skips the detector can resolve a finding even
+when another detector ran with reduced coverage.
+
+For Python, `unused` needs either ruff or pyflakes. Install one with
+`pip install ruff` or `pip install pyflakes` and rerun the scan. Ruff also
+supplies supplemental smell rules; when that run is refused, Amussis reports
+the reduced `smells` coverage while retaining the custom smell results.
+
 ## Lenient, strict, and verified scoring
 
 Amussis tracks three score variants:

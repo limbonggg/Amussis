@@ -27,12 +27,15 @@ Rules (non-overlapping with remaining custom smells in smells.py):
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.source import collect_exclude_dirs as _collect_exclude_dirs
 from amussis.base.discovery.paths import get_project_root
+from amussis.languages._framework.base.types import DetectorCoverageStatus
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
@@ -40,6 +43,7 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     python_module_launcher,
 )
 from amussis.languages.python.detectors import ruff_cli
+from amussis.languages.python.detectors.ruff_cli import RuffReport
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,60 @@ _RULE_MAP: dict[str, tuple[str, str, str]] = {
 
 _SELECT = ",".join(_RULE_MAP)
 
+_SMELLS_DETECTOR = "smells"
+_RUFF_TOOL = "ruff"
+
+#: Only the ruff-only rule families are lost when ruff refuses. The custom
+#: smell detectors still run, so the dimension keeps their findings and
+#: potential; the record must say that, or a partial check reads as no check.
+_RUFF_SMELLS_IMPACT = (
+    "Supplemental ruff smell rule families (B/BLE/E/F/PGH/PLW/RUF/W) were not "
+    "checked; the custom smell detectors still ran, so ruff-only findings are "
+    "unknown for this scan."
+)
+
+
+@dataclass(frozen=True)
+class RuffSmellsResult:
+    """One supplemental-ruff run: mapped entries plus the decoded report.
+
+    ``entries`` follows the tolerant contract of
+    :func:`detect_with_ruff_smells`: ``None`` when ruff did not report, and a
+    possibly empty list otherwise. ``report`` carries the same run's typed
+    outcome, so a caller can tell a clean empty list from a refusal without
+    invoking ruff a second time.
+    """
+
+    entries: list[dict] | None
+    report: RuffReport
+
+    def coverage(self) -> DetectorCoverageStatus | None:
+        """Reduced ``smells`` coverage for a refusal, ``None`` when ruff ran.
+
+        Ruff is supplemental to the custom smell detectors: a refusal keeps
+        their findings and potential, and the record's summary says they still
+        ran, because only the ruff-only rule families are unknown.
+        """
+        return _ruff_smells_coverage(self.report)
+
+
+def detect_with_ruff_smells_status(path: Path) -> RuffSmellsResult:
+    """Run ruff once on the supplemental rules and return entries plus report.
+
+    Availability is checked here, and only here. The detector launches the ruff
+    *module* under this interpreter, so the gate avoids a known-absent
+    dependency. If parent and isolated-child importability diverge, the decoder
+    classifies the child's missing-module message as ``missing_tool``.
+    :func:`detect_with_ruff_smells` deliberately keeps the ungated launch so
+    subprocess-level callers observe the old attempt.
+    """
+    if not _ruff_available():
+        return RuffSmellsResult(
+            entries=None,
+            report=RuffReport("missing_tool", detail="ruff module is not importable"),
+        )
+    return _run_ruff_smells(path)
+
 
 def detect_with_ruff_smells(path: Path) -> list[dict] | None:
     """Run ruff on supplemental B/E/W rules and return smell entries, or None on failure.
@@ -74,14 +132,43 @@ def detect_with_ruff_smells(path: Path) -> list[dict] | None:
             "severity": "high"|"medium"|"low",
             "matches": [{"file": str, "line": int}, ...],
         }
+
+    The launch stays unconditional: callers (and subprocess-level tests) keep
+    observing the attempt even where the ruff module is absent.
+    """
+    return _run_ruff_smells(path).entries
+
+
+def _ruff_available() -> bool:
+    """Whether ``python -P -m ruff`` can run under this interpreter."""
+    try:
+        return importlib.util.find_spec(_RUFF_TOOL) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _run_ruff_smells(path: Path) -> RuffSmellsResult:
+    """Launch ruff unconditionally and return its entries plus typed report.
+
+    Shared by the tolerant function and the status seam so the two can never
+    disagree about how ruff is invoked; only the seam checks availability.
     """
     report = ruff_cli.run_check(
-        python_module_launcher("ruff"),
+        python_module_launcher(_RUFF_TOOL),
         select=_SELECT,
         exclude_dirs=_collect_exclude_dirs(path),
         path=path,
         cwd=get_project_root(),
     )
+    return RuffSmellsResult(entries=_entries_from_report(report), report=report)
+
+
+def _entries_from_report(report: RuffReport) -> list[dict] | None:
+    """Map one decoded report to supplemental smell entries.
+
+    ``None`` means ruff did not report; an empty list means it ran and found
+    nothing in the selected rule families.
+    """
     diagnostics = report.diagnostics
     if diagnostics is None:
         return None
@@ -131,3 +218,85 @@ def detect_with_ruff_smells(path: Path) -> list[dict] | None:
 
     logger.debug("ruff smells: %d supplemental smell entries", len(entries))
     return entries
+
+
+def _ruff_smells_coverage(report: RuffReport) -> DetectorCoverageStatus | None:
+    """Map a non-reporting ruff run to one reduced ``smells`` record.
+
+    ``ran`` returns ``None`` -- a clean empty report and a report full of
+    findings are both complete coverage. Every refusal names its own reason so
+    the user can tell an absent install from a timeout or a broken output, and
+    every summary says the custom smell detectors still ran, because that is
+    what keeps the ``smells`` potential and findings. Confidence follows the
+    other optional-tool adapters (bandit, import-linter, knip): a known-absent
+    dependency is 0.6, a run that failed after the tool answered is 0.75.
+    """
+    if report.status == "ran":
+        return None
+
+    detail = f" ({report.detail})" if report.detail else ""
+    if report.status == "missing_tool":
+        return DetectorCoverageStatus(
+            detector=_SMELLS_DETECTOR,
+            status="reduced",
+            confidence=0.6,
+            summary=(
+                "ruff is not installed — supplemental ruff smell rules were not "
+                "checked; the custom smell detectors still ran."
+            ),
+            impact=_RUFF_SMELLS_IMPACT,
+            remediation="Install ruff: pip install ruff",
+            tool=_RUFF_TOOL,
+            reason="missing_dependency",
+        )
+
+    if report.status == "timeout":
+        return DetectorCoverageStatus(
+            detector=_SMELLS_DETECTOR,
+            status="reduced",
+            confidence=0.75,
+            summary=(
+                f"ruff timed out{detail} — supplemental ruff smell rules were "
+                "not checked this scan; the custom smell detectors still ran."
+            ),
+            impact=_RUFF_SMELLS_IMPACT,
+            remediation=(
+                "Rerun scan or run `ruff check --isolated --no-cache` manually "
+                "to see why it is slow."
+            ),
+            tool=_RUFF_TOOL,
+            reason="timeout",
+        )
+
+    if report.status == "parse_error":
+        return DetectorCoverageStatus(
+            detector=_SMELLS_DETECTOR,
+            status="reduced",
+            confidence=0.75,
+            summary=(
+                "ruff did not report a parseable result — supplemental ruff "
+                "smell rules were not checked this scan; the custom smell "
+                f"detectors still ran{detail}."
+            ),
+            impact=_RUFF_SMELLS_IMPACT,
+            remediation=(
+                "Run `ruff check --isolated --output-format json` manually and "
+                "report its output if it looks valid."
+            ),
+            tool=_RUFF_TOOL,
+            reason="parse_error",
+        )
+
+    return DetectorCoverageStatus(
+        detector=_SMELLS_DETECTOR,
+        status="reduced",
+        confidence=0.75,
+        summary=(
+            "ruff failed to execute — supplemental ruff smell rules were not "
+            f"checked; the custom smell detectors still ran{detail}."
+        ),
+        impact=_RUFF_SMELLS_IMPACT,
+        remediation="Verify `ruff check` runs manually, then rerun scan.",
+        tool=_RUFF_TOOL,
+        reason="execution_error",
+    )

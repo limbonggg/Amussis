@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess  # nosec B404
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -69,6 +70,19 @@ ISOLATION_FLAGS: tuple[str, ...] = (
 #: Anything else is a run that reported nothing.
 _CLEAN_EXIT = 0
 _VIOLATIONS_EXIT = 1
+
+#: The interpreter's own refusal when ``-m ruff`` cannot import the module.
+#: The parent's availability check can be satisfied by a repo-shipped
+#: ``ruff.py`` while the ``-P`` child -- which does not put the scanned tree on
+#: ``sys.path`` -- cannot import it. That is an absent tool, not a report ruff
+#: failed to produce. CPython prints the first form for a missing top-level
+#: module and the second when spec lookup itself fails; the trailing boundary
+#: keeps ``ruff_something`` from matching.
+_MISSING_RUFF_RE = re.compile(
+    r"(?:No module named ['\"]?ruff['\"]?(?:\W|$)"
+    r"|Error while finding module specification for ['\"]?ruff['\"]?(?:\W|$))",
+    re.IGNORECASE,
+)
 
 RuffStatus = Literal[
     "ran",
@@ -154,12 +168,28 @@ def run_check(
     return report
 
 
+def _missing_ruff_module(stderr: object) -> bool:
+    """Whether the ``-m ruff`` child said the module itself cannot be imported.
+
+    ``stderr`` is typed loosely because a completed run may carry ``None`` or a
+    test double; only captured text can name the missing module.
+    """
+    if not isinstance(stderr, str):
+        return False
+    return _MISSING_RUFF_RE.search(stderr) is not None
+
+
 def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
     """Classify one completed run. Only a decoded report may read as clean."""
     stdout = (result.stdout or "").strip()
     stderr = _stderr_note(result.stderr)
     exit_note = f"exit {result.returncode}{stderr}"
 
+    if _missing_ruff_module(result.stderr):
+        # The parent's availability check can see a repo-shipped ``ruff.py``
+        # that the isolated child cannot import. The tool was absent for this
+        # run, so nothing the process wrote to stdout is a trustworthy report.
+        return RuffReport("missing_tool", detail="ruff module is not importable")
     if result.returncode not in (_CLEAN_EXIT, _VIOLATIONS_EXIT):
         return RuffReport("execution_error", detail=exit_note)
     if not stdout:

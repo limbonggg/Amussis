@@ -8,10 +8,17 @@ from amussis.base.output.terminal import log
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
 from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
+from amussis.languages._framework.base.shared_phases_helpers import (
+    _record_detector_coverage,
+    _sync_coverage_warning,
+)
+from amussis.languages._framework.base.types import (
+    DetectorCoverageStatus,
+    LangRuntimeContract,
+)
 from amussis.languages._framework.issue_factories import (
     make_unused_issues,
 )
-from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages.python.detectors import (
     responsibility_cohesion as cohesion_detector_mod,
 )
@@ -107,10 +114,71 @@ PY_ENTRY_PATTERNS = [
 ]
 
 
+# ── Unused refusal coverage ───────────────────────────────
+
+
+_UNUSED_COVERAGE_DETECTOR = "unused"
+_UNUSED_REFUSAL_REASON = "detector_unavailable"
+_UNUSED_REMEDIATION = (
+    "Install ruff (`pip install ruff`) or pyflakes (`pip install pyflakes`), "
+    "verify with `ruff check --select F401,F841 .` or `python -m pyflakes .`, "
+    "then rerun the scan."
+)
+
+
+def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
+    """Record that no unused linter could answer for a non-empty tree.
+
+    ``detect_unused_checked`` distinguishes "a linter ran and found nothing"
+    from "no linter could run"; the tolerant wrapper dropped that distinction,
+    so a default install (neither ruff nor pyflakes) published a fully covered
+    clean ``unused`` detector scored against the discovered file count. That
+    both hid the gap and let merge absence inference auto-resolve existing
+    unused findings.
+
+    ``confidence`` is 0.0 because no file was measured. An empty tree stays
+    quiet: there is no population left unmeasured, so the repository is not
+    accused of a gap it does not have.
+    """
+    if total_files <= 0:
+        return
+    if not isinstance(getattr(lang, "detector_coverage", None), dict):
+        return
+    record = DetectorCoverageStatus(
+        detector=_UNUSED_COVERAGE_DETECTOR,
+        status="reduced",
+        confidence=0.0,
+        summary=(
+            f"unused: no linter ran, so {total_files} Python file(s) were never "
+            "checked for unused imports or variables."
+        ),
+        impact=(
+            "unused findings are missing for this scan, so a clean result "
+            "cannot be inferred and an existing unused issue must not be "
+            "treated as absent."
+        ),
+        remediation=_UNUSED_REMEDIATION,
+        tool="ruff/pyflakes",
+        reason=_UNUSED_REFUSAL_REASON,
+    )
+    _record_detector_coverage(lang, record)
+    _sync_coverage_warning(lang, _UNUSED_COVERAGE_DETECTOR)
+
+
 def phase_unused(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    entries, total_files = unused_detector_mod.detect_unused(path)
+    """Report unused symbols, or the gap when no linter could answer.
+
+    A refused run records reduced ``unused`` coverage and publishes no
+    potential: the detector did not run, so it has no denominator and its
+    absence cannot confirm a clean result. A completed run -- clean or with
+    findings -- keeps the discovered-file denominator.
+    """
+    entries, total_files, refusal = unused_detector_mod.detect_unused_checked(path)
+    if refusal is not None:
+        _record_unused_refusal(lang, total_files)
+        return [], {}
     return make_unused_issues(entries, log), {
-        "unused": adjust_potential(lang.zone_map, total_files),
+        _UNUSED_COVERAGE_DETECTOR: adjust_potential(lang.zone_map, total_files),
     }
 
 

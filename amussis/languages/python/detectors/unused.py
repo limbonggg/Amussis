@@ -208,11 +208,19 @@ def _try_ruff(path: Path, category: str) -> list[dict] | None:
 
 
 def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
-    """Fallback: try pyflakes for unused detection."""
-    # `python -m pyflakes` on an interpreter without the module exits 1 with
-    # "No module named pyflakes" on stderr and nothing on stdout, which parsed
-    # to zero findings -- a green "No unused symbols found." from a linter that
-    # never ran. Report "could not check" instead.
+    """Fallback: try pyflakes for unused detection.
+
+    Returns ``None`` -- never ``[]`` -- when the run did not report. Exit 1
+    alone cannot mean "clean": ``python -P -m pyflakes`` exits 1 both for
+    "problems found" and for a launch that failed before any analysis (the
+    module missing where it runs, a shadowing ``PYTHONPATH``, a broken
+    install printing a traceback), and a truncated capture exits 1 with no
+    output at all. ``[]`` is reserved for a run that answered: exit 0, or
+    exit 1 with output -- pyflakes reports many messages this detector does
+    not extract (``undefined name``, redefinitions, syntax errors), and a
+    category filter that dropped every finding still means it checked the
+    tree.
+    """
     if importlib.util.find_spec("pyflakes") is None:
         return None
     try:
@@ -228,5 +236,27 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
     if result.returncode not in (0, 1):
         return None
 
-    lines = (result.stdout + result.stderr).splitlines()
-    return _parse_pyflakes_lines(lines, category=category)
+    stdout = result.stdout or ""
+    stderr = result.stderr or ""
+    # The interpreter writes these to stderr before pyflakes analyses
+    # anything: the module missing where the launcher runs, a shadowing
+    # ``PYTHONPATH``, or a broken install raising during import. A traceback
+    # with partial stdout is still a partial report, so it refuses too.
+    launch_failed = any(
+        marker in stderr
+        for marker in (
+            "No module named pyflakes",
+            "ModuleNotFoundError",
+            "ImportError",
+            "Traceback (most recent call last)",
+        )
+    )
+    if launch_failed:
+        return None
+    output = stdout + stderr
+    if result.returncode == 1 and not output.strip():
+        # Exit 1 says pyflakes found something and printed nothing: the run
+        # never produced a report. Reading that as clean is the fabricated
+        # "No unused symbols found." this fallback must not create.
+        return None
+    return _parse_pyflakes_lines(output.splitlines(), category=category)

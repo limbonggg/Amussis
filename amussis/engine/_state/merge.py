@@ -195,6 +195,12 @@ class MergeScanOptions:
     project_root: str | None = None
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
+    # Detector ids whose coverage this scan reduced. A reduced detector did not
+    # produce a complete answer, so neither a current finding from another rule
+    # nor ``force_resolve`` may treat its silence as evidence of absence.
+    # Appended last so positional construction of the exported dataclass keeps
+    # its historical argument order.
+    unconfirmed_detectors: frozenset[str] = frozenset()
 
 
 def merge_scan(
@@ -261,20 +267,30 @@ def merge_scan(
     raw_issues = len(current_issues)
     suppressed_pct = _compute_suppression(raw_issues, ignored_count)
 
+    unconfirmed_detectors = frozenset(resolved_options.unconfirmed_detectors)
     ran_detectors = (
-        set(resolved_options.potentials.keys())
+        set(resolved_options.potentials.keys()) - unconfirmed_detectors
         if resolved_options.potentials is not None
         else None
     )
-    confirmed_detectors = set(current_by_detector)
+    confirmed_detectors = set(current_by_detector) - unconfirmed_detectors
     if ran_detectors is not None:
         confirmed_detectors.update(ran_detectors)
-    suspect_detectors = find_suspect_detectors(
+    transient_suspect_detectors = find_suspect_detectors(
         existing,
         current_by_detector,
         resolved_options.force_resolve,
         ran_detectors,
     )
+    # Reduced coverage is not a transient miss: the detector did not report a
+    # complete answer. It blocks absence inference (the ids are already out of
+    # ``confirmed_detectors``) and detector semantic corrections, but it must
+    # not veto independently established facts such as a deleted file, a zone
+    # policy, or an attested exclusion. ``verify_disappeared`` and the public
+    # diff's "returned 0 — likely transient" line therefore get the
+    # transient-only set; reduced coverage is explained by ``scan_coverage``.
+    suspect_detectors = transient_suspect_detectors | unconfirmed_detectors
+    diff_suspect_detectors = transient_suspect_detectors - unconfirmed_detectors
     semantic_correction_ids = apply_semantic_corrections(
         existing,
         current_ids,
@@ -288,7 +304,7 @@ def merge_scan(
     auto_resolved, skipped_other_lang, resolved_out_of_scope, resolve_changed = verify_disappeared(
         existing,
         current_ids,
-        suspect_detectors,
+        diff_suspect_detectors,
         now,
         lang=resolved_options.lang,
         scan_path=resolved_options.scan_path,
@@ -367,7 +383,7 @@ def merge_scan(
         auto_resolved=auto_resolved,
         reopened_count=reopened_count,
         current_ids=current_ids,
-        suspect_detectors=suspect_detectors,
+        suspect_detectors=diff_suspect_detectors,
         chronic_reopeners=chronic_reopeners,
         skipped_other_lang=skipped_other_lang,
         resolved_out_of_scope=resolved_out_of_scope,

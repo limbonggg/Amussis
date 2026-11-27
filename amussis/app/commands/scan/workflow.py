@@ -23,6 +23,9 @@ from amussis.app.commands.scan.coverage import (
     persist_scan_coverage as _persist_scan_coverage,
 )
 from amussis.app.commands.scan.coverage import (
+    reduced_detector_ids as _reduced_detector_ids,
+)
+from amussis.app.commands.scan.coverage import (
     seed_runtime_coverage_warnings as _seed_runtime_coverage_warnings,
 )
 from amussis.app.commands.scan.helpers import (
@@ -667,6 +670,7 @@ def merge_scan_results(
         if runtime.lang and runtime.lang.zone_map is not None:
             runtime.state["zone_distribution"] = runtime.lang.zone_map.counts()
         _persist_scan_coverage(runtime.state, runtime.lang)
+        unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
 
         runtime.prev_last_scan = str(runtime.state.get("last_scan", "") or "") or None
 
@@ -684,6 +688,7 @@ def merge_scan_results(
                 lang=runtime.lang.name if runtime.lang else None,
                 scan_path=scan_path_rel,
                 force_resolve=getattr(runtime.args, "force_resolve", False),
+                unconfirmed_detectors=unconfirmed_detectors,
                 canonical_false_positive_ids=load_scan_false_positive_skip_ids(
                     runtime.state_path
                 ),

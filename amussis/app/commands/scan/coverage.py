@@ -88,6 +88,39 @@ def normalize_coverage_warning(raw: object) -> DetectorCoverageRecord | None:
     }
 
 
+def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
+    """Detector ids whose normalized coverage record is reduced.
+
+    ``lang.detector_coverage`` is keyed by the registered detector id the merge
+    and the persisted ``scan_coverage.detectors`` record use. Status is taken
+    from the normalizer, which downgrades a ``full`` record whose confidence is
+    below 1.0, so the merge guard and the persisted coverage payload agree.
+    Records the normalizer rejects are skipped, exactly as
+    :func:`persist_scan_coverage` skips them.
+
+    Partial runtime fakes that predate detector coverage carry no
+    ``detector_coverage`` attribute; they read as fully covered, not as a crash.
+    """
+    if lang is None:
+        return frozenset()
+
+    coverage = getattr(lang, "detector_coverage", None)
+    if not isinstance(coverage, dict):
+        return frozenset()
+
+    reduced: set[str] = set()
+    for detector, payload in coverage.items():
+        normalized = normalize_coverage_warning(payload)
+        if normalized is None or normalized.get("status") != "reduced":
+            continue
+        detector_id = _coerce_text(detector) or _coerce_text(
+            normalized.get("detector")
+        )
+        if detector_id:
+            reduced.add(detector_id)
+    return frozenset(reduced)
+
+
 def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverageRecord]:
     """Collect preflight scan-coverage warnings and seed runtime coverage state."""
     if lang is None:
@@ -161,5 +194,6 @@ __all__ = [
     "coerce_int",
     "normalize_coverage_warning",
     "persist_scan_coverage",
+    "reduced_detector_ids",
     "seed_runtime_coverage_warnings",
 ]

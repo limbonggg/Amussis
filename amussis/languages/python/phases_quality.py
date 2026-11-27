@@ -11,6 +11,7 @@ from amussis.languages._framework.issue_factories import make_smell_issues
 from amussis.languages._framework.base.shared_phases_helpers import (
     _coverage_to_dict,
     _record_detector_coverage,
+    _sync_coverage_warning,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages.python.detectors import dict_keys as dict_keys_detector_mod
@@ -24,17 +25,29 @@ from amussis.languages.python.detectors import (
     mutable_state_scan as mutable_state_detector_mod,
 )
 from amussis.languages.python.detectors import smells as smells_detector_mod
-from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
+from amussis.languages.python.detectors.ruff_smells import (
+    detect_with_ruff_smells_status,
+)
 from amussis.state_io import Issue
 
 
 def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run file/code smell detectors plus cross-file signature variance."""
+    """Run file/code smell detectors plus cross-file signature variance.
+
+    The supplemental ruff rules are optional. A refusal is recorded as reduced
+    ``smells`` coverage -- never read as a clean tree -- while the custom
+    detectors' findings and potential are kept, because those detectors did
+    run. Only a report that exists contributes ruff entries.
+    """
     entries, total_files = smells_detector_mod.detect_smells(path)
+    # One ruff run produces both the supplemental entries and the typed
+    # outcome, so the coverage record can never disagree with what was merged.
+    ruff_run = detect_with_ruff_smells_status(path)
+    _record_detector_coverage(lang, ruff_run.coverage())
+    _sync_coverage_warning(lang, "smells")
     # Supplement with ruff B/E/W rules not covered by the regex smells above.
-    ruff_entries = detect_with_ruff_smells(path)
-    if ruff_entries:
-        entries = entries + ruff_entries
+    if ruff_run.report.diagnostics is not None:
+        entries = entries + (ruff_run.entries or [])
     results = make_smell_issues(entries, log)
 
     return results, {
