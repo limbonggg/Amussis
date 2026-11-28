@@ -22,8 +22,10 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
+from amussis.base.registry import DETECTORS
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -218,15 +220,6 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     assert len(review_ids) == 2
     subjective_ids = {i for i in queue_order if i.startswith("subjective::")}
     assert len(subjective_ids) == 19
-    # The boundary scan also queues open mechanical work; it stays in the one
-    # queue and is served like everything else.
-    mechanical_ids = set(queue_order) - subjective_ids - review_ids
-    assert mechanical_ids
-    assert mechanical_ids <= {
-        item_id
-        for item_id, item in state["work_items"].items()
-        if item.get("status") == "open"
-    }
     placeholder_dims = {
         str(entry["detectors"]["subjective_assessment"]["dimension_key"])
         for entry in state["dimension_scores"].values()
@@ -241,6 +234,43 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == "review_initial"
     assert {item["id"] for item in snapshot.execution_items} == set(queue_order)
+
+    # Family rule for open work (env-independent, registry-derived):
+    # * detectors with auto_queue=True (unused, logs) must have every open
+    #   finding in queue_order — cluster sync appends active auto-cluster
+    #   members at scan time;
+    # * `review` findings are queued by the import itself (the imported
+    #   findings are the executable work), so they must be in queue_order;
+    # * every other detector is planned_only: triage owns its queueing, so
+    #   its open findings must be OUT of queue_order but ON the backlog
+    #   partition (rendered by `plan`), never on no surface at all.
+    auto_queue_detectors = {
+        name
+        for name, meta in DETECTORS.items()
+        if getattr(meta, "auto_queue", False)
+    }
+    open_ids_by_detector: dict[str, set[str]] = {}
+    for item_id, item in state["work_items"].items():
+        if item.get("status") == "open":
+            open_ids_by_detector.setdefault(str(item.get("detector", "")), set()).add(
+                item_id
+            )
+    backlog_ids = {item["id"] for item in snapshot.backlog_items}
+    for detector, ids in sorted(open_ids_by_detector.items()):
+        if detector in auto_queue_detectors or detector == "review":
+            assert ids <= set(queue_order), (
+                f"detector {detector} has open findings missing from "
+                f"queue_order: {sorted(ids - set(queue_order))}"
+            )
+        else:
+            assert not (ids & set(queue_order)), (
+                f"planned_only detector {detector} findings must not be "
+                f"auto-queued: {sorted(ids & set(queue_order))}"
+            )
+            assert ids <= backlog_ids, (
+                f"planned_only detector {detector} has open findings on no "
+                f"surface (not in backlog): {sorted(ids - backlog_ids)}"
+            )
 
     status_out = _checked(root, tmp_path, "status").stdout
     plan_queue_out = _checked(root, tmp_path, "plan", "queue").stdout
@@ -275,3 +305,117 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     assert not any(
         issue_id.startswith("subjective_review::") for issue_id in served
     )
+
+
+def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
+    tmp_path: Path,
+) -> None:
+    """When no unused linter can run, the gap is loud and no family is lost.
+
+    Runs the real CLI with the unused-linter seam stubbed to the documented
+    refusal (the QA minimal-venv condition, reproducible on any host): the
+    persisted coverage record must disclose the gap, and every other open
+    family must keep its surface (queue or backlog).
+    """
+    root = tmp_path / "project-nolint"
+    for relative, content in _FIXTURE_SOURCES.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    env = dict(os.environ)
+    for key in ("AMUSSIS_ROOT", "AMUSSIS_OPERATOR_CONFIG", "AMUSSIS_TRUST_PLUGINS"):
+        env.pop(key, None)
+    env["AMUSSIS_ROOT"] = str(root)
+    env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
+    env["AMUSSIS_NO_BADGE"] = "1"
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(REPO_ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
+    )
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # The venv interpreter usually has ruff installed, so the refusal must be
+    # forced at the seam the CLI itself uses (`detect_unused_checked`), the
+    # same bridge pattern `tests/commands/scan/test_python_detector_refusal_cli.py`
+    # pins: only the linter seam is stubbed; phases, coverage recording, the
+    # merge and persistence are production code.
+    bridge = textwrap.dedent(
+        """
+        import sys
+        from pathlib import Path
+
+        from amussis.cli import main as cli_main
+        from amussis.languages.python.detectors import unused
+
+        def _unused_refused(path, category="all"):
+            # Keep the real discovered-file denominator: the refusal recorder
+            # stays quiet for an empty tree (nothing went unmeasured), and a
+            # non-empty fixture must surface the gap.
+            total = len(list(Path(path).rglob("*.py")))
+            return [], total, (
+                "neither ruff nor pyflakes could run, so unused symbols were "
+                "never checked (install ruff or pyflakes)"
+            )
+
+        unused.detect_unused_checked = _unused_refused
+        sys.argv = ["amussis", "scan", "--path", "."]
+        cli_main()
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", bridge],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Coverage reduced (unused)" in result.stdout
+
+    plan = json.loads((root / ".amussis" / "plan.json").read_text(encoding="utf-8"))
+    state = json.loads(
+        (root / ".amussis" / "state-python.json").read_text(encoding="utf-8")
+    )
+
+    # The refusal is recorded on the persisted coverage surface with its
+    # remediation, so the missing detector is disclosed, never silent.
+    unused_records = [
+        record
+        for record in (state.get("scan_coverage") or {})
+        .get("python", {})
+        .get("detectors", {})
+        .values()
+        if isinstance(record, dict) and record.get("detector") == "unused"
+    ]
+    assert unused_records, "refused unused detector published no coverage record"
+    assert all(
+        record.get("status") == "reduced" and record.get("remediation")
+        for record in unused_records
+    )
+
+    # No unused findings -> no unused ids anywhere -> auto_queue rule holds
+    # vacuously; the judgment families must still be backlog-served.
+    auto_queue_detectors = {
+        name
+        for name, meta in DETECTORS.items()
+        if getattr(meta, "auto_queue", False)
+    }
+    assert not any(
+        issue_id.startswith(("unused::", "logs::"))
+        for issue_id in plan["queue_order"]
+    )
+    open_ids_by_detector: dict[str, set[str]] = {}
+    for item_id, item in state["work_items"].items():
+        if item.get("status") == "open":
+            open_ids_by_detector.setdefault(str(item.get("detector", "")), set()).add(
+                item_id
+            )
+    snapshot = build_queue_snapshot(state, plan=plan)
+    backlog_ids = {item["id"] for item in snapshot.backlog_items}
+    for detector, ids in sorted(open_ids_by_detector.items()):
+        if detector in auto_queue_detectors:
+            assert ids <= set(plan["queue_order"])
+        else:
+            assert ids <= backlog_ids, (
+                f"{detector} findings lost: {sorted(ids - backlog_ids)}"
+            )
