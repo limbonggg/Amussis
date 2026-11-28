@@ -256,14 +256,37 @@ def test_pending_workflow_precedes_ready_blockers_and_blocked_assessment(
         preflight.review_rerun_preflight(state, _args())
 
 
-def test_pending_triage_keeps_raw_findings_out_of_execution(
+def test_pending_triage_keeps_unqueued_findings_out_of_execution(
     monkeypatch, set_project_root
 ):
-    state, plan, _a, _b, _strategy, _unrelated = _case()
+    """Queued findings are execution work; only unqueued ones wait on triage.
+
+    Wave-B: the queue is the source of truth. Hiding an explicitly queued
+    finding behind pending triage is the "queued but not served" half of the
+    reconciliation defect (``next`` reported nothing while the queue held
+    imported findings). Findings absent from ``queue_order`` still stay behind
+    the triage gate.
+    """
+    state, plan, a, b, _strategy, _unrelated = _case()
+    unqueued = make_issue(
+        "review",
+        ".",
+        "holistic::naming_quality::extra",
+        tier=2,
+        confidence="high",
+        summary="Unqueued naming contract",
+        detail={"dimension": "naming_quality"},
+    )
+    state["work_items"][unqueued["id"]] = unqueued
     plan["queue_order"].insert(0, "triage::observe")
     ctx = _context(monkeypatch, state, plan)
-    assert ctx.snapshot.all_postflight_review_items == ()
-    assert all(item["kind"] != "issue" for item in ctx.snapshot.execution_items)
+    execution_ids = [item["id"] for item in ctx.snapshot.execution_items]
+    # Queued findings are executable (defect-2), but the pending triage gate
+    # itself stays phase-gated: it is served only in the triage phase.
+    assert a["id"] in execution_ids
+    assert b["id"] in execution_ids
+    assert unqueued["id"] not in execution_ids
+    assert "triage::observe" not in execution_ids
     # Unready findings retain the existing assessment/triage priority policy.
     assert ctx.snapshot.phase == "assessment"
     assert (
@@ -296,7 +319,7 @@ def test_required_scan_precedes_ready_review_blockers(monkeypatch, set_project_r
 def test_initial_review_retains_priority_over_ready_blockers(
     monkeypatch, set_project_root
 ):
-    state, plan, _a, _b, _strategy, _unrelated = _case()
+    state, plan, a, b, strategy, _unrelated = _case()
     plan["plan_start_scores"] = {}
     plan["queue_order"].insert(0, "subjective::logic_clarity")
     state["subjective_assessments"]["logic_clarity"] = {"score": 0, "placeholder": True}
@@ -314,9 +337,14 @@ def test_initial_review_retains_priority_over_ready_blockers(
     }
     ctx = _context(monkeypatch, state, plan)
     assert ctx.snapshot.phase == "review_initial"
-    assert [item["id"] for item in ctx.snapshot.execution_items] == [
-        "subjective::logic_clarity"
-    ]
+    # Initial review wins the phase and its item sorts first through ranking;
+    # queued findings and the queued dimension are served too. The unclassified
+    # queued objective stays behind the completed-triage board gate — that gate
+    # predates Wave B and is not the import reconciliation bug.
+    served = {item["id"] for item in ctx.snapshot.execution_items}
+    assert "subjective::logic_clarity" in served
+    assert {a["id"], b["id"]} <= served
+    assert strategy["id"] not in served
     policy = SimpleNamespace(unscored_ids={"subjective::logic_clarity"})
     assert (
         _resolve_reconcile_display_phase(
@@ -324,6 +352,37 @@ def test_initial_review_retains_priority_over_ready_blockers(
         )
         == "review_initial"
     )
+
+
+def test_new_pending_triage_keeps_queued_objective_work_served(
+    monkeypatch, set_project_root
+):
+    """A completed past triage must not gate work when a new triage is queued.
+
+    Defect-2 widened ``executable_review_ids`` to queued review ids even while
+    triage is pending. If the board gate keyed on that widened set alone, a
+    plan with ``last_completed_at`` from an older packet and a fresh
+    ``triage::observe`` in the queue would hide the queued objective item — a
+    new queued-but-not-served gap. The board owns execution only when triage
+    is current: it has run, is not stale, and is not queued again.
+    """
+    state, plan, a, _b, _strategy, _unrelated = _case()
+    strategy = state["work_items"]["strategy::.::structure_cycle"]
+    plan["queue_order"].insert(0, "triage::observe")
+    plan["epic_triage_meta"]["triaged_ids"] = []
+    ctx = _context(monkeypatch, state, plan)
+    execution_ids = [item["id"] for item in ctx.snapshot.execution_items]
+    # The queued objective and the queued review finding are served (the
+    # board gate cannot hide them behind a past handoff). The queued
+    # triage::observe gate is a phase transition, not work: it is served
+    # only in its own phase, so it stays out of execution here.
+    assert strategy["id"] in execution_ids
+    assert a["id"] in execution_ids
+    assert "triage::observe" not in execution_ids
+    # The past triage is not a current handoff (its ids were cleared and a new
+    # triage is queued), so assessment still owns the phase — mirroring
+    # ``_resolve_reconcile_display_phase``.
+    assert ctx.snapshot.phase == "assessment"
 
 
 def test_ready_triage_prerequisite_priority_uses_the_shared_phase_contract():

@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.constants import (
+    SUBJECTIVE_PREFIX,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
     WORKFLOW_RUN_SCAN_ID,
 )
@@ -39,6 +40,7 @@ from amussis.engine._state.issue_semantics import (
     is_review_work_item,
 )
 from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine._work_queue.helpers import slugify
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
     review_blockers,
@@ -159,23 +161,89 @@ def _all_cluster_issue_ids(plan: dict | None) -> set[str]:
     return all_ids
 
 
+def _queued_work_ids(plan: dict | None) -> set[str]:
+    """Return live ``queue_order`` entries, synthetic review units included.
+
+    ``live_planned_queue_ids`` deliberately excludes synthetic prefixes so
+    ownership overrides and clusters cannot expand the live queue. Execution,
+    however, must serve the synthetic ``subjective::`` units the plan queued:
+    the plan is the single source of truth for what ``next`` executes, and a
+    queued ID the surface hides is silent work loss.
+    """
+    if not isinstance(plan, dict):
+        return set()
+    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
+    return {
+        str(issue_id)
+        for issue_id in coerce_sequence(plan.get("queue_order"))
+        if isinstance(issue_id, str) and issue_id and issue_id not in skipped_ids
+    }
+
+
+def _assessment_request_queue_id(item: WorkQueueItem) -> str:
+    """Return the ``subjective::<slug>`` ID an assessment request stands for."""
+    detail = coerce_mapping(item.get("detail"))
+    dimension = detail.get("dimension")
+    if not isinstance(dimension, str) or not dimension.strip():
+        return ""
+    return f"{SUBJECTIVE_PREFIX}{slugify(dimension.strip().lower())}"
+
+
+def _assessment_item_queue_id(item: WorkQueueItem) -> str:
+    """Return the queue ID that makes an assessment item executable.
+
+    Synthetic dimension items own their ID. State-side assessment requests are
+    never queued themselves (the plan queues the synthetic unit); they are
+    executable only when their dimension's synthetic ID is queued.
+    """
+    item_id = str(item.get("id", ""))
+    if item_id.startswith(SUBJECTIVE_PREFIX):
+        return item_id
+    return _assessment_request_queue_id(item)
+
+
 def _merge_execution_candidates(
     *,
     all_issue_items: list[WorkQueueItem],
     explicit_objective_items: list[WorkQueueItem],
     plan: dict | None,
+    state: StateModel | None,
     review_issue_ids: set[str],
     assessment_request_ids: set[str],
     executable_review_ids: set[str] | None = None,
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
-    """Merge queue-owned execution items with objective defaults."""
+    """Merge queue-owned execution items with objective defaults.
+
+    These are the state-backed items the plan queued. Queued synthetic review
+    units are added by non-execute work phases in ``build_queue_snapshot``;
+    a persisted execute phase keeps its historical gate (reconcile strips
+    synthetic entries before serving execute work).
+    """
     explicit_queue_ids = _live_planned_queue_ids(plan)
     triaged_ids = set(
         (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
     )
+    # Defect-2 widened the executable review set to queued review ids even
+    # while a NEW triage is pending. Keying the board on that widened set
+    # alone would hide the queued objective item behind a stale board — a new
+    # queued-but-not-served gap. The board owns execution only when triage is
+    # current: it has run, is not stale, and is not queued again.
+    board_triage = (
+        build_triage_snapshot(plan, state)
+        if isinstance(plan, dict) and isinstance(state, dict)
+        else None
+    )
     review_board_active = bool(executable_review_ids) and bool(
         (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("last_completed_at")
+    ) and (
+        board_triage is None
+        or (
+            board_triage.triage_has_run
+            and not board_triage.has_triage_in_queue
+            and not board_triage.is_triage_stale
+        )
     )
+
 
     def _allowed_while_review_active(item_id: str) -> bool:
         """Triage owns execution: only the board and triaged objectives run."""
@@ -224,18 +292,32 @@ def _executable_review_issue_items(
     state: StateModel,
     review_issue_items: list[WorkQueueItem],
 ) -> list[WorkQueueItem]:
-    """Hide raw review findings until triage is current for the live issue set."""
+    """Return review findings the execution surface may serve.
+
+    The triage gate owns *unlisted* findings: they stay hidden until triage is
+    current for the live issue set. An explicitly queued open finding is
+    different — the import puts it in ``queue_order`` precisely so default
+    ``next``/``plan queue`` surfaces show it, and the queue is the single
+    source of truth. Hiding a queued finding behind triage staleness is the
+    "queued but not served" half of the reconciliation defect.
+    """
     if not review_issue_items or not isinstance(plan, dict):
         return review_issue_items
 
     triage_snapshot = build_triage_snapshot(plan, state)
-    if triage_snapshot.has_triage_in_queue:
-        return []
-    if triage_snapshot.is_triage_stale:
-        return []
-    if not triage_snapshot.triage_has_run:
-        return []
-    return review_issue_items
+    triage_is_current = not (
+        triage_snapshot.has_triage_in_queue
+        or triage_snapshot.is_triage_stale
+        or not triage_snapshot.triage_has_run
+    )
+    if triage_is_current:
+        return review_issue_items
+    queued_ids = _live_planned_queue_ids(plan)
+    return [
+        item
+        for item in review_issue_items
+        if str(item.get("id", "")) in queued_ids
+    ]
 
 
 def _subjective_partitions(
@@ -401,9 +483,19 @@ def _execution_items_for_phase(
     postflight_workflow_items: list[WorkQueueItem],
     triage_items: list[WorkQueueItem],
     reassessment_blockers: list[WorkQueueItem] | None = None,
+    queue_backed_items: list[WorkQueueItem] | None = None,
 ) -> list[WorkQueueItem]:
+    """Return the execution list for the display phase.
+
+    Work phases (initial review, assessment postflight, review postflight,
+    execute) are queue-backed whenever the plan tracks a live queue:
+    ``queue_backed_items`` is exactly the plan's live queue mapped to items, so
+    every queued ID is served and no unqueued ID is served. Workflow/triage/
+    scan transitions keep their plan-derived partitions — they are gates, not
+    queue work.
+    """
     if phase == LIFECYCLE_PHASE_REVIEW_INITIAL:
-        return initial_review_items
+        return queue_backed_items if queue_backed_items is not None else initial_review_items
     if phase == LIFECYCLE_PHASE_EXECUTE:
         return explicit_queue_items
     if phase == LIFECYCLE_PHASE_SCAN:
@@ -416,11 +508,19 @@ def _execution_items_for_phase(
             return deferred_items
         return [item for item in scan_items if item.get("id") == WORKFLOW_RUN_SCAN_ID]
     if phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT:
-        return postflight_assessment_items
+        return (
+            queue_backed_items
+            if queue_backed_items is not None
+            else postflight_assessment_items
+        )
     if phase == LIFECYCLE_PHASE_REVIEW_POSTFLIGHT:
         if postflight_assessment_items and reassessment_blockers:
             return reassessment_blockers
-        return postflight_review_items
+        return (
+            queue_backed_items
+            if queue_backed_items is not None
+            else postflight_review_items
+        )
     if phase == LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT:
         return postflight_workflow_items
     if phase == LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT:
@@ -449,6 +549,7 @@ class _Partitions(NamedTuple):
     triage_items: list[WorkQueueItem]
     explicit_queue_items: list[WorkQueueItem]
     anchored_execution_items: list[WorkQueueItem]
+    queued_synthetic_subjective_items: list[WorkQueueItem]
 
 
 def _build_item_partitions(
@@ -509,10 +610,24 @@ def _build_item_partitions(
         item.get("id", "") for item in assessment_request_items_list
     }
 
+    initial_review_items, subjective_postflight_items = _subjective_partitions(
+        state,
+        scoped_issues=scoped_issues,
+        threshold=target_strict,
+        plan=effective_plan,
+    )
+    queued_ids = _queued_work_ids(effective_plan)
+    queued_synthetic_items = [
+        item
+        for item in (*initial_review_items, *subjective_postflight_items)
+        if str(item.get("id", "")) in queued_ids
+    ]
+
     explicit_queue_items, anchored_execution_items = _merge_execution_candidates(
         all_issue_items=all_issue_items,
         explicit_objective_items=explicit_objective_items,
         plan=effective_plan,
+        state=state,
         review_issue_ids=review_issue_ids,
         assessment_request_ids=assessment_request_ids,
         executable_review_ids={
@@ -520,12 +635,6 @@ def _build_item_partitions(
         },
     )
 
-    initial_review_items, subjective_postflight_items = _subjective_partitions(
-        state,
-        scoped_issues=scoped_issues,
-        threshold=target_strict,
-        plan=effective_plan,
-    )
     # Suppress subjective dimension items when review issues already cover
     # the same dimension — the review issues are more actionable.
     postflight_assessment_items = [
@@ -556,12 +665,24 @@ def _build_item_partitions(
 
     # Reassessment blockers only exist once triage has actually completed its
     # handoff for this packet; a partially triaged plan must keep assessing.
+    # The condition mirrors ``_resolve_reconcile_display_phase``: a triage
+    # stage still queued, or a triage that has not run or went stale, is not a
+    # completed handoff, so it must not gate the display phase here either.
     triage_meta = coerce_mapping((effective_plan or {}).get("epic_triage_meta"))
+    blocker_triage_snapshot = (
+        build_triage_snapshot(effective_plan, state)
+        if isinstance(effective_plan, dict)
+        else None
+    )
     reassessment_blockers = (
         review_blockers(
             postflight_review_items, blocking_dims=scored_dimensions(state),
         )
         if triage_meta.get("last_completed_at")
+        and blocker_triage_snapshot is not None
+        and blocker_triage_snapshot.triage_has_run
+        and not blocker_triage_snapshot.has_triage_in_queue
+        and not blocker_triage_snapshot.is_triage_stale
         else []
     )
 
@@ -579,6 +700,7 @@ def _build_item_partitions(
         triage_items=triage_items,
         explicit_queue_items=explicit_queue_items,
         anchored_execution_items=anchored_execution_items,
+        queued_synthetic_subjective_items=queued_synthetic_items,
     )
 
 
@@ -651,15 +773,58 @@ def build_queue_snapshot(
             item.get("id", "") in queued_ids for item in p.initial_review_items
         )
 
+    # Phase signals and work-phase execution are queue-backed: a partition may
+    # only drive the lifecycle or appear in execution when the plan queued it.
+    # Unqueued postflight items stay in the backlog/display partitions.
+    queued_work_ids = _queued_work_ids(effective_plan)
+    queue_backed_items: list[WorkQueueItem] | None = None
+    phase_initial_review_items = p.initial_review_items
+    phase_postflight_assessment_items = p.postflight_assessment_items
+    phase_postflight_review_items = p.postflight_review_items
+    if queued_work_ids:
+        phase_initial_review_items = [
+            item for item in p.initial_review_items if item.get("id", "") in queued_work_ids
+        ]
+        phase_postflight_assessment_items = [
+            item
+            for item in p.postflight_assessment_items
+            if _assessment_item_queue_id(item) in queued_work_ids
+        ]
+        # Queued review findings are execution, not review-postflight gating:
+        # they appear in the phase views above only through execution. The
+        # review-postflight signal is the review work still waiting behind
+        # triage. This mirrors ``_resolve_reconcile_display_phase``, which sets
+        # ``has_review_postflight`` only when no queued real work exists or
+        # triage is gated.
+        phase_postflight_review_items = [
+            item
+            for item in p.postflight_review_items
+            if str(item.get("id", "")) not in queued_work_ids
+        ]
+        queue_backed_items = list(p.explicit_queue_items)
+        seen_backed_ids = {
+            str(item.get("id", "")) for item in queue_backed_items
+        }
+        for item in p.queued_synthetic_subjective_items:
+            item_id = str(item.get("id", ""))
+            if item_id and item_id not in seen_backed_ids:
+                seen_backed_ids.add(item_id)
+                queue_backed_items.append(item)
+        # Queued workflow::/triage:: gates are deliberately NOT served here:
+        # gates are phase transitions, and each is served only in its own
+        # phase (workflow in the workflow phase, triage in the triage phase).
+        # Serving them inside assessment/initial phases would break the
+        # documented lifecycle sequencing contract.
+
     phase = _phase_for_snapshot(
         effective_plan,
         fresh_boundary=fresh_boundary,
-        initial_review_items=p.initial_review_items,
+        initial_review_items=phase_initial_review_items,
         anchored_execution_items=p.anchored_execution_items,
         explicit_queue_items=p.explicit_queue_items,
         scan_items=p.scan_items,
-        postflight_assessment_items=p.postflight_assessment_items,
-        postflight_review_items=p.postflight_review_items,
+        postflight_assessment_items=phase_postflight_assessment_items,
+        postflight_review_items=phase_postflight_review_items,
         postflight_workflow_items=p.postflight_workflow_items,
         triage_items=p.triage_items,
         reassessment_blockers=p.reassessment_blockers,
@@ -667,13 +832,14 @@ def build_queue_snapshot(
     execution_items = _execution_items_for_phase(
         phase,
         explicit_queue_items=p.explicit_queue_items,
-        initial_review_items=p.initial_review_items,
+        initial_review_items=phase_initial_review_items,
         scan_items=p.scan_items,
-        postflight_assessment_items=p.postflight_assessment_items,
-        postflight_review_items=p.postflight_review_items,
+        postflight_assessment_items=phase_postflight_assessment_items,
+        postflight_review_items=phase_postflight_review_items,
         postflight_workflow_items=p.postflight_workflow_items,
         triage_items=p.triage_items,
         reassessment_blockers=p.reassessment_blockers,
+        queue_backed_items=queue_backed_items,
     )
 
     execution_ids = {item.get("id", "") for item in execution_items}

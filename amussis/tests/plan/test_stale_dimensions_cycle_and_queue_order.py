@@ -6,6 +6,7 @@ from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.tests.plan.test_stale_dimensions import (
     _plan_with_queue,
     _state_with_stale_dimensions,
+    _state_with_under_target_dimensions,
     _state_with_unscored_dimensions,
 )
 
@@ -153,6 +154,61 @@ def test_no_subjective_dims_no_injection() -> None:
     result = sync_subjective_dimensions(plan, state)
     assert result.injected == []
     assert plan["queue_order"] == ["some_issue::file.py::abc123"]
+
+
+def test_queued_unscored_survives_mid_cycle_when_review_work_appears() -> None:
+    """A queued, still-unscored review keeps its slot when findings arrive.
+
+    Reproduces the review-import loss: the boundary scan queues unscored
+    reviews, the import appends two review findings (so the live planned queue
+    becomes non-empty mid-cycle), and the old ``initial_review_allowed`` gate
+    pruned every still-needed review. The queue is the execution source of
+    truth; a queued review may not vanish because other work appeared.
+    """
+    review_ids = (
+        "review::.::holistic::cross_module_architecture::cycle",
+        "review::.::holistic::cross_module_architecture::facade_bypass",
+    )
+    plan = _plan_with_queue("subjective::design_coherence", *review_ids)
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = _state_with_unscored_dimensions("design_coherence")
+    for issue_id in review_ids:
+        state["work_items"][issue_id] = {
+            "id": issue_id,
+            "status": "open",
+            "detector": "review",
+            "detail": {"dimension": "cross_module_architecture"},
+        }
+
+    result = sync_subjective_dimensions(plan, state)
+
+    assert result.pruned == []
+    assert plan["queue_order"] == ["subjective::design_coherence", *review_ids]
+
+
+def test_under_target_dimension_covered_by_open_review_finding_is_pruned() -> None:
+    """A dimension with open findings is represented by them, not by a placeholder.
+
+    The snapshot suppresses dimension items whose ``open_review_issues`` count
+    is nonzero, so keeping the synthetic ID queued would make the plan track
+    work no execution surface can serve. It returns on the next boundary scan
+    if still under target once the findings resolve.
+    """
+    review_id = "review::.::holistic::design_coherence::find"
+    plan = _plan_with_queue("subjective::design_coherence", review_id)
+    plan["plan_start_scores"] = {"strict": 80.0}
+    state = _state_with_under_target_dimensions("design_coherence")
+    state["work_items"][review_id] = {
+        "id": review_id,
+        "status": "open",
+        "detector": "review",
+        "detail": {"dimension": "design_coherence"},
+    }
+
+    result = sync_subjective_dimensions(plan, state)
+
+    assert plan["queue_order"] == [review_id]
+    assert "subjective::design_coherence" in result.pruned
 
 
 def test_plan_reset_sentinel_is_not_mid_cycle() -> None:

@@ -276,8 +276,14 @@ def sync_subjective_dimensions(
     )
     under_target_ids = current_under_target_ids(state)
     skipped_ids = _skipped_subjective_ids(plan)
-    stale_injectable = stale_ids - skipped_ids
-    under_target_injectable = under_target_ids - skipped_ids
+    # A dimension with open review findings is represented by those findings,
+    # not by a synthetic placeholder: the snapshot suppresses dimension items
+    # whose ``open_review_issues`` count is nonzero. Keeping the placeholder
+    # queued would track work no execution surface can serve. It comes back on
+    # the next boundary scan if still stale/under target once findings resolve.
+    covered_ids = stale_policy_mod.open_review_dimension_ids(state)
+    stale_injectable = stale_ids - skipped_ids - covered_ids
+    under_target_injectable = under_target_ids - skipped_ids - covered_ids
 
     # --- Resurface: clear skips for never-reviewed dimensions -------------
     if initial_review_allowed:
@@ -314,6 +320,14 @@ def sync_subjective_dimensions(
         keep_ids = stale_injectable | under_target_injectable
     if initial_review_allowed:
         keep_ids |= unscored_ids
+    else:
+        # Unscored reviews are normally injected at cycle boundaries only. But
+        # an unscored ID that the boundary scan already queued and that is
+        # still unscored must not be pruned merely because substantive work
+        # appeared mid-cycle: the queue is the single source of truth for
+        # execution, and dropping a queued-and-served review silently loses
+        # that work. IDs that were never queued stay boundary-only.
+        keep_ids |= unscored_ids & set(order)
     _prune_subjective_ids(order, keep_ids=keep_ids, pruned=result.pruned)
 
     # --- Inject unscored (cycle boundaries only) --------------------------

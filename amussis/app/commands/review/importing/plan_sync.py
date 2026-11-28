@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -367,7 +369,9 @@ def _prune_covered_subjective_ids_from_plan(
         for issue_id in pruned_set:
             overrides.pop(issue_id, None)
 
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    clusters = plan.get("clusters")
+    cluster_map = clusters if isinstance(clusters, dict) else {}
+    for cluster in cluster_map.values():
         if not isinstance(cluster, dict):
             continue
         issue_ids = cluster.get("issue_ids")
@@ -376,6 +380,16 @@ def _prune_covered_subjective_ids_from_plan(
         cluster["issue_ids"] = [
             issue_id for issue_id in issue_ids if issue_id not in pruned_set
         ]
+        # Keep the rendered description consistent with the shrunken cluster
+        # ("Initial review of N unscored subjective dimensions" et al.).
+        description = cluster.get("description")
+        if isinstance(description, str):
+            cluster["description"] = re.sub(
+                r"\b\d+\b",
+                str(len(cluster["issue_ids"])),
+                description,
+                count=1,
+            )
 
     return pruned
 

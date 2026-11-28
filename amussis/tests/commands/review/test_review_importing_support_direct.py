@@ -796,7 +796,20 @@ def test_sync_plan_after_import_preserves_scan_phase_for_temporary_skips(
 
 
 def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> None:
-    plan: dict = {"queue_order": ["subjective::naming_quality", "review::existing"]}
+    plan: dict = {
+        "queue_order": ["subjective::naming_quality", "review::existing"],
+        "clusters": {
+            "auto/initial-review": {
+                "name": "auto/initial-review",
+                "description": "Initial review of 3 unscored subjective dimensions",
+                "issue_ids": [
+                    "subjective::naming_quality",
+                    "subjective::design_coherence",
+                    "subjective::api_contrast",
+                ],
+            }
+        },
+    }
 
     _patch_basic_plan_sync_runtime(monkeypatch, plan=plan)
     monkeypatch.setattr(
@@ -823,6 +836,14 @@ def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> No
     )
 
     assert "subjective::naming_quality" not in plan["queue_order"]
+    # The shrunken cluster keeps its rendered description in sync (2 members
+    # remain), so `plan queue` never says "3 unscored" for a 2-member cluster.
+    cluster = plan["clusters"]["auto/initial-review"]
+    assert cluster["issue_ids"] == [
+        "subjective::design_coherence",
+        "subjective::api_contrast",
+    ]
+    assert cluster["description"] == "Initial review of 2 unscored subjective dimensions"
 
 
 def test_sync_plan_after_import_uses_pre_import_boundary_for_reconcile(monkeypatch) -> None:

@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.engine._plan.sync.review_import import sync_plan_after_review_import
 from amussis.engine._state.schema import empty_state
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -253,3 +254,112 @@ def test_skipped_items_stay_out_of_the_planned_count(tmp_path: Path) -> None:
     assert total == 5
     assert "1 skipped" in detail
     assert "5 planned" in detail
+
+
+def _import_project(tmp_path: Path) -> tuple[Path, set[str]]:
+    """A mid-cycle project whose queue holds objective work and review findings."""
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    state_dir = root / ".amussis"
+    state_dir.mkdir()
+    state = empty_state()
+    state["last_scan"] = "2026-01-01T00:00:00+00:00"
+    state["scan_path"] = "."
+    items: dict[str, dict] = {}
+    for i in range(3):
+        issue_id = f"unused::src/m{i}.py::X"
+        items[issue_id] = {
+            "id": issue_id,
+            "status": "open",
+            "detector": "unused",
+            "file": f"src/m{i}.py",
+            "summary": f"unused symbol {i}",
+            "tier": 3,
+            "confidence": "high",
+        }
+    review_id = "review::src/r0.py::holistic"
+    items[review_id] = {
+        "id": review_id,
+        "status": "open",
+        "detector": "review",
+        "file": "src/r0.py",
+        "summary": "existing review finding",
+        "tier": 1,
+        "confidence": "high",
+        "detail": {"dimension": "naming_quality", "file": "src/r0.py", "line": 2},
+    }
+    state["work_items"] = dict(items)
+    state["issues"] = dict(items)
+    (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
+    plan = {
+        "version": 8,
+        "queue_order": sorted(items),
+        "skipped": {},
+        "clusters": {},
+        "plan_start_scores": {"strict": 50.0},
+        "refresh_state": {"lifecycle_phase": "execute"},
+    }
+    (state_dir / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    return root, set(items)
+
+
+def _apply_review_import(root: Path, issue_id: str) -> None:
+    """Persist one imported review finding through the engine's import sync."""
+    state_path = root / ".amussis" / "state-python.json"
+    plan_path = root / ".amussis" / "plan.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    state["issues"][issue_id] = {
+        "id": issue_id,
+        "status": "open",
+        "detector": "review",
+        "file": "src/new.py",
+        "summary": "imported review finding",
+        "tier": 1,
+        "confidence": "high",
+        "detail": {"dimension": "naming_quality", "file": "src/new.py", "line": 9},
+    }
+    state["work_items"] = state["issues"]
+    result = sync_plan_after_review_import(plan, state, inject_triage=False)
+    assert result is not None
+    assert result.stale_pruned_from_queue == []
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+
+
+def _queue_total(output: str) -> int:
+    matches = _queue_lines(output)
+    assert matches, f"surface printed no queue headline:\n{output}"
+    return int(matches[-1].group("shown"))
+
+
+def test_review_import_leaves_status_next_and_plan_queue_on_one_queue(
+    tmp_path: Path,
+) -> None:
+    """After an import the three surfaces describe one queue and lose nothing.
+
+    Frozen Wave-B acceptance: every served ID is queued and every queued ID is
+    served. The import may add review findings; it may not shrink the queue of
+    open objective work, and the ``status``/``next``/``plan queue`` counts must
+    all describe the same population.
+    """
+    root, queued_before = _import_project(tmp_path)
+    imported_id = "review::src/new.py::holistic"
+    _apply_review_import(root, imported_id)
+
+    status_total = _queue_total(_run_cli(root, tmp_path, "status").stdout)
+    plan_total = _queue_total(_run_cli(root, tmp_path, "plan", "queue").stdout)
+    next_out = _run_cli(root, tmp_path, "next", "--count", "50").stdout
+    payload = json.loads(
+        _run_cli(root, tmp_path, "next", "--format", "json", "--count", "50").stdout
+    )
+
+    assert status_total == plan_total == _queue_total(next_out)
+    assert payload["queue"]["total"] == status_total
+
+    plan = json.loads((root / ".amussis" / "plan.json").read_text(encoding="utf-8"))
+    served = {
+        item["id"] for item in payload["items"] if item.get("kind") == "issue"
+    }
+    assert served == set(plan["queue_order"])
+    assert served == queued_before | {imported_id}

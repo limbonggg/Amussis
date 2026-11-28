@@ -392,8 +392,10 @@ def test_stale_subjective_phase_beats_queued_workflow() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert WORKFLOW_COMMUNICATE_SCORE_ID in plan["queue_order"]
+    # The queued workflow gate is a phase transition, not work: it is served
+    # only in its own phase, so assessment serves the queued dimension alone.
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality"
+        "subjective::naming_quality",
     ]
 
 
@@ -408,8 +410,10 @@ def test_stale_subjective_phase_beats_queued_triage() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert "triage::observe" in plan["queue_order"]
+    # The queued triage gate is a phase transition, not work: it is served
+    # only in its own phase, so assessment serves the queued dimension alone.
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality"
+        "subjective::naming_quality",
     ]
 
 
@@ -783,7 +787,13 @@ def test_queue_snapshot_execute_mode_keeps_execution_phase_with_scan_item() -> N
 
 
 def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None:
-    """Fresh execute work discovered during postflight stays backlog-only until postflight ends."""
+    """A queued objective and the postflight assessment are one live queue.
+
+    Reconcile queues stale dimensions (non-deferrable), so this plan holds the
+    assessment ID as well. Under the Wave-B rule execution serves exactly the
+    live queue: both the already-queued objective and the assessment item are
+    served while the phase names the postflight gate.
+    """
     state = {
         "issues": {
             "unused::obj": _issue("unused::obj"),
@@ -805,6 +815,7 @@ def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None
     plan = empty_plan()
     plan["queue_order"] = [
         "unused::obj",
+        "subjective::naming_quality",
         "workflow::communicate-score",
         "triage::observe",
     ]
@@ -817,10 +828,15 @@ def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None
     snapshot = build_queue_snapshot(state, plan=plan)
 
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
+    # Postflight owns the phase until its signals drain, but execution is the
+    # one live queue: the queued objective and assessment unit are served.
+    # The queued workflow/triage gates are phase transitions served only in
+    # their own phases, so they stay out of execution here.
     assert [item["id"] for item in snapshot.execution_items] == [
-        "subjective::naming_quality"
+        "unused::obj",
+        "subjective::naming_quality",
     ]
-    assert "unused::obj" in [item["id"] for item in snapshot.backlog_items]
+
 
 
 def test_postflight_execute_items_reappear_after_postflight_drains() -> None:
@@ -1149,6 +1165,11 @@ def test_promoted_execution_survives_unscored_review_resurfacing() -> None:
     assert result.subjective.resurfaced == [subjective_id]
     assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
     assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
+    # A persisted execute phase keeps the historical gate for synthetic
+    # subjective items: reconcile strips synthetic entries before serving
+    # execute work (``_prune_execute_synthetic_queue_entries``), so execute
+    # serves state-backed items only — the resurfaced review returns at the
+    # next non-execute phase instead of resurrecting here.
     assert [item["id"] for item in snapshot.execution_items] == [objective_id]
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
     assert subjective_id in backlog_ids

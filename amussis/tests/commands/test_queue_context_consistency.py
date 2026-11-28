@@ -114,9 +114,12 @@ def test_policy_builders_keep_explicit_threshold_without_context(reviewed_work, 
         options=QueueBuildOptions(count=None, plan=plan, subjective_threshold=95.0),
     )
     assert contexts[0].target_strict == 95.0
+    # Execution serves exactly the live queue, so the queued finding is served
+    # and the unqueued stale assessment is backlog. Conversely the backlog view
+    # is what is not in the live queue: the stale assessment.
     expected = (
-        "subjective::naming_quality" if builder is build_execution_queue
-        else "review::src/widget.py::ownership"
+        "review::src/widget.py::ownership" if builder is build_execution_queue
+        else "subjective::naming_quality"
     )
     assert [item["id"] for item in result["items"]] == [expected]
 

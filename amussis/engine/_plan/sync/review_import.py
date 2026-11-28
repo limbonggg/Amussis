@@ -16,7 +16,7 @@ from amussis.engine._plan.triage.protection import (
     clear_protected_triage_artifacts,
     protected_review_issue_ids,
 )
-from amussis.engine._state.issue_semantics import is_triage_finding
+from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
 
@@ -46,27 +46,47 @@ def _review_issue_ids_for_import_sync(
     *,
     open_review_ids: set[str] | None = None,
 ) -> set[str]:
-    """Return review IDs that should be synced into queue_order after import.
+    """Return review IDs that must be present in ``queue_order`` after import.
 
-    No triage baseline yet: include all currently-open review IDs so the
-    first import cannot drop follow-up work.
-    Existing triage baseline: include only IDs that are new since triage.
+    Every open, non-protected, non-skipped review finding is queue work: the
+    execution surface serves only what the plan tracks, so an open finding the
+    queue does not hold would be invisible. This deliberately includes findings
+    triage has already seen but that are still open (reopened or undispositioned
+    work is live again). ``compute_new_issue_ids`` remains the narrower display
+    set of findings that appeared since triage; it must not gate queueing.
+
+    Skipped IDs are user-owned holds: appending one to ``queue_order`` would
+    create the exact ``queue_order``/``skipped`` overlap ``validate_plan``
+    refuses, so they are excluded here and guarded again at the append loop.
     """
-    if _has_triage_baseline(plan):
-        return compute_new_issue_ids(plan, state)
-    current_ids = set(open_review_ids) if open_review_ids is not None else compute_open_issue_ids(state)
-    return current_ids - protected_review_issue_ids(plan)
+    current_ids = (
+        set(open_review_ids)
+        if open_review_ids is not None
+        else compute_open_issue_ids(state)
+    )
+    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
+    return current_ids - protected_review_issue_ids(plan) - skipped_ids
 
 
 def _is_review_queue_id(issue_id: str, state: StateModel) -> bool:
-    """Return True for queue IDs representing triage findings.
+    """Return True for queue IDs that identify review findings.
+
+    The live set this predicate is compared against is
+    :func:`~amussis.engine._plan.policy.stale.open_review_ids` — review and
+    concern work items only. Classifying the *candidate* with
+    ``is_triage_finding`` was wider: it also calls mechanical defects triage
+    findings, so an open ``unused`` id in ``queue_order`` counted as "a review
+    id absent from the live review set" and the import deleted it from the
+    queue while leaving it open in state (measured 75 -> 24 queue entries with
+    55 open issues stranded). Both sides of the comparison must describe the
+    same population: review work.
 
     Falls back to known review queue ID prefixes only when the issue payload
-    is absent.
+    is absent; an absent payload cannot disagree with ``open_review_ids``.
     """
     issue = (work_items_of(state) or coerce_mapping(state.get("issues"))).get(issue_id)
     if isinstance(issue, dict):
-        return is_triage_finding(issue)
+        return is_review_work_item(issue)
     return issue_id.startswith("review::") or issue_id.startswith("concerns::")
 
 
@@ -175,19 +195,32 @@ def sync_plan_after_review_import(
         state,
         live_open_review_ids=open_review_ids,
     )
-    new_ids = _review_issue_ids_for_import_sync(
+    queue_ids = _review_issue_ids_for_import_sync(
         plan,
         state,
         open_review_ids=open_review_ids,
     )
-    if not new_ids and not stale_pruned_from_queue:
+    # Display-only set: findings that appeared since the last triage. Queueing
+    # is wider (every open, non-skipped finding) so reopened previously-triaged
+    # work cannot be served by the surface while absent from the queue.
+    new_ids = (
+        compute_new_issue_ids(plan, state)
+        if _has_triage_baseline(plan)
+        else set(queue_ids)
+    )
+    if not queue_ids and not stale_pruned_from_queue:
         return None
 
-    # Add new issue IDs to end of queue_order so they have position
+    # Add missing issue IDs to end of queue_order so they have position. A
+    # skipped ID is a user-owned hold; ``validate_plan`` refuses any overlap,
+    # so never append one even if a caller supplied a pre-overlap plan.
     order: list[str] = plan["queue_order"]
+    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     existing = set(order)
     added: list[str] = []
-    for issue_id in sorted(new_ids):
+    for issue_id in sorted(queue_ids):
+        if issue_id in skipped_ids:
+            continue
         if issue_id not in existing:
             order.append(issue_id)
             added.append(issue_id)

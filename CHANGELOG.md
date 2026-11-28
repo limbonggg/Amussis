@@ -28,6 +28,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--scan-after-import` records nothing when the follow-up scan is deferred
   by unfinished queue work, and exactly one history row when that scan
   actually runs.
+- Work phases now serve exactly the queue's entries: queued synthetic review
+  units and imported review findings are executable instead of hidden, and a
+  queued subjective assessment survives mid-cycle imports.
+- Review imports no longer delete open mechanical work from the queue, they
+  re-queue reopened or undispositioned findings, and they keep skipped
+  findings out of `queue_order`.
+- A dimension already covered by open review findings is represented by those
+  findings rather than a duplicate assessment placeholder.
+- Triage no longer hides queued objective work unless the current triage is
+  pending; a stale or re-queued triage cannot silently strand queued items.
+- A pruned subjective cluster now renders the count of its shrunken
+  membership instead of the original member count.
 - `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
   resolves CLI flag, then an explicitly configured path, then the environment
   variable, so a schema-default fill can no longer shadow the operator's

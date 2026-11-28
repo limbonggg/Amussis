@@ -8,6 +8,7 @@ import amussis.engine._plan.auto_cluster_sync_issue as auto_cluster_sync_mod
 import amussis.engine._plan.constants as plan_constants_mod
 import amussis.engine._plan.refresh_lifecycle as refresh_lifecycle_mod
 import amussis.engine._plan.scan_issue_reconcile as scan_reconcile_mod
+import amussis.engine._plan.schema as plan_schema_mod
 import amussis.engine._plan.schema.helpers as schema_helpers_mod
 import amussis.engine._plan.sync as sync_pkg_mod
 import amussis.engine._plan.sync.auto_prune as sync_auto_prune_mod
@@ -17,8 +18,10 @@ import amussis.engine._plan.sync.triage_start_policy as triage_start_policy_mod
 import amussis.engine._plan.sync.workflow as sync_workflow_mod
 import amussis.engine._plan.triage.playbook as triage_playbook_mod
 import amussis.engine._scoring.state_integration_subjective as scoring_subjective_mod
+import amussis.engine._work_queue.core as work_queue_core_mod
 import amussis.engine._work_queue.snapshot as snapshot_mod
 import amussis.engine._work_queue.synthetic as synthetic_mod
+import amussis.engine.planning.queue_policy as queue_policy_mod
 
 
 def test_sync_context_helpers_cover_policy_and_fallback_paths() -> None:
@@ -92,7 +95,11 @@ def test_reconcile_review_import_sync_result(monkeypatch) -> None:
     plan = {"queue_order": ["id1"], "epic_triage_meta": {"triaged_ids": ["id1"]}}
     state = {"issues": {}}
 
-    monkeypatch.setattr(reconcile_import_mod, "compute_open_issue_ids", lambda _s: set())
+    monkeypatch.setattr(
+        reconcile_import_mod,
+        "compute_open_issue_ids",
+        lambda _s: {"id2", "id3"},
+    )
     monkeypatch.setattr(reconcile_import_mod, "compute_new_issue_ids", lambda _p, _s: {"id2", "id3"})
     monkeypatch.setattr(
         reconcile_import_mod,
@@ -208,6 +215,215 @@ def test_reconcile_review_import_prunes_stale_triage_recovery_metadata(
     assert plan["epic_triage_meta"]["active_triage_issue_ids"] == ["review::live"]
     assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == ["review::live"]
     assert plan["epic_triage_meta"]["undispositioned_issue_count"] == 1
+
+
+def test_reconcile_review_import_prunes_only_review_ids_not_open_mechanical() -> None:
+    """The import prune must drop review work only — never open mechanical work.
+
+    The prune compares each queue ID against ``open_review_ids`` (review and
+    concern work items). The candidate gate used ``is_triage_finding``, which
+    also classifies mechanical defects as triage findings, so every open
+    ``unused`` id in ``queue_order`` read as "a review id the state no longer
+    holds" and the import deleted it from the queue while leaving it open in
+    state (measured 75 -> 24 queue entries with 55 open issues stranded).
+    Fixing one side is not enough: a stale review id must still be pruned, and
+    a live review id must survive, in the same run.
+    """
+    plan = {
+        "queue_order": [
+            "unused::src/a.py::X",
+            "review::src/live.py::holistic",
+            "review::src/dead.py::holistic",
+        ],
+        "clusters": {},
+        "epic_triage_meta": {"triaged_ids": ["review::src/live.py::holistic"]},
+    }
+    state = {
+        "issues": {
+            "unused::src/a.py::X": {
+                "status": "open",
+                "detector": "unused",
+                "summary": "unused import",
+            },
+            "review::src/live.py::holistic": {
+                "status": "open",
+                "detector": "review",
+                "summary": "live finding",
+            },
+            "review::src/dead.py::holistic": {
+                "status": "fixed",
+                "detector": "review",
+                "summary": "already superseded",
+            },
+            "review::src/new.py::holistic": {
+                "status": "open",
+                "detector": "review",
+                "summary": "imported finding",
+            },
+        }
+    }
+
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is not None
+    # Only the genuinely dead review id is pruned...
+    assert result.stale_pruned_from_queue == ["review::src/dead.py::holistic"]
+    # ...the open mechanical id and the live review id keep their queue slots,
+    # and the newly imported review id is appended after them.
+    assert plan["queue_order"] == [
+        "unused::src/a.py::X",
+        "review::src/live.py::holistic",
+        "review::src/new.py::holistic",
+    ]
+    assert result.added_to_queue == ["review::src/new.py::holistic"]
+
+
+def test_reconcile_review_import_requeues_reopened_triaged_review_ids() -> None:
+    """An open finding triage has already seen is still queue work.
+
+    ``compute_new_issue_ids`` is the display set of findings new since triage;
+    it excludes reopened or undispositioned IDs. Gating the queue on that set
+    left open work the surfaces could serve stranded outside ``queue_order``.
+    The queue must hold every open, non-protected, non-skipped review ID while
+    ``new_ids`` stays the narrower display set.
+    """
+    reopened = "review::src/a.py::holistic"
+    plan = {
+        "queue_order": ["smells::src/keep.py::X"],
+        "clusters": {},
+        "epic_triage_meta": {"triaged_ids": [reopened]},
+    }
+    state = {
+        "issues": {
+            reopened: {
+                "id": reopened,
+                "status": "open",
+                "detector": "review",
+                "summary": "reopened finding",
+                "detail": {"dimension": "naming_quality"},
+            }
+        }
+    }
+    state["work_items"] = state["issues"]
+
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is not None
+    assert result.new_ids == set()
+    assert result.added_to_queue == [reopened]
+    assert plan["queue_order"] == ["smells::src/keep.py::X", reopened]
+    plan_schema_mod.validate_plan(plan)
+
+
+def test_reconcile_review_import_never_queues_skipped_review_ids() -> None:
+    """A skipped (user-held) open finding must not enter ``queue_order``.
+
+    ``validate_plan`` rejects any ``queue_order``/``skipped`` overlap, so the
+    import sync has to treat a skip as a hold even though the state item is
+    open. The skip itself is retained.
+    """
+    held = "review::src/held.py::holistic"
+    plan = {
+        "queue_order": [],
+        "clusters": {},
+        "skipped": {held: {"kind": "temporary"}},
+        "epic_triage_meta": {"triaged_ids": [held]},
+    }
+    state = {
+        "issues": {
+            held: {
+                "id": held,
+                "status": "open",
+                "detector": "review",
+                "summary": "user-held finding",
+                "detail": {"dimension": "naming_quality"},
+            }
+        }
+    }
+    state["work_items"] = state["issues"]
+
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is None
+    assert plan["queue_order"] == []
+    assert held in plan["skipped"]
+    plan_schema_mod.validate_plan(plan)
+
+
+def _served_issue_ids(plan: dict, state: dict) -> set[str]:
+    """Return the issue IDs the default queue (``next``/``plan queue``) serves."""
+    result = queue_policy_mod.build_execution_queue(
+        state,
+        options=work_queue_core_mod.QueueBuildOptions(
+            count=None,
+            status="open",
+            include_subjective=True,
+            plan=plan,
+        ),
+    )
+    return {
+        str(item.get("id"))
+        for item in result["items"]
+        if item.get("kind") == "issue"
+    }
+
+
+def test_review_import_queue_reconciliation_is_exact() -> None:
+    """Before and after an import: served IDs == live ``queue_order`` IDs.
+
+    Frozen Wave-B acceptance: every served ID is queued and every queued ID is
+    served, so the import cannot silently lose work. The plan is mid-cycle
+    (``execute``), the shipped branch where queued objective work is served.
+    """
+    issues: dict[str, dict] = {
+        f"unused::src/a{i}.py::X": {
+            "status": "open",
+            "detector": "unused",
+            "file": f"src/a{i}.py",
+            "summary": f"unused {i}",
+        }
+        for i in range(3)
+    }
+    issues["review::src/r0.py::holistic"] = {
+        "status": "open",
+        "detector": "review",
+        "file": "src/r0.py",
+        "summary": "existing finding",
+        "detail": {"dimension": "naming_quality", "file": "src/r0.py"},
+    }
+    state = {"issues": dict(issues), "work_items": dict(issues)}
+    plan = plan_schema_mod.empty_plan()
+    plan["queue_order"] = sorted(issues)
+    plan["plan_start_scores"] = {"strict": 50.0}
+    plan["refresh_state"] = {"lifecycle_phase": "execute"}
+
+    before = _served_issue_ids(plan, state)
+    assert before == set(plan["queue_order"])
+
+    issues["review::src/new.py::holistic"] = {
+        "status": "open",
+        "detector": "review",
+        "file": "src/new.py",
+        "summary": "imported finding",
+        "detail": {"dimension": "naming_quality", "file": "src/new.py"},
+    }
+    state = {"issues": dict(issues), "work_items": dict(issues)}
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is not None
+    assert result.stale_pruned_from_queue == []
+    after = _served_issue_ids(plan, state)
+    assert after == set(plan["queue_order"])
+    assert before <= after
+    assert "review::src/new.py::holistic" in after
 
 
 def test_reconcile_module_exports_scan_reconcile_api() -> None:
@@ -1220,7 +1436,15 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
     assessment_beats_workflow_snapshot = snapshot_mod.build_queue_snapshot(
         assessment_state,
         plan={
-            "queue_order": ["workflow::communicate-score", "triage::observe"],
+            # A real reconcile queues stale dimensions (they are
+            # non-deferrable), so the fixture queues the dimension too: phases
+            # are queue-backed, and an unqueued partition must not drive the
+            # display phase (it would serve work absent from queue_order).
+            "queue_order": [
+                "subjective::naming_quality",
+                "workflow::communicate-score",
+                "triage::observe",
+            ],
             "refresh_state": {
                 "postflight_scan_completed_at_scan_count": 1,
                 "lifecycle_phase": "plan",

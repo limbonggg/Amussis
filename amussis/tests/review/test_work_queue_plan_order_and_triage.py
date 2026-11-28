@@ -427,14 +427,24 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
     }
 
     plan = empty_plan()
-    plan["queue_order"] = ["workflow::communicate-score", "workflow::create-plan"]
+    # Reconcile queues stale dimensions (non-deferrable), so the postflight
+    # plan carries the dimension alongside the workflow gates. Phases are
+    # queue-backed: an unqueued partition must not drive the phase. The
+    # queued gates are phase transitions (served only in their own phases),
+    # so assessment serves the queued dimension alone; implicit execute
+    # stays off — the unqueued smells remain backlog.
+    plan["queue_order"] = [
+        "workflow::communicate-score",
+        "workflow::create-plan",
+        "subjective::design_coherence",
+    ]
     plan["refresh_state"] = {"postflight_scan_completed_at_scan_count": 15}
 
     queue = build_work_queue(
         state, count=None, include_subjective=True, plan=plan,
     )
     ids = [item["id"] for item in queue["items"]]
-    assert all(fid.startswith("subjective::") for fid in ids)
+    assert ids == ["subjective::design_coherence"]
 
 
 def test_explicit_planned_issue_bypasses_standalone_threshold_filter():
@@ -1007,8 +1017,15 @@ def test_fresh_under_target_postflight_review_preempts_persisted_workflow() -> N
             "placeholder": False,
         }
     }
+    # Reconcile queues the fresh postflight review (the boundary queues
+    # under-target dimensions), so the plan tracks it next to the workflow
+    # gates; execution serves exactly the live queue.
     plan = {
-        "queue_order": ["workflow::communicate-score", "workflow::create-plan"],
+        "queue_order": [
+            "workflow::communicate-score",
+            "workflow::create-plan",
+            "subjective::naming_quality",
+        ],
         "queue_skipped": {},
         "refresh_state": {
             "postflight_scan_completed_at_scan_count": 19,
