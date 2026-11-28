@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from itertools import islice
 from typing import Any
 
+from amussis.base.coercions import coerce_line_numbers
 from amussis.base.output.terminal import safe_display
 
 DetailFormatter = Callable[[Any], str]
@@ -102,6 +103,10 @@ def format_detail(detail: object) -> list[str]:
     parts: list[str] = []
     for key, label, formatter in DETAIL_DISPLAY:
         value = detail.get(key)
+        if key == "lines":
+            # Persisted coordinates are input: a scalar, dict, or bool must
+            # read as a list here, never reach ``_safe_join``'s ``islice``.
+            value = coerce_line_numbers(value) or None
         if value is None or value == 0:
             if key == "importers" and value is not None:
                 parts.append(f"{label}: {safe_display(value, limit=0)}")

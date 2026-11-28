@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.app.commands.next.render import _normalize_issue_detail
 from amussis.base import text_utils as text_utils_mod
 from amussis.base.discovery.paths import (
     read_code_snippet,
@@ -312,3 +313,90 @@ def test_show_code_cli_survives_hostile_line_type(
     assert result.returncode == 0, result.stdout + result.stderr
     assert "unused::src/sample.py::hostile" in result.stdout
     assert "Code:" not in result.stdout
+
+
+@pytest.mark.parametrize("lines", [5, True, {"bad": 1}])
+def test_show_code_cli_survives_hostile_lines_value(
+    tmp_path: Path, project, lines: object
+) -> None:
+    """A non-list ``detail.lines`` must not reach ``islice`` or ``[0]``."""
+    root, _, _ = project
+    issue = _issue("src/sample.py", "hostile lines value")
+    issue["detail"] = {"lines": lines}
+    state_file = _write_issue_state(
+        root, {"unused::src/sample.py::hostile-lines": issue}
+    )
+
+    result = _run_cli(
+        root, tmp_path, "show", "unused", "--code", "--state", str(state_file)
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "unused::src/sample.py::hostile-lines" in result.stdout
+    assert "Traceback" not in combined
+    if lines == 5:
+        assert "lines: 5" in result.stdout
+    else:
+        assert "lines:" not in result.stdout
+
+
+@pytest.mark.parametrize("lines", [5, True, {"bad": 1}])
+def test_next_cli_survives_hostile_lines_value(
+    tmp_path: Path, project, lines: object
+) -> None:
+    """``next`` slices and indexes ``detail.lines``; a scalar or dict must not crash."""
+    root, _, _ = project
+    issue = _issue("src/sample.py", "hostile lines value")
+    issue["detail"] = {"lines": lines}
+    state_file = _write_issue_state(
+        root, {"unused::src/sample.py::hostile-lines": issue}
+    )
+
+    result = _run_cli(
+        root, tmp_path, "next", "--count", "20", "--state", str(state_file)
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "unused::src/sample.py::hostile-lines" in result.stdout
+    assert "Traceback" not in combined
+    if lines == 5:
+        assert "  Lines: 5\n" in result.stdout
+    else:
+        assert "  Lines:" not in result.stdout
+
+
+def test_next_cli_keeps_the_eight_line_cap(tmp_path: Path, project) -> None:
+    """Valid persisted coordinates keep their canonical eight-line display."""
+    root, _, _ = project
+    issue = _issue("src/sample.py", "valid lines")
+    issue["detail"] = {"lines": list(range(1, 10))}
+    state_file = _write_issue_state(
+        root, {"unused::src/sample.py::valid-lines": issue}
+    )
+
+    result = _run_cli(
+        root, tmp_path, "next", "--count", "20", "--state", str(state_file)
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "  Lines: 1, 2, 3, 4, 5, 6, 7, 8\n" in result.stdout
+    assert "  Lines: 1, 2, 3, 4, 5, 6, 7, 8, 9" not in result.stdout
+
+
+def test_normalize_issue_detail_copies_before_normalizing_lines() -> None:
+    """The renderer normalizes a copy: the persisted dict and list stay raw."""
+    raw = {"lines": [9, True, "2", 2, 7], "suggestion": "keep"}
+    snapshot = {"lines": [9, True, "2", 2, 7], "suggestion": "keep"}
+
+    detail = _normalize_issue_detail(raw)
+
+    assert detail is not raw
+    assert detail["lines"] == [9, 2, 7]
+    assert detail["lines"] is not raw["lines"]
+    assert raw == snapshot
+
+    scalar = {"lines": 5}
+    assert _normalize_issue_detail(scalar)["lines"] == [5]
+    assert scalar == {"lines": 5}

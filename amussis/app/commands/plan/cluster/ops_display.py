@@ -6,7 +6,7 @@ import argparse
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_line_numbers, coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine._state.schema import work_items_of
@@ -21,7 +21,7 @@ def _print_cluster_member(idx: int, fid: str, issue: dict | None) -> None:
     if not issue:
         return
     file = issue.get("file", "")
-    lines = coerce_mapping(issue.get("detail")).get("lines", [])
+    lines = coerce_line_numbers(coerce_mapping(issue.get("detail")).get("lines"))
     line_str = f" at lines: {', '.join(str(ln) for ln in lines)}" if lines else ""
     if file:
         file_display = safe_display(f"{file}{line_str}", limit=0)

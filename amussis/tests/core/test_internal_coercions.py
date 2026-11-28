@@ -6,6 +6,8 @@ import pytest
 
 from amussis.base.coercions import (
     coerce_count,
+    coerce_line_number,
+    coerce_line_numbers,
     coerce_mapping,
     coerce_non_negative_float,
     coerce_non_negative_int,
@@ -199,3 +201,40 @@ def test_coerce_count_reports_an_unreadable_count_as_unknown(value: object) -> N
     too rather than an impossible number on screen.
     """
     assert coerce_count(value) is None
+
+
+def test_coerce_line_number_accepts_only_positive_ints() -> None:
+    assert coerce_line_number(1) == 1
+    assert coerce_line_number(42) == 42
+    assert coerce_line_number(2**53 + 1) == 2**53 + 1
+    for value in (0, -3, True, False, "5", 5.0, None, [5], {"line": 5}, object()):
+        assert coerce_line_number(value) is None
+
+
+def test_coerce_line_numbers_reads_a_scalar_as_one_line() -> None:
+    assert coerce_line_numbers(5) == [5]
+    for value in (True, False, 0, -1, 1.0, "5", None, {"bad": 1}, (5,), object()):
+        assert coerce_line_numbers(value) == []
+
+
+def test_coerce_line_numbers_filters_mixed_lists() -> None:
+    payload = [1, True, 0, -3, "4", 2.5, None, 5, {}, [7], 9]
+    assert coerce_line_numbers(payload) == [1, 5, 9]
+    assert coerce_line_numbers([]) == []
+
+
+def test_coerce_line_numbers_preserves_input_order() -> None:
+    """Coordinates keep their stored order; a ``sorted`` implementation would fail."""
+    assert coerce_line_numbers([9, 2, 7]) == [9, 2, 7]
+    assert coerce_line_numbers([7, True, 2, 9]) == [7, 2, 9]
+
+
+def test_coerce_line_numbers_never_mutates_the_input_list() -> None:
+    payload = [3, "x", True, 7]
+    snapshot = list(payload)
+
+    result = coerce_line_numbers(payload)
+
+    assert result == [3, 7]
+    assert payload == snapshot
+    assert result is not payload

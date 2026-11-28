@@ -60,6 +60,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   command dispatch with exactly one canonical error document on stdout and
   prose on stderr. Handler self-emission and terminal/Markdown output are
   unchanged.
+- `show --code`, `next`, and plan cluster member display no longer crash on a
+  persisted scalar, boolean, or object `detail.lines`; one strict coercion now
+  reads line coordinates, so a scalar positive integer is one line, invalid
+  entries are dropped, and valid output keeps its five- and eight-line caps.
 
 
 ## [0.1.1] - 2026-11-27

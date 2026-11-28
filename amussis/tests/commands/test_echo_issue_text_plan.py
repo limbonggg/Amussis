@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.app.commands.helpers.issue_id_display as issue_id_mod
 import amussis.app.commands.plan.cluster.ops_display as cluster_display_mod
 import amussis.app.commands.plan.queue_render as queue_render_mod
@@ -194,6 +196,48 @@ def test_cluster_member_canonical_output_byte_identical(monkeypatch, capsys) -> 
         f"       {_CANONICAL_SUMMARY}\n"
         f"       Suggestion: {_CANONICAL_SUGGESTION}\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("lines", "file_line"),
+    [
+        (5, f"{_CANONICAL_FILE} at lines: 5"),
+        (True, _CANONICAL_FILE),
+        ({"bad": 1}, _CANONICAL_FILE),
+    ],
+)
+def test_cluster_member_survives_malformed_lines(
+    monkeypatch, capsys, lines, file_line
+) -> None:
+    """Plan cluster rendering reads ``lines`` as a list, never as a scalar/dict."""
+    monkeypatch.setattr(cluster_display_mod, "colorize", _identity)
+    issue = {
+        "summary": _CANONICAL_SUMMARY,
+        "file": _CANONICAL_FILE,
+        "detail": {"lines": lines},
+    }
+
+    cluster_display_mod._print_cluster_member(1, _CANONICAL_FID, issue)
+
+    out = capsys.readouterr().out
+    assert f"    1. {_CANONICAL_FID}\n" in out
+    assert f"       File: {file_line}\n" in out
+    assert issue["detail"]["lines"] == lines
+
+
+def test_cluster_member_filters_malformed_line_entries(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cluster_display_mod, "colorize", _identity)
+    issue = {
+        "summary": _CANONICAL_SUMMARY,
+        "file": _CANONICAL_FILE,
+        "detail": {"lines": [12, True, "34", 34]},
+    }
+
+    cluster_display_mod._print_cluster_member(1, _CANONICAL_FID, issue)
+
+    out = capsys.readouterr().out
+    assert f"       File: {_CANONICAL_FILE} at lines: 12, 34\n" in out
+    assert issue["detail"]["lines"] == [12, True, "34", 34]
 
 
 def test_cluster_member_suggestion_cleans_before_200_cap(monkeypatch, capsys) -> None:

@@ -22,6 +22,44 @@ def coerce_sequence(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def coerce_line_number(value: object) -> int | None:
+    """Read one persisted line coordinate as a positive ``int``, or ``None``.
+
+    ``detail.line``/``detail.lines`` are untrusted persisted coordinates. A
+    ``bool`` is an ``int`` subclass, but a persisted ``true`` is a corrupt
+    field, not a line; a numeric string or float is not a line number either.
+    All of those read as *absent* so they never reach sequence indexing or a
+    ``line < 1`` comparison.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value > 0 else None
+
+
+def coerce_line_numbers(value: object) -> list[int]:
+    """Read persisted line coordinates as a list of positive ints.
+
+    A scalar positive integer is one line. A list keeps only its positive
+    ``int`` entries -- booleans, numeric strings, floats, zero, negatives,
+    nulls, and nested containers are dropped. Anything else reads as empty.
+
+    The input is never mutated: a list yields a fresh list, so a caller can
+    assign the result over a persisted payload's field without touching the
+    stored object.
+    """
+    scalar = coerce_line_number(value)
+    if scalar is not None:
+        return [scalar]
+    if not isinstance(value, list):
+        return []
+    lines: list[int] = []
+    for item in value:
+        line = coerce_line_number(item)
+        if line is not None:
+            lines.append(line)
+    return lines
+
+
 @overload
 def coerce_number(value: object, *, default: float) -> float: ...
 
@@ -226,6 +264,8 @@ def rename_key(d: dict, old: str, new: str, *, promote_falsy: bool = False) -> b
 __all__ = [
     "coerce_confidence",
     "coerce_count",
+    "coerce_line_number",
+    "coerce_line_numbers",
     "coerce_mapping",
     "coerce_non_negative_float",
     "coerce_non_negative_int",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.coercions import coerce_percent, coerce_sequence
+from amussis.base.coercions import coerce_line_numbers, coerce_percent, coerce_sequence
 from amussis.base.rounding import display_score
 from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.output.terminal import (
@@ -105,11 +105,12 @@ def _normalize_issue_detail(raw_detail: object) -> dict:
     if isinstance(raw_detail, str):
         raw_detail = {"suggestion": raw_detail}
     detail = dict(raw_detail) if isinstance(raw_detail, dict) else {}
-    detail.setdefault("lines", [])
     detail.setdefault("line", None)
     detail.setdefault("category", None)
     detail.setdefault("importers", None)
     detail.setdefault("count", 0)
+    # Copy, never mutate: the persisted issue keeps its raw payload.
+    detail["lines"] = coerce_line_numbers(detail.get("lines"))
     return detail
 
 
@@ -161,7 +162,7 @@ def _render_issue_metadata(item: dict, detail: dict) -> None:
         print(f"  File: {safe_display(file_val, limit=0)}")
     print(colorize(f"  ID:   {safe_display(item.get('id', ''), limit=0)}", "dim"))
 
-    lines = detail.get("lines")
+    lines = coerce_line_numbers(detail.get("lines"))
     if lines:
         print(f"  Lines: {', '.join(str(line_no) for line_no in lines[:8])}")
     for label, value in (
@@ -180,7 +181,9 @@ def _render_issue_metadata(item: dict, detail: dict) -> None:
 
 
 def _render_issue_snippet(item: dict, detail: dict) -> None:
-    target_line = detail.get("line") or (detail.get("lines", [None]) or [None])[0]
+    target_line = detail.get("line") or (
+        coerce_line_numbers(detail.get("lines")) or [None]
+    )[0]
     file_path = item.get("file")
     if not target_line or file_path in (".", ""):
         return

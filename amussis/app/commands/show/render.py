@@ -16,7 +16,7 @@ from amussis.app.commands.helpers.subjective import print_subjective_followup
 from amussis.app.commands.scan.reporting import (
     dimensions as reporting_dimensions_mod,
 )
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_line_numbers, coerce_mapping
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.enums import canonical_issue_status
@@ -91,7 +91,8 @@ def _print_single_issue(issue: dict, *, show_code: bool) -> None:
         detail_raw = coerce_mapping(issue.get("detail"))
         detail = detail_raw if isinstance(detail_raw, dict) else {}
         target_line = (
-            detail.get("line") or (detail.get("lines", [None]) or [None])[0]
+            detail.get("line")
+            or (coerce_line_numbers(detail.get("lines")) or [None])[0]
         )
         if target_line and issue["file"] not in (".", ""):
             snippet = read_contained_code_snippet(issue["file"], target_line)

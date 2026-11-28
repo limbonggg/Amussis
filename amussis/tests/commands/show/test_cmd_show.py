@@ -57,6 +57,25 @@ class TestFormatDetail:
         assert "6" not in lines_part[0]
         assert "1" in lines_part[0]
 
+    def test_lines_scalar_positive_int_renders_one_line(self):
+        assert format_detail({"lines": 5}) == ["lines: 5"]
+
+    @pytest.mark.parametrize(
+        "lines", [True, False, 0, -1, 2.5, "5", {"bad": 1}, (5,)]
+    )
+    def test_malformed_lines_are_dropped_without_raising(self, lines):
+        """A non-list ``lines`` value must never reach ``islice``/indexing."""
+        assert format_detail({"lines": lines}) == []
+
+    def test_lines_list_filters_malformed_entries_before_cap(self):
+        """Booleans and strings drop out, and the five-line cap applies to survivors."""
+        detail = {"lines": [1, True, 2, "3", 4, 5, 6, 7]}
+
+        parts = format_detail(detail)
+
+        assert parts == ["lines: 1, 2, 4, 5, 6"]
+        assert detail == {"lines": [1, True, 2, "3", 4, 5, 6, 7]}
+
     def test_signals_list(self):
         parts = format_detail({"signals": ["a", "b", "c", "d"]})
         sig_part = [p for p in parts if p.startswith("signals:")][0]
