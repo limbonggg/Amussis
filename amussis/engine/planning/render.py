@@ -321,7 +321,37 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
         lines.extend(_plan_skipped_section(all_items, plan))
         lines.extend(_plan_superseded_section(plan))
     else:
+        # Plan honesty: even without a living plan, every stored open ID must
+        # be reachable. The execution partition alone drops backlog items
+        # (e.g. unassessed subjective review requests); render the backlog
+        # partition beside them instead of silently selecting a subset.
+        execution_queue = build_execution_queue(
+            state,
+            options=QueueBuildOptions(
+                count=None,
+                status="open",
+                include_subjective=True,
+                plan=None,
+            ),
+        )
+        execution_items = execution_queue.get("items", [])
         lines.extend(_plan_item_sections(issues, state=state))
+
+        backlog_queue = build_backlog_queue(
+            state,
+            options=QueueBuildOptions(
+                count=None,
+                status="open",
+                include_subjective=True,
+                plan=None,
+            ),
+        )
+        backlog_items = [
+            item
+            for item in backlog_queue.get("items", [])
+            if item.get("id") not in {e.get("id") for e in execution_items}
+        ]
+        lines.extend(_backlog_item_section(backlog_items))
 
     lines.extend(_addressed_section(issues))
 

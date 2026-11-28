@@ -40,6 +40,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   pending; a stale or re-queued triage cannot silently strand queued items.
 - A pruned subjective cluster now renders the count of its shrunken
   membership instead of the original member count.
+- `plan` renders its User-Ordered Queue honestly: the header counts only
+  rendered items, and any queued ID the execution queue cannot serve is named
+  in a disclosure note instead of being silently dropped from the body.
+- `plan` without a living plan now includes the backlog section, so unassessed
+  review requests are no longer invisible on every plan surface.
+- `plan --help` no longer claims a "full" markdown; it discloses the queue's
+  selection rule.
 - `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
   resolves CLI flag, then an explicitly configured path, then the environment
   variable, so a schema-default fill can no longer shadow the operator's

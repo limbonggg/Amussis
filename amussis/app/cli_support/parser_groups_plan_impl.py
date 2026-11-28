@@ -88,11 +88,12 @@ def add_plan_parser(sub) -> None:
         description="""\
 Manage the living plan — a persistent layer on top of the work queue.
 Track custom ordering, clusters, skips, and per-issue annotations.
-Run with no subcommand to generate a full prioritized markdown plan.""",
+Run with no subcommand to generate a prioritized markdown plan (execution
+queue plus backlog, per the queue's selection rules).""",
         epilog="""\
 typical workflow:
   amussis scan                       # detect issues
-  amussis plan                       # full prioritized markdown
+  amussis plan                       # prioritized markdown plan
   amussis plan queue                 # compact table of execution items
   amussis plan cluster create ...    # group related issues
   amussis plan focus <cluster>       # narrow scope

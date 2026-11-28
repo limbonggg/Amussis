@@ -110,9 +110,20 @@ def plan_user_ordered_section(
         return []
 
     by_id = {item.get("id"): item for item in items}
+    rendered_ids = [qid for qid in queue_order if qid in by_id and qid in ordered_ids]
+    ghost_ids = [
+        qid
+        for qid in queue_order
+        if qid in ordered_ids
+        and qid not in by_id
+        and not _id_covered_elsewhere(qid, plan)
+    ]
+    # Honest count: the body's size. Ghost IDs (queued but unqueueable) stay
+    # out of the count and are disclosed by name below, so header and body
+    # can never disagree.
     lines: list[str] = [
         "---",
-        f"## User-Ordered Queue ({len(ordered_ids)} items)",
+        f"## User-Ordered Queue ({len(rendered_ids)} items)",
         "",
     ]
 
@@ -180,7 +191,28 @@ def plan_user_ordered_section(
             if item:
                 lines.extend(render_plan_item(item, plan))
         lines.append("")
+
+    if ghost_ids:
+        # Defect (a)/(b) disclosure: a queued ID that no surface renders must
+        # be named. Silent absence made the plan lie about its own selection.
+        lines.append(
+            f"*{len(ghost_ids)} queued ID(s) not shown (selection rule: only "
+            "items the execution queue can serve render here):* "
+            + ", ".join(f"`{gid}`" for gid in ghost_ids)
+        )
+        lines.append("")
     return lines
+
+
+def _id_covered_elsewhere(issue_id: str, plan: dict) -> bool:
+    """True when a plan surface other than the user-ordered queue renders *id*.
+
+    Skipped and superseded entries render their ID verbatim, so such IDs are
+    disclosed even without a queue item.
+    """
+    return issue_id in coerce_mapping(plan.get("skipped")) or issue_id in (
+        coerce_mapping(plan.get("superseded"))
+    )
 
 
 def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:

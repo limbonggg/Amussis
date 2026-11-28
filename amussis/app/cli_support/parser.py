@@ -68,7 +68,7 @@ configure:
 examples:
   amussis scan
   amussis scan --skip-slow --profile ci
-  amussis plan                        # full prioritized markdown
+  amussis plan                        # prioritized markdown plan
   amussis plan queue                  # compact table of execution items
   amussis next --count 10             # top 10 execution items
   amussis backlog --count 10          # top 10 backlog items
