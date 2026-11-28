@@ -355,6 +355,25 @@ def _run_cli(
     )
 
 
+def test_readme_exit_code_table_lists_only_cli_codes() -> None:
+    """The README must not advertise ``127`` as a CLI exit code.
+
+    ``base/exception_sets.py`` defines no ``unavailable`` code: ``127`` is the
+    review runner's per-batch ``RunnerStatus.LAUNCH_FAILED`` sentinel, and
+    ``_fail_stage_and_write_summary`` converts it to a ``CommandError`` before
+    the process exits. A wrapper branching on ``$? == 127`` would never fire.
+    """
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    taxonomy = readme.split("### Exit codes", 1)[1].split(
+        "Child processes never propagate", 1
+    )[0]
+
+    assert "| `127` |" not in taxonomy
+    assert "| `130` |" in taxonomy
+    assert "not a CLI exit code" in taxonomy
+    assert "RunnerStatus.LAUNCH_FAILED" in taxonomy
+
+
 def test_plan_scan_gate_blocked_exits_3(tmp_path: Path) -> None:
     """``plan scan-gate`` on a closed gate exits 3 with an empty stdout.
 

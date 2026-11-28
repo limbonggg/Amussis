@@ -10,6 +10,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config.schema import CONFIG_SCHEMA
 from amussis.engine.planning.scorecard_dimensions import (
     collapse_elegance_dimensions,
     limit_scorecard_dimensions,
@@ -193,7 +194,12 @@ def _refuse_symlinked_badge_path(output_path: Path) -> None:
 def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, bool]:
     """Resolve badge output path and whether badge generation is disabled.
 
-    Returns (output_path, disabled). Checks CLI args, then config, then env vars.
+    Returns (output_path, disabled). Path precedence: the CLI ``--badge-path``,
+    then a **non-default** configured ``badge_path``, then
+    ``AMUSSIS_BADGE_PATH``, then the configured value (which ``load_config``
+    fills with the schema default). A configured value equal to the default is
+    "unset", not an operator choice: ranking it above the env var made the env
+    var unable to move the output.
     """
     cfg = config or {}
     disabled = getattr(args, "no_badge", False)
@@ -208,10 +214,19 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
     if disabled:
         return None, True
 
+    default_badge_path = CONFIG_SCHEMA["badge_path"].default
+    configured_badge_path = cfg.get("badge_path")
+    explicit_config_path = (
+        configured_badge_path
+        if configured_badge_path and configured_badge_path != default_badge_path
+        else None
+    )
     path_str = (
         getattr(args, "badge_path", None)
-        or cfg.get("badge_path")
-        or os.environ.get("AMUSSIS_BADGE_PATH", "scorecard.png")
+        or explicit_config_path
+        or os.environ.get("AMUSSIS_BADGE_PATH")
+        or configured_badge_path
+        or default_badge_path
     )
     path = Path(path_str)
     # On Windows, "/tmp/foo.png" is root-anchored but drive-relative.

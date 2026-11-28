@@ -138,6 +138,24 @@ class TestMakeDupeIssues:
         results = make_dupe_issues(entries, _noop_log)
         assert results[0]["detector"] == "dupes"
 
+    def test_suppression_line_names_both_gates(self):
+        """The log must not imply the near pass looks at sub-10 functions.
+
+        Two gates are real: an exact pair whose *both* members are under 10 LOC
+        is dropped here, and the near pass only ever compares functions with
+        ``loc >= 15`` (``engine/detectors/dupes.py``). Saying only "<10 LOC"
+        read as if 10-14 LOC twins had been considered and suppressed.
+        """
+        messages, log = _capture_log()
+        entries = [
+            self._make_entry(loc_a=5, loc_b=8),
+            self._make_entry(loc_a=50, loc_b=50),
+        ]
+        make_dupe_issues(entries, log)
+        assert messages[-1].endswith(
+            "2 clusters, 1 suppressed (both <10 LOC; near pass needs >=15 LOC)"
+        )
+
 
 # ── add_structural_signal / merge_structural_signals ─────────
 

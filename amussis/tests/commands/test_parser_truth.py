@@ -553,6 +553,29 @@ def test_config_set_attest_from_lands_in_the_field_the_gate_reads() -> None:
     assert args.attest is None
 
 
+def test_config_migrate_help_names_every_refused_key() -> None:
+    """The help must name all refused keys, not a stale five-key subset.
+
+    ``config set`` names its own gates from ``ATTESTED_OPERATOR_LEVER_KEYS``;
+    ``migrate`` must do the same with ``MIGRATION_REFUSED_KEYS`` (the whole
+    operator scope), or an operator reads a list shorter than the behaviour.
+    """
+    from amussis.base.config.operator import MIGRATION_REFUSED_KEYS
+
+    description = _subparser(create_parser(), "config", "migrate").description
+    assert isinstance(description, str)
+    assert len(MIGRATION_REFUSED_KEYS) == 11
+    assert ", ".join(sorted(MIGRATION_REFUSED_KEYS)) in description
+    for remedy in (
+        "amussis plugins trust",
+        "amussis exclude",
+        "amussis suppress",
+        "amussis zone set",
+        "amussis config set <key> --attest",
+    ):
+        assert remedy in description
+
+
 @pytest.mark.parametrize("path", [("config", "unset"), ("config", "show"), ("config", "migrate")])
 def test_other_config_verbs_offer_no_attestation(path: tuple[str, ...]) -> None:
     """`unset` resets to a default, `show` and `migrate` write no lever.

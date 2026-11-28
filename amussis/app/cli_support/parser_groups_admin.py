@@ -208,6 +208,7 @@ def _add_config_parser(sub) -> None:
     # the handler actually gates instead of a prose copy that can drift.
     from amussis.base.config.operator import (  # noqa: PLC0415
         ATTESTED_OPERATOR_LEVER_KEYS,
+        MIGRATION_REFUSED_KEYS,
     )
     from amussis.engine.work_queue import (  # noqa: PLC0415
         ATTEST_EXAMPLE,
@@ -254,14 +255,15 @@ def _add_config_parser(sub) -> None:
         "migrate",
         help="Report operator-scoped keys the repo ships",
         description=(
-            "List the operator-scoped settings (trust_plugins, trusted_plugins, "
-            "exclude, target_strict_score, badge_path) that "
-            ".amussis/config.json tries to set, and refuse to copy any of "
-            "them: they decide what the tool does, so a value the scanned "
-            "repository wrote is not the operator's decision and a bulk copy "
-            "would make it one (D-8). Each key stays in the project file, "
-            "ignored there, and is reported with the deliberate command that "
-            "sets it -- 'amussis plugins trust', 'amussis exclude', or "
+            "List the operator-scoped settings ("
+            + ", ".join(sorted(MIGRATION_REFUSED_KEYS))
+            + ") that .amussis/config.json tries to set, and refuse to copy "
+            "any of them: they decide what the tool does, so a value the "
+            "scanned repository wrote is not the operator's decision and a "
+            "bulk copy would make it one (D-8). Each key stays in the project "
+            "file, ignored there, and is reported with the deliberate command "
+            "that sets it -- 'amussis plugins trust', 'amussis exclude', "
+            "'amussis suppress', 'amussis zone set', or "
             "'amussis config set <key> --attest'."
         ),
     )

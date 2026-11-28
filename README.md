@@ -168,7 +168,6 @@ forwards the child's code (see the note below the table).
 | `1` | It ran and failed, for a reason you cannot fix by changing the invocation | Report the failure; do not retry blindly |
 | `2` | The invocation or its input was wrong (bad flag, missing file, malformed payload) | Fix the input and retry |
 | `3` | Refused by a workflow or safety gate — well-formed, but not allowed yet (no scan yet on this project, unfinished execution queue, stale review, no supported code under the scan path, untrusted state layout) | Clear the named gate or repair the layout, then retry |
-| `127` | A required external capability is missing — a review runner binary cannot be launched | Install it; retrying unchanged will not help |
 | `130` | Interrupted (SIGINT, `128 + 2`) | Treat as cancelled |
 
 `2` and `3` carry the useful information: `2` is retryable after correcting the
@@ -184,11 +183,13 @@ when an in-project link was followed to reach the offending entry the refusal
 names that link as `via:`. Retrying unchanged will not clear it — repair the
 state tree, then retry. Workflow-gate `3`s are the retryable kind.
 
-`127` is the taxonomy's `unavailable` code. It is produced today by the review
-batch runner as a **per-batch** result when the runner process cannot be spawned
-(`OSError` on `Popen`), and the failure report then prints install guidance; the
-command itself exits `1`. Read `127` in runner output as "install the runner",
-and do not expect `amussis` to exit with it.
+`127` is not a CLI exit code: it is a per-batch runner-status sentinel. The
+review batch runner reports it (`RunnerStatus.LAUNCH_FAILED`) when it cannot
+spawn the runner binary (`OSError` on `Popen`), and the failure report then
+prints install guidance; `review` itself exits `1`, because that sentinel is
+converted to a command error before it can reach the process exit. Read `127`
+in runner output as "install the runner", and do not branch on it as a CLI
+code: no `amussis` invocation exits with it.
 
 Child processes never propagate: `review --run-batches --scan-after-import`
 (and its siblings `--import-run` and `--external-submit`) runs a follow-up

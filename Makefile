@@ -46,11 +46,17 @@ sync-docs:
 	find amussis/data/global -maxdepth 1 -type f -name '*.md' -delete
 	cp docs/*.md amussis/data/global/
 
+# Hooks live in the *common* gitdir. In a linked worktree `.git` is a file, so
+# a hardcoded `.git/hooks` is "Not a directory"; `git rev-parse --git-path
+# hooks` resolves the right directory in both layouts and honours
+# core.hooksPath.
+GIT_HOOKS_DIR := $(shell git rev-parse --git-path hooks 2>/dev/null || echo .git/hooks)
+
 install-hooks:
-	mkdir -p .git/hooks
-	cp .githooks/pre-commit .git/hooks/pre-commit
-	cp .githooks/commit-msg .git/hooks/commit-msg
-	chmod +x .git/hooks/pre-commit .git/hooks/commit-msg
+	mkdir -p "$(GIT_HOOKS_DIR)"
+	cp .githooks/pre-commit "$(GIT_HOOKS_DIR)/pre-commit"
+	cp .githooks/commit-msg "$(GIT_HOOKS_DIR)/commit-msg"
+	chmod +x "$(GIT_HOOKS_DIR)/pre-commit" "$(GIT_HOOKS_DIR)/commit-msg"
 	@echo "Git hooks installed."
 
 install-ci-tools: install-hooks

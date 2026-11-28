@@ -345,8 +345,14 @@ def missing_scored_dimensions(
 
 
 def missing_dimensions_command(*, missing_dims: list[str], scan_path: str) -> str:
-    """Return rerun command for missing subjective dimensions."""
-    base = "amussis review --prepare --scan-after-import"
+    """Return rerun command for missing subjective dimensions.
+
+    ``--prepare`` only writes the packet, so pairing it with
+    ``--scan-after-import`` promised an import and a scan that mode never
+    performs. ``--run-batches`` is the mode that actually runs the missing
+    batches, imports their assessments, and honours the follow-up scan.
+    """
+    base = "amussis review --run-batches --scan-after-import"
     if scan_path and scan_path != ".":
         base += f" --path {shlex.quote(scan_path)}"
     if missing_dims:

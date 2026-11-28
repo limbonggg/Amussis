@@ -28,6 +28,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--scan-after-import` records nothing when the follow-up scan is deferred
   by unfinished queue work, and exactly one history row when that scan
   actually runs.
+- `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
+  resolves CLI flag, then an explicitly configured path, then the environment
+  variable, so a schema-default fill can no longer shadow the operator's
+  environment choice.
+- The exit-code table no longer advertises `127` as a CLI code. It is the
+  review runner's per-batch launch-failure sentinel, converted to exit `1`
+  before the process exits.
+- `config migrate --help` now lists every refused operator-scope key instead
+  of a five-key subset that could drift from policy.
+- The duplicate-code log line now names both the small-block suppression rule
+  and the near-pass size gate, matching the detector's real thresholds.
+- `make install-hooks` and `make setup` resolve the shared hooks directory,
+  so they work from a linked git worktree as well as the main checkout.
+- Review follow-ups name remedies that exist: environment badge controls
+  instead of unparsed flags, and a `--run-batches` rerun that actually
+  imports and scans instead of a `--prepare` pairing that cannot.
 - Python scans no longer treat an unavailable unused-import linter or a refused
   supplemental ruff smell run as a clean detector. Refusals publish reduced
   coverage with remediation, omit an unmeasured denominator, and cannot

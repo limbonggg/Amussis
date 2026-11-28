@@ -87,7 +87,10 @@ def make_dupe_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     suppressed = sum(
         1 for e in entries if e["fn_a"]["loc"] < 10 and e["fn_b"]["loc"] < 10
     )
-    stderr_fn(f"         {len(entries)} clusters, {suppressed} suppressed (<10 LOC)")
+    stderr_fn(
+        f"         {len(entries)} clusters, {suppressed} suppressed "
+        "(both <10 LOC; near pass needs >=15 LOC)"
+    )
     return results
 
 

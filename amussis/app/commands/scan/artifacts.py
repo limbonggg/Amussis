@@ -167,6 +167,22 @@ def _readme_references_badge(rel_path: str) -> bool:
     return False
 
 
+#: Remedy text printed after a badge write. ``scan`` owns both flags; a caller
+#: with no badge flags (``review``) passes its own pair on the args namespace
+#: under ``badge_remedies`` so the hint never names a flag it cannot parse.
+DEFAULT_BADGE_REMEDIES: tuple[str, str] = ("--no-badge", "--badge-path <path>")
+REVIEW_BADGE_REMEDIES: tuple[str, str] = (
+    "AMUSSIS_NO_BADGE=true",
+    "AMUSSIS_BADGE_PATH=<path>",
+)
+
+
+def _badge_remedy_hint(args) -> str:
+    """Return the disable/move hint for the caller's real badge routes."""
+    disable, move = getattr(args, "badge_remedies", DEFAULT_BADGE_REMEDIES)
+    return f"(disable: {disable} | move: {move})"
+
+
 def emit_scorecard_badge(
     args, config: dict[str, object], state: dict[str, object]
 ) -> tuple[Path | None, OutputResult]:
@@ -230,7 +246,7 @@ def emit_scorecard_badge(
     if readme_has_badge:
         print(
             colorize(
-                f"  Scorecard → {rel_path}  (disable: --no-badge | move: --badge-path <path>)",
+                f"  Scorecard → {rel_path}  {_badge_remedy_hint(args)}",
                 "dim",
             )
         )
@@ -246,7 +262,7 @@ def emit_scorecard_badge(
         )
     )
     print(colorize(f'     <img src="{rel_path}" width="100%">', "dim"))
-    print(colorize("     (disable: --no-badge | move: --badge-path <path>)", "dim"))
+    print(colorize(f"     {_badge_remedy_hint(args)}", "dim"))
     return badge_path, OutputResult(
         ok=True, status="written", message=f"scorecard badge written to {rel_path}"
     )
@@ -272,6 +288,8 @@ def enforce_explicit_badge_request(
 
 
 __all__ = [
+    "DEFAULT_BADGE_REMEDIES",
+    "REVIEW_BADGE_REMEDIES",
     "build_scan_query_payload",
     "emit_scorecard_badge",
     "enforce_explicit_badge_request",

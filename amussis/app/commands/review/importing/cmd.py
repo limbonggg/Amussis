@@ -9,6 +9,7 @@ from typing import NamedTuple
 from uuid import uuid4
 
 from amussis.app.commands.scan.artifacts import (
+    REVIEW_BADGE_REMEDIES,
     emit_scorecard_badge,
     enforce_explicit_badge_request,
 )
@@ -446,7 +447,13 @@ def _refresh_scorecard_after_import(
         return False
     if not _has_refreshable_scorecard_context(state):
         return False
-    badge_args = SimpleNamespace(no_badge=False, badge_path=None)
+    badge_args = SimpleNamespace(
+        no_badge=False,
+        badge_path=None,
+        # ``review`` parses no badge flags, so the shared post-write hint must
+        # name the environment variables its caller can actually use.
+        badge_remedies=REVIEW_BADGE_REMEDIES,
+    )
     _badge_path, badge_result = emit_scorecard_badge(
         badge_args,
         config or {},
