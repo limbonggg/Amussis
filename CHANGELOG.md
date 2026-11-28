@@ -47,6 +47,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   review requests are no longer invisible on every plan surface.
 - `plan --help` no longer claims a "full" markdown; it discloses the queue's
   selection rule.
+- `amussis plan` no longer prints a row under both Open Items and Backlog when
+  the living plan has no live queue work (for example after skipping the last
+  queued item); the Backlog section omits work the execution sections already
+  render, while the User-Ordered Queue's priority view is unchanged.
 - `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
   resolves CLI flag, then an explicitly configured path, then the environment
   variable, so a schema-default fill can no longer shadow the operator's

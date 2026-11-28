@@ -255,6 +255,26 @@ def _backlog_item_section(items: list[dict]) -> list[str]:
     return lines
 
 
+def _untracked_backlog_items(
+    backlog_items: list[dict],
+    execution_items: list[dict],
+) -> list[dict]:
+    """Drop backlog rows the execution partition already rendered.
+
+    ``build_backlog_queue`` excludes execution work, but its pre-plan fallback
+    (``items_for_visibility``) substitutes the execution partition whenever a
+    plan exists without live queue work and its backlog partition has nothing
+    visible — typically a plan whose only content is skips, clusters, or
+    synthetic queue items. The renderer then composes the Open Items section
+    from that partition and a Backlog section over the same rows, printing
+    each row twice. The fallback is load-bearing for the pre-plan queue
+    surfaces (a plan-less project has no execution section to show the work
+    in), so the exclusion lives here, where both sections are composed.
+    """
+    rendered_ids = {item.get("id") for item in execution_items}
+    return [item for item in backlog_items if item.get("id") not in rendered_ids]
+
+
 def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     """Generate a prioritized markdown plan from state.
 
@@ -314,7 +334,9 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 plan=plan,
             ),
         )
-        backlog_items = backlog_queue.get("items", [])
+        backlog_items = _untracked_backlog_items(
+            backlog_queue.get("items", []), execution_items
+        )
         lines.extend(_backlog_item_section(backlog_items))
 
         all_items = [*execution_items, *backlog_items]
@@ -346,11 +368,9 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 plan=None,
             ),
         )
-        backlog_items = [
-            item
-            for item in backlog_queue.get("items", [])
-            if item.get("id") not in {e.get("id") for e in execution_items}
-        ]
+        backlog_items = _untracked_backlog_items(
+            backlog_queue.get("items", []), execution_items
+        )
         lines.extend(_backlog_item_section(backlog_items))
 
     lines.extend(_addressed_section(issues))

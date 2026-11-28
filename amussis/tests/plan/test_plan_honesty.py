@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 
 import pytest
 
+from amussis.engine._plan.operations.skip import skip_items
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine.planning import generate_plan_md
 from amussis.engine.planning.render_sections import plan_user_ordered_section
@@ -193,3 +195,67 @@ class TestNoFalseFullClaim:
             f"{flag_group}: help claims 'full prioritized markdown' but the "
             "render is a selection; wording must disclose the rule"
         )
+
+
+# ---------------------------------------------------------------------------
+# Defect (d): a plan with no live queue work must not print the same row in
+# both Open Items and Backlog
+# ---------------------------------------------------------------------------
+
+
+def _section_ids(md: str, heading_prefix: str) -> list[str]:
+    """Return item IDs (``      `id``` lines) under one ``## `` section."""
+    ids: list[str] = []
+    inside = False
+    for line in md.splitlines():
+        if line.startswith("## "):
+            inside = line.startswith(heading_prefix)
+            continue
+        if inside:
+            match = re.match(r"^\s*`([^`]+)`\s*$", line)
+            if match:
+                ids.append(match.group(1))
+    return ids
+
+
+class TestBacklogDoesNotRepeatOpenItems:
+    def test_last_queued_item_skipped_plan_renders_each_row_once(self):
+        """``plan skip`` on the last queued item leaves ``queue_order`` empty
+        and ``skipped`` populated: a living plan with no live queue work.
+        The backlog partition then falls back to the execution partition, so
+        the remaining execution row printed under both Open Items and
+        Backlog."""
+        plan = empty_plan()
+        plan["queue_order"] = ["ISS-1"]
+        skip_items(plan, ["ISS-1"], reason="deferred")
+        state = _state(
+            [
+                _issue("ISS-1", summary="dead code"),
+                _issue("ISS-2", summary="long function"),
+            ],
+            overall_score=80.0,
+            strict_score=78.0,
+            stats={"open": 2},
+        )
+        md = _md(state, plan)
+        assert _section_ids(md, "## Open Items") == ["ISS-2"]
+        assert _section_ids(md, "## Backlog") == [], (
+            "execution row repeated under Backlog:\n" + md
+        )
+
+    def test_queue_head_still_renders_beside_open_items(self):
+        """The User-Ordered Queue is the designed priority view of the
+        execution partition: a queued row renders in the head *and* in Open
+        Items. Only the Backlog section is deduped against execution."""
+        plan = empty_plan()
+        plan["queue_order"] = ["ISS-1"]
+        state = _state(
+            [_issue("ISS-1")],
+            overall_score=80.0,
+            strict_score=78.0,
+            stats={"open": 1},
+        )
+        md = _md(state, plan)
+        assert _section_ids(md, "## User-Ordered Queue") == ["ISS-1"]
+        assert _section_ids(md, "## Open Items") == ["ISS-1"]
+        assert _section_ids(md, "## Backlog") == []
