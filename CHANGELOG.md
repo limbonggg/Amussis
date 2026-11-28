@@ -21,6 +21,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Review imports no longer advance the scan ledger. Importing review results
+  leaves the scan count, last-scan timestamp, tool metadata, and scan history
+  unchanged, so status, score trends, and scan-count-keyed workflow describe
+  real scans only.
+- `--scan-after-import` records nothing when the follow-up scan is deferred
+  by unfinished queue work, and exactly one history row when that scan
+  actually runs.
 - Python scans no longer treat an unavailable unused-import linter or a refused
   supplemental ruff smell run as a clean detector. Refusals publish reduced
   coverage with remediation, omit an unmeasured denominator, and cannot

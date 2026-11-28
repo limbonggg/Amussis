@@ -167,6 +167,9 @@ def import_review_issues(
             scan_path=state.get("scan_path"),
             potentials={"review": potentials.get("review", 0)},
             merge_potentials=True,
+            # An import upserts findings but is not a scan: it must leave
+            # ``scan_count``/``last_scan``/``scan_history`` to the real scan.
+            record_scan=False,
         ),
     )
 

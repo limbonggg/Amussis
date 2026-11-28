@@ -189,6 +189,9 @@ def import_holistic_issues(
             scan_path=state.get("scan_path"),
             potentials=merge_potentials_dict,
             merge_potentials=True,
+            # An import upserts findings but is not a scan: it must leave
+            # ``scan_count``/``last_scan``/``scan_history`` to the real scan.
+            record_scan=False,
         ),
     )
 

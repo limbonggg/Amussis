@@ -23,6 +23,12 @@ def _record_scan_metadata(
     include_slow: bool,
     scan_path: str | None,
 ) -> None:
+    """Advance the scan ledger for a completed real scan.
+
+    Review imports share the merge machinery but are not scans; they call
+    ``merge_scan`` with ``record_scan=False``. Only this function may advance
+    ``last_scan``/``scan_count`` and the tool/scan-path metadata beside them.
+    """
     state["last_scan"] = now
     state["scan_count"] = state.get("scan_count", 0) + 1
     state["tool_hash"] = compute_tool_hash()
@@ -181,6 +187,11 @@ def _append_scan_history(
     ignore_pattern_count: int,
     score_attribution: dict[str, Any] | None = None,
 ) -> None:
+    """Append one history row for a completed real scan.
+
+    Import merges pass ``record_scan=False`` to ``merge_scan`` and must never
+    reach this function: a history row asserts that a scan measured the tree.
+    """
     history = state.setdefault("scan_history", [])
     entry: dict[str, Any] = {
         "timestamp": now,

@@ -201,6 +201,12 @@ class MergeScanOptions:
     # Appended last so positional construction of the exported dataclass keeps
     # its historical argument order.
     unconfirmed_detectors: frozenset[str] = frozenset()
+    # Review imports reuse this merge to upsert their findings, but an import
+    # is not a scan. Only a real scan may advance the scan ledger
+    # (``last_scan``, ``scan_count``, ``tool_hash``/``tool_version``,
+    # ``scan_path``, ``scan_completeness``) or append ``scan_history``.
+    # Import doors pass False; scan doors leave the default.
+    record_scan: bool = True
 
 
 def merge_scan(
@@ -219,28 +225,42 @@ def merge_scan(
     # Attribution compares the pre-merge inventory with the post-merge one, so
     # both "before" inputs are captured here: `_record_scan_metadata` overwrites
     # `scan_path`, `_merge_scan_inputs` replaces the denominators, and the merge
-    # mutates the work items in place immediately afterwards.
-    previous_items = scoring_item_snapshot(
-        path_scoped_issues(state["work_items"], scan_path_of(state))
+    # mutates the work items in place immediately afterwards. A merge that is
+    # not a scan records no history, so there is nothing to attribute.
+    previous_items = (
+        scoring_item_snapshot(
+            path_scoped_issues(state["work_items"], scan_path_of(state))
+        )
+        if resolved_options.record_scan
+        else {}
     )
-    previous_potentials = _snapshot_potentials(state)
+    previous_potentials = (
+        _snapshot_potentials(state) if resolved_options.record_scan else {}
+    )
     # The persisted dimension rows the previous scan published, carried ones
     # included. A partial scan leaves the skipped dimensions in this map while
     # `_recompute_stats` rebuilds only the measured ones, so attribution needs
     # both sides' maps to keep the pool the published pair was computed from.
-    previous_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
+    previous_dimension_scores = (
+        copy.deepcopy(state.get("dimension_scores"))
+        if resolved_options.record_scan
+        else None
+    )
     # The score the state displays right now. A scan that measures nothing
     # carries it forward, so the next real scan must compare against this
     # value, not against the unscanned default.
-    previous_score = state.get("objective_score")
-    now = utc_now()
-    _record_scan_metadata(
-        state,
-        now,
-        lang=resolved_options.lang,
-        include_slow=resolved_options.include_slow,
-        scan_path=resolved_options.scan_path,
+    previous_score = (
+        state.get("objective_score") if resolved_options.record_scan else None
     )
+    now = utc_now()
+    if resolved_options.record_scan:
+        _record_scan_metadata(
+            state,
+            now,
+            lang=resolved_options.lang,
+            include_slow=resolved_options.include_slow,
+            scan_path=resolved_options.scan_path,
+        )
     _merge_scan_inputs(
         state,
         lang=resolved_options.lang,
@@ -331,45 +351,48 @@ def merge_scan(
         scan_path=resolved_options.scan_path,
         subjective_integrity_target=resolved_options.subjective_integrity_target,
     )
-    # The pair and the dimension rows this scan published. Passing them keeps
-    # attribution on the numbers the entry beside it records: `_recompute_stats`
-    # carries dimensions a partial scan skipped, so re-deriving the pair from
-    # the current potentials alone would drop their weight and contradict the
-    # persisted `objective_score`.
-    current_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
-    current_score = state.get("objective_score")
-    # Attribution explains a movement *between* scans. A first scan has no
-    # previous measurement to compare with -- the "movement" from the default
-    # 100 is the measurement itself -- so it records none.
-    score_attribution = (
-        compute_score_attribution(
-            previous_items,
-            scoring_item_snapshot(
-                path_scoped_issues(state["work_items"], resolved_options.scan_path)
-            ),
-            previous_potentials,
-            _snapshot_potentials(state),
-            mode="lenient",
-            previous_score=previous_score,
-            current_score=current_score,
-            previous_dimension_scores=previous_dimension_scores,
-            current_dimension_scores=current_dimension_scores,
-        ).to_payload()
-        if previous_last_scan
-        else None
-    )
-    _append_scan_history(
-        state,
-        now=now,
-        lang=resolved_options.lang,
-        new_count=new_count,
-        auto_resolved=auto_resolved,
-        ignored_count=ignored_count,
-        raw_issues=raw_issues,
-        suppressed_pct=suppressed_pct,
-        ignore_pattern_count=len(ignore_patterns),
-        score_attribution=score_attribution,
-    )
+    if resolved_options.record_scan:
+        # The pair and the dimension rows this scan published. Passing them
+        # keeps attribution on the numbers the entry beside it records:
+        # `_recompute_stats` carries dimensions a partial scan skipped, so
+        # re-deriving the pair from the current potentials alone would drop
+        # their weight and contradict the persisted `objective_score`.
+        current_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
+        current_score = state.get("objective_score")
+        # Attribution explains a movement *between* scans. A first scan has no
+        # previous measurement to compare with -- the "movement" from the
+        # default 100 is the measurement itself -- so it records none.
+        score_attribution = (
+            compute_score_attribution(
+                previous_items,
+                scoring_item_snapshot(
+                    path_scoped_issues(
+                        state["work_items"], resolved_options.scan_path
+                    )
+                ),
+                previous_potentials,
+                _snapshot_potentials(state),
+                mode="lenient",
+                previous_score=previous_score,
+                current_score=current_score,
+                previous_dimension_scores=previous_dimension_scores,
+                current_dimension_scores=current_dimension_scores,
+            ).to_payload()
+            if previous_last_scan
+            else None
+        )
+        _append_scan_history(
+            state,
+            now=now,
+            lang=resolved_options.lang,
+            new_count=new_count,
+            auto_resolved=auto_resolved,
+            ignored_count=ignored_count,
+            raw_issues=raw_issues,
+            suppressed_pct=suppressed_pct,
+            ignore_pattern_count=len(ignore_patterns),
+            score_attribution=score_attribution,
+        )
 
     chronic_reopeners = [
         issue
