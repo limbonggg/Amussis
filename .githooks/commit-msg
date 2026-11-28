@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Reject internal-development references (wave numbers, mission files,
+# harness-internal URIs) in commit messages. Commit history is user-facing.
+exec python3 .github/scripts/check_commit_msg.py "$1"

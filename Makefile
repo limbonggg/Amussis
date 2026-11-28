@@ -49,7 +49,8 @@ sync-docs:
 install-hooks:
 	mkdir -p .git/hooks
 	cp .githooks/pre-commit .git/hooks/pre-commit
-	chmod +x .git/hooks/pre-commit
+	cp .githooks/commit-msg .git/hooks/commit-msg
+	chmod +x .git/hooks/pre-commit .git/hooks/commit-msg
 	@echo "Git hooks installed."
 
 install-ci-tools: install-hooks
