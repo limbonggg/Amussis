@@ -1,4 +1,4 @@
-"""Facade import-lint ratchet for amussis (PLAN-B §4 / §6 Phase 3).
+"""Facade import-lint ratchet for amussis.
 
 A facade is legitimate only if it is the documented public path and a test
 fails when an out-of-package module imports the private package. This tool
@@ -10,7 +10,7 @@ Usage:
     python facade_lint.py --check             # ratchet check (exit 1 on growth)
     python facade_lint.py --write-baseline    # re-baseline (review the diff!)
 
-Rules (PLAN-B §4):
+Rules:
   work_queue  : public facade amussis.engine.work_queue
                 private pkg   amussis.engine._work_queue
                 -> KEEP and make it the only public path (enforced)
@@ -60,12 +60,12 @@ RULES: list[dict[str, object]] = [
             "amussis.engine.plan_ops",
             "amussis.engine.plan_triage",
         ],
-        # ``_plan/lifecycle`` is the new shared home for phase derivation
-        # (PLAN-B §5), not an implementation detail behind a plan_* facade.
+        # ``_plan/lifecycle`` is the new shared home for phase derivation,
+        # not an implementation detail behind a plan_* facade.
         # Importing it directly is the intended usage.
         #
         # These thirteen triage modules are the deliberately-public domain modules
-        # created by the PLAN-B §1.4 relocation; app command adapters are intended
+        # created by the package split; app command adapters are intended
         # consumers. Exact paths keep every other ``_plan`` bypass ratcheted.
         "exempt": [
             "amussis.engine._plan.lifecycle",
@@ -81,7 +81,7 @@ RULES: list[dict[str, object]] = [
             "amussis.engine._plan.triage.validation.enrich_checks",
             "amussis.engine._plan.triage.validation.enrich_quality",
             "amussis.engine._plan.triage.validation.organize_policy",
-            # Wave 60 decision cores: the completion/confirm decisions live in
+            # Decision cores: the completion/confirm decisions live in
             # the engine, the app shells only render them, so app command
             # adapters are the intended consumers of these modules too.
             "amussis.engine._plan.triage.validation.decision_messages",

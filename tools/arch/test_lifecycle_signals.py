@@ -1,4 +1,4 @@
-"""Phase-4 equivalence proof for the lifecycle extraction (PLAN-B §5).
+"""Equivalence proof for the lifecycle extraction.
 
 The whole point of extracting ``LifecycleSignals`` is that it must not change a
 single derivation result.  This exercises all 2^10 signal combinations through

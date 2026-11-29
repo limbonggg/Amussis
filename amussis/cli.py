@@ -70,7 +70,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     Uses the static ``LANG_NAMES`` manifest rather than resolving plugins: the
     help text only needs the names, and resolving them costs ~190 ms of cold
-    start (PLAN-B §3.2).  Dispatch still resolves real language configs.
+    start.  Dispatch still resolves real language configs.
     """
     return _create_parser(langs=list(LANG_NAMES), detector_names=_get_detector_names())
 
@@ -820,7 +820,7 @@ def main() -> None:
 
     # Answer --version before building the parser.  Parser construction is the
     # most expensive part of cold start, and the version string needs nothing
-    # from it (PLAN-B §3.3).  Mirrors argparse's ``action="version"``: print to
+    # from it.  Mirrors argparse's ``action="version"``: print to
     # stdout and exit 0.
     if len(sys.argv) == 2 and sys.argv[1] in {"--version", "-V"}:
         print(cli_version_string())
@@ -835,7 +835,7 @@ def main() -> None:
     configure_logging(level=getattr(args, "log_level", None))
     # An operator asking for plugin execution on this invocation.  This is
     # deliberately a flag/env decision and never a value read out of the
-    # scanned repository's config file (PLAN-D §1).
+    # scanned repository's config file.
     if bool(getattr(args, "trust_plugins", False)):
         set_runtime_trust_all(True)
     if not args.command:
@@ -936,7 +936,7 @@ def main() -> None:
     except KeyboardInterrupt:
         # stderr, and the conventional SIGINT code: a Ctrl-C during a machine
         # payload used to print "Interrupted." onto stdout and exit 1, which
-        # looks like an ordinary failure to every wrapper script (PLAN-D §3.4).
+        # looks like an ordinary failure to every wrapper script.
         emit_interrupted()
         sys.exit(EXIT_INTERRUPTED)
 

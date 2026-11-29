@@ -1,4 +1,4 @@
-"""Phase-0 architecture instruments (PLAN-B §6 Phase 0).
+"""Architecture instruments for amussis.
 
 Run directly:
 
@@ -51,7 +51,7 @@ REPO = repo_root(__file__)
 
 
 # ---------------------------------------------------------------------------
-# §1.2 layer rule: no cross-layer import cycles
+# Layer rule: no cross-layer import cycles
 # ---------------------------------------------------------------------------
 
 
@@ -62,7 +62,7 @@ def graph():
 
 
 def test_runtime_scope_has_no_cross_layer_import_cycles(graph) -> None:
-    """PLAN-B §2.5 target: zero cross-layer SCCs on the *runtime* graph.
+    """Zero cross-layer SCCs on the *runtime* graph.
 
     Scope is ``runtime``: module-scope + function-local imports, i.e.
     everything that actually executes.  ``TYPE_CHECKING`` blocks are excluded
@@ -84,7 +84,7 @@ def test_runtime_scope_has_no_cross_layer_import_cycles(graph) -> None:
     )
 
 
-#: Ratchet on the runtime graph.  Baseline after PLAN-B S1+S2: 4 SCCs,
+#: Ratchet on the runtime graph.  Baseline: 4 SCCs,
 #: 13 modules in cycles, largest 6.
 MAX_RUNTIME_MODULES_IN_CYCLES = 13
 MAX_RUNTIME_LARGEST_SCC = 6
@@ -106,8 +106,8 @@ def test_runtime_scope_cycle_ratchet(graph) -> None:
 
 #: The static graph still contains one annotation-only cross-layer cycle of 34
 #: modules (engine/languages/base/root).  It cannot execute, but it is a real
-#: type-level coupling and must not grow.  Removing it needs the §5 domain
-#: relocation workstream, not a type guard.
+#: type-level coupling and must not grow.  Removing it needs the domain
+#: relocation, not a type guard.
 # 34 was the pre-capability-honesty floor. 35 buys one thing: a lazily-imported
 # tree-sitter lookup inside generic_support.capabilities, which is what lets
 # capability_report name the phases a host is missing when the tree-sitter
@@ -161,10 +161,10 @@ def test_scope_filters_are_not_interchangeable(graph) -> None:
 
 
 def test_type_checking_guards_do_not_import_at_runtime() -> None:
-    """The S2 guards must remove the import, not just annotate it.
+    """The TYPE_CHECKING guards must remove the import, not just annotate it.
 
-    PLAN-B §2.3 requires proof that ``TYPE_CHECKING`` genuinely defers: these
-    three modules previously pulled ``amussis.languages`` in at module scope.
+    These three modules previously pulled ``amussis.languages`` in at module
+    scope.
     """
     guarded = [
         "amussis.base.subjective_dimensions_providers",
@@ -187,7 +187,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
 
 
 # ---------------------------------------------------------------------------
-# §7 layering: no inner layer reaches outward (runtime scope)
+# Layering: no inner layer reaches outward (runtime scope)
 # ---------------------------------------------------------------------------
 
 #: Runtime upward edges: an inner layer importing from a layer further out.
@@ -273,7 +273,7 @@ def test_runtime_upward_edge_ratchet(graph) -> None:
 
 
 # ---------------------------------------------------------------------------
-# §7b F2: edges into an unplaced (ROOT) module are counted, by source layer
+# F2: edges into an unplaced (ROOT) module are counted, by source layer
 # ---------------------------------------------------------------------------
 
 #: Layers whose ROOT edges are reported but not budgeted: the app layer wiring
@@ -358,7 +358,7 @@ def test_nothing_below_l6_imports_the_entry_points(graph) -> None:
 
 
 # ---------------------------------------------------------------------------
-# §3.2 static manifest accuracy
+# Static manifest accuracy
 # ---------------------------------------------------------------------------
 
 
@@ -417,7 +417,7 @@ def test_help_text_lists_every_language() -> None:
 
 
 # ---------------------------------------------------------------------------
-# §4 facade rule: private packages are not public API
+# Facade rule: private packages are not public API
 # ---------------------------------------------------------------------------
 
 
@@ -431,7 +431,7 @@ def test_facade_bypass_ratchet() -> None:
 
 
 # ---------------------------------------------------------------------------
-# §4b the ratchet's memory: guards on facade_baseline.json itself
+# The ratchet's memory: guards on facade_baseline.json itself
 # ---------------------------------------------------------------------------
 #
 # ``--check`` compares the tree against a file the same PR can rewrite, so the
@@ -514,7 +514,7 @@ def test_plan_rule_exemptions_are_pinned() -> None:
         "amussis.engine._plan.triage.validation.enrich_checks",
         "amussis.engine._plan.triage.validation.enrich_quality",
         "amussis.engine._plan.triage.validation.organize_policy",
-        # Wave 60 decision cores: the completion/confirm decisions live in the
+        # Decision cores: the completion/confirm decisions live in the
         # engine, the app shells only render them, so app command adapters are
         # the intended consumers of these modules too.
         "amussis.engine._plan.triage.validation.decision_messages",
@@ -554,7 +554,7 @@ def test_baseline_sizes_do_not_grow() -> None:
 
 
 # ---------------------------------------------------------------------------
-# §4c the guards themselves: a deleted assertion cannot pass
+# The guards themselves: a deleted assertion cannot pass
 # ---------------------------------------------------------------------------
 #
 # Every ratchet above is a test, and a deleted test does not fail.  Pinning the
@@ -602,7 +602,7 @@ def test_ratchet_assertions_still_exist() -> None:
 
 
 # ---------------------------------------------------------------------------
-# §3.3 cold-start budget — moved out of the required check
+# Cold-start budget — moved out of the required check
 # ---------------------------------------------------------------------------
 # ``test_cold_start_within_budget`` and ``test_import_cli_stays_lean`` now live
 # in ``test_arch_timing.py``.  They measure a wall clock, so a slower runner can

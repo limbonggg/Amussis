@@ -144,7 +144,7 @@ def _user_plugins_trusted(*, load_config_fn=None) -> bool:
     **This function never grants permission on behalf of the scanned
     repository.** It used to read ``trust_plugins`` straight out of
     ``<repo>/.amussis/config.json``, which let a repository hand itself code
-    execution on the machine of whoever scanned it (PLAN-D §1.1).
+    execution on the machine of whoever scanned it.
 
     This is the coarse gate: environment opt-in or the operator's global
     ``trust_plugins``. Per-file authorisation is
@@ -433,7 +433,7 @@ def load_all() -> None:
         # Discover user plugins from <active-project-root>/.amussis/plugins/*.py
         # These are arbitrary code from the scan target. Permission must come from
         # the operator -- env, --trust-plugins, the operator config file, or an
-        # operator-trusted root that contains this directory (PLAN-D §1).
+        # operator-trusted root that contains this directory.
         try:
             user_plugin_dir = get_project_root() / ".amussis" / "plugins"
             if user_plugin_dir.is_dir():

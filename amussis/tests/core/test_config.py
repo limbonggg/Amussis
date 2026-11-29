@@ -314,7 +314,7 @@ class TestLoadSaveConfig:
     def test_badge_path_in_file_is_ignored(self, tmp_path):
         """``badge_path`` is operator-scoped: the repo cannot choose where we write.
 
-        See PLAN-D §1.2. The project file is input, not authority, so a valid
+        The project file is input, not authority, so a valid
         path in it is dropped rather than honoured, and an invalid one is never
         even considered.
         """
@@ -501,7 +501,7 @@ class TestOperatorScopeWarningDedupe:
 def zone_scope_env(tmp_path, monkeypatch):
     """A current project root plus an operator config outside it.
 
-    The operator file must live outside the scanned tree (D-9) or the
+    The operator file must live outside the scanned tree or the
     containment gate refuses it and every assertion here would pass for the
     wrong reason.
     """
@@ -756,7 +756,7 @@ class TestInTreeZoneAuthority:
     def test_in_tree_operator_config_grants_no_zone_override(
         self, tmp_path, monkeypatch
     ):
-        """D-9: the repository can write the file, so it carries no authority."""
+        """The repository can write the file, so it carries no authority."""
         root = tmp_path / "project"
         root.mkdir()
         inside = root / ".amussis" / "operator.json"
@@ -928,7 +928,7 @@ class TestConfigForQuery:
         Operator-scoped keys are dropped, not defaulted: ``trusted_plugins``
         carries the absolute paths and sha256 of every plugin the operator
         approved on every project, and query.json lands inside the scanned
-        tree. See ``config_for_query`` (D-7).
+        tree. See ``config_for_query``.
         """
         cfg = default_config()
         q = config_for_query(cfg)

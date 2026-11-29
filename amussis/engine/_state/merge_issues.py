@@ -33,7 +33,7 @@ from amussis.engine.contracts.zones import should_skip_issue
 # `_ATTESTED_STATUSES` mirrors `_scoring.policy.core.ATTESTED_RESOLUTION_STATUSES`
 # and `_SCAN_OUT_OF_SCOPE_KIND` mirrors that module's
 # `SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS`. State must not import scoring (scoring
-# reads state), so the vocabulary is duplicated the way the wave-66 kinds are:
+# reads state), so the vocabulary is duplicated rather than imported:
 # the score is the authority, the merge writes the literals it is described by.
 _SCAN_CORROBORATED_KIND = "scan_corroborated"
 _SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"

@@ -260,7 +260,7 @@ def _add_config_parser(sub) -> None:
             + ") that .amussis/config.json tries to set, and refuse to copy "
             "any of them: they decide what the tool does, so a value the "
             "scanned repository wrote is not the operator's decision and a "
-            "bulk copy would make it one (D-8). Each key stays in the project "
+            "bulk copy would make it one. Each key stays in the project "
             "file, ignored there, and is reported with the deliberate command "
             "that sets it -- 'amussis plugins trust', 'amussis exclude', "
             "'amussis suppress', 'amussis zone set', or "
@@ -339,7 +339,7 @@ def _add_directives_parser(sub) -> None:
 
 #: Shown in ``autofix --help``.  The live per-language fixer list moved to
 #: ``autofix --list``: building the old 12-line epilog resolved every plugin
-#: (~190 ms of cold start) to print mostly "none yet" (PLAN-B §3.2).
+#: (~190 ms of cold start) to print mostly "none yet".
 _AUTOFIX_EPILOG = "fixers: run 'amussis autofix --list'"
 
 

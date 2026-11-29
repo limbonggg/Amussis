@@ -137,7 +137,7 @@ def import_holistic_issues(
         }
         for dismissal in dismissed_concerns:
             fingerprint = dismissal["fingerprint"]
-            # Referential integrity (PLAN-D §2.6): a dismissal is only honoured
+            # Referential integrity: a dismissal is only honoured
             # when the fingerprint names a concern this engine actually
             # generates. Without this check any string suppresses a concern
             # permanently -- including a fingerprint the model was never shown,

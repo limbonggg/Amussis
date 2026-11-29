@@ -774,7 +774,7 @@ def do_import_run(
             if code != 0:
                 # A child's status must never become ours: it can be any
                 # value, including one this CLI uses for a different
-                # meaning (PLAN-D §3.4).
+                # meaning.
                 raise CommandError(
                     f"Error: follow-up scan failed with exit code {code}.",
                     exit_code=EXIT_FAILURE,

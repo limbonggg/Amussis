@@ -292,7 +292,7 @@ def _carried_score(value: object) -> float:
     * the domain rule is ``base.coercions.coerce_percent`` — inside 0-100, or
       "not a score". No clamp to either end, because ``500 -> 100.0`` would
       present a corrupt value as a *perfect* dimension: the one number nobody
-      investigates, and the exact failure this mission forbids.
+      investigates, and the exact failure this contract forbids.
     * the rounding rule is ``base.rounding.display_score`` — the one the
       writer applies when it stores a fresh aggregate
       (``results.core.compute_dimension_scores_by_mode``) and every renderer
@@ -307,7 +307,7 @@ def _carried_score(value: object) -> float:
       then ``0.0 if None``). Matching it is what keeps the carried entry, the
       breakdown row and the headline telling one story; a carried ``n/a`` next
       to a breakdown that counts ``0.0`` is the reconciliation failure this
-      mission exists to remove.
+      contract forbids.
 
     Absence is not an option at this layer even though it reads better: the
     payload's ``score`` is subscripted directly by

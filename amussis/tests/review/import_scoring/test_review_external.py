@@ -369,7 +369,7 @@ def test_external_launch_prompt_contains_shared_sections():
     assert render_scan_evidence_note() in prompt
     assert render_scope_enums() in prompt
     # The batch name is packet metadata, so it renders inside a fence rather
-    # than into the section header (D-3a); the header keeps only the index.
+    # than into the section header; the header keeps only the index.
     assert "--- Batch 1 ---" in prompt
     assert "name: B1" in prompt
     assert "Codebase Characteristics" in prompt

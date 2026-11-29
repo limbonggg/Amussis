@@ -26,7 +26,7 @@ def _print_fixer_list() -> None:
 
     This is where the old ``autofix`` help epilog went: building that epilog
     resolved every language plugin during parser construction (~190 ms of cold
-    start) to print mostly "none yet" (PLAN-B §3.2).
+    start) to print mostly "none yet".
     """
     from amussis.app.cli_support.lang_manifest import LANG_NAMES
     from amussis.app.cli_support.parser_groups_admin import _fixer_help_lines

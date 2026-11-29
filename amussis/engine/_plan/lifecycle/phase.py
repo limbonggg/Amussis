@@ -1,4 +1,4 @@
-"""Display-phase derivation over normalized signals (PLAN-B §5).
+"""Display-phase derivation over normalized signals.
 
 The derivation is a strict priority chain::
 

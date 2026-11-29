@@ -281,7 +281,7 @@ def build_scaffold_files(
         "detectors/__init__.py": "",
         "detectors/deps.py": _deps_template(),
         # Must match what dimensions/data.py looks up: it derives
-        # `dimensions.override.json` from `dimensions.json` (PLAN-D P2-11).
+        # `dimensions.override.json` from `dimensions.json`.
         "review_data/dimensions.override.json": _empty_review_override(),
         "fixers/__init__.py": "",
         "tests/__init__.py": "",

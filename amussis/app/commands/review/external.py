@@ -798,7 +798,7 @@ def do_external_submit(
         )
         if code != 0:
             # A child's status must never become ours: it can be any value,
-            # including one this CLI uses for a different meaning (PLAN-D §3.4).
+            # including one this CLI uses for a different meaning.
             raise CommandError(
                 f"External review exited with code {code}",
                 exit_code=EXIT_FAILURE,

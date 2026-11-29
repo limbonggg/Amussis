@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     # Annotation-only import: ``from __future__ import annotations`` keeps these
     # as strings, so the engine layer never loads ``languages.framework`` at
     # runtime.  Module-scope import here was one of the two edges holding the
-    # 39-module cross-layer cycle open (PLAN-B §2.2 S2a).
+    # 39-module cross-layer cycle open.
     from amussis.languages.framework import ScanCoverageRecord
 
 

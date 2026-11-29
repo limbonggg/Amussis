@@ -69,7 +69,7 @@ _LIFECYCLE_PHASE_KEY = "lifecycle_phase"
 # consumers for phase-gated rendering.  They are NEVER persisted.
 # Canonical definitions live in ``_plan/lifecycle/constants.py`` and are
 # imported above; they stay exported here so the ~30 existing references
-# (snapshot.py, policy.py, review/preflight.py) keep working (PLAN-B §5).
+# (snapshot.py, policy.py, review/preflight.py) keep working.
 
 # Only these two values are persisted in refresh_state["lifecycle_phase"].
 _VALID_PHASES = frozenset({"plan", "execute"})
@@ -246,7 +246,7 @@ def derive_display_phase(
     """Return the canonical display phase from normalized boolean signals.
 
     Keyword shim over :func:`_plan.lifecycle.phase.derive_display_phase`.  The
-    derivation itself lives in the lifecycle package now (PLAN-B §5); this
+    derivation itself lives in the lifecycle package now; this
     signature stays because it is the documented public entry point used by
     ``sync/pipeline.py`` and by the phase-derivation tests.
     """

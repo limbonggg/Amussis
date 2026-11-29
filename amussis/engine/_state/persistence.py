@@ -436,7 +436,7 @@ def _normalize_loaded_state(
     # Ladder first: it renames legacy keys and is the only thing allowed to
     # advance ``version``. Then default + repair, which re-establishes the
     # in-memory ``issues`` alias that ``ensure_state_defaults`` maintains until
-    # the alias is retired (see PLAN-A §8, which owns that change).
+    # the alias is retired.
     migrate_state_version(data)
     report = normalize_and_repair(data)
     normalized = cast(StateModel, data)

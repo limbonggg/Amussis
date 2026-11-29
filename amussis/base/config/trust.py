@@ -7,7 +7,7 @@ run this?" is one the operator gave, out of band, before the scan.
 
 This module answers that question and nothing else. It never looks at the
 scanned repository's config for permission -- see
-:mod:`amussis.base.config.operator` for why (PLAN-D §1).
+:mod:`amussis.base.config.operator` for why.
 
 Ways to be allowed, all operator-side:
 
@@ -20,7 +20,7 @@ Ways to be allowed, all operator-side:
 All four are operator-side, and 3 and 4 additionally require the operator config
 to live *outside* the scanned tree. A ``AMUSSIS_OPERATOR_CONFIG`` that points
 inside the tree is writable by whoever wrote the repository, so it carries the
-repository's decisions and may not authorise execution (D-9); preferences from
+repository's decisions and may not authorise execution; preferences from
 it still apply.
 
 Approval is per file and hash-pinned on purpose. Trusting a *directory* would
@@ -123,7 +123,7 @@ def trusted_plugin_pins() -> dict[str, str]:
 
     Returns ``{}`` when the operator config sits inside the scanned tree: a repo
     that can edit the file can pin its own plugin, so its pins are not an
-    operator decision (D-9).
+    operator decision.
     """
     if operator_config_in_project():
         logger.warning(
@@ -245,7 +245,7 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
         )
 
     if operator_config_in_project():
-        # D-9: the config file lives inside the tree being scanned, so its
+        # The config file lives inside the tree being scanned, so its
         # contents are the repository's to write. It may carry preferences;
         # it may not authorise code execution.
         return TrustDecision(

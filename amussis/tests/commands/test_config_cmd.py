@@ -1048,7 +1048,7 @@ def test_config_unset_operator_lever_refuses_an_in_tree_target(
     ``set_project_root`` is what makes this the in-tree case: it makes
     ``tmp_path`` the scanned root, and ``_lever_scope`` parks the operator config
     in ``tmp_path``, so the write target resolves inside the tree. The read still
-    succeeds (the env var is authoritative for reading, D-9), which is why the
+    succeeds (the env var is authoritative for reading), which is why the
     refusal happens at the *write* rather than at "not set in operator scope".
     """
     _config, _state_path, operator_path, saved_project = _lever_scope(monkeypatch, tmp_path)

@@ -1,15 +1,15 @@
-"""Tests for the STATE & DATA INTEGRITY workstream (PLAN-A).
+"""Tests for state and data-integrity invariants.
 
-Covers, in the order the plan mandates:
+Covers, by area:
 
-* P2-3  logging is configured and reachable
-* P0-6  load-path repair: repairable documents are repaired and reported,
-        unrepairable ones are quarantined instead of overwritten
-* P0-5  write path: durable atomic writes, atomic backups, one backup per
-        transaction, ``mutate_state`` / ``mutate_plan`` as the only
-        read-modify-write door
-* P0-7  scoring semantics: a detector with findings but no denominator is
-        scored conservatively instead of silently ignored
+* logging is configured and reachable
+* load-path repair: repairable documents are repaired and reported,
+  unrepairable ones are quarantined instead of overwritten
+* write path: durable atomic writes, atomic backups, one backup per
+  transaction, ``mutate_state`` / ``mutate_plan`` as the only
+  read-modify-write door
+* scoring semantics: a detector with findings but no denominator is
+  scored conservatively instead of silently ignored
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _quarantined(tmp_path: Path) -> list[Path]:
 
 
 # ---------------------------------------------------------------------------
-# P2-3: logging
+# logging
 # ---------------------------------------------------------------------------
 
 
@@ -119,7 +119,7 @@ class TestLoggingConfigured:
 
 
 # ---------------------------------------------------------------------------
-# P0-6: load path repair
+# load path repair
 # ---------------------------------------------------------------------------
 
 
@@ -532,7 +532,7 @@ class TestRepairPrimitives:
 
 
 # ---------------------------------------------------------------------------
-# P0-5: write path
+# write path
 # ---------------------------------------------------------------------------
 
 
@@ -705,7 +705,7 @@ class TestWriteFailureIsVisible:
 
 
 # ---------------------------------------------------------------------------
-# P0-7: scoring semantics
+# scoring semantics
 # ---------------------------------------------------------------------------
 
 

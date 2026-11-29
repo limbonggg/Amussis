@@ -79,7 +79,7 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     config = runtime.config
 
     # The write destination is checked before anything is marked, recorded or
-    # written (D-9c): ``save_operator_config`` refuses an in-tree target
+    # written: ``save_operator_config`` refuses an in-tree target
     # itself, but by then the ``needs_rescan`` flag and the audit entry below
     # are already on disk -- an operator who followed the README's
     # ``AMUSSIS_OPERATOR_CONFIG`` advice would get a refusal *and* a
@@ -110,7 +110,7 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     # `exclude` is operator-scoped: it decides what the tool looks at, so it is
     # persisted outside the scanned repository. `save_config` deliberately drops
     # operator-scoped keys, so the pattern never reaches the project config --
-    # it is written here and nowhere else (PLAN-D §1.2). The marker lands
+    # it is written here and nowhere else. The marker lands
     # before the lever: a failed lever write then discloses staleness rather
     # than hiding it, and a failed marker write leaves the lever unmoved.
     config["needs_rescan"] = True

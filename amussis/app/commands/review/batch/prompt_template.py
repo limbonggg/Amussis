@@ -77,8 +77,8 @@ def _render_metadata_block(
 
     ``repo_root``, ``packet_path`` and the index are ours: they are computed
     from the runtime, not read out of the packet. ``name`` and ``rationale`` are
-    not -- see :func:`render_batch_identity_block` -- so they arrive fenced
-    (D-3a). The paths are rendered one line at a time so a directory name cannot
+    not -- see :func:`render_batch_identity_block` -- so they arrive fenced.
+    The paths are rendered one line at a time so a directory name cannot
     inject a header line of its own.
     """
     return (
@@ -99,8 +99,7 @@ def _json_string(value: object) -> str:
     The batch name is echoed into the output schema so the reviewer can copy it
     back. ``json.dumps`` keeps the example valid JSON whatever the name holds
     (quotes, newlines, backslashes), and defanging keeps a fence-looking name
-    from appearing to open a block inside a region that has no fence of its own
-    (D-3a).
+    from appearing to open a block inside a region that has no fence of its own.
     """
     return json.dumps(defang_untrusted(str(value)))
 
@@ -187,7 +186,7 @@ def render_batch_prompt(
     persona = resolve_persona(context.persona)
     return join_non_empty_sections(
         # The notice explains the fences, so it comes before the first fenced
-        # block. The batch identity is fenced (D-3a), which puts it first among
+        # block. The batch identity is fenced, which puts it first among
         # the data blocks -- above the rubric and the standing instructions.
         render_untrusted_data_notice(),
         _render_metadata_block(

@@ -4,7 +4,7 @@ Before the codes moved onto the classes, ``CommandError`` had
 ``exit_code: int = 1`` and every raise site that wanted a different code passed
 it by hand -- 71 sites, each an independent chance to disagree with the next.
 The rule now lives on the class, so a raise site only mentions a code when it
-deliberately departs from its class's natural category (PLAN-D §3).
+deliberately departs from its class's natural category.
 
 Vocabulary:
 
@@ -210,8 +210,9 @@ class ReviewDimensionDataError(PacketValidationError):
     "edit the named file and retry" fix. This is deliberately NOT a
     ``ValueError``: several review paths catch ``ValueError`` broadly around
     plugin/data access, and a validation failure that a ``log-and-continue``
-    handler can swallow becomes the fail-open zero this wave removed. Callers
-    that must distinguish it catch this class (or ``CommandError``).
+    handler can swallow becomes the fail-open zero this class exists to
+    prevent. Callers that must distinguish it catch this class (or
+    ``CommandError``).
     """
 
 

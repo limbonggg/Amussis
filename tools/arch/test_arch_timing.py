@@ -1,4 +1,4 @@
-"""Timing budgets (PLAN-B §3.3) — deliberately *not* a required check.
+"""Timing budgets — deliberately *not* a required check.
 
 Cold start and plugin-load counts are wall-clock measurements on shared CI
 hardware.  A slower runner is not a defect in this repository, and a required
@@ -29,8 +29,8 @@ from repo_root import repo_root  # noqa: E402
 
 REPO = repo_root(__file__)
 
-#: Budgets from PLAN-B §3.3. Deliberately loose: they catch a regression of the
-#: kind §3 fixes (plugin loading during parser construction), not micro-noise.
+#: Deliberately loose: they catch a regression of the kind that matters
+#: (plugin loading during parser construction), not micro-noise.
 COLD_START_BUDGET_MS = {
     ("-m", "amussis", "--version"): 200.0,
     ("-m", "amussis", "--help"): 250.0,
@@ -56,7 +56,7 @@ def test_cold_start_within_budget(args, budget) -> None:
 
 
 def test_import_cli_stays_lean() -> None:
-    """`import amussis.cli` must not pull in language plugins (PLAN-B §3.2)."""
+    """`import amussis.cli` must not pull in language plugins."""
     code = (
         "import sys, amussis.cli;"
         "print(sum(1 for m in sys.modules if m.startswith('amussis.languages.')))"

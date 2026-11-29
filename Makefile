@@ -86,7 +86,7 @@ arch: check-tools
 	fi
 	$(LINT_IMPORTS) --config $(IMPORTLINTER_CONFIG)
 
-# Wall-clock budgets (PLAN-B §3.3).  Deliberately not part of `arch`/`ci`: a
+# Wall-clock budgets.  Deliberately not part of `arch`/`ci`: a
 # slower runner is not a defect in this repository, so this must not be able to
 # block a merge.  integration.yml runs it on a schedule.
 arch-timing: check-tools

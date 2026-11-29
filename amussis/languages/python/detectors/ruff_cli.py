@@ -24,8 +24,7 @@ Four repository-authored inputs are closed, each by an explicit flag:
   ``.ruff_cache``. The default cache directory is derived from the project
   root, which the repository owns, so a repository-shipped
   ``.ruff_cache -> somewhere`` link made every scan write ``CACHEDIR.TAG``,
-  ``.gitignore`` and result files outside the scanned tree (wave-67 D1b
-  recorded that artifact).
+  ``.gitignore`` and result files outside the scanned tree (observed in the field).
 * ``-P`` on the ``python -m`` launcher, supplied by
   :func:`amussis.languages._framework.generic_parts.tool_runner.python_module_launcher`
   — ``-m`` puts the current directory first on ``sys.path``, so a repository

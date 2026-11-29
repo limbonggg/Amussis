@@ -10,7 +10,7 @@ never configured a handler, so:
 ``configure_logging`` is called once from ``amussis.cli.main`` so that the
 diagnostic channel the rest of the package writes to actually exists.
 
-Design rules (see PLAN-A §9):
+Design rules:
 
 * ``print`` is for what the *user* must act on; ``logger`` is for what a
   *maintainer* needs. Both are kept where both are warranted.

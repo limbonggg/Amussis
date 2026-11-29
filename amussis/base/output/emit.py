@@ -1,6 +1,6 @@
 """The single funnel that owns stdout for machine-readable payloads.
 
-Why this module exists (PLAN-D §4.7): the CLI prints through ~1,700 ``print()``
+Why this module exists: the CLI prints through ~1,700 ``print()``
 call sites, so "nothing but the payload reaches stdout" was a discipline, not a
 guarantee. One verified violation was enough to corrupt a JSON document —
 ``cli.py`` printed ``"\\nInterrupted."`` to *stdout* with no ``file=`` argument.
@@ -13,7 +13,7 @@ The rule this module encodes:
   one document" is enforced in one place instead of assumed in many.
 
 This is deliberately a *skeleton*: the exit paths and the JSON envelope use it
-today, and the ``--format`` work (PLAN-D §4) grows into it. Adding a helper here
+today, and the ``--format`` work grows into it. Adding a helper here
 is cheap; auditing 1,700 ``print()`` sites is not, which is why the funnel has
 to exist before the surface grows.
 """

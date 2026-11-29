@@ -531,7 +531,7 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
     languages = detect_present_languages(path)
     if not languages:
         # The invocation was valid; the *target* has nothing we can scan, so this
-        # is a refused precondition, not a usage error (PLAN-D §3.4).
+        # is a refused precondition, not a usage error.
         raise CommandError("No languages detected under scan path.", exit_code=EXIT_BLOCKED)
     print(colorize("\nAmussis Scan by Language\n", "bold"))
     print(

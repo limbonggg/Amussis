@@ -131,7 +131,7 @@ class ScanTargetUnscannableError(ScanStateContractError):
     The invocation is valid and nothing failed: the target simply has no
     source files for the selected language (or for any language).  That is a
     refused precondition, not a usage error -- ``--by-language`` already
-    refuses it with ``EXIT_BLOCKED`` and cites PLAN-D §3.4, and
+    refuses it with ``EXIT_BLOCKED``, and
     ``PlanGateBlockedError``'s docstring makes the rule explicit: "a caller
     cannot branch on ``3`` if one gate says ``3`` and another says ``2``".
 
@@ -425,8 +425,8 @@ def _refuse_when_target_has_no_source_files(
     ``pyproject.toml`` names python, the finder then returns nothing, and the
     scan used to run over zero files and report **100.0/100** from the twenty
     subjective placeholders alone -- announcing that the target was reached on
-    the strength of code nobody read.  That is the failure Wave 20 exists to
-    prevent, still reachable because the refusal there only asked whether a
+    the strength of code nobody read.  That is the failure this refusal exists
+    to prevent; it was reachable while the only gate asked whether a
     *language* could be named.
 
     ``detect_present_languages`` already applies the right predicate

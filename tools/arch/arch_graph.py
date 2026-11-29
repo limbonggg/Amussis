@@ -1,4 +1,4 @@
-"""AST import-graph instrument for amussis (PLAN-B §1.2 / §2 / §8).
+"""AST import-graph instrument for amussis.
 
 Builds the module import graph with per-edge import scope, runs Tarjan, and
 reports the cross-layer SCC plus the layer-violation matrix.
@@ -30,7 +30,7 @@ PKG = REPO / "amussis"
 EXCLUDE_DIRS = {"tests", "data", "__pycache__", "node_modules"}
 
 # --------------------------------------------------------------------------
-# Layer model v2 (PLAN-B §1.2)
+# Layer model v2
 # --------------------------------------------------------------------------
 L0_BASE, L1_CONTRACTS, L2_FRAMEWORK, L3_PLUGIN, L4_ENGINE, L5_INTEL, L6_APP = range(7)
 ROOT = 99
@@ -443,7 +443,7 @@ def report(adjacency: dict[str, set[str]], scopes: dict, *, scope_filter: str) -
         # module-scope + function-local, i.e. everything that actually executes
         # at import time.  ``TYPE_CHECKING`` blocks are excluded: PEP 563 keeps
         # them out of ``sys.modules`` entirely, so they cannot form a runtime
-        # cycle.  This is the metric PLAN-B §2.5 targets at 0.
+        # cycle.  This is the metric kept at 0.
         graph = {
             src: {dst for dst in targets if "type_checking" not in scopes.get((src, dst), set())}
             for src, targets in adjacency.items()

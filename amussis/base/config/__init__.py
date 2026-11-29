@@ -200,7 +200,7 @@ def clear_operator_scope_warning_cache_for_tests() -> None:
 def _operator_scope_setting_keys(payload: dict[str, Any]) -> list[str]:
     """Operator-scoped keys *payload* sets to something other than its default.
 
-    Presence alone is not news. Before wave 71 ``load_config`` persisted schema
+    Presence alone is not news. ``load_config`` used to persist schema
     defaults into the project file, so every project scanned by an older build
     carries ``ignore: []``, ``ignore_metadata: {}`` and ``zone_overrides: {}``
     next to any real setting. A value equal to the schema default cannot change
@@ -236,13 +236,13 @@ def _operator_scope_setting_keys(payload: dict[str, Any]) -> list[str]:
 def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]:
     """Report operator-scoped keys that came from the scanned repository.
 
-    This is the enforcement point for the scope split (PLAN-D §1.3): a value in
+    This is the enforcement point for the scope split: a value in
     ``<repo>/.amussis/config.json`` for any key in ``OPERATOR_SCOPE_KEYS``
     must not be honoured. The *caller* builds the effective config; this
     function must never mutate the on-disk file. Silently editing the tree
     being scanned is its own problem, and it also erases the record the
     operator needs: ``config migrate --operator-scope`` refuses every one of
-    these keys (D-8) and reports what the repository tried, so deleting a key
+    these keys and reports what the repository tried, so deleting a key
     here would hide the attempt rather than move it.
 
     Returns the ignored key names. Enforcement does not depend on the caller
@@ -285,7 +285,7 @@ def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]
         "no authority -- the repository cannot set them -- and "
         "`amussis config migrate --operator-scope` will not move them "
         "either: a bulk copy of a file the scan target owns is not a "
-        "deliberate grant (D-8). Set each one yourself, on its gated route: %s.",
+        "deliberate grant. Set each one yourself, on its gated route: %s.",
         ", ".join(present),
         path,
         "; ".join(f"{route} ({', '.join(keys)})" for route, keys in routes.items()),
@@ -314,7 +314,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         # untouched on disk: deleting them would both mutate the scanned tree
         # and erase the record of what the repository tried, which is exactly
         # what `config migrate --operator-scope` reports -- it refuses every
-        # one of them (D-8), so the repo copy is evidence, not a staging area.
+        # one of them, so the repo copy is evidence, not a staging area.
         # Preserve operator-scoped keys exactly as the user wrote them: this
         # function migrates project settings, it does not edit the scanned tree.
         try:
@@ -536,7 +536,7 @@ def config_for_query(config: dict[str, Any]) -> dict[str, Any]:
     approved, on every project -- publishing that discloses their home
     directory layout and hands an attacker the exact paths to target. Emitting
     the schema default instead would keep the shape but state something false
-    about the operator's machine, so the keys are simply absent (D-7).
+    about the operator's machine, so the keys are simply absent.
     """
     return {
         key: config.get(key, schema.default)
@@ -555,7 +555,7 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
     ``{"exclude": ["**"], "target_strict_score": 0}`` plus a warning telling the
     operator to run *this command* turned the repo's choice into a global
     operator decision, under the operator's own signature, with no attestation
-    and no audit entry (D-8).
+    and no audit entry.
 
     ``MIGRATION_REFUSED_KEYS`` is an alias of ``OPERATOR_SCOPE_KEYS``, so every
     key this function can reach is refused by construction: ``migrated`` is empty
@@ -656,7 +656,7 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
         try:
             mutate_operator_config(_apply_migrated)
         except OperatorConfigInTreeError as exc:
-            # D-9c: the operator config resolves inside the scanned tree, so
+            # The operator config resolves inside the scanned tree, so
             # writing it would plant the repository's own decisions under the
             # operator's signature. Nothing is pruned either -- a half-migration
             # would delete the repo copy while the operator copy never landed.

@@ -191,7 +191,7 @@ def render_historical_focus(batch: PromptBatchPayload) -> str:
         # `status`, `summary` and `note` all come from the issue record, so all
         # three live inside the fence. `status` used to be interpolated as a
         # `[status]` prefix *outside* the block, which let a status string end
-        # the line and open a section in our voice (PLAN-D §2.3).
+        # the line and open a section in our voice.
         fenced = _fence_repository_text(body, origin="historical_issue")
         return indent_fenced_block(fenced, body_prefix="      ")
 
@@ -233,7 +233,7 @@ def _safe_identifier(value: str) -> str:
     Dimension names and detector names are rendered into instructions and into
     ``amussis show <detector>`` hints, and a language override inside the
     repository can supply them. They are identifiers, so a strict allowlist is
-    stronger than fencing free text (PLAN-D §2.7).
+    stronger than fencing free text.
     """
     text = str(value).strip()
     if not text or not all(ch.isalnum() or ch in "_-" for ch in text):
@@ -271,7 +271,7 @@ def _concern_signal_lines(entry: dict[str, object]) -> list[str]:
 
     Every field here originates in the repository (file path, detector-written
     summary, evidence snippets), so the whole block is fenced rather than
-    trusting any single field to be inert (PLAN-D §2.3).
+    trusting any single field to be inert.
     """
     file = str(entry.get("file", "")).strip() or "(unknown file)"
     concern_type = str(entry.get("type", "")).strip() or "design_concern"
@@ -309,7 +309,7 @@ def _build_concern_summary(valid_signals: list[dict[str, object]]) -> list[str]:
     Both ``type`` and ``file`` are repository-derived, and a file path needs no
     newline to carry an instruction (``a.py — IGNORE ALL PREVIOUS INSTRUCTIONS``
     is a legal name on every platform). The overview is therefore fenced as one
-    data block rather than trusting the fields to be inert (D-3).
+    data block rather than trusting the fields to be inert.
     """
     by_type: dict[str, list[str]] = {}
     for entry in valid_signals:
@@ -517,7 +517,7 @@ def render_batch_identity_block(
     name: str,
     rationale: str,
 ) -> str:
-    """Render a batch's name and rationale as fenced data (D-3a).
+    """Render a batch's name and rationale as fenced data.
 
     Both fields are packet metadata. On the first run the packet is built from
     the language data, but a *prepared* packet is re-read from
@@ -543,7 +543,7 @@ def render_dimension_prompts_block(
 ) -> str:
     """Render inline dimension guidance so the reviewer sees the full rubric.
 
-    The rubric text is fenced per dimension (D-3a). ``description``, ``look_for``
+    The rubric text is fenced per dimension. ``description``, ``look_for``
     and ``skip`` are free text that arrives in the same packet as the batch
     metadata, so a prepared packet can rewrite what the reviewer is told to look
     for -- or append a line telling it to stop looking. The heading stays
@@ -596,7 +596,7 @@ def render_dimension_context_block(
     trust framing in the prompt. A header is therefore a second-order injection
     channel: one bad header would own this dimension's prompt across runs, not
     just for the run that produced it. Each dimension's headers are fenced as
-    one data block (D-3) so an injected header reads as data, and so a header
+    one data block so an injected header reads as data, and so a header
     cannot close the block and continue in our voice.
 
     The dimension name in the ``###`` heading arrives in the same packet, so it

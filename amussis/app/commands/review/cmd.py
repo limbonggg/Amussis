@@ -104,8 +104,8 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
     Same contract as the ``--import-run`` and ``--external-submit`` paths: the
     shared ``run_followup_scan`` honours the queue gate (deferring with exit 0
     when queued work is unfinished), spawns the child scan pinned to the
-    imported state file, and a child failure must never become ours (PLAN-D
-    §3.4) — it surfaces as exit 1 with ``details.child_exit_code``.
+    imported state file, and a child failure must never become ours — it
+    surfaces as exit 1 with ``details.child_exit_code``.
     """
     code = run_followup_scan(
         lang_name=lang.name,
@@ -122,7 +122,7 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
     )
     if code != 0:
         # A child's status must never become ours: it can be any value,
-        # including one this CLI uses for a different meaning (PLAN-D §3.4).
+        # including one this CLI uses for a different meaning.
         raise CommandError(
             f"Error: follow-up scan failed with exit code {code}.",
             exit_code=EXIT_FAILURE,
@@ -152,8 +152,7 @@ def _validate_mode_selection(
         raise CommandError(
             "Error: choose one review mode per command "
             "(--merge | --run-batches | --import-run | --external-start | --external-submit | --import | --validate-import).",
-            # Mutually exclusive flags: the caller has to fix the invocation
-            # (PLAN-D §3.4).
+            # Mutually exclusive flags: the caller has to fix the invocation.
             exit_code=EXIT_USAGE,
         )
 

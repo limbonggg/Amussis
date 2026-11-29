@@ -1,4 +1,4 @@
-"""S3: prompt-injection fencing and referential integrity.
+"""Prompt-injection fencing and referential integrity.
 
 Two properties are tested here:
 
@@ -126,7 +126,7 @@ def _fenced_block(text: str, origin: str) -> str:
 
 
 class TestDefangIsCaseAndLookalikeAware:
-    """D-3b: the defang pass matched one spelling of the fence token.
+    """The defang pass matched one spelling of the fence token.
 
     ``<<END UNTRUSTED`` was replaced; ``<<end untrusted`` and the fullwidth
     ``＜＜`` were not, so a repository could put a convincing terminator inside
@@ -267,7 +267,7 @@ class TestPromptSectionsAreFenced:
 
 
 class TestPacketMetadataIsFenced:
-    """D-3a: packet metadata reached the prompt unfenced, above the notice.
+    """Packet metadata reached the prompt unfenced, above the notice.
 
     ``name`` and ``why`` come out of ``investigation_batches`` in the prepared
     packet -- a file inside the scanned tree -- and were interpolated into the
@@ -417,7 +417,7 @@ class TestIdentifierAllowlist:
 
 
 class TestDimensionContextIsFenced:
-    """D-3: ``dimension_contexts`` is a *persisted*, second-order channel.
+    """``dimension_contexts`` is a *persisted*, second-order channel.
 
     Insight headers are written from model output, stored in state, and
     re-rendered on every later review under "Previous reviews established
@@ -464,7 +464,7 @@ class TestDimensionContextIsFenced:
 
 
 class TestConcernOverviewIsFenced:
-    """D-3: the grouped overview repeats ``type`` and ``file`` verbatim.
+    """The grouped overview repeats ``type`` and ``file`` verbatim.
 
     A filename needs no newline to carry an instruction, so the overview is
     fenced as one block instead of trusting the fields to be inert.

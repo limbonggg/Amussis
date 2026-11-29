@@ -90,8 +90,7 @@ class _NoAbbrevArgumentParser(argparse.ArgumentParser):
 def cli_version_string() -> str:
     """Return the best available CLI version label.
 
-    Public so ``cli.main`` can answer ``--version`` without building the parser
-    (PLAN-B §3.3).
+    Public so ``cli.main`` can answer ``--version`` without building the parser.
     """
     try:
         version_label = f"amussis {get_version('amussis')}"

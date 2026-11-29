@@ -55,16 +55,6 @@ The work queue enforces a strict phase order. Items from later phases are hidden
 
 Key constraint: full reconcile still only runs during `scan`. Review import is a narrower lifecycle entrypoint: it can add new review issues, queue workflow follow-up (`communicate-score`, `import-scores`, `create-plan`), and refresh the scorecard badge for trusted score imports, but it does not run the full post-scan reconcile/cluster regeneration path.
 
-### Lifecycle walkthrough script
-
-`scripts/lifecycle_walkthrough.py` creates a temp sandbox and walks through all 6 lifecycle stages interactively. At each stage it writes spoofed state + plan files, then pauses so you can run real CLI commands (`next`, `plan`, `status`) against it in another terminal.
-
-```bash
-python scripts/lifecycle_walkthrough.py
-```
-
-Use this to verify what agents see at each phase without running actual scans or reviews.
-
 ### Lifecycle integration tests
 
 `amussis/tests/commands/test_lifecycle_transitions.py` exercises each transition programmatically — completing items via `purge_ids` between reconcile calls, matching the real CLI flow where reconcile only runs at scan boundaries.

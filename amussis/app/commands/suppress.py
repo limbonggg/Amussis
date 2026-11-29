@@ -60,7 +60,7 @@ def cmd_suppress(args: argparse.Namespace) -> None:
 
     # The write destination is checked before the prune, the audit row or the
     # marker: the pattern is operator-scoped now, so a target the repository
-    # controls would refuse *after* those landed (D-9c). Same pre-flight as
+    # controls would refuse *after* those landed. Same pre-flight as
     # ``exclude``, whose latitude lever this one is.
     try:
         config_mod.require_out_of_tree_operator_config()

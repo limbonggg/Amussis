@@ -149,8 +149,8 @@ def _validate_temporary_skip_confirmation(
     ``plan skip <pat> --confirm`` without ``--reason`` exited **0** with the
     refusal on stdout: the caller believed the item was deferred, the item
     stayed open, and the attestation gate was defeated in the only sense that
-    matters to an agent. A refusal is not an answer — it raises (PLAN-D §3.4),
-    exactly as the zero-match refusal a few lines below already does.
+    matters to an agent. A refusal is not an answer — it raises, exactly as
+    the zero-match refusal a few lines below already does.
     """
     if not confirm or kind != "temporary":
         return
@@ -304,8 +304,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             "No matching issues found for pattern(s): "
             + ", ".join(patterns) +
             ". Nothing was skipped.",
-            # The caller's pattern matched nothing: fix the pattern, not the tool
-            # (PLAN-D §3.4).
+            # The caller's pattern matched nothing: fix the pattern, not the tool.
             exit_code=EXIT_USAGE,
         )
     try:

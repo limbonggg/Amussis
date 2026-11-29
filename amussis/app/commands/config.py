@@ -327,7 +327,7 @@ def _config_set(args: argparse.Namespace):
 
     Operator-scoped keys are written to the operator config, never to the
     project file: a value the scanned repository could edit would not be a
-    decision (PLAN-D §1.2). Inside operator scope every key is decided by a
+    decision. Inside operator scope every key is decided by a
     table -- refused in ``_SET_REFUSALS``, or attestation-gated in
     ``_OPERATOR_LEVER_GATES`` -- so none of them reaches the generic write
     below.
@@ -446,8 +446,8 @@ def _config_set_lever(
     config -- then state the global reach out loud.
 
     The generic operator branch this replaced did none of those: it wrote the
-    value and printed it. ``exclude`` was pulled out of that branch in wave 66
-    and left its four siblings in it, which made ``config set trust_plugins
+    value and printed it. ``exclude`` was lifted out of that branch first and
+    left its four siblings in it, which made ``config set trust_plugins
     true`` -- the grant that authorises ``exec_module()`` on repo-local files
     (``base/config/operator.py:16-19``) -- a silent, unaudited, global
     decision, and made ``target_strict_score`` / ``badge_path`` move the score
@@ -475,7 +475,7 @@ def _config_set_lever(
     runtime = command_runtime(args)
 
     # The write destination is checked before anything is marked or written.
-    # ``save_operator_config`` refuses an in-tree target itself (D-9c), but by
+    # ``save_operator_config`` refuses an in-tree target itself, but by
     # then the ``needs_rescan`` flag below is already on disk: an operator who
     # followed the README's ``AMUSSIS_OPERATOR_CONFIG`` advice would get a
     # refusal *and* a project file claiming its scores are stale for a lever
@@ -620,7 +620,7 @@ def _config_migrate(args: argparse.Namespace) -> None:
     """Report the operator-scoped keys a repo ships (``--operator-scope``).
 
     Every operator-scoped key is refused, so this command copies nothing any
-    more (D-8, ``base/config/operator.py::MIGRATION_REFUSED_KEYS``): a bulk copy
+    more (``base/config/operator.py::MIGRATION_REFUSED_KEYS``): a bulk copy
     of a file the scan target owns would make the target's decision a global
     one under the operator's signature. What it does instead is show the
     operator which keys the repository tried to set, keep the evidence in place,

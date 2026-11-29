@@ -1,6 +1,6 @@
 """Operator-scoped configuration.
 
-The threat this module closes (PLAN-D §1): amussis reads
+The threat this module closes: amussis reads
 ``<scanned-repo>/.amussis/config.json`` and used several of its keys to
 decide *what the tool does to itself*. ``trust_plugins`` was the sharp edge --
 it authorised ``exec_module()`` on arbitrary files inside the scanned tree, so a
@@ -34,7 +34,7 @@ whole point is that the scan target cannot write it.
 ``AMUSSIS_OPERATOR_CONFIG`` is the trust root, so it stays authoritative on
 *where to look* -- but when it points *inside* the tree being scanned the file is
 repository-controlled, and :func:`operator_config_in_project` reports that. Such
-a file carries no authority at all (D-9): not over code execution
+a file carries no authority at all: not over code execution
 (``amussis.base.config.trust``), not over ``exclude``, not over
 ``target_strict_score``, not over ``badge_path``. "The repo can edit my
 operator decisions" is the vulnerability this module exists to remove, and a
@@ -69,7 +69,7 @@ OPERATOR_CONFIG_ENV = "AMUSSIS_OPERATOR_CONFIG"
 #:
 #: Anything in this set is read **only** from the operator config. A copy in the
 #: scanned repository's ``.amussis/config.json`` is ignored and reported, and
-#: ``save_config`` refuses to write it back (PLAN-D §1.2, §1.3).
+#: ``save_config`` refuses to write it back.
 OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
     {
         "trust_plugins",
@@ -79,7 +79,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "badge_path",
         # The scoring levers `suppress` and `zone set` write. A repository's
         # copy of either decides which findings leave a scoring channel, so it
-        # is a gated decision, not a config preference (wave 71).
+        # is a gated decision, not a config preference.
         "ignore",
         "ignore_metadata",
         "zone_overrides",
@@ -88,7 +88,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         # could ship it to suppress security findings without attestation.
         "bandit_skip_tests",
         # LOC / prop-count overrides that decide whether structural findings
-        # are produced (wave 72, F5). A repository shipping either removes
+        # are produced. A repository shipping either removes
         # its own large-file / bloated-interface findings and raises its
         # score without attestation (measured: large_files_threshold 100000
         # moved 22→21 items, 82.5→94.1).
@@ -102,7 +102,7 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
 #: Migration exists to move *preferences* to a place the scan target cannot
 #: write. For these keys that is not a move, it is a grant: the repository
 #: supplies the value, the operator's own tool writes it into global scope, and
-#: the operator's signature ends up on the repository's decision (D-8). They
+#: the operator's signature ends up on the repository's decision. They
 #: stay in the repo file, where they are ignored, and the operator is told to
 #: set them deliberately.
 #:
@@ -285,9 +285,9 @@ def _repository_root() -> Path | None:
     and containment checked only against it would let the repository's own
     operator config through as if it were an operator-side file.
 
-    Memoised per project root: containment is now asked on every config load
-    (D-9b), and shelling out to ``git`` each time would be the expensive half of
-    a check that cannot change during a run.
+    Memoised per project root: containment is now asked on every config load,
+    and shelling out to ``git`` each time would be the expensive half of a
+    check that cannot change during a run.
     """
     try:
         from amussis.base.discovery.paths import get_project_root
@@ -365,7 +365,7 @@ def operator_config_path() -> Path:
 def _warn_if_inside_project(resolved: Path, raw: str) -> None:
     """Warn once when ``AMUSSIS_OPERATOR_CONFIG`` points into the scan target.
 
-    This is the D-9 guard. The variable is the trust root and stays
+    This is the containment guard. The variable is the trust root and stays
     authoritative for *which file to read*, but a path inside the scanned tree is
     writable by whoever wrote the repository -- so it is not an operator-scope
     location, and :func:`operator_scope_overrides` ignores every key in it.
@@ -448,7 +448,7 @@ def _operator_lock_path(p: Path) -> Path:
     return p.with_suffix(".json.lock")
 
 def _in_tree_refusal(p: Path) -> OperatorConfigInTreeError:
-    """The deliberate D-9c refusal for writing the operator config to *p*."""
+    """The deliberate in-tree refusal for writing the operator config to *p*."""
     return OperatorConfigInTreeError(
         f"refusing to write operator config to {p}: it is inside the "
         f"scanned tree, so the repository could edit it. Point "
@@ -460,7 +460,7 @@ def _in_tree_refusal(p: Path) -> OperatorConfigInTreeError:
 def require_out_of_tree_operator_config() -> None:
     """Raise :class:`OperatorConfigInTreeError` when the write target is in-tree.
 
-    The pre-flight form of the D-9c refusal. ``save_operator_config`` and
+    The pre-flight form of the in-tree refusal. ``save_operator_config`` and
     ``mutate_operator_config`` check the same predicate themselves, but a
     command that appends an audit entry or marks ``needs_rescan`` before the
     lever would otherwise leave those artifacts behind on a target it can
@@ -515,13 +515,13 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
     (unique temp in the same directory + fsync + rename), never a fixed
     ``.json.tmp`` path.
 
-    Refuses to write when the target resolves inside the scanned tree (D-9c).
+    Refuses to write when the target resolves inside the scanned tree.
     ``AMUSSIS_OPERATOR_CONFIG`` is honoured for *reading* even when it points
     at a repository-controlled file -- the operator may be mid-migration and
     deserves to see what the repo shipped -- but writing there would have the
     operator's own command plant security state in a file the repository owns,
     which is the same confused deputy as ``config migrate`` laundering a repo's
-    ``trust_plugins`` (D-8). Raising :class:`OperatorConfigInTreeError` -- a
+    ``trust_plugins``. Raising :class:`OperatorConfigInTreeError` -- a
     ``PermissionError`` -- marks the refusal as the deliberate, operator-fixable
     case: handlers may keep catching ``OSError`` wholesale, or catch the
     subclass to split it from genuine write failures (ENOSPC, EACCES), which
@@ -584,7 +584,7 @@ def mutate_operator_config(
 def _authorized_operator_document() -> dict[str, Any]:
     """The operator document when it carries authority, ``{}`` otherwise.
 
-    The one place the D-9 containment gate is applied for reads: a file the
+    The one place the containment gate is applied for reads: a file the
     repository can write is the repository speaking, whichever key it names.
     Shared by :func:`operator_scope_overrides` and
     :func:`operator_zone_override_view` so the flat seam and the raw view can
@@ -651,7 +651,7 @@ def operator_scope_overrides() -> dict[str, Any]:
     seam: global/legacy entries first, the current project's bucket over them.
     Consumers never re-parse the envelope.
 
-    Returns ``{}`` when the operator config sits inside the scanned tree (D-9b).
+    Returns ``{}`` when the operator config sits inside the scanned tree.
     Containment is not a plugin-trust special case: ``exclude`` decides what the
     tool is allowed to look at (a repository hiding its own findings),
     ``target_strict_score`` moves the pass mark, ``badge_path`` is a filesystem

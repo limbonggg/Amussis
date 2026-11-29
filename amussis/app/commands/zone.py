@@ -722,7 +722,7 @@ def _zone_set(args: argparse.Namespace):
     config = runtime.config
     # The write destination is checked before anything is marked, recorded or
     # written: a refusal after the audit entry and marker would leave a project
-    # claiming staleness for a lever that never moved (D-9c).
+    # claiming staleness for a lever that never moved.
     _require_operator_scope_target()
     view = _operator_zone_view()
     _refuse_malformed_zone_overrides(view)

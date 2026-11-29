@@ -1,6 +1,6 @@
 # Queue Lifecycle
 
-`amussis` now treats the queue as one explicit cycle:
+The queue is one explicit cycle:
 
 `scan -> review -> workflow -> triage -> execute -> scan`
 

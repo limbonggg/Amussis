@@ -1,6 +1,6 @@
-"""S1/S2: operator-scope trust boundary.
+"""Operator-scope trust boundary.
 
-These tests are the regression gate for the vulnerability described in PLAN-D §1:
+These tests are the regression gate for this vulnerability:
 ``<scanned-repo>/.amussis/config.json`` used to decide ``trust_plugins``, which
 authorised ``exec_module()`` on files inside the repository being scanned. A
 repository could therefore grant itself code execution on the machine of whoever
@@ -46,7 +46,7 @@ def operator_file(tmp_path, monkeypatch):
 
     Deliberately **outside** ``tmp_path``: the ``repo`` fixture makes ``tmp_path``
     the project root, and an operator config inside the scanned tree is
-    repository-controlled (D-9), so trust decisions sourced from it are refused.
+    repository-controlled, so trust decisions sourced from it are refused.
     A fixture that parked the operator file inside the tree would silently test
     the refused path instead of the honoured one.
     """
@@ -279,7 +279,7 @@ class TestTrustDecision:
 
 class TestMigration:
     def test_migrate_refuses_every_repo_supplied_scope_key(self, operator_file, repo):
-        """D-8: the command may not launder a repo's decision into scope.
+        """The command may not launder a repo's decision into scope.
 
         ``exclude`` and ``target_strict_score`` used to migrate, so a repository
         shipping ``{"exclude": ["**"], "target_strict_score": 0}`` chose what
@@ -476,7 +476,7 @@ PINNED_PLUGIN_DIGEST = "a" * 64
 
 
 class TestQueryArtifactDoesNotLeakOperatorScope:
-    """D-7: ``query.json`` is written *inside* the scanned tree.
+    """``query.json`` is written *inside* the scanned tree.
 
     Anything in it is visible to the repository, to whoever reads the CI
     artifact, and to anyone the repo is shared with. Operator-scope values are
@@ -547,7 +547,7 @@ class TestQueryArtifactDoesNotLeakOperatorScope:
 
 
 class TestMigrationRefusesSecurityKeys:
-    """D-8: ``config migrate`` must not be the tool that grants repo trust."""
+    """``config migrate`` must not be the tool that grants repo trust."""
 
     def _project_config(self, root: Path) -> Path:
         path = root / ".amussis" / "config.json"
@@ -659,14 +659,14 @@ class TestMigrationRefusesSecurityKeys:
 
 
 class TestOperatorConfigContainment:
-    """D-9: ``AMUSSIS_OPERATOR_CONFIG`` must not point inside the scanned tree.
+    """``AMUSSIS_OPERATOR_CONFIG`` must not point inside the scanned tree.
 
     A README that says ``export AMUSSIS_OPERATOR_CONFIG=.amussis/op.json``
     hands the repository the operator role. The variable stays authoritative --
     it is the trust root -- but a file the repository can write is not an
     operator-scope location, so *no* key in it carries authority: not code
-    execution (D-9), not ``exclude``, not ``target_strict_score``, not
-    ``badge_path`` (D-9b), and it is not a place we are willing to write (D-9c).
+    execution, not ``exclude``, not ``target_strict_score``, not
+    ``badge_path``, and it is not a place we are willing to write.
     """
 
     def _contained(self, root: Path, payload: dict) -> Path:
@@ -728,7 +728,7 @@ class TestOperatorConfigContainment:
         assert plugin_trust_decision(plugin_file).allowed is False
 
     def test_in_tree_exclude_and_score_are_ignored(self, set_project_root, monkeypatch):
-        """D-9b: containment is not a plugin-trust special case.
+        """Containment is not a plugin-trust special case.
 
         ``exclude`` decides what the tool is allowed to look at, so a repository
         that can write the operator config can hide its own findings;
@@ -783,7 +783,7 @@ class TestOperatorConfigContainment:
         assert config["badge_path"] == "docs/badge.svg"
 
     def test_save_refuses_to_write_inside_the_tree(self, set_project_root, monkeypatch):
-        """D-9c: the operator's own command must not plant the file.
+        """The operator's own command must not plant the file.
 
         ``AMUSSIS_OPERATOR_CONFIG=.amussis/op.json`` is honoured for
         reading (the operator may be mid-migration), but writing there would put

@@ -278,7 +278,7 @@ def import_and_finalize(
         )
         if followup_code != 0:
             # A child's status must never become ours: it can be any value,
-            # including one this CLI uses for a different meaning (PLAN-D §3.4).
+            # including one this CLI uses for a different meaning.
             raise CommandError(
                 f"Error: follow-up scan failed with exit code {followup_code}.",
                 exit_code=EXIT_FAILURE,

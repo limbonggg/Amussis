@@ -691,7 +691,7 @@ def test_config_migrate_refusal_leaves_the_operator_config_untouched(
 ) -> None:
     """A fully-refused migration writes nothing, not even a re-serialization.
 
-    The laundering this command used to perform (D-8) was exactly a *write* to
+    The laundering this command used to perform was exactly a *write* to
     the operator config from repo-supplied values, so "refused" has to mean the
     file is untouched -- not created, not rewritten. Bytes and mtime are
     compared, which a value-equality assertion would not catch: a rewrite that

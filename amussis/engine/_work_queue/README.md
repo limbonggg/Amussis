@@ -8,7 +8,7 @@ How items flow from scan results into the execution queue that `amussis next` re
 - **Phase gate** controls visibility — re-resolved from live items every build, not from persisted phase.
 - **`auto_queue` detectors** (`unused`, `logs`) auto-inject into `queue_order` without triage.
 - See `policy.py` for the readable queue model summary.
-- See `docs/QUEUE_LIFECYCLE.md` for phase lifecycle rules.
+- See [`dev/QUEUE_LIFECYCLE.md`](../../../dev/QUEUE_LIFECYCLE.md) for phase lifecycle rules.
 
 ## Lifecycle phases
 

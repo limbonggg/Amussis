@@ -1,8 +1,8 @@
 """plugins command: inspect and manage operator plugin trust.
 
 Plugins are arbitrary Python from the scanned repository, so the trust decision
-lives with the operator and this command is the only sanctioned way to grant it
-(PLAN-D §1.4). ``plugins list`` also prints the decision for the current project
+lives with the operator and this command is the only sanctioned way to grant
+it. ``plugins list`` also prints the decision for the current project
 so "why were my plugins skipped?" has a one-command answer.
 """
 
