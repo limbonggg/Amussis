@@ -442,7 +442,9 @@ def print_frozen_score_with_queue_context(
         ))
     else:
         print(colorize(
-            "  Score will not update until the queue is clear and you run `amussis scan`.",
+            "  The live score updates as imports and scans land; the final"
+            " verified score is measured when the queue is clear and you run"
+            " `amussis scan`.",
             "dim",
         ))
 

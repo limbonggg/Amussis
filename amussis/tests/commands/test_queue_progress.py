@@ -751,7 +751,8 @@ def test_frozen_score_prints_score_and_queue(capsys):
     output = capsys.readouterr().out
     assert "74.4" in output
     assert "10" in output
-    assert "will not update" in output
+    assert "will not update" not in output
+    assert "final verified score is measured" in output
 
 
 def test_frozen_score_with_breakdown(capsys):
@@ -860,7 +861,9 @@ def test_reveal_hides_completion_banner_while_objective_work_is_open(capsys) -> 
     Measured: 11 open objective issues, 2 unassessed subjective dimensions,
     lifecycle phase ``review_initial`` printed "Objective queue complete"
     directly above "open (in-scope): 11".  The reveal now takes the frozen
-    path, which states the score will not update until the queue is clear.
+    path, which names the scan after the queue clears as the final verified
+    measurement without claiming the score is pinned meanwhile (a review import
+    recomputes strict mid-queue).
     """
     plan = {"plan_start_scores": {"strict": 75.0}}
     breakdown = QueueBreakdown(
@@ -880,7 +883,8 @@ def test_reveal_hides_completion_banner_while_objective_work_is_open(capsys) -> 
         print_execution_or_reveal({}, MagicMock(), plan)
     output = capsys.readouterr().out
     assert "Objective queue complete" not in output
-    assert "Score will not update until the queue is clear" in output
+    assert "Score will not update until" not in output
+    assert "final verified score is measured" in output
     mock_mod.print_score_update.assert_not_called()
 
 
@@ -922,7 +926,10 @@ def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
     assert "Score will not update until" not in output
     assert "final verified score is measured" in output
 
-    # Without movement the original, accurate sentence remains.
+    # Without movement the guidance must still not claim the score is pinned:
+    # the not-yet-moved state is exactly the state every cycle starts in, and a
+    # review import moves strict while the queue is open (measured: 97.2 -> 82.8
+    # with 4 items open in the final loop verification).
     with patch(
         "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",
         return_value=breakdown,
@@ -931,7 +938,8 @@ def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
             {"last_scan": "2026-01-02", "strict_score": 97.1}, MagicMock(), plan
         )
     unchanged = capsys.readouterr().out
-    assert "Score will not update until the queue is clear" in unchanged
+    assert "Score will not update until" not in unchanged
+    assert "final verified score is measured" in unchanged
 
 
 def test_reveal_uses_live_path_when_queue_empty():
