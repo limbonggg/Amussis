@@ -13,22 +13,23 @@ or cross-cutting refactoring work.
 
 ### Review workflow
 
-1. Run `amussis review --prepare` to generate `query.json` and this run's
-   blind packet. `--prepare` prints `Blind packet: <path>`; the same path is
-   stored as `query.json`'s top-level `blind_packet_path`. It is unique per
-   run, so take it from that output — never assume a fixed filename.
-2. Split dimensions into 3-4 batches by theme.
-3. For each batch, launch a worker subagent, replacing `<blind-packet-path>`
-   with the path `--prepare` published:
+1. Generate the batch prompts: `amussis review --run-batches --dry-run` — it
+   writes `prompts/batch-N.md` and creates `results/` under
+   `.amussis/subagents/runs/<run-id>/`, and prints the run directory and
+   `Blind packet:` path.
+2. Launch one worker subagent per prompt file in small waves. Each reads its
+   prompt and that run's blind packet, and writes its JSON result to
+   `results/batch-N.raw.txt`:
    ```
    Task("worker", "review batch 1",
-     prompt="Score these dimensions: <list>. Read the blind packet at <blind-packet-path>. Score from code evidence only. Write results to review_batch_1.json.")
+     prompt="Read .amussis/subagents/runs/<run-id>/prompts/batch-1.md and follow it exactly. Write ONLY the JSON result to .amussis/subagents/runs/<run-id>/results/batch-1.raw.txt.")
    ```
-4. Merge assessments (average overlapping scores) and concatenate findings.
-5. Import: `amussis review --import merged.json --manual-override --attest "Worker subagents ran blind reviews" --scan-after-import`.
+3. Import: `amussis review --import-run .amussis/subagents/runs/<run-id> --scan-after-import`
+   — durable trusted-internal scores. A hand-merged `--import` is issues-only;
+   `--manual-override` scores are provisional and reset on the next scan.
 
-Each worker must consume this run's blind packet (not full
-`query.json`) to avoid score anchoring.
+Each worker consumes the run's prompt and blind packet (not full `query.json`)
+to avoid score anchoring.
 
 ### Triage workflow
 

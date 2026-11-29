@@ -17,11 +17,22 @@ tools:
 ---
 ```
 
-Use the prompt from the "Reviewer agent prompt" section above.
+Generate the batch prompts and run directory first:
 
-Launch multiple reviewer subagents, each with a subset of dimensions.
-Each agent writes its output to `results/batch-N.raw.txt` (matching the batch index).
-Merge assessments (average where dimensions overlap) and findings, then import.
+```bash
+amussis review --run-batches --dry-run
+```
+
+It writes `prompts/batch-N.md`, creates `results/`, and prints the run directory
+and `Blind packet:` path.
+
+Launch one reviewer subagent per prompt file in small waves. Each agent reads its
+prompt and the run's blind packet and writes its JSON result to
+`results/batch-N.raw.txt` (matching the batch index).
+
+Import with `amussis review --import-run .amussis/subagents/runs/<run-id> --scan-after-import`
+— durable trusted-internal scores. A hand-merged `--import` is issues-only;
+`--manual-override` scores are provisional and reset on the next scan.
 
 <!-- amussis-overlay: cursor -->
 <!-- amussis-end -->

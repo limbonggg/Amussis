@@ -79,6 +79,14 @@ The subjective dimensions and their weights within the subjective pool:
 | Error consistency | 3.0 |
 | Naming quality | 2.0 |
 | AI generated debt | 1.0 |
+| Cross-module arch | 1.0 |
+| Init coupling | 1.0 |
+| Convention drift | 1.0 |
+| Dep health | 1.0 |
+| Test strategy | 1.0 |
+| API coherence | 1.0 |
+| Auth consistency | 1.0 |
+| Stale migration | 1.0 |
 
 Elegance, contracts, and type safety dominate because they reflect architectural quality and correctness. Naming quality and AI-generated debt are low-weight nudges for polish.
 
@@ -255,8 +263,8 @@ A `fixed` or `false_positive` record stops counting against verified only after 
 | `resolution_kind` | What the scan checked | How a reader produces it |
 |-------------------|-----------------------|--------------------------|
 | `file_deleted` | The file named in the finding is gone from the tree. | Delete the file the finding pointed at. |
-| `zone_policy` | The policy for the file's zone now skips that detector, so the finding can never be reported for that file again. | Two ways. Move the file so its path classifies into such a zone -- `classify_file` maps `/vendor/`, `/third_party/`, `/vendored/`, `/generated/`, `/__generated__/`, `/tests/`, `/test/`, `/fixtures/`, `/scripts/` and `/bin/`, and defaults to `production`, so a plain `git mv` needs no attestation. Or record an override: `amussis zone set <file> <zone>`, which writes an operator decision for the current resolved project root, so the same relative path in another repository is unaffected. Every zone whose policy removes findings (`zone_removes_findings`: it skips a detector or leaves the denominator) takes the same judgment attestation `suppress` does -- which leaves `production` as the only value that lands ungated. Either way the zone map is rebuilt by the next scan, and the record is stamped then, not when the command runs. |
-| `excluded` | The file matches an operator-attested exclusion, so no future scan will ever see it. | `amussis exclude <pattern>` -- it takes the same attestation `suppress` does and is recorded in the operator config, so it applies to every project that user scans. The pattern is a scan-time fact: the exemption lands on the next scan, when the merge re-measures those records. |
+| `zone_policy` | The policy for the file's zone now skips that detector, so the finding can never be reported for that file again. | Two ways. Move the file so its path classifies into such a zone -- `classify_file` maps `/vendor/`, `/third_party/`, `/vendored/`, `/generated/`, `/__generated__/`, `/tests/`, `/test/`, `/fixtures/`, `/scripts/` and `/bin/`, and defaults to `production`, so a plain `git mv` needs no attestation. Or record an override: `amussis zone set <file> <zone> --attest "..."`, which writes an operator decision for the current resolved project root, so the same relative path in another repository is unaffected. Every zone whose policy removes findings (`zone_removes_findings`: it skips a detector or leaves the denominator) takes the same judgment attestation `suppress` does -- which leaves `production` as the only value that lands ungated. Either way the zone map is rebuilt by the next scan, and the record is stamped then, not when the command runs. |
+| `excluded` | The file matches an operator-attested exclusion, so no future scan will ever see it. | `amussis exclude <pattern> --attest "..."` -- it takes the same attestation `suppress` does and is recorded in the operator config, so it applies to every project that user scans. The pattern is a scan-time fact: the exemption lands on the next scan, when the merge re-measures those records. |
 
 One caveat about what a kind proves. `file_deleted` is a fact about the tree. `zone_policy` is a fact about the zone map, which lives in the operator config — `zone_overrides` is operator-scoped, so the repository's copy is discarded at load. The value is project-scoped: `zone set` stores the current resolved project root, and scan/review receive only that project's bucket over any explicit global entries. Legacy flat entries remain global and are labelled by `zone show` until the operator moves one with `zone adopt` or removes it with `zone clear --global`. A `zone_policy` record therefore implies an operator act: `amussis zone set` or a pre-existing global override. The scan records what it saw; the override records who decided it.
 

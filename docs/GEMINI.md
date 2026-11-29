@@ -29,18 +29,20 @@ max_turns: 10
 ---
 ```
 
-Use the prompt from the "Reviewer agent prompt" section above.
-
 ### Review workflow
 
-Invoke the reviewer agent for each group of dimensions sequentially.
-Even without parallelism, isolating dimensions across separate agent
-invocations prevents score bleed between concerns.
+1. Run `amussis review --run-batches --dry-run` to generate one prompt per
+   investigation batch and `results/` under `.amussis/subagents/runs/<run-id>/`;
+   it prints the run directory and `Blind packet:` path.
+2. Invoke the reviewer agent once per `prompts/batch-N.md`, sequentially. Each
+   invocation reads its prompt and the run's blind packet, and writes its JSON
+   result to `results/batch-N.raw.txt`.
+3. Import with `amussis review --import-run .amussis/subagents/runs/<run-id> --scan-after-import`
+   — durable trusted-internal scores. A hand-merged `--import` is issues-only;
+   `--manual-override` scores are provisional and reset on the next scan.
 
-Merge assessments and findings, then import.
-
-When Gemini CLI adds parallel subagent execution, split dimensions across
-concurrent agent calls instead.
+When Gemini CLI adds parallel subagent execution, run the prompt files
+concurrently instead of sequentially.
 
 <!-- amussis-overlay: gemini -->
 <!-- amussis-end -->

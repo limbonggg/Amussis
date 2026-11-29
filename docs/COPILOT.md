@@ -31,7 +31,9 @@ tools: ['read', 'search']
 ---
 ```
 
-Use the prompt from the "Reviewer agent prompt" section above.
+Generate the batch prompts with `amussis review --run-batches --dry-run`; it
+writes `prompts/batch-N.md`, creates `results/`, and prints the run directory
+and `Blind packet:` path.
 
 Define an orchestrator in `.github/agents/amussis-review-orchestrator.md`:
 
@@ -43,7 +45,13 @@ agents: ['amussis-reviewer']
 ---
 ```
 
-Split dimensions across `amussis-reviewer` calls (Copilot runs them concurrently), merge assessments and findings, then import.
+Assign one or more `prompts/batch-N.md` files to each `amussis-reviewer` call
+(Copilot runs them concurrently). Each call reads its prompt and the run's blind
+packet and writes its JSON result to `results/batch-N.raw.txt`.
+
+Import with `amussis review --import-run .amussis/subagents/runs/<run-id> --scan-after-import`
+— durable trusted-internal scores. A hand-merged `--import` is issues-only;
+`--manual-override` scores are provisional and reset on the next scan.
 
 <!-- amussis-overlay: copilot -->
 <!-- amussis-end -->

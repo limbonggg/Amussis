@@ -18,6 +18,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   zone or score. Legacy flat entries remain global until explicitly adopted or
   removed per file, and `config unset zone_overrides` now refuses a cross-project
   wipe.
+- Agent skill content updated (skill v21): the review workflow teaches the
+  durable dry-run → subagent results → import-run flow with attested
+  commands, replacing removed `--prepare`/merge flows; manual overrides are
+  documented as provisional until the next scan.
 
 ### Fixed
 

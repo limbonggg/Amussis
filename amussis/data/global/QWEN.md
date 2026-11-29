@@ -14,7 +14,7 @@ Install the global skill with:
 amussis setup --interface qwen
 ```
 
-Use the standard review workflow from the base skill. Automated `--runner qwen` batch reviews are not implemented yet; use the prepared packet/manual import workflow or another supported batch runner.
+Use the standard review workflow from the base skill. Automated `--runner qwen` batch reviews are not implemented yet; use the `--run-batches --dry-run` → `--import-run` workflow or another supported batch runner.
 
 <!-- amussis-overlay: qwen -->
 <!-- amussis-end -->

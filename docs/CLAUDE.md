@@ -4,27 +4,41 @@ Use Claude subagents for subjective scoring work. **Do not use `--runner codex`*
 
 ### Review workflow
 
-Run `amussis review --prepare` first to generate review data, then use Claude subagents:
+Use the batch runner in dry-run mode so the tool owns the packet and prompts;
+Claude subagents fill the results, and `--import-run` records them as durable
+trusted-internal scores:
 
-1. **Prepare**: `amussis review --prepare` — writes `query.json` and a per-run blind packet, then prints `Blind packet: <path>`. Take the path from that line or from `query.json`'s top-level `blind_packet_path`; it is unique to each run, so never assume a fixed filename.
-2. **Launch subagents**: Split the review across N parallel Claude subagents (one message, multiple Task calls). Each agent reviews a subset of dimensions.
-3. **Merge & import**: Merge agent outputs, then `amussis review --import merged.json --manual-override --attest "Claude subagents ran blind reviews against <blind-packet-path>" --scan-after-import`, replacing `<blind-packet-path>` with the path `--prepare` printed after `Blind packet:` — the attestation must name the packet the subagents actually read.
+1. **Generate prompts**: `amussis review --run-batches --dry-run` — writes one
+   prompt per investigation batch under
+   `.amussis/subagents/runs/<run-id>/prompts/`, creates `results/`, and prints
+   the `Run directory:`, `Blind packet:` and `Next:` lines.
+2. **Launch subagents**: one Claude subagent per `prompts/batch-N.md`, in small
+   waves (usually 3-5 concurrent — a run can contain 20+ batches). Each agent
+   reads its prompt and that run's blind packet, inspects the repository, and
+   writes ONLY its JSON result to
+   `.amussis/subagents/runs/<run-id>/results/batch-N.raw.txt`.
+3. **Import**: `amussis review --import-run .amussis/subagents/runs/<run-id> --scan-after-import`
+   — the run directory carries the blind-packet provenance, so the import is
+   durable (`trusted internal`) and the follow-up scan keeps the scores.
 
-#### How to split dimensions across subagents
+A hand-merged `--import merged.json` imports issues only; adding
+`--manual-override --attest "..."` applies provisional scores that the next scan
+resets. Use that only for a temporary look — `--import-run` is the durable path.
 
-- Read `dimension_prompts` from `query.json` for dimensions with definitions and seed files.
-- Read this run's blind packet — the path printed after `Blind packet:` by `--prepare`, also stored as `query.json`'s top-level `blind_packet_path` — for the review data (no score targets, no anchoring data).
-- Group dimensions into 3-4 batches by theme (e.g., architecture, code quality, testing, conventions).
-- Launch one Task agent per batch with `subagent_type: "general-purpose"`. Each agent gets:
-  - The codebase path and list of dimensions to score
-  - The blind packet path to read
-  - Instruction to score from code evidence only, not from targets
-- Each agent writes output to `results/batch-N.raw.txt` (matching the batch index). Merge assessments (average overlapping dimension scores) and concatenate findings.
+#### How to split work across subagents
+
+The dry-run decides the batch layout: each `prompts/batch-N.md` names its
+dimension and evidence scope, so launch one subagent per prompt file instead of
+regrouping dimensions. Keep each agent context-isolated (no conversation
+history, no score targets) and give it only its prompt plus the blind packet
+path printed by the dry-run. If agents return empty, partial, or rate-limit-shaped
+results, reduce the wave size and retry only the missing batch indexes.
 
 ### Subagent rules
 
 1. Each agent must be context-isolated — do not pass conversation history or score targets.
-2. Agents must consume this run's blind packet (not full `query.json`) to avoid score anchoring — resolve it from the `Blind packet:` line or `query.json`'s `blind_packet_path`, never from a hardcoded filename.
+2. Agents must consume this run's blind packet (not full `query.json`) to avoid score anchoring — take it from the dry-run's `Blind packet:` line or the prompt file, never from a hardcoded filename.
+3. Agents write results, not repository edits: only `results/batch-N.raw.txt`.
 
 ### Triage workflow
 

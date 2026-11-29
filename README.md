@@ -28,12 +28,12 @@ I want you to improve the quality of this codebase. To do this, install and run 
 Run ALL of the following (requires Python 3.11+):
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
-amussis update-skill claude    # installs the full workflow guide — pick yours: claude, cursor, codex, copilot, droid, windsurf, gemini, rovodev
+amussis update-skill claude    # installs the full workflow guide — pick yours: amp, claude, codex, cursor, copilot, windsurf, gemini, hermes, droid, opencode, qwen, rovodev
 
 Add .amussis/ to your .gitignore — it contains local state that shouldn't be committed.
 
 Before scanning, check for directories that should be excluded (vendor, build output,
-generated code, worktrees, etc.) and exclude obvious ones with `amussis exclude <path>`.
+generated code, worktrees, etc.) and exclude obvious ones with `amussis exclude <path> --attest "I reviewed <path>; not gaming the score"`.
 Share any questionable candidates with me before excluding.
 
 An exclusion pattern is one of two things:

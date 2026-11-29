@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 20 -->
+<!-- amussis-skill-version: 21 -->
 
 # Amussis
 
@@ -44,7 +44,7 @@ After scanning, **always run `amussis next`** — it tells you exactly what to d
 
 The scan will tell you if subjective dimensions need review. Follow its instructions. To trigger a review manually:
 ```bash
-amussis review --prepare    # then follow your runner's review workflow
+amussis review --run-batches --dry-run   # then follow your agent's review workflow
 ```
 
 ### Phase 2: Plan — triage, then shape the queue
@@ -64,7 +64,7 @@ amussis plan triage --stage reflect --report "comparison against completed work.
 amussis plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
 amussis plan triage --stage organize --report "summary of priorities..."              # after clustering (commands below)
 amussis plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
-amussis plan triage --stage enrich --report "summary of enrichment work done..."      # every cluster step needs --detail (80+ chars incl. a file path), --issue-refs, --effort
+amussis plan triage --stage enrich --report "summary of enrichment work done..."      # every cluster step needs --detail (80+ chars incl. a file path), --issue-refs, --effort, set via `plan cluster update --add-step/--update-step`
 amussis plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
 amussis plan triage --stage sense-check --report "summary of sense-check findings..." # 100+ chars, needs a `## Decision Ledger`
 amussis plan triage --confirm sense-check --attestation "<80+ chars naming a cluster, or describing the verification>"
@@ -152,10 +152,10 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 Four paths to get subjective scores:
 
 - **Local runner (Codex)**: `amussis review --run-batches --runner codex --parallel --scan-after-import` — automated end-to-end.
-- **Local runner (Claude)**: `amussis review --prepare` → launch parallel subagents → `amussis review --import merged.json` — see skill doc overlay for details.
+- **Local runner (Claude)**: `amussis review --run-batches --dry-run` → launch Claude subagents on the printed `prompts/batch-N.md` files, each writing `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import` — durable trusted-internal scores; see the Claude overlay.
 - **Local runner (Rovo Dev)**: `amussis review --run-batches --runner rovodev --parallel --scan-after-import` — automated end-to-end via `acli rovodev run` subprocesses.
 - **Cloud/external**: `amussis review --external-start --external-runner claude` → follow session template → `--external-submit`.
-- **Manual path**: `amussis review --prepare` → review per dimension → `amussis review --import file.json`.
+- **Manual path**: `amussis review --run-batches --dry-run` → review each prompt and write its `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import`. A bare `--import merged.json` imports issues only; `--manual-override --attest "..."` applies provisional scores that reset on the next scan.
 
 **Batch output vs import filenames:** Individual batch outputs from subagents must be named `batch-N.raw.txt` (plain text/JSON content, `.raw.txt` extension). The `.json` filenames in `--import merged.json` or `--import findings.json` refer to the final merged import file, not individual batch outputs. Do not name batch outputs with a `.json` extension.
 
@@ -224,7 +224,7 @@ amussis plan reorder <cluster> top       # move all cluster members at once
 amussis plan reorder <a> <b> top        # mix clusters + findings in one reorder
 amussis plan reorder <pat> before -t X  # position relative to another item/cluster
 amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
-amussis plan resolve <pat>              # mark complete
+amussis plan resolve <pat> --attest "..."   # mark complete (attestation required)
 amussis plan reopen <pat>               # reopen
 amussis backlog                          # broader non-execution backlog
 ```
@@ -255,7 +255,7 @@ amussis directives set review "Use blind packet. Do not anchor on previous score
 amussis directives unset execute       # remove a directive
 ```
 
-Available phases: `execute`, `review`, `triage`, `workflow`, `scan` (and fine-grained variants like `review_initial`, `triage_postflight`, etc.).
+Available phases: `assessment`, `execute`, `postflight`, `review`, `review_initial`, `scan`, `triage`, `workflow`. `postflight` is the catch-all for planning-phase transitions that have no directive of their own.
 
 ### Quick reference
 
@@ -264,9 +264,9 @@ amussis next --count 5                         # top 5 execution items
 amussis next --cluster <name>                  # drill into a cluster
 amussis backlog --count 5                      # top 5 backlog items outside execution
 amussis show <pattern>                         # filter by file/detector/ID
-amussis show --status open                     # all open findings
+amussis show '*' --status open --no-budget     # all open findings (bypasses the noise budget)
 amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
-amussis exclude <path>                         # exclude a directory from scanning
+amussis exclude <path> --attest "I reviewed <path>; not gaming the score"  # exclude a directory from scanning
 amussis config show                            # show all config including excludes
 amussis config set test_roots 'apps/*/__tests__/**' # additional test-zone globs outside the scan path; coverage is static mapping and never runs tests
 amussis scan --path . --reset-subjective       # reset subjective baseline to 0
