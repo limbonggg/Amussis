@@ -62,6 +62,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bandit partial results no longer claim "checks were skipped" when findings
   were imported; skips are only reported on total failure.
 - The score-freeze reminder no longer contradicts import-time score movement.
+- Scan output no longer promises objective work that `amussis next` does not
+  serve: the top action and workflow nudge name the queue's actually-served
+  head (for example the initial subjective review on a fresh scan).
 - `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
   resolves CLI flag, then an explicitly configured path, then the environment
   variable, so a schema-default fill can no longer shadow the operator's

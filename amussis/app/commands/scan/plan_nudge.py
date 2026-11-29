@@ -15,8 +15,9 @@ from amussis.app.commands.helpers.queue_progress import (
     score_display_mode,
 )
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
-from amussis.base.output.terminal import colorize
+from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.plan_state import load_plan
+from amussis.intelligence.narrative.served_queue import subjective_review_head
 
 _logger = logging.getLogger(__name__)
 
@@ -44,6 +45,21 @@ def print_plan_workflow_nudge(state: dict) -> None:
     remaining = breakdown.objective_backlog
     noun = "item" if remaining == 1 else "items"
     count = f"{remaining} objective {noun} remaining. " if remaining > 0 else ""
+    # "Score is frozen until the objective queue is clear" is true here, but
+    # the next sentence must not promise that `next` begins with that objective
+    # work: on a fresh boundary the queue serves the initial subjective review
+    # first.  Name the served head so the reminder and `next` agree.
+    review_head = subjective_review_head(state, plan)
+    if review_head is not None:
+        summary = safe_display(str(review_head.get("summary", "")), limit=0)
+        print(
+            colorize(
+                f"  Workflow: {count}Score is frozen until the objective queue is"
+                f" clear — `amussis next` starts with: {summary or 'subjective review'}.",
+                "dim",
+            )
+        )
+        return
     print(
         colorize(
             f"  Workflow: {count}Score is frozen until the objective queue is"

@@ -30,6 +30,7 @@ from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.planning import scorecard_projection as scorecard_projection_mod
+from amussis.intelligence.narrative.served_queue import subjective_review_head
 
 from . import presentation as presentation_mod
 from .text import build_workflow_guide
@@ -260,7 +261,11 @@ def _print_workflow_guide(state: StateModel, dim_scores: dict[str, Any]) -> None
     print()
 
 
-def _print_narrative_status(narrative: dict[str, Any] | None) -> None:
+def _print_narrative_status(
+    narrative: dict[str, Any] | None,
+    state: StateModel | None = None,
+    plan: dict[str, Any] | None = None,
+) -> None:
     if not narrative:
         return
 
@@ -273,8 +278,22 @@ def _print_narrative_status(narrative: dict[str, Any] | None) -> None:
     if hint:
         print(f"Strategy: {hint}")
     if actions:
-        top = actions[0]
-        print(f"Top action: `{top['command']}` — {top['description']}")
+        # The narrative ranks actions by score impact, which is not the
+        # execution queue's serving order.  On a fresh boundary the queue
+        # serves the initial subjective review first, so a top action naming
+        # an objective fix would direct the agent at work `next` does not
+        # serve yet.  Describe the served head instead when it is review work.
+        review_head = (
+            subjective_review_head(state, plan)
+            if state is not None and plan
+            else None
+        )
+        if review_head is not None:
+            summary = safe_display(str(review_head.get("summary", "")), limit=0)
+            print(f"Top action: `amussis next` — {summary or 'subjective review'}")
+        else:
+            top = actions[0]
+            print(f"Top action: `{top['command']}` — {top['description']}")
     print()
 
 
@@ -310,7 +329,7 @@ def print_llm_summary(
         return
 
     _print_llm_header()
-    plan_snapshot, has_plan = _load_living_plan_snapshot()
+    plan_snapshot, has_plan, living_plan = _load_living_plan_snapshot()
 
     if has_plan:
         _print_living_plan_notice(plan_snapshot)
@@ -336,7 +355,7 @@ def print_llm_summary(
         print("`amussis backlog` for broader backlog discovery, and `amussis plan` for plan details.")
     else:
         _print_workflow_guide(state, dim_scores)
-    _print_narrative_status(narrative)
+    _print_narrative_status(narrative, state, living_plan)
     _print_badge_hint(badge_path)
     print("─" * 60)
 
@@ -372,7 +391,9 @@ def _print_llm_header() -> None:
     print("The goal is to maximize strict scores. Never skip the scores.\n")
 
 
-def _load_living_plan_snapshot() -> tuple[dict[str, object], bool]:
+def _load_living_plan_snapshot() -> tuple[
+    dict[str, object], bool, dict[str, Any] | None
+]:
     fallback: dict[str, object] = {
         "queue_order": [],
         "clusters": {},
@@ -382,7 +403,7 @@ def _load_living_plan_snapshot() -> tuple[dict[str, object], bool]:
     try:
         loaded_plan = load_plan()
     except PLAN_LOAD_EXCEPTIONS:
-        return fallback, False
+        return fallback, False, None
     if not isinstance(loaded_plan, dict):
         loaded_plan = {}
     loaded_plan.setdefault("queue_order", [])
@@ -402,7 +423,7 @@ def _load_living_plan_snapshot() -> tuple[dict[str, object], bool]:
         "active_cluster": active if isinstance(active, str) and active else None,
     }
     has_plan = bool(snapshot["queue_order"] or snapshot["clusters"] or snapshot["skipped"])
-    return snapshot, has_plan
+    return snapshot, has_plan, loaded_plan
 
 
 def _print_living_plan_notice(plan_snapshot: dict[str, object]) -> None:
