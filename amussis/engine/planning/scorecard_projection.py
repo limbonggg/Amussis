@@ -149,6 +149,11 @@ def all_subjective_entries(
                 "stale": stale,
                 "dimension_key": dim_key,
                 "cli_keys": scorecard_dimension_cli_keys(name, data),
+                # Structural fact of an aggregate row: the names it stands
+                # for. The display suffix reports the count; carrying it
+                # through both projections keeps that disclosure from being
+                # lost when the raw detector payload is dropped.
+                "components": list(coerce_sequence(assessment_meta.get("components"))),
             }
         )
     return entries
@@ -218,6 +223,11 @@ def scorecard_subjective_entries(
                 "stale": stale,
                 "dimension_key": dim_key,
                 "cli_keys": scorecard_dimension_cli_keys(name, data),
+                # Structural fact of an aggregate row: the names it stands
+                # for. The display suffix reports the count; carrying it
+                # through both projections keeps that disclosure from being
+                # lost when the raw detector payload is dropped.
+                "components": list(coerce_sequence(assessment_meta.get("components"))),
             }
         )
     return entries

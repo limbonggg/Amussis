@@ -176,16 +176,18 @@ def _detector_names_hint() -> str:
 def resolve_show_scope(args: object) -> tuple[str, str, str | None]:
     """Resolve pattern/status/scope for a show invocation.
 
-    A missing pattern is a usage error: raise ``CommandError`` so the CLI
-    funnel reports it on stderr with exit code 2. Printing here would put
-    prose on stdout, the payload channel (PLAN-D §4.7).
+    A missing pattern is a usage error unless ``--chronic`` was given, in
+    which case the scope stays ``None`` — chronic selects reopeners by
+    ``reopen_count``, not by pattern. The old code echoed a literal
+    ``"<chronic>"`` placeholder here and the no-match renderer printed
+    "No open issues matching: <chronic>", a dead token presented as a
+    pattern the user typed.
     """
     chronic = getattr(args, "chronic", False)
     pattern = args.pattern
     status_filter = "open" if chronic else getattr(args, "status", "open")
     if chronic:
-        scope = pattern
-        return pattern or "<chronic>", status_filter, scope
+        return pattern or "", status_filter, pattern
     if not pattern:
         raise CommandError(
             "Pattern required (or use --chronic). Try: amussis show --help",

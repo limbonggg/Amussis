@@ -19,6 +19,30 @@ from amussis.engine._plan.triage.protection import (
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
+# Generated cluster descriptions carry a count that a prune invalidates.
+# Only these two engine-authored templates are ever rewritten; a user-authored
+# description ("Fix 5 hotspots in the parser module") must keep its numbers.
+_REVIEW_DESCRIPTION_TEMPLATES = (
+    ("Initial review of ", " unscored subjective dimensions"),
+    ("Re-review ", " stale subjective dimensions"),
+    ("Consider re-reviewing ", " dimensions under target score"),
+)
+
+
+def refresh_generated_description(description: str, count: int) -> str:
+    """Refresh the leading count in a generated cluster description.
+
+    Returns the description unchanged when it is not one of the engine's
+    generated templates — user-authored text is never rewritten.
+    """
+    for prefix, suffix in _REVIEW_DESCRIPTION_TEMPLATES:
+        middle = description.removeprefix(prefix).removesuffix(suffix)
+        if middle == description or not middle.isdigit():
+            continue
+        if f"{prefix}{middle}{suffix}" == description:
+            return f"{prefix}{count}{suffix}"
+    return description
+
 
 @dataclass
 class ReviewImportSyncResult:
@@ -169,6 +193,15 @@ def _prune_stale_review_ids_from_plan(
         cluster["issue_ids"] = [
             issue_id for issue_id in issue_ids if issue_id not in stale_set
         ]
+        # Keep the rendered description consistent with the shrunken cluster
+        # — but only for the *generated* templates ("Initial review of N …",
+        # "Re-review N …"). A user-authored description ("Fix 5 hotspots…")
+        # must never have its numbers rewritten by a prune.
+        description = cluster.get("description")
+        if isinstance(description, str):
+            cluster["description"] = refresh_generated_description(
+                description, len(cluster["issue_ids"])
+            )
 
     return stale_ids
 
@@ -244,4 +277,8 @@ def sync_plan_after_review_import(
     )
 
 
-__all__ = ["ReviewImportSyncResult", "sync_plan_after_review_import"]
+__all__ = [
+    "ReviewImportSyncResult",
+    "refresh_generated_description",
+    "sync_plan_after_review_import",
+]

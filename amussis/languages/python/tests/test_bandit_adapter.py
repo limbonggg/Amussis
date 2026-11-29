@@ -292,6 +292,15 @@ def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeou
     assert result.files_scanned == 1
     assert len(result.entries) == 1
 
+    # Batch 1 was scanned and its finding survived; the coverage text must say
+    # incomplete, not "checks were skipped this scan".
+    assert result.status.partial is True
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert "skipped" not in coverage.summary, coverage.summary
+    assert "partial" in coverage.summary
+    assert "batch 2/2" in coverage.summary
+
 
 def test_detect_with_bandit_discovered_files_skips_subprocess_for_empty_input(monkeypatch):
     def _unexpected_run(*_args, **_kwargs):
@@ -325,6 +334,60 @@ def test_detect_with_bandit_discovered_files_marks_bandit_errors_as_reduced_cove
     assert result.status.state == "error"
     assert result.status.detail == "batch 1/1: bandit reported 1 file error(s)"
     assert result.status.coverage() is not None
+
+
+def test_partial_bandit_run_reports_incomplete_coverage_not_skipped(
+    monkeypatch, tmp_path
+):
+    """Per-file errors still produce entries for the files that scanned.
+
+    Rendering "bandit failed to execute — Python-specific security checks were
+    skipped this scan" beside emitted findings under-reports the run: bandit
+    executed and returned a report; only some files were missed.
+    """
+    broken = tmp_path / "broken.py"
+    good = tmp_path / "good.py"
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "errors": [{"filename": str(broken), "reason": "syntax error"}],
+                "metrics": {str(good): {"loc": 3}},
+                "results": [
+                    {
+                        "filename": str(good),
+                        "test_id": "B602",
+                        "issue_severity": "HIGH",
+                        "issue_confidence": "HIGH",
+                        "issue_text": "subprocess call with shell=True",
+                        "line_number": 2,
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(
+        adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted()
+    )
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[broken, good])
+
+    assert result.status.state == "error"
+    assert result.status.partial is True
+    assert result.entries, "the scanned file's finding must survive"
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert "skipped" not in coverage.summary, coverage.summary
+    assert "partial" in coverage.summary
+    assert "file error(s)" in coverage.summary
+
+    # A run that produced nothing keeps the full-failure wording.
+    failed = adapter_mod.BanditRunStatus(
+        state="error", detail="bandit exited with status 1"
+    )
+    failed_coverage = failed.coverage()
+    assert failed_coverage is not None
+    assert "skipped" in failed_coverage.summary
 
 
 def test_detect_with_bandit_discovered_files_rejects_empty_output(monkeypatch, tmp_path):

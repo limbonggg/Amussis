@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
+from amussis.engine._plan.constants import (
+    SUBJECTIVE_PREFIX,
+    WORKFLOW_DEFERRED_DISPOSITION_ID,
+    WORKFLOW_RUN_SCAN_ID,
+)
 from amussis.engine._plan.commit_tracking import (
     add_uncommitted_issues,
     commit_tracking_summary,
@@ -69,9 +74,12 @@ __all__ = [
     "PolicyLoadResult",
     "PlanModel",
     "SkipEntry",
+    "SUBJECTIVE_PREFIX",
     "SupersededEntry",
     "VALID_EPIC_DIRECTIONS",
     "VALID_SKIP_KINDS",
+    "WORKFLOW_DEFERRED_DISPOSITION_ID",
+    "WORKFLOW_RUN_SCAN_ID",
     "add_rule",
     "add_uncommitted_issues",
     "cluster_issue_ids",

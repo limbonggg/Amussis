@@ -80,9 +80,9 @@ def print_review_quality(quality: object, *, colorize_fn) -> None:
     print(
         colorize_fn(
             "  Review quality: "
-            f"dimension coverage {float(coverage):.2f}, "
-            f"evidence density {float(density):.2f}, "
-            f"high-score-missing-issue-note {int(high_missing_issue_note or 0)}"
+            f"dimension coverage {float(coverage):.2f} (mean of batch values), "
+            f"evidence density {float(density):.2f} (mean of batch values), "
+            f"high-score-missing-issue-note {int(high_missing_issue_note or 0)} (total)"
             "",
             "dim",
         )

@@ -401,6 +401,62 @@ class TestScorecardDimensionDisplay:
         assert combined["strict"] == 70.0
         assert combined["failing"] == 3
 
+    def test_collapse_elegance_names_components_and_suffix_reports_them(self, capsys):
+        """The rendered aggregate row must say it stands for three components.
+
+        A collapsed "Elegance 80.0" beside three per-row elegance dimensions is
+        an unexplained average. Pinned through
+        ``show_scorecard_subjective_measures`` — the previous version fed the
+        collapse helper's ``detectors`` payload straight to the suffix, so it
+        stayed green while the real projection dropped that payload.
+        """
+        from amussis.app.commands.scan.reporting.dimensions import (
+            show_scorecard_subjective_measures,
+        )
+
+        state = {
+            "dimension_scores": {
+                "High elegance": _mk_dim(80, strict=70, failing=1),
+                "Mid elegance": _mk_dim(60, strict=50, failing=2),
+                "Low elegance": _mk_dim(100, strict=90, failing=0),
+            }
+        }
+        show_scorecard_subjective_measures(state)
+        elegance_line = next(
+            line for line in capsys.readouterr().out.splitlines() if "Elegance" in line
+        )
+        assert "[3 components]" in elegance_line
+
+        # Components is structural, [unassessed] is state: an aggregate with an
+        # unassessed component discloses both, so the re-review target stays
+        # named even though the aggregate score is not a real measurement.
+        low = _mk_dim(0, strict=0, failing=0, checks=0)
+        low["detectors"]["subjective_assessment"]["placeholder"] = True
+        state = {
+            "dimension_scores": {
+                "High elegance": _mk_dim(80, strict=70, failing=1),
+                "Mid elegance": _mk_dim(60, strict=50, failing=2),
+                "Low elegance": low,
+            }
+        }
+        show_scorecard_subjective_measures(state)
+        elegance_line = next(
+            line
+            for line in capsys.readouterr().out.splitlines()
+            if "Elegance" in line
+        )
+        assert "[3 components] [unassessed]" in elegance_line
+
+        # A non-aggregate row carries no components and keeps the plain suffix.
+        state = {"dimension_scores": {"Naming quality": _mk_dim(80)}}
+        show_scorecard_subjective_measures(state)
+        naming_line = next(
+            line
+            for line in capsys.readouterr().out.splitlines()
+            if "Naming quality" in line
+        )
+        assert "components" not in naming_line
+
     def test_limit_scorecard_dimensions_python_drops_highest_score_extra(self):
         """When budget forces truncation, extras are sorted ascending by score
         so the lowest-score (worst) dimensions are shown first."""

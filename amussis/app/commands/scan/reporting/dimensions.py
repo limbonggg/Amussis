@@ -117,6 +117,14 @@ def scorecard_dimension_entries(
                 "not_scanned": not_scanned,
                 "carried_forward": carried_forward,
                 "cli_keys": cli_keys,
+                # Aggregate rows (collapsed Elegance) name the dimensions
+                # they stand for; the suffix reports the count so a combined
+                # score is never an unexplained average.
+                "components": (
+                    list(subjective_meta.get("components", []))
+                    if subjective_meta
+                    else []
+                ),
             }
         )
     return entries
@@ -178,13 +186,25 @@ def _scorecard_heading_style(entries: list[dict]) -> str:
 
 
 def _scorecard_entry_suffix(entry: dict) -> str:
+    """Suffix disclosing aggregate structure and assessment state.
+
+    Components are structural (this row stands for N dimensions) and stay
+    visible even when the aggregate is unassessed, because the re-review
+    command targets those components; the state marker then says the score is
+    not a real measurement. A carried-forward row is not this scan's reading at
+    all, so its prior-scan marker stays exclusive.
+    """
     if entry.get("carried_forward"):
         return colorize("  ⟲ prior scan", "dim")
+    parts: list[str] = []
+    components = entry.get("components")
+    if isinstance(components, list) and components:
+        parts.append(colorize(f"[{len(components)} components]", "dim"))
     if entry.get("placeholder"):
-        return colorize("  [unassessed]", "yellow")
-    if entry.get("stale"):
-        return colorize("  [stale — re-review]", "yellow")
-    return ""
+        parts.append(colorize("[unassessed]", "yellow"))
+    elif entry.get("stale"):
+        parts.append(colorize("[stale — re-review]", "yellow"))
+    return ("  " + " ".join(parts)) if parts else ""
 
 
 def _stale_subjective_followup(stale_keys: list[str], *, has_open: bool) -> str:

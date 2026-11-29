@@ -184,6 +184,84 @@ def test_reconcile_review_import_prunes_stale_review_ids_even_without_new_ids(
     assert plan["clusters"]["manual/objective"]["issue_ids"] == ["smells::keep"]
 
 
+def test_reconcile_review_import_refreshes_cluster_description_after_prune() -> None:
+    """Pruning stale review IDs must refresh the rendered cluster count.
+
+    A cluster description like "Initial review of 2 unscored subjective
+    dimensions" names a count; pruning a stale ID from ``issue_ids`` without
+    refreshing the description leaves the plan claiming 2 where 1 remains —
+    the same asymmetry fixed in
+    app/commands/review/importing/plan_sync.py::_prune_covered_subjective_ids_from_plan.
+    """
+    stale = "review::src/gone.py::holistic"
+    live = "review::src/kept.py::holistic"
+    plan = {
+        "queue_order": [live, stale],
+        "clusters": {
+            "auto/initial-review": {
+                "issue_ids": [live, stale],
+                "description": "Initial review of 2 unscored subjective dimensions",
+            }
+        },
+    }
+    state = {
+        "issues": {
+            live: {"id": live, "detector": "review", "status": "open"}
+        }
+    }
+    state["work_items"] = state["issues"]
+
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is not None
+    assert result.stale_pruned_from_queue == [stale]
+    cluster = plan["clusters"]["auto/initial-review"]
+    assert cluster["issue_ids"] == [live]
+    # The stale "2" is refreshed to the live member count.
+    assert cluster["description"] == "Initial review of 1 unscored subjective dimensions"
+    plan_schema_mod.validate_plan(plan)
+
+
+def test_reconcile_review_import_never_rewrites_user_cluster_description() -> None:
+    """A prune must refresh generated-template counts, never user-authored text.
+
+    ``plan cluster --description "Fix 5 hotspots in the parser module"`` is
+    user-owned prose whose numbers are the user's. A first cut refreshed the
+    first number in ANY description, silently rewriting it to "Fix 1
+    hotspots…". Only the engine's two generated templates ("Initial review of
+    N unscored subjective dimensions", "Re-review N stale subjective
+    dimensions") carry a prune-invalidated count.
+    """
+    stale = "review::src/gone.py::holistic"
+    live = "review::src/kept.py::holistic"
+    user_desc = "Fix 5 hotspots in the parser module"
+    plan = {
+        "queue_order": [live, stale],
+        "clusters": {
+            "manual/hotspots": {
+                "issue_ids": [live, stale],
+                "description": user_desc,
+            }
+        },
+    }
+    state = {"issues": {live: {"id": live, "detector": "review", "status": "open"}}}
+    state["work_items"] = state["issues"]
+
+    result = reconcile_import_mod.sync_plan_after_review_import(
+        plan, state, inject_triage=False
+    )
+
+    assert result is not None
+    assert result.stale_pruned_from_queue == [stale]
+    cluster = plan["clusters"]["manual/hotspots"]
+    assert cluster["issue_ids"] == [live]
+    assert cluster["description"] == user_desc, (
+        "a prune must never rewrite a user-authored description"
+    )
+
+
 def test_reconcile_review_import_prunes_stale_triage_recovery_metadata(
     monkeypatch,
 ) -> None:

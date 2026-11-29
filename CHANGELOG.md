@@ -51,6 +51,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the living plan has no live queue work (for example after skipping the last
   queued item); the Backlog section omits work the execution sections already
   render, while the User-Ordered Queue's priority view is unchanged.
+- `show subjective` renders real open subjective work (assessment requests
+  plus review findings matched by canonical dimension key) instead of "No
+  open issues matching: subjective"; `show --chronic` with no reopeners
+  prints an honest empty state instead of a `<chronic>` token.
+- Review-import pruning refreshes engine-generated cluster descriptions on
+  both prune paths while never rewriting user-authored text.
+- Aggregated Elegance scorecard rows disclose their component count through
+  the real projection; review-quality summaries label batch means and totals.
+- Bandit partial results no longer claim "checks were skipped" when findings
+  were imported; skips are only reported on total failure.
+- The score-freeze reminder no longer contradicts import-time score movement.
 - `AMUSSIS_BADGE_PATH` now moves badge output as documented. The badge path
   resolves CLI flag, then an explicitly configured path, then the environment
   variable, so a schema-default fill can no longer shadow the operator's

@@ -899,6 +899,41 @@ def test_reveal_shows_frozen_when_objective_remains(capsys):
     assert "Objective queue complete" not in output
 
 
+def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
+    """A live score that moved since plan start must not sit above "will not update".
+
+    Measured: a review import recomputes strict immediately, so the block shows
+    ``Score: strict 82.8/100 (plan start: 97.1, -14.3)`` while the old guidance
+    sentence claimed the score would not update until a scan. The guidance now
+    names what actually locks in: the final verified measurement at scan time.
+    """
+    plan = {"plan_start_scores": {"strict": 97.1}}
+    breakdown = QueueBreakdown(
+        queue_total=2, subjective=2, lifecycle_phase="review_initial", objective_backlog=3
+    )
+    state = {"last_scan": "2026-01-02", "strict_score": 82.8}
+    with patch(
+        "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",
+        return_value=breakdown,
+    ):
+        print_execution_or_reveal(state, MagicMock(), plan)
+    output = capsys.readouterr().out
+    assert "Score: strict 82.8/100 (plan start: 97.1, -14.3)" in output
+    assert "Score will not update until" not in output
+    assert "final verified score is measured" in output
+
+    # Without movement the original, accurate sentence remains.
+    with patch(
+        "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",
+        return_value=breakdown,
+    ):
+        print_execution_or_reveal(
+            {"last_scan": "2026-01-02", "strict_score": 97.1}, MagicMock(), plan
+        )
+    unchanged = capsys.readouterr().out
+    assert "Score will not update until the queue is clear" in unchanged
+
+
 def test_reveal_uses_live_path_when_queue_empty():
     plan = {"plan_start_scores": {"strict": 80.0}}
     mock_mod = _mock_score_update_module()

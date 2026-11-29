@@ -129,3 +129,67 @@ def test_plan_skipped_section_renders_a_complete_entry() -> None:
     assert "      Reason: blocked" in lines
     assert "      Note: see #42" in lines
     assert "      Review after: scan 8" in lines
+
+
+def test_plan_skipped_header_counts_only_rendered_user_kinds() -> None:
+    """A system skip (``triaged_out``) has no section, so it must not be counted.
+
+    Measured defect: ``## Skipped (3 items)`` rendered two entries (the third
+    was a system-kind skip collected but never shown), overstating the total.
+    """
+    plan = {
+        "skipped": {
+            "user-temp": {"kind": "temporary"},
+            "user-wontfix": {"kind": "permanent"},
+            "sys-triaged": {"kind": "triaged_out", "reason": "auto-resolved"},
+        }
+    }
+
+    lines = render_sections.plan_skipped_section([], plan)
+
+    assert "## Skipped (2 items)" in lines
+    assert not any("Skipped (3 items)" in line for line in lines)
+    assert not any("sys-triaged" in line for line in lines)
+
+
+def test_system_skipped_queued_id_falls_through_to_ghost_disclosure() -> None:
+    """A queued ID skipped by a system kind is shown by *some* surface.
+
+    The Skipped section renders user kinds only; subtracting every skipped ID
+    from the ordering set dropped a ``triaged_out`` member from every surface.
+    It must be named in the ghost-ID disclosure instead.
+    """
+    queued = "smells::src/a.py::gone"
+    plan = {
+        "queue_order": [queued],
+        "skipped": {queued: {"kind": "triaged_out", "reason": "auto-resolved"}},
+    }
+
+    lines = render_sections.plan_user_ordered_section([], plan)
+    text = "\n".join(lines)
+
+    assert queued in text
+    assert "*1 queued ID(s) not shown" in text
+
+
+def test_user_skipped_queued_id_is_covered_by_skipped_section() -> None:
+    """A user-kind skip is rendered by the Skipped section, not as a ghost.
+
+    The section must still render (a second, unskipped missing ID forces the
+    disclosure path), and the user-skipped ID must be absent from the ghost
+    list while the other missing ID is named.
+    """
+    skipped_id = "smells::src/a.py::kept"
+    missing_id = "smells::src/b.py::missing"
+    plan = {
+        "queue_order": [skipped_id, missing_id],
+        "skipped": {skipped_id: {"kind": "temporary"}},
+    }
+
+    lines = render_sections.plan_user_ordered_section([], plan)
+    text = "\n".join(lines)
+
+    assert "## User-Ordered Queue (0 items)" in text
+    assert "*1 queued ID(s) not shown" in text
+    assert missing_id in text
+    assert skipped_id not in text

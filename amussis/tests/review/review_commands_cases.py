@@ -166,6 +166,28 @@ class TestBatchDimensionCoverageNotices:
         assert "Still missing: type_safety" in out
         assert "--path src --dimensions type_safety" in out
 
+    def test_review_quality_line_discloses_batch_locality(self, capsys):
+        """Merged quality values are batch means/totals, not repository truth.
+
+        The two means and the count are aggregated over the batches that ran,
+        so the line must label the aggregation; printing bare numbers reads as
+        a whole-repo measurement.
+        """
+        review_scope_mod.print_review_quality(
+            {
+                "dimension_coverage": 0.92,
+                "evidence_density": 2.31,
+                "high_score_missing_issue_note": 4,
+            },
+            colorize_fn=lambda text, _tone: text,
+        )
+
+        assert capsys.readouterr().out == (
+            "  Review quality: dimension coverage 0.92 (mean of batch values), "
+            "evidence density 2.31 (mean of batch values), "
+            "high-score-missing-issue-note 4 (total)\n"
+        )
+
     def test_trusted_import_gate_ignores_unselected_dimensions(self):
         review_scope_mod.enforce_trusted_import_coverage_gate(
             missing_dims=["type_safety"],

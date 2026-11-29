@@ -449,6 +449,280 @@ class TestCmdShowBackendIntegration:
         assert queue_options.chronic is True
         assert queue_options.status == "open"
 
+    def test_show_subjective_lists_requests_and_open_subjective_findings(
+        self, monkeypatch, capsys
+    ):
+        """`show subjective` must display open subjective work, not a dead literal.
+
+        ``review::`` findings on subjective dimensions and
+        ``subjective_review::`` assessment requests are exactly the work the
+        view advertises; neither matches the literal scope ``subjective``.
+        """
+        review_id = "review::src/a.py::x"
+        request_id = "subjective_review::.::naming_quality"
+        self._patch_common(
+            monkeypatch,
+            state={
+                "last_scan": "2026-01-01",
+                "scan_path": ".",
+                "issues": {
+                    review_id: {
+                        "id": review_id,
+                        "detector": "review",
+                        "status": "open",
+                        "file": "src/a.py",
+                        "tier": 2,
+                        "confidence": "high",
+                        "summary": "Rename local helper",
+                        "detail": {"dimension": "naming_quality"},
+                    },
+                    request_id: {
+                        "id": request_id,
+                        "detector": "subjective_review",
+                        "status": "open",
+                        "file": ".",
+                        "tier": 1,
+                        "confidence": "high",
+                        "summary": "Assess naming quality",
+                        "detail": {"dimension": "naming_quality"},
+                    },
+                },
+                "dimension_scores": {
+                    "Naming quality": {
+                        "score": 82.0,
+                        "strict": 80.0,
+                        "failing": 0,
+                        "detectors": {"subjective_assessment": {}},
+                    },
+                },
+            },
+        )
+        args = SimpleNamespace(
+            pattern="subjective",
+            status="open",
+            chronic=False,
+            code=False,
+            top=20,
+            output=None,
+            lang=None,
+            path=".",
+            notes=None,
+        )
+        cmd_show(args)
+        out = capsys.readouterr().out
+        assert "No open issues matching" not in out
+        assert review_id in out
+        assert request_id in out
+
+    def test_show_subjective_matches_canonical_dimension_key_not_display_slug(
+        self, monkeypatch, capsys
+    ):
+        """A display key ("High elegance") must match its canonical key.
+
+        Review findings carry the canonical dimension key
+        (``high_level_elegance``). The view used to slug the ``dimension_scores``
+        display name into ``high_elegance``, so every finding on that dimension
+        vanished and the view claimed there was no open subjective work.
+        """
+        review_id = "review::src/a.py::x"
+        self._patch_common(
+            monkeypatch,
+            state={
+                "last_scan": "2026-01-01",
+                "scan_path": ".",
+                "issues": {
+                    review_id: {
+                        "id": review_id,
+                        "detector": "review",
+                        "status": "open",
+                        "file": "src/a.py",
+                        "tier": 2,
+                        "confidence": "high",
+                        "summary": "Naming boundary is misleading",
+                        "detail": {"dimension": "high_level_elegance"},
+                    },
+                },
+                "dimension_scores": {
+                    "High elegance": {
+                        "score": 82.0,
+                        "strict": 80.0,
+                        "failing": 0,
+                        "checks": 10,
+                        "detectors": {
+                            "subjective_assessment": {
+                                "dimension_key": "high_level_elegance"
+                            }
+                        },
+                    },
+                },
+            },
+        )
+        args = SimpleNamespace(
+            pattern="subjective",
+            status="open",
+            chronic=False,
+            code=False,
+            top=20,
+            output=None,
+            lang=None,
+            path=".",
+            notes=None,
+        )
+        cmd_show(args)
+        out = capsys.readouterr().out
+        assert "No open subjective work" not in out
+        assert review_id in out
+
+    def test_show_subjective_review_is_narrow(self, monkeypatch, capsys):
+        """`show subjective_review` shows assessment requests only, not review findings."""
+        review_id = "review::src/a.py::x"
+        request_id = "subjective_review::.::naming_quality"
+        self._patch_common(
+            monkeypatch,
+            state={
+                "last_scan": "2026-01-01",
+                "scan_path": ".",
+                "issues": {
+                    review_id: {
+                        "id": review_id,
+                        "detector": "review",
+                        "status": "open",
+                        "file": "src/a.py",
+                        "tier": 2,
+                        "confidence": "high",
+                        "summary": "Rename local helper",
+                        "detail": {"dimension": "naming_quality"},
+                    },
+                    request_id: {
+                        "id": request_id,
+                        "detector": "subjective_review",
+                        "status": "open",
+                        "file": ".",
+                        "tier": 1,
+                        "confidence": "high",
+                        "summary": "Assess naming quality",
+                        "detail": {"dimension": "naming_quality"},
+                    },
+                },
+                "dimension_scores": {
+                    "Naming quality": {
+                        "score": 82.0,
+                        "strict": 80.0,
+                        "failing": 0,
+                        "detectors": {"subjective_assessment": {}},
+                    },
+                },
+            },
+        )
+        args = SimpleNamespace(
+            pattern="subjective_review",
+            status="open",
+            chronic=False,
+            code=False,
+            top=20,
+            output=None,
+            lang=None,
+            path=".",
+            notes=None,
+        )
+        cmd_show(args)
+        out = capsys.readouterr().out
+        assert request_id in out
+        assert review_id not in out
+
+    def test_show_chronic_header_omits_empty_pattern(self, monkeypatch, capsys):
+        """A pattern-less chronic view must not print "issues matching ''"."""
+        self._patch_common(
+            monkeypatch,
+            state={"last_scan": "2026-01-01", "issues": {}, "scan_path": "."},
+        )
+        monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
+
+        def fake_queue(_state, **_kwargs):
+            return {
+                "items": [
+                    {
+                        "id": "smells::src/a.py::x",
+                        "kind": "issue",
+                        "detector": "smells",
+                        "file": "src/a.py",
+                        "tier": 3,
+                        "confidence": "medium",
+                        "summary": "X",
+                        "detail": {},
+                        "status": "open",
+                    }
+                ]
+            }
+
+        monkeypatch.setattr(show_scope_mod, "build_work_queue", fake_queue)
+        args = SimpleNamespace(
+            pattern=None,
+            status="open",
+            chronic=True,
+            code=False,
+            top=20,
+            output=None,
+            lang=None,
+            path=".",
+        )
+        cmd_show(args)
+        out = capsys.readouterr().out
+        assert "1 open issues\n" in out
+        assert "matching ''" not in out
+
+    def test_show_header_discloses_hidden_matches(self, monkeypatch, capsys):
+        """With a noise budget hiding matches, the header states surfaced of total.
+
+        Rendered before the fix: ``1 open issues matching 'smells'`` above
+        ``2 hidden`` — the header claimed a population smaller than the one
+        that actually matched.
+        """
+        self._patch_common(
+            monkeypatch,
+            state={"last_scan": "2026-01-01", "issues": {}, "scan_path": "."},
+        )
+        monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
+        items = [
+            {
+                "id": f"smells::src/a{i}.py::x",
+                "kind": "issue",
+                "detector": "smells",
+                "file": f"src/a{i}.py",
+                "tier": 3,
+                "confidence": "medium",
+                "summary": "X",
+                "detail": {},
+                "status": "open",
+            }
+            for i in range(3)
+        ]
+        monkeypatch.setattr(
+            show_scope_mod, "build_work_queue", lambda _state, **_k: {"items": items}
+        )
+        monkeypatch.setattr(
+            state_mod, "resolve_issue_noise_settings", lambda _cfg: (1, 0, None)
+        )
+        monkeypatch.setattr(
+            state_mod,
+            "apply_issue_noise_budget",
+            lambda matches, **_k: (matches[:1], {"smells": 2}),
+        )
+        args = SimpleNamespace(
+            pattern="smells",
+            status="open",
+            chronic=False,
+            code=False,
+            top=20,
+            output=None,
+            lang=None,
+            path=".",
+        )
+        cmd_show(args)
+        out = capsys.readouterr().out
+        assert "1 of 3 open issues matching 'smells'" in out
+        assert "(2 hidden by noise budget)" in out
+
     def test_show_subjective_renders_dashboard(self, monkeypatch, capsys):
         self._patch_common(
             monkeypatch,
@@ -729,8 +1003,13 @@ class TestResolveShowScope:
         assert resolve_show_scope(args) == ("src/a.py", "all", "src/a.py")
 
     def test_chronic_without_pattern_uses_sentinel(self):
+        """No pattern + --chronic resolves to an empty pattern, not a token.
+
+        The old ``"<chronic>"`` placeholder leaked into the no-match line as
+        "No open issues matching: <chronic>" — a token the user never typed.
+        """
         args = SimpleNamespace(pattern=None, status="all", chronic=True)
-        assert resolve_show_scope(args) == ("<chronic>", "open", None)
+        assert resolve_show_scope(args) == ("", "open", None)
 
     def test_chronic_with_pattern_keeps_scope(self):
         args = SimpleNamespace(pattern="smells", status="all", chronic=True)

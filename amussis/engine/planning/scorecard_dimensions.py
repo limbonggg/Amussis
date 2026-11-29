@@ -151,6 +151,9 @@ def collapse_elegance_dimensions(
     combined_entry["detectors"]["subjective_assessment"]["placeholder"] = any(
         placeholder_flags
     )
+    combined_entry["detectors"]["subjective_assessment"]["components"] = [
+        name for name, _ in elegance_rows
+    ]
     return [*remaining_rows, (label, combined_entry)]
 
 

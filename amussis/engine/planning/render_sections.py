@@ -102,20 +102,36 @@ def plan_user_ordered_section(
 ) -> list[str]:
     """Render the user-ordered queue section, grouped by cluster."""
     queue_order: list[str] = coerce_sequence(plan.get("queue_order"))
-    skipped_ids: set[str] = set(coerce_mapping(plan.get("skipped")).keys())
+    skipped = coerce_mapping(plan.get("skipped"))
     clusters: dict = coerce_mapping(plan.get("clusters"))
 
-    ordered_ids = set(queue_order) - skipped_ids
+    # Only *user* skip kinds render in the Skipped section. A system skip
+    # (``triaged_out`` …) is not rendered anywhere else, so subtracting it from
+    # the ordering set would hide the queued ID from every surface; keep it in
+    # ``ordered_ids`` so the ghost disclosure names it.
+    user_skipped_ids: set[str] = set()
+    system_skipped_ids: set[str] = set()
+    for issue_id, entry in skipped.items():
+        kind = coerce_text(coerce_mapping(entry).get("kind")) or "temporary"
+        if kind in USER_SKIP_KINDS:
+            user_skipped_ids.add(issue_id)
+        else:
+            system_skipped_ids.add(issue_id)
+
+    ordered_ids = set(queue_order) - user_skipped_ids
     if not ordered_ids:
         return []
 
+    # System-skipped IDs never render as work; they are disclosed, not queued.
+    visible_ids = ordered_ids - system_skipped_ids
+
     by_id = {item.get("id"): item for item in items}
-    rendered_ids = [qid for qid in queue_order if qid in by_id and qid in ordered_ids]
+    rendered_ids = [qid for qid in queue_order if qid in by_id and qid in visible_ids]
     ghost_ids = [
         qid
         for qid in queue_order
         if qid in ordered_ids
-        and qid not in by_id
+        and (qid not in by_id or qid in system_skipped_ids)
         and not _id_covered_elsewhere(qid, plan)
     ]
     # Honest count: the body's size. Ghost IDs (queued but unqueueable) stay
@@ -145,7 +161,7 @@ def plan_user_ordered_section(
         members = [
             issue_id
             for issue_id in coerce_sequence(cluster.get("issue_ids"))
-            if issue_id in ordered_ids
+            if issue_id in visible_ids
             and issue_id in by_id
             and effective_cluster.get(issue_id, cluster_name) == cluster_name
         ]
@@ -180,7 +196,7 @@ def plan_user_ordered_section(
     unclustered = [
         issue_id
         for issue_id in queue_order
-        if issue_id in ordered_ids and issue_id not in emitted and issue_id in by_id
+        if issue_id in visible_ids and issue_id not in emitted and issue_id in by_id
     ]
     if unclustered:
         if any(cluster.get("issue_ids") for cluster in clusters.values()):
@@ -196,9 +212,8 @@ def plan_user_ordered_section(
         # Defect (a)/(b) disclosure: a queued ID that no surface renders must
         # be named. Silent absence made the plan lie about its own selection.
         lines.append(
-            f"*{len(ghost_ids)} queued ID(s) not shown (selection rule: only "
-            "items the execution queue can serve render here):* "
-            + ", ".join(f"`{gid}`" for gid in ghost_ids)
+            f"*{len(ghost_ids)} queued ID(s) not shown (no other plan surface "
+            "renders them):* " + ", ".join(f"`{gid}`" for gid in ghost_ids)
         )
         lines.append("")
     return lines
@@ -207,12 +222,17 @@ def plan_user_ordered_section(
 def _id_covered_elsewhere(issue_id: str, plan: dict) -> bool:
     """True when a plan surface other than the user-ordered queue renders *id*.
 
-    Skipped and superseded entries render their ID verbatim, so such IDs are
-    disclosed even without a queue item.
+    Skipped and superseded entries render their ID verbatim — but only
+    *user* skip kinds are rendered by the Skipped section. A system-kind
+    skip (``triaged_out``, ``triage_observe_auto``) is collected but never
+    rendered there, so treating it as covered would drop a queued ID from
+    every surface; those fall through to the ghost-ID disclosure instead.
     """
-    return issue_id in coerce_mapping(plan.get("skipped")) or issue_id in (
-        coerce_mapping(plan.get("superseded"))
-    )
+    skipped = coerce_mapping(plan.get("skipped"))
+    if issue_id in skipped:
+        kind = coerce_text(coerce_mapping(skipped.get(issue_id)).get("kind")) or "temporary"
+        return kind in USER_SKIP_KINDS
+    return issue_id in coerce_mapping(plan.get("superseded"))
 
 
 def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
@@ -223,14 +243,22 @@ def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
 
     by_id = {item.get("id"): item for item in items}
 
+    # The header must count what the body renders: system kinds collected by
+    # ``by_kind.setdefault`` below never reach a section, so counting them
+    # would overstate the skipped total.
+    rendered_count = 0
     by_kind: dict[str, list[str]] = {kind: [] for kind in USER_SKIP_KINDS}
     for issue_id, entry in skipped.items():
         kind = coerce_text(coerce_mapping(entry).get("kind")) or "temporary"
-        by_kind.setdefault(kind, []).append(issue_id)
+        if kind not in by_kind:
+            by_kind[kind] = []
+        by_kind[kind].append(issue_id)
+
+    rendered_count = sum(len(by_kind.get(kind, [])) for kind in USER_SKIP_KINDS)
 
     lines: list[str] = [
         "---",
-        f"## Skipped ({len(skipped)} items)",
+        f"## Skipped ({rendered_count} items)",
         "",
     ]
 

@@ -122,15 +122,29 @@ def render_issues(
     noise_budget: int,
     global_noise_budget: int,
     budget_warning: str | None,
+    total_matches: int | None = None,
 ) -> None:
     """Render grouped issues and rollup summary to terminal."""
     sorted_files = group_matches_by_file(matches)
-    print(
-        colorize(
-            f"\n  {len(matches)} {status_filter} issues matching '{pattern}'\n",
-            "bold",
-        )
+    # The header names the population, not just the rendered slice: with a
+    # noise budget hiding matches, "1 open issues matching 'x'" beside
+    # "2 hidden" understates what matched. ``total_matches`` is the
+    # pre-budget match count; callers that already know it pass it, others
+    # reconstruct surfaced + hidden.
+    display_total = (
+        total_matches
+        if isinstance(total_matches, int) and total_matches >= len(matches)
+        else len(matches) + hidden_total
     )
+    count_part = (
+        f"{len(matches)} of {display_total}" if hidden_total else f"{len(matches)}"
+    )
+    # A chronic view without a pattern selects by reopen count, not text: the
+    # header must not echo an empty pattern as "matching ''".
+    pattern_part = f" matching '{pattern}'" if pattern else ""
+    hidden_note = f" ({hidden_total} hidden by noise budget)" if hidden_total else ""
+    header = f"\n  {count_part} {status_filter} issues{pattern_part}{hidden_note}\n"
+    print(colorize(header, "bold"))
     if budget_warning:
         print(colorize(f"  {budget_warning}\n", "yellow"))
     if hidden_total:

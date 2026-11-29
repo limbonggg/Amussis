@@ -51,6 +51,22 @@ from amussis.engine._plan.step_parser import (
     step_summary,
 )
 
+
+def refresh_generated_description(description: str, count: int) -> str:
+    """Refresh the leading count in an engine-generated cluster description.
+
+    Review-import sync and the post-import command path both rewrite the same
+    templates after membership changes; routing both through this facade keeps
+    the template list in one module. Imported lazily so the facade's import
+    cost does not pull the full sync stack.
+    """
+    from amussis.engine._plan.sync.review_import import (
+        refresh_generated_description as _refresh,
+    )
+
+    return _refresh(description, count)
+
+
 __all__ = [
     "SKIP_KIND_LABELS",
     "SKIP_KIND_SECTION_LABELS",
@@ -75,6 +91,7 @@ __all__ = [
     "normalize_step",
     "parse_steps_file",
     "purge_ids",
+    "refresh_generated_description",
     "remove_queue_entries",
     "remove_from_cluster",
     "reset_plan",

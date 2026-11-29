@@ -79,6 +79,10 @@ class BanditRunStatus:
     state: BanditRunState
     detail: str = ""
     tool: str = "bandit"
+    #: True when bandit produced usable results but did not scan everything
+    #: (per-file errors, omitted targets, or a fatal exit after a report).
+    #: ``coverage()`` must not claim checks were skipped for these runs.
+    partial: bool = False
 
     def coverage(self) -> DetectorCoverageStatus | None:
         """Convert non-success statuses into detector coverage metadata."""
@@ -95,6 +99,31 @@ class BanditRunStatus:
                 remediation="Install Bandit: pip install bandit",
                 tool=self.tool,
                 reason="missing_dependency",
+            )
+
+        if self.partial:
+            # Bandit produced a report but did not cover every target: the
+            # checks were not skipped, they are incomplete. This must precede
+            # the per-state texts (timeout included): a batched timeout keeps
+            # the batches already scanned, and saying "checks were skipped"
+            # beside retained findings under-reports the coverage that ran.
+            detail = f" ({self.detail})" if self.detail else ""
+            return DetectorCoverageStatus(
+                detector="security",
+                status="reduced",
+                confidence=0.8,
+                summary=(
+                    "bandit produced partial results"
+                    f"{detail} — some Python files were not scanned."
+                ),
+                impact=(
+                    "Some Python files were not scanned; shell injection, unsafe "
+                    "deserialization, and risky SQL/subprocess patterns in those "
+                    "files can be missed."
+                ),
+                remediation="Rerun scan or run `bandit -r -f json --quiet <path>` manually.",
+                tool=self.tool,
+                reason="execution_error",
             )
 
         if self.state == "timeout":
@@ -445,12 +474,14 @@ def _run_bandit(
         status = BanditRunStatus(
             state="error",
             detail=f"bandit exited with status {returncode}",
+            partial=True,
         )
     elif errors:
         error_count = len(errors) if isinstance(errors, list) else 1
         status = BanditRunStatus(
             state="error",
             detail=f"bandit reported {error_count} file error(s)",
+            partial=True,
         )
     elif require_target_metrics:
         project_root = get_project_root()
@@ -464,6 +495,7 @@ def _run_bandit(
             status = BanditRunStatus(
                 state="error",
                 detail=f"bandit omitted metrics for {len(missing_targets)} target(s)",
+                partial=True,
             )
 
     logger.debug(
@@ -570,6 +602,9 @@ def _detect_discovered_targets(
                 BanditRunStatus(
                     state="timeout",
                     detail=f"total timeout={timeout}s before batch {batch_number}/{len(batches)}",
+                    # Earlier batches were scanned; calling this a total skip
+                    # would hide results that were actually produced.
+                    partial=bool(entries_by_name or files_scanned),
                 ),
             )
         result = _run_bandit(
@@ -591,6 +626,11 @@ def _detect_discovered_targets(
                 BanditRunStatus(
                     state=result.status.state,
                     detail=f"batch {batch_number}/{len(batches)}: {detail}",
+                    # Earlier batches were scanned and retained; a mid-run
+                    # timeout/failure is partial coverage, never "checks were
+                    # skipped".
+                    partial=result.status.partial
+                    or bool(entries_by_name or files_scanned),
                 ),
             )
     return BanditScanResult(

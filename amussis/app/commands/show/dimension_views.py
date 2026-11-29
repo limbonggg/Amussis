@@ -164,6 +164,27 @@ def _load_dimension_issues(
 
 def _render_no_matches(entity, pattern, status_filter, narrative, state, config):
     """Handle no-issues case for normal and subjective views."""
+    if not pattern and entity.kind == "file_or_pattern" and status_filter == "open":
+        # Chronic view with no pattern: the selection rule is reopen_count,
+        # not a pattern, so there is no pattern to echo back.
+        print(
+            colorize(
+                "No chronic reopeners. An issue becomes chronic after it is "
+                "fixed and re-flagged 2+ times.",
+                "green",
+            )
+        )
+        write_query(
+            {
+                "command": "show",
+                "query": "chronic",
+                "status_filter": status_filter,
+                "total": 0,
+                "issues": [],
+                "narrative": narrative,
+            }
+        )
+        return
     print(colorize(f"No {status_filter} issues matching: {pattern}", "yellow"))
     write_query(
         {

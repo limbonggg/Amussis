@@ -8,12 +8,12 @@ from typing import Any, NamedTuple
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
+from amussis.engine.plan_state import (
     SUBJECTIVE_PREFIX,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
     WORKFLOW_RUN_SCAN_ID,
 )
-from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
 from amussis.engine._plan.refresh_lifecycle import (
     LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
     LIFECYCLE_PHASE_EXECUTE,

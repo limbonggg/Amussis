@@ -428,10 +428,23 @@ def print_frozen_score_with_queue_context(
     print()
     for text, style in block:
         print(colorize(text, style))
-    print(colorize(
-        "  Score will not update until the queue is clear and you run `amussis scan`.",
-        "dim",
-    ))
+    moved = live_score is not None and format_plan_delta(live_score, frozen_strict)
+    if moved:
+        # The block above already printed the live score and its delta; the
+        # plain "score will not update" line contradicted that number. State
+        # what actually freezes: the final measurement happens at the scan
+        # after the queue clears.
+        print(colorize(
+            "  Live score above reflects changes since plan start; the final"
+            " verified score is measured when the queue is clear and you run"
+            " `amussis scan`.",
+            "dim",
+        ))
+    else:
+        print(colorize(
+            "  Score will not update until the queue is clear and you run `amussis scan`.",
+            "dim",
+        ))
 
 
 def print_objective_drained_banner(

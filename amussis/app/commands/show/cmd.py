@@ -21,6 +21,7 @@ from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 
 from .concerns_view import _show_concerns
+from .subjective import _show_subjective_view
 from .dimension_views import (
     _load_dimension_issues,
     _render_clean_mechanical_dimension,
@@ -71,8 +72,12 @@ def _handle_special_entity_views(
     lang_name: str | None,
     pattern_raw: str,
 ) -> bool:
-    if entity.kind == "special_view" and entity.pattern.strip().lower() == "concerns":
+    lowered = entity.pattern.strip().lower() if entity.kind == "special_view" else ""
+    if entity.kind == "special_view" and lowered == "concerns":
         _show_concerns(state, lang_name)
+        return True
+    if entity.kind == "special_view" and lowered in ("subjective", "subjective_review"):
+        _show_subjective_view(state, config, lowered)
         return True
     if entity.kind == "dimension" and entity.is_subjective:
         _render_subjective_dimension(state, config, entity, pattern_raw)
@@ -215,6 +220,7 @@ def cmd_show(args: argparse.Namespace) -> None:
         noise_budget=noise_budget,
         global_noise_budget=global_noise_budget,
         budget_warning=budget_warning,
+        total_matches=len(matches),
     )
     plan_active = _active_plan_or_none()
     show_agent_plan(narrative, surfaced_matches, plan=plan_active)

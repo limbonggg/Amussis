@@ -846,6 +846,68 @@ def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> No
     assert cluster["description"] == "Initial review of 2 unscored subjective dimensions"
 
 
+def test_prune_covered_subjective_ids_never_rewrites_user_description() -> None:
+    """The plan_sync prune refreshes generated-template counts only.
+
+    ``plan cluster --description "Fix 5 hotspots in the parser module"`` is
+    user-owned prose. A first cut refreshed the first number in ANY
+    description, silently rewriting it to "Fix 1 hotspots…"; only the engine's
+    generated templates carry a prune-invalidated count.
+    """
+    plan: dict = {
+        "queue_order": ["subjective::a", "subjective::b"],
+        "clusters": {
+            "manual/hotspots": {
+                "name": "manual/hotspots",
+                "description": "Fix 5 hotspots in the parser module",
+                "issue_ids": ["subjective::a", "subjective::b"],
+            }
+        },
+    }
+
+    pruned = plan_sync_mod._prune_covered_subjective_ids_from_plan(
+        plan, covered_ids=("subjective::a",)
+    )
+
+    assert pruned == ["subjective::a"]
+    cluster = plan["clusters"]["manual/hotspots"]
+    assert cluster["issue_ids"] == ["subjective::b"]
+    assert cluster["description"] == "Fix 5 hotspots in the parser module", (
+        "a prune must never rewrite a user-authored description"
+    )
+
+
+def test_prune_covered_subjective_ids_refreshes_under_target_description() -> None:
+    """The third generated template ("Consider re-reviewing …") refreshes too.
+
+    ``_prune_covered_subjective_ids_from_plan`` filters every cluster; the
+    under-target cluster carries the same prune-invalidated count as the
+    initial-review and re-review templates.
+    """
+    plan: dict = {
+        "queue_order": ["subjective::a", "subjective::b", "subjective::c"],
+        "clusters": {
+            "auto/under-target": {
+                "name": "auto/under-target",
+                "description": "Consider re-reviewing 3 dimensions under target score",
+                "issue_ids": ["subjective::a", "subjective::b", "subjective::c"],
+            }
+        },
+    }
+
+    pruned = plan_sync_mod._prune_covered_subjective_ids_from_plan(
+        plan, covered_ids=("subjective::a", "subjective::b")
+    )
+
+    assert pruned == ["subjective::a", "subjective::b"]
+    cluster = plan["clusters"]["auto/under-target"]
+    assert cluster["issue_ids"] == ["subjective::c"]
+    assert (
+        cluster["description"]
+        == "Consider re-reviewing 1 dimensions under target score"
+    )
+
+
 def test_sync_plan_after_import_uses_pre_import_boundary_for_reconcile(monkeypatch) -> None:
     plan: dict = {"queue_order": []}
     seen = {"reconcile_called": False}

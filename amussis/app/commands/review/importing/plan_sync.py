@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +39,7 @@ from amussis.engine._plan.sync.review_import import (
     ReviewImportSyncResult,
     sync_plan_after_review_import,
 )
+from amussis.engine.plan_ops import refresh_generated_description
 from amussis.engine._plan.sync.workflow import (
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
@@ -381,14 +380,13 @@ def _prune_covered_subjective_ids_from_plan(
             issue_id for issue_id in issue_ids if issue_id not in pruned_set
         ]
         # Keep the rendered description consistent with the shrunken cluster
-        # ("Initial review of N unscored subjective dimensions" et al.).
+        # — but only for the *generated* templates ("Initial review of N …",
+        # "Re-review N …"). A user-authored description ("Fix 5 hotspots…")
+        # must never have its numbers rewritten by a prune.
         description = cluster.get("description")
         if isinstance(description, str):
-            cluster["description"] = re.sub(
-                r"\b\d+\b",
-                str(len(cluster["issue_ids"])),
-                description,
-                count=1,
+            cluster["description"] = refresh_generated_description(
+                description, len(cluster["issue_ids"])
             )
 
     return pruned
