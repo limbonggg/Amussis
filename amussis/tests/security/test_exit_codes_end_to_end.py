@@ -281,8 +281,9 @@ def test_attested_scope_levers_return_zero(tmp_path: Path) -> None:
 def test_exit_2_missing_input_file(tmp_path: Path) -> None:
     """A missing input file is bad input (2), not a failure (1).
 
-    README:135 defines ``2`` as "the invocation or its input was wrong (bad
-    flag, missing file, malformed payload) -- fix the input and retry". ``move``
+    ``reference/cli.md#exit-codes`` defines ``2`` as "the invocation or its
+    input was wrong (bad flag, missing file, malformed payload) -- fix the
+    input and retry". ``move``
     used to answer a nonexistent source with ``1``, which tells a wrapper the
     call cannot be fixed by changing it.
     """

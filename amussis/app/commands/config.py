@@ -367,7 +367,8 @@ def _config_set(args: argparse.Namespace):
         set_config_value(config, key, value)
     except (KeyError, ValueError) as e:
         # An unknown key or an unparseable value is bad input, not a failure:
-        # README:135 defines 2 as "bad flag ... fix the input and retry".
+        # The exit-code table defines 2 as "bad flag ... fix the input and
+        # retry" (reference/cli.md#exit-codes).
         raise _usage_error(e) from e
 
     try:

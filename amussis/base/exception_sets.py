@@ -109,9 +109,10 @@ class PlanGateBlockedError(CommandError):
 
     The invocation is well-formed and nothing failed: the gate is simply not
     cleared yet (triage incomplete, no scan this cycle, a cluster guard, a
-    protected review item). ``EXIT_BLOCKED`` per README:134, which is the same
-    class ``ScanQueueBlockedError`` already uses -- a caller cannot branch on
-    ``3`` if one gate says ``3`` and another says ``2``.
+    protected review item). ``EXIT_BLOCKED`` per the exit-code table
+    (reference/cli.md#exit-codes) -- the same class ``ScanQueueBlockedError``
+    already uses. A caller cannot branch on ``3`` if one gate says ``3`` and
+    another says ``2``.
 
     Distinct from :class:`PacketValidationError`: a malformed packet is a usage
     error (``2``), a refused-but-well-formed request is a gate (``3``).
@@ -125,15 +126,17 @@ class ScanRequiredError(CommandError):
     """A command needs a completed scan, and there is not one yet.
 
     The invocation is well-formed and nothing failed: the workflow simply has no
-    inventory to read. README:136 lists "no supported code under the scan path"
-    under ``3``, and a fresh checkout is the same family -- retrying unchanged is
+    inventory to read. The exit-code table lists "no supported code under the
+    scan path" under ``3`` (reference/cli.md#exit-codes), and a fresh checkout
+    is the same family -- retrying unchanged is
     pointless until ``amussis scan`` runs.
 
     This used to print the remedy to **stdout** and return, so the process
     exited ``0``: ``amussis next --format json`` emitted prose with a success
     code, and a wrapper checking ``== 0`` could not tell a refusal from an
     answer. The remedy now reaches stderr through the ``CommandError`` funnel,
-    which is where README:165 says diagnostics belong.
+    which is where the diagnostics contract says they belong
+    (reference/cli.md#diagnostics-and-stdout).
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED

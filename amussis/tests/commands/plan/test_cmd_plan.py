@@ -46,8 +46,8 @@ class TestCmdPlanOutput:
             path = "."
             output = None
 
-        # No scan is a workflow gate (README:136), so it refuses with exit 3
-        # and the remedy on stderr -- never prose on stdout with exit 0.
+        # No scan is a workflow gate (reference/cli.md#exit-codes), so exit 3
+        # with the remedy on stderr -- never prose on stdout with exit 0.
         with pytest.raises(ScanRequiredError) as excinfo:
             cmd_plan_output(FakeArgs())
         assert excinfo.value.exit_code == EXIT_BLOCKED

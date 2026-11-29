@@ -41,7 +41,7 @@ def _resolve_expecting_refusal(args: argparse.Namespace) -> None:
     with pytest.raises(CommandError) as excinfo:
         resolve_mod.cmd_plan_resolve(args)
     # A gate refusal is EXIT_BLOCKED (3), not EXIT_USAGE (2): the invocation is
-    # well-formed, it is the gate that is not cleared. README:134.
+    # well-formed, it is the gate that is not cleared (reference/cli.md#exit-codes).
     assert excinfo.value.exit_code == 3
 
 # ---------------------------------------------------------------------------
