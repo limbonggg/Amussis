@@ -21,7 +21,7 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 
 def _load_yaml(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _on_block(data: dict) -> dict:
@@ -34,7 +34,7 @@ def _run_commands(job: dict) -> list[str]:
 
 
 def _optional_dependencies() -> dict[str, list[str]]:
-    doc = tomllib.loads(PYPROJECT.read_text())
+    doc = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     optional = doc.get("project", {}).get("optional-dependencies", {})
     return {str(key): list(value) for key, value in optional.items()}
 
@@ -88,7 +88,7 @@ def test_integration_workflow_uses_deterministic_roslyn_path() -> None:
 
 
 def test_makefile_contains_ci_gate_targets() -> None:
-    text = MAKEFILE.read_text()
+    text = MAKEFILE.read_text(encoding="utf-8")
     targets = set(re.findall(r"^([a-zA-Z0-9_-]+):", text, flags=re.MULTILINE))
     expected = {
         "lint",
@@ -106,7 +106,7 @@ def test_makefile_contains_ci_gate_targets() -> None:
 
 
 def test_ci_contracts_target_includes_phase_order_invariant() -> None:
-    text = MAKEFILE.read_text()
+    text = MAKEFILE.read_text(encoding="utf-8")
     assert (
         'pytest -q amussis/tests/commands/test_lifecycle_transitions.py '
         '-k "assessment_then_score_when_no_review_followup"'
@@ -114,7 +114,7 @@ def test_ci_contracts_target_includes_phase_order_invariant() -> None:
 
 
 def test_readme_optional_extras_exist_in_pyproject() -> None:
-    readme = README.read_text()
+    readme = README.read_text(encoding="utf-8")
     referenced = set(re.findall(r"amussis\[([a-zA-Z0-9_-]+)\]", readme))
     optional = _optional_dependencies()
     missing = sorted(extra for extra in referenced if extra not in optional)
@@ -157,7 +157,7 @@ def test_ci_plan_required_checks_match_ci_workflow() -> None:
         )
     ]
 
-    doc = CI_PLAN.read_text()
+    doc = CI_PLAN.read_text(encoding="utf-8")
     section = doc.split("Required status checks:", 1)[1].split("Pull request policy:", 1)[0]
     documented = re.findall(r"- `([^`]+)`", section)
 
@@ -216,7 +216,7 @@ def test_every_workflow_pins_its_pip_installs() -> None:
     """
     offenders = []
     for workflow in _workflow_files():
-        for line_no, line in enumerate(workflow.read_text().splitlines(), 1):
+        for line_no, line in enumerate(workflow.read_text(encoding="utf-8").splitlines(), 1):
             args = _pip_install_args(line)
             if args is None:
                 continue
