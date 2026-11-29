@@ -296,7 +296,7 @@ def test_the_phase_seam_is_the_checked_detector(tmp_path, monkeypatch):
 def test_a_missing_pyflakes_module_is_a_refusal_not_a_clean_run(
     tmp_path, monkeypatch
 ):
-    """HIGH residual: exit 1 with ``No module named pyflakes`` used to be ``[]``.
+    """Exit 1 with ``No module named pyflakes`` used to read as ``[]``.
 
     ``find_spec`` succeeds here while the launcher's ``sys.path`` cannot import
     the module (a shadowing ``PYTHONPATH``, a partial install), so the run must

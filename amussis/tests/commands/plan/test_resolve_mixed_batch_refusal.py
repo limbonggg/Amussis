@@ -1,6 +1,6 @@
 """Mixed-batch ``plan resolve`` must validate the real half before mutating.
 
-Item 30 (Wave 38): a batch that mixes synthetic ids (``workflow::``,
+A batch that mixes synthetic ids (``workflow::``,
 ``subjective::``, ``triage::``, ``strategy::``) with real issue patterns used
 to finalize the synthetic half first — purge, progression log, ``plan.json``
 save and a ``Resolved:`` line — and only then run the real half's cluster /

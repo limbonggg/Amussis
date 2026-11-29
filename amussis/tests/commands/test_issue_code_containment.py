@@ -1,4 +1,4 @@
-"""F0 (wave 78): persisted issue paths cannot read code outside the project.
+"""Persisted issue paths cannot read code outside the project.
 
 A state entry's ``file`` is untrusted. ``show --code`` and the ``next`` code
 preview render it through ``read_contained_code_snippet``, which resolves the

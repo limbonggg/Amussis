@@ -1,6 +1,6 @@
 """Regression tests for cluster-name validation and queue-view coherence.
 
-Pins the Wave-38 work-queue fixes:
+Pins the queue-coherence fixes:
 
 * an unknown ``--cluster`` is bad input (exit 2), never "no filter";
 * a cluster that exists but has no members keeps its empty-view message;

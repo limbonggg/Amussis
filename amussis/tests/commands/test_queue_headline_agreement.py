@@ -338,7 +338,7 @@ def test_review_import_leaves_status_next_and_plan_queue_on_one_queue(
 ) -> None:
     """After an import the three surfaces describe one queue and lose nothing.
 
-    Frozen Wave-B acceptance: every served ID is queued and every queued ID is
+    Acceptance contract: every served ID is queued and every queued ID is
     served. The import may add review findings; it may not shrink the queue of
     open objective work, and the ``status``/``next``/``plan queue`` counts must
     all describe the same population.

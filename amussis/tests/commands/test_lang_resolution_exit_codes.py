@@ -1,4 +1,4 @@
-"""Exit-code contract for language resolution (backlog item 52).
+"""Exit-code contract for language resolution.
 
 ``--lang <unknown>`` is bad invocation input (exit 2); a registered plugin whose
 config fails to instantiate or validate is an install defect the caller cannot

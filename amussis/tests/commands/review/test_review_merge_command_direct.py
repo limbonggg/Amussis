@@ -138,7 +138,7 @@ def test_do_merge_marks_duplicates_and_persists_state(
 
 
 # ---------------------------------------------------------------------------
-# --similarity range (Wave 66 lane 9, DX-N2)
+# --similarity range
 # ---------------------------------------------------------------------------
 
 

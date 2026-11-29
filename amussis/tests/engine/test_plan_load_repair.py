@@ -149,7 +149,7 @@ def test_non_object_superseded_values_are_dropped_and_reported(tmp_path, capsys)
 
 
 def test_cluster_readers_survive_a_non_object_value(tmp_path, monkeypatch) -> None:
-    """Every cluster reader named in the backlog item is safe after load."""
+    """Every cluster reader named in the report is safe after load."""
     from amussis.app.commands.plan.cluster import ops_display
     from amussis.engine._plan.triage.stages import helpers as stage_helpers
     from amussis.app.commands.plan.triage.validation import (

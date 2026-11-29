@@ -2,7 +2,7 @@
 
 Docs (``docs/CLAUDE.md:11``, ``docs/DROID.md:28``) document
 ``amussis review --import merged.json ... --scan-after-import`` as the
-closing step of the review loop. Before Wave 65 the plain-import branch in
+closing step of the review loop. Previously the plain-import branch in
 ``_run_review_mode`` dropped the flag silently: the import ran, no scan
 re-entered, and the command exited 0 as if the promised rescan had happened.
 The ``--import-run`` and ``--external-submit`` paths never had this hole —

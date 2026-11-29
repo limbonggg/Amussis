@@ -1,6 +1,6 @@
 """Parser truth: the printed help and epilogs must describe the parser.
 
-Wave 65 (lane 4, CLI/UX surfaces) found three parser/help mismatches:
+Three parser/help mismatches:
 
 * ``plan repair-state`` printed ``--state`` in its epilog, but only the parent
   ``plan`` parser defined the flag -- the documented command exited 2 with
@@ -13,7 +13,7 @@ Wave 65 (lane 4, CLI/UX surfaces) found three parser/help mismatches:
   subcommand, so the spelling a reader of the global help would write --
   ``amussis scan --lang python`` -- was rejected with exit 2.
 
-Wave 66 (lane 9, DX & CLI validation) added two more families to the same rule:
+Two more families join the same rule:
 
 * numeric flags declared ``type=int`` accepted zero and negative values and
   handed them straight to the renderers, so ``detect unused --top 0`` printed a
@@ -367,7 +367,7 @@ def test_the_claude_runner_never_reads_the_stage_timeout() -> None:
 
 
 # ---------------------------------------------------------------------------
-# numeric flag bounds (Wave 66 lane 9, DX-N3)
+# numeric flag bounds
 # ---------------------------------------------------------------------------
 
 # (parser path, argv prefix, flag, floor).  The floor is the smallest value the
@@ -403,7 +403,7 @@ def test_bounded_numeric_flag_uses_the_shared_validator(
 ) -> None:
     """One validator per bound, imported from the leaf -- not a per-file copy.
 
-    Before Wave 66 these were plain ``type=int``, so the refusal never happened:
+    Previously these were plain ``type=int``, so the refusal never happened:
     ``detect unused --top 0`` printed ``Unused symbols: 1098`` above an empty
     table, ``--top -1`` dropped the last file group, and ``plan queue --top -1``
     was byte-identical to ``--top 0``.  A wrong number produced confident wrong
@@ -457,7 +457,7 @@ def test_bounded_numeric_flag_names_the_value_not_the_function(
 
 
 # ---------------------------------------------------------------------------
-# attestation help vs attestation enforcement (Wave 66 lane 9, DX-M8)
+# attestation help vs attestation enforcement
 # ---------------------------------------------------------------------------
 
 _ATTESTED_COMMANDS = [

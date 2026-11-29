@@ -168,7 +168,7 @@ def test_config_migrate_project_prune_failure_names_project_config(
 
 
 # ---------------------------------------------------------------------------
-# `config set` refusals (Wave 66 lane 9, DX-N1)
+# `config set` refusals
 # ---------------------------------------------------------------------------
 
 
@@ -305,7 +305,7 @@ def test_config_unset_unknown_key_is_the_message_not_a_repr(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# `config set` write policy: the persisted scope levers (Wave 66 lane 9)
+# `config set` write policy: the persisted scope levers
 #
 # `config set exclude` wrote the operator exclude list through the generic
 # operator branch: no attestation, no audit entry, no global-reach disclosure,
@@ -711,15 +711,15 @@ def test_config_set_ungated_keys_still_work_without_attestation(monkeypatch):
 # ---------------------------------------------------------------------------
 # F1: every OPERATOR_SCOPE_KEYS member needs an explicit write policy.
 #
-# Wave 66 gated `config set exclude` and left its siblings on the generic
+# `config set exclude` was gated while its siblings stayed on the generic
 # operator branch, which wrote them with no attestation, no audit entry, no
 # global-reach disclosure and no `needs_rescan` marker. Measured on the real CLI
-# before this fix: `config set trust_plugins true` exited 0 and persisted
+# before the fix: `config set trust_plugins true` exited 0 and persisted
 # `{"trust_plugins": true}` into the operator config that authorises
 # `exec_module()` on repo-local files for every project this user scans.
 #
-# Wave 71 moved `ignore`, `ignore_metadata` and `zone_overrides` to operator
-# scope. They have dedicated gated writers (`suppress`, `zone set`), so the
+# `ignore`, `ignore_metadata` and `zone_overrides` are operator-scoped.
+# They have dedicated gated writers (`suppress`, `zone set`), so the
 # generic setter refuses them by name rather than pretending a bare write is
 # the same decision.
 # ---------------------------------------------------------------------------
@@ -1199,7 +1199,7 @@ def test_config_migrate_clean_repo_still_reports_nothing_found(monkeypatch, tmp_
 def test_config_migrate_ignores_legacy_default_valued_keys(monkeypatch, tmp_path, capsys):
     """Upgrade noise is not an attempt: defaults older builds persisted stay silent.
 
-    Pre-wave-71 ``load_config`` saved schema defaults into the project file, so
+    Previously ``load_config`` saved schema defaults into the project file, so
     an already-scanned repo carries ``ignore: []``, ``ignore_metadata: {}`` and
     ``zone_overrides: {}``. A value equal to the default decides nothing, so the
     refusal report must not accuse the repository of shipping scope, and must

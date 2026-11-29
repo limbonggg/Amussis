@@ -96,8 +96,8 @@ def test_skill_version_matches_the_overlay_stamp() -> None:
 #
 # The overlay said that *every* `auto_resolved` finding counts in strict while
 # `is_failure` exempted the verified resolution kinds, and nothing failed: the
-# whole claim lived in prose. Widening `VERIFIED_RESOLUTION_KINDS` (wave 66
-# added `excluded`) repeated the same lie on a third kind. These pins are the
+# whole claim lived in prose. Widening `VERIFIED_RESOLUTION_KINDS` (it now
+# includes `excluded`) repeated the same lie on a third kind. These pins are the
 # only tie between that paragraph and the code it describes.
 
 _SCORING_DOC = DOCS_DIR / "scoring.md"
@@ -227,8 +227,8 @@ def test_scoring_doc_zone_row_follows_the_derived_gate() -> None:
     time -- precisely so no zone name list can go stale. The overlay row is the
     reader-facing half of that gate: it must point at the predicate rather than
     enumerate names, and the path patterns it lists must be the ones
-    `classify_file` actually maps. This row was incomplete the moment wave 66
-    widened the gate, which is the drift class the pin exists for.
+    `classify_file` actually maps. This row was incomplete from the moment the
+    gate widened, which is the drift class the pin exists for.
     """
     row = _kind_row("zone_policy")
     assert "zone_removes_findings" in row, (

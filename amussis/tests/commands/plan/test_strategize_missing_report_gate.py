@@ -1,6 +1,6 @@
 """The strategize missing-report refusal must exit NON-ZERO with the reason on stderr.
 
-Wave 66 DxCli B2 / Lifecycle H. Every domain-gate refusal in the triage package
+Every domain-gate refusal in the triage package
 ended ``print(colorize(..., "red"))`` followed by a bare ``return``: prose on
 stdout, exit **0**. Anything sequencing the stages off the machine contract read
 that as a cleared gate and walked on to the next stage.

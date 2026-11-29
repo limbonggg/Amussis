@@ -1,4 +1,4 @@
-"""Code excerpts keep their layout but lose hostile bytes (wave 48).
+"""Code excerpts keep their layout but lose hostile bytes.
 
 ``read_contained_code_snippet`` renders repository file content as gutter lines
 (``    →    7 │ code``) joined by newlines, and both ``next`` and ``show``

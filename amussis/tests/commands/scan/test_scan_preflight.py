@@ -472,7 +472,7 @@ def test_initial_review_with_open_work_blocks_scan():
     phase (meaning "queue clear, scan allowed") let a second scan run right
     after the first: it regenerates issue IDs, re-clusters the queue, clears
     ``plan_start_scores`` and prints "Queue cycle complete!" while the whole
-    backlog is still open.  Measured: pre-wave BLOCKED, with LIVE ALLOWED.
+    backlog is still open.  Measured: BLOCKED where LIVE had been allowed.
     """
     from amussis.engine._state.schema import empty_state
 

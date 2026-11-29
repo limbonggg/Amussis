@@ -261,7 +261,7 @@ def test_pending_triage_keeps_unqueued_findings_out_of_execution(
 ):
     """Queued findings are execution work; only unqueued ones wait on triage.
 
-    Wave-B: the queue is the source of truth. Hiding an explicitly queued
+    The queue is the source of truth. Hiding an explicitly queued
     finding behind pending triage is the "queued but not served" half of the
     reconciliation defect (``next`` reported nothing while the queue held
     imported findings). Findings absent from ``queue_order`` still stay behind
@@ -340,7 +340,7 @@ def test_initial_review_retains_priority_over_ready_blockers(
     # Initial review wins the phase and its item sorts first through ranking;
     # queued findings and the queued dimension are served too. The unclassified
     # queued objective stays behind the completed-triage board gate — that gate
-    # predates Wave B and is not the import reconciliation bug.
+    # predates the import reconciliation fix and is not that bug.
     served = {item["id"] for item in ctx.snapshot.execution_items}
     assert "subjective::logic_clarity" in served
     assert {a["id"], b["id"]} <= served

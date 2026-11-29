@@ -1,4 +1,4 @@
-"""Hostile work-item text never reaches ``next`` output raw (wave 47).
+"""Hostile work-item text never reaches ``next`` output raw.
 
 The scanned repository is hostile: paths, ids and detector prose can carry
 ANSI escapes, BEL, bidi overrides and newlines.  Every value the ``next``

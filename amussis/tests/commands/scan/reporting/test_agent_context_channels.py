@@ -1,6 +1,6 @@
 """Terminal-channel sanitisation for repo-controlled strings + score-guide pin.
 
-Wave 65 contract: every repo-controlled string (``dimension_scores`` keys in
+Contract: every repo-controlled string (``dimension_scores`` keys in
 state.json, ``active_cluster`` in plan.json, ``transition_messages`` in
 .amussis/config.json, persisted issue fields) is sanitised with
 ``safe_display`` before it reaches a text channel — the scan LLM block above
@@ -259,8 +259,8 @@ def test_cleared_markers_advisory_goes_to_stderr(tmp_path, capsys):
 #
 # tests/scan/test_scan_reporting_direct.py:181 asserts the 25/75 split only on
 # a state with NO dimension scores — where it comes from the configured-budget
-# fallback (mode "unmeasured"). Nothing pinned the case Wave 65 actually
-# changed: a subjective dimension that IS assessed but scored 0.0. It must
+# fallback (mode "unmeasured"). Nothing pinned the case the contract covers:
+# a subjective dimension that IS assessed but scored 0.0. It must
 # read as a measured blended split — score==0 is a measurement, not an absent
 # pool, or the guide would claim the objective-only recipe the run did not use.
 

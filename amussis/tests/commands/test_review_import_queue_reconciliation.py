@@ -1,6 +1,6 @@
-"""Frozen Wave-B acceptance on the real scan -> review-import loop.
+"""Acceptance contract on the real scan -> review-import loop.
 
-Reproduces the loss QA measured: a fresh scan queues and clusters twenty
+Reproduces the measured loss: a fresh scan queues and clusters twenty
 unscored subjective reviews; importing one holistic batch covers one dimension
 and adds two findings. Before the fix the import pruned the nineteen
 still-needed reviews from ``queue_order`` while the surfaces served the
@@ -313,7 +313,7 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
     """When no unused linter can run, the gap is loud and no family is lost.
 
     Runs the real CLI with the unused-linter seam stubbed to the documented
-    refusal (the QA minimal-venv condition, reproducible on any host): the
+    refusal (the minimal-venv condition, reproducible on any host): the
     persisted coverage record must disclose the gap, and every other open
     family must keep its surface (queue or backlog).
     """

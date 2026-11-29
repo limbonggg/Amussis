@@ -1036,7 +1036,7 @@ def test_state_path_predicates_fail_closed_on_a_symlink_loop(tmp_path: Path) -> 
     assert is_addressable_state_path(loop) is False
 
 
-# --- Wave 76: bounded state-containment verification --------------------
+# --- Bounded state-containment verification -------------------------------
 #
 # Budgets are module constants, so a test can lower them instead of building
 # 100,000 real entries.  ``raising=False`` keeps the baseline red behavioral
