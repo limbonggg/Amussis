@@ -980,6 +980,54 @@ def test_lifecycle_ensure_triage_started_handles_active_blocked_and_started() ->
     )
 
 
+@pytest.mark.parametrize(
+    "reason",
+    ["unfinished_triage_stage_records", "objective_backlog_mid_cycle"],
+)
+def test_triage_start_hint_prints_the_attestation_floor_the_gate_enforces(
+    reason: str,
+) -> None:
+    """The guard hint and the override gate must share one attestation floor.
+
+    The hint said ``30+ chars`` while the ``--attestation`` flag advertises and
+    the stage-confirmation gates enforce ``MIN_ATTESTATION_LEN``: a 40-char
+    attestation started triage and then could not confirm a single stage.
+    Both branches of the hint and the override check now read the constant.
+    """
+    floor = confirmations_basic_mod.MIN_ATTESTATION_LEN
+    printed: list[str] = []
+    seen: list[bool] = []
+
+    def decide(_plan, _state, *, policy=None, explicit_start=False, attested_override=False):
+        seen.append(attested_override)
+        return SimpleNamespace(action="defer", reason=reason)
+
+    deps = triage_lifecycle_mod.TriageLifecycleDeps(
+        has_triage_in_queue=lambda _plan: False,
+        decide_triage_start=decide,
+        colorize=lambda text, _style: printed.append(text) or text,
+    )
+    services = SimpleNamespace(
+        save_plan=lambda _plan: None,
+        append_log_entry=lambda *_a, **_k: None,
+    )
+
+    for attestation, expected in (
+        ("x" * (floor - 1), False),
+        ("x" * floor, True),
+    ):
+        printed.clear()
+        triage_lifecycle_mod.ensure_triage_started(
+            {"epic_triage_meta": {}},
+            services=services,
+            attestation=attestation,
+            deps=deps,
+        )
+
+        assert seen[-1] is expected
+        assert f"({floor}+ chars)" in printed[-1]
+
+
 def test_lifecycle_ensure_triage_started_uses_plan_aware_backlog_for_workflow_only_queue() -> None:
     saved: list[dict] = []
     services = SimpleNamespace(

@@ -101,3 +101,31 @@ def test_notices_helper_sorts_and_dedupes_names() -> None:
     notices = prepare_mod._invalid_dimension_notices(data)
 
     assert notices == ["requested: naming_quality, type_safety"]
+
+
+def test_agent_plan_names_the_real_run_artifact_dir(monkeypatch, tmp_path: Path) -> None:
+    """The workflow hint must point where the dry run actually writes prompts.
+
+    ``--prepare`` advertised ``.amussis/subagent_runs/<run>/prompts/`` while
+    every runner writes under the ``subagent_runs_dir`` resolver
+    (``.amussis/subagents/runs/<run>/prompts/``).  Moving the resolver must
+    move the printed path: that is what proves the hint is derived from it
+    and not a second literal.
+    """
+    import amussis.intelligence.review.runtime.paths as review_paths
+
+    data = {
+        "total_files": 1,
+        "investigation_batches": [{"name": "naming_quality", "why": "w"}],
+        "workflow": [],
+    }
+
+    monkeypatch.setattr(review_paths, "PROJECT_ROOT", tmp_path / "project")
+    output = _print(data)
+    assert ".amussis/subagents/runs/<run>/prompts/" in output
+
+    pinned = tmp_path / "pinned-runs"
+    monkeypatch.setattr(review_paths, "SUBAGENT_RUNS_DIR", pinned)
+    output = _print(data)
+    assert f"{pinned.as_posix()}/<run>/prompts/" in output
+    assert "subagent_runs" not in output

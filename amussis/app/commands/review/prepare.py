@@ -19,7 +19,28 @@ from amussis.intelligence.review.packet.build import (
 from .packet.build import write_review_packet_snapshot
 from .runner_packets import run_identity
 from .runtime.setup import setup_lang_concrete
-from amussis.intelligence.review.runtime.paths import blind_packet_path, review_packet_dir
+from amussis.intelligence.review.runtime.paths import (
+    blind_packet_path,
+    review_packet_dir,
+    runtime_project_root,
+    subagent_runs_dir,
+)
+
+
+def _run_artifacts_display_dir() -> str:
+    """The subagent run root as the workflow hint should name it.
+
+    ``--run-batches --dry-run`` writes under :func:`subagent_runs_dir`, so the
+    hint is spelled from that resolver rather than a second literal.  The
+    documented form is project-relative; a caller that pinned the run root
+    elsewhere gets the resolved absolute path, which is where the artifacts
+    actually land.
+    """
+    runs_dir = subagent_runs_dir()
+    try:
+        return runs_dir.relative_to(runtime_project_root()).as_posix()
+    except ValueError:
+        return runs_dir.as_posix()
 
 
 def do_prepare(
@@ -224,6 +245,7 @@ def _print_prepare_summary(
     for step_i, step in enumerate(data.get("workflow", []), 1):
         print(colorize(f"    {step_i}. {step}", "dim"))
     n_batches = len(data.get("investigation_batches", []))
+    runs_dir = _run_artifacts_display_dir()
     print(colorize("\n  AGENT PLAN — pick the path matching your runner:", "yellow"))
     print(
         colorize(
@@ -240,7 +262,7 @@ def _print_prepare_summary(
     print(
         colorize(
             f"  2. Claude / other agent: `amussis review --run-batches --dry-run`"
-            f" → generates {n_batches} prompt files in .amussis/subagent_runs/<run>/prompts/."
+            f" → generates {n_batches} prompt files in {runs_dir}/<run>/prompts/."
             f" Launch {n_batches} subagents in parallel (one per prompt),"
             " write output to the matching results/ file,"
             " then `amussis review --import-run <run-dir> --scan-after-import`",

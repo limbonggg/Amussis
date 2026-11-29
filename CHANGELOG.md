@@ -66,6 +66,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bandit partial results no longer claim "checks were skipped" when findings
   were imported; skips are only reported on total failure.
 - The score-freeze reminder no longer contradicts import-time score movement.
+- Help and hint text matches the commands it describes: the `show --help`
+  example runs as printed, the review `--prepare` summary names the real
+  subagent run directory, and the triage-start attestation floor equals the
+  enforced gate (80 chars, one constant for hint and check).
 - Scan output no longer promises objective work that `amussis next` does not
   serve: the top action and workflow nudge name the queue's actually-served
   head (for example the initial subjective review on a fresh scan).

@@ -210,7 +210,7 @@ examples:
   amussis show src/components/Modal.tsx
   amussis show unused --top 50
   amussis show --chronic
-  amussis show --status all
+  amussis show '*' --status all
 
 `show` is a read-only view. To record what you found use
 `amussis plan note <id> "text"`, or attach the note to the decision itself:

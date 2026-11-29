@@ -36,6 +36,8 @@ import ast
 import inspect
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -165,6 +167,46 @@ def test_repair_state_state_flag_reaches_the_namespace_in_both_positions() -> No
 def test_repair_state_without_state_keeps_the_default() -> None:
     args = create_parser().parse_args(["plan", "repair-state"])
     assert args.state is None
+
+
+# ---------------------------------------------------------------------------
+# `show --help` examples (the copied command must run, not exit 2)
+# ---------------------------------------------------------------------------
+
+
+def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
+    """Every example the show epilog prints must run as printed.
+
+    The epilog advertised ``amussis show --status all`` while ``show`` refuses
+    a missing pattern with exit 2, so the command an operator copied out of
+    the help never ran.  The state sits at the resolved default path
+    (``state-python.json``) so each example runs verbatim -- no test-only
+    ``--state`` argument that would hide the same defect in the next example.
+    """
+    from amussis.tests.commands.show.test_cmd_show import _cli_env, _scanned_fixture
+
+    parser = create_parser()
+    examples = _epilog_examples(_subparser(parser, "show"), "amussis show")
+    assert examples, "the show epilog prints no examples"
+
+    root, state_file = _scanned_fixture(tmp_path)
+    state_file.rename(state_file.parent / "state-python.json")
+
+    for example in examples:
+        argv = shlex.split(example)
+        assert argv[0] == "amussis"
+        parser.parse_args(argv[1:])
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "amussis", *argv[1:]],
+            cwd=root,
+            env=_cli_env(root, tmp_path),
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        assert result.returncode == 0, f"{example}\n{result.stdout}{result.stderr}"
 
 
 # ---------------------------------------------------------------------------
