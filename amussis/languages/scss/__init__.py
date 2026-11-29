@@ -1,0 +1,27 @@
+"""SCSS language plugin -- stylelint.
+
+The explicit ``treesitter_spec=None`` is an opt-out: the declaration skeleton
+would otherwise resolve a spec by plugin name from the framework registry.
+No spec is registered under "scss" today; if one ever is, this plugin stays
+tool-only rather than silently acquiring AST analysis it never declared.
+"""
+
+from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
+
+generic_tool_lang(
+    name="scss",
+    extensions=[".scss", ".sass"],
+    tools=[
+        {
+            "label": "stylelint",
+            "cmd": "stylelint '**/*.scss' '**/*.sass' --formatter unix --max-warnings 1000",
+            "fmt": "gnu",
+            "id": "stylelint_issue",
+            "tier": 2,
+            "fix_cmd": "stylelint --fix '**/*.scss' '**/*.sass'",
+        },
+    ],
+    exclude=["node_modules", "_output", ".quarto", "vendor"],
+    detect_markers=["_scss", ".stylelintrc"],
+    treesitter_spec=None,
+)

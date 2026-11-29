@@ -1,0 +1,100 @@
+"""Validation requirement text blocks for triage prompt stages."""
+
+from __future__ import annotations
+
+from amussis.app.commands.plan.triage.stages.strategize import (
+    _GUIDANCE_FIELDS,
+    _MIN_EXECUTIVE_SUMMARY_LEN,
+    _MIN_GUIDANCE_LEN,
+)
+
+_STAGES = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check")
+
+# The score/debt trend values the strategize gate accepts, in the order the
+# text lists them. They mirror inline sets inside ``_parse_briefing`` in
+# ``stages/strategize.py`` — that module exposes no shared constant for them,
+# so the duplication is real; the tests pin this whole requirements block to
+# the gate (the trend values are derived from the gate's own source, the
+# length minimums are imported from it), so the two cannot drift silently.
+_SCORE_TREND_VALUES = ("improving", "stable", "declining", "recovering")
+_DEBT_TREND_VALUES = ("growing", "stable", "shrinking")
+
+def _validation_requirements(stage: str) -> str:
+    """What must be true for the stage to pass validation."""
+    if stage == "strategize":
+        return (
+            "## Validation Requirements\n"
+            "- Output must be valid JSON matching the StrategistBriefing schema\n"
+            f"- executive_summary must be {_MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
+            f"- {', '.join(_GUIDANCE_FIELDS)} must each be {_MIN_GUIDANCE_LEN}+ characters\n"
+            "- focus_dimensions must list at least 1 dimension\n"
+            f"- score_trend must be one of: {', '.join(_SCORE_TREND_VALUES)}\n"
+            f"- debt_trend must be one of: {', '.join(_DEBT_TREND_VALUES)}\n"
+        )
+    if stage == "observe":
+        return (
+            "## Validation Requirements\n"
+            "- Stage must be recorded with a 100+ char report\n"
+            "- Report must cite at least 10% of issue IDs (or 5, whichever is smaller)\n"
+            "- Every assessment entry must have: recognized verdict (genuine/false-positive/exaggerated/over-engineering/not-worth-it), non-empty verdict_reasoning, non-empty files_read, non-empty recommendation\n"
+            "- Stage must be confirmed with an 80+ char attestation mentioning dimension names\n"
+        )
+    if stage == "reflect":
+        return (
+            "## Validation Requirements\n"
+            "- Stage must be recorded with a 100+ char report\n"
+            "- Report must mention recurring dimension names (if any exist)\n"
+            "- Report must include a `## Coverage Ledger` section\n"
+            "- Report must account for every open review issue exactly once (no missing or duplicate hashes)\n"
+            "- Stage must be confirmed with an 80+ char attestation\n"
+        )
+    if stage == "organize":
+        return (
+            "## Validation Requirements\n"
+            "- At least one manual cluster with issues must exist\n"
+            "- All manual clusters must have description and action steps\n"
+            "- All review issues must be in a cluster or skipped\n"
+            "- Overlapping clusters must have --depends-on relationships\n"
+            "- Cluster descriptions must reflect current issues (not stale/skipped ones)\n"
+            "- Clusters must group by file/area proximity, not by dimension or theme\n"
+            "- A cluster whose issues span 5+ unrelated directories will be flagged\n"
+            "- Every manual cluster needs at least one action step; consolidate related issues into one step when they share a logical change\n"
+            "- Step count must reflect actual work; a single-issue cluster may have one step\n"
+            "- Stage must be recorded and confirmed\n"
+        )
+    if stage == "enrich":
+        return (
+            "## Validation Requirements (ALL BLOCKING — not advisory)\n"
+            "- Every step needs --detail with 80+ chars INCLUDING a file path\n"
+            "- Every step needs --issue-refs linking to review issue(s)\n"
+            "- Every step needs --effort tag (trivial/small/medium/large)\n"
+            "- No bad file paths in step details (must exist on disk)\n"
+            "- No steps referencing skipped/wontfixed issues\n"
+            "- Stage must be recorded and confirmed\n"
+        )
+    if stage == "sense-check":
+        return (
+            "## Validation Requirements (ALL BLOCKING)\n"
+            "- Re-runs ALL enrich-level checks (detail, issue_refs, effort, paths, vagueness)\n"
+            "- Stage must be recorded with a 100+ char report\n"
+            "- Report must include a `## Decision Ledger` with one line per live queue target\n"
+            "- Every live queue target must appear exactly once as keep, tighten, or skip\n"
+            "- Report must cite real file paths to prove the code was re-read\n"
+            "- Stage must be confirmed with an 80+ char attestation mentioning cluster names or clearly describing the verified sense-check work\n"
+        )
+    return ""
+
+
+def render_validation_requirements(stage: str | None = None) -> str:
+    """Render validation requirements for one stage, or every triage stage."""
+    stages = (stage,) if stage else _STAGES
+    blocks = []
+    for stage_name in stages:
+        requirements = _validation_requirements(stage_name)
+        if not requirements:
+            continue
+        blocks.append(f"# {stage_name}\n\n{requirements}")
+    return "\n\n".join(blocks)
+
+
+__all__ = ["_validation_requirements", "render_validation_requirements"]

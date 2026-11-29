@@ -1,0 +1,46 @@
+# Static analysis for this repository.
+#
+# CodeQL is the automated reader of dangerous execution patterns in the
+# Python tree; the test suite exercises behaviour, it does not audit it.
+# github/codeql-action is GitHub's own and free for public repositories.
+#
+# Automatic triggers are disabled before public launch: code scanning needs
+# GitHub Advanced Security on a non-public repository, and this repository
+# does not have it. Re-enable the push/pull_request/schedule triggers at
+# launch. Until then only a deliberate manual dispatch runs the workflow.
+
+name: CodeQL
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

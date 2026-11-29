@@ -1,0 +1,658 @@
+"""Tests for Python Bandit adapter zone filtering behavior."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.paths import get_project_root
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.engine.contracts.zones import COMMON_ZONE_RULES, FileZoneMap, Zone
+from amussis.languages.python import _security
+from amussis.languages.python.detectors import bandit_adapter as adapter_mod
+
+
+@dataclass
+class _StubZoneMap:
+    zone: Zone
+
+    def get(self, _path: str) -> Zone:
+        return self.zone
+
+
+class _RelOnlyZoneMap:
+    def get(self, path: str) -> Zone:
+        return Zone.TEST if path.startswith("amussis/tests/") else Zone.PRODUCTION
+
+
+def _sample_result(*, test_id: str = "B108") -> dict[str, object]:
+    return {
+        "filename": "amussis/tests/test_file.py",
+        "test_id": test_id,
+        "issue_severity": "MEDIUM",
+        "issue_confidence": "MEDIUM",
+        "line_number": 10,
+        "issue_text": "hardcoded temp path",
+        "test_name": "hardcoded_tmp_directory",
+        "code": "x = '/tmp/demo'",
+        "more_info": "https://example.test",
+    }
+
+
+def test_to_security_entry_skips_test_zone():
+    entry = adapter_mod._to_security_entry(_sample_result(), _StubZoneMap(Zone.TEST))
+    assert entry is None
+
+
+def test_to_security_entry_skips_config_zone():
+    entry = adapter_mod._to_security_entry(_sample_result(), _StubZoneMap(Zone.CONFIG))
+    assert entry is None
+
+
+def test_to_security_entry_keeps_production_zone():
+    entry = adapter_mod._to_security_entry(
+        _sample_result(),
+        _StubZoneMap(Zone.PRODUCTION),
+    )
+    assert isinstance(entry, dict)
+    assert entry["name"] == "security::B108::amussis/tests/test_file.py::10"
+
+
+def test_to_security_entry_normalizes_absolute_paths_before_zone_lookup():
+    result = _sample_result()
+    result["filename"] = str(get_project_root() / "amussis/tests/test_file.py")
+    entry = adapter_mod._to_security_entry(result, _RelOnlyZoneMap())
+    assert entry is None
+
+
+def test_to_security_entry_skips_test_zone_with_abs_key_zone_map():
+    abs_path = str(get_project_root() / "amussis/tests/test_file.py")
+    zone_map = FileZoneMap([abs_path], COMMON_ZONE_RULES, rel_fn=rel)
+    result = _sample_result()
+    result["filename"] = abs_path
+
+    entry = adapter_mod._to_security_entry(result, zone_map)
+    assert entry is None
+
+
+def _result_for_file(
+    path: Path, *, line_number: int = 1, test_id: str = "B608"
+) -> dict[str, object]:
+    result = _sample_result(test_id=test_id)
+    result["filename"] = str(path)
+    result["line_number"] = line_number
+    return result
+
+
+def test_to_security_entry_honors_ruff_noqa_for_matching_code(tmp_path):
+    """``# noqa: S608`` suppresses the matching Bandit ``B608`` finding."""
+    src = tmp_path / "q.py"
+    src.write_text('q = f"SELECT * FROM {t}"  # noqa: S608\n')
+    entry = adapter_mod._to_security_entry(
+        _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
+    )
+    assert entry is None
+
+
+def test_to_security_entry_honors_bare_ruff_noqa(tmp_path):
+    """A bare ``# noqa`` suppresses every check on the line."""
+    src = tmp_path / "q.py"
+    src.write_text('q = f"SELECT * FROM {t}"  # noqa\n')
+    entry = adapter_mod._to_security_entry(
+        _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
+    )
+    assert entry is None
+
+
+def test_to_security_entry_ignores_noqa_for_unrelated_code(tmp_path):
+    """``# noqa: E501`` does not suppress an unrelated ``B608`` finding."""
+    src = tmp_path / "q.py"
+    src.write_text('q = f"SELECT * FROM {t}"  # noqa: E501\n')
+    entry = adapter_mod._to_security_entry(
+        _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
+    )
+    assert isinstance(entry, dict)
+    assert entry["detail"]["kind"] == "B608"
+
+
+def test_to_security_entry_reports_when_line_has_no_noqa(tmp_path):
+    """A genuinely unsuppressed line is still reported."""
+    src = tmp_path / "q.py"
+    src.write_text('q = f"SELECT * FROM {t}"\n')
+    entry = adapter_mod._to_security_entry(
+        _result_for_file(src), _StubZoneMap(Zone.PRODUCTION)
+    )
+    assert isinstance(entry, dict)
+
+
+def test_detect_with_bandit_uses_absolute_scan_path(monkeypatch):
+    captured: dict[str, object] = {}
+
+    class _FakeCompleted:
+        stdout = '{"results": [], "metrics": {}}'
+
+    def _fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return _FakeCompleted()
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+
+    result = adapter_mod.detect_with_bandit(
+        Path("."),
+        zone_map=None,
+        exclude_dirs=["/tmp/demo/.venv"],
+    )
+
+    assert result.status.state == "ok"
+    cmd = captured["cmd"]
+    assert isinstance(cmd, list)
+    assert Path(cmd[-1]).is_absolute()
+
+
+def _one_target_per_batch_limit(*files: Path) -> int:
+    """Byte budget that fits exactly one resolved target path per batch."""
+    return len(str(files[0].resolve()).encode()) + 1
+
+
+def test_detect_with_bandit_discovered_files_batches_without_duplicates(monkeypatch, tmp_path):
+    files = [tmp_path / f"module_{index}.py" for index in range(3)]
+    first, second = (str(path.resolve()) for path in files[:2])
+    monkeypatch.setattr(
+        adapter_mod,
+        "_TARGET_BYTES_PER_BATCH",
+        len(first.encode()) + 1 + len(second.encode()) + 1,
+    )
+    calls: list[list[Path]] = []
+    commands: list[list[str]] = []
+
+    class _FakeCompleted:
+        def __init__(self, targets: list[Path]) -> None:
+            self.stdout = json.dumps(
+                {
+                    "results": [
+                        {
+                            "filename": str(target),
+                            "test_id": "B102",
+                            "issue_severity": "HIGH",
+                            "issue_confidence": "HIGH",
+                            "issue_text": "exec used",
+                            "line_number": 1,
+                            "test_name": "exec_used",
+                            "code": "exec(value)",
+                            "more_info": "https://example.test/B102",
+                        }
+                        for target in targets
+                    ],
+                    "metrics": {str(target): {} for target in targets},
+                }
+            )
+
+    def _fake_run(cmd, **_kwargs):
+        targets = [Path(value) for value in cmd if value.endswith(".py")]
+        calls.append(targets)
+        commands.append(cmd)
+        return _FakeCompleted(targets)
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+
+    result = adapter_mod.detect_with_bandit(
+        Path("."),
+        None,
+        files=[*files, files[0]],
+        exclude_dirs=[str(tmp_path / ".venv")],
+        skip_tests=["B101"],
+    )
+
+    assert [len(targets) for targets in calls] == [2, 1]
+    assert all("--exclude" in command for command in commands)
+    assert all("--skip" in command for command in commands)
+    assert result.status.state == "ok"
+    assert result.files_scanned == 3
+    assert len(result.entries) == 3
+
+
+def test_detect_with_bandit_discovered_files_dedupes_entries_by_name(monkeypatch, tmp_path):
+    file = tmp_path / "module.py"
+    finding = {
+        "filename": str(file.resolve()),
+        "test_id": "B102",
+        "issue_severity": "HIGH",
+        "issue_confidence": "HIGH",
+        "issue_text": "exec used",
+        "line_number": 1,
+        "test_name": "exec_used",
+        "code": "exec(value)",
+        "more_info": "https://example.test/B102",
+    }
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [finding, finding],
+                "metrics": {str(file.resolve()): {}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+
+    assert result.status.state == "ok"
+    assert len(result.entries) == 1
+
+
+def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeout(monkeypatch, tmp_path):
+    files = [tmp_path / "first.py", tmp_path / "second.py"]
+    monkeypatch.setattr(adapter_mod, "_TARGET_BYTES_PER_BATCH", _one_target_per_batch_limit(*files))
+    calls = 0
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [
+                    {
+                        "filename": str(files[0]),
+                        "test_id": "B102",
+                        "issue_severity": "HIGH",
+                        "issue_confidence": "HIGH",
+                        "issue_text": "exec used",
+                        "line_number": 1,
+                        "test_name": "exec_used",
+                        "code": "exec(value)",
+                        "more_info": "https://example.test/B102",
+                    }
+                ],
+                "metrics": {str(files[0].resolve()): {}},
+            }
+        )
+
+    def _fake_run(_cmd, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise subprocess.TimeoutExpired("bandit", 120)
+        return _FakeCompleted()
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=files)
+
+    assert result.status.state == "timeout"
+    assert result.status.detail.startswith("batch 2/2: timeout=")
+    assert result.status.detail.endswith("s")
+    assert result.files_scanned == 1
+    assert len(result.entries) == 1
+
+
+def test_detect_with_bandit_discovered_files_skips_subprocess_for_empty_input(monkeypatch):
+    def _unexpected_run(*_args, **_kwargs):
+        raise AssertionError("Bandit should not run for an empty source list")
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _unexpected_run)
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[])
+
+    assert result.status.state == "ok"
+    assert result.files_scanned == 0
+    assert result.entries == []
+
+
+def test_detect_with_bandit_discovered_files_marks_bandit_errors_as_reduced_coverage(monkeypatch, tmp_path):
+    file = tmp_path / "missing.py"
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "errors": [{"filename": str(file), "reason": "No such file"}],
+                "metrics": {},
+                "results": [],
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+
+    assert result.status.state == "error"
+    assert result.status.detail == "batch 1/1: bandit reported 1 file error(s)"
+    assert result.status.coverage() is not None
+
+
+def test_detect_with_bandit_discovered_files_rejects_empty_output(monkeypatch, tmp_path):
+    file = tmp_path / "module.py"
+
+    class _FakeCompleted:
+        returncode = 0
+        stdout = ""
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+
+    assert result.status.state == "error"
+    assert result.status.detail == "batch 1/1: bandit produced no output for 1 target(s)"
+    assert result.status.coverage() is not None
+
+
+def test_detect_with_bandit_discovered_files_rejects_fatal_bandit_exit(monkeypatch, tmp_path):
+    file = tmp_path / "module.py"
+
+    class _FakeCompleted:
+        returncode = 2
+        stdout = json.dumps(
+            {
+                "errors": [],
+                "metrics": {str(file): {}},
+                "results": [],
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+
+    assert result.status.state == "error"
+    assert result.status.detail == "batch 1/1: bandit exited with status 2"
+    assert result.status.coverage() is not None
+
+
+def test_recursive_run_with_status_one_and_no_output_is_not_clean(monkeypatch):
+    """``python -m bandit`` without the module exits 1 and prints nothing."""
+
+    class _FakeCompleted:
+        returncode = 1
+        stdout = ""
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None)
+
+    assert result.status.state == "error"
+    assert result.status.detail == "bandit exited with status 1"
+    # An uninstalled tool must not report the tree as clean.
+    assert result.status.coverage() is not None
+
+
+def test_recursive_run_with_status_zero_and_no_output_stays_clean(monkeypatch):
+    """bandit exits 0 with no output when the targets hold nothing to scan."""
+
+    class _FakeCompleted:
+        returncode = 0
+        stdout = ""
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None)
+
+    assert result.status.state == "ok"
+
+
+def test_detect_with_bandit_discovered_files_rejects_missing_target_metrics(monkeypatch, tmp_path):
+    file = tmp_path / "module.py"
+
+    class _FakeCompleted:
+        stdout = json.dumps({"errors": [], "metrics": {}, "results": []})
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[file])
+
+    assert result.status.state == "error"
+    assert result.status.detail == "batch 1/1: bandit omitted metrics for 1 target(s)"
+    assert result.status.coverage() is not None
+
+
+def test_detect_with_bandit_discovered_files_keeps_the_original_total_timeout(monkeypatch, tmp_path):
+    files = [tmp_path / "first.py", tmp_path / "second.py"]
+    monkeypatch.setattr(adapter_mod, "_TARGET_BYTES_PER_BATCH", _one_target_per_batch_limit(*files))
+    observed_timeouts: list[float] = []
+    ticks = iter([100.0, 100.0, 221.0])
+
+    def _fake_run(_targets, _zone_map, *, timeout, **_kwargs):
+        observed_timeouts.append(timeout)
+        return adapter_mod.BanditScanResult(
+            entries=[],
+            files_scanned=1,
+            status=adapter_mod.BanditRunStatus(state="ok"),
+        )
+
+    monkeypatch.setattr(adapter_mod, "_run_bandit", _fake_run)
+    monkeypatch.setattr(adapter_mod.time, "monotonic", lambda: next(ticks))
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=files, timeout=120)
+
+    assert observed_timeouts == [120.0]
+    assert result.files_scanned == 1
+    assert result.status.state == "timeout"
+    assert result.status.detail == "total timeout=120s before batch 2/2"
+
+
+def test_detect_with_bandit_discovered_files_flags_silently_skipped_target(monkeypatch, tmp_path):
+    """A target missing from Bandit's metrics block must not claim full coverage.
+
+    Bandit silently skips some files without reporting an error. If the live
+    path does not require every target to appear in ``metrics``, such a run
+    reports ``ok``, ``coverage()`` returns ``None``, and the incomplete result
+    is cached as full coverage.
+    """
+    files = [tmp_path / "a.py", tmp_path / "b.py"]
+    monkeypatch.setattr(adapter_mod, "_TARGET_BYTES_PER_BATCH", _one_target_per_batch_limit(*files))
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [],
+                "errors": [],
+                "metrics": {str(files[0].resolve()): {"loc": 1}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=files)
+
+    assert result.status.state != "ok"
+    coverage = result.status.coverage()
+    assert coverage is not None
+    assert coverage.status == "reduced"
+
+
+def test_detect_python_security_keeps_targets_under_similarly_named_dirs(monkeypatch, tmp_path):
+    """``--exclude <root>/build`` must not swallow ``<root>/build_tools/mod.py``.
+
+    Bandit glob-ifies an exclude only when the path is an existing directory;
+    otherwise it falls back to a bare ``x in path`` substring test. With no
+    trailing separator, ``<root>/build`` is a substring of
+    ``<root>/build_tools/mod.py``, so bandit drops that target and omits it
+    from ``metrics`` — which the adapter then reports as reduced coverage.
+    """
+    from amussis.languages._framework.base.shared_phases_review import (
+        _security_result_is_complete,
+    )
+
+    (tmp_path / "app.py").write_text("x = 1\n")
+    module = tmp_path / "build_tools" / "mod.py"
+    module.parent.mkdir()
+    module.write_text("import subprocess\nsubprocess.call('ls', shell=True)\n")
+
+    def _fake_run(cmd, **_kwargs):
+        exclude_value = cmd[cmd.index("--exclude") + 1] if "--exclude" in cmd else ""
+        excludes = [entry for entry in exclude_value.split(",") if entry]
+        targets = [value for value in cmd if value.endswith(".py")]
+        scanned = [
+            target for target in targets if not any(entry in target for entry in excludes)
+        ]
+        results = [
+            {
+                "filename": target,
+                "test_id": "B602",
+                "test_name": "subprocess_popen_with_shell_equals_true",
+                "issue_severity": "HIGH",
+                "issue_confidence": "HIGH",
+                "issue_text": "subprocess call with shell=True",
+                "line_number": 2,
+                "code": "subprocess.call('ls', shell=True)",
+                "more_info": "https://example.test/B602",
+            }
+            for target in scanned
+        ]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                {
+                    "results": results,
+                    "errors": [],
+                    "metrics": {target: {} for target in scanned},
+                }
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(_security, "load_config", lambda: {"exclude": []})
+    monkeypatch.setattr(_security, "_load_bandit_skip_tests", lambda: None)
+
+    with runtime_scope() as runtime:
+        runtime.project_root = tmp_path
+        result = _security.detect_python_security(["app.py", "build_tools/mod.py"], None)
+
+    assert "build_tools/mod.py" in {entry["file"] for entry in result.entries}
+    # The adapter signals full coverage by returning no coverage object at all.
+    assert _security_result_is_complete(result)
+    assert result.coverage is None or result.coverage.status == "full"
+    assert result.files_scanned == 2
+
+
+def test_exclude_argument_adds_separator_only_where_substring_match_needs_it(tmp_path):
+    """Directories need a separator; files, globs and empty entries do not."""
+    existing_dir = tmp_path / "build"
+    existing_dir.mkdir()
+    existing_file = tmp_path / "src" / "gen.py"
+    existing_file.parent.mkdir()
+    existing_file.write_text("x = 1\n")
+
+    rendered = adapter_mod._exclude_argument(
+        [str(tmp_path / "dist"), str(existing_dir), str(existing_file), ".venv*", ""]
+    )
+
+    assert rendered == [
+        f"{tmp_path / 'dist'}{os.sep}",
+        f"{existing_dir}{os.sep}",
+        str(existing_file),  # a separator would stop it matching the file itself
+        ".venv*",  # a separator would stop the glob fnmatching
+        "",
+    ]
+
+
+# ── bandit's project-level .bandit discovery ───────────────────────────────
+#
+# Without ``--ini`` bandit walks every scan *directory* for files named
+# ``.bandit`` and applies their options (skips, tests-include-list, exclude,
+# level, confidence, aggregate) -- or exits 2 when a tree holds two of them.
+# All of that is repository-authored, so the adapter pins ``--ini`` at a stub it
+# owns.
+
+_BANDIT_INSTALLED = importlib.util.find_spec("bandit") is not None
+needs_bandit = pytest.mark.skipif(not _BANDIT_INSTALLED, reason="bandit not installed")
+
+
+def _insecure_hash_project(tmp_path: Path) -> Path:
+    """A tree whose only bandit finding is B324 (an insecure hash)."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "app.py").write_text(
+        "import hashlib\n\ndigest = hashlib.md5(b'x').hexdigest()\nprint(digest)\n"
+    )
+    return project
+
+
+def _under(project: Path):
+    return runtime_scope(RuntimeContext(project_root=project))
+
+
+@needs_bandit
+def test_repo_dot_bandit_skips_cannot_silence_a_finding(tmp_path: Path):
+    project = _insecure_hash_project(tmp_path)
+    (project / ".bandit").write_text("[bandit]\nskips = B324\n")
+
+    with _under(project):
+        recursive = adapter_mod.detect_with_bandit(project, None, timeout=120)
+        discovered = adapter_mod.detect_with_bandit(
+            project, None, timeout=120, files=["app.py"]
+        )
+
+    assert recursive.status.state == "ok"
+    assert {entry["detail"]["kind"] for entry in recursive.entries} == {"B324"}
+    # File targets never hit bandit's walker; pinned so that stays true.
+    assert {entry["detail"]["kind"] for entry in discovered.entries} == {"B324"}
+
+
+@needs_bandit
+def test_two_repo_dot_bandit_files_do_not_break_the_scan(tmp_path: Path):
+    """Two ``.bandit`` files make bandit exit 2 before scanning anything."""
+    project = _insecure_hash_project(tmp_path)
+    (project / ".bandit").write_text("[bandit]\nskips = B324\n")
+    (project / "sub").mkdir()
+    (project / "sub" / ".bandit").write_text("[bandit]\ntests = B101\n")
+
+    with _under(project):
+        result = adapter_mod.detect_with_bandit(project, None, timeout=120)
+
+    assert result.status.state == "ok"
+    assert {entry["detail"]["kind"] for entry in result.entries} == {"B324"}
+
+
+def test_invocation_uses_an_owned_ini(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    captured: dict[str, object] = {}
+
+    def _fake_run(cmd, **_kwargs):
+        ini_path = Path(cmd[cmd.index("--ini") + 1])
+        captured["cmd"] = list(cmd)
+        captured["ini_path"] = ini_path
+        captured["ini_content"] = ini_path.read_text() if ini_path.exists() else None
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"results": [], "metrics": {}}), stderr=""
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", _fake_run)
+
+    with _under(project):
+        result = adapter_mod.detect_with_bandit(project, None)
+
+    assert result.status.state == "ok"
+    assert captured["ini_content"] == "[bandit]\n"
+    ini_path = captured["ini_path"]
+    assert not ini_path.exists(), "the owned ini must not outlive the run"
+    assert project not in ini_path.parents, "the owned ini must not live in the tree"
+
+
+def test_ini_creation_failure_is_a_detector_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Fail closed: no ini means no trusted run, not an unscoped one."""
+    calls: list[object] = []
+
+    def _cannot_create():
+        raise PermissionError("read-only temp directory")
+
+    monkeypatch.setattr(adapter_mod, "_owned_bandit_ini", _cannot_create)
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+
+    with _under(tmp_path):
+        result = adapter_mod.detect_with_bandit(tmp_path, None)
+
+    assert calls == []
+    assert result.status.state == "error"
+    assert "bandit ini" in result.status.detail
+    assert result.status.coverage() is not None

@@ -1,0 +1,225 @@
+# How Scoring Works
+
+Amussis computes a **health score** from 0 to 100 that measures the overall quality of your codebase. A score of 100 means no known issues; lower scores reflect detected problems weighted by their severity and certainty.
+
+## Two pools: mechanical and subjective
+
+The overall health score blends two independent pools of dimensions:
+
+| Pool | Budget | Source |
+|------|--------|--------|
+| **Mechanical** | 25% | Automated detectors (code smells, duplication, security, etc.) |
+| **Subjective** | 75% | AI code review assessments (architecture, elegance, contracts, etc.) |
+
+25/75 is a **budget**, not a fixed split. A pool only spends its budget when it has
+something measured to say, so the split a given project actually gets is one of
+three cases:
+
+- **No subjective assessment yet** -- `amussis review` has not imported a score
+  for any subjective dimension: the score is **100% mechanical**. The empty 75%
+  is never back-filled with a default, so an unreviewed project is neither
+  flattered nor punished by a review it has not run.
+- **No mechanical weight left to spend** -- every mechanical dimension carries
+  zero effective weight (no checks ran in any of them): the score is
+  **100% subjective**.
+- **Both pools carry measurements** -- the configured **25% mechanical + 75%
+  subjective** budget applies.
+
+The score surfaces print the split that was applied, not the budget: the scan
+report's `Score recipe` line reads `100% mechanical`, `100% subjective`, or
+`25% mechanical + 75% subjective` depending on which case the state is in. Only
+a state with no dimension scores at all falls back to printing the configured
+budget, because there is no measured split to report.
+
+Within each pool, dimensions are averaged using their own configured weights (see
+below), each scaled by how much evidence backs it. A dimension where no checks ran
+contributes nothing to its pool; a dimension whose sample size is unknown is carried
+at full weight rather than dropped, because dropping it would leave the pool
+weightless and make an empty-pool default stand in for a real measurement.
+
+## Mechanical dimensions
+
+Mechanical dimensions are scored by automated detectors. Each detector scans your codebase and counts a **potential** (total checks performed) and **failures** (issues found). The dimension score is:
+
+    dimension_score = ((potential - weighted_failures) / potential) * 100
+
+Detectors are grouped into dimensions based on what they measure:
+
+| Dimension | Pool weight | Detectors |
+|-----------|-------------|-----------|
+| **File health** | 2.0 | structural |
+| **Code quality** | 1.0 | unused, logs, exports, smells, orphaned, flat_dirs, naming, single_use, coupling, facade, props, react, nextjs, next_lint, patterns, dict_keys, deprecated, stale_exclude, clippy_warning, cargo_error, rust_import_hygiene, rust_feature_hygiene, rust_api_convention, rust_error_boundary, rust_future_proofing, rust_async_locking, rust_drop_safety, rust_unsafe_api, global_mutable_config, private_imports, layer_violation, responsibility_cohesion |
+| **Duplication** | 1.0 | dupes, boilerplate_duplication |
+| **Test health** | 1.0 | test_coverage, rustdoc_warning, rust_doctest, rust_thread_safety |
+| **Security** | 1.0 | cycles, security |
+
+**Note:** Not every detector listed above will fire in every project. Detectors are language-specific -- Rust detectors only run on Rust codebases, React/Next.js detectors only on TypeScript projects with those frameworks, etc. Only detectors with a non-zero potential (i.e., they found something to check) contribute to a dimension's score. The one exception is a detector that reports findings but publishes no potential: instead of contributing nothing, it is scored against a synthesized denominator (see "When a detector reports findings but no denominator" below).
+
+### Sample dampening
+
+Dimensions with fewer than 200 checks get their weight reduced proportionally. A dimension with 50 checks contributes at 25% of its configured weight. This prevents a dimension with only a handful of checks from having outsized influence.
+
+## Subjective dimensions
+
+Subjective dimensions come from AI code review (`amussis review`). Each dimension receives a score from 0 to 100 based on the reviewer's assessment.
+
+The subjective dimensions and their weights within the subjective pool:
+
+| Dimension | Weight |
+|-----------|--------|
+| High elegance | 22.0 |
+| Mid elegance | 22.0 |
+| Low elegance | 12.0 |
+| Contracts | 12.0 |
+| Type safety | 12.0 |
+| Design coherence | 10.0 |
+| Abstraction fit | 8.0 |
+| Logic clarity | 6.0 |
+| Structure nav | 5.0 |
+| Error consistency | 3.0 |
+| Naming quality | 2.0 |
+| AI generated debt | 1.0 |
+
+Elegance, contracts, and type safety dominate because they reflect architectural quality and correctness. Naming quality and AI-generated debt are low-weight nudges for polish.
+
+These are the framework defaults. A language can also carry **custom review dimensions** -- defined entirely in data, with no code changes. Once defined, a custom dimension flows through review prepare, assessment import, and scoring exactly like a built-in one, and the plan's health table lists it. The scorecard image is a fixed-size table, so a custom dimension appears there only if the row budget allows.
+
+### Custom review dimensions
+
+Dimension definitions come from one source per language: the shared base file `amussis/languages/_framework/review_data/dimensions.json`, plus an optional per-language overlay `amussis/languages/<lang>/review_data/dimensions.override.json` (for example `amussis/languages/python/review_data/dimensions.override.json`). Both files are part of the amussis package itself -- under `site-packages` when amussis is installed -- and are never read from the scanned project. Defining or editing an overlay is therefore a amussis-source/extension mechanism for contributors or downstream language packages, not a per-repo operator drop-in: an operator-facing way to add custom dimensions to a scanned project does not exist today (no config or CLI hook loads project-local dimension files). The overlay is where a custom dimension is defined:
+
+```json
+{
+  "default_dimensions_append": ["house_style"],
+  "dimension_prompts": {
+    "house_style": {
+      "description": "House style: naming conventions and module boundaries this project requires.",
+      "look_for": [
+        "Modules that mix domain logic with framework glue",
+        "Names that disagree with the project glossary"
+      ],
+      "skip": [
+        "Third-party packages and generated code"
+      ],
+      "meta": {
+        "display_name": "House style",
+        "weight": 4.0
+      }
+    }
+  }
+}
+```
+
+Rules:
+
+- `default_dimensions_append` adds names to the language's scored dimension list. Every listed dimension must have a prompt entry.
+- Prompt entries are merged by name under any non-empty key. Names are unrestricted in meaning -- there is no `custom_*` convention to follow -- but they must be written in canonical form: lowercase words joined by underscores (`house_style`, not `House-Style` or `House Style`). A name whose canonical form differs from itself is rejected when the file loads, with the corrected spelling in the error. The canonical form is what the packet's prompt lookup, the `--dimensions` flag and the import validator all compare against, so requiring it at the source is what keeps those three doors from disagreeing about one dimension.
+- The file's shape is validated when it loads. Unknown top-level keys, a prompt entry missing `description`, `look_for`, or `skip`, a listed dimension without a prompt, or a non-canonical dimension name are all rejected.
+
+The overlay supports a few more optional keys:
+
+| Key | Effect |
+|-----|--------|
+| `default_dimensions` | Replaces the base scored-dimension list |
+| `default_dimensions_remove` | Removes names from it |
+| `dimension_prompts_remove` | Removes named prompt entries |
+| `system_prompt` | Replaces the reviewer system prompt |
+| `system_prompt_append` | Appends text to it |
+
+A prompt entry with `"meta": {"enabled_by_default": true}` is added to the scored list on its own, without needing `default_dimensions_append`.
+
+After the dimension is defined, no further wiring is needed -- the same loaded dimension set drives every stage of the review pipeline:
+
+- **Prepare.** `amussis review --prepare` includes the dimension in the default packet and renders its rubric into the packet's `dimension_prompts`; review batches cover it. Explicitly requesting a name the language does not score is refused at the door: `review --prepare --dimensions <unknown>` exits 2 with a message naming the invalid dimension and the valid set.
+- **Import.** `amussis review --import` accepts assessments keyed by the custom dimension's name. Assessments for names outside the language's scored set are refused (exit 2) -- nothing is stored that the score would silently ignore. A packet prepared before the dimension was removed still carries stale batches for it; running it with `--allow-partial` now skips those batches before they launch (naming the dimensions it skipped), because their scores could never import. If every selected batch is stale the run refuses up front (exit 2) and asks for a fresh `--prepare`.
+- **Scoring.** The subjective pool whitelists against the same set, so the assessment is counted in the subjective pool -- at the pool's share of the split actually in effect, which is 75% only when both pools carry measurements.
+- **Scorecard.** The dimension is listed in the plan's health table. The scorecard image holds at most 20 rows and ranks the built-in dimensions first, so once that cap binds a custom dimension competes for the leftover slots -- and there the healthiest rows are dropped first. A well-scored custom dimension is therefore dropped in favour of a lower-scoring built-in, while a low-scoring one keeps its row. Its label is `meta.display_name` when given and the title-cased dimension name otherwise.
+
+By default a custom dimension carries a pool weight of **1.0**; set `meta.weight` in its prompt entry to change that. Both `meta.display_name` and `meta.weight` take effect once the scan has identified the project's language; with no language resolved, the dimension shows up title-cased at weight 1.0.
+
+## How confidence affects scoring
+
+Each detected issue has a confidence level that determines how heavily it counts as a failure:
+
+| Confidence | Weight |
+|------------|--------|
+| High | 1.0 |
+| Medium | 0.7 |
+| Low | 0.3 |
+
+A low-confidence issue pulls the score down only 30% as much as a high-confidence one. This means uncertain detections have a lighter touch on your score.
+
+## Lenient, strict, and verified scoring
+
+Amussis tracks three score variants:
+
+- **Lenient (default):** `open`, `deferred`, and `triaged_out` issues count as failures. Issues you mark as `wontfix`, `fixed`, `false_positive`, or `auto_resolved` do not penalize the score.
+- **Strict:** `wontfix` issues also count as failures, in addition to everything in lenient -- and so does `auto_resolved`, unless the scan established that resolution directly. This reveals the "true debt" you have accepted.
+- **Verified:** everything strict charges -- including `auto_resolved` -- plus `fixed` and `false_positive` until a scan corroborates them, minus every resolution the merge established directly. This is the "nothing was taken on trust" channel: it charges a person's label exactly as long as no independent check covering the path has confirmed it.
+
+A `fixed` or `false_positive` record stops counting against verified only after a scan whose scope covered the file ran the detector and did not re-report the finding. The unit of evidence is the detector over the scan scope that contains the path -- the merge does not, by itself, prove the file was read, which is why a detector the repository's own tool configuration silences corroborates nothing meaningful. The merge records ordinary corroboration as `resolution_kind: scan_corroborated` together with `resolution_attestation.scan_verified: true`. There is one other way the flag is set: a full scan that re-reports a finding as a detector semantic correction (the detector itself now says the finding was wrong) stamps `scan_verified: true` with `resolution_kind` left null, because there is no absence to name, and records `resolution_attestation.kind: detector_semantic_correction` with the rule and evidence. That `kind` is how to tell the two apart in a state file: `scan_corroborated` means the detector ran and stayed silent, `detector_semantic_correction` means it spoke. A resolution observed by a narrowed scan (`amussis scan --path src/core`) that never looked at the file is stamped `scan_out_of_scope` instead: the item is still accounted for and leaves the active queue, but it is not evidence and earns nothing. That distinction is the point -- otherwise one `--path` run would certify every disposition whose file happened to live outside the directory it read, and the channel named "verified" would be the easiest one to launder.
+
+`auto_resolved` means a finding stopped appearing without anyone attesting a fix, and strict refuses to take that on trust. Three resolutions are not inferences: the merge checked each one against a fact it can see, and none of them leaves anything a person could fix and attest, so they do not count against strict. The merge stamps the fact on the finding as `resolution_kind`:
+
+| `resolution_kind` | What the scan checked | How a reader produces it |
+|-------------------|-----------------------|--------------------------|
+| `file_deleted` | The file named in the finding is gone from the tree. | Delete the file the finding pointed at. |
+| `zone_policy` | The policy for the file's zone now skips that detector, so the finding can never be reported for that file again. | Two ways. Move the file so its path classifies into such a zone -- `classify_file` maps `/vendor/`, `/third_party/`, `/vendored/`, `/generated/`, `/__generated__/`, `/tests/`, `/test/`, `/fixtures/`, `/scripts/` and `/bin/`, and defaults to `production`, so a plain `git mv` needs no attestation. Or record an override: `amussis zone set <file> <zone>`, where every zone whose policy removes findings (`zone_removes_findings`: it skips a detector or leaves the denominator) takes the same judgment attestation `suppress` does -- which leaves `production` as the only value that lands ungated. Either way the zone map is rebuilt by the next scan, and the record is stamped then, not when the command runs. |
+| `excluded` | The file matches an operator-attested exclusion, so no future scan will ever see it. | `amussis exclude <pattern>` -- it takes the same attestation `suppress` does and is recorded in the operator config, so it applies to every project that user scans. The pattern is a scan-time fact: the exemption lands on the next scan, when the merge re-measures those records. |
+
+One caveat about what a kind proves. `file_deleted` is a fact about the tree. `zone_policy` is a fact about the zone map, which lives in the operator config — `zone_overrides` is operator-scoped, so the repository's copy is discarded at load. A `zone_policy` record therefore implies an operator act: either `amussis zone set` (which writes the operator config) or a pre-existing operator-level override. The scan records what it saw; the override records who decided it.
+
+All three are stamped only on findings that were still `open` when the scan re-measured them. A `wontfix`, `fixed`, or `false_positive` record on a deleted, rezoned, or excluded file keeps exactly the status the person gave it, and is charged by that status, not by the file's fate.
+
+A one-off `--exclude <pattern>` on the scan itself is not in this table. It drops the file from that scan's discovery scope, and the merge still retires the findings it strands -- nobody can act on a file the scan no longer reads -- but it stamps them `scan_excluded`, not `excluded`: the flag attests nothing about the findings behind the pattern, so those records leave the active queue and still count against strict. The stamp is not final -- when the operator records the same exclusion with `amussis exclude`, the next merge promotes the stranded records to the verified `excluded` kind, and strict stops charging them. `scan_excluded` is a fourth value the merge writes, not a fourth verified kind.
+
+An `auto_resolved` finding with no verified kind still counts in strict. The ordinary case is a finding that simply disappeared from a detector's output: the merge records that as `resolution_kind: null` and strict charges it. The exemption is per-kind, not per-status -- it accepts exactly the three values above and no others, and it never reaches an `open`, `wontfix`, `deferred`, or `triaged_out` finding whatever its kind. So the exemption follows evidence, not a label: the three kinds are stamped by the scan's merge and by nothing else, and no disposition a person records earns one. In exchange, deleting dead code, rezoning it, or excluding it no longer costs strict points that nothing could ever recover -- which is what the exemption exists for.
+
+This is a rule about detector findings. A subjective dimension's score is the reviewer's assessment, and the failing count printed beside it is disclosure rather than a scored failure sum.
+
+The gap between lenient and strict scores shows how much technical debt you are carrying via `wontfix` decisions.
+
+## Zone filtering
+
+Not all files are scored equally. Files are classified into zones, and most non-production zones are excluded from the health score:
+
+- **Production** and **script** zones: scored
+- **Test**, **config**, **generated**, and **vendor** zones: excluded from scoring
+
+Issues in your test files, generated code, or vendored dependencies do not drag down your health score.
+
+## File-based detectors
+
+Some detectors (smells, dict_keys, test_coverage, security, concerns, review, nextjs, next_lint) use file-based scoring. Instead of counting individual issues against a raw potential, failures are capped per file so that a single problematic file cannot overwhelm the score. A file with 1-2 issues contributes up to 1.0 failure units, 3-5 issues up to 1.5, and 6+ issues up to 2.0.
+
+## When a detector reports findings but no denominator
+
+A detector publishes two numbers: how many checks it ran (its **potential**) and the findings those checks produced. The score divides weighted failures by the potential, so a detector that reports findings but publishes no potential -- or publishes zero -- would contribute nothing: it is skipped, its failures disappear, and the score rises. Instead of dropping it, the score substitutes a denominator and records that it did.
+
+A published potential always wins. Synthesis runs only for a detector whose own number is missing or zero, so a real measurement is never overwritten by a stand-in.
+
+The substitute is a lower bound on the checks that ran, counted in the detector's own unit:
+
+| The detector | Synthesized denominator |
+|--------------|-------------------------|
+| check-based | one unit per counted finding |
+| file-based | the number of distinct files carrying a counted finding -- never a raw finding count, because that numerator is capped per file |
+| loc-weighted file-based (`test_coverage`) | the sum of those files' loc weights -- one weight per file, rounded to a whole unit -- the unit that numerator is charged in. If every counted finding charges zero the detector abstains: it stays unscored rather than being handed a denominator that could only fabricate a pass rate |
+
+Because the checks that ran are never fewer than the findings they produced, the pass rate that comes out can only sit below the true one: it is pessimistic, never flattering. It is not automatically 0% -- the numerator is confidence-weighted (1.0 high, 0.7 medium and the same for an absent confidence, 0.3 low), so N findings of weight w score `1 - mean(w)`: 0% only when every finding is high-confidence. The guarantee that holds for every class is the one that matters: a detector with counted findings can never report a perfect 100.
+
+"Counted finding" is the same test the numerator uses. The finding has to fail in lenient or strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted -- it must not be suppressed, it must sit in a zone that detector scores, and its detector must not be one of the deliberately-unscored ones. This is a question about the *detector's own measurement*, so it is judged on lenient/strict: the extra charges the verified channel adds for an unattested `fixed` are about attestation, not about whether the detector's numbers count.
+
+What the reader sees is the `Score Integrity` block the scan report prints (`show_post_scan_analysis` -> `show_score_integrity`; `status` does not print it): a warning naming up to three of the affected detectors ("N detectors reported findings without a scan denominator", with "+K more" past three) and a dim line saying their scores use a synthesized denominator and should be treated as a lower bound. The same fact is persisted as `state["scoring_integrity"]`:
+
+    {"degraded": true,
+     "unscored_detectors": {"dupes": 1},
+     "reason": "detector reported findings without a scan denominator"}
+
+`unscored_detectors` maps each synthesized detector to the denominator it was given. `degraded` is false on a scan that needed no substitution, and a scan that measures nothing at all resets the record, so the warning cannot outlive the scan that caused it.
+
+## What the score does NOT measure
+
+- The health score does not measure feature completeness, performance, or user experience.
+- Scores from different codebases are not directly comparable. A score of 85 on a 500-file project means something different than 85 on a 50-file project.
+- The score is a tracking tool for improvement over time, not an absolute quality rating.

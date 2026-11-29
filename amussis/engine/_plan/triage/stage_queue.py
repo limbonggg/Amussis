@@ -1,0 +1,76 @@
+"""Queue/stage mutation helpers for triage workflow."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from amussis.base.coercions import coerce_mapping
+
+from amussis.engine._plan.triage.lifecycle import (
+    has_triage_in_queue,
+    inject_triage_stages,
+)
+from amussis.engine._plan.triage.protection import (
+    protected_review_issue_ids_from_meta,
+)
+from amussis.engine.plan_ops import purge_ids
+from amussis.engine.plan_state import PlanModel
+
+STAGE_ORDER = ["strategize", "observe", "reflect", "organize", "enrich", "sense-check"]
+
+
+def purge_triage_stage(plan: PlanModel, stage_name: str) -> None:
+    """Remove one triage stage workflow item from the plan."""
+    purge_ids(plan, [f"triage::{stage_name}"])
+
+
+def cascade_clear_dispositions(meta: dict[str, Any], from_stage: str) -> None:
+    """Reset issue_dispositions when an earlier stage reruns.
+
+    - observe rerun: wipe the entire disposition map (verdicts change)
+    - reflect rerun: clear reflect decision/target/decision_source entries
+      (observe verdicts and observe-auto skips remain)
+    """
+    dispositions = meta.get("issue_dispositions")
+    if not dispositions:
+        return
+    protected_ids = protected_review_issue_ids_from_meta(meta)
+    for issue_id in protected_ids:
+        dispositions.pop(issue_id, None)
+    if from_stage == "observe":
+        meta["issue_dispositions"] = {}
+    elif from_stage == "reflect":
+        for entry in dispositions.values():
+            if entry.get("decision_source") == "observe_auto":
+                continue
+            entry.pop("decision", None)
+            entry.pop("target", None)
+            entry.pop("decision_source", None)
+
+
+def cascade_clear_later_confirmations(
+    stages: dict[str, dict[str, Any]],
+    from_stage: str,
+) -> list[str]:
+    """Clear later-stage confirmations after mutating an earlier stage."""
+    try:
+        idx = STAGE_ORDER.index(from_stage)
+    except ValueError:
+        return []
+    cleared: list[str] = []
+    for later in STAGE_ORDER[idx + 1 :]:
+        if later in stages and coerce_mapping(stages[later]).get("confirmed_at"):
+            stages[later].pop("confirmed_at", None)
+            stages[later].pop("confirmed_text", None)
+            cleared.append(later)
+    return cleared
+
+
+__all__ = [
+    "STAGE_ORDER",
+    "cascade_clear_dispositions",
+    "cascade_clear_later_confirmations",
+    "has_triage_in_queue",
+    "inject_triage_stages",
+    "purge_triage_stage",
+]

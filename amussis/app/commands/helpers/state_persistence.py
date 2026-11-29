@@ -1,0 +1,36 @@
+"""State/config persistence boundaries for command handlers."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
+
+from amussis.base import config as config_mod
+from amussis.base.exception_sets import CommandError
+from amussis.engine._state.persistence import mutate_state
+from amussis.engine._state.schema_types import StateModel
+
+T = TypeVar("T")
+
+def mutate_state_or_exit(
+    fn: Callable[[StateModel], T],
+    state_file: Path | None,
+) -> T:
+    """Run a locked read-modify-write on state with a consistent CLI boundary."""
+    try:
+        return mutate_state(fn, state_file)
+    except OSError as exc:
+        raise CommandError(f"could not save state: {exc}") from exc
+
+def save_config_or_exit(config: dict) -> None:
+    """Persist config with a consistent CLI error boundary."""
+    try:
+        config_mod.save_config(config)
+    except OSError as exc:
+        raise CommandError(f"could not save config: {exc}") from exc
+
+__all__ = [
+    "mutate_state_or_exit",
+    "save_config_or_exit",
+]

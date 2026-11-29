@@ -1,0 +1,748 @@
+"""Decision core for the triage completion/confirm boundary.
+
+The engine owns the decisions — is completion ready, which stage blocks it,
+which strategy/note/attestation is acceptable — and the wording that explains
+them.  Terminal rendering belongs to the application layer, so this core emits
+:class:`DecisionMessage` values instead of writing to stdout; the app shell
+renders them and stdout stays byte-identical.
+
+App-only facilities (the plan summary renderer, the stage confirmation
+routine, the "new issues since last triage" renderer and the attestation
+length) are injected as keyword-only seams so the core keeps no dependency on
+the application layer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from amussis.base.coercions import coerce_mapping
+from amussis.base.output.terminal import safe_display
+from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine.plan_triage import (
+    TRIAGE_CMD_ORGANIZE,
+    TRIAGE_STAGE_LABELS,
+    compute_triage_progress,
+    extract_issue_citations,
+)
+from amussis.engine._plan.triage.review_coverage import (
+    manual_clusters_with_issues,
+    triage_coverage,
+    triage_open_review_ids_from_state,
+)
+from amussis.engine._plan.triage.stages.helpers import (
+    active_triage_issue_scope,
+    scoped_manual_clusters_with_issues,
+    triage_scoped_plan,
+    unclustered_review_issues,
+    unenriched_clusters,
+)
+from amussis.engine._plan.triage.validation.enrich_checks import _underspecified_steps
+
+from .decision_messages import DecisionMessage
+
+
+@dataclass(frozen=True)
+class CompletionReadiness:
+    """Single completion-boundary verdict shared by command and runner paths."""
+
+    ok: bool
+    message: str = ""
+    open_review_ids: frozenset[str] = frozenset()
+    manual_clusters: tuple[str, ...] = ()
+    organized: int = 0
+    total: int = 0
+    #: True when the six-stage confirmation gate is what refused. That gate
+    #: reports only through ``message`` — it emits no rendered guidance — so a
+    #: caller that must turn the refusal into a non-zero exit can raise with
+    #: ``message`` without double-printing what the cluster gates already emit.
+    stage_gate_failed: bool = False
+
+
+@dataclass(frozen=True)
+class AutoConfirmStageRequest:
+    """Configuration for one fold-confirm stage auto-confirmation."""
+
+    stage_name: str
+    stage_label: str
+    blocked_heading: str
+    confirm_cmd: str
+    inline_hint: str
+    dimensions: list[str] | None = None
+    cluster_names: list[str] | None = None
+
+
+_COMPLETE_AUTO_CONFIRM_STAGE_CONFIG = {
+    "organize": {
+        "label": "Organize",
+        "blocked_heading": "Cannot complete: organize stage not confirmed.",
+        "confirm_cmd": "amussis plan triage --confirm organize",
+        "inline_hint": "Or pass --attestation to auto-confirm organize inline.",
+    },
+    "enrich": {
+        "label": "Enrich",
+        "blocked_heading": "Cannot complete: enrich stage not confirmed.",
+        "confirm_cmd": "amussis plan triage --confirm enrich",
+        "inline_hint": "Or pass --attestation to auto-confirm enrich inline.",
+    },
+    "sense-check": {
+        "label": "Sense-check",
+        "blocked_heading": "Cannot complete: sense-check stage not confirmed.",
+        "confirm_cmd": "amussis plan triage --confirm sense-check",
+        "inline_hint": "Or pass --attestation to auto-confirm sense-check inline.",
+    },
+}
+
+
+def _resolve_strategy_input(
+    strategy: str | None,
+    *,
+    meta: dict,
+    has_only_additions: bool = False,
+    emit: Callable[[DecisionMessage], None],
+) -> str | None:
+    if strategy:
+        return strategy
+    if has_only_additions:
+        return "same"
+    emit(DecisionMessage(text="  --strategy is required.", color="red"))
+    existing = meta.get("strategy_summary", "")
+    if existing:
+        emit(DecisionMessage(text=f"  Current strategy: {safe_display(existing, limit=0)}", color="dim"))
+        emit(DecisionMessage(text='  Use --strategy "same" to keep it, or provide a new summary.', color="dim"))
+    else:
+        emit(
+            DecisionMessage(
+                text='  Provide --strategy "execution plan describing priorities, ordering, and verification approach"',
+                color="dim",
+            )
+        )
+    return None
+
+
+def _strategy_valid_or_error(
+    strategy: str,
+    *,
+    include_guidance: bool,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    if strategy.strip().lower() == "same":
+        return True
+    if len(strategy.strip()) >= 200:
+        return True
+    emit(
+        DecisionMessage(
+            text=f"  Strategy too short: {len(strategy.strip())} chars (minimum 200).",
+            color="red",
+        )
+    )
+    if include_guidance:
+        emit(DecisionMessage(text="  The strategy should describe:", color="dim"))
+        emit(DecisionMessage(text="    - Execution order and priorities", color="dim"))
+        emit(DecisionMessage(text="    - What each cluster accomplishes", color="dim"))
+        emit(DecisionMessage(text="    - How to verify the work is correct", color="dim"))
+    return False
+
+
+def _completion_clusters_valid(
+    plan: dict,
+    state: dict | None = None,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    return evaluate_completion_readiness(
+        plan,
+        state,
+        require_confirmed_stages=False,
+        emit=emit,
+    ).ok
+
+
+def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
+    """Validate that the triage completion stages are present and confirmed."""
+    for required in ("strategize", "observe", "reflect", "organize", "enrich", "sense-check"):
+        if required not in stages:
+            return False, f"Stage {required} not recorded."
+        if not coerce_mapping(stages[required]).get("confirmed_at"):
+            return False, f"Stage {required} not confirmed."
+    return True, ""
+
+
+def _validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
+    """Reject self-referential cluster dependencies."""
+    for name, cluster in clusters.items():
+        deps = cluster.get("depends_on_clusters", [])
+        if name in deps:
+            return False, f"Cluster {safe_display(name, limit=0)} depends on itself."
+    return True, ""
+
+
+def _find_all_trivial_clusters(clusters: dict) -> list[str]:
+    """Return manual clusters whose action steps are all marked trivial."""
+    trivial_clusters: list[str] = []
+    for name, cluster in clusters.items():
+        if cluster.get("auto") or not cluster_issue_ids(cluster):
+            continue
+        steps = cluster.get("action_steps") or []
+        if steps and all(
+            isinstance(step, dict) and step.get("effort") == "trivial"
+            for step in steps
+        ):
+            trivial_clusters.append(name)
+    return trivial_clusters
+
+
+def evaluate_completion_readiness(
+    plan: dict,
+    state: dict | None,
+    *,
+    require_confirmed_stages: bool = False,
+    emit: Callable[[DecisionMessage], None],
+) -> CompletionReadiness:
+    """Evaluate whether triage completion is ready from one owned boundary."""
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    stages = coerce_mapping(meta.get("triage_stages"))
+    if require_confirmed_stages:
+        ok, message = _required_completion_stages_valid(stages)
+        if not ok:
+            return CompletionReadiness(ok=False, message=message, stage_gate_failed=True)
+
+    triage_scope = active_triage_issue_scope(plan, state)
+    in_scope_open_ids = (
+        triage_open_review_ids_from_state(plan, state)
+        if state is not None and triage_scope is None
+        else (triage_scope or set())
+    )
+    if state is not None and not in_scope_open_ids:
+        return CompletionReadiness(ok=True)
+
+    manual_clusters = scoped_manual_clusters_with_issues(plan, state)
+    if not manual_clusters:
+        any_clusters = [
+            name for name, cluster in coerce_mapping(plan.get("clusters")).items()
+            if cluster_issue_ids(cluster)
+        ]
+        if not any_clusters:
+            emit(DecisionMessage(text="  Cannot complete: no clusters with issues exist.", color="red"))
+            emit(
+                DecisionMessage(
+                    text='  Create clusters: amussis plan cluster create <name> --description "..."',
+                    color="dim",
+                )
+            )
+            return CompletionReadiness(ok=False, message="No clusters with issues exist.")
+
+    gaps = unenriched_clusters(plan, state)
+    if gaps:
+        emit(
+            DecisionMessage(
+                text=f"  Cannot complete: {len(gaps)} cluster(s) still need enrichment.",
+                color="red",
+            )
+        )
+        for name, missing in gaps:
+            emit(
+                DecisionMessage(
+                    text=f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}",
+                    color="yellow",
+                )
+            )
+        emit(
+            DecisionMessage(
+                text="  Consolidated steps in small clusters (<5 issues) must link every member with --issue-refs.",
+                color="dim",
+            )
+        )
+        emit(
+            DecisionMessage(
+                text='  Fix: amussis plan cluster update <name> --description "..." --steps "step1" "step2"',
+                color="dim",
+            )
+        )
+        return CompletionReadiness(ok=False, message=f"{len(gaps)} cluster(s) still need enrichment.")
+
+    unclustered = unclustered_review_issues(plan, state)
+    if unclustered:
+        emit(
+            DecisionMessage(
+                text=f"  Cannot complete: {len(unclustered)} review issue(s) have no action plan.",
+                color="red",
+            )
+        )
+        for fid in unclustered[:5]:
+            short = fid.rsplit("::", 2)[-2] if "::" in fid else fid
+            emit(DecisionMessage(text=f"    {safe_display(short, limit=0)}", color="yellow"))
+        if len(unclustered) > 5:
+            emit(DecisionMessage(text=f"    ... and {len(unclustered) - 5} more", color="yellow"))
+        emit(DecisionMessage(text="  Add to a cluster or wontfix each unclustered issue.", color="dim"))
+        return CompletionReadiness(
+            ok=False,
+            message=f"{len(unclustered)} review issue(s) not in any cluster.",
+        )
+
+    scoped_clusters = triage_scoped_plan(plan, state).get("clusters", {})
+    ok, message = _validate_cluster_dependency_cycles(scoped_clusters)
+    if not ok:
+        return CompletionReadiness(ok=False, message=message)
+
+    organized, total, _ = triage_coverage(plan, open_review_ids=in_scope_open_ids)
+    trivial_clusters = _find_all_trivial_clusters(scoped_clusters)
+    if trivial_clusters:
+        names = ", ".join(safe_display(name, limit=0) for name in sorted(trivial_clusters))
+        return CompletionReadiness(
+            ok=True,
+            message=f"Advisory: all action steps are marked trivial in cluster(s): {names}",
+            open_review_ids=frozenset(in_scope_open_ids),
+            manual_clusters=tuple(manual_clusters),
+            organized=organized,
+            total=total,
+        )
+
+    return CompletionReadiness(
+        ok=True,
+        open_review_ids=frozenset(in_scope_open_ids),
+        manual_clusters=tuple(manual_clusters),
+        organized=organized,
+        total=total,
+    )
+
+
+def _resolve_completion_strategy(
+    strategy: str | None,
+    *,
+    meta: dict,
+    emit: Callable[[DecisionMessage], None],
+) -> str | None:
+    return _resolve_strategy_input(strategy, meta=meta, emit=emit)
+
+
+def _completion_strategy_valid(
+    strategy: str,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    return _strategy_valid_or_error(strategy, include_guidance=True, emit=emit)
+
+
+def _require_prior_strategy_for_confirm(
+    meta: dict,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    if meta.get("strategy_summary", ""):
+        return True
+    emit(
+        DecisionMessage(
+            text="  Cannot confirm existing: no prior triage has been completed.",
+            color="red",
+        )
+    )
+    emit(
+        DecisionMessage(
+            text="  The full OBSERVE → REFLECT → ORGANIZE → COMMIT flow is required the first time.",
+            color="dim",
+        )
+    )
+    emit(DecisionMessage(text=f"  Create and enrich clusters, then: {TRIAGE_CMD_ORGANIZE}", color="dim"))
+    return False
+
+
+def _confirm_existing_stages_valid(
+    *,
+    stages: dict,
+    has_only_additions: bool,
+    si,
+    emit: Callable[[DecisionMessage], None],
+    print_new_issues_since_last_fn: Callable[[object], None],
+) -> bool:
+    if has_only_additions:
+        print_new_issues_since_last_fn(si)
+        return True
+    if "strategize" not in stages:
+        emit(
+            DecisionMessage(
+                text="  Cannot confirm existing: strategize stage not complete.",
+                color="red",
+            )
+        )
+        emit(DecisionMessage(text="  You must review cross-cycle history first.", color="dim"))
+        emit(
+            DecisionMessage(
+                text='  Run: amussis plan triage --stage strategize --report "{...}"',
+                color="dim",
+            )
+        )
+        return False
+    if "observe" not in stages:
+        emit(DecisionMessage(text="  Cannot confirm existing: observe stage not complete.", color="red"))
+        emit(DecisionMessage(text="  You must read issues first.", color="dim"))
+        emit(
+            DecisionMessage(
+                text='  Run: amussis plan triage --stage observe --report "..."',
+                color="dim",
+            )
+        )
+        return False
+    if "reflect" not in stages:
+        emit(DecisionMessage(text="  Cannot confirm existing: reflect stage not complete.", color="red"))
+        emit(DecisionMessage(text="  You must compare against completed work first.", color="dim"))
+        emit(
+            DecisionMessage(
+                text='  Run: amussis plan triage --stage reflect --report "..."',
+                color="dim",
+            )
+        )
+        return False
+    return True
+
+
+def _confirm_note_valid(
+    note: str | None,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    if not note:
+        emit(DecisionMessage(text="  --note is required for confirm-existing.", color="red"))
+        emit(DecisionMessage(text="  Explain why the existing plan is still valid (min 100 chars).", color="dim"))
+        return False
+    if len(note) < 100:
+        emit(
+            DecisionMessage(
+                text=f"  Note too short: {len(note)} chars (minimum 100).",
+                color="red",
+            )
+        )
+        return False
+    return True
+
+
+def _resolve_confirm_existing_strategy(
+    strategy: str | None,
+    *,
+    has_only_additions: bool,
+    meta: dict,
+    emit: Callable[[DecisionMessage], None],
+) -> str | None:
+    return _resolve_strategy_input(
+        strategy,
+        meta=meta,
+        has_only_additions=has_only_additions,
+        emit=emit,
+    )
+
+
+def _confirm_strategy_valid(
+    strategy: str,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    return _strategy_valid_or_error(strategy, include_guidance=False, emit=emit)
+
+
+def _confirmed_text_or_error(
+    *,
+    plan: dict,
+    state: dict,
+    confirmed: str | None,
+    emit: Callable[[DecisionMessage], None],
+    show_plan_summary_fn: Callable[[dict, dict], None],
+    min_attestation_len: int,
+) -> str | None:
+    if confirmed and len(confirmed.strip()) >= min_attestation_len:
+        return confirmed.strip()
+    emit(DecisionMessage(text="  Current plan:", color="bold"))
+    show_plan_summary_fn(plan, state)
+    if confirmed:
+        emit(
+            DecisionMessage(
+                text=f"\n  --confirmed text too short ({len(confirmed.strip())} chars, min {min_attestation_len}).",
+                color="red",
+            )
+        )
+    emit(DecisionMessage(text='\n  Add --confirmed "I validate this plan..." to proceed.', color="dim"))
+    return None
+
+
+def _note_cites_new_issues_or_error(
+    note: str,
+    si,
+    *,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    new_ids = si.new_since_last
+    if not new_ids:
+        return True
+    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    valid_ids = set(review_issues.keys())
+    cited = extract_issue_citations(note, valid_ids)
+    new_cited = cited & new_ids
+    if new_cited:
+        return True
+    emit(DecisionMessage(text="  Note must cite at least 1 new/changed issue.", color="red"))
+    emit(DecisionMessage(text=f"  {len(new_ids)} new issue(s) since last triage:", color="dim"))
+    for fid in sorted(new_ids)[:5]:
+        emit(DecisionMessage(text=f"    {safe_display(fid, limit=0)}", color="dim"))
+    if len(new_ids) > 5:
+        emit(DecisionMessage(text=f"    ... and {len(new_ids) - 5} more", color="dim"))
+    return False
+
+
+def _manual_cluster_names(plan: dict) -> list[str]:
+    return [name for name, cluster in coerce_mapping(plan.get("clusters")).items() if not cluster.get("auto")]
+
+
+def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
+    progress = compute_triage_progress(stages)
+    recorded = {stage.name: stage.recorded for stage in progress.stages}
+    for stage_name, _label in TRIAGE_STAGE_LABELS:
+        if not recorded.get(stage_name, False):
+            return stage_name
+        if stage_name == through_stage:
+            return None
+    return None
+
+
+def _auto_confirm_stage_for_complete(
+    *,
+    plan: dict,
+    stages: dict,
+    stage: str,
+    attestation: str | None,
+    save_plan_fn=None,
+    confirm_stage_fn: Callable[..., bool],
+) -> bool:
+    stage_record = stages.get(stage)
+    if not isinstance(stage_record, dict):
+        return False
+
+    config = _COMPLETE_AUTO_CONFIRM_STAGE_CONFIG[stage]
+    return confirm_stage_fn(
+        plan=plan,
+        stage_record=stage_record,
+        attestation=attestation,
+        request=AutoConfirmStageRequest(
+            stage_name=stage,
+            stage_label=config["label"],
+            blocked_heading=config["blocked_heading"],
+            confirm_cmd=config["confirm_cmd"],
+            inline_hint=config["inline_hint"],
+            cluster_names=_manual_cluster_names(plan),
+        ),
+        save_plan_fn=save_plan_fn,
+    )
+
+
+def _require_enrich_stage_for_complete(
+    *,
+    plan: dict,
+    meta: dict,
+    stages: dict,
+    underspec: list[tuple[str, int, int]] | None = None,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    missing = _first_missing_recorded_stage(stages, through_stage="enrich")
+    if missing is None:
+        return True
+    if missing != "enrich":
+        return _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
+
+    if underspec is None:
+        underspec = _underspecified_steps(plan)
+    if underspec:
+        emit(DecisionMessage(text="  Cannot complete: enrich stage not done.", color="red"))
+        emit(
+            DecisionMessage(
+                text=f"  {len(underspec)} cluster(s) have underspecified steps (missing detail or issue_refs):",
+                color="yellow",
+            )
+        )
+        for name, bare, total in underspec[:5]:
+            emit(
+                DecisionMessage(
+                    text=f"    {safe_display(name, limit=0)}: {bare}/{total} steps need enrichment",
+                    color="yellow",
+                )
+            )
+        emit(
+            DecisionMessage(
+                text='  Fix: amussis plan cluster update <name> --update-step N --detail "sub-details"',
+                color="dim",
+            )
+        )
+        emit(
+            DecisionMessage(
+                text='  Then: amussis plan triage --stage enrich --report "..."',
+                color="dim",
+            )
+        )
+    else:
+        emit(DecisionMessage(text="  Cannot complete: enrich stage not recorded.", color="red"))
+        emit(DecisionMessage(text="  Steps look enriched. Record the stage:", color="dim"))
+        emit(
+            DecisionMessage(
+                text='    amussis plan triage --stage enrich --report "..."',
+                color="dim",
+            )
+        )
+    return False
+
+
+def _auto_confirm_enrich_for_complete(
+    *,
+    plan: dict,
+    stages: dict,
+    attestation: str | None,
+    save_plan_fn=None,
+    underspec: list[tuple[str, int, int]] | None = None,
+    emit: Callable[[DecisionMessage], None],
+    confirm_stage_fn: Callable[..., bool],
+) -> bool:
+    if "enrich" not in stages:
+        return False
+
+    if underspec is None:
+        underspec = _underspecified_steps(plan)
+    if underspec:
+        total_bare = sum(n for _, n, _ in underspec)
+        emit(
+            DecisionMessage(
+                text=f"  Cannot auto-confirm enrich: {total_bare} step(s) still lack detail or issue_refs.",
+                color="red",
+            )
+        )
+        for name, bare, total in underspec[:5]:
+            emit(DecisionMessage(text=f"    {safe_display(name, limit=0)}: {bare}/{total} steps", color="yellow"))
+        emit(
+            DecisionMessage(
+                text='  Fix: amussis plan cluster update <name> --update-step N --detail "sub-details"',
+                color="dim",
+            )
+        )
+        return False
+
+    return _auto_confirm_stage_for_complete(
+        plan=plan,
+        stages=stages,
+        stage="enrich",
+        attestation=attestation,
+        save_plan_fn=save_plan_fn,
+        confirm_stage_fn=confirm_stage_fn,
+    )
+
+
+def _require_sense_check_stage_for_complete(
+    *,
+    plan: dict,
+    meta: dict,
+    stages: dict,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    missing = _first_missing_recorded_stage(stages, through_stage="sense-check")
+    if missing is None:
+        return True
+    if missing != "sense-check":
+        return _require_enrich_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
+
+    emit(DecisionMessage(text="  Cannot complete: sense-check stage not recorded.", color="red"))
+    emit(
+        DecisionMessage(
+            text='  Run: amussis plan triage --stage sense-check --report "..."',
+            color="dim",
+        )
+    )
+    return False
+
+
+def _require_organize_stage_for_complete(
+    *,
+    plan: dict,
+    meta: dict,
+    stages: dict,
+    emit: Callable[[DecisionMessage], None],
+) -> bool:
+    missing = _first_missing_recorded_stage(stages, through_stage="organize")
+    if missing is None:
+        return True
+    if missing == "strategize":
+        emit(DecisionMessage(text="  Cannot complete: strategize stage not done yet.", color="red"))
+        emit(
+            DecisionMessage(
+                text='  Start with: amussis plan triage --stage strategize --report "{...}"',
+                color="dim",
+            )
+        )
+        return False
+    if missing == "observe":
+        emit(DecisionMessage(text="  Cannot complete: no stages done yet.", color="red"))
+        emit(
+            DecisionMessage(
+                text='  Start with: amussis plan triage --stage observe --report "..."',
+                color="dim",
+            )
+        )
+        return False
+
+    emit(DecisionMessage(text="  Cannot complete: organize stage not done.", color="red"))
+    gaps = unenriched_clusters(plan)
+    if gaps:
+        emit(DecisionMessage(text=f"  {len(gaps)} cluster(s) still need enrichment:", color="yellow"))
+        for name, missing in gaps:
+            emit(
+                DecisionMessage(
+                    text=f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}",
+                    color="yellow",
+                )
+            )
+        emit(
+            DecisionMessage(
+                text='  Fix: amussis plan cluster update <name> --description "..." --steps "step1" "step2"',
+                color="dim",
+            )
+        )
+        emit(DecisionMessage(text=f"  Then: {TRIAGE_CMD_ORGANIZE}", color="dim"))
+    else:
+        manual = manual_clusters_with_issues(plan)
+        if manual:
+            emit(DecisionMessage(text="  Clusters are enriched. Record the organize stage first:", color="dim"))
+            emit(DecisionMessage(text=f"    {TRIAGE_CMD_ORGANIZE}", color="dim"))
+        else:
+            emit(DecisionMessage(text="  Create enriched clusters first, then record organize:", color="dim"))
+            emit(DecisionMessage(text=f"    {TRIAGE_CMD_ORGANIZE}", color="dim"))
+    if meta.get("strategy_summary"):
+        emit(
+            DecisionMessage(
+                text='  Or fast-track: --confirm-existing --note "why plan is still valid" --strategy "..."',
+                color="dim",
+            )
+        )
+    return False
+
+
+__all__ = [
+    "AutoConfirmStageRequest",
+    "CompletionReadiness",
+    "_auto_confirm_enrich_for_complete",
+    "_auto_confirm_stage_for_complete",
+    "_completion_clusters_valid",
+    "_completion_strategy_valid",
+    "_confirm_existing_stages_valid",
+    "_confirm_note_valid",
+    "_confirm_strategy_valid",
+    "_confirmed_text_or_error",
+    "_first_missing_recorded_stage",
+    "_find_all_trivial_clusters",
+    "_manual_cluster_names",
+    "_note_cites_new_issues_or_error",
+    "_require_enrich_stage_for_complete",
+    "_require_organize_stage_for_complete",
+    "_require_prior_strategy_for_confirm",
+    "_require_sense_check_stage_for_complete",
+    "_required_completion_stages_valid",
+    "_resolve_completion_strategy",
+    "_resolve_confirm_existing_strategy",
+    "_resolve_strategy_input",
+    "_strategy_valid_or_error",
+    "_validate_cluster_dependency_cycles",
+    "evaluate_completion_readiness",
+]

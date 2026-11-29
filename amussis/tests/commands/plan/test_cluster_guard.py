@@ -1,0 +1,106 @@
+"""Tests for cluster completion guard in plan resolve."""
+
+from __future__ import annotations
+
+from amussis.app.commands.plan.override.resolve_helpers import (
+    check_cluster_guard as _check_cluster_guard,
+)
+from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _plan_with_cluster(name: str, issue_ids: list[str]) -> dict:
+    plan = empty_plan()
+    ensure_plan_defaults(plan)
+    plan["clusters"][name] = {
+        "name": name,
+        "issue_ids": issue_ids,
+        "auto": True,
+        "cluster_key": f"auto::{name}",
+        "action": "autofix",
+        "user_modified": False,
+    }
+    return plan
+
+
+def _state_with_issues(*ids: str) -> dict:
+    issues = {}
+    for fid in ids:
+        issues[fid] = {
+            "id": fid,
+            "status": "open",
+            "detector": "test",
+            "file": "test.py",
+            "tier": 1,
+            "confidence": "high",
+            "summary": f"Issue {fid}",
+        }
+    return {"issues": issues}
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_cluster_guard_allows_small_cluster():
+    """Cluster-name resolve should expand small clusters instead of blocking."""
+    ids = [f"f{i}" for i in range(5)]
+    plan = _plan_with_cluster("auto/test", ids)
+    state = _state_with_issues(*ids)
+
+    blocked = _check_cluster_guard(["auto/test"], plan, state)
+    assert blocked is False
+
+
+def test_cluster_guard_blocks_empty_cluster(capsys):
+    """Empty clusters should be blocked — must add items first."""
+    plan = _plan_with_cluster("auto/test", [])
+    state = _state_with_issues()
+
+    blocked = _check_cluster_guard(["auto/test"], plan, state)
+    assert blocked is True
+
+    captured = capsys.readouterr()
+    assert "empty" in captured.out.lower()
+    assert "add items" in captured.out.lower()
+
+
+def test_cluster_guard_allows_large_cluster():
+    """Large clusters are also left to the downstream resolver."""
+    ids = [f"f{i}" for i in range(11)]
+    plan = _plan_with_cluster("auto/test", ids)
+    state = _state_with_issues(*ids)
+
+    blocked = _check_cluster_guard(["auto/test"], plan, state)
+    assert blocked is False
+
+
+def test_cluster_guard_allows_non_cluster_pattern():
+    """Non-cluster patterns should not be blocked."""
+    plan = _plan_with_cluster("auto/test", ["f1", "f2"])
+    state = _state_with_issues("f1", "f2")
+
+    blocked = _check_cluster_guard(["f1"], plan, state)
+    assert blocked is False
+
+
+def test_cluster_guard_allows_ten_item_cluster():
+    """The old individual-resolution threshold no longer blocks clusters."""
+    ids = [f"f{i}" for i in range(10)]
+    plan = _plan_with_cluster("auto/test", ids)
+    state = _state_with_issues(*ids)
+
+    blocked = _check_cluster_guard(["auto/test"], plan, state)
+    assert blocked is False
+
+
+def test_cluster_guard_does_not_print_items_for_resolvable_cluster(capsys):
+    """Resolvable clusters are left for the downstream resolver to expand."""
+    plan = _plan_with_cluster("auto/test", ["f1", "f2"])
+    state = _state_with_issues("f1", "f2")
+
+    _check_cluster_guard(["auto/test"], plan, state)
+    captured = capsys.readouterr()
+    assert captured.out == ""

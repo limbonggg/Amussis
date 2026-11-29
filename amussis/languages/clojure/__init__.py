@@ -1,0 +1,19 @@
+"""Clojure language plugin — clj-kondo."""
+
+from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
+
+generic_tool_lang(
+    name="clojure",
+    extensions=[".clj", ".cljs", ".cljc"],
+    tools=[
+        {
+            "label": "clj-kondo",
+            "cmd": "clj-kondo --lint . --config '{:output {:format :json}}'",
+            "fmt": "json",
+            "id": "clj_kondo_issue",
+            "tier": 2,
+        },
+    ],
+    depth="minimal",
+    detect_markers=["deps.edn", "project.clj"],
+)

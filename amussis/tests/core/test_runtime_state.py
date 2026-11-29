@@ -1,0 +1,210 @@
+"""Tests for scoped runtime state behavior."""
+
+from __future__ import annotations
+
+import amussis.base.runtime_state as runtime_state
+from amussis.base.discovery.source import (
+    disable_file_cache,
+    enable_file_cache,
+    get_exclusions,
+    is_file_cache_enabled,
+    set_exclusions,
+)
+
+
+def test_runtime_scope_isolates_exclusions():
+    original = get_exclusions()
+    set_exclusions(["global-only"])
+    try:
+        with runtime_state.runtime_scope(runtime_state.make_runtime_context()):
+            assert get_exclusions() == ()
+            set_exclusions(["scoped-only"])
+            assert get_exclusions() == ("scoped-only",)
+
+        assert get_exclusions() == ("global-only",)
+    finally:
+        set_exclusions(list(original))
+
+
+def test_runtime_scope_restores_file_cache_flag():
+    disable_file_cache()
+    assert not is_file_cache_enabled()
+
+    with runtime_state.runtime_scope(runtime_state.make_runtime_context()):
+        assert not is_file_cache_enabled()
+        enable_file_cache()
+        assert is_file_cache_enabled()
+
+    assert not is_file_cache_enabled()
+
+
+def test_source_file_cache_is_scoped():
+    key = ("scan", ".py")
+    runtime_state.current_runtime_context().source_file_cache.clear()
+    runtime_state.current_runtime_context().source_file_cache.put(key, ("global.py",))
+
+    with runtime_state.runtime_scope(runtime_state.make_runtime_context()):
+        cache = runtime_state.current_runtime_context().source_file_cache
+        assert cache.get(key) is None
+        cache.put(key, ("scoped.py",))
+        assert cache.get(key) == ("scoped.py",)
+
+    assert runtime_state.current_runtime_context().source_file_cache.get(key) == (
+        "global.py",
+    )
+
+
+def test_treesitter_parse_cache_is_scoped():
+    from amussis.languages._framework.treesitter.imports.cache import (
+        current_parse_tree_cache,
+    )
+
+    global_cache = current_parse_tree_cache()
+    global_cache.enable()
+    global_cache._trees[("global.py", "python")] = (b"src", object())
+
+    with runtime_state.runtime_scope(runtime_state.make_runtime_context()):
+        scoped_cache = current_parse_tree_cache()
+        assert scoped_cache is not global_cache
+        assert scoped_cache._trees == {}
+
+    assert current_parse_tree_cache() is global_cache
+    global_cache.disable()
+
+
+def test_file_text_cache_read_result_success(tmp_path):
+    file_path = tmp_path / "ok.py"
+    file_path.write_text("print('ok')\n")
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(file_path))
+    assert result.ok is True
+    assert result.content == "print('ok')\n"
+    assert result.error_kind is None
+    assert cache.last_error_kind(str(file_path)) is None
+
+
+def test_file_text_cache_read_result_tracks_error_kind(tmp_path):
+    missing_path = tmp_path / "missing.py"
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(missing_path))
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "FileNotFoundError"
+    assert cache.last_error_kind(str(missing_path)) == "FileNotFoundError"
+
+
+def test_file_text_cache_resolves_relative_key_against_runtime_root(
+    tmp_path, monkeypatch
+):
+    """A relative key must anchor at the runtime's project root, not the CWD."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.py").write_text("x = 1\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    runtime = runtime_state.make_runtime_context()
+    runtime.project_root = root
+    with runtime_state.runtime_scope(runtime):
+        cache = runtime.file_text_cache
+        result = cache.read_result("a.py")
+        assert result.ok is True
+        assert result.content == "x = 1\n"
+        assert cache.last_error_kind("a.py") is None
+
+
+def test_file_text_cache_anchors_at_owning_runtime_not_ambient(tmp_path, monkeypatch):
+    """A cache owned by an explicit runtime must not borrow the ambient root."""
+    owner_root = tmp_path / "owner"
+    owner_root.mkdir()
+    (owner_root / "a.py").write_text("owner = 1\n")
+    ambient_root = tmp_path / "ambient"
+    ambient_root.mkdir()
+    (ambient_root / "a.py").write_text("ambient = 1\n")
+    monkeypatch.chdir(tmp_path)
+
+    owner = runtime_state.make_runtime_context()
+    owner.project_root = owner_root
+    ambient = runtime_state.make_runtime_context()
+    ambient.project_root = ambient_root
+    with runtime_state.runtime_scope(ambient):
+        result = owner.file_text_cache.read_result("a.py")
+    assert result.content == "owner = 1\n"
+
+
+def test_raw_key_callers_read_content_when_cwd_is_not_project_root(
+    tmp_path, monkeypatch
+):
+    """Kotlin deps and the two python detectors consume raw discovery keys.
+
+    They pass project-root-relative paths straight to ``read_file_text``;
+    with CWD != project_root every read used to miss silently, and the two
+    python detectors additionally emitted ``..``-escaped ``file`` paths.
+    """
+    from amussis.languages.kotlin.deps import build_kotlin_dep_graph
+    from amussis.languages.python.detectors.private_imports import (
+        detect_private_imports,
+    )
+    from amussis.languages.python.detectors.uncalled import (
+        detect_uncalled_functions,
+    )
+
+    root = tmp_path / "root"
+    (root / "pkg").mkdir(parents=True)
+    (root / "pkg" / "_helper.py").write_text(
+        "def _secret_util():\n    x = 1\n    y = 2\n    z = 3\n    return x + y + z\n"
+        "\n"
+        "def _orphan_helper():\n    a = 1\n    b = 2\n    c = 3\n    return a + b + c\n"
+    )
+    (root / "pkg" / "user.py").write_text(
+        "from pkg._helper import _secret_util\nprint(_secret_util())\n"
+    )
+    (root / "other").mkdir()
+    (root / "other" / "consumer.py").write_text(
+        "from pkg._helper import _secret_util\nuse = _secret_util\n"
+    )
+    (root / "src").mkdir()
+    (root / "src" / "Foo.kt").write_text("package com.example\nclass Foo\n")
+    (root / "src" / "Bar.kt").write_text(
+        "package com.example\nimport com.example.Foo\nval f = Foo()\n"
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    py_graph = {
+        "pkg/_helper.py": {},
+        "pkg/user.py": {"imports": {"pkg/_helper.py"}},
+        "other/consumer.py": {"imports": {"pkg/_helper.py"}},
+    }
+
+    runtime = runtime_state.make_runtime_context()
+    runtime.project_root = root
+    with runtime_state.runtime_scope(runtime):
+        # kotlin/deps.py: a real edge means both files were read and indexed.
+        graph = build_kotlin_dep_graph(root, ["src/Foo.kt", "src/Bar.kt"])
+        assert graph["src/Foo.kt"]["importers"] == {"src/Bar.kt"}
+        assert graph["src/Bar.kt"]["imports"] == {"src/Foo.kt"}
+
+        # python/uncalled.py: ``_orphan_helper`` is a real finding; its file
+        # must stay project-relative, not ``../elsewhere/...``.
+        entries, candidates = detect_uncalled_functions(root, py_graph)
+        assert candidates == 2
+        assert entries == [
+            {
+                "file": "pkg/_helper.py",
+                "name": "_orphan_helper",
+                "line": 7,
+                "loc": 5,
+            }
+        ]
+
+        # python/private_imports.py: the cross-package import produces one
+        # finding with project-relative paths on both sides.
+        entries2, files_checked = detect_private_imports(py_graph)
+        assert files_checked == 3
+        assert [e["file"] for e in entries2] == ["other/consumer.py"]
+        assert entries2[0]["detail"]["target_file"] == "pkg/_helper.py"

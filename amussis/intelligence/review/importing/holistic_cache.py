@@ -1,0 +1,239 @@
+"""Cache and coverage maintenance helpers for holistic review imports."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from amussis.base.coercions import coerce_mapping
+from amussis.base.output.terminal import format_name_list
+from amussis.engine._state.resolution import coerce_assessment_score
+from amussis.engine._state.schema import StateModel, utc_now, work_items_of
+from amussis.intelligence.review.dimensions import normalize_dimension_name
+from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
+from amussis.intelligence.review.importing.cache import refresh_review_file_cache
+from amussis.intelligence.review.selection import hash_file
+
+logger = logging.getLogger(__name__)
+
+
+def update_reviewed_file_cache(
+    state: StateModel,
+    reviewed_files: list[str],
+    *,
+    project_root: Path | str | None = None,
+    utc_now_fn=utc_now,
+) -> None:
+    """Refresh per-file review cache entries from holistic payload metadata."""
+    refresh_review_file_cache(
+        state,
+        reviewed_files=reviewed_files,
+        issues_by_file=None,
+        project_root=project_root,
+        hash_file_fn=hash_file,
+        utc_now_fn=utc_now_fn,
+    )
+
+
+def _resolve_total_files(state: StateModel, lang_name: str | None) -> int:
+    """Best-effort total file count from codebase_metrics or review cache."""
+    review_cache = coerce_mapping(state.get("review_cache"))
+    fallback = len(coerce_mapping(review_cache.get("files")))
+
+    codebase_metrics: object = coerce_mapping(state.get("codebase_metrics"))
+    if not isinstance(codebase_metrics, dict):
+        return fallback
+
+    sources = []
+    if lang_name:
+        lang_metrics = codebase_metrics.get(lang_name)
+        if isinstance(lang_metrics, dict):
+            sources.append(lang_metrics)
+    sources.append(codebase_metrics)
+
+    for source in sources:
+        metric_total = source.get("total_files")
+        if isinstance(metric_total, int) and metric_total > 0:
+            return metric_total
+
+    return fallback
+
+
+def _usable_assessment_dimensions(
+    assessments: object,
+    holistic_prompts: dict[str, Any],
+) -> set[str]:
+    """Return holistic dimensions carrying a usable score in this import."""
+    if not isinstance(assessments, dict):
+        return set()
+    valid_dimensions = {
+        normalize_dimension_name(dimension)
+        for dimension in holistic_prompts
+        if isinstance(dimension, str) and dimension.strip()
+    }
+    dimensions: set[str] = set()
+    for raw_dimension, value in assessments.items():
+        if not isinstance(raw_dimension, str) or not raw_dimension.strip():
+            continue
+        dimension = normalize_dimension_name(raw_dimension)
+        if dimension not in valid_dimensions:
+            continue
+        # ``store_assessments`` rejects a value without a numeric score, so a
+        # dimension counted here is one the importer can actually score.
+        if coerce_assessment_score(value) is None:
+            continue
+        dimensions.add(dimension)
+    return dimensions
+
+def update_holistic_review_cache(
+    state: StateModel,
+    issues_data: list[dict],
+    *,
+    imported_assessments: dict[str, Any] | None = None,
+    lang_name: str | None = None,
+    review_scope: dict[str, Any] | None = None,
+    utc_now_fn=utc_now,
+) -> bool:
+    """Store holistic review metadata in review_cache.
+
+    Only a review that actually imported a usable dimension score may stamp the
+    cache. Otherwise a zero-result or malformed import would mark the codebase
+    as reviewed, and the next run would skip the dimensions it never scored.
+    Returns True when the cache was written.
+    """
+    _, holistic_prompts, _ = load_dimensions_for_lang(lang_name or "")
+    reviewed_dimensions = _usable_assessment_dimensions(
+        imported_assessments,
+        holistic_prompts,
+    )
+    if not reviewed_dimensions:
+        imported_names = format_name_list(
+            sorted(
+                str(dimension).strip()
+                for dimension in (imported_assessments or {})
+                if str(dimension).strip()
+            )
+        )
+        logger.warning(
+            "holistic review import carried no usable dimension score; "
+            "leaving review_cache untouched (imported assessments: %s)",
+            imported_names or "<none>",
+        )
+        return False
+
+    review_cache = state.setdefault("review_cache", {})
+    if not isinstance(review_cache, dict):
+        review_cache = state["review_cache"] = {}
+    now = utc_now_fn()
+
+    valid = [
+        issue
+        for issue in issues_data
+        if all(key in issue for key in ("dimension", "identifier", "summary", "confidence"))
+        and issue["dimension"] in holistic_prompts
+    ]
+
+    total_override = review_scope.get("total_files") if isinstance(review_scope, dict) else None
+    if (
+        isinstance(total_override, int)
+        and not isinstance(total_override, bool)
+        and total_override > 0
+    ):
+        resolved_total_files = total_override
+    else:
+        resolved_total_files = _resolve_total_files(state, lang_name)
+
+    holistic_entry: dict[str, Any] = {
+        "reviewed_at": now,
+        "file_count_at_review": resolved_total_files,
+        "issue_count": len(valid),
+    }
+    if isinstance(review_scope, dict):
+        reviewed_files_count = review_scope.get("reviewed_files_count")
+        if (
+            isinstance(reviewed_files_count, int)
+            and not isinstance(reviewed_files_count, bool)
+            and reviewed_files_count >= 0
+        ):
+            holistic_entry["reviewed_files_count"] = reviewed_files_count
+        full_sweep_included = review_scope.get("full_sweep_included")
+        if isinstance(full_sweep_included, bool):
+            holistic_entry["full_sweep_included"] = full_sweep_included
+
+    review_cache["holistic"] = holistic_entry
+    return True
+
+
+def _assessed_dimension_keys(state: StateModel) -> set[str]:
+    """Return dimension keys that have real (non-placeholder) assessments."""
+    assessments = coerce_mapping(state.get("subjective_assessments"))
+    if not isinstance(assessments, dict):
+        return set()
+    keys: set[str] = set()
+    for dim_key, payload in assessments.items():
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("placeholder") is True:
+            continue
+        if payload.get("source") == "scan_reset_subjective":
+            continue
+        if payload.get("reset_by") == "scan_reset_subjective":
+            continue
+        keys.add(str(dim_key))
+    return keys
+
+
+def resolve_holistic_coverage_issues(
+    state: StateModel,
+    diff: dict[str, Any],
+    *,
+    utc_now_fn=utc_now,
+) -> None:
+    """Mark dimension-level subjective_review issues fixed when import covers them."""
+    assessed = _assessed_dimension_keys(state)
+    if not assessed:
+        return
+    work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
+    state["work_items"] = work_items
+    state["issues"] = work_items
+    now = utc_now_fn()
+    for issue in work_items.values():
+        if issue.get("status") != "open":
+            continue
+        if issue.get("detector") != "subjective_review":
+            continue
+        dim_key = (coerce_mapping(issue.get("detail"))).get("dimension", "")
+        if dim_key not in assessed:
+            continue
+        issue["status"] = "fixed"
+        issue["resolved_at"] = now
+        issue["note"] = "completed by review import"
+        issue["resolution_attestation"] = {
+            "kind": "agent_import",
+            "text": "Dimension assessment imported; coverage marker superseded",
+            "attested_at": now,
+            "scan_verified": False,
+        }
+        diff["auto_resolved"] += 1
+
+
+def resolve_reviewed_file_coverage_issues(
+    state: StateModel,
+    diff: dict[str, Any],
+    reviewed_files: list[str],
+    *,
+    utc_now_fn=utc_now,
+) -> None:
+    """No-op — per-file coverage issues no longer exist.
+
+    Kept for backward compatibility with callers that still invoke this.
+    """
+
+
+__all__ = [
+    "resolve_holistic_coverage_issues",
+    "resolve_reviewed_file_coverage_issues",
+    "update_holistic_review_cache",
+    "update_reviewed_file_cache",
+]

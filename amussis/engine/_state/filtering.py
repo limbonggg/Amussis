@@ -1,0 +1,318 @@
+"""State filtering, ignore rules, and issue pattern matching."""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+
+__all__ = [
+    "issue_in_scan_scope",
+    "open_scope_breakdown",
+    "path_scoped_issues",
+    "is_ignored",
+    "matched_ignore_pattern",
+    "issue_suppression_fingerprint",
+    "remove_ignored_issues",
+    "make_issue",
+]
+
+from amussis.base.discovery.file_paths import rel, rel_to_project
+from amussis.engine._state.issue_semantics import ensure_work_item_semantics
+from amussis.engine._state.schema import (
+    Issue,
+    StateModel,
+    ensure_state_defaults,
+    utc_now,
+    validate_state_invariants,
+)
+from amussis.engine._state.scope import (
+    issue_in_scan_scope as _issue_in_scan_scope,
+)
+from amussis.engine._state.scope import (
+    open_scope_breakdown as _open_scope_breakdown,
+)
+from amussis.engine._state.scope import (
+    path_scoped_issues as _path_scoped_issues,
+)
+
+
+def _preserve_integrity_target(state: StateModel) -> float | None:
+    """Extract the current subjective integrity target so recompute doesn't erase it."""
+    integrity = state.get("subjective_integrity")
+    if not isinstance(integrity, dict):
+        return None
+    raw = integrity.get("target_score")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, min(100.0, float(raw)))
+    except (TypeError, ValueError):
+        return None
+
+
+def path_scoped_issues(
+    issues: dict[str, Issue],
+    scan_path: str | None,
+) -> dict[str, Issue]:
+    """Filter issues to those within the given scan path."""
+    return _path_scoped_issues(issues, scan_path)
+
+
+def issue_in_scan_scope(file_path: str, scan_path: str | None) -> bool:
+    """Return True when a file path belongs to the active scan scope."""
+    return _issue_in_scan_scope(file_path, scan_path)
+
+
+def open_scope_breakdown(
+    issues: dict[str, Issue],
+    scan_path: str | None,
+    *,
+    detector: str | None = None,
+) -> dict[str, int]:
+    """Return open-issue counts split by in-scope vs out-of-scope carryover."""
+    return _open_scope_breakdown(
+        issues,
+        scan_path,
+        detector=detector,
+    )
+
+
+_FINGERPRINT_EXCLUDED_DETAIL_KEYS = {
+    "column",
+    "end_column",
+    "end_line",
+    "evidence_lines",
+    "file",
+    "filepath",
+    "line",
+    "path",
+    "related_files",
+    "source",
+}
+
+
+def _issue_name(issue_id: str, file: str, detector: str) -> str:
+    prefix = f"{detector}::{file}::"
+    if issue_id.startswith(prefix):
+        return issue_id[len(prefix):]
+    parts = issue_id.split("::")
+    return parts[-1] if len(parts) > 2 else ""
+
+
+def _stable_detail(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _stable_detail(child)
+            for key, child in sorted(value.items(), key=lambda item: str(item[0]))
+            if str(key) not in _FINGERPRINT_EXCLUDED_DETAIL_KEYS
+        }
+    if isinstance(value, list):
+        return [_stable_detail(child) for child in value[:20]]
+    if isinstance(value, tuple):
+        return [_stable_detail(child) for child in value[:20]]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def issue_suppression_fingerprint(issue: Mapping[str, Any]) -> str:
+    """Return a path-independent fingerprint for a detector finding."""
+    issue_id = str(issue.get("id") or "")
+    file = str(issue.get("file") or "")
+    detector = str(issue.get("detector") or issue_id.split("::", 1)[0] or "unknown")
+    payload = {
+        "detector": detector,
+        "name": _issue_name(issue_id, file, detector),
+        "summary": str(issue.get("summary") or ""),
+        "detail": _stable_detail(issue.get("detail") or {}),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
+def _metadata_fingerprints(
+    pattern: str,
+    ignore_metadata: Mapping[str, Any] | None,
+) -> set[str]:
+    if not ignore_metadata:
+        return set()
+    raw = ignore_metadata.get(pattern)
+    if not isinstance(raw, Mapping):
+        return set()
+    fingerprints = raw.get("fingerprints", [])
+    if not isinstance(fingerprints, list):
+        return set()
+    return {str(value) for value in fingerprints if value}
+
+
+def is_ignored(
+    issue_id: str,
+    file: str,
+    ignore_patterns: list[str],
+    *,
+    issue: Mapping[str, Any] | None = None,
+    ignore_metadata: Mapping[str, Any] | None = None,
+) -> bool:
+    """Check if a issue matches any ignore pattern (glob, ID prefix, or file path)."""
+    return (
+        matched_ignore_pattern(
+            issue_id,
+            file,
+            ignore_patterns,
+            issue=issue,
+            ignore_metadata=ignore_metadata,
+        )
+        is not None
+    )
+
+
+def matched_ignore_pattern(
+    issue_id: str,
+    file: str,
+    ignore_patterns: list[str],
+    *,
+    issue: Mapping[str, Any] | None = None,
+    ignore_metadata: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Return the ignore pattern that matched, if any."""
+    fingerprint = issue_suppression_fingerprint(issue) if issue else None
+    for pattern in ignore_patterns:
+        if "*" in pattern:
+            target = issue_id if "::" in pattern else file
+            if fnmatch.fnmatch(target, pattern):
+                return pattern
+            continue
+
+        if "::" in pattern:
+            if issue_id.startswith(pattern):
+                return pattern
+            if fingerprint and fingerprint in _metadata_fingerprints(pattern, ignore_metadata):
+                return pattern
+            continue
+
+        raw_base = pattern.rstrip("/")
+        rel_base = rel(pattern).rstrip("/")
+        for base in (raw_base, rel_base):
+            if not base:
+                continue
+            if file == base or file.startswith(base + "/"):
+                return pattern
+
+    return None
+
+
+def remove_ignored_issues(state: StateModel, pattern: str) -> int:
+    """Suppress issues matching an ignore pattern. Returns count affected."""
+    ensure_state_defaults(state)
+    matched_ids = [
+        issue_id
+        for issue_id, issue in state["work_items"].items()
+        if is_ignored(issue_id, issue["file"], [pattern])
+    ]
+    now = utc_now()
+    for issue_id in matched_ids:
+        issue = state["work_items"][issue_id]
+        issue["suppressed"] = True
+        issue["suppressed_at"] = now
+        issue["suppression_pattern"] = pattern
+    from amussis.engine._scoring.state_integration import (
+        recompute_stats as _recompute_stats,
+    )
+
+    _recompute_stats(
+        state,
+        scan_path=state.get("scan_path"),
+        subjective_integrity_target=_preserve_integrity_target(state),
+    )
+    validate_state_invariants(state)
+    return len(matched_ids)
+
+
+def make_issue(
+    detector: str,
+    file: str,
+    name: str,
+    *,
+    tier: int,
+    confidence: str,
+    summary: str,
+    detail: dict | None = None,
+) -> Issue:
+    """Create a normalized issue dict with a stable ID.
+
+    ``file`` is a discovery key: it is either already relative to the project
+    root (``"a.js"``) or absolute. It is normalized with
+    :func:`~amussis.base.discovery.file_paths.rel_to_project`, so the stored
+    ``file`` — and therefore the issue ID — is the same no matter which
+    directory the process was started from. Anchoring at the CWD here would
+    turn ``"a.js"`` into ``"../a.js"`` for every scan whose project root is not
+    the CWD.
+    """
+    rfile = rel_to_project(file)
+    issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
+    now = utc_now()
+    issue: Issue = {
+        "id": issue_id,
+        "detector": detector,
+        "file": rfile,
+        "tier": tier,
+        "confidence": confidence,
+        "summary": summary,
+        "detail": detail or {},
+        "status": "open",
+        "note": None,
+        "first_seen": now,
+        "last_seen": now,
+        "resolved_at": None,
+        "reopen_count": 0,
+    }
+    ensure_work_item_semantics(issue)
+    return issue
+
+
+_HEX8_RE = re.compile(r'^[0-9a-f]{8}$')
+
+
+def _matches_issue_path(issue: dict[str, str], pattern: str) -> bool:
+    """Match against the issue's detector name or file path."""
+    return (
+        issue.get("detector") == pattern
+        or issue["file"] == pattern
+        or issue["file"].startswith(pattern.rstrip("/") + "/")
+    )
+
+
+def _matches_issue_name_segment(issue_id: str, pattern: str) -> bool:
+    """Match against the name segment of the issue ID.
+
+    For hashed IDs (detector::path::name::hex8), also match the descriptive
+    name (second-to-last segment).  Returns False for IDs without :: or
+    patterns containing ::.
+    """
+    if "::" in pattern or "::" not in issue_id:
+        return False
+    segments = issue_id.split("::")
+    name_segment = segments[-1]
+    if name_segment == pattern:
+        return True
+    return (
+        len(segments) >= 3
+        and bool(_HEX8_RE.match(name_segment))
+        and segments[-2] == pattern
+    )
+
+
+def _matches_pattern(issue_id: str, issue: dict[str, str], pattern: str) -> bool:
+    """Check if a issue matches by ID, glob, prefix, detector, suffix, or path."""
+    return (
+        issue_id == pattern
+        or ("*" in pattern and fnmatch.fnmatch(issue_id, pattern))
+        or ("::" in pattern and issue_id.startswith(pattern))
+        or (bool(_HEX8_RE.match(pattern)) and issue_id.endswith("::" + pattern))
+        or _matches_issue_path(issue, pattern)
+        or _matches_issue_name_segment(issue_id, pattern)
+    )

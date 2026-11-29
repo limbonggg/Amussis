@@ -1,0 +1,22 @@
+# CI toolchain constraints.
+#
+# Used two ways by .github/workflows/ci.yml:
+#   python -m pip install -r requirements/ci.txt          # install the tools
+#   python -m pip install -e ".[full]" -c requirements/ci.txt   # constrain extras
+#
+# Regenerate the exact pins with:
+#   python -m pip freeze | grep -Ei '^(pytest|mypy|ruff|import-linter|build|twine|pyyaml)=='
+#
+# Exact pins are only recorded for packages whose version was read back from a
+# working environment.  The remaining tools carry the version band this project
+# supports instead of an invented pin; freeze them to `==` before relying on a
+# red build being bisectable.
+
+pytest==9.2.0
+PyYAML==6.0.3
+
+mypy>=1.11,<2
+ruff>=0.6,<1
+import-linter>=2.0,<3
+build>=1.2,<2
+twine>=5,<7

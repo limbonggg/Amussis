@@ -1,0 +1,581 @@
+# Expected test skips — reviewed manifest, not a phrase match.
+#
+# Batch F (test integrity), finding F5/F-E. The CI "absence gate" used to flag
+# any skip whose message contained a phrase like "not installed". On a healthy
+# core checkout that flagged 365 of 384 skips and exited 1, so the gate could
+# not distinguish a broken environment from a correct one.
+#
+# This file is the reviewed alternative. A skip is expected only when:
+#   * a matching entry exists here, AND
+#   * that entry's condition currently holds on this host. Condition keys:
+#     `missing` (distribution absent), `present` (distribution installed --
+#     the mirror case for guards that only degrade when the extras are
+#     absent, see the degradation block below), `tool` (binary absent from
+#     PATH), `env` (variable unset), `grammar` (tree-sitter grammar
+#     unavailable), `platform` (sys.platform prefix), or `command` (an
+#     allowlisted probe invocation FAILS -- for tests gated on a working
+#     tool, not just a binary on PATH; first tokens are restricted to
+#     COMMAND_PROBE_ALLOWLIST because the probe executes on every check,
+#     including PR CI).
+#
+# A skip that no holding entry covers is a failure (unexpected skip), and an
+# entry whose condition holds but which matches no skip is also a failure
+# (stale entry). Both directions are enforced by
+# amussis/tests/ci/test_expected_skips.py; the standalone gate is
+#   python -m amussis.tests.ci.skip_manifest --check <junit.xml>
+#
+# Identity form. Entries use one of two keys, both in dotted pytest form
+# (`path/to/test_mod.py::Class::test_name` -> `path.to.test_mod.Class.test_name`),
+# because that is what a JUnit report gives us:
+#   nodeid = "..."   exactly one test
+#   module = "..."   every test in that module (used only where the whole
+#                    module is install-dependent and skips as a unit)
+#
+# Reporting: any pass/skip count published from a run must state the install
+# profile it was measured on (see [report] below), because the skip count is a
+# property of the environment, not of the code.
+
+# --- missing-tree-sitter-pack ---
+
+[[skip]]
+module = "amussis.languages.cxx.tests.test_treesitter"
+# 32 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.languages.javascript.tests.test_external_test_discovery"
+# 32 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_capability_labels_extras"
+# 36 test(s) in this module skip as a unit; the sibling
+# test_treesitter_capability_labels holds the profile-independent half.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_parse_cache_paths"
+# 14 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_framework_importer_edges"
+# 7 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.languages.javascript.tests.test_init.test_parsing_eslint_format"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_bash_unused_imports"
+# 11 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_dart_ast_smell_regressions"
+# 6 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_go_unused_imports"
+# 11 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_javascript_import_graph"
+# 9 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_kotlin_package_graph"
+# 15 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_kotlin_unused_imports"
+# 5 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_luau_spec_extracts_typed_declarations"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_multiple_assignment_pairs_bindings_with_values"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_require_bound_to_no_name_is_not_reported"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_underscore_prefixed_binding_is_not_reported"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_unused_import_reports_the_binding_not_the_module_path"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_luau_plugin.test_used_alias_is_not_reported"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_php_dep_graph"
+# 45 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter"
+# 94 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_complexity_and_integration"
+# 59 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_dart_unused_imports"
+# 13 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_regex_fallback_is_not_reported_when_provisioned"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_contract_matches_registered_phases[cxx]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_contract_matches_registered_phases[typescript]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+# The [rust] param used to exist only on a provisioned host, because a bug hid
+# it: set_phase_publisher ran inside publish_spec_phases, so on a core install
+# nothing ever published, all_treesitter_phases returned [] before get_spec,
+# and rust's declare_treesitter(...) captured an EMPTY phase tuple. Rust then
+# reported having lost nothing, and this param never collected. The publisher
+# is registered at import now, so rust declares the phases it really declares
+# and this param collects on core like [cxx] and [typescript].
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_contract_matches_registered_phases[rust]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+# The "grammar present" half of the A5 degradation tests needs a real grammar,
+# so those tests skip in the core profile. The degradation half is
+# profile-independent: it patches the grammar getter, and the structural one
+# forces the `is_available()` branch on, so it runs everywhere.
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_ast_smells_phase_keeps_findings_when_grammar_present"
+missing = "tree-sitter-language-pack"
+reason = "asserts the real findings a present grammar produces; without the pack the detector degrades instead."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_cohesion_phase_keeps_findings_when_grammar_present"
+missing = "tree-sitter-language-pack"
+reason = "asserts the real findings a present grammar produces; without the pack the detector degrades instead."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_unused_imports_phase_keeps_findings_when_grammar_present"
+missing = "tree-sitter-language-pack"
+reason = "asserts the real findings a present grammar produces; without the pack the detector degrades instead."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_structural_phase_keeps_findings_when_grammar_present"
+missing = "tree-sitter-language-pack"
+reason = "asserts the real findings a present grammar produces; without the pack the phase wires no tree-sitter signal."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_clean_scan_records_no_coverage_warning[ast_smells]"
+missing = "tree-sitter-language-pack"
+reason = "a clean scan is only clean when the grammar runs; without the pack the phase records reduced coverage."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_clean_scan_records_no_coverage_warning[cohesion]"
+missing = "tree-sitter-language-pack"
+reason = "a clean scan is only clean when the grammar runs; without the pack the phase records reduced coverage."
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_grammar_unavailable_degradation.test_clean_scan_records_no_coverage_warning[unused_imports]"
+missing = "tree-sitter-language-pack"
+reason = "a clean scan is only clean when the grammar runs; without the pack the phase records reduced coverage."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_ruby_lua_unused_imports"
+# 49 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+# --- Degradation tests that skip *because* the pack is installed ---
+# The mirror of the block above: `requires_no_extras` skips on a provisioned
+# host, where the degraded path these tests describe does not exist.
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[cxx]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so the plugin has every declared phase and cannot demonstrate losing one."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[rust]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so the plugin has every declared phase and cannot demonstrate losing one."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[typescript]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so the plugin has every declared phase and cannot demonstrate losing one."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_missing_phases_name_the_install_hint"
+present = "tree-sitter-language-pack"
+reason = "the install hint only exists on a host where the phases are missing, which a provisioned host is not."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_no_plugin_loses_tree_sitter_support_silently"
+present = "tree-sitter-language-pack"
+reason = "nothing is lost when the pack is installed, so there is no silent loss to detect."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_generic_plugin_reports_the_signals_it_lost"
+present = "tree-sitter-language-pack"
+reason = "the complexity signals are only lost on a host without the pack."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_rust_reports_its_regex_extraction_fallback"
+present = "tree-sitter-language-pack"
+reason = "rust only falls back to regex extraction when the pack is absent."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_graph_paths"
+# 4 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_import_graph_paths"
+# 6 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+module = "amussis.tests.lang.common.test_treesitter_relative_graph"
+# 4 test(s) in this module skip as a unit.
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+# --- missing-ruff ---
+
+[[skip]]
+module = "amussis.languages.python.tests.test_py_unused"
+# 13 test(s) in this module skip as a unit. The guard is a conjunction:
+# `shutil.which("ruff") is None AND importlib.util.find_spec("ruff") is None`.
+# Both conditions are required: the distribution alone is enough to run the
+# tests (the detector falls back to ``python -m ruff``), so ``tool`` alone
+# would claim a skip on every host whose venv is not on PATH.
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`, so the package alone would let these tests run."
+
+# --- missing-bandit ---
+
+[[skip]]
+nodeid = "amussis.tests.detectors.test_external_adapters.test_bandit_respects_exclusions_with_relative_scan_root"
+missing = "bandit"
+reason = "bandit (the `python-security`/`full` extra) is not installed."
+
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_bandit_adapter.test_repo_dot_bandit_skips_cannot_silence_a_finding"
+missing = "bandit"
+reason = "bandit (the `python-security`/`full` extra) is not installed, so the adapter test that executes it cannot run."
+
+[[skip]]
+nodeid = "amussis.languages.python.tests.test_bandit_adapter.test_two_repo_dot_bandit_files_do_not_break_the_scan"
+missing = "bandit"
+reason = "bandit (the `python-security`/`full` extra) is not installed, so the adapter test that executes it cannot run."
+
+# --- missing-Pillow ---
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestBadgeSymlinkRefusal.test_normal_write_is_a_deterministic_png"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so the badge PNG renderer cannot run."
+
+# --- missing-setuptools ---
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_lang_test_layout.test_packaging_includes_lang_plugin_tests"
+missing = "setuptools"
+reason = "setuptools is not importable, so the packaging test has nothing to call."
+
+# --- missing-dart-grammar ---
+
+[[skip]]
+nodeid = "amussis.languages.dart.tests.test_signatures.test_callsite_variance_is_removed_but_real_declarations_remain"
+grammar = "dart"
+reason = "the tree-sitter Dart grammar is unavailable (the pack ships without it) and Dart signature analysis needs it."
+
+[[skip]]
+nodeid = "amussis.languages.dart.tests.test_signatures.test_comments_strings_and_callback_arguments_are_not_declarations"
+grammar = "dart"
+reason = "the tree-sitter Dart grammar is unavailable (the pack ships without it) and Dart signature analysis needs it."
+
+[[skip]]
+nodeid = "amussis.languages.dart.tests.test_signatures.test_formal_parameters_preserve_nested_defaults_and_last_named_parameter"
+grammar = "dart"
+reason = "the tree-sitter Dart grammar is unavailable (the pack ships without it) and Dart signature analysis needs it."
+
+[[skip]]
+nodeid = "amussis.languages.dart.tests.test_signatures.test_methods_local_declarations_and_constructor_parameters"
+grammar = "dart"
+reason = "the tree-sitter Dart grammar is unavailable (the pack ships without it) and Dart signature analysis needs it."
+
+# --- missing-ktlint ---
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_kotlin_ktlint.test_actual_ktlint_output_is_detected_and_exclusions_apply"
+tool = "ktlint"
+reason = "ktlint is a JVM binary, not a pip dependency, so neither .[full] nor requirements/ci.txt can install it. Expected on every profile; see the `tool` condition."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_kotlin_ktlint.test_dry_run_does_not_write"
+tool = "ktlint"
+reason = "ktlint is a JVM binary, not a pip dependency, so neither .[full] nor requirements/ci.txt can install it. Expected on every profile; see the `tool` condition."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_kotlin_ktlint.test_format_only_selected_eligible_files_without_path_argument"
+tool = "ktlint"
+reason = "ktlint is a JVM binary, not a pip dependency, so neither .[full] nor requirements/ci.txt can install it. Expected on every profile; see the `tool` condition."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_kotlin_ktlint.test_invalid_kotlin_is_never_truncated"
+tool = "ktlint"
+reason = "ktlint is a JVM binary, not a pip dependency, so neither .[full] nor requirements/ci.txt can install it. Expected on every profile; see the `tool` condition."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_kotlin_ktlint.test_uncorrectable_violations_are_not_auto_resolved"
+tool = "ktlint"
+reason = "ktlint is a JVM binary, not a pip dependency, so neither .[full] nor requirements/ci.txt can install it. Expected on every profile; see the `tool` condition."
+
+# --- missing-rust-toolchain ---
+
+[[skip]]
+nodeid = "amussis.languages.rust.tests.test_tools.test_clippy_collects_diagnostics_from_dependents_after_dependency_warning"
+command = "cargo clippy --version"
+reason = "the test needs a WORKING clippy, not a binary on PATH: it skips when cargo is absent entirely AND when cargo exists but the clippy component does not. `cargo clippy --version` fails in exactly those two states -- the union of both skip paths in one probe. Neither `tool` (rustup puts cargo-clippy on PATH even without the component) nor `missing` (not a pip dependency) can express it. CI never hits this because ubuntu-latest ships cargo+clippy."
+
+# --- missing-roslyn ---
+
+[[skip]]
+nodeid = "amussis.tests.lang.csharp.test_csharp_deps.test_build_dep_graph_heuristic_matches_roslyn_multi_project"
+env = "AMUSSIS_TEST_CSHARP_ROSLYN_CMD"
+reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a dotnet toolchain."
+
+[[skip]]
+nodeid = "amussis.tests.lang.csharp.test_csharp_deps.test_build_dep_graph_heuristic_matches_roslyn_simple_app"
+env = "AMUSSIS_TEST_CSHARP_ROSLYN_CMD"
+reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a dotnet toolchain."
+
+[[skip]]
+nodeid = "amussis.tests.lang.csharp.test_csharp_deps.test_build_dep_graph_roslyn_integration_when_command_is_configured"
+env = "AMUSSIS_TEST_CSHARP_ROSLYN_CMD"
+reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a dotnet toolchain."
+
+# --- windows-shebang ---
+
+[[skip]]
+nodeid = "amussis.tests.commands.plan.test_triage_split_modules_direct.test_orchestrator_pipeline_cli_helper_propagates_state"
+platform = "win32"
+reason = "the test runs a #!/bin/sh script directly; Windows cannot (WinError 193) and has no exec bit."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_exit_codes_end_to_end.test_exit_130_sigint"
+platform = "win32"
+reason = "the test delivers SIGINT to a process group with os.killpg and holds an flock; neither exists on Windows."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_interrupt_terminates_the_live_runners_of_a_parallel_batch"
+platform = "win32"
+reason = "the test interrupts a batch worker and asserts os.killpg reaps its process group; Windows has no process groups."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_interrupt_terminates_the_live_runner_of_a_serial_batch"
+platform = "win32"
+reason = "the test interrupts a batch worker and asserts os.killpg reaps its process group; Windows has no process groups."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_runner_registry_is_lock_safe_under_concurrent_batches"
+platform = "win32"
+reason = "the test spawns process-group children to exercise the interrupt registry; Windows has no process groups."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_sigint_returns_promptly_while_a_batch_worker_runs"
+platform = "win32"
+reason = "the test delivers SIGINT to a process group with os.killpg; Windows has no process groups."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_runner_timeout_kills_the_wrappers_grandchild_end_to_end"
+platform = "win32"
+reason = "the test asserts os.killpg reaps a grandchild in the runner's process group; Windows has no process groups."
+
+[[skip]]
+nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_terminate_process_kills_grandchild_in_runner_group"
+platform = "win32"
+reason = "the test asserts os.killpg reaps a grandchild in the runner's process group; Windows has no process groups."
+
+# --- windows-platform-limits ---
+
+[[skip]]
+nodeid = "amussis.tests.commands.test_echo_issue_text_status_scan.test_stale_exclude_summary_sanitizes_hostile_directory"
+platform = "win32"
+reason = "Windows rejects control characters in a filename (WinError 123), so the hostile directory this test scans cannot be created."
+
+[[skip]]
+nodeid = "amussis.tests.plan.test_plan_backup_integrity.test_atomic_backup_fsyncs_the_directory"
+platform = "win32"
+reason = "Windows cannot fsync a directory; fsync_dir is a documented no-op there, so no directory-fsync event is observable."
+
+[[skip]]
+nodeid = "amussis.tests.plan.test_plan_backup_integrity.test_save_plan_fsyncs_the_directory"
+platform = "win32"
+reason = "Windows cannot fsync a directory; fsync_dir is a documented no-op there, so no directory-fsync event is observable."
+
+[[skip]]
+nodeid = "amussis.tests.state.test_state_backup_integrity.test_atomic_backup_fsyncs_the_directory"
+platform = "win32"
+reason = "Windows cannot fsync a directory; fsync_dir is a documented no-op there, so no directory-fsync event is observable."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_exec_resolution.TestResolveToolPath.test_non_executable_and_directories_are_skipped"
+platform = "win32"
+reason = "Windows has no execute bit: os.access(X_OK) is true for any regular file, so a non-executable file cannot be constructed."
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[420-safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[420-atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[493-safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[493-atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[384-safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[384-atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[416-safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[416-atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[436-safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_existing_destination_mode_is_preserved[436-atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-preservation assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_new_file_gets_the_umask_default[safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so umask-default assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_new_file_gets_the_umask_default[atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so umask-default assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_repeated_writes_keep_the_mode[safe_write_text]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-stability assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_repeated_writes_keep_the_mode[atomic_write_bytes]"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so mode-stability assertions cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.base.test_atomic_write_modes.test_symlink_destination_is_still_replaced_not_followed"
+platform = "win32"
+reason = "Windows has no POSIX permission bits (st_mode is always 0o100666), so this mode-sensitive symlink test cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_a_dir_fd_relative_write"
+platform = "win32"
+reason = "dir_fd and /proc/self/fd are POSIX-only; Windows cannot express a directory-fd-relative write."
+
+
+[report]
+# Three numbers, always with the profile that produced them:
+#   collected / executed / skipped  @ <install-profile>
+# where <install-profile> is "full" when every distribution in
+# [project.optional-dependencies].full resolves, otherwise "core".
+# A bare "N passed, M skipped" is not a report: 371 of the 384 skips measured
+# on a core host are install-related and disappear under .[full].
+format = "{collected} collected / {executed} executed / {skipped} skipped @ {install_profile}"
+
+[gate]
+# A floor, not an equality: adding tests must never need a manifest edit.
+# Both profiles now collect the same 9506: the [rust] parametrization of the
+# declared-contract tests used to exist only when the pack was importable,
+# because a publisher-ordering bug made rust declare an empty phase tuple.
+# Fixed, so core and full collect it alike. Measured on this host with
+# `pytest --collect-only -q`; if an ubuntu job collects fewer, lower the
+# number here rather than raising the floor above what the host can produce.
+# Below the floor the gate fails: deselecting the tests that pass while leaving
+# the skips alone would otherwise keep every entry matched and the gate green.
+min_collected_core = 8656
+min_collected_full = 8659

@@ -1,0 +1,263 @@
+"""Internal helper functions shared by plan schema migration routines."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from amussis.base.coercions import rename_key
+from amussis.base.repair import RepairReport, discarded_shape
+from amussis.engine._plan.schema.normalize import _META_CONTAINER_SHAPES
+
+#: Pre-v6 ``epic_synthesis_meta`` aliases and the canonical ``epic_triage_meta``
+#: names the ladder renames them onto. The hash pair mirrors
+#: ``normalize.ensure_container_types``, which applies the same rename to the
+#: canonical container; the legacy container can still carry the old name when
+#: one payload holds both eras of the record.
+_LEGACY_META_RENAMES: tuple[tuple[str, str], ...] = (
+    ("synthesis_stages", "triage_stages"),
+    ("synthesized_ids", "triaged_ids"),
+    ("finding_snapshot_hash", "issue_snapshot_hash"),
+)
+
+def _has_synthesis_artifacts(
+    *,
+    queue_order: list[str],
+    skipped: dict[str, Any],
+    clusters: dict[str, Any],
+    meta: object,
+) -> bool:
+    has_synthesis_ids = any(
+        isinstance(item, str) and item.startswith("synthesis::")
+        for item in queue_order
+    )
+    has_synthesis_skips = any(
+        isinstance(item, str) and item.startswith("synthesis::")
+        for item in skipped.keys()
+    )
+    has_cluster_synthesis_versions = any(
+        isinstance(cluster, dict) and "synthesis_version" in cluster
+        for cluster in clusters.values()
+    )
+    has_meta_synthesis_keys = isinstance(meta, dict) and (
+        "synthesized_ids" in meta or "synthesis_stages" in meta
+    )
+    return (
+        has_synthesis_ids
+        or has_synthesis_skips
+        or has_cluster_synthesis_versions
+        or has_meta_synthesis_keys
+    )
+
+def _drop_legacy_plan_keys(plan: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    changed = False
+    for legacy_key in keys:
+        if legacy_key in plan:
+            plan.pop(legacy_key, None)
+            changed = True
+    return changed
+
+def _cleanup_synthesis_meta(meta: object) -> bool:
+    if not isinstance(meta, dict):
+        return False
+    changed = False
+    for key in ("synthesis_stages", "synthesized_ids"):
+        if key in meta:
+            meta.pop(key, None)
+            changed = True
+    return changed
+
+def _rename_legacy_meta_keys(meta: dict[str, Any]) -> bool:
+    """Rename the pre-v6 aliases inside a meta dict onto their canonical names.
+
+    ``promote_falsy`` matches the existing renames of these pairs: the
+    canonical values are collections or hashes where an empty slot reads as
+    "not recorded yet", so a legacy value may fill it but never overwrite a
+    recorded one. Returns True when the dict changed.
+    """
+    changed = False
+    for legacy_key, canonical_key in _LEGACY_META_RENAMES:
+        if rename_key(meta, legacy_key, canonical_key, promote_falsy=True):
+            changed = True
+    return changed
+
+def _merge_id_lists(canonical: object, legacy: object) -> list[Any] | None:
+    """Order-preserving union of two id lists; ``None`` when nothing changes.
+
+    Canonical entries keep their order and come first; every id appears once,
+    at its first occurrence. Non-string entries pass through untouched: the
+    container normalizer already filtered the canonical side before the
+    ladder runs, and this merge does not own entry filtering.
+    """
+    legacy_entries = legacy if isinstance(legacy, list) else []
+    if not legacy_entries:
+        return None
+    canonical_entries = canonical if isinstance(canonical, list) else []
+    merged: list[Any] = []
+    seen: set[str] = set()
+    for entry in (*canonical_entries, *legacy_entries):
+        if isinstance(entry, str):
+            if entry in seen:
+                continue
+            seen.add(entry)
+        merged.append(entry)
+    if merged == canonical_entries:
+        return None
+    return merged
+
+def _merge_stage_maps(canonical: object, legacy: object) -> dict[str, Any] | None:
+    """Per-stage union of two stage maps; ``None`` when nothing changes.
+
+    A stage name already recorded on the canonical side wins; the legacy side
+    contributes only the names the canonical map lacks.
+    """
+    if not isinstance(legacy, dict) or not legacy:
+        return None
+    if not isinstance(canonical, dict):
+        return dict(legacy)
+    merged = dict(canonical)
+    for name, stage in legacy.items():
+        if name not in merged:
+            merged[name] = stage
+    if merged == canonical:
+        return None
+    return merged
+
+#: Meta keys the epic-meta fold unions instead of applying canonical-wins,
+#: with the merger for each value shape. Both containers recorded triage
+#: baselines under two names during the v5->v6 window; dropping either side
+#: would silently re-run triage over issues the user already dispositioned.
+_META_UNION_KEYS: dict[str, Callable[[object, object], object | None]] = {
+    "triaged_ids": _merge_id_lists,
+    "triage_stages": _merge_stage_maps,
+}
+#: ``_META_CONTAINER_SHAPES`` lives in ``normalize`` — the repair authority's
+#: own table, shared here so the fold and the repair can never disagree
+#: about which keys are guarded or what shape each must have.
+
+def _merge_epic_triage_meta(
+    plan: dict[str, Any], legacy_meta: object, *, report: RepairReport | None = None
+) -> bool:
+    """Fold the legacy ``epic_synthesis_meta`` record into ``epic_triage_meta``.
+
+    The containers are two eras of the SAME record, so one must never
+    overwrite the other. The merge rule:
+
+    - ``epic_triage_meta`` is canonical and wins every conflict.
+    - ``triaged_ids`` and ``triage_stages`` union instead (see
+      ``_META_UNION_KEYS``) — these are the triage baselines; losing them
+      silently re-runs triage over already-dispositioned issues. A canonical
+      container of the wrong shape is replaced by the union result, so the
+      fold never writes a shape the readers cannot index.
+    - Every other legacy key promotes only into an absent or ``None``
+      canonical slot: a snapshot key such as ``last_run`` or ``dismissed_ids``
+      keeps its newer canonical value, while a legacy-only key survives the
+      fold.
+    - A promoted CONTAINER that does not have its key's guarded shape is
+      corruption: the readers hash or iterate these containers raw, and the
+      fold runs after the normalizer's last pass, so the corrupt value would
+      reach them (``set(42)`` raises ``TypeError``). It folds in as the
+      shape's empty default — what the repair authority uses for a corrupt
+      container — never as the corrupt value. The key set comes from
+      ``normalize._META_CONTAINER_SHAPES``, so the fold and the repair can
+      never disagree about which keys are guarded.
+    - Both sides have their legacy aliases renamed onto the canonical names
+      before the fold, so the union compares like with like and the merged
+      container never carries a stale alias.
+    - A non-dict legacy container is corruption: it contributes nothing and
+      never replaces the canonical record; its loss is recorded, like every
+      corrupt-shape substitution the fold performs, when a report is passed.
+    - Without a canonical dict (direct ladder callers that skip the container
+      repair), a dict legacy meta becomes the canonical container — the
+      pre-merge upgrade behavior.
+
+    Returns True when ``epic_triage_meta`` changed.
+    """
+    legacy = legacy_meta if isinstance(legacy_meta, dict) else None
+    if legacy_meta is not None and legacy is None and report is not None:
+        report.replaced["epic_synthesis_meta"] = discarded_shape(legacy_meta)
+    canonical = plan.get("epic_triage_meta")
+    if not isinstance(canonical, dict):
+        if legacy is None:
+            return False
+        _rename_legacy_meta_keys(legacy)
+        plan["epic_triage_meta"] = legacy
+        return True
+
+    changed = _rename_legacy_meta_keys(canonical)
+    if legacy is None:
+        return changed
+    changed = _rename_legacy_meta_keys(legacy) or changed
+
+    for key, merge in _META_UNION_KEYS.items():
+        shape = _META_CONTAINER_SHAPES[key]
+        canonical_value = canonical.get(key)
+        # A canonical container of the wrong shape is corruption the fold
+        # must not carry over: it is replaced by the union result.
+        corrupt = key in canonical and not isinstance(canonical_value, shape)
+        legacy_value = legacy.get(key)
+        if key in legacy and not isinstance(legacy_value, shape) and report is not None:
+            report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
+                legacy_value
+            )
+        merged = merge(canonical_value, legacy_value)
+        if merged is None:
+            if not corrupt:
+                continue
+            merged = shape()
+        if corrupt and report is not None:
+            report.replaced[f"epic_triage_meta[{key}]"] = discarded_shape(
+                canonical_value
+            )
+        canonical[key] = merged
+        changed = True
+    for key, legacy_value in legacy.items():
+        if key in _META_UNION_KEYS:
+            continue
+        if canonical.get(key) is not None:
+            continue
+        shape = _META_CONTAINER_SHAPES.get(key)
+        if shape is not None and not isinstance(legacy_value, shape):
+            canonical[key] = shape()
+            if report is not None:
+                report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
+                    legacy_value
+                )
+            changed = True
+            continue
+        canonical[key] = legacy_value
+        changed = True
+    return changed
+
+def _migrate_action_steps_to_v8(cluster: dict[str, Any]) -> bool:
+    """Convert flat string action_steps to ActionStep dicts."""
+    steps = cluster.get("action_steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    changed = False
+    for i, step in enumerate(steps):
+        if isinstance(step, str):
+            # Heuristic: if <=120 chars, title only; if >120, first sentence = title, rest = detail
+            if len(step) <= 120:
+                steps[i] = {"title": step}
+            else:
+                # Split on first sentence boundary
+                for sep in (". ", ".\n", ".\t"):
+                    pos = step.find(sep)
+                    if pos != -1:
+                        title = step[: pos + 1].strip()
+                        detail = step[pos + len(sep) :].strip()
+                        steps[i] = {"title": title, "detail": detail} if detail else {"title": title}
+                        break
+                else:
+                    steps[i] = {"title": step}
+            changed = True
+    return changed
+
+__all__ = [
+    "_cleanup_synthesis_meta",
+    "_drop_legacy_plan_keys",
+    "_has_synthesis_artifacts",
+    "_migrate_action_steps_to_v8",
+    "_merge_epic_triage_meta",
+]

@@ -1,0 +1,296 @@
+"""Shared exception types and the CLI exit-code taxonomy.
+
+Before the codes moved onto the classes, ``CommandError`` had
+``exit_code: int = 1`` and every raise site that wanted a different code passed
+it by hand -- 71 sites, each an independent chance to disagree with the next.
+The rule now lives on the class, so a raise site only mentions a code when it
+deliberately departs from its class's natural category (PLAN-D §3).
+
+Vocabulary:
+
+===========  ===========  ====================================================
+code         name         meaning
+===========  ===========  ====================================================
+0            ok           the command did what was asked
+1            failure      it ran and failed, for a reason the user cannot fix
+                          by changing the invocation
+2            usage        the invocation or the input was wrong (bad flag,
+                          missing file, malformed payload) -- fix and retry
+3            blocked      refused by a workflow gate (unfinished queue, stale
+                          review, untrusted plugins); well-formed but not
+                          allowed yet
+130          interrupted  SIGINT (128 + SIGINT), the shell convention
+===========  ===========  ====================================================
+
+``2`` and ``3`` are the two that carry real information: a wrapper can retry on
+``2`` after correcting input, but retrying on ``3`` is pointless until the queue
+is drained. ``1`` stays the catch-all so no existing caller changes meaning.
+
+There is deliberately no ``unavailable`` code. The runner-status sentinels in
+``app/commands/review/runner_process_impl/types.py`` (``RunnerStatus``: 127
+launch-failed, 124 timeout, 1 unexpected) share the shell's numbering but are a
+SEPARATE namespace: they are per-batch results that never reach the process
+exit, because ``_fail_stage_and_write_summary`` converts them to a
+``CommandError`` first. A review whose runner cannot launch exits ``1``. Do not
+add a CLI code here on the strength of a matching number.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, ClassVar
+
+#: Exit codes. Referenced by name everywhere so a number never appears bare.
+EXIT_OK = 0
+EXIT_FAILURE = 1
+EXIT_USAGE = 2
+EXIT_BLOCKED = 3
+EXIT_INTERRUPTED = 130
+
+
+class CommandError(Exception):
+    """Raised by command helpers to signal a user-facing CLI error.
+
+    The CLI entrypoint catches this and prints ``message`` to stderr
+    before exiting with ``exit_code``.  Helpers should raise this instead
+    of calling ``sys.exit()`` directly so that the error path is testable
+    and composable.
+
+    ``exit_code`` defaults to the class's ``default_exit_code``, so the common
+    case is ``raise SomeError("...")`` with no code at all.
+    """
+
+    #: Fallback code when a raise site passes nothing.
+    default_exit_code: ClassVar[int] = EXIT_FAILURE
+    #: Stable machine token for the category, for ``--format json`` output.
+    code: ClassVar[str] = "failure"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: int | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        self.message = message
+        self.exit_code = self.default_exit_code if exit_code is None else exit_code
+        #: Structured extras for the error envelope (``--format json``). Kept
+        #: separate from ``message`` so machine consumers do not have to parse
+        #: prose to find, say, the exit code of a child process.
+        self.details = dict(details or {})
+        super().__init__(message)
+
+
+class PacketValidationError(CommandError):
+    """Raised for malformed/missing review packet inputs.
+
+    A bad packet is an input problem: the caller handed over something we cannot
+    use, and the fix is to regenerate or repair the input. ``2``, not ``1``.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_USAGE
+    code: ClassVar[str] = "usage"
+
+
+class ScanQueueBlockedError(CommandError):
+    """Raised when an unfinished execution queue defers the next scan.
+
+    Nothing is wrong with the invocation and nothing is broken -- the workflow
+    gate simply has not been cleared. That is a distinct outcome from a failure,
+    so it gets its own code instead of sharing ``1``.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "blocked"
+
+
+class PlanGateBlockedError(CommandError):
+    """Raised when a plan command is refused by a workflow or cluster gate.
+
+    The invocation is well-formed and nothing failed: the gate is simply not
+    cleared yet (triage incomplete, no scan this cycle, a cluster guard, a
+    protected review item). ``EXIT_BLOCKED`` per README:134, which is the same
+    class ``ScanQueueBlockedError`` already uses -- a caller cannot branch on
+    ``3`` if one gate says ``3`` and another says ``2``.
+
+    Distinct from :class:`PacketValidationError`: a malformed packet is a usage
+    error (``2``), a refused-but-well-formed request is a gate (``3``).
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "blocked"
+
+
+class ScanRequiredError(CommandError):
+    """A command needs a completed scan, and there is not one yet.
+
+    The invocation is well-formed and nothing failed: the workflow simply has no
+    inventory to read. README:136 lists "no supported code under the scan path"
+    under ``3``, and a fresh checkout is the same family -- retrying unchanged is
+    pointless until ``amussis scan`` runs.
+
+    This used to print the remedy to **stdout** and return, so the process
+    exited ``0``: ``amussis next --format json`` emitted prose with a success
+    code, and a wrapper checking ``== 0`` could not tell a refusal from an
+    answer. The remedy now reaches stderr through the ``CommandError`` funnel,
+    which is where README:165 says diagnostics belong.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "blocked"
+
+
+class TargetOutsideProjectError(CommandError):
+    """A command was pointed at a tree whose results cannot be stored here.
+
+    ``--path`` changes what is read, never where state lives: ``state_path``
+    resolves ``get_project_root() / ".amussis"`` and the root is the
+    environment/CWD.  A write-capable command aimed at another project would
+    therefore record findings about different code in *this* project's state.
+    The invocation is malformed in intent, not refused by a gate, so this is
+    ``EXIT_USAGE`` (``2``) -- distinct from :class:`PlanGateBlockedError`.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_USAGE
+    code: ClassVar[str] = "usage"
+
+
+class UntrustedStateDirectoryError(CommandError):
+    """The project's ``.amussis`` state could write outside the project.
+
+    Every state artifact (``state-<lang>.json``, ``plan.json``, ``config.json``,
+    ``progression.jsonl``, ``query.json``, review packets) is written under
+    ``<project>/.amussis``. A symlinked *directory* is followed
+    (``mkdir(exist_ok=True)`` accepts it), and several writers follow a
+    symlinked *file* instead of replacing it: the progression log is appended
+    with ``open(..., "a")``, and ``Path.write_bytes`` and ``shutil.copy2`` open
+    their destination for writing. So both the directory and each of its entries
+    are checked. The invocation is well-formed and nothing failed -- the
+    environment is refused, like a gate.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "blocked"
+
+
+class RunnerTimeoutError(CommandError):
+    """Raised when review batch execution fails due to timeout conditions.
+
+    A timeout is a runtime failure, not a usage error: the invocation was fine.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_FAILURE
+    code: ClassVar[str] = "failure"
+
+
+class TriageValidationError(CommandError):
+    """Raised for invalid triage-stage attestation or workflow inputs.
+
+    Attestation text and stage inputs are user-supplied arguments, so a
+    rejection is a usage error.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_USAGE
+    code: ClassVar[str] = "usage"
+
+class ReviewDimensionDataError(PacketValidationError):
+    """The review-dimension payload on disk is missing, unreadable or invalid.
+
+    Raised by the dimension loaders so the CLI renders a one-line refusal
+    naming the file instead of a traceback. It joins the
+    :class:`PacketValidationError` family (``2``) rather than bare
+    ``CommandError`` (``1``): the payload is review input the operator can
+    repair -- the supported custom-dimension flow is a hand-edited
+    ``dimensions.override.json``, and the bundled copy is equally an
+    "edit the named file and retry" fix. This is deliberately NOT a
+    ``ValueError``: several review paths catch ``ValueError`` broadly around
+    plugin/data access, and a validation failure that a ``log-and-continue``
+    handler can swallow becomes the fail-open zero this wave removed. Callers
+    that must distinguish it catch this class (or ``CommandError``).
+    """
+
+
+class UsageError(CommandError):
+    """The invocation or its input was wrong, and a more specific class does not fit.
+
+    This is the taxonomy's largest category and it had no class, so every
+    raise site that wanted ``2`` had to spell ``exit_code=EXIT_USAGE`` by hand
+    -- and most did not, leaving ``2`` indistinguishable from ``1`` for a
+    wrapper. Use this for a missing or contradictory flag
+    (``--update-title requires --update-step``), an unknown enum value
+    (``--fix nope``, ``dev nonsense``), a missing or malformed user-supplied
+    file, or a rejected attestation/note. The remedy is always "fix the input
+    and retry", which is what distinguishes it from :class:`CommandError`
+    (nothing the user can change) and from :class:`PlanGateBlockedError`
+    (well-formed, but pending work must drain first).
+
+    Do not use it for a failure to write or read the product's own state: a
+    disk error is a ``1`` no matter how the command was invoked.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_USAGE
+    code: ClassVar[str] = "usage"
+
+
+class GrammarUnavailable(Exception):
+    """A tree-sitter grammar could not be initialised for a detector.
+
+    Raised instead of returning no findings: "the grammar is missing" and "the
+    code is clean" must never be the same observable result. Detector phases
+    catch this, record reduced detector coverage and continue with zero
+    findings, so a missing optional grammar degrades the scan visibly without
+    aborting it.
+
+    The base is deliberately plain :class:`Exception`, not ``RuntimeError``
+    (which is what ``SignatureExtractionUnavailable`` subclasses).
+    ``PARSE_INIT_ERRORS`` already contains ``RuntimeError``, and every raise
+    site sits next to a handler for that tuple: a ``RuntimeError``-derived
+    subclass would be swallowed by the handler that is meant to *report* it,
+    leaving the silent zero this class exists to remove. Do not "tidy" the base
+    class to ``RuntimeError``.
+
+    Lives here, at the base layer, so both ``engine.detectors`` (L1) and
+    ``languages._framework`` (L2) can import it downward; the tree-sitter
+    package re-exports it as the public name.
+    """
+
+    def __init__(self, grammar: str, cause: BaseException | None = None) -> None:
+        detail = f" ({cause})" if cause is not None else ""
+        super().__init__(f"tree-sitter grammar '{grammar}' is unavailable{detail}")
+        self.grammar = grammar
+        self.cause = cause
+
+PLAN_LOAD_EXCEPTIONS = (
+    OSError,
+    ValueError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    # ``json.loads`` raises ``RecursionError`` on a pathologically nested
+    # document (thousands of nested brackets), and it subclasses
+    # ``RuntimeError`` — not ``ValueError`` — so it is not caught by the
+    # entries above. Without it a deeply nested plan.json killed every
+    # command with a raw traceback, while a merely truncated plan degraded
+    # cleanly: the two failures are the same class of unreadable plan.
+    RecursionError,
+)
+
+__all__ = [
+    "EXIT_BLOCKED",
+    "EXIT_FAILURE",
+    "EXIT_INTERRUPTED",
+    "EXIT_OK",
+    "EXIT_USAGE",
+    "CommandError",
+    "GrammarUnavailable",
+    "PLAN_LOAD_EXCEPTIONS",
+    "PacketValidationError",
+    "PlanGateBlockedError",
+    "ReviewDimensionDataError",
+    "RunnerTimeoutError",
+    "ScanQueueBlockedError",
+    "ScanRequiredError",
+    "TargetOutsideProjectError",
+    "TriageValidationError",
+    "UntrustedStateDirectoryError",
+    "UsageError",
+]

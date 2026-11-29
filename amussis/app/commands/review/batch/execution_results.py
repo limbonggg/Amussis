@@ -1,0 +1,360 @@
+"""Result reconciliation, merge writing, and import-finalization helpers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from amussis.base.coercions import coerce_mapping
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.output.terminal import format_name_list
+from amussis.intelligence.review.dimensions import normalize_dimension_name
+
+from ..importing.flags import ReviewImportConfig
+from .execution import CollectBatchResultsRequest
+from amussis.intelligence.review.batch.scope import (
+    collect_reviewed_files_from_batches,
+    enforce_trusted_import_coverage_gate,
+    missing_scored_dimensions,
+    normalize_dimension_list,
+    print_import_dimension_coverage_notice,
+    print_review_quality,
+)
+
+
+def collect_and_reconcile_results(
+    *,
+    collect_batch_results_fn,
+    request: CollectBatchResultsRequest,
+    execution_failures: list[int],
+    batch_positions: dict[int, int],
+    batch_status: dict[str, dict[str, object]],
+    colorize_fn=None,
+) -> tuple[list[dict], list[int], list[int], set[int]]:
+    """Collect batch results and reconcile per-batch status entries."""
+    selected_indexes = request.selected_indexes
+    output_files = request.output_files
+    batch_results, failures = collect_batch_results_fn(request)
+
+    execution_failure_set = set(execution_failures)
+    failure_set = set(failures)
+    successful_indexes = sorted(idx for idx in selected_indexes if idx not in failure_set)
+    for idx in selected_indexes:
+        key = str(idx + 1)
+        state = batch_status.setdefault(
+            key,
+            {"position": batch_positions.get(idx, 0), "status": "pending"},
+        )
+        if idx not in failure_set:
+            # Batch succeeded — distinguish recovered (execution failed but payload valid)
+            # from clean success.
+            if idx in execution_failure_set:
+                state["status"] = "recovered"
+            else:
+                state["status"] = "succeeded"
+            continue
+        if idx in execution_failure_set:
+            state["status"] = "failed"
+            continue
+        if not output_files[idx].exists():
+            state["status"] = "missing_output"
+            continue
+        state["status"] = "parse_failed"
+
+    recovered = sorted(
+        idx + 1
+        for idx in selected_indexes
+        if idx in execution_failure_set and idx not in failure_set
+    )
+    if recovered and colorize_fn is not None:
+        print(
+            colorize_fn(
+                f"  Recovered batches (execution exited non-zero but payload valid): {recovered}",
+                "green",
+            )
+        )
+
+    return batch_results, successful_indexes, failures, failure_set
+
+
+def merge_and_write_results(
+    *,
+    merge_batch_results_fn,
+    build_import_provenance_fn,
+    batch_results: list[dict],
+    batches: list,
+    successful_indexes: list[int],
+    packet: dict,
+    packet_dimensions: list[str],
+    scored_dimensions: list[str],
+    scan_path: str,
+    runner: str,
+    prompt_packet_path: Path,
+    stamp: str,
+    run_dir: Path,
+    safe_write_text_fn,
+    colorize_fn,
+) -> tuple[Path, list[str]]:
+    """Merge batch results, enrich with metadata, and write to disk."""
+    merged = merge_batch_results_fn(batch_results)
+    quality = coerce_mapping(merged.get("review_quality"))
+    reviewed_files = collect_reviewed_files_from_batches(
+        batches=batches,
+        selected_indexes=successful_indexes,
+    )
+    full_sweep_included = any(
+        str(batch.get("name", "")).strip().lower() == "full codebase sweep"
+        for idx in successful_indexes
+        if 0 <= idx < len(batches)
+        for batch in [batches[idx]]
+        if isinstance(batch, dict)
+    )
+    review_scope: dict[str, object] = {
+        "reviewed_files_count": len(reviewed_files),
+        "successful_batch_count": len(successful_indexes),
+        "full_sweep_included": full_sweep_included,
+    }
+    total_files = packet.get("total_files")
+    if isinstance(total_files, int) and not isinstance(total_files, bool) and total_files > 0:
+        review_scope["total_files"] = total_files
+    merged["review_scope"] = review_scope
+    if reviewed_files:
+        merged["reviewed_files"] = reviewed_files
+        print(
+            colorize_fn(
+                f"  Reviewed files captured for cache refresh: {len(reviewed_files)}",
+                "dim",
+            )
+        )
+    merged["provenance"] = build_import_provenance_fn(
+        runner=runner,
+        blind_packet_path=prompt_packet_path,
+        run_stamp=stamp,
+        batch_indexes=successful_indexes,
+    )
+    merged_assessment_dims = normalize_dimension_list(
+        list((coerce_mapping(merged.get("assessments"))).keys())
+    )
+    merged_issue_dims = normalize_dimension_list(
+        [
+            issue.get("dimension")
+            for issue in (merged.get("issues") or [])
+            if isinstance(issue, dict)
+        ]
+    )
+    merged_imported_dims = normalize_dimension_list(
+        merged_assessment_dims + merged_issue_dims
+    )
+    review_scope["imported_dimensions"] = merged_imported_dims
+    missing_scored_dimensions = print_import_dimension_coverage_notice(
+        assessed_dims=merged_assessment_dims,
+        scored_dims=scored_dimensions,
+        scan_path=scan_path,
+        colorize_fn=colorize_fn,
+    )
+    # The payload reports the gap inside the selected packet; the printed notice
+    # above remains the global scored-dimension gap. Both sides of every
+    # comparison here are canonical: a packet written by an older build can
+    # carry a pre-rename spelling while the reviewer answers (or the language
+    # data names) the canonical form, and a raw compare would demand a
+    # dimension the payload already covers -- or scope the gap away.
+    selected_set = {
+        normalize_dimension_name(dimension) for dimension in packet_dimensions
+    }
+    scoped_missing_dimensions = [
+        dimension
+        for dimension in missing_scored_dimensions
+        if normalize_dimension_name(dimension) in selected_set
+    ]
+    selected_assessment_dimensions = normalize_dimension_list(packet_dimensions)
+    imported_assessment_dimensions = {
+        normalize_dimension_name(dimension) for dimension in merged_assessment_dims
+    }
+    # The gate may only demand dimensions the current language data scores:
+    # packet metadata can outlive the data that produced it (override edited or
+    # removed while batches run), and demanding an assessment the import
+    # validator refuses would leave the operator without a winning move.
+    # Packet loads already refuse such packets; this keeps the gate honest if
+    # the data drifts mid-run. Scored dimensions are still demanded in full.
+    # When the scored set is unresolved (empty), keep the pre-filter demand:
+    # intersecting with nothing would vacuously satisfy the gate, and the
+    # "does not score" warning would be false for a language that never loaded.
+    scored_set = {normalize_dimension_name(dimension) for dimension in scored_dimensions}
+    scoreable_known = bool(scored_set)
+    unscored_selected_dimensions = (
+        [
+            dimension
+            for dimension in selected_assessment_dimensions
+            if normalize_dimension_name(dimension) not in scored_set
+        ]
+        if scoreable_known
+        else []
+    )
+    if unscored_selected_dimensions:
+        print(
+            colorize_fn(
+                "  Warning: packet declares dimension(s) the current language data "
+                "does not score, so the coverage gate does not demand them: "
+                f"{format_name_list(unscored_selected_dimensions)}. "
+                "An assessment merged "
+                "under such a name makes the import validator refuse this payload "
+                "(a score the scoring layer cannot count is never stored); "
+                "re-run with --only-batches selecting batches that exclude them.",
+                "yellow",
+            )
+        )
+    missing_selected_dimensions = [
+        dimension
+        for dimension in selected_assessment_dimensions
+        if normalize_dimension_name(dimension) not in imported_assessment_dimensions
+        and (
+            normalize_dimension_name(dimension) in scored_set or not scoreable_known
+        )
+    ]
+    merged["assessment_coverage"] = {
+        "scored_dimensions": scored_dimensions,
+        "selected_dimensions": selected_assessment_dimensions,
+        "imported_dimensions": merged_assessment_dims,
+        # The global gap remains useful review telemetry, but does not make a
+        # complete explicit subset review untrustworthy.
+        "missing_dimensions": scoped_missing_dimensions,
+        "missing_selected_dimensions": missing_selected_dimensions,
+        "unscored_selected_dimensions": unscored_selected_dimensions,
+    }
+    merged_path = run_dir / "holistic_issues_merged.json"
+    safe_write_text_fn(merged_path, json.dumps(merged, indent=2) + "\n")
+    print(colorize_fn(f"\n  Merged outputs: {merged_path}", "bold"))
+    print_review_quality(quality, colorize_fn=colorize_fn)
+    # The trusted-import gate must only enforce the selected packet contract.
+    return merged_path, missing_selected_dimensions
+
+
+def import_and_finalize(
+    *,
+    do_import_fn,
+    run_followup_scan_fn,
+    merged_path: Path,
+    state,
+    lang,
+    state_file,
+    config: dict,
+    allow_partial: bool,
+    successful_indexes: list[int],
+    failure_set: set[int],
+    append_run_log,
+    args,
+) -> None:
+    """Import merged results and optionally run a follow-up scan."""
+    try:
+        pending_error = do_import_fn(
+            str(merged_path),
+            state,
+            lang,
+            state_file,
+            import_config=ReviewImportConfig(
+                config=config,
+                allow_partial=allow_partial,
+                trusted_assessment_source=True,
+                trusted_assessment_label="trusted internal run-batches import",
+            ),
+        )
+    except SystemExit as exc:
+        append_run_log(f"run-finished import-failed code={exc.code}")
+        raise
+    except Exception as exc:
+        append_run_log(f"run-finished import-error error={exc}")
+        raise
+    append_run_log(
+        "run-finished "
+        f"successful={[idx + 1 for idx in successful_indexes]} "
+        f"failed={[idx + 1 for idx in sorted(failure_set)]} imported={str(merged_path)}"
+    )
+
+    if getattr(args, "scan_after_import", False):
+        followup_code = run_followup_scan_fn(
+            lang_name=lang.name,
+            scan_path=str(args.path),
+            state_file=state_file,
+        )
+        if followup_code != 0:
+            # A child's status must never become ours: it can be any value,
+            # including one this CLI uses for a different meaning (PLAN-D §3.4).
+            raise CommandError(
+                f"Error: follow-up scan failed with exit code {followup_code}.",
+                exit_code=EXIT_FAILURE,
+                details={"child_exit_code": followup_code},
+            )
+
+    # The import's own side effects are done (follow-up scan run); only now can
+    # a failed badge refresh fail the command.
+    if isinstance(pending_error, CommandError):
+        raise pending_error
+
+
+def enforce_import_coverage(
+    *,
+    missing_after_import: list[str],
+    packet_dimensions: list[str],
+    allow_partial: bool,
+    scan_path: str,
+    colorize_fn,
+) -> None:
+    """Apply trusted import coverage gate to the requested review dimensions."""
+    requested_dimensions = set(packet_dimensions)
+    missing_requested_dimensions = [
+        dimension
+        for dimension in missing_after_import
+        if dimension in requested_dimensions
+    ]
+    enforce_trusted_import_coverage_gate(
+        missing_dims=missing_requested_dimensions,
+        selected_dims=packet_dimensions,
+        allow_partial=allow_partial,
+        scan_path=scan_path,
+        colorize_fn=colorize_fn,
+    )
+
+
+def log_run_start(
+    *,
+    append_run_log,
+    colorize_fn,
+    run_log_path: Path,
+    run_dir: Path,
+    immutable_packet_path: Path,
+    prompt_packet_path: Path,
+    runner: str,
+    run_parallel: bool,
+    max_parallel_batches: int,
+    batch_timeout_seconds: int,
+    heartbeat_seconds: float,
+    stall_warning_seconds: int,
+    stall_kill_seconds: int,
+    batch_max_retries: int,
+    batch_retry_backoff_seconds: float,
+    worst_case_minutes: int,
+    selected_indexes: list[int],
+) -> None:
+    """Append initial run metadata and print live log path."""
+    append_run_log(
+        "run-start "
+        f"runner={runner} parallel={run_parallel} max_parallel={max_parallel_batches} "
+        f"timeout={batch_timeout_seconds}s heartbeat={heartbeat_seconds:.1f}s "
+        f"stall_warning={stall_warning_seconds}s stall_kill={stall_kill_seconds}s "
+        f"retries={batch_max_retries} "
+        f"retry_backoff={batch_retry_backoff_seconds:.1f}s upper_bound={worst_case_minutes}m "
+        f"selected={[idx + 1 for idx in selected_indexes]}"
+    )
+    append_run_log(f"run-path {run_dir}")
+    append_run_log(f"packet {immutable_packet_path}")
+    append_run_log(f"blind-packet {prompt_packet_path}")
+    print(colorize_fn(f"  Live run log: {run_log_path}", "dim"))
+
+
+__all__ = [
+    "collect_and_reconcile_results",
+    "enforce_import_coverage",
+    "log_run_start",
+    "import_and_finalize",
+    "merge_and_write_results",
+]

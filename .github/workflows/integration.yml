@@ -1,0 +1,61 @@
+name: Integration
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roslyn-integration:
+    name: roslyn-integration
+    runs-on: ubuntu-latest
+    env:
+      AMUSSIS_TEST_CSHARP_ROSLYN_CMD: "python .github/scripts/roslyn_stub.py"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install CI tools (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements/ci.txt
+          python -m pip install -e . -c requirements/ci.txt
+      - name: Run Roslyn integration/parity tests
+        run: make integration-roslyn
+
+  # Wall-clock budgets (cold start, plugin-load count).  Separate job, not a
+  # required check: on shared runners a slow machine can trip these for reasons
+  # that are not a defect in this repo, and a required check that fails for the
+  # runner's reasons teaches people to re-run until green.  The measurement is
+  # unchanged -- see tools/arch/test_arch_timing.py.
+  arch-timing:
+    name: arch-timing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install CI tools (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements/ci.txt
+          python -m pip install -e . -c requirements/ci.txt
+      - name: Run architecture timing budgets
+        run: make arch-timing

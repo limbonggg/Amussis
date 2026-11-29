@@ -1,0 +1,363 @@
+# Architecture Record
+
+Hand-maintained, and deliberately outside `docs/`: the Markdown files in
+`docs/` are the **hand-authored overlay sources** for the user-facing skill
+documents. `make sync-docs` copies them verbatim into
+`amussis/data/global/`, and `amussis update-skill <interface>` installs
+them into a user's project — it reads `SKILL.md` and the interface overlay out
+of that bundled package data, it does not generate them and it does not fetch
+them over the network. An internal architecture record
+is not an overlay, so it lives here instead.
+
+Everything below was read out of the code, not decided in advance; §7 names the
+checks that fail when it goes stale.
+
+Purpose: answer **"may package X import package Y?"** without reading the whole
+tree.
+
+---
+
+## 1. What is enforced, and by what
+
+Four mechanisms, and they do **not** overlap. Do not claim a rule is enforced
+because it appears in prose; match it to a row here.
+
+| Mechanism | Command | What it actually enforces | Where |
+| --- | --- | --- | --- |
+| import-linter | `make arch` | **One** contract: `app`, `base`, `engine`, `intelligence`, `languages` may not import `amussis.tests` | `.github/importlinter.ini` |
+| arch boundary ratchets | `make tests` (the file is in `pyproject.toml` `testpaths`) | the 7-layer model: no cross-layer runtime cycles, cycle budgets, ≤27 runtime upward edges, per-layer root-edge budgets, entry points pinned at L6 | `tools/arch/test_arch_boundaries.py` |
+| facade ratchet | `make tests` (`test_facade_bypass_ratchet`) | private packages are reachable only through their facades, with a baseline that may only shrink | `tools/arch/facade_lint.py`, `facade_baseline.json` |
+| targeted AST boundary tests | `make tests` | **zero tolerance** (no budget) for two specific directions: `engine/detectors/` never imports `amussis.languages`, and `engine/planning/` never imports `amussis.engine._plan` | `amussis/tests/lang/common/test_import_boundaries.py`, `amussis/tests/engine/test_planning_public_contract_direct.py` |
+
+The layer model itself is defined in code, not in this file:
+`arch_graph.layer_of()` in `tools/arch/arch_graph.py`.
+If this document and that function disagree, **that function wins**.
+
+`make arch` is the weakest of the four. It sees one edge direction
+(runtime → tests). Layering, cycles, facades and the two zero-tolerance
+directions are held by pytest, which is why they run on every pull request
+through `make tests`.
+
+---
+
+## 2. The layer model
+
+Assignment is mechanical:
+
+| Layer | Packages | `layer_of` rule |
+| --- | --- | --- |
+| **L0 base** | `amussis.base` and every subpackage (`config/`, `discovery/`, `output/`, `registry/`, `search/`, `text/`) | `top == "base"` |
+| **L1 contracts** | `engine.contracts`, `engine.detectors` | `top == "engine"` and third part in `{detectors, contracts}` |
+| **L2 framework** | `languages`, `languages._framework` | `top == "languages"` and (`len < 3` or third part is `_framework`) |
+| **L3 plugin** | `languages.<lang>` — 31 packages | every other `languages.*` |
+| **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `scoring`, `work_queue` | remaining `top == "engine"` |
+| **L5 intelligence** | `intelligence`, `intelligence.narrative`, `intelligence.review`, `intelligence.integrity` | `top == "intelligence"` |
+| **L6 app** | `app`, `app.cli_support`, `app.commands`, `app.output`, plus `cli.py` and `__main__.py` | `top == "app"`, or module in `ENTRY_MODULES` |
+| **ROOT** *(unplaced, not a layer)* | `state`, `state_compat`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
+| **outside the model** | `amussis.data`, `amussis.tests` | in `arch_graph.EXCLUDE_DIRS`; not in the graph |
+
+Four notes that are easy to get wrong:
+
+* **The unit is the direct child of `engine/` (and of `amussis/`).** Nested
+  subpackages inherit their parent's layer — `_plan/sync`, `_plan/triage`,
+  `_scoring/policy`, `detectors/security` and the rest add no layer of their
+  own. The two exceptions a reader must know are named where they matter:
+  `_plan/lifecycle` is facade-exempt (§4) and `_scoring/policy` is imported
+  directly by plugin registration (§3).
+* **`amussis/data/` and `amussis/tests/` are outside the model**, not
+  unplaced-and-forgotten: both are in `arch_graph.EXCLUDE_DIRS`, so neither
+  appears in the import graph at all. `data/global/*.md` is the bundled copy
+  of the hand-authored `docs/*.md` overlays (`make sync-docs`);
+  `tests/` is the test tree and is the one target the import-linter forbids —
+  no runtime layer may import `amussis.tests`.
+* `languages/framework.py` is a **module**, not the `_framework` package, so the
+  model files it at **L3**, not L2. It is the public runtime facade that
+  re-exports from `languages._framework`; plugin authors keep importing
+  `_framework` internals.
+* `ROOT` means "the model does not place this", **not** "L6". The five `state*`
+  shims are imported by L0, L2, L3 and L5, so calling them app-layer would
+  launder real violations. Edges into them are budgeted per source layer
+  instead (`MAX_ROOT_EDGES`).
+
+### The direction rule
+
+> A package may import only from layers **below or equal to** its own.
+> An edge where the target layer is strictly higher is an *upward edge*.
+
+Runtime upward edges are capped at **27** (`MAX_RUNTIME_UPWARD_EDGES`), with a
+per-target breakdown in `RUNTIME_UPWARD_BY_TARGET`. The ratchet may only shrink.
+
+### Decision table
+
+Read down the "may import" column; anything else is a violation unless it is one
+of the 27 pinned edges in §3.
+
+| Source layer | May import | Must not import |
+| --- | --- | --- |
+| L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` — except the 1 pinned edge in §3 |
+| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
+| L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 9 pinned L4 edges (`_state.filtering`, `_scoring.policy.core`) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
+| L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 11 pinned edges |
+| L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
+| L5 `intelligence` | L0–L5 | L6 app |
+| L6 `app` | everything | `amussis.tests` (import-linter) |
+| ROOT shims | anything (they are wiring) | — (edges *into* them are budgeted) |
+
+Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` and
+`engine/_scoring` are one cluster by design (see §6).
+
+---
+
+## 3. Budgeted exceptions (measured, not aspirational)
+
+`python tools/arch/arch_graph.py --scope runtime` prints
+this table. Measured state: **27** runtime upward edges, **0** cross-layer
+runtime SCCs, 4 runtime SCCs holding 13 modules (largest 6).
+
+| Target | Edges | Why it exists |
+| --- | --- | --- |
+| `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
+| `engine.hook_registry` | 3 | detectors need language hooks; the registry is the documented seam |
+| `engine._scoring.policy.core` | 1 | plugin registration asks the scoring policy for detector metadata |
+| `intelligence.review.dimensions.data` | 2 | dimension payload loading from `base` and `_scoring` |
+| `engine._state.schema_types_issues` | 2 | Rust phases build issue TypedDicts |
+| `intelligence.integrity` | 1 | `_work_queue.synthetic` reads review staleness |
+| `languages.framework` | 1 | `languages/__init__.py` (L2) imports the L3-filed facade module |
+
+Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
+unplaced `state*` shim, keyed by source layer. The first five columns are the
+pinned **ceilings**; today's measured count equals each ceiling, so the table
+below is also the current measurement:
+
+| | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| budget (ceiling) | 1 | 10 | 13 | 7 | 13 | — | — |
+| measured now | 1 | 10 | 13 | 7 | 13 | 56 | 3 |
+
+L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
+the app layer wiring state is the designed direction, and budgeting it would
+make every new command a policy edit. `"root"` is in
+`UNBUDGETED_ROOT_SOURCES` for the same reason — a shim importing a shim is not a
+layering decision.
+
+Cycles: a large **annotation-only** cycle remains in the static graph — 34
+modules across `engine`/`languages`/`base`/root, `TYPE_CHECKING` imports only,
+so nothing executes. The budget is 35
+(`MAX_STATIC_CROSS_LAYER_MODULES`), raised once deliberately to buy a lazily
+imported tree-sitter lookup in `generic_support.capabilities`. Removing the
+cycle needs the deferred domain relocation, not a type guard. At runtime the
+cross-layer cycle count is **0**.
+
+---
+
+## 4. Facade and private-package convention
+
+A leading underscore means "internal to this package's owner". A public module
+beside it is the only sanctioned entry point, and the ratchet proves it: if a
+test does not fail when an outsider imports the private package, the facade is
+not real.
+
+| Private package | Public facade | Rule | Budget |
+| --- | --- | --- | --- |
+| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 114 bypass pairs |
+| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 278 bypass pairs |
+
+Those numbers are the pinned baselines in `facade_baseline.json`;
+`facade_lint.py --check` prints the current count beside each one and fails on
+growth. Read the command, not this table, for today's measurement.
+
+"Bypass pairs" are `importer -> target` symbol references, not files: a
+`from x import a, b` statement produces three pairs. Only growth fails; removing
+a pair passes and prints a hint to re-baseline.
+
+`engine.planning` is a public package, not a facade: it owns read-only
+plan/queue rendering and selection (`generate_plan_md`, `get_next_item`,
+`generate_issues`), and its `__init__` states the ownership split explicitly.
+
+---
+
+## 5. Where state lives, and what it guarantees
+
+Everything the tool remembers is under `.amussis/` at the project root
+(`get_state_dir()` = `get_project_root() / ".amussis"`).
+
+| Path | Owner | Contents |
+| --- | --- | --- |
+| `state-<lang>.json` | `engine/_state/schema.py` (`CURRENT_VERSION = 3`) | work items, scores, scan metadata, one file per language |
+| `state.json` | same | default path when no language-specific file is selected |
+| `state-<lang>.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
+| `state-<lang>.json.lock` | same | advisory lock held across read-modify-write |
+| `plan.json` | `engine/_plan/schema/` (`PLAN_VERSION = 8`) | ordered queue, overrides, clusters, triage state |
+| `plan.json.bak`, `plan.lock` | `engine/_plan/persistence.py` | same rotation and locking |
+| `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |
+| `plugins/` | `app/commands/plugins.py` | repo-supplied plugins, trusted per file by sha256 |
+| `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), `subagents/`, `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review batches and runner scratch; each run owns its blind packet, and the path is published (`query.json` / `run_summary.json` / session record) rather than guessed.  Deliberate exception: an explicit `run-batches --packet <file>` snapshot is published only on the printed line and in `run_summary.json`, never into `query.json` — that slot holds the project's own prepared query, and overwriting it with an unrelated operator-supplied packet is a worse side-effect than the asymmetry |
+| `progression.jsonl` | `engine/_state/progression.py` | append-only score history |
+| `project_policy.json`, `query.json` | `engine/_plan/policy/project.py`, `base/search/query_paths.py` | derived policy snapshot, saved search |
+
+Operator configuration lives **outside** the project
+(`~/.config/amussis/config.json`, `%APPDATA%\amussis\config.json`,
+override `AMUSSIS_OPERATOR_CONFIG`) because five keys decide what the tool
+*does* rather than what it reports: `trust_plugins`, `trusted_plugins` (the
+path→sha256 pin map that `plugins trust` writes), `exclude`,
+`target_strict_score`, `badge_path` — `OPERATOR_SCOPE_KEYS` in
+`base/config/operator.py`.
+
+`config migrate --operator-scope` reports those keys when a repo ships them and
+refuses **all** of them (`MIGRATION_REFUSED_KEYS` is the same object, so a sixth
+key inherits the refusal): a bulk copy of repo-supplied values is not a
+deliberate act for any of them, and the grant has to go through the per-key route
+`MIGRATION_REFUSED_REMEDIES` names. `config set` is deny-by-default inside
+operator scope too — a key with no row in `_OPERATOR_LEVER_GATES` and no row in
+`_SET_REFUSALS` is refused rather than written ungated.
+
+Two flag surfaces cross the project boundary. `--state <file>` is a **write
+door**, not a pointer: the file is loaded, repaired on load, moved aside on a
+parse failure and overwritten in place. Its gate (`is_addressable_state_path`
+in `engine/_state/persistence.py`) requires both conjuncts — a state-shaped
+name AND a `.amussis` ancestor — judged once on the resolved path and
+failing closed when the path cannot resolve; `refuse_state_path_outside_project`
+accepts it or an in-project path, nothing else. `--path <dir>` changes what is
+read, never where results are written, and the target check
+(`refuse_target_outside_state_root`) defers only to a `--state` that is itself
+outside the active project — a local one keeps the check live.
+
+Finding-removing zone changes take the judgment attestation
+(`app/commands/zone.py`): the gated set is `FINDING_REMOVING_ZONE_VALUES`,
+derived at import from `ZONE_POLICIES` via `zone_removes_findings`
+(`engine/contracts/zones.py`) so the gate, the `--attest` help text and the
+audit row name the same set — `production` alone removes nothing. Corruption
+quarantine has one owner too: `quarantine_copy` in
+`base/discovery/file_paths.py` (copy-not-rename, no-follow writes,
+collision-safe `.bak<N>` names), delegated to by the state, plan and config
+loaders.
+
+### Guarantees
+
+1. **No torn document reads.** Every *document* write — state, plan, config,
+   packets — is temp-file-in-the-same-directory + `os.replace`
+   (`safe_write_text`), so a reader sees the old file or the new one, never half
+   of each. `progression.jsonl` is the exception by design: it is append-only
+   under its own advisory lock (`append_progression_event`), and the reader
+   skips an unparseable or non-object line, which is why an interrupted append
+   loses one event rather than the log. Its periodic trim takes the same lock
+   and rewrites through `safe_write_text`, so while both sides hold the lock it
+   can neither drop a concurrent append nor truncate the log mid-write; the
+   documented lockless fallback append (lock-acquisition timeout) is the one
+   exception.
+2. **Crash durability for the artifacts you cannot regenerate.** State and plan
+   are written with `durable=True`: fsync the temp file, rename, then fsync the
+   directory on POSIX (`fsync_dir` is a no-op on Windows, where `os.replace`
+   ordering is the platform's job). Reports and caches skip the fsync on
+   purpose. `config.json` is the middle case — atomic rename and a `.json.bak`
+   copy, but no fsync and no lock, because losing a config write means re-running
+   one `config set`.
+3. **The previous good copy survives.** `.json.bak` is refreshed at most once
+   per logical transaction; later writes in the same transaction pass
+   `rotate_backup=False` so the backup holds the pre-transaction document.
+4. **Concurrent writers cannot lose an update.** `mutate_state` and
+   `mutate_plan` take an exclusive advisory lock (`flock` / `msvcrt.locking`,
+   non-blocking with a 30 s deadline) and reload from disk inside the lock.
+   `mutate_state` additionally skips the write entirely when the serialized
+   document is already on disk, so a no-op mutation cannot rotate
+   `state.json.bak` off the copy worth keeping; `mutate_plan` always writes
+   (it re-validates and re-stamps `updated`).
+   Callers that must not interleave use `mutate_state_and_plan`, which locks in
+   the fixed order **state → plan**, snapshots both, and restores the first if
+   the second write fails. Locks are not reentrant; a mutator must not call
+   another write door.
+5. **Corruption is survivable, in this order** (`load_state`): parse →
+   fall back to `.json.bak` → quarantine the corrupt primary so the next write
+   cannot be the last place it existed → repair a repairable document (keeping a
+   pre-repair copy) → only an unparseable document with no usable backup yields
+   `empty_state()`. A **newer-than-supported** version loads read-only instead
+   of being downgraded and written back.
+6. **The plan can rebuild the state.** When the state file is missing or
+   unreadable, `_reconstruct_from_saved_plan_if_available` rebuilds it from
+   `plan.json`, which is why the two files are reconciled rather than merely
+   co-written.
+7. **Plan writes are validated, not just serialized.** `save_plan` normalizes
+   defaults, stamps `updated`, and calls `validate_plan` before touching disk;
+   on load, `ensure_plan_defaults` upgrades a legacy payload in place to v8
+   (`schema/version_upgrades.py`), and a newer-than-supported version warns and
+   degrades rather than being overwritten.
+8. **A write does not change the file's permissions.** `mkstemp` creates the
+   temp file 0600 and `os.replace` carries that mode onto the destination, so
+   both primitives `chmod` the temp to the *destination's* existing mode before
+   renaming (`_destination_mode`). A new file gets `0666 & ~umask` — what a
+   plain `open(..., "w")` would have produced. Without this, a fixer rewriting
+   a 0644 source file left it 0600 and `move` did the same to every file it
+   relocated. The `chmod` targets the temp path, never the destination, so it
+   cannot follow a symlink and defeat the rename's whole purpose.
+
+The schema owners are `engine/_state/schema.py` and `engine/_plan/schema/`.
+`amussis/state_io.py` (persistence + schema) and
+`amussis/state_scoring.py` (score-only) are the public facades;
+`amussis/state.py` is a legacy wildcard wrapper over `state_compat.py`.
+Command modules do not introduce ad-hoc persisted fields.
+
+---
+
+## 6. The pipeline: detectors → scoring → triage → queue
+
+```
+scan ─→ generate_issues ─→ merge_scan ─→ recompute_stats ─→ save_state ─→ reconcile_plan
+         (planning/scan)    (_state/merge)  (_scoring/state_integration)         (_plan/sync)
+                                                                                    │
+review ─→ prepare packets ─→ runner ─→ import ─→ merge_scan ──────────────────────┤
+         (intelligence/review)                                                        │
+                                                                                    ▼
+next  ←── build_work_queue ←── plan.json + state.json ←── triage (engine/_plan/triage)
+         (_work_queue/core)                                (+ app command adapters)
+```
+
+* **Detect.** `engine/planning/scan.py::generate_issues` runs a language's
+  `LangRun` phases: extractors → detectors → normalization. Detectors are
+  data-in/data-out and live at L1; language knowledge lives at L3.
+* **Merge.** `engine/_state/merge.py::merge_scan` upserts findings into
+  `state["work_items"]`, holds disappearances behind the suspect guard, applies
+  semantic corrections, and marks subjective assessments stale when mechanical
+  findings changed. Scoping is by `lang` + `scan_path`: a Python scan never
+  resolves TS findings.
+* **Score.** `engine/_scoring/state_integration.py::recompute_stats` is called
+  by the merge/resolution/persistence paths — *state persistence calls scoring,
+  never the reverse*. `engine/_state/__init__.py::_recompute_stats` is a lazy
+  wrapper that exists only to keep that call out of the import-time cycle.
+  Scoring computes lenient, strict and verified-strict modes from
+  `_scoring/results/core.py` against policies registered in
+  `_scoring/policy/core.py`.
+* **Persist, then reconcile.** `app/commands/scan/workflow.py` saves the raw
+  merge *before* plan reconciliation, so reopens and resolution evidence
+  survive even if reconciliation rewrites state. `reconcile_plan_post_scan`
+  then syncs queue, clusters, lifecycle phase and start scores.
+* **Review.** `intelligence/review` builds packets and prompts; no LLM call
+  happens in this package. Runner subprocesses live under
+  `app/commands/review/runner_process_impl/`; imported issues re-enter through
+  the same `merge_scan` door.
+* **Triage.** `engine/_plan/triage/` owns the domain: prompts, playbook,
+  protection, snapshots, stage records, evidence parsing, reflect/backlog
+  validation, and enrich/sense-check executor-readiness checks.
+  `app/commands/plan/triage/` owns command routing, argparse-facing
+  orchestration, confirmations, display; `app/runners/triage/` owns subprocess
+  orchestration, prompt transport, runner overrides, and stage-validation
+  adapters. Triage writes clusters,
+  overrides and queue order into `plan.json`; `next` then renders the projection:
+  `app/commands/next/cmd.py` → `engine/planning/queue_policy.py::build_execution_queue`
+  → `engine/_work_queue/core.py::build_work_queue`.
+
+---
+
+## 7. What keeps this file honest
+
+| Claim in this file | Fails when stale because |
+| --- | --- |
+| layer membership per package | nothing checks this *document*. A new `engine/*` or `languages/*` package is classified automatically and its edges count against the budgets; a new **top-level** package is ROOT as a *source*, which no ratchet sees — placing it is a review-time obligation, and `test_entry_points_are_l6_and_root_still_means_unplaced` only pins `layer_of` |
+| 27 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
+| facade budgets | `test_facade_bypass_ratchet` (`facade_lint.py --check`) |
+| runtime → tests is the only import-linter contract | `make arch` |
+| `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
+| 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
+| `docs/*.md` are hand-authored sources bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |
+
+Nothing pins the prose. When a ratchet budget changes, update this file in the
+same change — a stale map is worse than no map, because it is believed.

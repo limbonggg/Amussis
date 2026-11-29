@@ -1,0 +1,153 @@
+"""Summary-line rendering helpers for the status command."""
+
+from __future__ import annotations
+
+from amussis.base.coercions import coerce_mapping
+from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize
+from amussis.base.rounding import display_score
+from amussis.engine._state.filtering import open_scope_breakdown
+from amussis.engine._state.schema import work_items_of
+from amussis.state_io import (
+    scan_metrics_available,
+    scan_reconstructed_issue_count,
+    scan_source,
+)
+
+
+def score_summary_lines(
+    *,
+    overall_score: float | None,
+    objective_score: float | None,
+    strict_score: float | None,
+    verified_strict_score: float | None,
+    target_strict: float | None = None,
+) -> list[tuple[str, str]]:
+    """Return formatted top-line score summary rows."""
+    if (
+        overall_score is not None
+        and objective_score is not None
+        and strict_score is not None
+        and verified_strict_score is not None
+    ):
+        # This is the headline four numbers of `status`, and the value arrives
+        # straight from persisted state: a hand-edited, legacy or third-party
+        # written 99.96 must not print as a perfect 100.0. Only an actually
+        # perfect score may look perfect.
+        overall_shown = display_score(overall_score)
+        objective_shown = display_score(objective_score)
+        strict_shown = display_score(strict_score)
+        verified_shown = display_score(verified_strict_score)
+        lines: list[tuple[str, str]] = [
+            (
+                f"\n  Scores: overall {overall_shown:.1f}/100 · "
+                f"objective {objective_shown:.1f}/100 · "
+                f"strict {strict_shown:.1f}/100 · "
+                f"verified {verified_shown:.1f}/100",
+                "bold",
+            ),
+            (
+                "  Score guide: overall (lenient) · objective (mechanical only) · "
+                "strict (penalizes wontfix) · verified (credits only scan-confirmed fixes)",
+                "dim",
+            ),
+        ]
+        if target_strict is not None:
+            # The gap is derived from the numbers the reader sees, so the three
+            # never contradict each other: 99.94 and 99.96 both display 99.9,
+            # and the gap between them is 0.0, not a phantom 0.0-vs-0.1.
+            gap = round(target_strict - strict_shown, 1)
+            if gap > 0:
+                lines.append((
+                    f"  Strict {strict_shown:.1f} (target: {target_strict:.1f})"
+                    " — run `amussis next` to find the next improvement",
+                    "dim",
+                ))
+            else:
+                lines.append((
+                    f"  Strict {strict_shown:.1f} — target {target_strict:.1f} reached!",
+                    "green",
+                ))
+        else:
+            lines.append(("  Focus on strict — it's your north star.", "dim"))
+        return lines
+    return [
+        ("\n  Scores unavailable", "bold"),
+        ("  Run a full scan to compute overall/objective/strict scores.", "yellow"),
+    ]
+
+
+def print_scan_metrics(state: dict) -> None:
+    """Print aggregate codebase metrics from the last scan."""
+    if not scan_metrics_available(state):
+        if scan_source(state) == "plan_reconstruction":
+            reconstructed = scan_reconstructed_issue_count(state)
+            print(
+                colorize(
+                    "  Scan metrics unavailable · "
+                    f"reconstructed {reconstructed} open review item(s) from saved plan",
+                    "dim",
+                )
+            )
+            return
+        print(
+            colorize(
+                f"  Scans: {state.get('scan_count', 0)} | Last: {state.get('last_scan', 'never')}",
+                "dim",
+            )
+        )
+        return
+
+    metrics = coerce_mapping(state.get("codebase_metrics"))
+    total_files = sum(m.get("total_files", 0) for m in metrics.values())
+    total_loc = sum(m.get("total_loc", 0) for m in metrics.values())
+    total_dirs = sum(m.get("total_directories", 0) for m in metrics.values())
+    if total_files:
+        loc_str = f"{total_loc:,}" if total_loc < LOC_COMPACT_THRESHOLD else f"{total_loc // 1000}K"
+        print(
+            colorize(
+                f"  {total_files} files · {loc_str} LOC · {total_dirs} dirs · "
+                f"Last scan: {state.get('last_scan', 'never')}",
+                "dim",
+            )
+        )
+        return
+    print(colorize(f"  Scans: {state.get('scan_count', 0)} | Last: {state.get('last_scan', 'never')}", "dim"))
+
+
+def print_scan_completeness(state: dict) -> None:
+    """Warn when one or more language scans were partial."""
+    completeness = coerce_mapping(state.get("scan_completeness"))
+    incomplete = [lang for lang, status in completeness.items() if status != "full"]
+    if incomplete:
+        print(
+            colorize(
+                f"  * Incomplete scan ({', '.join(incomplete)} — slow phases skipped)",
+                "yellow",
+            )
+        )
+
+
+def print_open_scope_breakdown(state: dict) -> None:
+    """Print open counts with explicit in-scope/out-of-scope semantics."""
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    if not isinstance(issues, dict):
+        return
+
+    counts = open_scope_breakdown(issues, state.get("scan_path"))
+    print(
+        colorize(
+            "  "
+            f"open (in-scope): {counts['in_scope']} · "
+            f"open (out-of-scope carried): {counts['out_of_scope']} · "
+            f"open (global): {counts['global']}",
+            "dim",
+        )
+    )
+
+
+__all__ = [
+    "print_open_scope_breakdown",
+    "print_scan_completeness",
+    "print_scan_metrics",
+    "score_summary_lines",
+]

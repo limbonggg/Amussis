@@ -1,0 +1,589 @@
+"""Tests for amussis.languages.typescript.detectors.exports — dead exports detection."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import amussis.languages.typescript.detectors.exports as exports_mod
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
+
+# ── detect_dead_exports ─────────────────────────────────────────────
+
+
+def test_detect_dead_exports_returns_empty_when_knip_unavailable():
+    """Returns ([], 0) when Knip is not installed / returns None."""
+    with patch.object(
+        exports_mod,
+        "detect_with_knip_status",
+        return_value=(None, KnipRunStatus("missing_tool", "knip is not installed")),
+    ):
+        entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
+    assert entries == []
+    assert total == 0
+
+
+def test_detect_dead_exports_returns_knip_results():
+    """Returns entries and correct count when Knip finds dead exports."""
+    fake_entries = [
+        {"file": "src/utils.ts", "name": "unused1", "line": 10, "kind": "export"},
+        {"file": "src/utils.ts", "name": "unused2", "line": 20, "kind": "export"},
+        {"file": "src/api.ts", "name": "oldFetch", "line": 5, "kind": "export"},
+    ]
+    with patch.object(
+        exports_mod,
+        "detect_with_knip_status",
+        return_value=(fake_entries, KnipRunStatus("ok")),
+    ):
+        entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
+    assert entries == fake_entries
+    assert total == 3
+
+
+def test_detect_dead_exports_empty_results():
+    """Returns ([], 0) when Knip finds no dead exports."""
+    with patch.object(
+        exports_mod,
+        "detect_with_knip_status",
+        return_value=([], KnipRunStatus("ok")),
+    ):
+        entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
+    assert entries == []
+    assert total == 0
+
+
+# ── cmd_exports ─────────────────────────────────────────────────────
+
+
+def _make_args(path: str = "/tmp/fake", json_output: bool = False, top: int = 10):
+    return SimpleNamespace(path=path, json=json_output, top=top)
+
+
+def test_cmd_exports_json_output(capsys):
+    """--json flag produces valid JSON output with count and entries."""
+    fake_entries = [
+        {"file": "src/utils.ts", "name": "unused1", "line": 10, "kind": "export"},
+    ]
+    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 1, None)):
+        exports_mod.cmd_exports(_make_args(json_output=True))
+
+    out = capsys.readouterr().out
+    parsed = json.loads(out)
+    assert parsed["count"] == 1
+    assert len(parsed["entries"]) == 1
+    assert parsed["entries"][0]["name"] == "unused1"
+
+
+def test_cmd_exports_no_dead_exports(capsys):
+    """Prints 'No dead exports found.' when result is empty."""
+    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=([], 0, None)):
+        exports_mod.cmd_exports(_make_args())
+
+    out = capsys.readouterr().out
+    assert "No dead exports found" in out
+
+
+def test_cmd_exports_table_output(capsys):
+    """Prints a table grouped by file when dead exports are found."""
+    fake_entries = [
+        {"file": "src/utils.ts", "name": "unusedA", "line": 10, "kind": "export"},
+        {"file": "src/utils.ts", "name": "unusedB", "line": 20, "kind": "export"},
+        {"file": "src/api.ts", "name": "oldFetch", "line": 5, "kind": "export"},
+    ]
+    with (
+        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 3, None)),
+        patch.object(exports_mod, "rel", side_effect=lambda p: p),
+        patch.object(exports_mod, "print_table") as mock_table,
+    ):
+        exports_mod.cmd_exports(_make_args())
+
+    out = capsys.readouterr().out
+    assert "Dead exports: 3 across 2 files" in out
+
+    # Verify print_table was called with correct structure
+    mock_table.assert_called_once()
+    headers, rows, widths = mock_table.call_args[0]
+    assert headers == ["File", "Count", "Exports"]
+    assert len(rows) == 2
+    # Files sorted by count descending — src/utils.ts (2) comes first
+    assert rows[0][1] == "2"  # count column for utils.ts
+    assert "unusedA" in rows[0][2]
+    assert "unusedB" in rows[0][2]
+
+
+def test_cmd_exports_table_respects_top_limit(capsys):
+    """The --top flag limits how many files appear in the table."""
+    fake_entries = [
+        {"file": f"src/file{i}.ts", "name": f"export{i}", "line": i, "kind": "export"}
+        for i in range(5)
+    ]
+    with (
+        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 5, None)),
+        patch.object(exports_mod, "rel", side_effect=lambda p: p),
+        patch.object(exports_mod, "print_table") as mock_table,
+    ):
+        exports_mod.cmd_exports(_make_args(top=2))
+
+    mock_table.assert_called_once()
+    _, rows, _ = mock_table.call_args[0]
+    assert len(rows) == 2
+
+
+def test_cmd_exports_truncates_export_names_over_five(capsys):
+    """When a file has more than 5 dead exports, names are truncated."""
+    fake_entries = [
+        {"file": "src/big.ts", "name": f"exp{i}", "line": i, "kind": "export"}
+        for i in range(8)
+    ]
+    with (
+        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 8, None)),
+        patch.object(exports_mod, "rel", side_effect=lambda p: p),
+        patch.object(exports_mod, "print_table") as mock_table,
+    ):
+        exports_mod.cmd_exports(_make_args())
+
+    mock_table.assert_called_once()
+    _, rows, _ = mock_table.call_args[0]
+    assert len(rows) == 1
+    names_col = rows[0][2]
+    # First 5 names shown, then truncation indicator
+    assert "exp0" in names_col
+    assert "exp4" in names_col
+    assert "(+3)" in names_col
+
+
+def test_cmd_exports_prints_scanning_message(capsys):
+    """Prints 'Scanning exports via Knip...' to stderr."""
+    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=([], 0, None)):
+        exports_mod.cmd_exports(_make_args())
+
+    err = capsys.readouterr().err
+    assert "Scanning exports via Knip" in err
+
+# ── refusal when Knip never ran ─────────────────────────────────────
+
+def test_detect_dead_exports_checked_reports_why_knip_could_not_run():
+    """The reason names what was missing, not just "detector failed"."""
+    status = KnipRunStatus("missing_tool", "knip is not installed in node_modules")
+    with patch.object(exports_mod, "detect_with_knip_status", return_value=(None, status)):
+        entries, total, reason = exports_mod.detect_dead_exports_checked(Path("/tmp/fake"))
+    assert entries == []
+    assert total == 0
+    assert reason is not None
+    assert "knip is not installed" in reason
+
+def test_detect_dead_exports_checked_clean_run_has_no_reason():
+    """Knip ran and found nothing: a genuine clean result, not a refusal."""
+    with patch.object(
+        exports_mod, "detect_with_knip_status", return_value=([], KnipRunStatus("ok"))
+    ):
+        entries, total, reason = exports_mod.detect_dead_exports_checked(Path("/tmp/fake"))
+    assert (entries, total, reason) == ([], 0, None)
+
+def test_cmd_exports_refuses_when_knip_is_not_installed(tmp_path, capsys):
+    """npx exists but no local knip — printing "No dead exports found." would lie."""
+    with patch(
+        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        return_value="/usr/bin/npx",
+    ):
+        with pytest.raises(CommandError) as excinfo:
+            exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert excinfo.value.exit_code == EXIT_FAILURE
+    assert "knip" in excinfo.value.message
+    assert "No dead exports found" not in capsys.readouterr().out
+
+def test_cmd_exports_refuses_when_npx_is_missing(tmp_path):
+    with patch(
+        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        return_value=None,
+    ):
+        with pytest.raises(CommandError) as excinfo:
+            exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert excinfo.value.exit_code == EXIT_FAILURE
+    assert "npx" in excinfo.value.message
+
+def test_cmd_exports_refuses_on_unparseable_knip_output(tmp_path):
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(stdout="not-json", returncode=0)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+        pytest.raises(CommandError) as excinfo,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert excinfo.value.exit_code == EXIT_FAILURE
+    assert "knip" in excinfo.value.message
+
+def test_cmd_exports_refuses_on_non_object_knip_report(tmp_path):
+    """A JSON array is not a knip report; reading it as "no issues" would be a lie."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(stdout="[]", returncode=0)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+        pytest.raises(CommandError) as excinfo,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert excinfo.value.exit_code == EXIT_FAILURE
+    assert "JSON object" in excinfo.value.message
+
+def test_cmd_exports_finds_knip_installed_at_the_project_root(tmp_path, capsys):
+    """``detect`` hands over ``<root>/src``; npm installs knip at ``<root>``."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(stdout='{"issues": []}', returncode=0)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ) as run_mock,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(src_dir)))
+
+    assert "No dead exports found" in capsys.readouterr().out
+    assert run_mock.call_args.kwargs["cwd"] == str(tmp_path)
+
+def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
+    """Report paths are relative to the run root, not to the scan path twice."""
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(
+        stdout=json.dumps(
+            {
+                "issues": [
+                    {
+                        "file": "src/index.ts",
+                        "exports": [{"name": "dead", "pos": {"start": {"line": 2}}}],
+                    }
+                ]
+            }
+        ),
+        returncode=1,
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        entries, _total, reason = exports_mod.detect_dead_exports_checked(src_dir)
+
+    assert reason is None
+    assert len(entries) == 1
+    reported = entries[0]["file"].replace("\\", "/")
+    assert "src/src" not in reported
+    assert reported.endswith("src/index.ts")
+
+def test_cmd_exports_refuses_when_the_scan_path_does_not_exist(tmp_path):
+    """A flat project has no ``src/``; scoping the report to it dropped every finding."""
+    missing = tmp_path / "src"
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+        ) as run_mock,
+        pytest.raises(CommandError) as excinfo,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(missing)))
+
+    assert "not a directory" in excinfo.value.message
+    assert f"--path {tmp_path}" in excinfo.value.message
+    run_mock.assert_not_called()
+
+def test_detect_dead_exports_stays_tolerant_of_a_missing_scan_path(tmp_path):
+    """``scan`` must not die because the default source directory is absent."""
+    entries, total = exports_mod.detect_dead_exports(tmp_path / "src")
+    assert (entries, total) == ([], 0)
+
+def test_detect_dead_exports_measures_a_flat_layout_given_the_root(tmp_path):
+    """With ``--path`` naming the real tree, a src-less project is measured."""
+    (tmp_path / "index.ts").write_text("export function unused() {}\n")
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(
+        stdout=json.dumps(
+            {
+                "issues": [
+                    {
+                        "file": "index.ts",
+                        "exports": [{"name": "unused", "pos": {"start": {"line": 1}}}],
+                    }
+                ]
+            }
+        ),
+        returncode=1,
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        entries, total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+
+    assert reason is None
+    assert total == 1
+    assert entries[0]["name"] == "unused"
+    assert entries[0]["file"].replace("\\", "/").endswith("index.ts")
+
+def test_knip_timeout_is_a_refusal_not_a_clean_result(tmp_path):
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            side_effect=subprocess.TimeoutExpired("npx", 120),
+        ),
+    ):
+        _entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+
+    assert reason is not None
+    assert "timed out" in reason
+    assert "knip could not run" in reason
+
+def test_knip_that_cannot_execute_is_a_refusal_not_a_clean_result(tmp_path):
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            side_effect=FileNotFoundError("npx"),
+        ),
+    ):
+        _entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+
+    assert reason is not None
+    assert "npx" in reason
+
+def test_cmd_exports_clean_knip_run_exits_zero(tmp_path, capsys):
+    """knip ran and reported no dead exports: exit 0 with the clean message."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(stdout='{"issues": []}', returncode=0)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert "No dead exports found" in capsys.readouterr().out
+
+# ── exit codes from knip ──────────────────────────────────────
+
+def test_cmd_exports_refuses_when_knip_could_not_run_despite_a_report(tmp_path):
+    """knip writes its JSON *before* setting exit 2 ("could not run").
+
+    An empty issues list arriving with that code is the output of a run that
+    failed, so reading it as "No dead exports found." reports a tree nobody
+    analyzed as clean.
+    """
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(
+        stdout=json.dumps({"issues": []}),
+        stderr="Error: Could not load plugin esbuild\n",
+        returncode=2,
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+        pytest.raises(CommandError) as excinfo,
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert excinfo.value.exit_code == EXIT_FAILURE
+    assert "exited with code 2" in excinfo.value.message
+    assert "Could not load plugin esbuild" in excinfo.value.message
+    assert "No dead exports found" not in excinfo.value.message
+
+
+def test_cmd_exports_accepts_exit_code_one_as_a_completed_run(tmp_path, capsys):
+    """Exit 1 means knip *found* dead exports; that is a report, not a failure."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(
+        stdout=json.dumps(
+            {
+                "issues": [
+                    {
+                        "file": "index.ts",
+                        "exports": [{"name": "unused", "line": 3, "col": 0}],
+                    }
+                ]
+            }
+        ),
+        returncode=1,
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+        patch.object(exports_mod, "rel", side_effect=lambda p: p),
+    ):
+        exports_mod.cmd_exports(_make_args(path=str(tmp_path)))
+
+    assert "Dead exports: 1" in capsys.readouterr().out
+
+
+def test_flat_symbol_line_is_read_instead_of_the_character_offset(tmp_path):
+    """``pos`` is a character offset; the line is the flat ``line`` field."""
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(
+        stdout=json.dumps(
+            {
+                "issues": [
+                    {
+                        "file": "index.ts",
+                        "exports": [{"name": "dead", "line": 7, "col": 3, "pos": 42}],
+                    }
+                ]
+            }
+        ),
+        returncode=1,
+    )
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.get_project_root",
+            return_value=tmp_path,
+        ),
+    ):
+        entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+
+    assert reason is None
+    assert [entry["line"] for entry in entries] == [7]
+
+
+def test_tolerant_scan_path_warns_when_exports_were_never_checked(tmp_path, capsys):
+    """``scan`` keeps going, but must not log a measured zero."""
+    with patch(
+        "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+        return_value=None,
+    ):
+        entries, total = exports_mod.detect_dead_exports(tmp_path)
+
+    assert (entries, total) == ([], 0)
+    err = capsys.readouterr().err
+    assert "Dead export detection skipped" in err
+    assert "npx" in err
+
+
+def test_tolerant_scan_path_is_silent_on_a_clean_run(tmp_path, capsys):
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / "knip").touch()
+    completed = SimpleNamespace(stdout=json.dumps({"issues": []}), returncode=0)
+    with (
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            return_value="/usr/bin/npx",
+        ),
+        patch(
+            "amussis.languages.typescript.detectors.knip_adapter.subprocess.run",
+            return_value=completed,
+        ),
+    ):
+        assert exports_mod.detect_dead_exports(tmp_path) == ([], 0)
+
+    assert "WARNING" not in capsys.readouterr().err

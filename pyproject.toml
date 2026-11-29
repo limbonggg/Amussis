@@ -1,0 +1,133 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amussis"
+version = "0.1.1"
+description = "Multi-language codebase health scanner and technical debt tracker"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Amussis contributors"}]
+keywords = ["code-quality", "technical-debt", "linter", "static-analysis", "refactoring"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/limbonggg/Amussis"
+Repository = "https://github.com/limbonggg/Amussis"
+Issues = "https://github.com/limbonggg/Amussis/issues"
+
+[project.optional-dependencies]
+treesitter = [
+  "tree-sitter>=0.21",
+  "tree-sitter-language-pack>=0.3,<1.0",
+]
+csharp-xml = ["defusedxml>=0.7.0"]
+python-security = ["bandit>=1.7.8"]
+scorecard = ["Pillow>=9.0.0"]
+plan-yaml = ["PyYAML>=6.0"]
+full = [
+  "defusedxml>=0.7.0",
+  "tree-sitter>=0.21",
+  "tree-sitter-language-pack>=0.3,<1.0",
+  "bandit>=1.7.8",
+  "Pillow>=9.0.0",
+  "PyYAML>=6.0",
+]
+
+[project.scripts]
+amussis = "amussis.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["amussis*"]
+exclude = ["amussis.tests", "amussis.tests.*"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.package-data]
+"amussis.app.output" = ["_viz_template.html"]
+"amussis.data.global" = ["*.md"]
+"amussis.languages._framework" = ["review_data/*.json"]
+"amussis.languages.python" = ["review_data/*.json"]
+"amussis.languages.typescript" = ["review_data/*.json"]
+"amussis.languages.csharp" = ["review_data/*.json"]
+"amussis.languages.cxx" = ["review_data/*.json"]
+"amussis.languages.dart" = ["review_data/*.json"]
+"amussis.languages.gdscript" = ["review_data/*.json"]
+"amussis.languages.go" = ["review_data/*.json"]
+"amussis.languages.rust" = ["review_data/*.json"]
+"amussis.languages.elixir" = ["review_data/*.json"]
+"amussis.languages.php" = ["review_data/*.json"]
+"amussis.languages.r" = ["review_data/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+# The architecture instruments are listed as files, not as their directory:
+# `test_arch_timing.py` sits beside them and measures a wall clock, so it runs in
+# integration.yml only (`make arch-timing`) and must not be able to fail a
+# required check.  Listing the two deterministic files keeps that split explicit —
+# a new instrument has to be added here, which is a reviewable decision.
+testpaths = ['amussis/tests', 'amussis/languages/python/tests', 'amussis/languages/typescript/tests', 'amussis/languages/csharp/tests', 'amussis/languages/cxx/tests', 'amussis/languages/dart/tests', 'amussis/languages/gdscript/tests', 'amussis/languages/go/tests', 'amussis/languages/rust/tests', 'amussis/languages/ruby/tests', 'amussis/languages/javascript/tests', 'amussis/languages/r/tests', 'tools/arch/test_arch_boundaries.py', 'tools/arch/test_lifecycle_signals.py']
+norecursedirs = ["amussis/tests/fixtures"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+# Ratchet: codes are enabled as their fix lands. Do not widen `select` in the
+# Makefile — the CLI flag overrides this table and silently disables the gate.
+select = ["E9", "F63", "F7", "F82"]
+ignore = ["E501"]
+# Target set (enable as fixed): ["E", "F", "I", "B", "UP"]
+# Next step, after a measured `ruff check . --statistics`: E4, E7.
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unreachable = true
+show_error_codes = true
+strict_optional = true
+ignore_missing_imports = true
+follow_imports = "skip"
+pretty = true
+files = [
+  "amussis/app/commands/review/cmd.py",
+  "amussis/app/commands/review/prepare.py",
+  "amussis/intelligence/review/batch/core_models.py",
+  "amussis/intelligence/review/batch/core_parse.py",
+  "amussis/intelligence/review/batch/core_normalize.py",
+  "amussis/intelligence/review/batch/core_merge_support.py",
+  "amussis/app/commands/review/batch/orchestrator.py",
+  "amussis/app/commands/review/importing/cmd.py",
+  "amussis/app/commands/review/runtime/__init__.py",
+  "amussis/app/commands/scan/",
+  "amussis/app/cli_support/parser.py",
+  "amussis/app/cli_support/parser_groups.py",
+  "amussis/engine/planning/render_sections.py",
+  "amussis/app/commands/helpers/score_update.py",
+  "amussis/app/commands/resolve/render.py",
+  "amussis/base/optional_deps.py",
+  "amussis/engine/_scoring/state_integration.py",
+  "amussis/languages/_framework/registry/discovery.py",
+  "amussis/languages/_framework/registry/resolution.py",
+  "amussis/state_score_snapshot.py",
+  "amussis/state_scoring.py",
+]

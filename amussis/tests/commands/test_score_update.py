@@ -1,0 +1,99 @@
+"""Tests for centralized print_score_update() helper."""
+
+from __future__ import annotations
+
+from amussis.app.commands.helpers.score_update import print_score_update
+from amussis.state import ScoreSnapshot
+
+
+def _make_state(
+    overall: float = 70.0,
+    objective: float = 65.0,
+    strict: float = 60.0,
+    verified: float = 55.0,
+) -> dict:
+    """Build a minimal post-scan state dict with embedded scores.
+
+    Scores only exist because a scan wrote them, so the fixture must look like
+    one: ``scan_source`` reads ``last_scan``, and an empty ``scan_metadata``
+    means the state is pre-scan -- the same placeholder state ``status`` used to
+    print as ``overall 0.0/100``.
+    """
+    return {
+        "issues": {},
+        "stats": {},
+        "last_scan": "2026-11-21T12:00:00+00:00",
+        "scan_metadata": {"source": "scan"},
+        "overall_score": overall,
+        "objective_score": objective,
+        "strict_score": strict,
+        "verified_strict_score": verified,
+    }
+
+
+def test_print_score_update_shows_all_four_scores(capsys: object) -> None:
+    state = _make_state()
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+    print_score_update(state, prev)
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "overall" in out
+    assert "objective" in out
+    assert "strict" in out
+    assert "verified" in out
+    assert "70.0/100" in out
+    assert "65.0/100" in out
+    assert "60.0/100" in out
+    assert "55.0/100" in out
+
+
+def test_print_score_update_shows_positive_delta(capsys: object) -> None:
+    state = _make_state(overall=75.0, objective=70.0, strict=65.0, verified=60.0)
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+    print_score_update(state, prev)
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "+5.0" in out
+
+
+def test_print_score_update_shows_negative_delta(capsys: object) -> None:
+    state = _make_state(overall=65.0, objective=60.0, strict=55.0, verified=50.0)
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+    print_score_update(state, prev)
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "-5.0" in out
+
+
+def test_print_score_update_unavailable_scores(capsys: object) -> None:
+    state = {"issues": {}, "stats": {}}
+    prev = ScoreSnapshot(overall=None, objective=None, strict=None, verified=None)
+    print_score_update(state, prev)
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "unavailable" in out
+
+
+def test_print_score_update_custom_label(capsys: object) -> None:
+    state = _make_state()
+    prev = ScoreSnapshot(overall=70.0, objective=65.0, strict=60.0, verified=55.0)
+    print_score_update(state, prev, label="Updated")
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "Updated:" in out
+
+def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) -> None:
+    """The quartet and the strict nudge agree, and neither invents a 100.0.
+
+    99.96 is not a perfect score. Formatted raw it printed ``100.0/100``, and
+    the nudge then read ``Strict 100.0 (target: 100.0)`` while still saying it
+    had not reached the target -- a line that contradicts itself.
+    """
+    state = _make_state(overall=99.96, objective=99.96, strict=99.96, verified=99.96)
+    prev = ScoreSnapshot(
+        overall=99.96, objective=99.96, strict=99.96, verified=99.96
+    )
+    print_score_update(state, prev, config={"target_strict_score": 100})
+
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "100.0/100" not in out
+    assert "99.9/100" in out
+    assert "Strict 99.9 (target: 100.0)" in out
+    # A silent step between two values that both display 99.9 prints no delta.
+    assert "(+0.0)" not in out
+    assert "(-0.0)" not in out

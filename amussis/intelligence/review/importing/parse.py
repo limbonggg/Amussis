@@ -1,0 +1,658 @@
+"""Payload parsing and validation helpers for review imports."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypedDict
+
+from amussis.base.coercions import coerce_optional_str
+from amussis.base.output.terminal import format_name_list, safe_display
+from amussis.intelligence.review.dimensions import normalize_dimension_name
+from amussis.intelligence.review.dimensions.data import (
+    load_dimensions_for_lang,
+    scored_dimensions_for_lang,
+)
+from amussis.intelligence.review.feedback_contract import (
+    ASSESSMENT_FEEDBACK_THRESHOLD,
+    LOW_SCORE_ISSUE_THRESHOLD,
+    score_requires_dimension_issue,
+    score_requires_explicit_feedback,
+)
+from amussis.intelligence.review.importing.contracts_models import (
+    AssessmentImportPolicyModel,
+)
+from amussis.intelligence.review.importing.contracts_types import (
+    NormalizedReviewImportPayload,
+    ReviewIssuePayload,
+)
+from amussis.intelligence.review.importing.contracts_validation import (
+    validate_review_issue_payload,
+)
+from amussis.intelligence.review.importing.payload import (
+    normalize_legacy_findings_alias,
+)
+from amussis.engine._state.resolution import coerce_assessment_score
+
+from .policy import (
+    ASSESSMENT_POLICY_KEY,
+    apply_assessment_import_policy,
+)
+
+
+class ImportRootPayload(TypedDict, total=False):
+    """Top-level import payload shape prior to strict normalization."""
+
+    issues: list[object]
+    findings: list[object]
+    assessments: dict[str, Any]
+    reviewed_files: list[object]
+    review_scope: dict[str, Any]
+    provenance: dict[str, Any]
+    dimension_notes: dict[str, Any]
+    _assessment_policy: dict[str, Any]
+
+
+class ImportPayloadLoadError(ValueError):
+    """Raised when review import payload parsing/validation fails."""
+
+    def __init__(self, errors: list[str]) -> None:
+        cleaned = [str(error).strip() for error in errors if str(error).strip()]
+        self.errors = cleaned
+        message = "; ".join(cleaned) if cleaned else "import payload validation failed"
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class ImportParseOptions:
+    """Import parse policy/options bundle.
+
+    ``external_submit`` records that ``attested_external`` was set by
+    ``--external-submit`` rather than typed. The two are not interchangeable:
+    the flag-conflict rules refuse a *typed* attestation paired with
+    ``--allow-partial``, while ``--external-submit --allow-partial`` is the
+    advertised override for a session whose reviewer scored only part of the
+    packet, and that flow warns before honouring it.
+    """
+
+    lang_name: str | None = None
+    allow_partial: bool = False
+    trusted_assessment_source: bool = False
+    trusted_assessment_label: str | None = None
+    attested_external: bool = False
+    manual_override: bool = False
+    manual_attest: str | None = None
+    external_submit: bool = False
+
+
+def _coerce_import_parse_options(
+    options: ImportParseOptions | None = None,
+) -> ImportParseOptions:
+    """Resolve import-parse options from the typed dataclass contract."""
+    base = options or ImportParseOptions()
+    return ImportParseOptions(
+        lang_name=coerce_optional_str(base.lang_name),
+        allow_partial=bool(base.allow_partial),
+        trusted_assessment_source=bool(base.trusted_assessment_source),
+        trusted_assessment_label=coerce_optional_str(base.trusted_assessment_label),
+        attested_external=bool(base.attested_external),
+        manual_override=bool(base.manual_override),
+        manual_attest=coerce_optional_str(base.manual_attest),
+        external_submit=bool(base.external_submit),
+    )
+
+
+def _normalize_import_payload_shape(
+    payload: ImportRootPayload,
+) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
+    """Normalize payload into required-key contract with strict type checks."""
+    errors: list[str] = []
+    issues = payload.get("issues")
+    if not isinstance(issues, list):
+        errors.append("issues must be a JSON array")
+        issues = []
+
+    assessments = _coerce_optional_object(payload, key="assessments", errors=errors)
+    normalized_reviewed_files = _coerce_reviewed_files(payload, errors=errors)
+    review_scope = _coerce_optional_object(payload, key="review_scope", errors=errors)
+    provenance = _coerce_optional_object(payload, key="provenance", errors=errors)
+    dimension_notes = _coerce_optional_object(payload, key="dimension_notes", errors=errors)
+
+    policy = payload.get(ASSESSMENT_POLICY_KEY)
+    normalized_policy = (
+        policy if isinstance(policy, dict) else AssessmentImportPolicyModel().to_dict()
+    )
+    if errors:
+        return None, errors
+    return (
+        {
+            "issues": _canonicalize_issue_dimensions(issues),
+            "assessments": assessments,
+            "reviewed_files": normalized_reviewed_files,
+            "review_scope": review_scope,
+            "provenance": provenance,
+            "dimension_notes": dimension_notes,
+            ASSESSMENT_POLICY_KEY: normalized_policy,
+        },
+        [],
+    )
+
+def _canonicalize_issue_dimensions(issues: list[Any]) -> list[Any]:
+    """Rewrite each issue's ``dimension`` to the canonical dimension key.
+
+    Downstream, ``holistic_issue_flow.validate_and_build_issues`` compares the
+    issue's raw spelling against the raw prompt keys and *skips* the issue when
+    they disagree, then stores ``issue["dimension"]`` verbatim in the issue
+    detail. An issue written ``naming-quality`` therefore used to be either
+    hard-refused here or silently dropped later, and would have been persisted
+    under a spelling the store never uses.
+
+    Canonicalising at the boundary — the same normalisation ``store_assessments``
+    applies to assessment keys — makes every consumer agree. Entries that are
+    not dicts or carry no usable dimension are left untouched so the existing
+    schema validation reports them.
+    """
+    normalized: list[Any] = []
+    for entry in issues:
+        if not isinstance(entry, dict):
+            normalized.append(entry)
+            continue
+        raw_dimension = entry.get("dimension")
+        if not isinstance(raw_dimension, str) or not raw_dimension.strip():
+            normalized.append(entry)
+            continue
+        canonical = normalize_dimension_name(raw_dimension)
+        normalized.append(
+            {**entry, "dimension": canonical} if canonical else entry
+        )
+    return normalized
+
+
+def _coerce_optional_object(
+    payload: ImportRootPayload,
+    *,
+    key: str,
+    errors: list[str],
+) -> dict[str, Any]:
+    """Normalize optional object payload fields to dictionaries."""
+    value = payload.get(key)
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    errors.append(f"{key} must be an object when provided")
+    return {}
+
+
+def _coerce_reviewed_files(
+    payload: ImportRootPayload, *, errors: list[str]
+) -> list[str]:
+    """Normalize reviewed_files to trimmed string list."""
+    reviewed_files = payload.get("reviewed_files")
+    if reviewed_files is None:
+        return []
+    if isinstance(reviewed_files, list):
+        return [
+            str(item).strip()
+            for item in reviewed_files
+            if isinstance(item, str) and str(item).strip()
+        ]
+    errors.append("reviewed_files must be an array when provided")
+    return []
+
+
+def resolve_override_context(
+    *,
+    manual_override: bool,
+    manual_attest: str | None,
+) -> tuple[bool, str | None]:
+    """Normalize manual override settings into one explicit decision."""
+    override = bool(manual_override)
+    attest = manual_attest
+    if isinstance(attest, str):
+        attest = attest.strip()
+    return override, attest
+
+
+def _has_non_empty_strings(items: object) -> bool:
+    """Return True when ``items`` is a list with at least one non-empty string."""
+    return isinstance(items, list) and any(
+        isinstance(item, str) and item.strip() for item in items
+    )
+
+
+def _validate_holistic_issues_schema(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    lang_name: str | None = None,
+) -> list[str]:
+    """Validate strict holistic issue schema expected by issue import."""
+    issues = issues_data["issues"]
+
+    allowed_dimensions: set[str] = set()
+    if isinstance(lang_name, str) and lang_name.strip():
+        _, dimension_prompts, _ = load_dimensions_for_lang(lang_name)
+        allowed_dimensions = {
+            normalize_dimension_name(dimension)
+            for dimension in dimension_prompts
+            if isinstance(dimension, str)
+        }
+
+    errors: list[str] = []
+    for idx, entry in enumerate(issues):
+        # ``_normalize_import_payload_shape`` already rewrote every issue's
+        # dimension to its canonical key, so this compares like with like.
+        _normalized: ReviewIssuePayload | None
+        _normalized, entry_errors = validate_review_issue_payload(
+            entry,
+            label=f"issues[{idx}]",
+            allowed_dimensions=allowed_dimensions or None,
+            allow_dismissed=True,
+        )
+        for message in entry_errors:
+            if (
+                "is not allowed" in message
+                and lang_name
+                and "dimension '" in message
+            ):
+                message = message.replace(
+                    "is not allowed",
+                    f"is not valid for language '{lang_name}'",
+                )
+            errors.append(message)
+    return errors
+
+
+def _feedback_dimensions_from_issues(issues: object) -> set[str]:
+    """Return dimensions with explicit improvement guidance in issues payload.
+
+    Names are canonicalised exactly as ``store_assessments`` will canonicalise
+    the assessment keys, so ``naming-quality`` on an issue satisfies
+    ``naming_quality`` in ``assessments`` instead of being reported missing.
+    """
+    if not isinstance(issues, list):
+        return set()
+    dims: set[str] = set()
+    for entry in issues:
+        if not isinstance(entry, dict):
+            continue
+        dim = entry.get("dimension")
+        if not isinstance(dim, str) or not dim.strip():
+            continue
+        suggestion = entry.get("suggestion")
+        if isinstance(suggestion, str) and suggestion.strip():
+            dims.add(normalize_dimension_name(dim))
+    dims.discard("")
+    return dims
+
+
+def _feedback_dimensions_from_dimension_notes(dimension_notes: object) -> set[str]:
+    """Return dimensions with concrete review evidence in dimension_notes payload.
+
+    Keys are canonicalised for the same reason as
+    :func:`_feedback_dimensions_from_issues`.
+    """
+    if not isinstance(dimension_notes, dict):
+        return set()
+    dims: set[str] = set()
+    for dim, note in dimension_notes.items():
+        if not isinstance(dim, str) or not dim.strip():
+            continue
+        if not isinstance(note, dict):
+            continue
+        if not _has_non_empty_strings(note.get("evidence")):
+            continue
+        dims.add(normalize_dimension_name(dim))
+    dims.discard("")
+    return dims
+
+
+def _validate_assessment_scores(
+    issues_data: NormalizedReviewImportPayload,
+) -> list[str]:
+    """Reject assessment entries whose score is not a usable number.
+
+    Numeric strings are deliberately rejected: ``coerce_assessment_score`` (the
+    helper the store uses) does not accept them, so accepting them here would
+    let the import boundary and the store disagree about the same payload.
+    """
+    errors: list[str] = []
+    assessments = issues_data["assessments"]
+    for dim_name in sorted(assessments, key=str):
+        payload = assessments[dim_name]
+        if coerce_assessment_score(payload) is not None:
+            continue
+        errors.append(
+            f"assessments[{dim_name!r}] has no usable numeric score: {payload!r}; "
+            "expected a number between 0 and 100 or an object with a numeric "
+            "'score' (numeric strings are not accepted)"
+        )
+    return errors
+
+def _validate_assessment_dimension_keys(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    lang_name: str | None,
+) -> list[str]:
+    """Reject assessment keys that collide after normalisation or name nothing.
+
+    ``store_assessments`` normalises every key before writing it into
+    ``subjective_assessments`` and never filters against the dimension set, so
+    ``{"naming-quality": 80, "naming_quality": 20}`` validated clean and then
+    silently kept whichever entry landed last. A collision is a payload the
+    reviewer cannot have meant, so it is refused rather than resolved.
+
+    Unknown keys are refused against the dimensions the language *scores*.
+    That set is the language's dimension list
+    (``load_dimensions_for_lang(lang)[0]``) -- the same list the scorecard is
+    built from and the same whitelist the scoring pool applies. A key that
+    passes this check is one the score can land in; a key that fails it is one
+    whose score would be stored and never counted, leaving the dimension
+    unscored while the import still reports success.
+
+    The prompt map (``load_dimensions_for_lang(lang)[1]``) is deliberately not
+    the whitelist: it also carries prompts for dimensions the language does
+    not score, so validating against it accepted assessments that no scoring
+    path reads.
+    """
+    assessments = issues_data["assessments"]
+    if not assessments:
+        return []
+
+    errors: list[str] = []
+    spellings: dict[str, list[str]] = {}
+    for raw_key in assessments:
+        canonical = normalize_dimension_name(str(raw_key))
+        spellings.setdefault(canonical, []).append(str(raw_key))
+    for canonical in sorted(spellings):
+        variants = sorted(set(spellings[canonical]))
+        if len(variants) > 1:
+            rendered = ", ".join(repr(variant) for variant in variants)
+            errors.append(
+                f"assessments contains {len(variants)} keys that all normalise to "
+                f"{canonical!r}: {rendered}; keep exactly one spelling so no score "
+                "is silently overwritten"
+            )
+
+    if not isinstance(lang_name, str) or not lang_name.strip():
+        return errors
+    allowed = {
+        normalize_dimension_name(dimension)
+        for dimension in scored_dimensions_for_lang(lang_name.strip())
+        if isinstance(dimension, str)
+    }
+    if not allowed:
+        return errors
+    unknown = sorted(key for key in spellings if key not in allowed)
+    if unknown:
+        rendered_unknown = ", ".join(repr(key) for key in unknown)
+        errors.append(
+            "assessments contains dimension(s) that language "
+            f"'{lang_name}' does not score: {rendered_unknown}. "
+            f"Valid dimensions: {', '.join(sorted(allowed))}. "
+            "A score for any other name is stored but never counted, so remove "
+            "the key or use one of the listed dimensions."
+        )
+    return errors
+
+def _validate_assessment_feedback(
+    issues_data: NormalizedReviewImportPayload,
+) -> tuple[list[str], list[str]]:
+    """Return dimensions missing required feedback and required low-score issues.
+
+    Both sides of the comparison are canonicalised: the assessment key through
+    ``normalize_dimension_name`` and the feedback sources in their helpers. The
+    store writes normalised keys, so comparing raw spellings here would refuse
+    a payload the store would have accepted.
+    """
+    assessments = issues_data["assessments"]
+    if not assessments:
+        return [], []
+
+    issue_dims = _feedback_dimensions_from_issues(issues_data["issues"])
+    feedback_dims = set(issue_dims)
+    feedback_dims.update(
+        _feedback_dimensions_from_dimension_notes(issues_data["dimension_notes"])
+    )
+    missing_feedback: list[str] = []
+    missing_low_score_issues: list[str] = []
+    for dim_name, payload in assessments.items():
+        if not isinstance(dim_name, str) or not dim_name.strip():
+            continue
+        score = coerce_assessment_score(payload)
+        if score is None:
+            continue
+        canonical = normalize_dimension_name(dim_name)
+        if score_requires_dimension_issue(score) and canonical not in issue_dims:
+            missing_low_score_issues.append(
+                f"{safe_display(canonical)} ({score:.1f})"
+            )
+        if score_requires_explicit_feedback(score) and canonical not in feedback_dims:
+            missing_feedback.append(f"{safe_display(canonical)} ({score:.1f})")
+    return sorted(missing_feedback), sorted(missing_low_score_issues)
+
+
+def _load_import_json(import_file: str) -> tuple[object | None, list[str]]:
+    """Read import file and parse JSON payload."""
+    issues_path = Path(import_file)
+    if not issues_path.exists():
+        return None, [f"file not found: {import_file}"]
+    try:
+        return json.loads(issues_path.read_text()), []
+    except (json.JSONDecodeError, OSError) as exc:
+        return None, [f"error reading issues: {exc}"]
+
+
+def _normalize_import_root_payload(
+    raw_payload: object,
+) -> tuple[ImportRootPayload | None, list[str]]:
+    """Normalize top-level payload shape before strict field validation."""
+    payload = {"issues": raw_payload} if isinstance(raw_payload, list) else raw_payload
+    if not isinstance(payload, dict):
+        return None, ["issues file must contain a JSON array or object"]
+
+    key_error = normalize_legacy_findings_alias(
+        payload,
+        missing_issues_error="issues object must contain an 'issues' key",
+    )
+    if key_error is not None:
+        return None, [key_error]
+    return payload, []
+
+
+def _validate_override_option_conflicts(
+    options: ImportParseOptions,
+    *,
+    override_enabled: bool,
+) -> list[str]:
+    """Validate mutually exclusive override/attestation option combinations.
+
+    ``--allow-partial`` is refused alongside a *manual* attestation because a
+    partial payload plus a hand-written attestation is exactly the combination
+    that would durably store scores nobody verified. An external session is a
+    different contract: ``--external-submit`` injects the attestation itself
+    and runs its own coverage gate, which names ``--allow-partial`` as the
+    override. Refusing the pair there made the only advertised escape hatch
+    unreachable, and blamed the operator for a flag they never typed — hence
+    the ``external_submit`` exemption below.
+    """
+    if options.attested_external and override_enabled:
+        return ["--attested-external cannot be combined with --manual-override"]
+    if (
+        options.attested_external
+        and options.allow_partial
+        and not options.external_submit
+    ):
+        return [
+            "--attested-external cannot be combined with --allow-partial; "
+            "attested score imports require fully valid issues payloads"
+        ]
+    if override_enabled and options.allow_partial:
+        return [
+            "--manual-override cannot be combined with --allow-partial; "
+            "manual score imports require fully valid issues payloads"
+        ]
+    return []
+
+
+def _validate_feedback_requirements(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    override_enabled: bool,
+    override_attest: str | None,
+) -> list[str]:
+    """Validate feedback and low-score issue requirements."""
+    missing_feedback, missing_low_score_issues = _validate_assessment_feedback(issues_data)
+    if missing_low_score_issues:
+        if override_enabled:
+            if not isinstance(override_attest, str) or not override_attest.strip():
+                return ["--manual-override requires --attest"]
+            return []
+        # Entries are already "<sanitized name> (<score>)"; only the list
+        # count is capped here, never the score suffix.
+        return [
+            f"assessments below {LOW_SCORE_ISSUE_THRESHOLD:.1f} must include at "
+            "least one issue for that same dimension with a concrete suggestion. "
+            f"Missing: {format_name_list(missing_low_score_issues, item_limit=0)}"
+        ]
+    if not missing_feedback:
+        return []
+    if override_enabled:
+        if not isinstance(override_attest, str) or not override_attest.strip():
+            return ["--manual-override requires --attest"]
+        return []
+    # Same as above: the entries are pre-sanitized, so do not cap them again.
+    return [
+        f"assessments below {ASSESSMENT_FEEDBACK_THRESHOLD:.1f} must include explicit feedback "
+        "(issue with same dimension and non-empty suggestion, or "
+        "dimension_notes evidence for that dimension). "
+        f"Missing: {format_name_list(missing_feedback, item_limit=0)}"
+    ]
+
+
+def _validate_schema_requirements(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    lang_name: str | None,
+    allow_partial: bool,
+) -> list[str]:
+    """Validate holistic issue schema unless partial imports are enabled."""
+    schema_errors = _validate_holistic_issues_schema(issues_data, lang_name=lang_name)
+    if not schema_errors or allow_partial:
+        return []
+    visible_errors = schema_errors[:10]
+    remaining = len(schema_errors) - len(visible_errors)
+    errors = [
+        "issues schema validation failed for holistic import. "
+        "Fix payload or rerun with --allow-partial to continue."
+    ]
+    errors.extend(visible_errors)
+    if remaining > 0:
+        errors.append(f"... {remaining} additional schema error(s) omitted")
+    return errors
+
+
+def _parse_and_validate_import(
+    import_file: str,
+    *,
+    options: ImportParseOptions | None = None,
+) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
+    """Load, parse, and validate a review import file with filesystem I/O."""
+    resolved_options = _coerce_import_parse_options(options)
+
+    raw_payload, load_errors = _load_import_json(import_file)
+    if load_errors:
+        return None, load_errors
+    normalized_root, root_errors = _normalize_import_root_payload(raw_payload)
+    if root_errors:
+        return None, root_errors
+    if normalized_root is None:
+        return None, ["issues payload root normalization returned no data"]
+
+    normalized_issues_data, shape_errors = _normalize_import_payload_shape(normalized_root)
+    if shape_errors:
+        return None, shape_errors
+    if normalized_issues_data is None:
+        return None, ["issues payload normalization returned no data"]
+
+    assessment_score_errors = _validate_assessment_scores(normalized_issues_data)
+    if assessment_score_errors:
+        return None, assessment_score_errors
+
+    override_enabled, override_attest = resolve_override_context(
+        manual_override=resolved_options.manual_override,
+        manual_attest=resolved_options.manual_attest,
+    )
+    conflict_errors = _validate_override_option_conflicts(
+        resolved_options,
+        override_enabled=override_enabled,
+    )
+    if conflict_errors:
+        return None, conflict_errors
+
+    issues_data, policy_errors = apply_assessment_import_policy(
+        normalized_issues_data,
+        import_file=import_file,
+        attested_external=resolved_options.attested_external,
+        attested_attest=override_attest,
+        manual_override=override_enabled,
+        manual_attest=override_attest,
+        trusted_assessment_source=resolved_options.trusted_assessment_source,
+        trusted_assessment_label=resolved_options.trusted_assessment_label,
+    )
+    if policy_errors:
+        return None, policy_errors
+    if issues_data is None:
+        return None, ["assessment import policy returned no payload"]
+
+    # Post-policy, so issues-only imports still import their issues: that mode
+    # discards assessments by contract, and refusing a payload whose scores are
+    # already being dropped would lose the findings for no benefit. Every mode
+    # that actually persists scores reaches this check with its keys intact.
+    assessment_key_errors = _validate_assessment_dimension_keys(
+        issues_data,
+        lang_name=resolved_options.lang_name,
+    )
+    if assessment_key_errors:
+        return None, assessment_key_errors
+
+    feedback_errors = _validate_feedback_requirements(
+        issues_data,
+        override_enabled=override_enabled,
+        override_attest=override_attest,
+    )
+    if feedback_errors:
+        return None, feedback_errors
+
+    schema_errors = _validate_schema_requirements(
+        issues_data,
+        lang_name=resolved_options.lang_name,
+        allow_partial=resolved_options.allow_partial,
+    )
+    if schema_errors:
+        return None, schema_errors
+
+    return issues_data, []
+
+
+def load_import_issues_data(
+    import_file: str,
+    *,
+    colorize_fn=None,
+    options: ImportParseOptions | None = None,
+) -> NormalizedReviewImportPayload:
+    """Load and normalize review import payload to object format.
+
+    Raises ``ImportPayloadLoadError`` when validation fails.
+    """
+    resolved_options = _coerce_import_parse_options(options)
+    data, errors = _parse_and_validate_import(
+        import_file,
+        options=resolved_options,
+    )
+    if errors:
+        raise ImportPayloadLoadError(errors)
+    if data is None:
+        raise ImportPayloadLoadError(["import payload is empty after validation"])
+    return data

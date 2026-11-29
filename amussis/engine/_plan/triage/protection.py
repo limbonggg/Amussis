@@ -1,0 +1,318 @@
+"""User-owned review issue exclusions for triage automation.
+
+Protected review IDs remain open in state and may remain in user-owned plan
+clusters.  They are deliberately outside automated triage scope; protection is
+not a skip, resolution, or disposition.
+"""
+
+from __future__ import annotations
+from collections.abc import Iterable, Mapping, MutableMapping
+from dataclasses import dataclass
+
+from amussis.engine._plan.skip_policy import SYSTEM_SKIP_KINDS
+
+PROTECTED_REVIEW_ISSUE_IDS_KEY = "protected_review_issue_ids"
+
+#: Issue-ID prefixes that automated review triage owns. Protection only
+#: ever names these, so they are also the candidates an over-approximation
+#: may draw from when the record is unreadable.
+REVIEW_PROTECTION_PREFIXES = ("review::", "concerns::")
+
+
+
+#: Marker key the plan loader writes at TOP level when a persisted
+#: ``epic_triage_meta`` was present but not an object: the whole section was
+#: unrecoverable, so protection state is unknown. Top level because
+#: ``epic_triage_meta`` itself is rebuilt wholesale by triage flows — a marker
+#: inside it would be erased on the next stage and the gate would reopen.
+#: Clears itself once a real ``protected_review_issue_ids`` list exists.
+EPIC_TRIAGE_META_CORRUPT_KEY = "epic_triage_meta_corrupt"
+
+
+class ProtectedIdsCorrupt(RuntimeError):
+    """The persisted protection record exists but cannot be read.
+
+    Raised by :func:`require_protected_review_issue_ids` so enforcement sites
+    fail closed: an empty *gate* set lets automation skip or resolve
+    user-protected items, which is exactly what the record exists to prevent.
+    Read-only exclusion helpers keep using the lenient accessor, where an
+    empty set only widens a display scope.
+    """
+
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(f"Protected review issue record is unreadable: {detail}")
+
+
+@dataclass(frozen=True)
+class ProtectionState:
+    """Protection ids plus whether the persisted record was readable."""
+
+    ids: frozenset[str]
+    corrupt: bool
+    detail: str | None
+
+def protection_state_from_meta(meta: object) -> ProtectionState:
+    """Return the persisted protection record, flagged when unreadable.
+
+    Distinguishes two cases a bare ``set()`` cannot: absent (correct empty
+    set) and present-but-wrong-type (corrupt).
+    """
+    if meta is None:
+        return ProtectionState(frozenset(), False, None)
+    if not isinstance(meta, Mapping):
+        return ProtectionState(
+            frozenset(),
+            True,
+            f"epic_triage_meta is {type(meta).__name__}, not an object",
+        )
+
+    if PROTECTED_REVIEW_ISSUE_IDS_KEY not in meta:
+        return ProtectionState(frozenset(), False, None)
+    raw_ids = meta[PROTECTED_REVIEW_ISSUE_IDS_KEY]
+    if not isinstance(raw_ids, list):
+        return ProtectionState(
+            frozenset(),
+            True,
+            f"{PROTECTED_REVIEW_ISSUE_IDS_KEY} is "
+            f"{type(raw_ids).__name__}, not a list",
+        )
+    # A list is only readable when every entry is usable. Filtering unusable
+    # entries out would classify ``[123]`` as a correct empty set — a gate set
+    # that protects nothing while reporting itself healthy, which is the exact
+    # failure this classifier exists to catch. Mixed lists are rejected whole
+    # rather than partially trusted: a half-reshaped list is evidence of the
+    # partial write that the marker is meant to survive.
+    usable: list[str] = []
+    for entry in raw_ids:
+        if not isinstance(entry, str) or not entry.strip():
+            return ProtectionState(
+                frozenset(),
+                True,
+                f"{PROTECTED_REVIEW_ISSUE_IDS_KEY} has a "
+                f"{type(entry).__name__} entry, not a non-empty string",
+            )
+        usable.append(entry.strip())
+    return ProtectionState(frozenset(usable), False, None)
+
+
+def protected_review_issue_ids_from_meta(meta: Mapping[str, object] | None) -> set[str]:
+    """Return normalized user-protected review IDs from triage metadata."""
+    return set(protection_state_from_meta(meta).ids)
+
+
+def protection_state(plan: Mapping[str, object] | None) -> ProtectionState:
+    """Return protection ids for *plan*, flagged when the record is corrupt.
+
+    A well-formed ``protected_review_issue_ids`` list wins over a stale
+    corruption marker, so re-establishing protection self-heals.
+    """
+    if not isinstance(plan, Mapping):
+        return ProtectionState(frozenset(), False, None)
+    state = protection_state_from_meta(plan.get("epic_triage_meta"))
+    if state.corrupt:
+        return state
+    # A present, well-formed list — even an empty one — is a deliberate
+    # re-establishment of protection: it heals a stale corruption marker.
+    # Keying off ``state.ids`` would leave an explicit ``[]`` corrupt forever.
+    meta = plan.get("epic_triage_meta")
+    if isinstance(meta, Mapping) and isinstance(
+        meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY), list
+    ):
+        return state
+    marker = plan.get(EPIC_TRIAGE_META_CORRUPT_KEY)
+    if marker is not None:
+        return ProtectionState(
+            frozenset(),
+            True,
+            f"epic_triage_meta was persisted as {marker}, not an object",
+        )
+    return state
+
+
+def protected_review_issue_ids(plan: Mapping[str, object] | None) -> set[str]:
+    """Return explicit review IDs that automated triage must leave untouched."""
+    return set(protection_state(plan).ids)
+
+
+def guarded_protected_ids(
+    plan: Mapping[str, object] | None,
+    *,
+    candidates: Iterable[str],
+) -> set[str]:
+    """Protection set for a write path that must not raise.
+
+    :func:`require_protected_review_issue_ids` is right at a command boundary,
+    where a refusal can be shown to a user. Engine helpers run inside sync and
+    reconcile passes, where raising would crash a scan, so they cannot refuse.
+    They consume protection as an *exclusion set for a write*: an item in the
+    set is left alone. A corrupt record would otherwise empty that set and the
+    very write the strict path refuses would proceed silently.
+
+    So when the record is unreadable, over-approximate from ``candidates``:
+    every review-shaped candidate counts as protected. That keeps the write
+    path total while still failing closed — the over-approximation only decides
+    *which* items are left alone, never that an item is safe to touch.
+    """
+    state = protection_state(plan)
+    if not state.corrupt:
+        return set(state.ids)
+    return {
+        issue_id
+        for issue_id in candidates
+        if issue_id.startswith(REVIEW_PROTECTION_PREFIXES)
+    }
+
+
+def protection_refusal_detail(detail: str) -> str:
+    """Return the one recovery instruction every refusal site shows.
+
+    The loader replaces a corrupt ``epic_triage_meta`` with an object and keeps
+    a top-level marker, so the only step the user has to take is to re-declare
+    the record. An empty list is a legitimate declaration ("nothing is
+    protected"), and it is what clears the marker: the marker deliberately
+    outlives a mere object repair, because triage rebuilds the meta wholesale
+    and would otherwise reopen the gate on its own.
+    """
+    return (
+        f"the protection record is unreadable ({detail}). Add a "
+        f"\"{PROTECTED_REVIEW_ISSUE_IDS_KEY}\" list under \"epic_triage_meta\" "
+        "in plan.json (an empty list is fine), then retry."
+    )
+
+
+def require_protected_review_issue_ids(
+    plan: Mapping[str, object] | None,
+) -> set[str]:
+    """Strict accessor for enforcement sites: refuse on unreadable records.
+
+    Returns the protected ids when the record is absent or well-formed, and
+    raises :class:`ProtectedIdsCorrupt` when a persisted value was replaced or
+    has the wrong shape. Callers convert the raise into the existing
+    "Cannot skip/resolve protected review item(s)" refusal.
+    """
+    state = protection_state(plan)
+    if state.corrupt:
+        raise ProtectedIdsCorrupt(state.detail or "protection record is corrupt")
+    return set(state.ids)
+
+
+def clear_protected_triage_artifacts(
+    plan: MutableMapping[str, object],
+    state: MutableMapping[str, object] | None = None,
+) -> None:
+    """Remove automated plan artifacts for protected review IDs.
+
+    Protection is an exclusion from triage, not a disposition.  When a user
+    protects an ID that was previously touched by automation, clear those
+    automation-owned plan entries instead of retaining or rewriting them.
+
+    This is deliberately a sanitation boundary rather than a skip operation:
+    protected IDs must not remain in execution containers that can make them
+    visible to ``next``.  Manual cluster membership is retained, but automated
+    cluster membership and all queue/override references are removed.
+    """
+    protected_ids = protected_review_issue_ids(plan)
+    if not protected_ids:
+        return
+
+    automated_ids: set[str] = set()
+    meta = plan.get("epic_triage_meta")
+    if isinstance(meta, MutableMapping):
+        dispositions = meta.get("issue_dispositions")
+        if isinstance(dispositions, MutableMapping):
+            for issue_id in protected_ids:
+                entry = dispositions.get(issue_id)
+                if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
+                    automated_ids.add(issue_id)
+                dispositions.pop(issue_id, None)
+        for key in ("active_triage_issue_ids", "undispositioned_issue_ids", "dismissed_ids"):
+            issue_ids = meta.get(key)
+            if isinstance(issue_ids, list):
+                meta[key] = [
+                    issue_id
+                    for issue_id in issue_ids
+                    if issue_id not in protected_ids
+                ]
+
+    root_dispositions = plan.get("issue_dispositions")
+    if isinstance(root_dispositions, MutableMapping):
+        for issue_id in protected_ids:
+            entry = root_dispositions.get(issue_id)
+            if isinstance(entry, Mapping) and entry.get("decision_source") == "observe_auto":
+                automated_ids.add(issue_id)
+            root_dispositions.pop(issue_id, None)
+
+    skipped = plan.get("skipped")
+    if isinstance(skipped, MutableMapping):
+        for issue_id in protected_ids:
+            entry = skipped.get(issue_id)
+            if isinstance(entry, Mapping) and entry.get("kind") in SYSTEM_SKIP_KINDS:
+                automated_ids.add(issue_id)
+            skipped.pop(issue_id, None)
+
+    queue_order = plan.get("queue_order")
+    if isinstance(queue_order, list):
+        queue_order[:] = [
+            issue_id for issue_id in queue_order if issue_id not in protected_ids
+        ]
+
+    promoted_ids = plan.get("promoted_ids")
+    if isinstance(promoted_ids, list):
+        promoted_ids[:] = [
+            issue_id for issue_id in promoted_ids if issue_id not in protected_ids
+        ]
+
+    overrides = plan.get("overrides")
+    if isinstance(overrides, MutableMapping):
+        for issue_id in protected_ids:
+            overrides.pop(issue_id, None)
+
+    clusters = plan.get("clusters")
+    if isinstance(clusters, Mapping):
+        for cluster in clusters.values():
+            if not isinstance(cluster, MutableMapping) or not cluster.get("auto"):
+                continue
+            issue_ids = cluster.get("issue_ids")
+            if not isinstance(issue_ids, list):
+                continue
+            cluster["issue_ids"] = [
+                issue_id for issue_id in issue_ids if issue_id not in protected_ids
+            ]
+
+        active_cluster = plan.get("active_cluster")
+        active = clusters.get(active_cluster) if isinstance(active_cluster, str) else None
+        if isinstance(active, Mapping) and active.get("auto") and not active.get("issue_ids"):
+            plan["active_cluster"] = None
+
+    if state is None:
+        return
+    for issue_map in (state.get("work_items"), state.get("issues")):
+        if not isinstance(issue_map, MutableMapping):
+            continue
+        for issue_id in protected_ids:
+            issue = issue_map.get(issue_id)
+            if not isinstance(issue, MutableMapping):
+                continue
+            status = issue.get("status")
+            if status == "triaged_out" or (
+                issue_id in automated_ids and status == "false_positive"
+            ):
+                issue["status"] = "open"
+
+
+__all__ = [
+    "EPIC_TRIAGE_META_CORRUPT_KEY",
+    "PROTECTED_REVIEW_ISSUE_IDS_KEY",
+    "ProtectedIdsCorrupt",
+    "REVIEW_PROTECTION_PREFIXES",
+    "ProtectionState",
+    "clear_protected_triage_artifacts",
+    "protected_review_issue_ids",
+    "guarded_protected_ids",
+    "protected_review_issue_ids_from_meta",
+    "protection_refusal_detail",
+    "protection_state",
+    "protection_state_from_meta",
+    "require_protected_review_issue_ids",
+]

@@ -1,0 +1,15 @@
+# Binaries the repository is allowed to contain, pinned by sha256.
+#
+# `.github/scripts/scan_blobs.py` rejects every non-text file that is not
+# listed here. Adding or replacing a binary is therefore a deliberate,
+# reviewable edit: with `--protect-security-files` and a base ref, the gate
+# reports an edit to this file as its own finding.
+#
+# Format:  <sha256>  <path>  # note
+#
+# Removing a line, or changing the bytes of a listed file, blocks the build
+# until the new hash is registered here.
+
+a4c40b30f47a2bb454d42770f62e62316299d5b9c239a31ad268816388cc2dd2  assets/explained.png  # README diagram
+07472482f0c5e73aae173c8a35256c479ab5ba72c67c6e735ed5b53e24d7abdf  assets/mascot-no-bg.png  # README mascot
+15d1dadbd881d590c638d2e886c7b7c1be2e557fc58e1ed352189a3013498501  assets/mascot.png  # README mascot

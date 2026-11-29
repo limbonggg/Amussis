@@ -1,0 +1,336 @@
+"""Enrich stage command flow."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from amussis.base.output.terminal import colorize, safe_display
+from amussis.base.output.user_message import print_user_message
+from amussis.engine.plan_triage import compute_triage_progress
+
+from amussis.engine._plan.triage.review_coverage import triage_open_review_ids_from_state
+from amussis.engine._plan.triage.stages.records import record_enrich_stage, resolve_reusable_report
+from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope
+from amussis.engine._plan.triage.validation.enrich_checks import (
+    _steps_with_bad_paths,
+    _steps_without_effort,
+    _underspecified_steps,
+)
+from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
+from ..validation.enrich_rendering import (
+    _enrich_report_or_error,
+    _require_organize_stage_for_enrich,
+)
+from ..validation.refusals import refuse_blocked
+from ..completion_flow import count_log_activity_since
+from amussis.engine._plan.triage.plan_state_access import ensure_triage_meta
+from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
+from ..display.primitives import print_cascade_clear_feedback
+from ..services import TriageServices, default_triage_services, plan_lock_scope
+from amussis.base.coercions import coerce_mapping
+
+ColorizeFn = Callable[[str, str], str]
+
+#: The enrich gate that refuses when organize ran but was never confirmed.
+#: Shared by the no-attestation branch and the failed inline auto-confirm so
+#: both halves of the gate read identically on stderr.
+_ORGANIZE_UNCONFIRMED = (
+    "Cannot enrich: organize stage not confirmed.\n"
+    "  Run: amussis plan triage --confirm organize\n"
+    "  Or pass --attestation to auto-confirm organize inline."
+)
+
+
+@dataclass(frozen=True)
+class EnrichStageDeps:
+    has_triage_in_queue: Callable[[dict], bool] = has_triage_in_queue
+    require_organize_stage_for_enrich: Callable[[dict], bool] = _require_organize_stage_for_enrich
+    underspecified_steps: Callable[[dict], list[tuple[str, int, int]]] = _underspecified_steps
+    steps_with_bad_paths: Callable[[dict, Path], list[tuple[str, int, list[str]]]] = _steps_with_bad_paths
+    steps_without_effort: Callable[[dict], list[tuple[str, int, int]]] = _steps_without_effort
+    enrich_report_or_error: Callable[[str | None], str] = _enrich_report_or_error
+    resolve_reusable_report: Callable[[str | None, dict | None], tuple[str | None, bool]] = (
+        resolve_reusable_report
+    )
+    record_enrich_stage: Callable[..., list[str]] = record_enrich_stage
+    count_log_activity_since: Callable[[dict, str | None], dict[str, int]] = (
+        count_log_activity_since
+    )
+    colorize: ColorizeFn = colorize
+    print_user_message: Callable[[str], None] = print_user_message
+    print_cascade_clear_feedback: Callable[[list[str], dict], None] = print_cascade_clear_feedback
+    default_triage_services: Callable[[], TriageServices] = default_triage_services
+    get_project_root: Callable[[], Path] | None = None
+    auto_confirm_organize_for_complete: Callable[..., bool] | None = None
+
+
+def _resolve_enrich_stage_context(
+    *,
+    args: argparse.Namespace,
+    services: TriageServices | None,
+    deps: EnrichStageDeps,
+) -> tuple[TriageServices, dict, dict, dict, str | None, str | None]:
+    report: str | None = getattr(args, "report", None)
+    attestation: str | None = getattr(args, "attestation", None)
+    resolved_services = services or deps.default_triage_services()
+    plan = resolved_services.load_plan()
+    state = resolved_services.command_runtime(args).state
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    stages = coerce_mapping(meta.get("triage_stages"))
+    return resolved_services, plan, state, stages, report, attestation
+
+
+def _require_confirmed_organize_stage(
+    *,
+    plan: dict,
+    stages: dict,
+    attestation: str | None,
+    services: TriageServices,
+    deps: EnrichStageDeps,
+) -> bool:
+    progress = compute_triage_progress(stages)
+    if coerce_mapping(stages.get("organize")).get("confirmed_at"):
+        return True
+    if progress.current_stage != "enrich" and progress.blocked_reason:
+        lines = [progress.blocked_reason]
+        if progress.next_command:
+            lines.append(f"  Run: {progress.next_command}")
+        raise refuse_blocked("\n".join(lines))
+    if not attestation:
+        raise refuse_blocked(_ORGANIZE_UNCONFIRMED)
+
+    auto_confirm_organize_for_complete = deps.auto_confirm_organize_for_complete
+    if auto_confirm_organize_for_complete is None:
+        from ..validation.completion_stages import _auto_confirm_stage_for_complete
+
+        auto_confirm_organize_for_complete = _auto_confirm_stage_for_complete
+    if not auto_confirm_organize_for_complete(
+        plan=plan,
+        stages=stages,
+        stage="organize",
+        attestation=attestation,
+        save_plan_fn=services.save_plan,
+    ):
+        raise refuse_blocked(
+            "Cannot enrich: organize stage not recorded.\n"
+            '  Run: amussis plan triage --stage organize --report "..."'
+        )
+    return True
+
+
+def _require_cluster_update_activity(
+    *,
+    plan: dict,
+    state: dict,
+    stages: dict,
+    attestation: str | None,
+    deps: EnrichStageDeps,
+) -> bool:
+    organize_ts = coerce_mapping(stages.get("organize")).get("timestamp", "")
+    if not organize_ts:
+        return True
+    activity = deps.count_log_activity_since(plan, organize_ts)
+    update_ops = activity.get("cluster_update", 0)
+    if update_ops != 0 or not triage_open_review_ids_from_state(plan, state):
+        return True
+    if attestation and len(attestation.strip()) >= 40:
+        print(
+            deps.colorize(
+                "  Note: 0 cluster_update ops logged since organize. "
+                "Proceeding with attestation override.",
+                "yellow",
+            )
+        )
+        return True
+    raise refuse_blocked(
+        "Cannot enrich: no cluster_update operations logged since organize.\n"
+        "  Enriching steps requires running cluster update commands.\n"
+        '  e.g. amussis plan cluster update <name> --update-step N --detail "..."\n'
+        '  Override: pass --attestation "reason why no update ops" (40+ chars).'
+    )
+
+
+def _refuse_underspecified_steps(
+    underspec: list[tuple[str, int, int]],
+    *,
+    deps: EnrichStageDeps,
+) -> None:
+    """Refuse enrich while cluster steps still lack detail or issue_refs."""
+    total_bare = sum(n for _, n, _ in underspec)
+    rows = "\n".join(
+        f"    {safe_display(name, limit=0)}: {bare}/{total} steps need enrichment"
+        for name, bare, total in underspec
+    )
+    raise refuse_blocked(
+        f"Cannot enrich: {total_bare} step(s) across {len(underspec)} cluster(s)"
+        " lack detail or issue_refs:\n"
+        f"{rows}\n"
+        "\n"
+        "  Every step needs --detail (sub-points) or --issue-refs (for auto-completion).\n"
+        "  Fix:\n"
+        '    amussis plan cluster update <name> --update-step N --detail "sub-details"\n'
+        "  You can also still reorganize: add/remove clusters, reorder, etc."
+    )
+
+
+def _print_enrich_warnings(
+    *,
+    report,
+    deps: EnrichStageDeps,
+) -> None:
+    bad_paths = report.warning("bad_paths")
+    if bad_paths:
+        print(
+            deps.colorize(
+                f"  Warning: {bad_paths.total} file path(s) in step details don't exist on disk:",
+                "yellow",
+            )
+        )
+        for name, step_num, paths in bad_paths.rows[:5]:
+            paths_str = ", ".join(safe_display(path, limit=0) for path in paths[:3])
+            print(deps.colorize(f"    {safe_display(name, limit=0)} step {step_num}: {paths_str}", "yellow"))
+        print(
+            deps.colorize(
+                "  Fix paths before confirming enrich (confirmation will block on bad paths).",
+                "dim",
+            )
+        )
+
+    untagged = report.warning("missing_effort")
+    if untagged:
+        print(deps.colorize(f"  Note: {untagged.total} step(s) have no effort tag.", "yellow"))
+        print(
+            deps.colorize(
+                "  Consider: amussis plan cluster update <name> --update-step N --effort small",
+                "dim",
+            )
+        )
+
+
+def run_stage_enrich(
+    args: argparse.Namespace,
+    *,
+    services: TriageServices | None,
+    deps: EnrichStageDeps | None = None,
+) -> None:
+    """Record the ENRICH stage with validation and optional auto-confirm."""
+    resolved_deps = deps or EnrichStageDeps()
+    resolved_services, plan, state, stages, report, attestation = _resolve_enrich_stage_context(
+        args=args,
+        services=services,
+        deps=resolved_deps,
+    )
+
+    if not resolved_deps.has_triage_in_queue(plan):
+        raise refuse_blocked("No planning stages in the queue — nothing to enrich.")
+
+    existing_stage = coerce_mapping(stages.get("enrich"))
+    report, is_reuse = resolved_deps.resolve_reusable_report(report, existing_stage)
+
+    resolved_deps.require_organize_stage_for_enrich(stages)
+
+    _require_confirmed_organize_stage(
+        plan=plan,
+        stages=stages,
+        attestation=attestation,
+        services=resolved_services,
+        deps=resolved_deps,
+    )
+
+    if not is_reuse:
+        _require_cluster_update_activity(
+            plan=plan,
+            state=state,
+            stages=stages,
+            attestation=attestation,
+            deps=resolved_deps,
+        )
+
+    get_project_root = resolved_deps.get_project_root
+    if get_project_root is None:
+        from amussis.base.discovery.paths import get_project_root
+
+    triage_ids = active_triage_issue_scope(plan, state)
+    quality_report = evaluate_enrich_quality(
+        plan,
+        get_project_root(),
+        phase_label="enrich",
+        bad_paths_severity="warning",
+        missing_effort_severity="warning",
+        include_missing_issue_refs=False,
+        include_vague_detail=False,
+        stale_issue_refs_severity=None,
+        triage_issue_ids=triage_ids,
+    )
+    underspec = quality_report.failure("underspecified")
+    total_bare = underspec.total if underspec else 0
+
+    if underspec:
+        _refuse_underspecified_steps(underspec.rows, deps=resolved_deps)
+
+    print(resolved_deps.colorize("  All steps have detail or issue_refs.", "green"))
+    _print_enrich_warnings(report=quality_report, deps=resolved_deps)
+
+    report = resolved_deps.enrich_report_or_error(report)
+
+    meta = ensure_triage_meta(plan)
+    stages = coerce_mapping(meta.get("triage_stages"))
+    meta["triage_stages"] = stages
+    cleared = resolved_deps.record_enrich_stage(
+        stages,
+        report=report,
+        shallow_count=total_bare,
+        existing_stage=existing_stage,
+        is_reuse=is_reuse,
+    )
+
+    resolved_services.save_plan(plan)
+
+    resolved_services.append_log_entry(
+        plan,
+        "triage_enrich",
+        actor="user",
+        detail={"shallow_count": total_bare, "reuse": is_reuse},
+    )
+    resolved_services.save_plan(plan)
+
+    print(
+        resolved_deps.colorize(
+            f"  Enrich stage recorded: {total_bare} step(s) still without detail.",
+            "green",
+        )
+    )
+    if is_reuse:
+        print(resolved_deps.colorize("  Enrich data preserved (no changes).", "dim"))
+        if cleared:
+            resolved_deps.print_cascade_clear_feedback(cleared, stages)
+    else:
+        print(resolved_deps.colorize("  Now confirm the enrichment.", "yellow"))
+        print(resolved_deps.colorize("    amussis plan triage --confirm enrich", "dim"))
+
+    resolved_deps.print_user_message(
+        "Enrich recorded. Before confirming — check the subagent's"
+        " work. Could a developer who has never seen this code"
+        " execute every step without asking a question? Every step"
+        " needs: file path, specific location, specific action."
+        " 'Refactor X' fails. 'Extract lines 45-89 into Y' passes."
+    )
+
+
+def cmd_stage_enrich(
+    args: argparse.Namespace,
+    *,
+    services: TriageServices | None = None,
+) -> None:
+    """Public entrypoint for enrich stage recording."""
+    resolved_services = services or default_triage_services()
+    # The stage saves the document it loads inside, so the load and every save
+    # are one critical section against the scan's post-scan reconcile.
+    with plan_lock_scope(resolved_services):
+        run_stage_enrich(args, services=resolved_services)
+
+
+__all__ = ["ColorizeFn", "EnrichStageDeps", "cmd_stage_enrich", "run_stage_enrich"]

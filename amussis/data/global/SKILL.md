@@ -1,0 +1,324 @@
+---
+name: amussis
+description: >
+  Multi-language codebase health scanner. Use when the user explicitly asks
+  to run amussis, scan for technical debt, get a health score, or create
+  a cleanup plan. Do NOT trigger for general code review, renaming, or
+  fixing individual bugs.
+---
+
+<!-- amussis-begin -->
+<!-- amussis-skill-version: 15 -->
+
+# Amussis
+
+## 1. Your Job
+
+Maximise the **strict score** honestly. Your main cycle: **scan → plan → execute → rescan**. Follow the scan output's **INSTRUCTIONS FOR AGENTS** — don't substitute your own analysis.
+
+**Don't be lazy.** Do large refactors and small detailed fixes with equal energy. If it takes touching 20 files, touch 20 files. If it's a one-line change, make it. No task is too big or too small — fix things properly, not minimally.
+
+## 2. The Workflow
+
+Three phases, repeated as a cycle.
+
+### Monorepos and multi-project directories
+
+If the workspace contains multiple programs (e.g., frontend + backend in sibling folders), scan each one separately — do not scan the parent directory:
+
+```bash
+amussis --lang typescript scan --path ./frontend
+amussis --lang python scan --path ./backend
+```
+
+Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results.
+
+### Phase 1: Scan and review — understand the codebase
+
+```bash
+amussis scan --path .       # analyse the codebase
+amussis status              # check scores — are we at target?
+```
+
+After scanning, **always run `amussis next`** — it tells you exactly what to do, in order. Don't interpret the scan output yourself or ask the user what to do. Just run `next` and follow its instructions.
+
+The scan will tell you if subjective dimensions need review. Follow its instructions. To trigger a review manually:
+```bash
+amussis review --prepare    # then follow your runner's review workflow
+```
+
+### Phase 2: Plan — triage, then shape the queue
+
+After reviews, triage and plan creation appear in the execution queue surfaced by `next`. The stage chain is **strategize → observe → reflect → organize → enrich → sense-check**, then `--complete` (the commit step). `next` shows the current step; `--show-requirements` prints every stage's gates:
+
+```bash
+amussis next                                        # shows the next execution workflow step
+amussis plan triage --show-requirements             # per-stage validation gates
+
+# Record the stages in order. Strategize takes a JSON briefing and auto-confirms
+# on record; the five later stages each need --confirm with an 80+ char attestation.
+amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
+amussis plan triage --stage observe --report "themes and root causes..."
+amussis plan triage --confirm observe --attestation "<80+ chars naming a dimension>"
+amussis plan triage --stage reflect --report "comparison against completed work..."   # 100+ chars, needs a `## Coverage Ledger`
+amussis plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
+amussis plan triage --stage organize --report "summary of priorities..."              # after clustering (commands below)
+amussis plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
+amussis plan triage --stage enrich --report "summary of enrichment work done..."      # every cluster step needs --detail (80+ chars incl. a file path), --issue-refs, --effort
+amussis plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
+amussis plan triage --stage sense-check --report "summary of sense-check findings..." # 100+ chars, needs a `## Decision Ledger`
+amussis plan triage --confirm sense-check --attestation "<80+ chars naming a cluster, or describing the verification>"
+amussis plan triage --complete --strategy "execution plan..."   # strategy 200+ chars, or the literal `same`
+```
+
+Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimension; sense-check must name a cluster or describe the verification); the completion strategy **200+ chars** or the literal `same`. `--complete --attestation "<80+ chars naming a cluster>"` can auto-confirm organize/enrich/sense-check if you skipped their `--confirm` steps. `--stage-prompt <stage>` prints the full prompt for a stage.
+
+For automated triage: `amussis plan triage --run-stages --runner codex` (Codex), `--runner claude` (Claude), or `--runner rovodev` (Rovo Dev). Options: `--only-stages`, `--dry-run`, `--stage-timeout-seconds`.
+
+Then shape the queue. **The plan shapes everything `next` gives you** — `next` is the execution queue, not the full backlog. Don't skip this step.
+
+```bash
+amussis plan                          # see the living plan details
+amussis plan queue                    # compact execution queue view
+amussis plan reorder <pat> top        # reorder — what unblocks the most?
+amussis plan cluster create <name>    # group related issues to batch-fix
+amussis plan focus <cluster>          # scope next to one cluster
+amussis plan skip <pat>              # defer — hide from next
+```
+
+### Phase 3: Execute — grind the queue to completion
+
+Trust the plan and execute. Don't rescan mid-queue — finish the queue first.
+
+**Branch first.** Create a dedicated branch — never commit health work directly to main:
+```bash
+git checkout -b amussis/code-health    # or amussis/<focus-area>
+amussis config set commit_pr 42        # link a PR for auto-updated descriptions
+```
+
+**The loop:**
+```bash
+# 1. Get the next item from the execution queue
+amussis next
+
+# 2. Fix the issue in code
+
+# 3. Resolve it (next shows the exact command including required attestation)
+
+# 4. When you have a logical batch, commit and record
+git add <files> && git commit -m "amussis: fix 3 deferred_import findings"
+amussis plan commit-log record      # moves findings uncommitted → committed, updates PR
+
+# 5. Push periodically
+git push -u origin amussis/code-health
+
+# 6. Repeat until the queue is empty
+```
+
+Score may temporarily drop after fixes — cascade effects are normal, keep going.
+If `next` suggests an auto-fixer, run `amussis autofix <fixer> --dry-run` to preview, then apply.
+
+A `plan resolve` that exits **3** was refused by a gate, not completed: triage is
+unfinished, no scan has run this cycle, a cluster guard or a protected review
+item blocked it. Read the printed gate, clear it, then run the resolve again.
+Exit **2** means the invocation itself was wrong (short note, unknown pattern);
+exit **0** is the only code that means the item was resolved.
+
+**When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
+
+## 3. Reference
+
+### Key concepts
+
+- **Tiers**: T1 auto-fix → T2 quick manual → T3 judgment call → T4 major refactor.
+- **Auto-clusters**: related findings are auto-grouped in `next`. Drill in with `next --cluster <name>`.
+- **Zones**: production/script (scored), test/config/generated/vendor (not scored). Fix with `zone set`.
+- **Wontfix cost**: widens the lenient↔strict gap. Challenge past decisions when the gap grows.
+
+### Scoring
+
+Scores blend two pools whose weights adapt to what has actually been reviewed. `amussis status` prints the live split under **Score recipe**:
+
+- **Mechanical pool**: auto-detected issues — duplication, dead code, smells, unused imports, security. Fixed by changing code and rescanning.
+- **Subjective pool**: design quality review — naming, error handling, abstractions, clarity. Dimensions you haven't reviewed carry **zero weight**, not 0% — they don't count against you until assessed. The scan tells you when a review is needed.
+- **No subjective assessment yet**: `Score recipe (objective-only): overall = 100% mechanical` — the overall score is just the mechanical pool average.
+- **After a subjective review**: `overall = 25% mechanical + 75% subjective` (both pool averages printed). If the mechanical pool is empty, it prints `overall = 100% subjective`.
+- **Strict score** is the north star: wontfix items count as open. The gap between overall and strict is your wontfix debt.
+- **Score types**: overall (lenient), strict (wontfix counts), objective (mechanical only), verified (confirmed fixes only — an unattested `fixed` or `false_positive` still counts, and so does an `auto_resolved` finding whose resolution the merge could not establish directly, i.e. one with no verified `resolution_kind`).
+
+### Reviews
+
+Four paths to get subjective scores:
+
+- **Local runner (Codex)**: `amussis review --run-batches --runner codex --parallel --scan-after-import` — automated end-to-end.
+- **Local runner (Claude)**: `amussis review --prepare` → launch parallel subagents → `amussis review --import merged.json` — see skill doc overlay for details.
+- **Local runner (Rovo Dev)**: `amussis review --run-batches --runner rovodev --parallel --scan-after-import` — automated end-to-end via `acli rovodev run` subprocesses.
+- **Cloud/external**: `amussis review --external-start --external-runner claude` → follow session template → `--external-submit`.
+- **Manual path**: `amussis review --prepare` → review per dimension → `amussis review --import file.json`.
+
+**Batch output vs import filenames:** Individual batch outputs from subagents must be named `batch-N.raw.txt` (plain text/JSON content, `.raw.txt` extension). The `.json` filenames in `--import merged.json` or `--import findings.json` refer to the final merged import file, not individual batch outputs. Do not name batch outputs with a `.json` extension.
+
+**Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
+
+- Import first, fix after — import creates tracked state entries for correlation.
+- Target-matching scores trigger auto-reset to prevent gaming. Use the blind-review workflow described in your agent overlay doc (e.g. `docs/CLAUDE.md`, `docs/HERMES.md`).
+- Even moderate scores (60-80) dramatically improve overall health.
+- Stale dimensions auto-surface in `next` — just follow the queue.
+
+**Integrity rules:** Score from evidence only — no prior chat context, score history, or target-threshold anchoring. When evidence is mixed, score lower and explain uncertainty. Assess every requested dimension; never drop one.
+
+#### Review output format
+
+Return machine-readable JSON for review imports. For `--external-submit`, include `session` from the generated template:
+
+```json
+{
+  "session": {
+    "id": "<session_id_from_template>",
+    "token": "<session_hmac_from_template>"
+  },
+  "assessments": {
+    "<dimension_from_query>": 0
+  },
+  "findings": [
+    {
+      "dimension": "<dimension_from_query>",
+      "identifier": "short_id",
+      "summary": "one-line defect summary",
+      "related_files": ["relative/path/to/file.py"],
+      "evidence": ["specific code observation"],
+      "suggestion": "concrete fix recommendation",
+      "confidence": "high|medium|low"
+    }
+  ]
+}
+```
+
+`findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are auto-applied from trusted internal or cloud session imports. Legacy `--attested-external` remains supported.
+
+#### Import paths
+
+- Robust session flow (recommended): `amussis review --external-start --external-runner claude` → use generated prompt/template → run printed `--external-submit` command.
+- Durable scored import (legacy): `amussis review --import findings.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."`
+- Findings-only fallback: `amussis review --import findings.json`
+
+#### Reviewer agent prompt
+
+Runners that support agent definitions (Cursor, Copilot, Gemini) can create a dedicated reviewer agent. Use this system prompt:
+
+```
+You are a code quality reviewer. You will be given a codebase path, a set of
+dimensions to score, and what each dimension means. Read the code, score each
+dimension 0-100 from evidence only, and return JSON in the required format.
+Do not anchor to target thresholds. When evidence is mixed, score lower and
+explain uncertainty.
+```
+
+See your editor's overlay section below for the agent config format.
+
+### Plan commands
+
+```bash
+amussis plan reorder <cluster> top       # move all cluster members at once
+amussis plan reorder <a> <b> top        # mix clusters + findings in one reorder
+amussis plan reorder <pat> before -t X  # position relative to another item/cluster
+amussis plan cluster reorder a,b top    # reorder multiple clusters as one block
+amussis plan resolve <pat>              # mark complete
+amussis plan reopen <pat>               # reopen
+amussis backlog                          # broader non-execution backlog
+```
+
+### Commit tracking
+
+```bash
+amussis plan commit-log                      # see uncommitted + committed status
+amussis plan commit-log record               # record HEAD commit, update PR description
+amussis plan commit-log record --note "why"  # with rationale
+amussis plan commit-log record --only "smells::*"  # record specific findings only
+amussis plan commit-log history              # show commit records
+amussis plan commit-log pr                   # preview PR body markdown
+amussis config set commit_tracking_enabled false  # disable guidance
+```
+
+After resolving findings as `fixed`, the tool shows uncommitted work, committed history, and a suggested commit message. After committing externally, run `record` to move findings from uncommitted to committed and auto-update the linked PR description.
+
+### Agent directives
+
+Directives are messages shown to agents at lifecycle phase transitions — use them to switch models, set constraints, or give context-specific instructions.
+
+```bash
+amussis directives                     # show all configured directives
+amussis directives set execute "Switch to claude-sonnet-4-6. Focus on speed."
+amussis directives set triage "Switch to claude-opus-4-6. Read carefully."
+amussis directives set review "Use blind packet. Do not anchor on previous scores."
+amussis directives unset execute       # remove a directive
+```
+
+Available phases: `execute`, `review`, `triage`, `workflow`, `scan` (and fine-grained variants like `review_initial`, `triage_postflight`, etc.).
+
+### Quick reference
+
+```bash
+amussis next --count 5                         # top 5 execution items
+amussis next --cluster <name>                  # drill into a cluster
+amussis backlog --count 5                      # top 5 backlog items outside execution
+amussis show <pattern>                         # filter by file/detector/ID
+amussis show --status open                     # all open findings
+amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
+amussis exclude <path>                         # exclude a directory from scanning
+amussis config show                            # show all config including excludes
+amussis config set test_roots 'apps/*/__tests__/**'  # tests outside the scan path that count for test coverage (globs relative to project root)
+amussis scan --path . --reset-subjective       # reset subjective baseline to 0
+```
+
+## 4. Fix Tool Issues Upstream
+
+When amussis itself appears wrong or inconsistent — a bug, a bad detection, a crash, confusing output — **fix it and open a PR**. If you can't confidently fix it, file an issue instead.
+
+### Fix and PR (preferred)
+
+Clone the tool repo to a temp directory, make the fix there, and verify it works against the project you're scanning before pushing.
+
+```bash
+git clone https://github.com/limbonggg/Amussis.git /tmp/amussis-fix
+cd /tmp/amussis-fix
+git checkout -b fix/<short-description>
+```
+
+Make your changes, then run the test suite and verify the fix against the original project:
+
+```bash
+python -m pytest amussis/tests/ -q
+python -m amussis scan --path <project-root>   # the project you were scanning
+```
+
+Once it looks good, push and open a PR:
+
+```bash
+git add <files> && git commit -m "fix: <what and why>"
+git push -u origin fix/<short-description>
+gh pr create --title "fix: <short description>" --body "$(cat <<'EOF'
+## Problem
+<what went wrong — include the command and output>
+
+## Fix
+<what you changed and why>
+EOF
+)"
+```
+
+Clean up after: `rm -rf /tmp/amussis-fix`
+
+### File an issue (fallback)
+
+If the fix is unclear or the change needs discussion, open an issue at `https://github.com/limbonggg/Amussis/issues` with a minimal repro: command, path, expected output, actual output.
+
+## Prerequisite
+
+Amussis installs from source; there is no package index release. Requires Python 3.11+. Until the repository is publicly readable, Git access may need permission; after launch, no authentication is needed.
+
+`command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run: uvx --from git+https://github.com/limbonggg/Amussis.git amussis"`
+
+If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" && amussis setup` (the same Git access is required).
+
+<!-- amussis-end -->

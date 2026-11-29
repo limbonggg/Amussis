@@ -1,0 +1,47 @@
+"""Ruby language plugin — rubocop.
+
+Registers a generic amussis language plugin for Ruby projects.  RuboCop is
+the sole external tool requirement; tree-sitter provides function/class
+extraction for duplicate detection and import-graph analysis at no extra cost.
+"""
+
+from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
+
+generic_tool_lang(
+    name="ruby",
+    extensions=[".rb"],
+    tools=[
+        {
+            "label": "rubocop",
+            # JSON output is stable across RuboCop versions and machine-parseable.
+            "cmd": "rubocop --format=json",
+            "fmt": "rubocop",
+            "id": "rubocop_offense",
+            # Tier 2 = non-blocking advisory finding (not a hard error).
+            "tier": 2,
+            # --auto-correct applies only offenses RuboCop marks as safe.
+            "fix_cmd": "rubocop --auto-correct",
+        },
+    ],
+    exclude=[
+        "vendor",    # Bundled third-party gems (vendored dependencies)
+        ".bundle",   # Bundler cache directory — not project source
+        "coverage",  # SimpleCov / test coverage output
+        "tmp",       # Rails/Rack temp files (cache, pids, sockets)
+        "log",       # Application log files
+        "bin",       # Binstubs and shims
+    ],
+    # "shallow" depth is upgraded to "standard" automatically when tree-sitter
+    # is available (generic_support/core.py).  No need to set "full" here.
+    depth="shallow",
+    # Ruby convention: library source lives in lib/, not the project root.
+    default_src="lib",
+    # Ruby convention: tests live in spec/ (RSpec) or test/ (Minitest).
+    external_test_dirs=["spec", "test"],
+    detect_markers=[
+        "Gemfile",       # Bundler dependency manifest — most Ruby projects
+        "Rakefile",      # Build/task file — present even without Bundler
+        ".ruby-version", # rbenv/rvm version pin — reliable project marker
+        "*.gemspec",     # Gem specification — present in library/gem projects
+    ],
+)

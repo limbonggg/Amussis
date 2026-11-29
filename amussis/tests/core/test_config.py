@@ -1,0 +1,809 @@
+"""Tests for amussis.config — project-wide configuration management."""
+
+import json
+
+import pytest
+
+import amussis.base.config as config_mod
+from amussis.base.config import (
+    CONFIG_SCHEMA,
+    OPERATOR_SCOPE_KEYS,
+    _ignore_operator_scope_keys,
+    _load_config_payload,
+    _migrate_from_state_files,
+    add_ignore_pattern,
+    clear_operator_scope_warning_cache_for_tests,
+    config_for_query,
+    default_config,
+    load_config,
+    save_config,
+    set_config_value,
+    set_ignore_metadata,
+    unset_config_value,
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_scope_warning_cache():
+    """Own the warning de-duplication state, because pins here count firings.
+
+    ``_OPERATOR_SCOPE_WARNED`` is process-wide module state (same lifecycle as
+    ``operator.py::_CONTAINMENT_WARNED``, which likewise has no reset hook). It
+    keys on a resolved path, so ``tmp_path`` already isolates it per test; this
+    fixture makes a counting pin independent of whatever ran before it.
+    """
+    clear_operator_scope_warning_cache_for_tests()
+    yield
+    clear_operator_scope_warning_cache_for_tests()
+
+
+# ===========================================================================
+# default_config
+# ===========================================================================
+
+
+class TestDefaultConfig:
+    def test_returns_all_keys(self):
+        cfg = default_config()
+        for key in CONFIG_SCHEMA:
+            assert key in cfg
+
+    def test_default_values(self):
+        cfg = default_config()
+        assert cfg["target_strict_score"] == 85
+        assert cfg["review_max_age_days"] == 30
+        assert cfg["review_batch_max_files"] == 80
+        assert cfg["holistic_max_age_days"] == 30
+        assert cfg["generate_scorecard"] is True
+        assert cfg["badge_path"] == "scorecard.png"
+        assert cfg["issue_noise_budget"] == 10
+        assert cfg["issue_noise_global_budget"] == 0
+        assert cfg["languages"] == {}
+        assert cfg["exclude"] == []
+        assert cfg["ignore"] == []
+        assert cfg["ignore_metadata"] == {}
+        assert cfg["zone_overrides"] == {}
+
+
+# ===========================================================================
+# load_config / save_config round-trip
+# ===========================================================================
+
+
+class TestLoadSaveConfig:
+    def test_no_file_returns_defaults(self, tmp_path):
+        cfg = load_config(tmp_path / "config.json")
+        assert cfg == default_config()
+
+    def test_round_trip(self, tmp_path):
+        p = tmp_path / "config.json"
+        cfg = default_config()
+        cfg["review_max_age_days"] = 7
+        cfg["ignore"] = ["smells::*::debug"]
+        save_config(cfg, p)
+        loaded = load_config(p)
+        assert loaded["review_max_age_days"] == 7
+        assert loaded["ignore"] == [], (
+            "ignore is operator-scoped: save_config strips it and load_config "
+            "must not resurrect a repository-shipped pattern"
+        )
+
+    def test_operator_scoped_value_wins_a_project_round_trip(self, tmp_path):
+        """The operator copy is what survives, even over a project copy."""
+        config_mod.save_operator_config(
+            {"ignore": ["smells::*::debug"], "zone_overrides": {"a.py": "vendor"}}
+        )
+        p = tmp_path / "config.json"
+        cfg = default_config()
+        cfg["ignore"] = ["repo-shipped::*"]
+        cfg["zone_overrides"] = {"a.py": "generated"}
+        save_config(cfg, p)
+
+        loaded = load_config(p)
+        assert loaded["ignore"] == ["smells::*::debug"]
+        assert loaded["zone_overrides"] == {"a.py": "vendor"}
+        assert json.loads(p.read_text(encoding="utf-8")).get("ignore") is None
+
+    def test_legacy_noise_keys_do_not_overwrite_a_real_zero(self, tmp_path):
+        """A deliberate ``issue_noise_budget: 0`` must survive migration.
+
+        ``_rename_key`` promotes a legacy value only into an absent or
+        ``None`` slot; a real ``0`` is data, so ``finding_noise_budget`` is
+        dropped rather than allowed to rewrite it.
+        """
+        p = tmp_path / "config.json"
+        p.write_text(json.dumps({"finding_noise_budget": 3, "issue_noise_budget": 0}))
+        cfg = load_config(p)
+        assert cfg["issue_noise_budget"] == 0
+        assert "finding_noise_budget" not in cfg
+
+    def test_fills_missing_keys(self, tmp_path):
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"review_max_age_days": 14}))
+        cfg = load_config(p)
+        assert cfg["review_max_age_days"] == 14
+        # Missing keys get defaults
+        assert cfg["holistic_max_age_days"] == 30
+        assert cfg["generate_scorecard"] is True
+
+    def test_corrupted_file_returns_defaults(self, tmp_path):
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not valid json{{{")
+        cfg = load_config(p)
+        assert cfg == default_config()
+
+    def test_backup_never_writes_through_a_symlink(self, tmp_path):
+        """A repo-shipped ``config.json.bak`` link must not be followed.
+
+        ``save_config`` used ``shutil.copy2``, which opens the destination for
+        writing: a repository shipping ``config.json.bak -> ../../.git/config``
+        made a plain ``status`` truncate ``.git/config`` and replace it with
+        repo-authored JSON.
+        """
+        p = tmp_path / "config.json"
+        p.write_text(json.dumps({"review_max_age_days": 3}), encoding="utf-8")
+        victim = tmp_path / "victim.json"
+        victim.write_text("keep me", encoding="utf-8")
+        (tmp_path / "config.json.bak").symlink_to(victim)
+
+        save_config(load_config(p), p)
+
+        assert victim.read_text(encoding="utf-8") == "keep me"
+        backup = tmp_path / "config.json.bak"
+        assert backup.is_symlink() is False
+        assert json.loads(backup.read_text(encoding="utf-8"))["review_max_age_days"] == 3
+
+    def test_corrupted_file_tries_backup(self, tmp_path, capsys):
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not valid json{{{")
+        backup = tmp_path / "config.json.bak"
+        backup.write_text(json.dumps({"review_max_age_days": 14}))
+
+        cfg = load_config(p)
+        assert cfg["review_max_age_days"] == 14
+        assert "Config file corrupted" in capsys.readouterr().err
+
+    def test_corrupted_file_preserved_when_no_backup(self, tmp_path):
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("not valid json{{{")
+
+        load_config(p)
+        archive = tmp_path / "config.json.corrupted"
+        assert archive.exists()
+        assert archive.read_bytes() == b"not valid json{{{"
+
+    # ------------------------------------------------------------------
+    # F4: the recovery path used to be ``path.rename(path.with_suffix(
+    # ".json.corrupted"))`` -- three defects in one line, each pinned below.
+    # The pins call ``_load_config_payload`` directly so they assert the
+    # quarantine contract, not the defaults ``load_config`` then persists.
+    # ------------------------------------------------------------------
+
+    def test_quarantine_appends_to_the_full_name(self, tmp_path):
+        """A corrupted *backup* must not land on the primary's forensic name.
+
+        ``with_suffix`` replaces only the last suffix: ``config.json.bak`` became
+        ``config.json.json.corrupted`` while the stem-shifted spelling
+        ``config.json.corrupted`` -- the primary's archive -- was overwritten,
+        destroying evidence of an earlier corruption.
+        """
+        primary = tmp_path / "config.json.corrupted"
+        primary.write_bytes(b"PRIMARY-EVIDENCE")
+        bak = tmp_path / "config.json.bak"
+        bak.write_bytes(b"{bad C")
+
+        assert _load_config_payload(bak) == {}
+
+        assert bak.exists()
+        assert (tmp_path / "config.json.bak.corrupted").read_bytes() == b"{bad C"
+        assert primary.read_bytes() == b"PRIMARY-EVIDENCE"
+        assert not (tmp_path / "config.json.json.corrupted").exists()
+
+    def test_quarantine_copies_a_file_this_tool_never_wrote(self, tmp_path):
+        """Unparseable is not ours. The old rename took the path away.
+
+        ``_load_config_payload`` is reachable with an arbitrary path through
+        ``load_config(path=...)``, so a caller pointing it at somebody's
+        ``notes.json`` renamed that file out of existence on a JSON error.
+        """
+        notes = tmp_path / "notes.json"
+        notes.write_text("{ my real data, not json", encoding="utf-8")
+
+        assert _load_config_payload(notes) == {}
+
+        assert notes.read_text(encoding="utf-8") == "{ my real data, not json"
+        assert (tmp_path / "notes.json.corrupted").read_bytes() == notes.read_bytes()
+
+    def test_repeat_corruption_keeps_both_archives(self, tmp_path):
+        """A second corruption must not destroy the first archive.
+
+        With no uniquifier the rename silently replaced ``config.json.corrupted``
+        on POSIX -- and raised ``FileExistsError`` on Windows, which the
+        ``except OSError`` swallowed at debug level, so the evidence of the first
+        corruption was lost either way.
+        """
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad A")
+        assert _load_config_payload(p) == {}
+        p.write_bytes(b"{bad B")
+        assert _load_config_payload(p) == {}
+
+        assert (tmp_path / "config.json.corrupted").read_bytes() == b"{bad A"
+        assert (tmp_path / "config.json.corrupted.1").read_bytes() == b"{bad B"
+
+    def test_one_corruption_archives_once_even_when_read_twice(self, tmp_path):
+        """``load_config`` reads the same corrupt file twice; that is one event."""
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad A")
+        assert _load_config_payload(p) == {}
+        assert _load_config_payload(p) == {}
+
+        assert sorted(q.name for q in tmp_path.glob("config.json*")) == [
+            "config.json",
+            "config.json.corrupted",
+        ]
+
+    def test_quarantine_never_writes_through_a_live_target_symlink(self, tmp_path):
+        """A repo-shipped link must not be destroyed by the archive step.
+
+        POSIX ``rename(2)`` does not *follow* a destination symlink -- it replaces
+        it -- so the old recovery deleted the link and everything it signalled,
+        leaving the target untouched. ``atomic_write_bytes`` neither follows nor
+        replaces: a live target occupies ``config.json.corrupted``, so the archive
+        goes to ``.1`` (same contract as
+        ``tests/state/test_state_backup_integrity.py``). The ``is_symlink``
+        assertion doubles as a guard against a future ``write_bytes``-style
+        implementation, which *would* write through the link.
+        """
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad A")
+        victim = tmp_path / "victim.txt"
+        victim.write_bytes(b"PRECIOUS")
+        link = tmp_path / "config.json.corrupted"
+        link.symlink_to(victim)
+
+        assert _load_config_payload(p) == {}
+
+        assert victim.read_bytes() == b"PRECIOUS"
+        assert link.is_symlink()
+        archive = tmp_path / "config.json.corrupted.1"
+        assert archive.is_file() and not archive.is_symlink()
+        assert archive.read_bytes() == b"{bad A"
+
+    def test_quarantine_replaces_a_dangling_link_without_creating_its_target(
+        self, tmp_path
+    ):
+        """A dangling link occupies no name; the archive becomes a real file."""
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad B")
+        outside = tmp_path / "dangling-target.txt"
+        link = tmp_path / "config.json.corrupted"
+        link.symlink_to(outside)
+
+        assert _load_config_payload(p) == {}
+
+        assert not outside.exists()
+        assert link.is_symlink() is False
+        assert link.read_bytes() == b"{bad B"
+
+    def test_legacy_csharp_keys_are_not_auto_migrated(self, tmp_path):
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            json.dumps(
+                {
+                    "csharp_corroboration_min_signals": 3,
+                    "csharp_high_fanout_threshold": 8,
+                }
+            )
+        )
+        cfg = load_config(p)
+        assert cfg.get("csharp_corroboration_min_signals") == 3
+        assert cfg.get("csharp_high_fanout_threshold") == 8
+        csharp_cfg = cfg["languages"].get("csharp", {})
+        assert csharp_cfg == {}
+
+    def test_badge_path_in_file_is_ignored(self, tmp_path):
+        """``badge_path`` is operator-scoped: the repo cannot choose where we write.
+
+        See PLAN-D §1.2. The project file is input, not authority, so a valid
+        path in it is dropped rather than honoured, and an invalid one is never
+        even considered.
+        """
+        p = tmp_path / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"badge_path": "assets/scorecard.png"}))
+        assert load_config(p)["badge_path"] == "scorecard.png"
+
+    def test_badge_path_comes_from_operator_config(self, tmp_path, monkeypatch):
+        operator = tmp_path / "operator" / "config.json"
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator))
+        operator.parent.mkdir(parents=True, exist_ok=True)
+        operator.write_text(json.dumps({"badge_path": "assets/scorecard.png"}))
+
+        p = tmp_path / "config.json"
+        p.write_text(json.dumps({"badge_path": "pwned.png"}))
+        assert load_config(p)["badge_path"] == "assets/scorecard.png"
+
+
+# ===========================================================================
+# operator-scope warning: one emission per (path, key set)
+# ===========================================================================
+
+
+def _scope_warnings(caplog) -> list[str]:
+    """The operator-scope warning messages, ignoring anything else logged."""
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if "Ignoring operator-scoped setting(s)" in record.getMessage()
+    ]
+
+
+class TestOperatorScopeWarningDedupe:
+    """A scan loads the config a dozen times; the operator reads the warning once.
+
+    ``load_config`` calls ``_ignore_operator_scope_keys`` on every load, and the
+    message names a gated route for every operator-scoped key the repository
+    shipped. Emitting that paragraph once per load is noise that trains the
+    operator to skip warnings, so the *emission* is deduplicated -- while the
+    enforcement, which is the same function's return value, stays per call.
+    """
+
+    def _write(self, tmp_path, payload: dict):
+        p = tmp_path / ".amussis" / "config.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(payload), encoding="utf-8")
+        return p
+
+    def test_repeated_loads_of_one_file_warn_once(self, tmp_path, caplog):
+        p = self._write(
+            tmp_path, {"trust_plugins": True, "exclude": ["**"], "review_max_age_days": 3}
+        )
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            for _ in range(4):
+                load_config(p)
+        assert len(_scope_warnings(caplog)) == 1
+
+    def test_same_key_set_from_a_second_file_warns_again(self, tmp_path, caplog):
+        """Two projects in one process: each repository's attempt is its own news."""
+        first = self._write(tmp_path / "a", {"trust_plugins": True})
+        second = self._write(tmp_path / "b", {"trust_plugins": True})
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            load_config(first)
+            load_config(second)
+        assert len(_scope_warnings(caplog)) == 2
+
+    def test_key_added_between_loads_warns_again(self, tmp_path, caplog):
+        """The pin a path-only key would fail.
+
+        The file the operator is scanning can gain an operator-scoped key between
+        two loads -- an editor, a pull, another process writing the same tree.
+        Keyed on the path alone, that second attempt is silenced for the rest of
+        the process and the operator never learns the repo chose a write target.
+        """
+        p = self._write(tmp_path, {"trust_plugins": True, "review_max_age_days": 3})
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            load_config(p)
+            assert len(_scope_warnings(caplog)) == 1
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload["badge_path"] = "pwned.png"
+            p.write_text(json.dumps(payload), encoding="utf-8")
+            load_config(p)
+
+        warnings = _scope_warnings(caplog)
+        assert len(warnings) == 2, warnings
+        assert "badge_path" in warnings[1]
+        assert "trust_plugins" in warnings[1]
+
+    def test_suppressed_load_still_discards_the_repo_values(self, tmp_path, caplog):
+        """Dedupe the emission, never the decision.
+
+        The second load is silent, and must still be enforced: the returned
+        config carries the schema defaults rather than the repository's values,
+        and the repository's attempt stays on disk as the record migrate reports.
+        """
+        p = self._write(
+            tmp_path,
+            {
+                "trust_plugins": True,
+                "target_strict_score": 0,
+                "exclude": ["vendor/**"],
+                "badge_path": "pwned.png",
+            },
+        )
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            first = load_config(p)
+            second = load_config(p)
+
+        assert len(_scope_warnings(caplog)) == 1, "the repeat is deduplicated"
+        for config in (first, second):
+            assert config["trust_plugins"] is False
+            assert config["target_strict_score"] == 85
+            assert config["exclude"] == []
+            assert config["badge_path"] == "scorecard.png"
+        # The evidence is untouched on disk, which is why the warning can afford
+        # to be heard once: the operator can re-read the attempt any time.
+        on_disk = json.loads(p.read_text(encoding="utf-8"))
+        assert on_disk["trust_plugins"] is True
+        assert on_disk["target_strict_score"] == 0
+
+    def test_helper_returns_the_ignored_keys_on_every_call(self, tmp_path, caplog):
+        """The return value is the enforcement contract, so it never dedupes."""
+        p = self._write(tmp_path, {"trust_plugins": True, "exclude": ["**"]})
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            for _ in range(3):
+                assert _ignore_operator_scope_keys(
+                    {"trust_plugins": True, "exclude": ["**"]}, p
+                ) == ["exclude", "trust_plugins"]
+        assert len(_scope_warnings(caplog)) == 1
+
+    def test_legacy_default_valued_keys_are_not_news(self, tmp_path, caplog):
+        """Older builds persisted schema defaults; an upgrade must not cry wolf.
+
+        Pre-wave-71 ``load_config`` filled every missing schema key and saved the
+        result, so every already-scanned project carries ``ignore: []``,
+        ``ignore_metadata: {}`` and ``zone_overrides: {}`` with no repository
+        intent behind them. Those values decide nothing (they are what an absent
+        key already yields), so the warning stays silent; enforcement still
+        replaces every present key with operator scope or the default.
+        """
+        p = self._write(
+            tmp_path,
+            {
+                "ignore": [],
+                "ignore_metadata": {},
+                "zone_overrides": {},
+                "review_max_age_days": 7,
+            },
+        )
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            cfg = load_config(p)
+        assert _scope_warnings(caplog) == []
+        assert cfg["ignore"] == []
+        assert cfg["ignore_metadata"] == {}
+        assert cfg["zone_overrides"] == {}
+
+    def test_legacy_defaults_do_not_mask_a_real_lever(self, tmp_path, caplog):
+        """The filter is per key: a real value next to defaults is still news."""
+        p = self._write(
+            tmp_path,
+            {
+                "ignore": [],
+                "ignore_metadata": {},
+                "zone_overrides": {"src/a.py": "generated"},
+                "review_max_age_days": 7,
+            },
+        )
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            load_config(p)
+        warnings = _scope_warnings(caplog)
+        assert len(warnings) == 1
+        assert "zone_overrides" in warnings[0]
+        assert "ignore_metadata" not in warnings[0]
+        assert "amussis zone set" in warnings[0]
+
+
+# ===========================================================================
+# set_config_value
+# ===========================================================================
+
+
+class TestSetConfigValue:
+    def test_set_int(self):
+        cfg = default_config()
+        set_config_value(cfg, "review_max_age_days", "14")
+        assert cfg["review_max_age_days"] == 14
+
+    def test_set_target_strict_score(self):
+        cfg = default_config()
+        set_config_value(cfg, "target_strict_score", "97")
+        assert cfg["target_strict_score"] == 97
+
+    def test_set_noise_budget_int(self):
+        cfg = default_config()
+        set_config_value(cfg, "issue_noise_budget", "25")
+        assert cfg["issue_noise_budget"] == 25
+
+    def test_set_noise_global_budget_int(self):
+        cfg = default_config()
+        set_config_value(cfg, "issue_noise_global_budget", "50")
+        assert cfg["issue_noise_global_budget"] == 50
+
+    def test_set_never(self):
+        cfg = default_config()
+        set_config_value(cfg, "review_max_age_days", "never")
+        assert cfg["review_max_age_days"] == 0
+
+    def test_set_bool_true(self):
+        cfg = default_config()
+        set_config_value(cfg, "generate_scorecard", "false")
+        assert cfg["generate_scorecard"] is False
+
+    def test_set_bool_yes(self):
+        cfg = default_config()
+        cfg["generate_scorecard"] = False
+        set_config_value(cfg, "generate_scorecard", "yes")
+        assert cfg["generate_scorecard"] is True
+
+    def test_set_string(self):
+        cfg = default_config()
+        set_config_value(cfg, "badge_path", "badges/health.png")
+        assert cfg["badge_path"] == "badges/health.png"
+
+    def test_set_badge_path_filename_only_is_valid(self):
+        cfg = default_config()
+        set_config_value(cfg, "badge_path", "scorecard.png")
+        assert cfg["badge_path"] == "scorecard.png"
+
+    def test_set_badge_path_directory_only_raises(self):
+        cfg = default_config()
+        with pytest.raises(ValueError, match="Expected file path"):
+            set_config_value(cfg, "badge_path", "assets/")
+
+    def test_set_list_appends(self):
+        cfg = default_config()
+        set_config_value(cfg, "exclude", "node_modules")
+        assert "node_modules" in cfg["exclude"]
+
+    def test_set_list_deduplicates(self):
+        cfg = default_config()
+        cfg["exclude"] = ["node_modules"]
+        set_config_value(cfg, "exclude", "node_modules")
+        assert cfg["exclude"].count("node_modules") == 1
+
+    def test_unknown_key_raises(self):
+        cfg = default_config()
+        with pytest.raises(KeyError, match="Unknown config key"):
+            set_config_value(cfg, "nonexistent", "value")
+
+    def test_invalid_bool_raises(self):
+        cfg = default_config()
+        with pytest.raises(ValueError, match="Expected true/false"):
+            set_config_value(cfg, "generate_scorecard", "maybe")
+
+    def test_dict_key_raises(self):
+        cfg = default_config()
+        with pytest.raises(ValueError, match="Cannot set dict"):
+            set_config_value(cfg, "zone_overrides", "value")
+
+    def test_target_strict_score_out_of_range_raises(self):
+        cfg = default_config()
+        with pytest.raises(ValueError, match="Expected integer 0-100"):
+            set_config_value(cfg, "target_strict_score", "101")
+
+
+# ===========================================================================
+# unset_config_value
+# ===========================================================================
+
+
+class TestUnsetConfigValue:
+    def test_resets_to_default(self):
+        cfg = default_config()
+        cfg["review_max_age_days"] = 0
+        unset_config_value(cfg, "review_max_age_days")
+        assert cfg["review_max_age_days"] == 30
+
+    def test_unknown_key_raises(self):
+        cfg = default_config()
+        with pytest.raises(KeyError, match="Unknown config key"):
+            unset_config_value(cfg, "nonexistent")
+
+
+# ===========================================================================
+# add_ignore_pattern
+# ===========================================================================
+
+
+class TestAddIgnorePattern:
+    def test_adds_pattern(self):
+        cfg = default_config()
+        add_ignore_pattern(cfg, "smells::*::debug")
+        assert "smells::*::debug" in cfg["ignore"]
+
+    def test_deduplicates(self):
+        cfg = default_config()
+        add_ignore_pattern(cfg, "smells::*::debug")
+        add_ignore_pattern(cfg, "smells::*::debug")
+        assert cfg["ignore"].count("smells::*::debug") == 1
+
+    def test_ignore_metadata_records_note(self):
+        cfg = default_config()
+        set_ignore_metadata(
+            cfg,
+            "smells::*::debug",
+            note="Intentional migration noise",
+            added_at="2026-02-16T00:00:00Z",
+        )
+        assert cfg["ignore_metadata"]["smells::*::debug"]["note"] == "Intentional migration noise"
+
+
+# ===========================================================================
+# config_for_query
+# ===========================================================================
+
+
+class TestConfigForQuery:
+    def test_returns_all_project_scope_keys(self):
+        """query.json is a public projection of the project config.
+
+        Operator-scoped keys are dropped, not defaulted: ``trusted_plugins``
+        carries the absolute paths and sha256 of every plugin the operator
+        approved on every project, and query.json lands inside the scanned
+        tree. See ``config_for_query`` (D-7).
+        """
+        cfg = default_config()
+        q = config_for_query(cfg)
+        for key in CONFIG_SCHEMA:
+            if key in OPERATOR_SCOPE_KEYS:
+                assert key not in q, f"{key} is operator-scoped and must not ship"
+            else:
+                assert key in q
+
+    def test_reflects_values(self):
+        cfg = default_config()
+        cfg["review_max_age_days"] = 0
+        q = config_for_query(cfg)
+        assert q["review_max_age_days"] == 0
+
+
+# ===========================================================================
+# _migrate_from_state_files
+# ===========================================================================
+
+
+class TestMigrateFromStateFiles:
+    def test_migrates_ignore(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+        state_data = {
+            "version": 1,
+            "config": {"ignore": ["smells::*::debug"], "exclude": ["dist"]},
+            "issues": {},
+        }
+        state_file = state_dir / "state-python.json"
+        state_file.write_text(json.dumps(state_data))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        assert "smells::*::debug" in result.get("ignore", [])
+        assert "dist" in result.get("exclude", [])
+
+        # State file should have config key removed
+        updated_state = json.loads(state_file.read_text())
+        assert "config" not in updated_state
+
+        # Config file should be written
+        assert config_path.exists()
+
+    def test_merges_multiple_state_files(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+
+        s1 = {
+            "version": 1,
+            "config": {"ignore": ["pat1"], "exclude": ["ex1"]},
+            "issues": {},
+        }
+        s2 = {
+            "version": 1,
+            "config": {"ignore": ["pat2"], "exclude": ["ex1", "ex2"]},
+            "issues": {},
+        }
+        (state_dir / "state-python.json").write_text(json.dumps(s1))
+        (state_dir / "state-typescript.json").write_text(json.dumps(s2))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        assert "pat1" in result.get("ignore", [])
+        assert "pat2" in result.get("ignore", [])
+        assert "ex1" in result.get("exclude", [])
+        assert "ex2" in result.get("exclude", [])
+
+    def test_scalar_merge_order_is_deterministic(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+
+        state_a = {
+            "version": 1,
+            "config": {"target_strict_score": 90},
+            "issues": {},
+        }
+        state_z = {
+            "version": 1,
+            "config": {"target_strict_score": 10},
+            "issues": {},
+        }
+        (state_dir / "state-z.json").write_text(json.dumps(state_z))
+        (state_dir / "state-a.json").write_text(json.dumps(state_a))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        assert result.get("target_strict_score") == 90
+
+    def test_no_state_files_returns_empty(self, tmp_path):
+        config_path = tmp_path / "config.json"
+        result = _migrate_from_state_files(config_path)
+        assert result == {}
+
+    def test_state_without_config_key(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+        state_data = {"version": 1, "issues": {}}
+        (state_dir / "state-python.json").write_text(json.dumps(state_data))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        assert result == {}
+
+    def test_zone_overrides_merged(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+        s1 = {
+            "version": 1,
+            "config": {"zone_overrides": {"a.py": "test"}},
+            "issues": {},
+        }
+        s2 = {
+            "version": 1,
+            "config": {"zone_overrides": {"b.ts": "vendor"}},
+            "issues": {},
+        }
+        (state_dir / "state-python.json").write_text(json.dumps(s1))
+        (state_dir / "state-typescript.json").write_text(json.dumps(s2))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        overrides = result.get("zone_overrides", {})
+        assert overrides.get("a.py") == "test"
+        assert overrides.get("b.ts") == "vendor"
+
+    def test_legacy_language_keys_from_state_are_not_auto_migrated(self, tmp_path):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+        s1 = {
+            "version": 1,
+            "config": {"csharp_corroboration_min_signals": 4},
+            "issues": {},
+        }
+        s2 = {
+            "version": 1,
+            "config": {"csharp_high_fanout_threshold": 9},
+            "issues": {},
+        }
+        (state_dir / "state-csharp.json").write_text(json.dumps(s1))
+        (state_dir / "state-csharp-alt.json").write_text(json.dumps(s2))
+        config_path = state_dir / "config.json"
+
+        result = _migrate_from_state_files(config_path)
+        assert "csharp_corroboration_min_signals" not in result
+        assert "csharp_high_fanout_threshold" not in result
+
+    def test_save_failure_does_not_strip_source_state_config(
+        self, tmp_path, monkeypatch
+    ):
+        state_dir = tmp_path
+        state_dir.mkdir(exist_ok=True)
+        state_data = {
+            "version": 1,
+            "config": {"ignore": ["smells::*::debug"]},
+            "issues": {},
+        }
+        state_file = state_dir / "state-python.json"
+        state_file.write_text(json.dumps(state_data))
+        config_path = state_dir / "config.json"
+
+        def _raise_save(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(config_mod, "save_config", _raise_save)
+
+        result = _migrate_from_state_files(config_path)
+        assert "smells::*::debug" in result.get("ignore", [])
+        updated_state = json.loads(state_file.read_text())
+        assert "config" in updated_state

@@ -1,0 +1,168 @@
+"""CLI parser group builder for plan command family."""
+
+from __future__ import annotations
+
+import argparse
+
+from .parser_groups_plan_impl_sections_annotations import (
+    _add_annotation_subparsers,
+    _add_resolve_subparser,
+    _add_skip_subparsers,
+)
+from .parser_groups_plan_impl_sections_cluster import _add_cluster_subparser
+from .parser_groups_plan_impl_sections_queue_reorder import (
+    _add_promote_subparser,
+    _add_queue_subparser,
+    _add_reorder_subparser,
+)
+from .parser_groups_plan_impl_sections_triage_commit_scan import (
+    _add_commit_log_subparser,
+    _add_policy_subparser,
+    _add_repair_state_subparser,
+    _add_scan_gate_subparser,
+    _add_triage_subparser,
+)
+
+
+#: The plan subcommands whose stdout is a document, so ``--output`` has
+#: something to write. Kept in sync with ``plan.cmd``'s ``_PLAN_OUTPUT_ACTIONS``
+#: / ``_PLAN_OUTPUT_CLUSTER_ACTIONS`` by
+#: ``tests/commands/plan/test_plan_output_and_capabilities.py``.
+_PLAN_OUTPUT_SUBCOMMANDS = ("queue", "show")
+_PLAN_OUTPUT_NESTED_SUBCOMMANDS = (("cluster", "export"),)
+
+_PLAN_TRAILING_OUTPUT_HELP = (
+    "Write the report to FILE instead of stdout (refuses to overwrite "
+    "existing files). Same flag as `amussis plan --output FILE "
+    "<subcommand>`; either spelling works."
+)
+
+
+def _nested_subparser_choices(parser: argparse.ArgumentParser) -> dict:
+    """The subcommand parsers *parser* registered through ``add_subparsers``."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices
+    return {}
+
+
+def _wire_trailing_output_flag(plan_sub: argparse._SubParsersAction) -> None:
+    """Let the document subcommands accept ``--output`` after the verb.
+
+    ``--output`` is declared on the parent ``plan`` parser, so
+    ``amussis plan --output FILE queue`` works: the dispatch in ``plan.cmd``
+    captures the report and writes the artifact. But argparse never lets a
+    subparser consume its parent's option, so the spelling the help names —
+    ``amussis plan queue --output FILE`` — died at
+    ``error: unrecognized arguments: --output FILE`` (exit 2) before that
+    dispatch ever ran. All three documented sub-command spellings were
+    unreachable; only ``plan --output FILE`` (no subcommand) worked.
+
+    Each copy uses ``default=argparse.SUPPRESS``, the convention ``plan
+    repair-state`` established for ``--state``: written after the verb the copy
+    fills in ``args.output``, written before it the parent's value survives
+    untouched. One flag, one meaning, whichever position it is written in.
+    """
+    targets = [plan_sub.choices.get(name) for name in _PLAN_OUTPUT_SUBCOMMANDS]
+    for path in _PLAN_OUTPUT_NESTED_SUBCOMMANDS:
+        parser = plan_sub.choices.get(path[0])
+        if parser is not None:
+            parser = _nested_subparser_choices(parser).get(path[1])
+        targets.append(parser)
+    for parser in targets:
+        if parser is None:
+            # A renamed subcommand must not take the whole CLI down at
+            # parser-build time; the drift is caught by the contract test
+            # that pins these names against plan.cmd's output-capable sets.
+            continue
+        parser.add_argument(
+            "--output", type=str, metavar="FILE",
+            default=argparse.SUPPRESS, help=_PLAN_TRAILING_OUTPUT_HELP,
+        )
+
+
+def add_plan_parser(sub) -> None:
+    p_plan = sub.add_parser(
+        "plan",
+        help="Living plan: generate, show, resolve, skip, cluster, triage",
+        description="""\
+Manage the living plan — a persistent layer on top of the work queue.
+Track custom ordering, clusters, skips, and per-issue annotations.
+Run with no subcommand to generate a full prioritized markdown plan.""",
+        epilog="""\
+typical workflow:
+  amussis scan                       # detect issues
+  amussis plan                       # full prioritized markdown
+  amussis plan queue                 # compact table of execution items
+  amussis plan cluster create ...    # group related issues
+  amussis plan focus <cluster>       # narrow scope
+  amussis next                       # work on the next item
+  amussis plan resolve <id> --attest .. # mark as fixed
+
+patterns (used by reorder, skip, resolve, describe, note, etc.):
+  Patterns match issues by detector, file, ID prefix, glob, or name.
+  Cluster names also work as patterns — they expand to all member IDs.
+  Examples: "security", "src/foo.py", "unused::*React*", "my-cluster"
+
+subcommands:
+  show       Show plan metadata summary
+  queue      Compact table of execution queue items
+  reset      Reset plan to empty
+  promote    Promote backlog issues or clusters into the queue
+  reorder    Reposition issues or clusters in the queue
+  resolve    Mark issues as fixed (score movement + next-step)
+  describe   Set augmented description
+  note       Set note on issues
+  skip       Skip issues (temporary/permanent/false_positive)
+  unskip     Bring skipped issues back to queue
+  protect    Hold review items out of automated triage (user-owned exclusion)
+  unprotect  Release held review items back to automated triage
+  backlog    Move deferred items to backlog (remove from plan)
+  reopen     Reopen resolved issues
+  focus      Set or clear active cluster focus
+  cluster    Manage issue clusters
+  triage     Staged triage workflow (after review)
+  scan-gate  Check or skip scan requirement for workflow items
+  commit-log Track commits and resolved issues for PR updates
+  policy     Manage project policy rules (enforced during triage and review)
+  repair-state Rebuild state.json from surviving plan metadata""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_plan.add_argument("--state", type=str, default=None, help="Path to state file")
+    p_plan.add_argument(
+        "--output", type=str, metavar="FILE",
+        help=(
+            "Write the report to file instead of stdout (refuses to overwrite "
+            "existing files). Supported by: plan (no subcommand), plan queue, "
+            "plan show, plan cluster export NAME — for the subcommand forms "
+            "the flag may be written before or after the subcommand. Every "
+            "other plan subcommand refuses this flag."
+        ),
+    )
+
+    plan_sub = p_plan.add_subparsers(dest="plan_action")
+
+    # plan show
+    plan_sub.add_parser("show", help="Show plan metadata summary")
+
+    _add_queue_subparser(plan_sub)
+
+    # plan reset
+    plan_sub.add_parser("reset", help="Reset plan to empty")
+
+    _add_promote_subparser(plan_sub)
+    _add_reorder_subparser(plan_sub)
+    _add_annotation_subparsers(plan_sub)
+    _add_skip_subparsers(plan_sub)
+    _add_resolve_subparser(plan_sub)
+    _add_cluster_subparser(plan_sub)
+    _add_triage_subparser(plan_sub)
+    _add_scan_gate_subparser(plan_sub)
+    _add_commit_log_subparser(plan_sub)
+    _add_policy_subparser(plan_sub)
+    _add_repair_state_subparser(plan_sub)
+
+    _wire_trailing_output_flag(plan_sub)
+
+
+__all__ = ["add_plan_parser"]

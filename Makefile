@@ -1,0 +1,123 @@
+.PHONY: \
+	ci \
+	check-tools \
+	setup \
+	ci-fast \
+	lint \
+	typecheck \
+	arch \
+	arch-timing \
+	ci-contracts \
+	integration-roslyn \
+	tests \
+	tests-full \
+	scan-blobs \
+	sync-docs \
+	package-smoke \
+	install-hooks \
+	install-ci-tools \
+	install-full-tools
+
+# Cross-platform helpers. `package-smoke` runs on Linux in CI and stays
+# Linux-only there; these keep it runnable from Git-bash on Windows, which is
+# the only `make` available on that platform.
+ifeq ($(OS),Windows_NT)
+VENV_BIN := Scripts
+else
+VENV_BIN := bin
+endif
+RM_RF := rm -rf
+
+# Gate targets (`check-tools`, `lint`, `typecheck`, `arch`) must run inside the
+# project venv: prepend `.venv/bin` (`.venv/Scripts` on Windows) so bare
+# `python` resolves to the venv interpreter and `LINT_IMPORTS` (a `:=` shell
+# expansion below this line) derives a real console-script path. Harmless when
+# `.venv` does not exist yet.
+export PATH := $(CURDIR)/.venv/$(VENV_BIN):$(PATH)
+
+PIP := python -m pip
+LINT_IMPORTS := $(shell python -c "import pathlib,sys; print(pathlib.Path(sys.executable).with_name('lint-imports'))")
+IMPORTLINTER_CONFIG ?= .github/importlinter.ini
+PYTEST_XML ?=
+PYTEST_XML_FLAG := $(if $(PYTEST_XML),--junitxml=$(PYTEST_XML),)
+
+sync-docs:
+	mkdir -p amussis/data/global
+	find amussis/data/global -maxdepth 1 -type f -name '*.md' -delete
+	cp docs/*.md amussis/data/global/
+
+install-hooks:
+	mkdir -p .git/hooks
+	cp .githooks/pre-commit .git/hooks/pre-commit
+	chmod +x .git/hooks/pre-commit
+	@echo "Git hooks installed."
+
+install-ci-tools: install-hooks
+	$(PIP) install --upgrade pip
+	$(PIP) install -e . pytest mypy ruff import-linter build twine pyyaml
+
+install-full-tools: install-hooks
+	$(PIP) install --upgrade pip
+	$(PIP) install -e ".[full]" pytest ruff
+
+# A check must not mutate the environment.  Gate targets depend on this;
+# `make setup` is the one target allowed to install.
+check-tools:
+	@python -c "import importlib.util as u, sys; missing=[m for m in ('pytest','ruff','mypy','build','twine','importlinter') if u.find_spec(m) is None]; sys.exit('CI tools missing: ' + ', '.join(missing) + '. Run make setup once.') if missing else None"
+
+setup: install-ci-tools
+
+lint: check-tools
+	ruff check .
+
+typecheck: check-tools
+	python -m mypy
+
+arch: check-tools
+	@if [ ! -f "$(IMPORTLINTER_CONFIG)" ]; then \
+		echo "Missing $(IMPORTLINTER_CONFIG). Add import contracts before running arch gate."; \
+		exit 1; \
+	fi
+	$(LINT_IMPORTS) --config $(IMPORTLINTER_CONFIG)
+
+# Wall-clock budgets (PLAN-B §3.3).  Deliberately not part of `arch`/`ci`: a
+# slower runner is not a defect in this repository, so this must not be able to
+# block a merge.  integration.yml runs it on a schedule.
+arch-timing: check-tools
+	pytest -q tools/arch/test_arch_timing.py
+
+ci-contracts: check-tools
+	pytest -q amussis/tests/ci/test_ci_contracts.py
+	pytest -q amussis/tests/commands/test_lifecycle_transitions.py -k "assessment_then_score_when_no_review_followup"
+
+integration-roslyn: check-tools
+	pytest -q amussis/tests/lang/csharp/test_csharp_deps.py -k "roslyn"
+
+tests: check-tools
+	pytest -q $(PYTEST_XML_FLAG)
+
+tests-full: check-tools
+	pytest -q $(PYTEST_XML_FLAG)
+
+# Binaries, archives and encoded payloads. Standard library only: the CI job
+# that runs this installs nothing first, so a third-party scanner could not.
+scan-blobs:
+	python .github/scripts/scan_blobs.py --all
+
+package-smoke: check-tools
+	$(RM_RF) dist .pkg-smoke
+	python -m build
+	twine check dist/*
+	python -m venv .pkg-smoke
+	. .pkg-smoke/$(VENV_BIN)/activate && \
+		python -m pip install --upgrade pip && \
+		WHEEL=$$(python -c "import glob,os; print(max(glob.glob('dist/amussis-*.whl'), key=os.path.getmtime))") && \
+		python -m pip install "$$WHEEL[full]" && \
+		python -c "from importlib.resources import files; from pathlib import Path; docs=Path('docs'); bundled=files('amussis.data.global'); names=sorted(p.name for p in docs.glob('*.md')); assert names; missing=[name for name in names if not bundled.joinpath(name).is_file()]; assert not missing, f'missing bundled docs: {missing}'; mismatched=[name for name in names if bundled.joinpath(name).read_text(encoding='utf-8') != (docs / name).read_text(encoding='utf-8')]; assert not mismatched, f'mismatched bundled docs: {mismatched}'" && \
+		python -c "import importlib.metadata as m,sys; extras=set(m.metadata('amussis').get_all('Provides-Extra') or []); required={'full','treesitter','python-security','scorecard'}; missing=required-extras; print('missing extras metadata:', sorted(missing)) if missing else None; sys.exit(1 if missing else 0)" && \
+		amussis --help > /dev/null
+	$(RM_RF) .pkg-smoke
+
+ci-fast: lint typecheck arch ci-contracts tests
+
+ci: ci-fast tests-full package-smoke

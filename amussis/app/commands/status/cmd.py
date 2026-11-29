@@ -1,0 +1,294 @@
+"""status command: score dashboard with per-tier progress."""
+
+from __future__ import annotations
+
+import argparse
+
+from amussis.app.commands.helpers.by_language import (
+    aggregate_language_scores,
+    detect_present_languages,
+    language_score_row,
+    language_state_path,
+)
+from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.state import (
+    ScanRequiredError,
+    require_issue_inventory,
+)
+from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
+from amussis.base.discovery.paths import get_project_root
+from amussis.base.exception_sets import CommandError
+from amussis.base.output.emit import emit_document
+from amussis.base.output.terminal import colorize
+from amussis.base.rounding import display_score
+from amussis.engine._state.filtering import open_scope_breakdown
+from amussis.engine._scoring.results.core import compute_health_breakdown
+from amussis.engine._state.schema import work_items_of
+from amussis.engine.planning.scorecard_projection import (
+    scorecard_dimensions_payload,
+)
+from amussis.state_scoring import measured_score_snapshot, suppression_metrics
+from amussis.state_io import load_state
+
+from .flow import render_terminal_status
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    """Show score dashboard."""
+    if getattr(args, "by_language", False):
+        _cmd_status_by_language(args)
+        return
+    runtime = command_runtime(args)
+    state = runtime.state
+    config = runtime.config
+
+    json_mode = bool(getattr(args, "json", False))
+    # The gate runs before anything is rendered, and it runs for the JSON form
+    # too: a request for machine output has to learn the same "no scan yet"
+    # condition a human does, with the same exit code.
+    _require_scan_inventory(state, json_mode=json_mode)
+
+    stats = coerce_mapping(state.get("stats"))
+    dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
+    scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)
+    subjective_measures = [row for row in scorecard_dims if row.get("subjective")]
+    suppression = suppression_metrics(state)
+
+    if json_mode:
+        emit_document(
+            _status_json_payload(
+                state,
+                stats,
+                dim_scores,
+                scorecard_dims,
+                subjective_measures,
+                suppression,
+            )
+        )
+        return
+
+    render_terminal_status(
+        args,
+        state=state,
+        config=config,
+        stats=stats,
+        dim_scores=dim_scores,
+        scorecard_dims=scorecard_dims,
+        subjective_measures=subjective_measures,
+        suppression=suppression,
+    )
+
+
+def _require_scan_inventory(state: dict, *, json_mode: bool) -> None:
+    """Refuse a status request when no scan has produced an issue inventory.
+
+    Both output forms share this one gate, so ``status --json`` cannot answer
+    an unscanned project with exit ``0`` and a payload of nulls -- a shape a
+    script cannot tell from "scanned, measured nothing". The refusal is
+    ``ScanRequiredError``: exit ``3`` (blocked), the remedy on stderr.
+
+    In JSON mode the refusal is also written to stdout as a JSON document, so
+    ``status --json | jq`` stays parseable and can read *why* the request was
+    refused; the prose remedy still reaches stderr through the
+    ``CommandError`` funnel.
+    """
+    try:
+        require_issue_inventory(state)
+    except ScanRequiredError as exc:
+        if json_mode:
+            emit_document(_status_error_payload(exc))
+        raise
+
+
+def _status_error_payload(exc: CommandError) -> dict[str, object]:
+    """The machine-readable refusal for a JSON status request.
+
+    ``{"error": {"code", "exit_code", "message", "details"}}`` -- the shape
+    ``CommandError.code`` and ``CommandError.details`` exist for. A JSON
+    consumer reads the reason as data instead of prose, and the exit code
+    says the same thing to a wrapper that never reads stdout.
+    """
+    return {
+        "error": {
+            "code": exc.code,
+            "exit_code": exc.exit_code,
+            "message": exc.message,
+            "details": dict(exc.details),
+        }
+    }
+
+
+def _fmt(value: object) -> str:
+    """One decimal for a measured score, ``n/a`` for a language never scored.
+
+    A language state can exist with no score at all (its scan was interrupted
+    before scoring, or it has never been scored since the last reset). Printing
+    ``0.0`` there claims the language scored zero; printing ``n/a`` says what is
+    true, and matches the ``n/a`` the single-language dashboard shows.
+
+    ``display_score`` is idempotent on the already-rounded aggregate path and
+    keeps a legacy per-language ``99.96`` from printing ``100.0`` — the single
+    number an agent scanning this row would never question.
+    """
+    number = coerce_percent(value)
+    return "n/a" if number is None else f"{display_score(number):.1f}"
+
+def _fmt_count(value: object) -> str:
+    """A persisted count as text, or ``n/a`` when it is unreadable.
+
+    ``row["open"]`` and ``row["scan_count"]`` arrive through ``coerce_count``;
+    printing the raw value rendered ``None``/``abc`` mid-sentence.
+    """
+    count = coerce_count(value)
+    return "n/a" if count is None else str(count)
+
+def _cmd_status_by_language(args: argparse.Namespace) -> None:
+    project_root = get_project_root()
+    languages = detect_present_languages(project_root)
+    rows = []
+    for lang_name in languages:
+        path = language_state_path(lang_name)
+        if not path.exists():
+            continue
+        state = load_state(path)
+        rows.append(language_score_row(lang_name, state))
+
+    if not rows:
+        # Same refusal as plain ``status`` on a never-scanned project, and the
+        # same remedy. It used to print the remedy to stdout and exit 0, so an
+        # agent polling ``status --by-language`` could not tell "nothing has
+        # been scanned" from "nothing is wrong". An empty ``{"languages": []}``
+        # payload is the same confusion in JSON clothing: unlike ``status
+        # --json``, which returns a real state payload, there is nothing here
+        # to return.
+        refusal = ScanRequiredError(
+            "No per-language scans yet. Run: amussis scan --by-language"
+        )
+        if getattr(args, "json", False):
+            # The JSON form owes its caller a document, not prose: the same
+            # refusal, readable by a script.
+            emit_document(_status_error_payload(refusal))
+        raise refusal
+
+    aggregate = aggregate_language_scores(rows)
+    if getattr(args, "json", False):
+        emit_document(_by_language_json_payload(rows, aggregate))
+        return
+
+    print(colorize("\nAmussis Status by Language\n", "bold"))
+    print(colorize("  Aggregate: equal-weight average over scanned language states", "dim"))
+    if aggregate:
+        print(
+            f"  Overall {_fmt(aggregate['overall_score'])} | "
+            f"Strict {_fmt(aggregate['strict_score'])} | "
+            f"Open {_fmt_count(aggregate['open'])}"
+        )
+    print()
+    for row in rows:
+        print(
+            f"  {row['language']}: overall {_fmt(row['overall_score'])}, "
+            f"strict {_fmt(row['strict_score'])}, open {_fmt_count(row['open'])}, "
+            f"scans {_fmt_count(row['scan_count'])}"
+        )
+
+
+def _status_envelope(**values: object) -> dict[str, object]:
+    """Build the one status envelope: every key present, values filled in.
+
+    ``status --json`` and ``status --by-language --json`` answer with the
+    same key set, so a consumer reads one shape and never has to branch on
+    the flag it passed. A key that does not apply to a form keeps its empty
+    value (``{}``/``[]``/``None``) instead of disappearing, so "not measured"
+    and "not in this form" are both visible in the document.
+    """
+    payload: dict[str, object] = {
+        "overall_score": None,
+        "objective_score": None,
+        "strict_score": None,
+        "verified_strict_score": None,
+        "dimension_scores": {},
+        "score_breakdown": None,
+        "scorecard_dimensions": [],
+        "subjective_measures": [],
+        "potentials": None,
+        "codebase_metrics": None,
+        "stats": {},
+        "open_scope": None,
+        "suppression": {},
+        "scan_count": None,
+        "last_scan": None,
+        "scan_metadata": None,
+        "languages": [],
+        "aggregate": None,
+    }
+    payload.update(values)
+    return payload
+
+
+def _status_json_payload(
+    state: dict,
+    stats: dict,
+    dim_scores: dict,
+    scorecard_dims: list[dict],
+    subjective_measures: list[dict],
+    suppression: dict,
+) -> dict:
+    scores = measured_score_snapshot(state)
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    open_scope = (
+        open_scope_breakdown(issues, state.get("scan_path"))
+        if isinstance(issues, dict)
+        else None
+    )
+    return _status_envelope(
+        overall_score=scores.overall,
+        objective_score=scores.objective,
+        strict_score=scores.strict,
+        verified_strict_score=scores.verified,
+        dimension_scores=dim_scores,
+        score_breakdown=compute_health_breakdown(dim_scores) if dim_scores else None,
+        scorecard_dimensions=scorecard_dims,
+        subjective_measures=subjective_measures,
+        potentials=state.get("potentials"),
+        codebase_metrics=state.get("codebase_metrics"),
+        stats=stats,
+        open_scope=open_scope,
+        suppression=suppression,
+        scan_count=state.get("scan_count", 0),
+        last_scan=state.get("last_scan"),
+        scan_metadata=coerce_mapping(state.get("scan_metadata")),
+        # The plain form is one project's state, not a per-language breakdown:
+        # both keys are present and empty so a consumer can read one envelope.
+        languages=[],
+        aggregate=None,
+    )
+
+
+def _by_language_json_payload(
+    rows: list[dict[str, object]],
+    aggregate: dict[str, object] | None,
+) -> dict[str, object]:
+    """The per-language form of the one envelope.
+
+    The score keys carry the equal-weight aggregate over the scanned language
+    states, so ``overall_score`` means the same thing in both forms: the score
+    of the thing the command is about. The single-state detail keys are empty
+    here because there is no single state behind this view -- the per-language
+    rows live under ``languages`` and the aggregate beside them.
+
+    ``stats`` carries the one count the aggregate knows (the open issues
+    across the scanned languages), so ``stats["open"]`` reads the same in
+    both forms.
+    """
+    scores: dict[str, object] = aggregate or {}
+    return _status_envelope(
+        overall_score=scores.get("overall_score"),
+        objective_score=scores.get("objective_score"),
+        strict_score=scores.get("strict_score"),
+        verified_strict_score=scores.get("verified_strict_score"),
+        stats={"open": scores.get("open")} if aggregate else {},
+        languages=rows,
+        aggregate=aggregate,
+    )
+
+__all__ = ["cmd_status"]

@@ -1,0 +1,174 @@
+"""TypedDict model definitions for persisted state payloads."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, NotRequired, Required, TypedDict
+
+from amussis.engine._state.schema_types_issues import (
+    DimensionScore,
+    Issue,
+    WorkItem,
+    ScanHistoryEntry,
+    ScoreConfidenceDetector,
+    ScoreConfidenceModel,
+    StateStats,
+    TierStats,
+)
+from amussis.engine._state.schema_types_review import (
+    AssessmentImportAuditEntry,
+    AttestationLogEntry,
+    ConcernDismissal,
+    ContextInsight,
+    DimensionContext,
+    IgnoreIntegrityModel,
+    LangCapability,
+    ReviewCacheModel,
+    SubjectiveAssessment,
+    SubjectiveAssessmentJudgment,
+    SubjectiveIntegrity,
+)
+if TYPE_CHECKING:
+    # Annotation-only import: ``from __future__ import annotations`` keeps these
+    # as strings, so the engine layer never loads ``languages.framework`` at
+    # runtime.  Module-scope import here was one of the two edges holding the
+    # 39-module cross-layer cycle open (PLAN-B §2.2 S2a).
+    from amussis.languages.framework import ScanCoverageRecord
+
+
+class ScanMetadataModel(TypedDict, total=False):
+    source: Required[str]
+    # Legacy persisted inputs may still include these derived flags. Canonical
+    # normalized payloads derive capabilities from ``source`` instead.
+    inventory_available: NotRequired[bool]
+    metrics_available: NotRequired[bool]
+    plan_queue_available: bool
+    reconstructed_issue_count: int
+
+
+class ScoringIntegrity(TypedDict, total=False):
+    """Whether the last score computation had to synthesize denominators.
+
+    ``degraded`` is True when at least one detector reported failing findings
+    but no denominator (``potential <= 0``), so its pass rate could not be
+    computed and a lower-bound denominator was substituted.
+
+    The substituted denominator is a lower bound on the checks that ran, in the
+    detector's own unit, so the resulting pass rate is a *lower* bound on the
+    true one (pessimistic) for every class: the checks that ran are never fewer
+    than the findings they produced. It is **not** generally 0%: the numerator
+    is the confidence-weighted failure sum (``detection._issue_weight``: 1.0
+    for high, 0.7 for medium and for an absent confidence, 0.3 for low), so ``N``
+    findings of weight ``w`` score ``1 - mean(w)`` — 0% only when every
+    finding is high-confidence, 30% at the default, 70% for low-confidence
+    findings. That is the same discount the numerator gets everywhere else, so
+    the synthesizer must not bypass it.
+
+    The unit depends on the detector class, and always matches the unit that
+    detector's *own* potential is published in, so a scan that lost its
+    denominator still scores on the scale a scan that kept it uses:
+
+    * check-based detectors: one unit per counted finding.
+    * file-based detectors: one unit per *file* — the number of distinct files
+      carrying a counted finding, never a raw finding count, because their
+      numerator is capped per file (``detection._FILE_CAP_*``).
+    * loc-weighted file-based detectors (``DetectorScoringPolicy.use_loc_weight``,
+      e.g. ``test_coverage``) are the one class charged in a loc unit: the sum
+      of each finding-file's real loc weight (``detection._loc_file_weight``),
+      which matches their loc-weighted numerator. No other file-based detector
+      may be charged that way — its numerator is not loc-weighted, so a loc
+      denominator would read *optimistic*.
+
+    The guarantee that holds in every case is the one that matters: the
+    detector can never report a perfect 100 while it has open findings.
+
+    ``_scoring.state_integration._synthesize_denominators`` performs the
+    substitution; keep the two descriptions in step.
+    """
+
+    degraded: bool
+    unscored_detectors: dict[str, int]
+    reason: str
+
+
+class StateModel(TypedDict, total=False):
+    version: Required[int]
+    created: Required[str]
+    last_scan: Required[str | None]
+    scan_count: Required[int]
+    overall_score: Required[float]
+    objective_score: Required[float]
+    strict_score: Required[float]
+    verified_strict_score: Required[float]
+    stats: Required[StateStats]
+    work_items: Required[dict[str, WorkItem]]
+    issues: NotRequired[dict[str, WorkItem]]
+    dimension_scores: dict[str, DimensionScore]
+    scan_path: str | None
+    tool_hash: str
+    tool_version: str
+    scan_completeness: dict[str, str]
+    potentials: dict[str, dict[str, int]]
+    codebase_metrics: dict[str, dict[str, Any]]
+    scan_coverage: dict[str, ScanCoverageRecord]
+    score_confidence: ScoreConfidenceModel
+    scoring_integrity: ScoringIntegrity
+    scan_history: list[ScanHistoryEntry]
+    lang_capabilities: dict[str, LangCapability]
+    zone_distribution: dict[str, int]
+    review_cache: ReviewCacheModel
+    reminder_history: dict[str, int]
+    ignore_integrity: IgnoreIntegrityModel
+    config: dict[str, Any]
+    lang: str
+    subjective_integrity: Required[SubjectiveIntegrity]
+    subjective_assessments: Required[dict[str, SubjectiveAssessment]]
+    assessment_import_audit: list[AssessmentImportAuditEntry]
+    attestation_log: list[AttestationLogEntry]
+    concern_dismissals: dict[str, ConcernDismissal]
+    dimension_contexts: dict[str, DimensionContext]
+    _plan_start_scores_for_reveal: dict[str, Any]
+    scan_metadata: Required[ScanMetadataModel]
+
+
+class ScanDiff(TypedDict):
+    new: int
+    auto_resolved: int
+    reopened: int
+    total_current: int
+    suspect_detectors: list[str]
+    chronic_reopeners: list[dict]
+    skipped_other_lang: int
+    resolved_out_of_scope: int
+    ignored: int
+    ignore_patterns: int
+    raw_issues: int
+    suppressed_pct: float
+    skipped: NotRequired[int]
+    skipped_details: NotRequired[list[dict]]
+
+
+__all__ = [
+    "ConcernDismissal",
+    "ContextInsight",
+    "DimensionContext",
+    "AssessmentImportAuditEntry",
+    "AttestationLogEntry",
+    "Issue",
+    "WorkItem",
+    "TierStats",
+    "StateStats",
+    "DimensionScore",
+    "ScoreConfidenceDetector",
+    "ScoreConfidenceModel",
+    "ScanHistoryEntry",
+    "SubjectiveAssessment",
+    "SubjectiveAssessmentJudgment",
+    "SubjectiveIntegrity",
+    "LangCapability",
+    "ReviewCacheModel",
+    "IgnoreIntegrityModel",
+    "ScanMetadataModel",
+    "ScoringIntegrity",
+    "StateModel",
+    "ScanDiff",
+]

@@ -1,0 +1,839 @@
+"""Regression tests for the per-test state-directory sandbox.
+
+Without the autouse ``isolated_state_directory`` fixture these paths resolve to
+the developer's own ``.amussis/`` and command-level tests write real user
+state.  Each assertion here is one of the resolutions that used to leak.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from amussis.base.runtime_state import RuntimeContext, runtime_scope
+from amussis.base.search.query_paths import query_file_path
+from amussis.engine._state.progression import append_progression_event, progression_path
+from amussis.state_io import get_state_dir, get_state_file
+from amussis.tests import _hermetic_state
+from amussis.tests._hermetic_state import (
+    REPO_ROOT,
+    REPO_STATE_DIR,
+    StateWriteViolation,
+)
+
+#: Production sites that build a ``.amussis`` path without the sandbox.
+#:
+#: Only *path constructions* are considered (see
+#: :func:`_production_literal_sites`) — ``x / ".amussis"`` and
+#: ``Path(".amussis/...")``, not every string constant — so this list is the
+#: whole decision surface: three entries, not a text inventory of every
+#: docstring and help string.
+_ALLOWED_LITERAL_SITES: dict[str, set[str]] = {
+    # Plugin directory is operator-scoped: read for trust decisions and written
+    # only by ``plugins --trust``, never by the state layer.
+    "amussis/app/commands/plugins.py": {"_default_plugins_dir", "_plugins_list"},
+    # Triage run artifacts are built from a documented ``repo_root`` parameter,
+    # not the ambient root, so root-sandboxing cannot reach them; the write
+    # guard covers the in-process write.
+    "amussis/app/runners/triage/orchestrator_codex_pipeline.py": {
+        "run_codex_pipeline"
+    },
+    # The symlinked-state-directory check must observe the *real* project
+    # directory: a sandboxed root always resolves inside the sandbox, so the
+    # refusal could never see the link it exists to refuse.  It reads only
+    # (``is_symlink``/``resolve``/``scandir``) and refuses before anything is
+    # written; the in-process write guard still covers a regression that turns
+    # it into a writer.  ``_explicit_state_escapes_pre_anchor`` is the same
+    # security boundary in pure comparison form: it never opens the path, and
+    # sandboxing it would hide precisely the scanned-tree spelling it must
+    # judge.  The two layers of the gate are split so the top-level entry check
+    # can run ahead of the ``--state`` spelling check: both still read only,
+    # and the nested layer walks the real state tree for the same reason.
+    "amussis/cli.py": {
+        "_explicit_state_escapes_pre_anchor",
+        "_refuse_nested_state_entries",
+        "_refuse_untrusted_state_top_level",
+    },
+}
+
+#: Callables that turn a ``.amussis/...`` string into a path.
+_PATH_CONSTRUCTORS = frozenset(
+    {"Path", "PurePath", "PosixPath", "WindowsPath", "join", "abspath", "realpath"}
+)
+
+
+def _names_state_directory(node: ast.AST) -> bool:
+    """True when *node* is a constant spelling the state directory itself."""
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and (
+            node.value == ".amussis"
+            or node.value.startswith((".amussis/", ".amussis\\"))
+        )
+    )
+
+
+def _fstring_names_state_directory(node: ast.JoinedStr) -> bool:
+    """True when a literal part of *node* is ``/.amussis`` or below.
+
+    ``f"{root}/.amussis/plan.json"`` is an ``ast.JoinedStr``, so neither the
+    ``BinOp`` nor the ``Call`` branch sees it -- the same blind spot that hid
+    ``viz._cmd_viz``.  Only a leading ``/`` is stripped: a message that merely
+    *mentions* the directory does not become a construction.
+    """
+    for value in node.values:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            text = value.value.lstrip("/")
+            if text == ".amussis" or text.startswith((".amussis/", ".amussis\\")):
+                return True
+    return False
+
+
+def _builds_state_path(node: ast.AST) -> bool:
+    """True for ``x / ".amussis"`` and ``Path(".amussis/...")`` forms.
+
+    Matching only the ``/`` join left a real construction invisible:
+    ``app/commands/viz.py`` does ``Path(getattr(args, "output", None) or
+    ".amussis/treemap.html")``.  The write guard catches the write, so it
+    cannot corrupt state, but a test driving ``viz`` without ``--output``
+    fails instead of being isolated -- that is a gap, not a safety net.
+    """
+    if isinstance(node, ast.JoinedStr):
+        return _fstring_names_state_directory(node)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return any(_names_state_directory(side) for side in (node.left, node.right))
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    name = (
+        func.id
+        if isinstance(func, ast.Name)
+        else func.attr
+        if isinstance(func, ast.Attribute)
+        else None
+    )
+    if name not in _PATH_CONSTRUCTORS:
+        return False
+    return any(
+        _names_state_directory(inner)
+        for argument in node.args
+        for inner in ast.walk(argument)
+    )
+
+
+def _first_expression(source: str) -> ast.AST:
+    """Parse *source* and return its single expression statement's value."""
+    statement = ast.parse(source).body[0]
+    assert isinstance(statement, ast.Expr), f"expected an expression: {source}"
+    return statement.value
+
+def test_builds_state_path_sees_fstring_constructions() -> None:
+    """An f-string path is a construction, a sentence mentioning one is not.
+
+    ``f"{root}/.amussis/plan.json"`` parses as ``ast.JoinedStr``, which the
+    ``BinOp`` and ``Call`` branches both miss -- the blind spot that already hid
+    ``viz._cmd_viz``.  The predicate must catch it without flagging help text
+    that merely names the directory, or the ratchet's allowlist fills with
+    docstrings.
+    """
+    assert _builds_state_path(_first_expression('f"{root}/.amussis/plan.json"'))
+    assert not _builds_state_path(_first_expression('f"wrote nothing to .amussis yet"'))
+
+
+def _production_literal_sites() -> set[tuple[str, str]]:
+    """``(file, enclosing scope)`` for every production state-directory path.
+
+    Matching only the *path construction* is what makes this a usable ratchet: a
+    bare substring search over string constants returns 45 sites, of which 35
+    are docstrings and CLI help text.  ``x / ".amussis"`` and
+    ``Path(".amussis/...")`` are the constructions that actually name the
+    directory.
+    """
+    sites: set[tuple[str, str]] = set()
+    # ``REPO_ROOT``, not ``REPO_STATE_DIR.parent``: the latter is the *resolved*
+    # state directory's parent, so with a symlinked ``.amussis`` it points at
+    # the link target's parent and this scan finds no files at all.
+    package = REPO_ROOT / "amussis"
+    for path in sorted(package.rglob("*.py")):
+        relative = path.relative_to(package.parent).as_posix()
+        if "/tests/" in f"/{relative}" or path.name == "conftest.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if _builds_state_path(node):
+                sites.add((relative, _enclosing_scope(tree, node)))
+    return sites
+
+def _enclosing_scope(tree: ast.AST, target: ast.AST) -> str:
+    """Return the dotted name of the innermost def/class holding *target*."""
+    best: tuple[int, str] = (-1, "<module>")
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            continue
+        for child in ast.walk(node):
+            if child is target:
+                span = sum(1 for _ in ast.walk(node))
+                if best[0] == -1 or span < best[0]:
+                    best = (span, node.name)
+                break
+    return best[1]
+
+def _module_source_path(module_name: str) -> str:
+    """Repo-relative source path of *module_name* (packages map to ``__init__``)."""
+    module = importlib.import_module(module_name)
+    source_file = module.__file__
+    if source_file is None:
+        raise AssertionError(f"{module_name} is not a file-backed module")
+    source = Path(source_file).resolve()
+    # Same anchor as ``_production_literal_sites``: ``REPO_STATE_DIR.parent``
+    # moves with a symlinked ``.amussis`` and makes this raise ``ValueError``.
+    return source.relative_to(REPO_ROOT).as_posix()
+
+def _sandboxed_sites() -> set[tuple[str, str]]:
+    """Every ``(module_path, scope)`` the sandbox actually covers.
+
+    Derived from the registries, never restated: a hardcoded second copy drifts
+    out of lockstep the moment a resolver is added (that is how
+    ``discovery.load_all`` was missed once already).
+    """
+    sites = {
+        (_module_source_path(module), attribute)
+        for module, attribute in _hermetic_state.STATE_PATH_RESOLVERS
+    }
+    # A root-sandboxed module has *every* ``.amussis`` construction in it
+    # covered, because the wrapper moves the root the module builds from.
+    root_paths = {
+        _module_source_path(module) for module in _hermetic_state.STATE_ROOT_MODULES
+    }
+    sites |= {
+        (site_module, scope)
+        for site_module, scope in _production_literal_sites()
+        if site_module in root_paths
+    }
+    return sites
+
+def test_every_state_directory_literal_is_sandboxed_or_explicitly_allowed() -> None:
+    """A new ``.amussis`` path construction must be classified here.
+
+    The sandbox moves the resolvers in
+    ``amussis/tests/_hermetic_state.py:STATE_PATH_RESOLVERS``; anything that
+    builds the path inline escapes it.  This ratchet forces the author of a new
+    site to either route it through a resolver or record the decision, instead
+    of silently reintroducing the leak this suite was fixed for.
+    """
+    allowed = {
+        (module, scope)
+        for module, scopes in _ALLOWED_LITERAL_SITES.items()
+        for scope in scopes
+    }
+    unexpected = sorted(_production_literal_sites() - allowed - _sandboxed_sites())
+    assert unexpected == [], (
+        "new .amussis path construction(s) not covered by the test sandbox:\n"
+        + "\n".join(f"  {module} :: {scope}" for module, scope in unexpected)
+        + "\nRoute the path through a resolver in "
+        "amussis/tests/_hermetic_state.py:STATE_PATH_RESOLVERS (or add the "
+        "module to STATE_ROOT_MODULES), or record the decision in "
+        "_ALLOWED_LITERAL_SITES."
+    )
+
+def test_root_modules_import_get_project_root_unaliased() -> None:
+    """Root sandboxing is name-keyed, so an ``as`` alias would escape it.
+
+    ``install_state_sandbox`` rebinds ``module.get_project_root``.  A root
+    module that imported it as ``get_project_root as _root`` would keep calling
+    the real function while ``_sandboxed_sites()`` still marked every site in
+    that module covered -- the same aliasing hole P2 closed for the resolvers,
+    left open on the root side.  Pinning the import shape keeps it closed
+    without a general identity rebind, which would need every root module's
+    private call sites enumerated.
+    """
+    aliased: list[str] = []
+    for module_name in _hermetic_state.STATE_ROOT_MODULES:
+        source_file = importlib.import_module(module_name).__file__
+        assert source_file is not None, f"{module_name} is not file-backed"
+        source = Path(source_file).read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            for alias in node.names:
+                if alias.name == "get_project_root" and alias.asname:
+                    aliased.append(f"{module_name} :: {alias.asname}")
+    assert aliased == [], (
+        "root modules must import get_project_root unaliased so the sandbox can "
+        "rebind it:\n" + "\n".join(f"  {site}" for site in aliased)
+    )
+
+def test_ratchet_anchors_on_the_repo_root_not_the_state_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ratchet must still find the tree when ``.amussis`` is a symlink.
+
+    ``REPO_STATE_DIR`` is the *resolved* state directory, so its ``.parent`` is
+    the link target's parent -- not the checkout -- on exactly the layout the
+    P1 fix supports.  Anchoring the scan there made ``rglob`` return nothing
+    (a vacuous pass) and ``_module_source_path`` raise ``ValueError``.
+    """
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    # Patch *this* module's binding: ``_production_literal_sites`` and
+    # ``_module_source_path`` read the name imported at module scope, so
+    # patching ``_hermetic_state.REPO_STATE_DIR`` would not reach them.
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "REPO_STATE_DIR",
+        (elsewhere / ".amussis").resolve(),
+    )
+
+    sites = _production_literal_sites()
+    assert sites, "the ratchet scanned the wrong tree and found nothing"
+    assert _module_source_path("amussis.app.commands.viz") == (
+        "amussis/app/commands/viz.py"
+    )
+
+def test_state_dir_resolves_inside_the_sandbox(tmp_path: Path) -> None:
+    state_dir = get_state_dir()
+    assert state_dir == tmp_path / ".amussis"
+    assert not state_dir.resolve().is_relative_to(REPO_STATE_DIR)
+
+def test_plan_progression_and_query_defaults_follow_the_sandbox(tmp_path: Path) -> None:
+    from amussis.engine.plan_state import get_plan_file
+
+    sandbox = tmp_path / ".amussis"
+    assert get_state_file() == sandbox / "state.json"
+    assert progression_path() == sandbox / "progression.jsonl"
+    assert query_file_path() == sandbox / "query.json"
+    assert get_plan_file() == sandbox / "plan.json"
+
+def test_progression_append_lands_in_the_sandbox(tmp_path: Path) -> None:
+    """The *write* target follows the sandbox, not just the path getter.
+
+    Asserting only that the sandbox file exists would stay green if
+    ``append_progression_event`` kept its own target while ``progression_path``
+    was redirected.  The real log's size and mtime pin the actual write.
+    """
+    real_log = REPO_STATE_DIR / "progression.jsonl"
+    before = real_log.stat() if real_log.exists() else None
+
+    append_progression_event(
+        {"event_type": "sandbox_probe", "timestamp": "2026-01-01T00:00:00+00:00"}
+    )
+
+    assert (tmp_path / ".amussis" / "progression.jsonl").exists()
+    after = real_log.stat() if real_log.exists() else None
+    if before is None:
+        assert after is None, "append created the developer's real progression log"
+    else:
+        assert after is not None, "append removed the developer's real progression log"
+        assert (after.st_size, after.st_mtime_ns) == (
+            before.st_size,
+            before.st_mtime_ns,
+        ), "append wrote into the developer's real progression log"
+
+def test_config_file_resolves_inside_the_sandbox(tmp_path: Path) -> None:
+    """``load_config`` also *migrates* legacy state files, so this is a write path."""
+    from amussis.base.config import _default_config_file
+
+    assert _default_config_file() == tmp_path / ".amussis" / "config.json"
+
+def test_config_migration_writes_into_the_sandbox(tmp_path: Path) -> None:
+    """Pin the migration *write*, not just the path getter.
+
+    ``load_config`` with no ``config.json`` calls ``_migrate_from_state_files``,
+    which globs ``state-*.json`` and saves the merged config back.  Asserting
+    only ``_default_config_file()`` stays green even if that save targets the
+    real directory, because an empty sandbox finds no state file to migrate.
+    Seeding one makes the write actually happen.
+    """
+    from amussis.base.config import load_config
+
+    sandbox = tmp_path / ".amussis"
+    sandbox.mkdir()
+    (sandbox / "state-python.json").write_text(
+        json.dumps({"config": {"review_max_age_days": 7}}), encoding="utf-8"
+    )
+
+    load_config()
+
+    # ``save_config`` is a single call, so a redirect that misses the sandbox
+    # leaves this file absent -- asserting the *value* is the whole pin.  No
+    # need to stat the developer's real file: the write guard would raise on a
+    # real write first, and reading that file would be the developer-state read
+    # this work exists to remove.
+    migrated = sandbox / "config.json"
+    assert migrated.exists(), "migration did not write into the sandbox"
+    assert json.loads(migrated.read_text(encoding="utf-8"))["review_max_age_days"] == 7
+
+_ALIASED_RESOLVER_PROBE = """
+import sys
+from pathlib import Path
+
+# Bind the aliases *before* the sandbox installs.  This is the ordering that
+# broke: a module imported after the install picks up the definition site's
+# wrapper, so it works either way and hides the bug.
+from amussis.app.commands.review.batch import orchestrator
+from amussis.app.commands.review import external
+
+import amussis.tests._hermetic_state as hermetic
+
+hermetic.install_state_sandbox()
+sandbox = Path(sys.argv[1])
+hermetic.activate_state_sandbox(sandbox)
+state = sandbox / ".amussis"
+
+cases = {
+    # ``blind_packet_path`` takes a required run stamp, so the probe supplies
+    # one: what is under test is the alias *rebind* (does the call land inside
+    # the sandbox), not the file name, and a stamp keeps the stamped branch live.
+    "orchestrator._blind_packet_path": orchestrator._blind_packet_path(stamp="probe-run"),
+    "orchestrator._review_packet_dir": orchestrator._review_packet_dir(),
+    "orchestrator._subagent_runs_dir": orchestrator._subagent_runs_dir(),
+    "external._blind_packet_path": external._blind_packet_path(stamp="probe-run"),
+    "external._review_packet_dir": external._review_packet_dir(),
+    "external._external_session_root": external._external_session_root(),
+}
+bad = {name: str(value) for name, value in cases.items() if not value.is_relative_to(state)}
+assert not bad, bad
+print("OK")
+"""
+
+def test_aliased_resolver_imports_follow_the_sandbox(tmp_path: Path) -> None:
+    """``from x import f as _f`` must be rebound too, not just ``import f``.
+
+    ``review/batch/orchestrator.py`` and ``review/external.py`` import the
+    review-path resolvers under private aliases.  Keying the rebind on the
+    attribute *name* left those modules calling the real functions, so their
+    writes went to the developer's ``.amussis/``.
+
+    Runs in a subprocess because the ordering is the whole point: modules
+    imported *after* ``install_state_sandbox`` inherit the wrapper from the
+    definition site and pass even with the name-keyed bug.  Only a process that
+    imports them first reproduces it.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", _ALIASED_RESOLVER_PROBE, str(tmp_path)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK", result.stdout
+
+@pytest.fixture
+def fake_state_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Point the guard at a throwaway directory instead of the checkout's.
+
+    ``.amussis/`` is gitignored, so it does not exist on a clean checkout and
+    a guard test that assumed it would pass only in a developer's working tree.
+    The guard reads these two module globals at call time, so rebinding them is
+    the whole seam.
+    """
+    fake = tmp_path / "fake_state"
+    fake.mkdir()
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", fake.resolve())
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR_LINK", fake)
+    return fake
+
+def test_repo_state_dir_resolves_a_symlinked_amussis(tmp_path: Path) -> None:
+    """The constant itself must be fully resolved, not just the comparisons.
+
+    Loading a copy of the module from a fake checkout whose ``.amussis`` is a
+    symlink is the only way to observe this: in a real checkout the directory is
+    not a link, so every assertion on the live constant passes either way.  With
+    the pre-fix definition (``... / ".amussis"``, unresolved) the first
+    assertion below fails, which is exactly the state that disabled both layers.
+    """
+    checkout = tmp_path / "checkout"
+    (checkout / "amussis" / "tests").mkdir(parents=True)
+    real_state = tmp_path / "real_state"
+    real_state.mkdir()
+    (checkout / ".amussis").symlink_to(real_state, target_is_directory=True)
+
+    module_path = checkout / "amussis" / "tests" / "_hermetic_state.py"
+    module_path.write_text(
+        Path(_hermetic_state.__file__).read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    spec = importlib.util.spec_from_file_location("_hermetic_state_probe", module_path)
+    assert spec is not None and spec.loader is not None
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+
+    assert probe.REPO_ROOT == checkout.resolve()
+    assert probe.REPO_STATE_DIR == real_state.resolve()
+    assert probe.REPO_STATE_DIR != checkout / ".amussis"
+
+def test_symlinked_state_directory_is_still_guarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``.amussis`` symlink must not disable both layers at once.
+
+    ``REPO_STATE_DIR`` used to resolve ``__file__`` but not its final
+    component.  With ``.amussis -> /elsewhere`` the constant named the link
+    while every candidate resolved to the target, so ``is_relative_to`` was
+    false: the resolver redirect passed paths through untouched *and* the guard
+    returned ``None``.  Both layers were off, and the write landed for real.
+    """
+    checkout = tmp_path / "checkout"
+    real_state = tmp_path / "real_state"
+    checkout.mkdir()
+    real_state.mkdir()
+    (checkout / ".amussis").symlink_to(real_state, target_is_directory=True)
+
+    # This is what the module computes; ``.resolve()`` is the fix under test.
+    resolved = (checkout / ".amussis").resolve()
+    assert resolved == real_state
+
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", resolved)
+    monkeypatch.setattr(
+        _hermetic_state, "REPO_STATE_DIR_LINK", checkout / ".amussis"
+    )
+
+    # The link spelling and the real spelling must both be recognised.
+    assert _hermetic_state._guard_target(checkout / ".amussis" / "plan.json")
+    assert _hermetic_state._guard_target(real_state / "plan.json")
+
+    # ...and an unresolved constant would have missed the target entirely: the
+    # old comparison resolved the *candidate* but not the root.
+    assert not (checkout / ".amussis" / "plan.json").resolve().is_relative_to(
+        checkout / ".amussis"
+    )
+
+def test_guard_refuses_a_chdir_relative_write(fake_state_dir: Path) -> None:
+    """A relative name after ``chdir`` names no ``.amussis`` component.
+
+    The guard's old substring pre-filter returned early for ``p-rel.txt``, so
+    ``os.chdir`` into the state directory made every relative write invisible.
+    """
+    previous = Path.cwd()
+    os.chdir(fake_state_dir)
+    try:
+        probe = Path("guard-probe-chdir.tmp")
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            probe.write_text("{}", encoding="utf-8")
+        assert not (fake_state_dir / probe).exists()
+    finally:
+        os.chdir(previous)
+
+def test_guard_refuses_a_write_through_a_symlink_alias(
+    tmp_path: Path, fake_state_dir: Path
+) -> None:
+    """An alias path carries no ``.amussis`` text but resolves into it."""
+    alias = tmp_path / "alias-realstate"
+    alias.symlink_to(fake_state_dir, target_is_directory=True)
+
+    probe = alias / "guard-probe-alias.tmp"
+    with pytest.raises(StateWriteViolation, match="writes real user state"):
+        probe.write_text("{}", encoding="utf-8")
+    assert not (fake_state_dir / probe.name).exists()
+
+def test_guard_violation_is_not_swallowed_by_except_exception(
+    fake_state_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard must not raise something production catches as routine.
+
+    ``maybe_append_entered_planning`` and ``maybe_append_execution_drain`` wrap
+    their append in ``except Exception`` and log "Failed to append ...".  With a
+    ``RuntimeError`` guard those two returned *normally* on a blocked write --
+    reporting a prevented violation as success.  A ``BaseException`` subclass
+    passes through ``except Exception`` untouched.
+    """
+    assert issubclass(StateWriteViolation, BaseException)
+    assert not issubclass(StateWriteViolation, Exception)
+
+    def write_inside_except_exception() -> None:
+        try:
+            (fake_state_dir / "plan.json").write_text("{}", encoding="utf-8")
+        except Exception:  # noqa: BLE001 - the point is that this does NOT catch it
+            return
+
+    with pytest.raises(StateWriteViolation):
+        write_inside_except_exception()
+
+    # The real wrapper, not a stand-in: this is the call site that lied.  Point
+    # its resolver at the guarded directory, which is what a leaking test did.
+    from amussis.engine._state import progression as progression_mod
+    from amussis.engine._state.progression import maybe_append_entered_planning
+
+    monkeypatch.setattr(
+        progression_mod,
+        "progression_path",
+        lambda: fake_state_dir / "progression.jsonl",
+    )
+    with pytest.raises(StateWriteViolation):
+        maybe_append_entered_planning(
+            None,
+            {"refresh_state": {"lifecycle_phase": "plan"}, "clusters": {}, "queue": []},
+            source_command="probe",
+            trigger_action="probe",
+            issue_ids=None,
+            phase_before="execute",
+        )
+
+@pytest.mark.skipif(
+    os.name != "posix", reason="dir_fd and /proc/self/fd are POSIX-only"
+)
+def test_guard_refuses_a_dir_fd_relative_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``dir_fd`` moves the real target out of the path argument.
+
+    ``os.remove("plan.json", dir_fd=<real dir fd>)`` names nothing recognisable
+    in ``args[0]``; ignoring the fd let a caller delete the real plan through
+    the guard.  The victim is created before the guard is pointed at the
+    directory, so the setup write itself is not the thing under test.
+    """
+    fake = tmp_path / "fake_state"
+    fake.mkdir()
+    victim = fake / "plan.json"
+    victim.write_text('{"real": true}', encoding="utf-8")
+
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", fake.resolve())
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR_LINK", fake)
+
+    fd = os.open(fake, os.O_RDONLY)
+    try:
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            os.remove("plan.json", dir_fd=fd)
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            os.mkdir("sub", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+    assert victim.exists(), "the guard let a dir_fd-relative delete through"
+
+def test_guard_reports_the_test_line_not_the_hook(
+    fake_state_dir: Path, tmp_path: Path
+) -> None:
+    """The reported writer must be the caller, not ``_hermetic_state.py``.
+
+    ``extract_stack()[:-2]`` left the audit hook as the innermost frame, so
+    every write issued directly from test code was reported as
+    ``_hermetic_state.py:NNN:_audit_hook`` -- a location nobody can act on.
+    """
+    with pytest.raises(StateWriteViolation) as excinfo:
+        (fake_state_dir / "probe.tmp").write_text("{}", encoding="utf-8")
+
+    message = str(excinfo.value)
+    writer = message.split("Writer:", 1)[1]
+    assert "test_hermetic_state.py" in writer
+    assert "_audit_hook" not in writer
+
+def test_state_resolution_follows_a_subdirectory_cwd(tmp_path: Path) -> None:
+    """``cd amussis && pytest tests`` must still be sandboxed.
+
+    ``get_project_root()`` is CWD-derived, so from a subdirectory production
+    resolves state to ``<checkout>/amussis/.amussis`` -- a *different*
+    directory from the checkout's own, which a static anchor alone leaves
+    unrelocated and unguarded.
+    """
+    subdirectory = REPO_ROOT / "amussis"
+    previous = Path.cwd()
+    os.chdir(subdirectory)
+    try:
+        state_dir = get_state_dir()
+        assert state_dir == tmp_path / ".amussis", (
+            "state was not relocated for a subdirectory CWD"
+        )
+        # The location production *would* have used is the guarded one.
+        assert (
+            _hermetic_state._guard_target(
+                REPO_ROOT / "amussis" / ".amussis" / "plan.json"
+            )
+            is not None
+        )
+    finally:
+        os.chdir(previous)
+
+    # A test's own root must NOT be treated as the developer's tree.
+    explicit = tmp_path / "explicit"
+    with runtime_scope(RuntimeContext(project_root=explicit)):
+        assert get_state_dir() == explicit / ".amussis"
+
+_COLLECTION_PLUGIN_PROBE = """
+import os
+import sys
+from pathlib import Path
+
+marker = Path(sys.argv[1])
+
+# The exact environment the CLI tells operators to set.
+os.environ["AMUSSIS_TRUST_PLUGINS"] = "1"
+
+import amussis.conftest as conf
+
+conf.pytest_configure(None)
+
+import amussis.tests._hermetic_state as hermetic
+
+session = hermetic._SESSION_STATE_DIR
+assert session is not None, "pytest_configure did not arm a session sandbox"
+assert os.environ.get("AMUSSIS_TRUST_PLUGINS") is None, (
+    "collection ran with the operator's trust opt-in still exported"
+)
+
+# Plant a plugin exactly where discovery will look, so this exercises the
+# execute-or-not decision rather than a missing directory.
+plugin_dir = session / "plugins"
+plugin_dir.mkdir(parents=True, exist_ok=True)
+(plugin_dir / "zz_probe.py").write_text(
+    f"open({str(marker)!r}, 'w').write('executed')\\n", encoding="utf-8"
+)
+
+from amussis.languages._framework.registry.discovery import (
+    load_all,
+    reset_runtime_state,
+)
+
+# ``load_all`` is a no-op once discovery has run in this interpreter, and the
+# imports above almost certainly triggered it. Resetting the runtime state is
+# the supported way to force a real load -- there is deliberately no
+# ``force_reload`` parameter, because a destructive reload drops every
+# spec-only language (their registration is an import-time side effect).
+reset_runtime_state()
+load_all()
+
+assert not marker.exists(), "a plugin executed during the collection phase"
+print("OK")
+"""
+
+def test_collection_phase_cannot_execute_a_user_plugin(tmp_path: Path) -> None:
+    """Plugin discovery runs at *module scope*, i.e. during collection.
+
+    Four test modules call ``load_all()`` at import time.  With
+    ``AMUSSIS_TRUST_PLUGINS=1`` exported, discovery executed
+    ``<project root>/.amussis/plugins/*.py`` -- arbitrary code out of the
+    developer's real plugin directory, under ``--collect-only``.  Fixture bodies
+    run too late to stop it, so ``pytest_configure`` arms first.
+    """
+    marker = tmp_path / "plugin-executed.marker"
+    result = subprocess.run(
+        [sys.executable, "-c", _COLLECTION_PLUGIN_PROBE, str(marker)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+        env={**os.environ, "AMUSSIS_TRUST_PLUGINS": "1"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().endswith("OK"), result.stdout
+    assert not marker.exists()
+
+def test_dynamic_state_anchor_resolves_a_symlink_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cwd-derived anchor needs the same ``.resolve()`` as the static one.
+
+    ``_state_dirs()`` adds ``<get_project_root()>/.amussis`` when the root is
+    inside the checkout.  Appending the final component *unresolved* re-opens
+    the round-one symlink hole at the new anchor: the constant names the link
+    while every candidate resolves to the target.
+    """
+    checkout = tmp_path / "checkout"
+    subdirectory = checkout / "subrepo"
+    real_state = tmp_path / "elsewhere"
+    for directory in (checkout, subdirectory, real_state):
+        directory.mkdir()
+    (checkout / ".amussis").mkdir()
+    (subdirectory / ".amussis").symlink_to(real_state, target_is_directory=True)
+
+    monkeypatch.setattr(_hermetic_state, "REPO_ROOT", checkout)
+    monkeypatch.setattr(
+        _hermetic_state, "REPO_STATE_DIR", (checkout / ".amussis").resolve()
+    )
+    monkeypatch.setattr(
+        _hermetic_state, "REPO_STATE_DIR_LINK", checkout / ".amussis"
+    )
+    monkeypatch.setattr(
+        _hermetic_state.paths, "get_project_root", lambda **_: subdirectory
+    )
+
+    state_dirs = _hermetic_state._state_dirs()
+    assert real_state.resolve() in state_dirs, (
+        "the dynamic anchor named the symlink instead of its target"
+    )
+    assert _hermetic_state._guard_target(real_state / "plan.json") is not None
+
+def test_guard_stays_armed_between_tests(tmp_path: Path) -> None:
+    """The guard must survive a test's teardown, not just its body.
+
+    ``set_guard_active(False)`` in the fixture's ``finally`` disarmed the guard
+    for the whole window between one test's teardown and the next test's setup.
+    Nothing legitimate writes there, so a write in that window is exactly the
+    silent corruption this guard exists to catch -- and it was unguarded.
+    """
+    from types import SimpleNamespace
+
+    from amussis import conftest
+
+    request = SimpleNamespace(node=SimpleNamespace(nodeid="probe::between"))
+    generator = conftest.isolated_state_directory.__wrapped__(tmp_path, request)
+    next(generator)  # run setup up to the yield
+    generator.close()  # run the fixture's finally
+
+    assert _hermetic_state._GUARD_ACTIVE is True, (
+        "the guard was disarmed between tests"
+    )
+    # The behaviour, not the label: a write in the between-tests window must
+    # still be refused.  Pinning the label string would fail on any future
+    # rename for a reason that has nothing to do with the guard.
+    with pytest.raises(StateWriteViolation):
+        _hermetic_state._check("write", REPO_STATE_DIR / "plan.json")
+
+def test_explicit_project_root_is_still_honoured(tmp_path: Path) -> None:
+    """An explicit root must pass through, even one that is not the sandbox.
+
+    ``set_project_root`` yields the same ``tmp_path`` the sandbox uses, so it
+    cannot distinguish "honoured" from "redirected" -- use a distinct subtree.
+    """
+    explicit = tmp_path / "explicit"
+    with runtime_scope(RuntimeContext(project_root=explicit)):
+        assert get_state_dir() == explicit / ".amussis"
+
+def test_selecting_the_real_project_root_still_cannot_write_real_state(
+    tmp_path: Path,
+) -> None:
+    with runtime_scope(RuntimeContext(project_root=REPO_ROOT)):
+        assert get_state_dir() == tmp_path / ".amussis"
+        assert query_file_path() == tmp_path / ".amussis" / "query.json"
+
+def test_plugin_discovery_cannot_see_the_real_plugin_directory(
+    tmp_path: Path,
+) -> None:
+    """``load_all`` executes plugins from ``<root>/.amussis/plugins``.
+
+    A test run must never import code out of the developer's real plugin
+    directory, so ``discovery``'s ``get_project_root`` is sandboxed too.
+    """
+    from amussis.languages._framework.registry import discovery
+
+    assert discovery.get_project_root() == tmp_path
+    assert discovery.get_project_root() != REPO_ROOT
+
+def test_write_guard_rejects_a_real_state_write() -> None:
+    """The guard is the safety net behind the path seam; prove it fires.
+
+    The autouse fixture already armed the guard for this test, so this does not
+    toggle it: switching it off in ``finally`` would leave the rest of the test
+    body unguarded.
+
+    The probe name cannot collide with a real artifact: if the guard ever has a
+    gap, the worst case is a stray file, not a truncated developer state file.
+    """
+    probe = REPO_STATE_DIR / "guard-probe-do-not-create.tmp"
+    assert not probe.exists()
+    with pytest.raises(StateWriteViolation, match="writes real user state"):
+        probe.write_text("{}", encoding="utf-8")
+    assert not probe.exists()

@@ -1,0 +1,265 @@
+"""M3: backup rotation must never destroy the only good copy.
+
+When the primary state file cannot be parsed, the backup is the recovery path.
+Recovery therefore preserves the corrupt primary under a quarantine name, and
+the next write refuses to promote an unparseable document over the backup.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from amussis.engine._state import persistence as state_persistence
+from amussis.engine._state.schema import CURRENT_VERSION
+from amussis.state_io import load_state, save_state
+
+
+def _item(item_id: str) -> dict[str, Any]:
+    return {
+        "id": item_id,
+        "detector": "unused_import",
+        "tier": 2,
+        "status": "open",
+        "file": "a.py",
+        "confidence": "high",
+        "summary": "s",
+    }
+
+
+def _good_state() -> dict[str, Any]:
+    return {"version": CURRENT_VERSION, "work_items": {"a": _item("a")}}
+
+
+def _quarantined(tmp_path: Path) -> list[Path]:
+    return sorted(tmp_path.glob("state.json.corrupted*"))
+
+
+def _seed_corrupt_primary(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good))
+    path.write_text("{ not json")
+    return path, backup, good
+
+
+def test_recovery_preserves_the_corrupt_primary(tmp_path: Path) -> None:
+    path, backup, good = _seed_corrupt_primary(tmp_path)
+
+    state = load_state(path)
+
+    assert "a" in state["work_items"]
+    quarantined = _quarantined(tmp_path)
+    assert quarantined
+    assert quarantined[0].read_text() == "{ not json"
+    # Recovery must not cost the backup it just read.
+    assert json.loads(backup.read_text()) == good
+
+
+def test_write_after_recovery_keeps_the_good_backup(tmp_path: Path) -> None:
+    """Criterion 3: corrupt primary -> load -> write leaves the backup intact."""
+    path, backup, good = _seed_corrupt_primary(tmp_path)
+    state = load_state(path)
+
+    save_state(state, path)
+
+    assert json.loads(backup.read_text()) == good
+    assert json.loads(path.read_text())["work_items"]["a"]["id"] == "a"
+    # The same corrupt bytes are preserved once, not once per observation.
+    assert len(_quarantined(tmp_path)) == 1
+
+
+def test_backup_rotation_refuses_an_unparseable_primary(tmp_path: Path) -> None:
+    path, backup, good = _seed_corrupt_primary(tmp_path)
+
+    assert state_persistence._take_backup_once(path) is False
+
+    assert json.loads(backup.read_text()) == good
+    quarantined = _quarantined(tmp_path)
+    assert quarantined
+    assert quarantined[0].read_text() == "{ not json"
+
+
+def test_save_with_a_corrupt_primary_writes_and_keeps_the_backup(
+    tmp_path: Path,
+) -> None:
+    """Criterion 2 without a preceding load: the write still happens."""
+    path, backup, good = _seed_corrupt_primary(tmp_path)
+    state = _good_state()
+    state["scan_count"] = 4
+
+    save_state(state, path)
+
+    assert json.loads(backup.read_text()) == good
+    assert json.loads(path.read_text())["scan_count"] == 4
+    assert _quarantined(tmp_path)
+
+
+def test_save_fails_closed_when_the_backup_cannot_be_rotated(tmp_path: Path) -> None:
+    """A directory occupying state.json.bak must stop the write, fail closed.
+
+    The backup is the recovery path: if rotation cannot replace it, saving
+    would advance the primary with no good copy left behind. The save must
+    raise before writing the new primary and leave the previous bytes alone.
+    """
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    path.write_text(json.dumps(good))
+    backup.write_text(json.dumps(good))
+    backup.unlink()
+    backup.mkdir()
+
+    before = path.read_bytes()
+    state = _good_state()
+    state["scan_count"] = 4
+
+    with pytest.raises(OSError):
+        save_state(state, path)
+
+    assert path.read_bytes() == before
+
+def test_atomic_backup_refuses_a_non_object_root(tmp_path: Path) -> None:
+    """A JSON list is still not a state document, so it must not be promoted."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    good = _good_state()
+    backup.write_text(json.dumps(good))
+    path.write_text("[1, 2, 3]")
+
+    assert state_persistence._atomic_backup(path, backup) is False
+
+    assert json.loads(backup.read_text()) == good
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows cannot fsync a directory; fsync_dir is a documented no-op there.",
+)
+def test_atomic_backup_fsyncs_the_directory(tmp_path: Path, monkeypatch) -> None:
+    """The rename must be flushed, like the primary write path already does."""
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    path.write_text(json.dumps(_good_state()))
+
+    directory_syncs: list[int] = []
+    real_fsync = os.fsync
+
+    def _spy(fd: int) -> None:
+        try:
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                directory_syncs.append(fd)
+        except OSError:
+            pass
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", _spy)
+
+    assert state_persistence._atomic_backup(path, backup) is True
+
+    assert directory_syncs, "the directory holding the backup was never flushed"
+    assert json.loads(backup.read_text()) == _good_state()
+
+
+def test_backup_temp_files_are_unique_per_write(tmp_path: Path, monkeypatch) -> None:
+    """A fixed ``.tmp`` name let two concurrent writers share one file."""
+    created: list[str] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def _spy(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        created.append(name)
+        return fd, name
+
+    monkeypatch.setattr(tempfile, "mkstemp", _spy)
+
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    path.write_text(json.dumps(_good_state()))
+    assert state_persistence._atomic_backup(path, backup) is True
+
+    path.write_text(json.dumps({"version": CURRENT_VERSION, "work_items": {}}))
+    assert state_persistence._atomic_backup(path, backup) is True
+
+    assert len(created) == 2
+    assert created[0] != created[1]
+    assert all(Path(name).parent == tmp_path for name in created)
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_an_interrupted_backup_leaves_no_temp_file(tmp_path: Path, monkeypatch) -> None:
+    """A ``KeyboardInterrupt`` mid-write must not strand the temp file.
+
+    ``except OSError`` cleaned up after a failed write but not after an
+    interrupted one — the same defect the plan backup had (see
+    ``test_plan_backup_integrity``). The stranded ``state.json.bak.<rand>.tmp``
+    then sits in the state directory forever.
+    """
+    path = tmp_path / "state.json"
+    backup = tmp_path / "state.json.bak"
+    path.write_text(json.dumps(_good_state()))
+
+    def _interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", _interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        state_persistence._atomic_backup(path, backup)
+
+    assert not list(tmp_path.glob("*.tmp"))
+    assert not backup.exists()
+
+
+def test_quarantine_copy_never_writes_through_a_symlink(tmp_path):
+    """A repo-shipped ``state.json.corrupted`` link must not be followed.
+
+    ``_quarantine_copy`` used ``Path.write_bytes`` on the quarantine name, which
+    opens the destination for writing and therefore follows a symlink: a
+    repository could ship a dangling ``state-python.json.corrupted -> ../../x``
+    and get arbitrary bytes written there by a plain ``status``.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    outside = tmp_path / "outside.txt"
+    state = state_dir / "state-python.json"
+    state.write_text("not json", encoding="utf-8")
+    (state_dir / "state-python.json.corrupted").symlink_to(outside)
+
+    preserved = state_persistence._quarantine_copy(state)
+
+    assert not outside.exists(), "the quarantine copy followed the symlink"
+    assert preserved is not None
+    assert preserved.parent == state_dir
+    assert preserved.read_text(encoding="utf-8") == "not json"
+
+
+def test_quarantine_copy_never_overwrites_a_link_target(tmp_path):
+    """A link whose target exists is skipped, not written through.
+
+    The shared name picker (``file_paths.quarantine_path``, reached through
+    ``_quarantine_copy``) tests ``candidate.exists()``, which follows the link,
+    so the occupied name is passed over and the copy lands on ``.1`` -- the
+    forensic bytes still exist and the target is untouched.
+    """
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state = state_dir / "state-python.json"
+    state.write_text("not json", encoding="utf-8")
+    inside = state_dir / "keep.json"
+    inside.write_text("do not overwrite through the link", encoding="utf-8")
+    (state_dir / "state-python.json.corrupted").symlink_to(inside)
+
+    preserved = state_persistence._quarantine_copy(state)
+
+    assert preserved is not None
+    assert preserved.name == "state-python.json.corrupted.1"
+    assert preserved.read_text(encoding="utf-8") == "not json"
+    assert inside.read_text(encoding="utf-8") == "do not overwrite through the link"

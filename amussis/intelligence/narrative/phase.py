@@ -1,0 +1,104 @@
+"""Phase detection and milestone computation."""
+
+from __future__ import annotations
+
+from amussis.state_io import StateModel
+from amussis.state_scoring import score_snapshot
+
+from ._constants import _history_strict
+from amussis.base.coercions import coerce_mapping
+
+
+def stable_strict_streak(history: list[dict], *, tolerance: float = 0.5) -> int:
+    """Return consecutive strict-score entries within tolerance of the current score."""
+    if not history:
+        return 0
+    current = _history_strict(history[-1])
+    if current is None:
+        return 0
+    streak = 0
+    for entry in reversed(history):
+        value = _history_strict(entry)
+        if value is None or abs(value - current) > tolerance:
+            break
+        streak += 1
+    return streak
+
+
+def detect_phase(history: list[dict], strict_score: float | None) -> str:
+    """Detect project phase from scan history trajectory."""
+    if not history:
+        return "first_scan"
+
+    if len(history) == 1:
+        return "first_scan"
+
+    strict = strict_score
+    if strict is None:
+        strict = _history_strict(history[-1])
+
+    # Check regression: strict dropped from previous scan
+    prev = _history_strict(history[-2])
+    curr = _history_strict(history[-1])
+    if prev is not None and curr is not None and curr < prev - 0.5:
+        return "regression"
+
+    # Check stagnation: current strict score stable within ±0.5 for 3+ scans.
+    if stable_strict_streak(history) >= 3:
+        return "stagnation"
+
+    # Early momentum: scans 2-5 with score rising — check BEFORE score thresholds
+    # so early projects get motivational framing even if score is already high
+    if len(history) <= 5:
+        first = _history_strict(history[0])
+        last = _history_strict(history[-1])
+        if first is not None and last is not None and last > first:
+            return "early_momentum"
+
+    if strict is not None:
+        if strict > 93:
+            return "maintenance"
+        if strict > 80:
+            return "refinement"
+
+    return "middle_grind"
+
+
+def detect_milestone(
+    state: StateModel, _diff: dict | None, history: list[dict],
+) -> str | None:
+    """Detect notable milestones worth celebrating."""
+    strict_score = score_snapshot(state).strict
+    stats = coerce_mapping(state.get("stats"))
+
+    # Check T1 clear
+    by_tier = coerce_mapping(stats.get("by_tier"))
+    t1_open = coerce_mapping(by_tier.get("1")).get("open", 0)
+    t2_open = coerce_mapping(by_tier.get("2")).get("open", 0)
+
+    if len(history) >= 2:
+        prev_strict = _history_strict(history[-2])
+        if prev_strict is not None and strict_score is not None:
+            # Crossed 90
+            if prev_strict < 90 and strict_score >= 90:
+                return "Crossed 90% strict!"
+            # Crossed 80
+            if prev_strict < 80 and strict_score >= 80:
+                return "Crossed 80% strict!"
+
+    if t1_open == 0 and t2_open == 0:
+        # Check if there were T1/T2 items before
+        total_t1 = sum(coerce_mapping(by_tier.get("1")).values())
+        total_t2 = sum(coerce_mapping(by_tier.get("2")).values())
+        if total_t1 + total_t2 > 0:
+            return "All T1 and T2 items cleared!"
+
+    if t1_open == 0:
+        total_t1 = sum(coerce_mapping(by_tier.get("1")).values())
+        if total_t1 > 0:
+            return "All T1 items cleared!"
+
+    if stats.get("open", 0) == 0 and stats.get("total", 0) > 0:
+        return "Zero open issues!"
+
+    return None
