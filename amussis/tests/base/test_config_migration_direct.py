@@ -32,7 +32,17 @@ def test_load_state_file_payload_rejects_non_dict_payloads(tmp_path: Path) -> No
     assert migration_mod._load_state_file_payload(path) is None
 
 
-def test_migrate_from_state_files_merges_and_strips_state_config(tmp_path: Path) -> None:
+def test_migrate_from_state_files_migrates_project_keys_and_refuses_operator_keys(
+    tmp_path: Path,
+) -> None:
+    """Legacy migration carries project-scoped keys but refuses operator-scoped ones.
+
+    ``ignore``/``exclude`` decide what the tool does, so a scanned repository's
+    value is never authority: merging them would carry the choice into
+    config.json only for ``save_config`` to strip it back out, silently losing a
+    legacy suppression the operator never reviewed. They are refused with a
+    warning instead.
+    """
     config_path = tmp_path / "config.json"
     state_file = tmp_path / "state-python.json"
     state_file.write_text(
@@ -42,6 +52,7 @@ def test_migrate_from_state_files_merges_and_strips_state_config(tmp_path: Path)
                 "config": {
                     "ignore": ["smells::*"],
                     "exclude": ["dist"],
+                    "review_max_age_days": 14,
                     "unknown_key": "drop-me",
                 },
                 "issues": {},
@@ -59,8 +70,11 @@ def test_migrate_from_state_files_merges_and_strips_state_config(tmp_path: Path)
         save_config_fn=_save_config,
     )
 
-    assert result["ignore"] == ["smells::*"]
-    assert result["exclude"] == ["dist"]
+    # Operator-scoped keys are refused, never merged.
+    assert "ignore" not in result
+    assert "exclude" not in result
+    # Project-scoped keys still migrate; unknown keys are dropped.
+    assert result["review_max_age_days"] == 14
     assert "unknown_key" not in result
     assert captured and captured[0][1] == config_path
 

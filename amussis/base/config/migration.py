@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 
 from .schema import CONFIG_SCHEMA
+from .operator import OPERATOR_SCOPE_KEYS
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.output.fallbacks import log_best_effort_failure
 
@@ -73,6 +74,20 @@ def _load_state_file_payload_cached(path: Path) -> dict | None:
 def _merge_legacy_state_config(config: dict, old_config: dict) -> None:
     for key, value in old_config.items():
         if key not in CONFIG_SCHEMA:
+            continue
+        # Operator-scoped keys decide what the tool does, so a scanned
+        # repository's value is never authority -- merging it here would carry
+        # the repository's choice into config.json only for `save_config` to
+        # strip it back out, silently destroying a legacy suppression/exclude
+        # the operator never reviewed. Refuse them like the rest of the trust
+        # model does and say so, once per key.
+        if key in OPERATOR_SCOPE_KEYS:
+            logger.warning(
+                "Ignoring operator-scoped key %r in legacy state file config: "
+                "it is not migrated. Set it deliberately with the attested "
+                "command if you reviewed it.",
+                key,
+            )
             continue
         _merge_config_value(config, key, value)
 

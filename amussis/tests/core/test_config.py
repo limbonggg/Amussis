@@ -1172,7 +1172,7 @@ class TestConfigForQuery:
 
 
 class TestMigrateFromStateFiles:
-    def test_migrates_ignore(self, tmp_path):
+    def test_operator_scoped_keys_are_refused_not_migrated(self, tmp_path):
         state_dir = tmp_path
         state_dir.mkdir(exist_ok=True)
         state_data = {
@@ -1185,15 +1185,19 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        assert "smells::*::debug" in result.get("ignore", [])
-        assert "dist" in result.get("exclude", [])
+        # ignore/exclude are operator-scoped: merging them would carry the
+        # repository's choice into config.json only for save_config to strip it
+        # back out, silently losing a suppression the operator never reviewed.
+        assert "ignore" not in result
+        assert "exclude" not in result
 
-        # State file should have config key removed
+        # Nothing project-scoped remains, so no migration happens: the state
+        # file keeps its (operator-scoped-only) config and no config.json is
+        # written. The suppression is not silently destroyed -- it is refused
+        # with a warning and left where the operator can review it.
         updated_state = json.loads(state_file.read_text())
-        assert "config" not in updated_state
-
-        # Config file should be written
-        assert config_path.exists()
+        assert "config" in updated_state
+        assert not config_path.exists()
 
     def test_merges_multiple_state_files(self, tmp_path):
         state_dir = tmp_path
@@ -1201,12 +1205,12 @@ class TestMigrateFromStateFiles:
 
         s1 = {
             "version": 1,
-            "config": {"ignore": ["pat1"], "exclude": ["ex1"]},
+            "config": {"test_roots": ["pat1"], "review_batch_max_files": 40},
             "issues": {},
         }
         s2 = {
             "version": 1,
-            "config": {"ignore": ["pat2"], "exclude": ["ex1", "ex2"]},
+            "config": {"test_roots": ["pat2"], "review_batch_max_files": 80},
             "issues": {},
         }
         (state_dir / "state-python.json").write_text(json.dumps(s1))
@@ -1214,10 +1218,10 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        assert "pat1" in result.get("ignore", [])
-        assert "pat2" in result.get("ignore", [])
-        assert "ex1" in result.get("exclude", [])
-        assert "ex2" in result.get("exclude", [])
+        assert "pat1" in result.get("test_roots", [])
+        assert "pat2" in result.get("test_roots", [])
+        # Scalar conflict resolves deterministically regardless of value.
+        assert result.get("review_batch_max_files") in (40, 80)
 
     def test_scalar_merge_order_is_deterministic(self, tmp_path):
         state_dir = tmp_path
@@ -1225,12 +1229,12 @@ class TestMigrateFromStateFiles:
 
         state_a = {
             "version": 1,
-            "config": {"target_strict_score": 90},
+            "config": {"review_batch_max_files": 90},
             "issues": {},
         }
         state_z = {
             "version": 1,
-            "config": {"target_strict_score": 10},
+            "config": {"review_batch_max_files": 10},
             "issues": {},
         }
         (state_dir / "state-z.json").write_text(json.dumps(state_z))
@@ -1238,7 +1242,7 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        assert result.get("target_strict_score") == 90
+        assert result.get("review_batch_max_files") == 90
 
     def test_no_state_files_returns_empty(self, tmp_path):
         config_path = tmp_path / "config.json"
@@ -1255,7 +1259,7 @@ class TestMigrateFromStateFiles:
         result = _migrate_from_state_files(config_path)
         assert result == {}
 
-    def test_zone_overrides_merged(self, tmp_path):
+    def test_zone_overrides_are_refused_not_merged(self, tmp_path):
         state_dir = tmp_path
         state_dir.mkdir(exist_ok=True)
         s1 = {
@@ -1273,9 +1277,8 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        overrides = result.get("zone_overrides", {})
-        assert overrides.get("a.py") == "test"
-        assert overrides.get("b.ts") == "vendor"
+        # zone_overrides is operator-scoped: refused, not merged.
+        assert "zone_overrides" not in result
 
     def test_legacy_language_keys_from_state_are_not_auto_migrated(self, tmp_path):
         state_dir = tmp_path
@@ -1305,7 +1308,7 @@ class TestMigrateFromStateFiles:
         state_dir.mkdir(exist_ok=True)
         state_data = {
             "version": 1,
-            "config": {"ignore": ["smells::*::debug"]},
+            "config": {"review_batch_max_files": 90},
             "issues": {},
         }
         state_file = state_dir / "state-python.json"
@@ -1318,6 +1321,6 @@ class TestMigrateFromStateFiles:
         monkeypatch.setattr(config_mod, "save_config", _raise_save)
 
         result = _migrate_from_state_files(config_path)
-        assert "smells::*::debug" in result.get("ignore", [])
+        assert result.get("review_batch_max_files") == 90
         updated_state = json.loads(state_file.read_text())
         assert "config" in updated_state
