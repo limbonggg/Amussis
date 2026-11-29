@@ -55,8 +55,7 @@ GIT_HOOKS_DIR := $(shell git rev-parse --git-path hooks 2>/dev/null || echo .git
 install-hooks:
 	mkdir -p "$(GIT_HOOKS_DIR)"
 	cp .githooks/pre-commit "$(GIT_HOOKS_DIR)/pre-commit"
-	cp .githooks/commit-msg "$(GIT_HOOKS_DIR)/commit-msg"
-	chmod +x "$(GIT_HOOKS_DIR)/pre-commit" "$(GIT_HOOKS_DIR)/commit-msg"
+	chmod +x "$(GIT_HOOKS_DIR)/pre-commit"
 	@echo "Git hooks installed."
 
 install-ci-tools: install-hooks

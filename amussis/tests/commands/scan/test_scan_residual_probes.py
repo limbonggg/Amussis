@@ -1,20 +1,23 @@
-"""Wave 38 scan residuals (backlog items 61, 63-68): probes that fail at the base SHA.
+"""Consumer-visible contracts for scan refusals and deferred failures.
 
-Each test pins a consumer-visible contract:
-  61 ``--lang-opt`` is refused before the queue preflight can write an artifact.
-  63 A deferred badge failure must not skip the caller's essential work.
-  64 One language's post-scan badge failure must not skip the remaining languages.
-  66 ``save_plan`` reports an uncreatable directory on the user-facing channel.
-  67 ``--lang bogus`` lists the available names once, not twice.
-  68 ``--force-rescan`` does not claim the reconciliation is skipped.
+Each test pins one contract:
+  - ``--lang-opt`` is refused before the queue preflight can write an artifact.
+  - A disabled badge is reported as skipped, never as a failure.
+  - A deferred badge failure reaches the caller as a value, so the caller can
+    finish its essential work before re-raising it.
+  - One language's post-scan badge failure must not skip the remaining
+    languages; a usage error still aborts the sweep.
+  - ``save_plan`` reports an uncreatable directory on the user-facing channel.
+  - ``--lang bogus`` lists the available names once, not twice.
+  - ``--force-rescan`` does not claim the reconciliation is skipped.
 
-Item 62 was dropped: every badge-disable route makes ``get_badge_config`` return
-``(None, True)`` so ``emit_scorecard_badge`` answers ``ok=True`` and the
-escalation early-returns.  ``_missing_scorecard_result`` -- the only branch
-that could report a failure for a disabled badge -- is unreachable because
-``amussis.app.output.scorecard`` imports without PIL (PIL is deferred to
-render time), so ``load_optional_scorecard_module`` never returns ``None`` on a
-base install.  See ``test_disabled_badge_is_skipped_not_failed`` below.
+The disabled-badge test also documents why no escalation branch is reachable:
+every badge-disable route makes ``get_badge_config`` return ``(None, True)`` so
+``emit_scorecard_badge`` answers ``ok=True`` and the escalation early-returns.
+``_missing_scorecard_result`` -- the only branch that could report a failure for
+a disabled badge -- is unreachable because ``amussis.app.output.scorecard``
+imports without PIL (PIL is deferred to render time), so
+``load_optional_scorecard_module`` never returns ``None`` on a base install.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from amussis.engine._plan.schema import empty_plan
 
 
 # ---------------------------------------------------------------------------
-# 61 - --lang-opt refusal precedes the preflight write
+# --lang-opt refusal precedes the preflight write
 # ---------------------------------------------------------------------------
 
 
@@ -79,12 +82,12 @@ def test_lang_opt_is_refused_before_preflight_writes(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 62 - dropped: a disabled badge cannot reach the failure branch
+# a disabled badge is skipped, never failed
 # ---------------------------------------------------------------------------
 
 
 def test_disabled_badge_is_skipped_not_failed(monkeypatch):
-    """Evidence for dropping 62: every disable route yields ``ok=True``.
+    """Every disable route yields ``ok=True``, so a disabled badge is skipped.
 
     ``get_badge_config`` returns ``(None, True)`` for ``--no-badge``,
     ``generate_scorecard: false`` and ``AMUSSIS_NO_BADGE``, so
@@ -125,7 +128,7 @@ def test_disabled_badge_is_skipped_not_failed(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 63 - a deferred badge failure reaches the caller as a value
+# a deferred badge failure reaches the caller as a value
 # ---------------------------------------------------------------------------
 
 
@@ -238,7 +241,7 @@ def test_batch_finalize_completes_before_a_deferred_badge_failure():
 
 
 # ---------------------------------------------------------------------------
-# 64 - the by-language sweep survives one language's badge failure
+# the by-language sweep survives one language's badge failure
 # ---------------------------------------------------------------------------
 
 
@@ -290,7 +293,7 @@ def test_by_language_still_aborts_on_a_refusal(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 66 - save_plan surfaces an uncreatable directory
+# save_plan surfaces an uncreatable directory
 # ---------------------------------------------------------------------------
 
 
@@ -306,7 +309,7 @@ def test_save_plan_reports_an_uncreatable_directory(tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# 67 - the available-name list is printed once
+# the available-name list is printed once
 # ---------------------------------------------------------------------------
 
 
@@ -323,7 +326,7 @@ def test_unknown_lang_lists_available_names_once(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 68 - --force-rescan does not claim the reconciliation is skipped
+# --force-rescan does not claim the reconciliation is skipped
 # ---------------------------------------------------------------------------
 
 

@@ -11,6 +11,7 @@ never writes to this checkout's gitdir.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,7 +20,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MAKEFILE = REPO_ROOT / "Makefile"
-HOOK_NAMES = ("pre-commit", "commit-msg")
+HOOK_NAMES = ("pre-commit",)
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -76,8 +77,13 @@ def test_install_hooks_resolves_the_common_gitdir(linked_worktree: Path) -> None
     assert result.returncode == 0, result.stderr
     for name in HOOK_NAMES:
         installed = hooks_dir / name
+        source = REPO_ROOT / ".githooks" / name
         assert installed.is_file(), f"{name} was not installed in {hooks_dir}"
-        assert installed.stat().st_mode & 0o111, f"{name} is not executable"
+        assert installed.read_bytes() == source.read_bytes(), (
+            f"installed {name} does not match .githooks/{name}"
+        )
+        if os.name == "posix":
+            assert installed.stat().st_mode & 0o111, f"{name} is not executable"
 
 
 def test_setup_dry_run_uses_the_same_resolved_hooks_dir(linked_worktree: Path) -> None:
@@ -97,5 +103,5 @@ def test_setup_dry_run_uses_the_same_resolved_hooks_dir(linked_worktree: Path) -
     )
 
     assert result.returncode == 0, result.stderr
-    assert f'mkdir -p "{hooks_dir}"' in result.stdout
+    assert f'mkdir -p "{hooks_dir.as_posix()}"' in result.stdout
     assert "mkdir -p .git/hooks" not in result.stdout

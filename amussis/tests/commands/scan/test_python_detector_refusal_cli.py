@@ -21,9 +21,10 @@ What each test defends:
   coverage record, and a custom smell finding could corroborate the absence
   of an old ruff-only finding.
 
-The oracle is the frozen acceptance in
-``local://mission-detector-refusal-truth.md`` plus the real persisted state
-and ``query.json`` the CLI writes -- not a reimplementation of the phases.
+The oracle is the persisted state and ``query.json`` the real CLI writes --
+the coverage record the merge guard reads, the potentials it publishes, and
+the status of the seeded findings -- checked against the contract stated in
+each test's docstring, not a reimplementation of the phases.
 """
 
 from __future__ import annotations

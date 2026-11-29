@@ -66,19 +66,18 @@ a slow shared runner is not a defect in the tree.
 
 ## Git hooks
 
-`make setup` (or `make install-hooks`) installs two hooks from `.githooks/`:
+`make setup` (or `make install-hooks`) installs the `pre-commit` hook from
+`.githooks/`:
 
 - `pre-commit` syncs `docs/*.md` into `amussis/data/global/` when documentation
   is staged, then runs the blob gate over the staged files.
-- `commit-msg` rejects internal-development references (wave numbers, harness
-  URIs). Commit history is user-facing: describe the change, not the process
-  that produced it. Existing subjects use `fix:`, `feat(scope):`, `docs:` and
-  `chore:`; follow that shape.
 
-If you cannot install the hooks, the blob gate still runs in CI (`make
-scan-blobs`), but the commit-message check does not: run
-`python3 .github/scripts/check_commit_msg.py <message-file>` yourself, or keep
-the hook enabled.
+If you cannot install the hook, the blob gate still runs in CI (`make
+scan-blobs`) and fails the pull request on the same findings.
+
+Commit history is user-facing: describe the change, not the process that
+produced it. Existing subjects use `fix:`, `feat(scope):`, `docs:` and
+`chore:`; follow that shape.
 
 ## Documentation
 
