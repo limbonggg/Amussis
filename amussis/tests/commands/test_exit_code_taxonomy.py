@@ -1,6 +1,6 @@
-"""Exit-code taxonomy for the CLI surfaces the wave-65 CLI audit found.
+"""Exit-code taxonomy for the CLI surfaces an audit found.
 
-``base/exception_sets.py`` and README:141-151 promise four outcomes: ``0``
+``base/exception_sets.py`` and ``reference/cli.md#exit-codes`` promise four outcomes: ``0``
 ok, ``1`` failure (the run could not complete), ``2`` usage (the invocation
 or its input was wrong) and ``3`` blocked (a gate refused a well-formed
 request).  The sites pinned here answered ``0`` or ``1`` where the taxonomy
@@ -273,7 +273,7 @@ def test_preflight_backlog_refusal_is_a_gate_refusal() -> None:
 def test_preflight_docstring_names_the_exit_code_it_emits() -> None:
     """The preflight docstring must name the code the refusal really exits with.
 
-    The wave-65 audit found this docstring promising ``1`` while the code
+    An audit found this docstring promising ``1`` while the code
     emitted ``3``: a reader who trusted it would retry a gate refusal as if
     it were a crash.  The docstring is the contract for anyone reading the
     source instead of the help output, so it has to agree with the code.
@@ -355,16 +355,16 @@ def _run_cli(
     )
 
 
-def test_readme_exit_code_table_lists_only_cli_codes() -> None:
-    """The README must not advertise ``127`` as a CLI exit code.
+def test_cli_reference_exit_code_table_lists_only_cli_codes() -> None:
+    """The CLI reference must not advertise ``127`` as a CLI exit code.
 
     ``base/exception_sets.py`` defines no ``unavailable`` code: ``127`` is the
     review runner's per-batch ``RunnerStatus.LAUNCH_FAILED`` sentinel, and
     ``_fail_stage_and_write_summary`` converts it to a ``CommandError`` before
     the process exits. A wrapper branching on ``$? == 127`` would never fire.
     """
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    taxonomy = readme.split("### Exit codes", 1)[1].split(
+    cli_reference = (REPO_ROOT / "reference" / "cli.md").read_text(encoding="utf-8")
+    taxonomy = cli_reference.split("### Exit codes", 1)[1].split(
         "Child processes never propagate", 1
     )[0]
 

@@ -16,7 +16,7 @@ title: "[Bug] "
 amussis <command and flags>
 ```
 
-<!-- Paste the exit code and the relevant output. Exit codes are documented in README.md; quote the code name rather than only the text. -->
+<!-- Paste the exit code and the relevant output. Exit codes are documented in reference/cli.md#exit-codes; quote the code name rather than only the text. -->
 
 ## Reproduction
 

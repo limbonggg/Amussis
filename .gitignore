@@ -49,6 +49,8 @@ pytest*.xml
 /skills/
 /CLAUDE.md
 /AGENTS.md
+# ...but the root AGENTS.md is a hand-authored contributor guide, not generated output.
+!/AGENTS.md
 tasks/
 /scripts/
 cotton-amussis/
