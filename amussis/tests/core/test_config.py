@@ -113,13 +113,18 @@ class TestLoadSaveConfig:
 
         ``_rename_key`` promotes a legacy value only into an absent or
         ``None`` slot; a real ``0`` is data, so ``finding_noise_budget`` is
-        dropped rather than allowed to rewrite it.
+        dropped rather than allowed to rewrite it. The rename lives in the
+        returned dict only: the file keeps the repository's spelling until
+        an explicit write carries the rename.
         """
         p = tmp_path / "config.json"
-        p.write_text(json.dumps({"finding_noise_budget": 3, "issue_noise_budget": 0}))
+        original = b'{"finding_noise_budget": 3, "issue_noise_budget": 0}'
+        p.write_bytes(original)
         cfg = load_config(p)
         assert cfg["issue_noise_budget"] == 0
         assert "finding_noise_budget" not in cfg
+        assert p.read_bytes() == original
+        assert not p.with_suffix(".json.bak").exists()
 
     def test_fills_missing_keys(self, tmp_path):
         p = tmp_path / "config.json"
@@ -130,6 +135,108 @@ class TestLoadSaveConfig:
         # Missing keys get defaults
         assert cfg["holistic_max_age_days"] == 30
         assert cfg["generate_scorecard"] is True
+
+    def test_plain_read_leaves_the_file_byte_identical(self, tmp_path):
+        """A read fills defaults in memory and must not write them back.
+
+        ``load_config`` completes the dict with the schema defaults -- they are
+        what an absent key already means -- but saving that fill rewrote the
+        scanned project's ``config.json`` and rotated a ``.bak`` on *every*
+        command, including ``config migrate --operator-scope``'s dry run. The
+        project file is input: a read leaves it exactly as its owner wrote it.
+        """
+        p = tmp_path / ".amussis" / "config.json"
+        p.parent.mkdir(parents=True)
+        original = b'{"scan_profile": "ci", "review_max_age_days": 14}\n'
+        p.write_bytes(original)
+
+        first = load_config(p)
+        second = load_config(p)
+
+        # The defaults are present where they are consumed...
+        assert first["holistic_max_age_days"] == 30
+        assert second["holistic_max_age_days"] == 30
+        # ...and the repository's bytes are untouched, with no backup minted.
+        assert p.read_bytes() == original
+        assert not p.with_suffix(".json.bak").exists()
+
+    def test_legacy_noise_key_is_renamed_in_memory_only(self, tmp_path):
+        """A retired key spelling is honored without touching the file.
+
+        The rename is self-healing in the returned dict, but a self-healing
+        write is still a write: persisting it rewrote the project file (and
+        minted a ``.bak``) on every command, including
+        ``config migrate --operator-scope``'s dry run, whose contract is that
+        the file "is not touched at all" without ``--yes``. The repository's
+        spelling stays on disk until an explicit write.
+        """
+        p = tmp_path / ".amussis" / "config.json"
+        p.parent.mkdir(parents=True)
+        original = json.dumps({"finding_noise_budget": 3}).encode()
+        p.write_bytes(original)
+
+        first = load_config(p)
+        second = load_config(p)
+
+        for cfg in (first, second):
+            assert cfg["issue_noise_budget"] == 3
+            assert "finding_noise_budget" not in cfg
+            assert cfg["review_max_age_days"] == 30  # filled in memory only
+        assert p.read_bytes() == original
+        assert not p.with_suffix(".json.bak").exists()
+
+    def test_explicit_write_carries_the_rename(self, tmp_path):
+        """The rename reaches disk through a deliberate write, not a read.
+
+        ``load_config`` returns the renamed view, so the next ``save_config``
+        -- ``config set``, ``scan``, any command the operator asked to write
+        -- persists the new spelling. The ``.bak`` then holds the exact
+        pre-write bytes, which is the only case a backup may appear.
+        """
+        p = tmp_path / ".amussis" / "config.json"
+        p.parent.mkdir(parents=True)
+        original = json.dumps({"finding_noise_budget": 3}).encode()
+        p.write_bytes(original)
+
+        save_config(load_config(p), p)
+
+        on_disk = json.loads(p.read_text(encoding="utf-8"))
+        assert on_disk["issue_noise_budget"] == 3
+        assert "finding_noise_budget" not in on_disk
+        assert p.with_suffix(".json.bak").read_bytes() == original
+
+    def test_state_file_migration_writes_project_settings_only(self, tmp_path):
+        """First-run migration persists, but never the operator-scoped keys.
+
+        ``_migrate_from_state_files`` writes the merged payload with operator
+        keys stripped. The old follow-up default-fill save wrote the
+        *unfiltered* merged dict, so a ``config.exclude`` sitting in a legacy
+        state file landed in the scanned tree -- a copy of an operator-scoped
+        value the repository then carries. The returned dict still drops it;
+        the file now never acquires it.
+        """
+        state_dir = tmp_path / ".amussis"
+        state_dir.mkdir()
+        (state_dir / "state-python.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "config": {
+                        "exclude": ["vendor/**"],
+                        "review_max_age_days": 7,
+                    },
+                    "issues": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        cfg = load_config(state_dir / "config.json")
+
+        assert cfg["exclude"] == []  # the state copy is not authority
+        assert cfg["review_max_age_days"] == 7
+        on_disk = json.loads((state_dir / "config.json").read_text(encoding="utf-8"))
+        assert on_disk == {"review_max_age_days": 7}
 
     def test_corrupted_file_returns_defaults(self, tmp_path):
         p = tmp_path / "config.json"
@@ -165,10 +272,41 @@ class TestLoadSaveConfig:
         p.write_text("not valid json{{{")
         backup = tmp_path / "config.json.bak"
         backup.write_text(json.dumps({"review_max_age_days": 14}))
+        backup_bytes = backup.read_bytes()
 
         cfg = load_config(p)
         assert cfg["review_max_age_days"] == 14
         assert "Config file corrupted" in capsys.readouterr().err
+        # Recovery is a read: the corrupt primary and the good backup keep
+        # their bytes. The old persist block wrote defaults over the primary
+        # and copied the corrupt bytes onto the only readable copy.
+        assert p.read_text(encoding="utf-8") == "not valid json{{{"
+        assert backup.read_bytes() == backup_bytes
+
+    def test_backup_legacy_key_is_renamed_in_memory_only(self, tmp_path, capsys):
+        """A legacy key met through backup recovery migrates nowhere on disk.
+
+        The primary is corrupt, so the load could not trust it: the rename is
+        applied to the returned dict, but the unreadable primary is left alone
+        and the backup -- the only readable copy -- keeps its bytes.
+        Persisting the migrated payload here would overwrite the corrupt
+        primary and copy those corrupt bytes onto the backup just read.
+        """
+        p = tmp_path / "config.json"
+        p.write_text("not valid json{{{")
+        backup = tmp_path / "config.json.bak"
+        original = json.dumps({"finding_noise_budget": 3}).encode()
+        backup.write_bytes(original)
+
+        first = load_config(p)
+        second = load_config(p)
+
+        for cfg in (first, second):
+            assert cfg["issue_noise_budget"] == 3
+            assert "finding_noise_budget" not in cfg
+        assert "Config file corrupted" in capsys.readouterr().err
+        assert p.read_text(encoding="utf-8") == "not valid json{{{"
+        assert backup.read_bytes() == original
 
     def test_corrupted_file_preserved_when_no_backup(self, tmp_path):
         p = tmp_path / "config.json"
@@ -179,12 +317,88 @@ class TestLoadSaveConfig:
         archive = tmp_path / "config.json.corrupted"
         assert archive.exists()
         assert archive.read_bytes() == b"not valid json{{{"
+        # A load never repairs a file it could not parse: the bytes stay where
+        # the owner put them (the archive is a copy, not a rename) and no
+        # ``.bak`` is minted from them. The alternative -- silently replacing
+        # the user's config with schema defaults on `status` -- is a write this
+        # read-only command must not make.
+        assert p.read_text(encoding="utf-8") == "not valid json{{{"
+        assert not p.with_suffix(".json.bak").exists()
+
+    def test_repeated_loads_of_one_corrupt_file_warn_once(
+        self, tmp_path, capsys, caplog
+    ):
+        """A scan loads the config a dozen times; the corruption is one news.
+
+        The file is deliberately never repaired, so without de-duplication
+        every command would repeat the warning for bytes the operator has
+        already been told about -- noise that trains the operator to ignore
+        warnings. Twelve loads (scan scale), one stderr print, one log
+        record, one archive; the quarantine and the fallback still run.
+        """
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad A")
+
+        with caplog.at_level("WARNING", logger="amussis.base.config"):
+            for _ in range(12):
+                assert load_config(p) == default_config()
+
+        assert capsys.readouterr().err.count("Config file corrupted") == 1
+        assert (
+            sum(
+                "Falling back to defaults" in record.getMessage()
+                for record in caplog.records
+            )
+            == 1
+        )
+        assert p.read_bytes() == b"{bad A"
+        assert sorted(q.name for q in tmp_path.glob("config.json*")) == [
+            "config.json",
+            "config.json.corrupted",
+        ]
+
+    def test_recorrupted_file_warns_again(self, tmp_path, capsys):
+        """The pin a path-only key would fail.
+
+        The key is the corrupted *content*, not the path: an operator who
+        fixes the file and then breaks it differently must see the new
+        warning rather than silence for the rest of the process.
+        """
+        p = tmp_path / "config.json"
+        p.write_bytes(b"{bad A}")
+        load_config(p)
+        assert capsys.readouterr().err.count("Config file corrupted") == 1
+
+        p.write_bytes(b"{bad B, differently}")
+        load_config(p)
+        assert capsys.readouterr().err.count("Config file corrupted") == 1
+
+    def test_backup_breaking_between_loads_warns_again(self, tmp_path, capsys):
+        """The recovery mode is part of the news, not just the primary.
+
+        The key folds in the backup's bytes: a primary that stays corrupt
+        while its backup breaks moves the load from "recovered" to
+        "defaults", and that degradation must be heard rather than deduced.
+        """
+        p = tmp_path / "config.json"
+        p.write_text("not valid json{{{")
+        backup = tmp_path / "config.json.bak"
+        backup.write_text(json.dumps({"review_max_age_days": 14}))
+
+        assert load_config(p)["review_max_age_days"] == 14
+        assert "loaded from backup" in capsys.readouterr().err
+
+        backup.write_text("{bad backup")
+        assert load_config(p) == default_config()
+        err = capsys.readouterr().err
+        assert "Using defaults" in err
+        assert err.count("Config file corrupted") == 1
 
     # ------------------------------------------------------------------
     # F4: the recovery path used to be ``path.rename(path.with_suffix(
     # ".json.corrupted"))`` -- three defects in one line, each pinned below.
     # The pins call ``_load_config_payload`` directly so they assert the
-    # quarantine contract, not the defaults ``load_config`` then persists.
+    # quarantine contract itself, without ``load_config``'s migration step.
     # ------------------------------------------------------------------
 
     def test_quarantine_appends_to_the_full_name(self, tmp_path):
@@ -240,12 +454,19 @@ class TestLoadSaveConfig:
         assert (tmp_path / "config.json.corrupted.1").read_bytes() == b"{bad B"
 
     def test_one_corruption_archives_once_even_when_read_twice(self, tmp_path):
-        """``load_config`` reads the same corrupt file twice; that is one event."""
+        """``load_config`` reads the same corrupt file twice; that is one event.
+
+        The archive is content-addressed, so the second load does not mint a
+        ``.1`` copy; and no load rewrites the unparseable primary or backs it
+        up, so the only two names in the directory are the file and its one
+        forensic copy.
+        """
         p = tmp_path / "config.json"
         p.write_bytes(b"{bad A")
-        assert _load_config_payload(p) == {}
-        assert _load_config_payload(p) == {}
+        assert load_config(p) == default_config()
+        assert load_config(p) == default_config()
 
+        assert p.read_bytes() == b"{bad A"
         assert sorted(q.name for q in tmp_path.glob("config.json*")) == [
             "config.json",
             "config.json.corrupted",

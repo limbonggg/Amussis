@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import sys
@@ -45,7 +46,6 @@ from amussis.base.discovery.file_paths import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError
-from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.coercions import rename_key
 
 
@@ -56,6 +56,42 @@ def _default_config_file() -> Path:
 
 
 logger = logging.getLogger(__name__)
+
+
+#: ``(resolved config path, sha256 of the primary's bytes, sha256 of the
+#: backup's bytes)`` triples already warned about, so one corrupt file does
+#: not re-warn on every load. Same lifecycle and semantics as
+#: :data:`_OPERATOR_SCOPE_WARNED`: ``load_config`` runs a dozen times per
+#: scan, and the file is deliberately never rewritten, so without this every
+#: command would repeat the warning for bytes the operator has already been
+#: told about. Keyed on content, not just the path: fixing the file and
+#: breaking it differently is new corruption and must re-warn, and so is a
+#: backup changing under a corrupt primary, which moves the load between
+#: "recovered" and "defaults". ``None`` is "no backup"; ``""`` is a file
+#: that could not be read twice.
+_CORRUPT_CONFIG_WARNED: set[tuple[str, str, str | None]] = set()
+
+
+def _corrupt_config_cache_key(path: Path) -> tuple[str, str, str | None]:
+    """Fingerprint the corruption evidence behind a failed load of *path*.
+
+    Best-effort reads: a file that cannot be read fingerprints as ``""``,
+    which still dedupes a persistently unreadable path, while bytes that
+    change -- or a file that becomes readable again -- hash differently and
+    re-warn.
+    """
+    resolved = str(path.resolve())
+    try:
+        primary = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        primary = ""
+    backup = path.with_suffix(".json.bak")
+    if not backup.exists():
+        return (resolved, primary, None)
+    try:
+        return (resolved, primary, hashlib.sha256(backup.read_bytes()).hexdigest())
+    except OSError:
+        return (resolved, primary, "")
 
 
 def _load_config_json(path: Path) -> dict[str, Any]:
@@ -70,25 +106,34 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
         try:
             return _load_config_json(path)
         except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
+            # Dedupe the emission, never the quarantine or the fallback (same
+            # shape as ``_OPERATOR_SCOPE_WARNED``): one corrupt file warns
+            # once per unique corrupted content per process.
+            warned = _corrupt_config_cache_key(path)
+            emit = warned not in _CORRUPT_CONFIG_WARNED
+            if emit:
+                _CORRUPT_CONFIG_WARNED.add(warned)
             backup = path.with_suffix(".json.bak")
             if backup.exists():
-                logger.warning(
-                    "Primary config load failed for %s; attempting backup %s: %s",
-                    path,
-                    backup,
-                    ex,
-                )
+                if emit:
+                    logger.warning(
+                        "Primary config load failed for %s; attempting backup %s: %s",
+                        path,
+                        backup,
+                        ex,
+                    )
                 try:
                     backup_payload = _load_config_json(backup)
-                    logger.warning(
-                        "Recovered config from backup %s after primary load failure at %s",
-                        backup,
-                        path,
-                    )
-                    print(
-                        f"  ⚠ Config file corrupted ({ex}), loaded from backup.",
-                        file=sys.stderr,
-                    )
+                    if emit:
+                        logger.warning(
+                            "Recovered config from backup %s after primary load failure at %s",
+                            backup,
+                            path,
+                        )
+                        print(
+                            f"  ⚠ Config file corrupted ({ex}), loaded from backup.",
+                            file=sys.stderr,
+                        )
                     return backup_payload
                 except (
                     json.JSONDecodeError,
@@ -96,24 +141,26 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
                     OSError,
                     ValueError,
                 ) as backup_ex:
-                    logger.warning(
-                        "Backup config load failed from %s after corruption in %s: %s",
-                        backup,
-                        path,
-                        backup_ex,
-                    )
-                    logger.debug(
-                        "Backup config load failed from %s: %s",
-                        backup,
-                        backup_ex,
-                    )
-            logger.warning(
-                "Config file load failed for %s and backup recovery was unavailable. "
-                "Falling back to defaults: %s",
-                path,
-                ex,
-            )
-            print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
+                    if emit:
+                        logger.warning(
+                            "Backup config load failed from %s after corruption in %s: %s",
+                            backup,
+                            path,
+                            backup_ex,
+                        )
+                        logger.debug(
+                            "Backup config load failed from %s: %s",
+                            backup,
+                            backup_ex,
+                        )
+            if emit:
+                logger.warning(
+                    "Config file load failed for %s and backup recovery was unavailable. "
+                    "Falling back to defaults: %s",
+                    path,
+                    ex,
+                )
+                print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
             # Preserve the bytes beside the file under a collision-free name,
             # and leave the file itself where its owner left it: nothing here
             # established that this tool wrote it, and `_load_config_payload`
@@ -132,18 +179,35 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
     return _migrate_from_state_files(path)
 
 
-def _migrate_legacy_noise_keys(config: dict[str, Any]) -> bool:
-    changed = False
+def _migrate_legacy_noise_keys(config: dict[str, Any]) -> None:
+    """Rename retired key spellings in the loaded dict, in memory only.
+
+    The rename is honored by every reader of the returned dict; it reaches
+    disk when the operator next writes deliberately, never on a load.
+    """
     for old, new in (
         ("finding_noise_budget", "issue_noise_budget"),
         ("finding_noise_global_budget", "issue_noise_global_budget"),
     ):
-        changed |= rename_key(config, old, new)
-    return changed
+        rename_key(config, old, new)
 
 
-def _apply_schema_defaults_and_normalization(config: dict[str, Any]) -> bool:
-    changed = False
+def _fill_project_scoped_defaults(config: dict[str, Any]) -> None:
+    """Fill absent project-scoped keys with their schema defaults, in memory.
+
+    Holding a complete dict is how the rest of the tool consumes config, but a
+    filled key is a *representation* of an absent key: it is not a change to
+    the file. ``load_config`` used to treat this fill as a reason to rewrite
+    ``<repo>/.amussis/config.json`` and rotate its ``.bak``, which mutated a
+    tree the tool is only supposed to read on every command -- including
+    ``config migrate --operator-scope``'s dry run. Nothing in a load rewrites
+    the file: the rename in :func:`_migrate_legacy_noise_keys` is honored in
+    the returned dict and reaches disk with the next explicit write.
+
+    ``badge_path`` needs no normalization here: it is operator-scoped, so the
+    loop skips it and the effective value comes from operator scope or the
+    schema default.
+    """
     for key, schema in CONFIG_SCHEMA.items():
         # Operator-scoped keys never live in the project file: filling their
         # defaults here would write them back on the next save and re-create
@@ -152,19 +216,6 @@ def _apply_schema_defaults_and_normalization(config: dict[str, Any]) -> bool:
             continue
         if key not in config:
             config[key] = copy.deepcopy(schema.default)
-            changed = True
-            continue
-        if key != "badge_path":
-            continue
-        try:
-            normalized = _validate_badge_path(str(config[key]))
-            if normalized != config[key]:
-                config[key] = normalized
-                changed = True
-        except ValueError:
-            config[key] = copy.deepcopy(schema.default)
-            changed = True
-    return changed
 
 
 #: ``(resolved project-config path, ignored key names)`` pairs already warned
@@ -190,11 +241,25 @@ def clear_operator_scope_warning_cache_for_tests() -> None:
     path. Same shape as ``clear_coverage_read_warning_cache_for_tests``.
 
     The malformed ``zone_overrides`` warning is a second, narrower cache in
-    ``operator.py`` (it reports storage repair, not repository scope); both are
-    reset here so a test that counts warnings owns all of the state.
+    ``operator.py`` (it reports storage repair, not repository scope), and the
+    corrupt-config warning is a third (:data:`_CORRUPT_CONFIG_WARNED`); all
+    are reset here so a test that counts warnings owns all of the state.
     """
     _OPERATOR_SCOPE_WARNED.clear()
     clear_zone_override_warning_cache_for_tests()
+    clear_corrupt_config_warning_cache_for_tests()
+
+
+def clear_corrupt_config_warning_cache_for_tests() -> None:
+    """Reset the corrupt-config warning de-duplication state.
+
+    Same shape as :func:`clear_operator_scope_warning_cache_for_tests`: the
+    cache keys on a resolved path, so ``tmp_path`` already isolates it per
+    test, but a pin that asserts on firing *counts* has to own its own state.
+    Also reset by ``clear_operator_scope_warning_cache_for_tests``, so the
+    warning-count pins need no new fixture.
+    """
+    _CORRUPT_CONFIG_WARNED.clear()
 
 
 def _operator_scope_setting_keys(payload: dict[str, Any]) -> list[str]:
@@ -248,8 +313,8 @@ def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]
     Returns the ignored key names. Enforcement does not depend on the caller
     consuming them: ``load_config`` replaces every operator-scoped value in the
     config it returns with operator scope or the schema default, and it keeps the
-    repository's copies on disk on purpose, as the record of the attempt (see
-    ``save_config``'s ``strip_operator_scope``).
+    repository's copies on disk on purpose, as the record of the attempt -- a
+    load never writes the project file.
 
     "Ignored" here means a value that could change behaviour: a repo copy equal
     to the schema default is not reported (see
@@ -296,8 +361,14 @@ def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]
 def load_config(path: Path | None = None) -> dict[str, Any]:
     """Load config from disk, auto-migrating from state files if needed.
 
-    Fills missing keys with defaults. If no config.json exists, attempts
-    migration from state-*.json files.
+    A load never writes an existing project file: missing keys are filled
+    with defaults in the dict it returns, a retired key spelling is renamed
+    in that dict, and an unparseable file falls back to a readable backup
+    (or defaults), its bytes left in place -- a ``.corrupted`` copy is made
+    only when no backup rescues the load.
+    The rename reaches disk with the next explicit write, which saves this
+    same renamed view. If no config.json exists, attempts migration from
+    state-*.json files, which does create it.
 
     Operator-scoped keys are never sourced from *path*: they come from the
     operator config (see :mod:`amussis.base.config.operator`), which the scan
@@ -306,26 +377,14 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     p = path or _default_config_file()
     config = _load_config_payload(p)
     _ignored = _ignore_operator_scope_keys(config, p)
-    changed = _migrate_legacy_noise_keys(config)
-    changed |= _apply_schema_defaults_and_normalization(config)
 
-    if changed and p.exists():
-        # Persist the project-scoped view only. Operator-scoped keys are left
-        # untouched on disk: deleting them would both mutate the scanned tree
-        # and erase the record of what the repository tried, which is exactly
-        # what `config migrate --operator-scope` reports -- it refuses every
-        # one of them, so the repo copy is evidence, not a staging area.
-        # Preserve operator-scoped keys exactly as the user wrote them: this
-        # function migrates project settings, it does not edit the scanned tree.
-        try:
-            on_disk = _load_config_payload(p)
-        except (OSError, ValueError):
-            on_disk = None
-        if on_disk != config:
-            try:
-                save_config(config, p, strip_operator_scope=False)
-            except OSError as exc:
-                log_best_effort_failure(logger, f"persist migrated config to {p}", exc)
+    # A load never rewrites the project file -- not for absent-key defaults,
+    # not for a retired key spelling. Both are resolved in the dict this
+    # function returns, and the rename reaches disk with the next explicit
+    # write. A self-healing write is still a write: no read -- including
+    # ``config migrate --operator-scope``'s dry run -- may make one.
+    _migrate_legacy_noise_keys(config)
+    _fill_project_scoped_defaults(config)
 
     # Operator-scoped keys are never persisted into the project file, but the
     # returned dict *is* the effective configuration. Values that came from the
@@ -341,27 +400,15 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     return config
 
 
-def save_config(
-    config: dict, path: Path | None = None, *, strip_operator_scope: bool = True
-) -> None:
+def save_config(config: dict, path: Path | None = None) -> None:
     """Save project config to disk atomically.
 
     Operator-scoped keys are stripped before writing: persisting them would put
     the value back inside the scanned tree, where it is ignored on the next load
     -- a silent no-op that looks like it worked.
-
-    ``strip_operator_scope=False`` is for the migration path in ``load_config``,
-    which must leave the scanned file byte-intact apart from the keys it actually
-    migrated. Passing the default there would delete operator-scoped keys from a
-    repository the tool does not own, erasing the record that
-    ``config migrate --operator-scope`` reports -- the keys are refused there, so
-    the project file is where the operator sees what the repo asked for.
     """
     p = path or _default_config_file()
-    if strip_operator_scope:
-        payload = {k: v for k, v in config.items() if k not in OPERATOR_SCOPE_KEYS}
-    else:
-        payload = dict(config)
+    payload = {k: v for k, v in config.items() if k not in OPERATOR_SCOPE_KEYS}
     if p.exists():
         backup = p.with_suffix(".json.bak")
         try:

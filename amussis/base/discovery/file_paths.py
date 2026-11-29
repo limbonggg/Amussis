@@ -364,10 +364,9 @@ def _existing_quarantine_copy(
 ) -> Path | None:
     """Return an existing quarantine holding exactly *content*, if there is one.
 
-    One corruption can be met more than once: ``load_config`` reads the project
-    file twice per call (once to build the config, once to compare before
-    persisting), so without this each observation would cost another identical
-    archive.
+    One corruption is met again on every load: a scan calls ``load_config``
+    a dozen times against the same unparseable file, so without this each
+    observation would cost another identical archive.
 
     Symlinked candidates are skipped.  Reporting a repository-shipped
     ``config.json.corrupted -> elsewhere`` as "the archive" would tell the
