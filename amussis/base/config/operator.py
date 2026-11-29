@@ -369,8 +369,8 @@ def _warn_if_inside_project(resolved: Path, raw: str) -> None:
     authoritative for *which file to read*, but a path inside the scanned tree is
     writable by whoever wrote the repository -- so it is not an operator-scope
     location, and :func:`operator_scope_overrides` ignores every key in it.
-    Saying so is the only way the operator learns that the README they followed
-    handed the repo their role.
+    Saying so is the only way the operator learns that following the
+    ``AMUSSIS_OPERATOR_CONFIG`` advice handed the repo their role.
     """
     if not operator_config_in_project(resolved):
         return
@@ -464,7 +464,7 @@ def require_out_of_tree_operator_config() -> None:
     ``mutate_operator_config`` check the same predicate themselves, but a
     command that appends an audit entry or marks ``needs_rescan`` before the
     lever would otherwise leave those artifacts behind on a target it can
-    never write: the operator follows the README's
+    never write: the operator follows the
     ``AMUSSIS_OPERATOR_CONFIG`` advice, gets a refusal, and still finds a
     project file claiming its scores are stale for a lever that never moved.
     Callers convert the error into their own usage taxonomy; the predicate and

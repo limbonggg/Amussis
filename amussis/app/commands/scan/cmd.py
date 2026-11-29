@@ -87,7 +87,7 @@ class _DegradedScanError(CommandError):
     complete as it can be and the user has already seen the results. It exists
     so a wrapper script cannot read a partial scan as a complete one -- exit 1
     is "ran and failed, for a reason you cannot fix by changing the
-    invocation" (README exit table), which is exactly a crashed detector.
+    invocation" (the exit-code table, reference/cli.md#exit-codes), which is exactly a crashed detector.
     """
 
     default_exit_code = EXIT_FAILURE

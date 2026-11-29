@@ -208,8 +208,8 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         # Fail loudly, like `plan skip` (#674): a zero-match resolve used to
         # print a warning and exit 0, so a script driving a fix loop could not
         # tell "resolved it" from "your pattern matched nothing" and would keep
-        # the finding open while reporting success. The README files an unknown
-        # pattern under exit 2 -- fix the pattern and retry.
+        # the finding open while reporting success. An unknown pattern is exit 2
+        # (reference/cli.md#exit-codes) -- fix the pattern and retry.
         raise UsageError(no_match_message(args))
 
     state = outcome.state

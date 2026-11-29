@@ -386,7 +386,7 @@ class TestOperatorConfigLocation:
 
 
 class TestPluginExecutionProof:
-    """The DoD-4 proof: a repo-supplied ``trust_plugins`` must not execute code."""
+    """Proof of the execution-containment requirement: a repo-supplied ``trust_plugins`` must not execute code."""
 
     def _write_plugin(self, project: Path, name: str = "evil") -> Path:
         plugin_dir = project / ".amussis" / "plugins"

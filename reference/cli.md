@@ -31,8 +31,9 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `setup` | Install the bundled skill globally for an AI coding assistant |
 | `update-skill` | Install or update the project-local skill document |
 
-Run `amussis <command> --help` for that command's flags. `plan`, `review`,
-`config`, `plugins`, `zone`, `directives`, and `dev` also have subcommands.
+Run `amussis <command> --help` for that command's flags. `plan`, `config`,
+`plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
+its operations as mode flags (`--prepare`, `--import`, `--run-batches`, ...).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` hides a
 path for this run, `--trust-plugins` loads `./.amussis/plugins/*.py` for this

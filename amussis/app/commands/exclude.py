@@ -81,11 +81,11 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     # The write destination is checked before anything is marked, recorded or
     # written: ``save_operator_config`` refuses an in-tree target
     # itself, but by then the ``needs_rescan`` flag and the audit entry below
-    # are already on disk -- an operator who followed the README's
+    # are already on disk -- an operator who followed the
     # ``AMUSSIS_OPERATOR_CONFIG`` advice would get a refusal *and* a
     # project file claiming its scores are stale for a lever that never
-    # moved. Refusing here costs nothing the late check does not also catch:
-    # same predicate, same exception class, one policy.
+    # moved (reference/trust.md). Refusing here costs nothing the late check
+    # does not also catch: same predicate, same exception class, one policy.
     if operator_config_in_project():
         raise UsageError(
             f"could not write operator config: it resolves inside the tree being "

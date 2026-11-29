@@ -122,7 +122,7 @@ Mechanical dimensions:
 - **Test health** — coverage gaps and test-specific findings.
 - **Security** — security and cycle findings.
 
-Subjective dimensions (20): high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
+Subjective dimensions (20): high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
 
 31 languages: TypeScript, Python, C#, C++, Dart, GDScript, Go, and Rust have full-depth plugins; the other 23 use each language's linters, with tree-sitter parsing where a grammar exists (SCSS is linter-only). `amussis langs` is the source of truth.
 

@@ -67,7 +67,7 @@ def scan_queue_preflight(args: object) -> None:
     # attestation. The force-rescan reconciliation (plan queue reset, baseline
     # refresh) is queue-destructive and runs regardless of profile, so a CI
     # invocation is not a licence to skip the operator's acknowledgement
-    # (README exit-code/usage contract: the attestation is mandatory).
+    # (the attestation is mandatory; see the usage contract in reference/trust.md).
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
         if "i understand" not in attest.lower():

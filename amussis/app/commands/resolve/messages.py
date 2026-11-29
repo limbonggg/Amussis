@@ -71,7 +71,7 @@ def no_match_message(args: argparse.Namespace) -> str:
     Returned rather than printed so the caller can raise it: a zero-match
     resolve used to print this and exit 0, which a wrapper checking ``== 0``
     cannot tell apart from a completed fix. ``plan skip`` fixed the same hole
-    (#674) and the README files an unknown pattern under exit 2.
+    (#674) and an unknown pattern is filed under exit 2 (reference/cli.md#exit-codes).
 
     Every pattern is refused at the protected-id guard before this runs, so a
     batch that reaches here has no protected match left; naming the patterns
