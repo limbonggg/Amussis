@@ -1,4 +1,4 @@
-"""Wave-74 seam: a stored zone envelope must arrive flat at scan and review.
+"""A stored zone envelope must arrive flat at scan and review.
 
 The operator config stores ``zone_overrides`` as a version-2 envelope::
 
@@ -107,7 +107,7 @@ def _canonical(root: Path) -> str:
     """The frozen identity formula, spelled here as an independent oracle.
 
     Calling ``canonical_project_key`` would let the fixture agree with any
-    implementation bug. The mission fixes the identity as the resolved path
+    implementation bug. The contract fixes the identity as the resolved path
     with platform case normalization, so the fixture computes exactly that.
     """
     return os.path.normcase(str(Path(root).resolve()))

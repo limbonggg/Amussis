@@ -570,7 +570,7 @@ class TestScorecardDimensionDisplay:
         assert "Elegance" not in values
 
 # ===========================================================================
-# Badge symlink refusal (Wave-72 F2)
+# Badge symlink refusal
 # ===========================================================================
 
 

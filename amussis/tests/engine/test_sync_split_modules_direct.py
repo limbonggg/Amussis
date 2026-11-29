@@ -455,7 +455,7 @@ def _served_issue_ids(plan: dict, state: dict) -> set[str]:
 def test_review_import_queue_reconciliation_is_exact() -> None:
     """Before and after an import: served IDs == live ``queue_order`` IDs.
 
-    Frozen Wave-B acceptance: every served ID is queued and every queued ID is
+    The contract: every served ID is queued and every queued ID is
     served, so the import cannot silently lose work. The plan is mid-cycle
     (``execute``), the shipped branch where queued objective work is served.
     """

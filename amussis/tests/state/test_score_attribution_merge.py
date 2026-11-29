@@ -214,7 +214,7 @@ def test_reconcile_that_leaves_the_score_keeps_the_attribution():
 
 
 def test_reopened_uses_the_product_vocabulary():
-    """The mission and `ScanDiff` say `reopened`; the payload must too."""
+    """The spec says `reopened`; the payload must too."""
     state = empty_state()
     _merge_first(state)
     issue = _scan_one()[0]
@@ -339,7 +339,7 @@ def test_narrowed_scan_scope_is_reported_as_scope_not_work():
 
 
 # ---------------------------------------------------------------------------
-# Wave-72: a partial scan carries the dimensions it skipped (F1)
+# A partial scan carries the dimensions it skipped
 # ---------------------------------------------------------------------------
 
 CARRY_POTENTIALS = {"unused": 20, "dupes": 100}

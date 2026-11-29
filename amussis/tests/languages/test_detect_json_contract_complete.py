@@ -1,4 +1,4 @@
-"""Contract tests for the remaining ``detect --json`` payloads (Wave 65, B5b).
+"""Contract tests for the remaining ``detect --json`` payloads.
 
 ``test_detect_json_contract.py`` pins the canonical envelope for the Python
 and framework-registry commands. This module pins the SAME envelope for the

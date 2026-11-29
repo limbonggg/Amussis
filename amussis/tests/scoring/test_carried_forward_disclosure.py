@@ -610,7 +610,7 @@ def test_out_of_domain_prior_score_is_indistinguishable_from_absent():
 
     The carried payload must land on that same number, not on a second opinion:
     a carried ``n/a`` next to a breakdown row that counts ``0.0`` is exactly the
-    aggregate/breakdown disagreement this mission exists to remove. So ``500``,
+    aggregate/breakdown disagreement this contract removes. So ``500``,
     ``-5``, ``100.5``, ``"x"`` and ``None`` all become ``0.0`` here, and the
     entry, the breakdown, the headline and the persisted history agree on it.
     """

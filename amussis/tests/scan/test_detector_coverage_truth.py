@@ -1,9 +1,11 @@
-"""Wave 75 regression contract: detector-coverage truth end to end.
+"""Regression contract: detector-coverage truth end to end.
 
-These tests are written against mission v3 and fail at baseline ``8ae979a290``.
-Each test names the wrong implementation it rejects.  They assert observable
-payloads (record contents, warning cardinality, persisted projections, status
-documents, headline prose), never source text or private call counts.
+Recorders, persistence, status evidence and the first-scan headline must report
+the same canonical detector truth, including unavailable detectors. These tests
+pin behaviour the older implementation got wrong; each names the wrong
+implementation it rejects.  They assert observable payloads (record contents,
+warning cardinality, persisted projections, status documents, headline prose),
+never source text or private call counts.
 
 Covered:
 * shared recorder parity, merge, dedupe and in-place warning ownership;

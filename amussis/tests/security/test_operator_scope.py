@@ -491,7 +491,7 @@ class TestQueryArtifactDoesNotLeakOperatorScope:
             "exclude": ["vendor/**"],
             "badge_path": "assets/badge.png",
             "target_strict_score": 42,
-            # Wave 71: the scoring levers are operator-scoped too, so the
+            # The scoring levers are operator-scoped too, so the
             # operator's global suppression/zone decisions must not land in an
             # artifact the repository reads.
             "ignore": ["smells::operator_only::debug"],

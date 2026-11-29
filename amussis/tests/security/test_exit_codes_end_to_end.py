@@ -890,7 +890,7 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Wave 31: a refusal must not look like an answer, and an empty queue is still
+# A refusal must not look like an answer, and an empty queue is still
 # an answer.
 # ---------------------------------------------------------------------------
 
@@ -967,11 +967,11 @@ def test_no_scan_gate_leaves_json_stdout_machine_readable(
     """A refused ``--format json`` view owes its caller a document, not silence.
 
     This pin used to assert ``stdout == ""`` — that a refused JSON run wrote
-    nothing at all. That is the behaviour Wave 66 removed for ``next`` and
-    Wave 77 removes for ``backlog``: an agent polling ``--format json`` cannot
-    distinguish "refused, run a scan" from "the tool crashed before it
-    printed", and its loop ends silently either way. ``status --json`` already
-    answered with an error document; both queue views now match it. What the
+    nothing at all. Silence was the older behaviour for ``next`` and
+    ``backlog``: an agent polling ``--format json`` cannot distinguish
+    "refused, run a scan" from "the tool crashed before it printed", and its
+    loop ends silently either way. ``status --json`` already answered with an
+    error document; both queue views now match it. What the
     pin still guards — prose never lands on stdout — is unchanged, just
     expressed positively: stdout is *data* in both cases.
     """
@@ -1144,7 +1144,7 @@ def test_show_rejects_notes_flag(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Wave 37: the refusal sweep's remaining plan sites, persisted as a matrix.
+# Plan refusals, persisted as a matrix.
 # ---------------------------------------------------------------------------
 
 
@@ -1245,9 +1245,9 @@ def test_exit_2_plan_refusal_matrix(
 ) -> None:
     """Each plan refusal answers 2 with the message on stderr and stdout empty.
 
-    The wave-37 sweep verified these sites ad hoc; this matrix persists them so
-    a regression that turns a refusal into exit 0 (or into a failure code)
-    fails the suite. Every row is a real subprocess against a seeded plan.
+    This matrix persists the plan-refusal sites so a regression that turns a
+    refusal into exit 0 (or into a failure code) fails the suite. Every row is
+    a real subprocess against a seeded plan.
     """
     root = _seed_project(tmp_path, setup)
     env_extra = (

@@ -449,7 +449,7 @@ class TestOperatorScopeWarningDedupe:
     def test_legacy_default_valued_keys_are_not_news(self, tmp_path, caplog):
         """Older builds persisted schema defaults; an upgrade must not cry wolf.
 
-        Pre-wave-71 ``load_config`` filled every missing schema key and saved the
+        An older ``load_config`` filled every missing schema key and saved the
         result, so every already-scanned project carries ``ignore: []``,
         ``ignore_metadata: {}`` and ``zone_overrides: {}`` with no repository
         intent behind them. Those values decide nothing (they are what an absent

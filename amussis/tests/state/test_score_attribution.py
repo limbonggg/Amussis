@@ -592,7 +592,7 @@ def test_inputs_are_never_mutated():
 
 
 # ---------------------------------------------------------------------------
-# Wave-72: a carried dimension keeps the weight the persisted score gave it
+# A carried dimension keeps the weight the persisted score gave it
 # ---------------------------------------------------------------------------
 
 
@@ -741,7 +741,7 @@ def test_payload_is_json_safe_and_tuple_free():
 
 
 # ---------------------------------------------------------------------------
-# Wave-72: uncharged resolutions are not progress (F6)
+# Uncharged resolutions are not progress
 # ---------------------------------------------------------------------------
 
 
@@ -827,7 +827,7 @@ def test_suppression_flip_is_suppression_not_a_resolution():
 
 
 # ---------------------------------------------------------------------------
-# Wave-72: persisted detector labels are byte-bounded (F7)
+# Persisted detector labels are byte-bounded
 # ---------------------------------------------------------------------------
 
 

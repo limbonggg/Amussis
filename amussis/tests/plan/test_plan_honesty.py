@@ -1,4 +1,4 @@
-"""Wave C plan-honesty pins.
+"""Plan-honesty pins.
 
 Three defects, each pinned red against the pre-fix code and locked green by
 the fix:

@@ -790,7 +790,7 @@ def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None
     """A queued objective and the postflight assessment are one live queue.
 
     Reconcile queues stale dimensions (non-deferrable), so this plan holds the
-    assessment ID as well. Under the Wave-B rule execution serves exactly the
+    assessment ID as well. Under the queue rule, execution serves exactly the
     live queue: both the already-queued objective and the assessment item are
     served while the phase names the postflight gate.
     """

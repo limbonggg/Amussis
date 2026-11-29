@@ -1,4 +1,4 @@
-"""Hostile-PATH pins for ``amussis.base.exec_resolution`` (wave-72 F4).
+"""Hostile-PATH pins for ``amussis.base.exec_resolution``.
 
 On Windows ``shutil.which`` prepends the working directory and CreateProcess
 tries it before PATH, so a repository shipping ``ruff.exe`` with the scan
