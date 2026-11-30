@@ -158,11 +158,11 @@ def test_unterminated_quote_keeps_the_entry_under_posix_splitting():
     The retry must exist on both; inject ``windows=False`` so the assertion is
     deterministic on any host.
     """
-    from amussis.languages.cxx.compile_commands import _split_command
+    from amussis.languages.cxx.compile_commands import split_command
 
-    assert _split_command("cc 'unterminated", windows=False) == ["cc", "'unterminated"]
-    assert _split_command("cc 'balanced' arg", windows=False) == ["cc", "balanced", "arg"]
-    assert _split_command('cc "C:\\path\\f"', windows=False) == ["cc", "C:\\path\\f"]
+    assert split_command("cc 'unterminated", windows=False) == ["cc", "'unterminated"]
+    assert split_command("cc 'balanced' arg", windows=False) == ["cc", "balanced", "arg"]
+    assert split_command('cc "C:\\path\\f"', windows=False) == ["cc", "C:\\path\\f"]
 
 
 def test_headers_keep_cpp_even_with_explicit_c_metadata(tmp_path):

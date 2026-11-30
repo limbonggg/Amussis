@@ -233,7 +233,7 @@ def _dimensions_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _execution_log_ids_since(
+def execution_log_ids_since(
     plan: dict[str, Any],
     since: str | None,
 ) -> tuple[list[str], list[str]]:
@@ -255,7 +255,7 @@ def _execution_log_ids_since(
     return resolved, skipped
 
 
-def _extract_review_payload_detail(
+def extract_review_payload_detail(
     import_payload: dict[str, Any] | None,
 ) -> tuple[dict[str, str], list[dict[str, str]], dict[str, str]]:
     """Extract dimension notes summary, issue summaries, and provenance from import payload.
@@ -729,6 +729,6 @@ __all__ = [
     "maybe_append_execution_drain",
     "progression_path",
     "_queue_summary",
-    "_execution_log_ids_since",
-    "_extract_review_payload_detail",
+    "execution_log_ids_since",
+    "extract_review_payload_detail",
 ]

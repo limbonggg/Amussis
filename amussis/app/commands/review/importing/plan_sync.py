@@ -46,8 +46,8 @@ from amussis.engine._plan.sync.workflow import (
 )
 from amussis.engine._plan.sync.workflow_gates import sync_import_scores_needed
 from amussis.engine._state.progression import (
-    _execution_log_ids_since,
-    _extract_review_payload_detail,
+    execution_log_ids_since,
+    extract_review_payload_detail,
     append_progression_event,
     build_plan_checkpoint_event,
     build_review_complete_event,
@@ -516,7 +516,7 @@ def sync_plan_after_import(
         ):
             try:
                 last_cp_ts = last_plan_checkpoint_timestamp()
-                cp_resolved, cp_skipped = _execution_log_ids_since(plan, last_cp_ts)
+                cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
                 cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
                 append_progression_event(
                     build_plan_checkpoint_event(
@@ -536,7 +536,7 @@ def sync_plan_after_import(
         if transition.subjective_review_marked:
             try:
                 new_review_ids = sorted(import_result.new_ids) if import_result is not None else []
-                dim_notes, issue_sums, prov = _extract_review_payload_detail(import_payload)
+                dim_notes, issue_sums, prov = extract_review_payload_detail(import_payload)
                 append_progression_event(
                     build_review_complete_event(
                         state,

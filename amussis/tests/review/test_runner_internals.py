@@ -23,7 +23,7 @@ from amussis.app.commands.review.runner_process_impl.attempts import (
 from amussis.app.commands.review.runner_process_impl.io import (
     _check_stall,
     extract_text_from_opencode_json_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
     _output_file_status_text,
     extract_payload_from_log,
 )
@@ -72,30 +72,30 @@ class TestOutputFileStatusText:
 
 
 class TestOutputFileHasJsonPayload:
-    """_output_file_has_json_payload: validates JSON dict output files."""
+    """output_file_has_json_payload: validates JSON dict output files."""
 
     def test_missing_file(self, tmp_path):
-        assert _output_file_has_json_payload(tmp_path / "missing.json") is False
+        assert output_file_has_json_payload(tmp_path / "missing.json") is False
 
     def test_valid_json_dict(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text('{"assessments": {}}')
-        assert _output_file_has_json_payload(p) is True
+        assert output_file_has_json_payload(p) is True
 
     def test_json_array_rejected(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("[1, 2, 3]")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
     def test_invalid_json(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("not json at all")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
     def test_empty_file(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
 
 class TestExtractPayloadFromLog:

@@ -42,7 +42,7 @@ def _output_file_status_text(output_file: Path) -> str:
     return f"{output_file} (exists; bytes={stat.st_size}; modified={modified_at})"
 
 
-def _output_file_has_json_payload(output_file: Path) -> bool:
+def output_file_has_json_payload(output_file: Path) -> bool:
     """Return True when the output file contains a valid JSON object."""
     if not output_file.exists():
         return False
@@ -764,7 +764,7 @@ __all__ = [
     "RovodevJsonObjectScanner",
     "_check_stall",
     "_drain_stream",
-    "_output_file_has_json_payload",
+    "output_file_has_json_payload",
     "_output_file_status_text",
     "_register_runner_process",
     "_start_live_writer",

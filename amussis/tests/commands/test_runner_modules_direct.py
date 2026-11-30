@@ -11,8 +11,8 @@ from amussis.app.commands.review.runner_process_impl.types import _ExecutionResu
 
 
 def test_wrap_cmd_c_collapses_arguments_into_single_string() -> None:
-    """_wrap_cmd_c should join everything after /c into one quoted string."""
-    wrap = codex_batch_mod._wrap_cmd_c
+    """wrap_cmd_c should join everything after /c into one quoted string."""
+    wrap = codex_batch_mod.wrap_cmd_c
 
     cmd = ["cmd", "/c", "C:\\Program Files\\codex.cmd", "exec", "-C", "C:\\my project - Copy"]
     result = wrap(cmd)
@@ -62,7 +62,7 @@ def test_codex_batch_command_on_windows_collapses_cmd_c(monkeypatch, tmp_path: P
 
 def test_resolve_executable_skips_cmd_c_for_exe_on_windows(monkeypatch) -> None:
     """On Windows, .exe binaries should be invoked directly without cmd /c wrapping."""
-    resolve = codex_batch_mod._resolve_executable
+    resolve = codex_batch_mod.resolve_executable
 
     monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr("shutil.which", lambda _name: "C:\\Users\\me\\codex.exe")

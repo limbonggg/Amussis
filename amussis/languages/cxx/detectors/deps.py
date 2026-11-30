@@ -96,7 +96,7 @@ def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
     ``compile_commands.json`` cannot disagree again.
     """
     from amussis.languages.cxx.compile_commands import (
-        _split_command as _split_shared,
+        split_command as _split_shared,
     )
 
     return _split_shared(command, windows=windows)

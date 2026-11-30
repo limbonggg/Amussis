@@ -18,7 +18,7 @@ from .attempt_success import handle_successful_attempt_core
 from .io import (
     _check_stall,
     _drain_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
     _register_runner_process,
     _start_live_writer,
     _terminate_process,
@@ -327,7 +327,7 @@ def _check_runner_stall(
             f"stall recovery triggered after {stall_seconds}s "
             "with stable output state"
         )
-    recovered_from_stall = _output_file_has_json_payload(ctx.output_file)
+    recovered_from_stall = output_file_has_json_payload(ctx.output_file)
     _terminate_process(process)
     return True, recovered_from_stall, output_signature, output_stable_since
 
@@ -541,7 +541,7 @@ def handle_timeout_or_stall(
             "of stable output and no stream activity.\n\n"
             f"STDOUT:\n{result.stdout_text}\n\nSTDERR:\n{result.stderr_text}\n"
         )
-    if _output_file_has_json_payload(output_file):
+    if output_file_has_json_payload(output_file):
         recovery_message = (
             "Recovered timed-out batch from JSON output file; "
             "continuing as success."
@@ -583,7 +583,7 @@ def handle_successful_attempt(
 def _resolved_validate_output_fn(deps: CodexBatchRunnerDeps):
     if deps.validate_output_fn is not None:
         return deps.validate_output_fn
-    return _output_file_has_json_payload
+    return output_file_has_json_payload
 
 
 def handle_failed_attempt(

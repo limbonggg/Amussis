@@ -131,16 +131,16 @@ def _build_roslyn_command(roslyn_cmd: str, path: Path) -> list[str] | None:
     at substitution covers both: the splitter removes the quotes and the space
     stays inside one token.
     """
-    from amussis.languages.cxx.compile_commands import _split_command
+    from amussis.languages.cxx.compile_commands import split_command
 
     quoted_path = str(path).replace('"', '\\"')
     try:
         if "{path}" in roslyn_cmd:
             expanded = roslyn_cmd.replace('"{path}"', f'"{quoted_path}"')
             expanded = expanded.replace("{path}", f'"{quoted_path}"')
-            argv = _split_command(expanded)
+            argv = split_command(expanded)
         else:
-            argv = _split_command(roslyn_cmd)
+            argv = split_command(roslyn_cmd)
             argv.append(str(path))
     except ValueError:
         return None

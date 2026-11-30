@@ -19,7 +19,7 @@ class CompileCommand:
     arguments: list[str]
 
 
-def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
+def split_command(command: str, *, windows: bool | None = None) -> list[str]:
     r"""Split a shell-style ``command`` string into argv, dropping quotes.
 
     ``shlex`` in non-POSIX mode keeps surrounding quotes inside the token, which
@@ -70,7 +70,7 @@ def _parse_command_tokens(entry: dict[str, Any]) -> list[str]:
     if not isinstance(arguments, list):
         command = entry.get("command")
         arguments = (
-            _split_command(command)
+            split_command(command)
             if isinstance(command, str) and command.strip()
             else []
         )

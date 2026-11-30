@@ -115,14 +115,14 @@ class TestParseBriefingMinimums:
 
 class TestGateConstants:
     def test_minimums_live_in_named_constants_matching_the_contract(self) -> None:
-        assert strategize._MIN_EXECUTIVE_SUMMARY_LEN == _EXEC_SUMMARY_MIN
-        assert strategize._MIN_GUIDANCE_LEN == _GUIDANCE_MIN
+        assert strategize.MIN_EXECUTIVE_SUMMARY_LEN == _EXEC_SUMMARY_MIN
+        assert strategize.MIN_GUIDANCE_LEN == _GUIDANCE_MIN
 
     def test_minimum_map_covers_exec_summary_and_all_four_guidance_fields(
         self,
     ) -> None:
-        assert strategize._GUIDANCE_FIELDS == _GUIDANCE_FIELD_NAMES
-        assert strategize._MIN_FIELD_LENGTHS == {
+        assert strategize.GUIDANCE_FIELDS == _GUIDANCE_FIELD_NAMES
+        assert strategize.MIN_FIELD_LENGTHS == {
             "executive_summary": _EXEC_SUMMARY_MIN,
             **{field: _GUIDANCE_MIN for field in _GUIDANCE_FIELD_NAMES},
         }
@@ -143,9 +143,9 @@ class TestRequirementsTextMatchesTheGate:
         expected = (
             "## Validation Requirements\n"
             "- Output must be valid JSON matching the StrategistBriefing schema\n"
-            f"- executive_summary must be {strategize._MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
-            f"- {', '.join(strategize._GUIDANCE_FIELDS)} must each be "
-            f"{strategize._MIN_GUIDANCE_LEN}+ characters\n"
+            f"- executive_summary must be {strategize.MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
+            f"- {', '.join(strategize.GUIDANCE_FIELDS)} must each be "
+            f"{strategize.MIN_GUIDANCE_LEN}+ characters\n"
             "- focus_dimensions must list at least 1 dimension\n"
             f"- score_trend must be one of: "
             f"{', '.join(stage_prompts_validation._SCORE_TREND_VALUES)}\n"

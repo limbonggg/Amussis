@@ -23,7 +23,7 @@ from .runner_process_impl.attempts import (
 from .runner_process_impl.io import (
     OpencodeJsonStreamExtractor,
     extract_text_from_opencode_json_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
 )
 
 
@@ -185,7 +185,7 @@ def _restore_opencode_recoverable_payload(
     *, recoverable_text: str | None, output_file: Path, deps: CodexBatchRunnerDeps
 ) -> None:
     """Restore the last known-good OpenCode payload for downstream recovery."""
-    if not recoverable_text or _output_file_has_json_payload(output_file):
+    if not recoverable_text or output_file_has_json_payload(output_file):
         return
     try:
         deps.safe_write_text_fn(output_file, recoverable_text)

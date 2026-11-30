@@ -31,8 +31,8 @@ from pathlib import Path
 from amussis.app.commands.runner.batch_runner import run_payload_batch
 from amussis.app.commands.runner.codex_batch import (
     CodexBatchRunnerDeps,
-    _resolve_executable,
-    _wrap_cmd_c,
+    resolve_executable,
+    wrap_cmd_c,
 )
 
 from .runner_process_impl.attempts import (
@@ -43,7 +43,7 @@ from .runner_process_impl.attempts import (
     resolve_retry_config as _resolve_retry_config,
     run_batch_attempt as _run_batch_attempt,
 )
-from .runner_process_impl.io import RovodevJsonObjectScanner, _output_file_has_json_payload
+from .runner_process_impl.io import RovodevJsonObjectScanner, output_file_has_json_payload
 
 
 def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
@@ -76,7 +76,7 @@ def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
     """
     del repo_root
     executable = os.environ.get("AMUSSIS_ROVODEV_EXECUTABLE", "").strip() or "acli"
-    prefix = _resolve_executable(executable)
+    prefix = resolve_executable(executable)
     cmd: list[str] = [*prefix, "rovodev", "run"]
     if os.environ.get("AMUSSIS_ROVODEV_NO_YOLO", "").strip() not in {"1", "true", "yes"}:
         cmd.append("--yolo")
@@ -89,7 +89,7 @@ def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
 
         cmd.extend(shlex.split(extra))
     cmd.append(prompt)
-    return _wrap_cmd_c(cmd)
+    return wrap_cmd_c(cmd)
 
 
 def _capture_rovodev_stdout_payload(
@@ -166,7 +166,7 @@ def _restore_rovodev_recoverable_payload(
     *, recoverable_text: str | None, output_file: Path, deps: CodexBatchRunnerDeps
 ) -> None:
     """Restore the last known-good Rovo Dev payload for downstream recovery."""
-    if not recoverable_text or _output_file_has_json_payload(output_file):
+    if not recoverable_text or output_file_has_json_payload(output_file):
         return
     try:
         deps.safe_write_text_fn(output_file, recoverable_text)

@@ -20,13 +20,8 @@ from amussis.engine._state.schema_scores import (
 )
 from amussis.engine.work_queue import list_open_review_issues
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
-from amussis.intelligence.review.merge_decision import (
-    ReviewIssueStatePayload,
-    _merge_groups,
-    _merge_issue_details,
-    _open_holistic_review_issues,
-    _similarity_threshold,
-)
+from amussis.intelligence.review import merge_decision
+from amussis.intelligence.review.merge_decision import ReviewIssueStatePayload
 
 class _ScoreSnapshot(NamedTuple):
     overall: float | None
@@ -61,7 +56,7 @@ def _apply_merge_groups(
         if dry_run:
             continue
         for duplicate in duplicates:
-            _merge_issue_details(primary, duplicate)
+            merge_decision.merge_issue_details(primary, duplicate)
             duplicate["status"] = "auto_resolved"
             duplicate["resolved_at"] = timestamp
             duplicate["note"] = f"merged into {primary.get('id', '')}"
@@ -107,14 +102,14 @@ def _merge_in_place(
     re-worded an issue between the two reads, and merging stale copies would
     write back the pre-race document.
     """
-    open_holistic = _open_holistic_review_issues(
+    open_holistic = merge_decision.open_holistic_review_issues(
         [
             issue
             for issue in list_open_review_issues(state)
             if isinstance(issue, dict)
         ]
     )
-    merge_groups = _merge_groups(open_holistic, similarity_threshold=similarity)
+    merge_groups = merge_decision.merge_groups(open_holistic, similarity_threshold=similarity)
     merged_pairs = _apply_merge_groups(
         merge_groups,
         dry_run=False,
@@ -124,7 +119,7 @@ def _merge_in_place(
 
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
-    similarity = _similarity_threshold(args)
+    similarity = merge_decision.similarity_threshold(args)
     runtime = command_runtime(args)
     state = runtime.state
     state_file = runtime.state_path
@@ -137,7 +132,7 @@ def do_merge(args: argparse.Namespace) -> None:
         print(colorize("\n  No review issues open.\n", "dim"))
         return
 
-    open_holistic = _open_holistic_review_issues(items)
+    open_holistic = merge_decision.open_holistic_review_issues(items)
     if len(open_holistic) < 2:
         print(colorize("\n  Not enough holistic review issues to merge.\n", "dim"))
         return
@@ -147,7 +142,7 @@ def do_merge(args: argparse.Namespace) -> None:
     timestamp = utc_now()
 
     if dry_run:
-        merge_groups = _merge_groups(open_holistic, similarity_threshold=similarity)
+        merge_groups = merge_decision.merge_groups(open_holistic, similarity_threshold=similarity)
         if not merge_groups:
             print(
                 colorize(

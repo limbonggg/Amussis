@@ -31,7 +31,7 @@ from amussis.base.runtime_state import RuntimeContext, runtime_scope
 _PROMPT_ARG_MAX_CHARS = 16_000
 
 
-def _resolve_executable(name: str) -> list[str]:
+def resolve_executable(name: str) -> list[str]:
     """Resolve an executable, handling Windows .cmd/.bat wrappers.
 
     On Windows, npm-installed CLIs are ``.cmd`` batch scripts that cannot be
@@ -55,7 +55,7 @@ def _resolve_executable(name: str) -> list[str]:
     return [resolved or name]
 
 
-def _wrap_cmd_c(cmd: list[str]) -> list[str]:
+def wrap_cmd_c(cmd: list[str]) -> list[str]:
     """Collapse a ``cmd /c <exe> <args...>`` list into proper form.
 
     ``cmd /c`` concatenates everything after ``/c`` into a single string and
@@ -94,7 +94,7 @@ def codex_batch_command(*, prompt: str, repo_root: Path, output_file: Path) -> l
     sandbox = os.environ.get("AMUSSIS_CODEX_SANDBOX", "workspace-write").strip().lower()
     if sandbox not in {"read-only", "workspace-write", "danger-full-access"}:
         sandbox = "workspace-write"
-    prefix = _resolve_executable("codex")
+    prefix = resolve_executable("codex")
     cmd = [
         *prefix,
         "exec",
@@ -112,7 +112,7 @@ def codex_batch_command(*, prompt: str, repo_root: Path, output_file: Path) -> l
         str(output_file),
         "-" if _prompt_via_stdin(prompt) else prompt,
     ]
-    return _wrap_cmd_c(cmd)
+    return wrap_cmd_c(cmd)
 
 
 def _command_reads_prompt_from_stdin(cmd: list[str]) -> bool:
@@ -330,9 +330,11 @@ def run_followup_scan_or_raise(
 __all__ = [
     "CodexBatchRunnerDeps",
     "FollowupScanDeps",
-    "extract_payload_from_log",
     "codex_batch_command",
+    "extract_payload_from_log",
+    "resolve_executable",
     "run_codex_batch",
     "run_followup_scan",
     "run_followup_scan_or_raise",
+    "wrap_cmd_c",
 ]

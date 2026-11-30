@@ -30,15 +30,15 @@ def _hermes_reset_and_instruct(
     cluster_remaining: int = 0,
 ) -> None:
     """Reset Hermes context and inject next-task instructions via control API."""
-    from amussis.app.commands.helpers.transition_messages import (
-        _hermes_available,
-        _hermes_send_message,
+    from amussis.app.commands.helpers.hermes import (
+        hermes_available,
+        hermes_send_message,
     )
 
-    if not _hermes_available():
+    if not hermes_available():
         return
     try:
-        result = _hermes_send_message("/reset", mode="interrupt")
+        result = hermes_send_message("/reset", mode="interrupt")
         if not result.get("success"):
             return
 
@@ -58,7 +58,7 @@ def _hermes_reset_and_instruct(
         else:
             instructions = _NEXT_TASK_INSTRUCTIONS
 
-        _hermes_send_message(instructions, mode="queue")
+        hermes_send_message(instructions, mode="queue")
     except Exception as exc:
         logger.debug("Hermes next-task injection skipped: %s", exc)
 

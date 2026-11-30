@@ -20,7 +20,7 @@ def _safe_write_text(path: Path, text: str) -> None:
 
 
 def _cmd_wrapped(cmd: list[str]) -> bool:
-    """True when ``_wrap_cmd_c`` collapsed the command for ``cmd.exe``.
+    """True when ``wrap_cmd_c`` collapsed the command for ``cmd.exe``.
 
     On Windows the runner returns ``["cmd", "/c", "<one joined string>"]``
     instead of a flat argv, so assertions must not assume flat argv shape.

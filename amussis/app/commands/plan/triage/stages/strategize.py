@@ -47,14 +47,14 @@ _REQUIRED_STRING_FIELDS = (
     "sense_check_guidance",
 )
 
-_MIN_EXECUTIVE_SUMMARY_LEN = 100
-_MIN_GUIDANCE_LEN = 50
-_GUIDANCE_FIELDS = tuple(
+MIN_EXECUTIVE_SUMMARY_LEN = 100
+MIN_GUIDANCE_LEN = 50
+GUIDANCE_FIELDS = tuple(
     field for field in _REQUIRED_STRING_FIELDS if field.endswith("_guidance")
 )
-_MIN_FIELD_LENGTHS = {
-    "executive_summary": _MIN_EXECUTIVE_SUMMARY_LEN,
-    **{field: _MIN_GUIDANCE_LEN for field in _GUIDANCE_FIELDS},
+MIN_FIELD_LENGTHS = {
+    "executive_summary": MIN_EXECUTIVE_SUMMARY_LEN,
+    **{field: MIN_GUIDANCE_LEN for field in GUIDANCE_FIELDS},
 }
 
 
@@ -80,7 +80,7 @@ def _parse_briefing(report: str) -> dict:
     if missing:
         raise refuse_usage(f"Strategize report missing required fields: {', '.join(missing)}")
     too_short = []
-    for field, minimum in _MIN_FIELD_LENGTHS.items():
+    for field, minimum in MIN_FIELD_LENGTHS.items():
         length = len(briefing[field].strip())
         if length < minimum:
             too_short.append(f"{field} is {length} chars, needs {minimum}+")
@@ -426,4 +426,10 @@ def cmd_stage_strategize(
         print(colorize(f"  Warning: data shows rework loops ({dims}) but briefing has no anti_patterns.", "yellow"))
 
 
-__all__ = ["cmd_stage_strategize"]
+__all__ = [
+    "GUIDANCE_FIELDS",
+    "MIN_EXECUTIVE_SUMMARY_LEN",
+    "MIN_FIELD_LENGTHS",
+    "MIN_GUIDANCE_LEN",
+    "cmd_stage_strategize",
+]

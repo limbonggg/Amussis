@@ -102,7 +102,7 @@ def _same_issue_concept(
 
     return similarity >= similarity_threshold and files_overlap
 
-def _merge_groups(
+def merge_groups(
     open_holistic: list[ReviewIssueStatePayload],
     *,
     similarity_threshold: float,
@@ -130,7 +130,7 @@ def _merge_groups(
             merge_groups.append(group)
     return merge_groups
 
-def _merge_issue_details(
+def merge_issue_details(
     primary: ReviewIssueStatePayload,
     duplicate: ReviewIssueStatePayload,
 ) -> None:
@@ -141,7 +141,7 @@ def _merge_issue_details(
     pick_longer_text(primary_detail, duplicate_detail, "suggestion")
     track_merged_from(primary_detail, duplicate.get("id", ""))
 
-def _similarity_threshold(args: argparse.Namespace) -> float:
+def similarity_threshold(args: argparse.Namespace) -> float:
     try:
         similarity = float(getattr(args, "similarity", 0.8))
     except (TypeError, ValueError):
@@ -150,7 +150,7 @@ def _similarity_threshold(args: argparse.Namespace) -> float:
         raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
     return similarity
 
-def _open_holistic_review_issues(
+def open_holistic_review_issues(
     items: list[ReviewIssueStatePayload],
 ) -> list[ReviewIssueStatePayload]:
     return [
@@ -159,3 +159,13 @@ def _open_holistic_review_issues(
         if issue.get("detector") == "review"
         and coerce_mapping(issue.get("detail")).get("holistic")
     ]
+
+__all__ = [
+    "ResolutionAttestationPayload",
+    "ReviewIssueDetailPayload",
+    "ReviewIssueStatePayload",
+    "merge_groups",
+    "merge_issue_details",
+    "open_holistic_review_issues",
+    "similarity_threshold",
+]

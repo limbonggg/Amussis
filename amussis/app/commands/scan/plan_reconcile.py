@@ -49,7 +49,7 @@ from amussis.engine._plan.sync.workflow import (
 from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.engine._state.merge_history import refresh_scan_history_scores
 from amussis.engine._state.progression import (
-    _execution_log_ids_since,
+    execution_log_ids_since,
     append_progression_event,
     build_plan_checkpoint_event,
     build_postflight_scan_event,
@@ -633,7 +633,7 @@ def _reconcile_plan_post_scan_locked(
         ):
             try:
                 last_cp_ts = last_plan_checkpoint_timestamp()
-                cp_resolved, cp_skipped = _execution_log_ids_since(plan, last_cp_ts)
+                cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
                 cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
                 append_progression_event(
                     build_plan_checkpoint_event(
@@ -655,7 +655,7 @@ def _reconcile_plan_post_scan_locked(
         try:
             prev_last_scan = getattr(runtime, "prev_last_scan", None)
             execution_summary = count_log_activity_since(plan, prev_last_scan)
-            resolved_ids, skipped_ids = _execution_log_ids_since(plan, prev_last_scan)
+            resolved_ids, skipped_ids = execution_log_ids_since(plan, prev_last_scan)
             append_progression_event(
                 build_scan_complete_event(
                     runtime.state,
