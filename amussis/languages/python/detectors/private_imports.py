@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
+from amussis.base.discovery.paths import get_project_root
 
 from amussis.base.discovery.source import read_file_text
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
@@ -99,6 +100,8 @@ def detect_private_imports(
                 target_files = _resolve_import_target(
                     filepath,
                     ast_node.module,
+                    ast_node.level or 0,
+                    [alias.name for alias in ast_node.names],
                     project_files,
                     dep_graph,
                 )
@@ -108,7 +111,7 @@ def detect_private_imports(
                     if not name.startswith("_") or _is_dunder(name):
                         continue
 
-                    for target in target_files:
+                    for target in target_files.get(name, ()):
                         if _same_package(filepath, target):
                             continue
                         if is_test and _is_conftest_import(filepath, target):
@@ -138,29 +141,111 @@ def detect_private_imports(
     return entries, files_checked
 
 
+def _path_parts(filepath: str, anchor: Path | None = None) -> tuple[str, ...]:
+    """Path components of *filepath*, optionally anchored at *anchor*.
+
+    Relative keys are joined onto *anchor* (the project root) first, matching
+    how ``resolve_path`` interprets discovery keys. Separator components are
+    dropped so absolute and anchored-relative spellings compare cleanly.
+    """
+    path = Path(filepath)
+    if anchor is not None and not path.is_absolute():
+        path = anchor / path
+    return tuple(part for part in path.parts if part not in (os.sep, os.altsep))
+
+
+def _module_components(filepath: str, anchor: Path | None = None) -> tuple[str, ...]:
+    """Path components of the module a file represents.
+
+    Strips a trailing ``.py`` and a trailing ``__init__`` so ``pkg/io.py``
+    and ``pkg/io/__init__.py`` both yield ``("pkg", "io")``.
+    """
+    normalized = os.path.normpath(str(Path(filepath) if anchor is None else anchor / filepath) if not Path(filepath).is_absolute() else filepath)
+    if normalized.endswith(".py"):
+        normalized = normalized[:-3]
+    if os.path.basename(normalized) == "__init__":
+        normalized = os.path.dirname(normalized)
+    return tuple(
+        part for part in Path(normalized).parts if part not in (os.sep, os.altsep)
+    )
+
+
 def _resolve_import_target(
     source_file: str,
     module_path: str,
+    level: int,
+    names: list[str],
     project_files: set[str] | None,
     dep_graph: dict,
-) -> list[str]:
-    """Resolve a dotted import path to project file(s)."""
+) -> dict[str, list[str]]:
+    """Resolve a ``from <module> import <names>`` to dep-graph files.
+
+    Returns ``{name: [files]}``: the file backing the module itself (a symbol
+    import) plus, per name, any ``<module>.<name>`` submodule file the graph
+    recorded. Relative imports (``level`` > 0) resolve by walking up from the
+    importing file exactly like Python does; absolute imports match on whole
+    path components, never substrings.
+    """
     source_imports = dep_graph.get(source_file, {}).get("imports", set())
-    if not source_imports:
-        return []
+    resolved: dict[str, list[str]] = {name: [] for name in names}
+    if not source_imports or not module_path:
+        return resolved
 
-    parts = module_path.split(".")
-    candidates = []
-    for i in range(len(parts)):
-        candidates.append("/".join(parts[i:]))
+    candidates = sorted(
+        imp_file
+        for imp_file in source_imports
+        if project_files is None or imp_file in project_files
+    )
+    parts = tuple(p for p in module_path.split(".") if p)
+    if not parts:
+        return resolved
 
-    matches = []
-    for imp_file in source_imports:
-        if project_files is not None and imp_file not in project_files:
+    if level:
+        anchor = get_project_root()
+
+        def _anchored_parts(filepath: str) -> tuple[str, ...]:
+            path = Path(filepath)
+            if not path.is_absolute():
+                path = anchor / path
+            return tuple(
+                part for part in path.parts if part not in (os.sep, os.altsep)
+            )
+
+        base_parts = list(_anchored_parts(source_file))[:-1]
+        for _ in range(level - 1):
+            if base_parts:
+                base_parts.pop()
+        expected = tuple(base_parts) + parts
+
+        def _anchored_module_parts(filepath: str) -> tuple[str, ...]:
+            path = Path(filepath)
+            if not path.is_absolute():
+                path = anchor / path
+            normalized = os.path.normpath(str(path))
+            if normalized.endswith(".py"):
+                normalized = normalized[:-3]
+            if os.path.basename(normalized) == "__init__":
+                normalized = os.path.dirname(normalized)
+            return tuple(
+                part for part in Path(normalized).parts if part not in (os.sep, os.altsep)
+            )
+
+        for imp_file in candidates:
+            comps = _anchored_module_parts(imp_file)
+            for name in names:
+                if comps == expected or comps == expected + (name,):
+                    resolved[name].append(imp_file)
+        return resolved
+
+    wanted = parts
+    width = len(wanted)
+    for imp_file in candidates:
+        comps = _module_components(imp_file)
+        if comps[-width:] == wanted:
+            for name in names:
+                resolved[name].append(imp_file)
             continue
-        for frag in candidates:
-            if frag in imp_file:
-                matches.append(imp_file)
-                break
-
-    return matches
+        for name in names:
+            if comps[-(width + 1) :] == wanted + (name,):
+                resolved[name].append(imp_file)
+    return resolved
