@@ -652,11 +652,11 @@ def test_phase_subjective_review_normalizes_cache_shape(monkeypatch) -> None:
     )
 
     monkeypatch.setattr(
-        "amussis.base.subjective_dimensions.default_dimension_keys_for_lang",
+        "amussis.base.subjective_dimensions_metadata.default_dimension_keys_for_lang",
         lambda _lang_name: ("naming_quality", "logic_clarity"),
     )
     monkeypatch.setattr(
-        "amussis.base.subjective_dimensions.dimension_display_name",
+        "amussis.base.subjective_dimensions_metadata.dimension_display_name",
         lambda dim_key, lang_name=None: dim_key.replace("_", " ").title(),
     )
     monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)

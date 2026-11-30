@@ -12,7 +12,7 @@ from amussis.base.exception_sets import ReviewDimensionDataError
 from amussis.base.text_utils import is_numeric
 import amussis.intelligence.review.dimensions.data as dimensions_data_mod
 import amussis.intelligence.review.dimensions.lang as dimensions_mod
-import amussis.base.subjective_dimensions as dimensions_metadata_mod
+import amussis.base.subjective_dimensions_metadata as dimensions_metadata_mod
 import amussis.intelligence.review.dimensions.selection as dimensions_selection_mod
 import amussis.intelligence.review.dimensions.validation as dimensions_validation_mod
 

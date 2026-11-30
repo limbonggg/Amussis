@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.scan.plan_reconcile import reconcile_plan_post_scan
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.operations.lifecycle import purge_ids
 from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.refresh_lifecycle import (

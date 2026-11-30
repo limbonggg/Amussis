@@ -7,7 +7,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_percent
 from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
-from amussis.base.subjective_dimensions import (
+from amussis.base.subjective_dimensions_metadata import (
     default_dimension_keys,
     dimension_display_name,
     dimension_weight,

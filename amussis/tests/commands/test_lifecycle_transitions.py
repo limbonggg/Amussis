@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.constants import (
     TRIAGE_STAGE_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,

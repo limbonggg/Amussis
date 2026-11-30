@@ -56,7 +56,7 @@ from amussis.base.discovery.source import (
 )
 from amussis.base.exception_sets import EXIT_BLOCKED
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.base.subjective_dimensions import (
+from amussis.base.subjective_dimensions_metadata import (
     resettable_default_dimensions,
 )
 from amussis.engine._state.filtering import path_scoped_issues

@@ -13,7 +13,7 @@ from amussis.app.commands.resolve.plan_load import (
 from amussis.app.commands.resolve.queue_guard import _check_queue_order_guard
 from amussis.app.commands.review import preflight
 from amussis.base.exception_sets import CommandError
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
