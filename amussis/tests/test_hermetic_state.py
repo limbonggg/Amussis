@@ -34,10 +34,12 @@ _ALLOWED_LITERAL_SITES: dict[str, set[str]] = {
     "amussis/app/runners/triage/orchestrator_codex_pipeline.py": {
         "run_codex_pipeline"
     },
+    "amussis/app/commands/helpers/state_tree_containment.py": {
+        "refuse_nested_state_entries",
+        "refuse_untrusted_state_top_level",
+    },
     "amussis/cli.py": {
         "_explicit_state_escapes_pre_anchor",
-        "_refuse_nested_state_entries",
-        "_refuse_untrusted_state_top_level",
     },
 }
 
