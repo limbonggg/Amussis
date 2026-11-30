@@ -363,8 +363,8 @@ def test_do_import_run_reuses_merge_result_boundary(
     followup_calls: list[dict[str, object]] = []
     monkeypatch.setattr(
         orchestrator_mod,
-        "run_followup_scan",
-        lambda **kwargs: followup_calls.append(kwargs) or 0,
+        "run_followup_scan_or_raise",
+        lambda **kwargs: followup_calls.append(kwargs) or None,
     )
     monkeypatch.setattr(orchestrator_mod, "_runtime_project_root", lambda: tmp_path)
     state_file = tmp_path / ".amussis/custom/state.json"

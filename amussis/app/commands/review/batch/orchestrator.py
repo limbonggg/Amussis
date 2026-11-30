@@ -51,6 +51,7 @@ from amussis.app.commands.runner.codex_batch import (
     FollowupScanDeps,
     run_codex_batch,
     run_followup_scan,
+    run_followup_scan_or_raise,
 )
 from ..runner_opencode import run_opencode_batch
 from ..runner_rovodev import run_rovodev_batch
@@ -713,7 +714,7 @@ def do_import_run(
     if scan_after_import and not dry_run:
         lang_name = getattr(lang, "name", None) or str(getattr(lang, "lang", ""))
         if lang_name:
-            code = run_followup_scan(
+            run_followup_scan_or_raise(
                 lang_name=lang_name,
                 scan_path=scan_path,
                 state_file=state_file,
@@ -725,13 +726,8 @@ def do_import_run(
                     timeout_error=subprocess.TimeoutExpired,
                     colorize_fn=colorize,
                 ),
+                error_message="Error: follow-up scan failed with exit code {code}.",
             )
-            if code != 0:
-                raise CommandError(
-                    f"Error: follow-up scan failed with exit code {code}.",
-                    exit_code=EXIT_FAILURE,
-                    details={"child_exit_code": code},
-                )
 
     if isinstance(pending_error, CommandError):
         raise pending_error

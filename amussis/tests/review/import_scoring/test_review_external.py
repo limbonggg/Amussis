@@ -153,7 +153,7 @@ def test_external_submit_canonicalizes_and_imports(tmp_path, monkeypatch, scan_a
     monkeypatch.setattr(runtime_paths_mod, "EXTERNAL_SESSION_ROOT", tmp_path / "sessions")
     monkeypatch.setattr(external_mod, "do_import", _capture_import)
     followup = MagicMock(return_value=0)
-    monkeypatch.setattr(external_mod, "run_followup_scan", followup)
+    monkeypatch.setattr(external_mod, "run_followup_scan_or_raise", followup)
 
     lang = MagicMock()
     lang.name = "python"
@@ -248,7 +248,7 @@ def test_external_submit_marks_submitted_and_scans_when_the_badge_fails(
     )
     monkeypatch.setenv("AMUSSIS_BADGE_PATH", "badge.png")
     followup = MagicMock(return_value=0)
-    monkeypatch.setattr(external_mod, "run_followup_scan", followup)
+    monkeypatch.setattr(external_mod, "run_followup_scan_or_raise", followup)
 
     lang = MagicMock()
     lang.name = "python"

@@ -14,7 +14,7 @@ from typing import Any
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.runner.codex_batch import (
     FollowupScanDeps,
-    run_followup_scan,
+    run_followup_scan_or_raise,
 )
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import (
@@ -739,7 +739,7 @@ def do_external_submit(
     safe_write_text(session_path, json.dumps(session, indent=2) + "\n")
 
     if scan_after_import:
-        code = run_followup_scan(
+        run_followup_scan_or_raise(
             lang_name=lang.name,
             scan_path=scan_path,
             state_file=state_file,
@@ -751,13 +751,8 @@ def do_external_submit(
                 timeout_error=subprocess.TimeoutExpired,
                 colorize_fn=colorize,
             ),
+            error_message="External review exited with code {code}",
         )
-        if code != 0:
-            raise CommandError(
-                f"External review exited with code {code}",
-                exit_code=EXIT_FAILURE,
-                details={"child_exit_code": code},
-            )
 
     if isinstance(pending_error, CommandError):
         raise pending_error

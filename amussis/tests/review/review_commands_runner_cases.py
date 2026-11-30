@@ -551,8 +551,12 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=tmp_path,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
-                return_value=7,
+                "amussis.app.commands.review.batch.orchestrator.run_followup_scan_or_raise",
+                side_effect=CommandError(
+                    "Error: follow-up scan failed with exit code 7.",
+                    exit_code=EXIT_FAILURE,
+                    details={"child_exit_code": 7},
+                ),
             ),
         ):
             with pytest.raises(CommandError) as exc_info:
@@ -635,8 +639,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=tmp_path,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
-                return_value=0,
+                "amussis.app.commands.review.batch.orchestrator.run_followup_scan_or_raise",
             ) as followup_scan,
         ):
             with pytest.raises(CommandError) as exc_info:

@@ -15,7 +15,7 @@ from amussis.app.commands.helpers.state import (
 )
 from amussis.app.commands.runner.codex_batch import (
     FollowupScanDeps,
-    run_followup_scan,
+    run_followup_scan_or_raise,
 )
 from amussis.base.exception_sets import EXIT_FAILURE, EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
@@ -106,7 +106,7 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
     imported state file, and a child failure must never become ours — it
     surfaces as exit 1 with ``details.child_exit_code``.
     """
-    code = run_followup_scan(
+    run_followup_scan_or_raise(
         lang_name=lang.name,
         scan_path=scan_path,
         state_file=state_file,
@@ -118,13 +118,8 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
             timeout_error=subprocess.TimeoutExpired,
             colorize_fn=colorize,
         ),
+        error_message="Error: follow-up scan failed with exit code {code}.",
     )
-    if code != 0:
-        raise CommandError(
-            f"Error: follow-up scan failed with exit code {code}.",
-            exit_code=EXIT_FAILURE,
-            details={"child_exit_code": code},
-        )
 
 
 def _mode_flags(opts: ReviewOptions) -> list[bool]:

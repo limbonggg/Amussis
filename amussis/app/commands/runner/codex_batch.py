@@ -25,7 +25,7 @@ from amussis.app.commands.review.runner_process_impl.types import (
     FollowupScanDeps,
 )
 from amussis.app.commands.scan.preflight import scan_queue_preflight
-from amussis.base.exception_sets import ScanQueueBlockedError
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError, ScanQueueBlockedError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
 _PROMPT_ARG_MAX_CHARS = 16_000
@@ -303,6 +303,29 @@ def run_followup_scan(
         return 1
     return int(getattr(result, "returncode", 0) or 0)
 
+def run_followup_scan_or_raise(
+    *,
+    lang_name: str,
+    scan_path: str,
+    state_file: str | Path | None,
+    deps: FollowupScanDeps,
+    error_message: str,
+    force_queue_bypass: bool = False,
+) -> None:
+    """Run the post-import follow-up scan; raise CommandError on child failure."""
+    code = run_followup_scan(
+        lang_name=lang_name,
+        scan_path=scan_path,
+        state_file=state_file,
+        deps=deps,
+        force_queue_bypass=force_queue_bypass,
+    )
+    if code != 0:
+        raise CommandError(
+            error_message.format(code=code),
+            exit_code=EXIT_FAILURE,
+            details={"child_exit_code": code},
+        )
 
 __all__ = [
     "CodexBatchRunnerDeps",
@@ -311,4 +334,5 @@ __all__ = [
     "codex_batch_command",
     "run_codex_batch",
     "run_followup_scan",
+    "run_followup_scan_or_raise",
 ]
