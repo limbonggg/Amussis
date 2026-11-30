@@ -18,40 +18,6 @@ from amussis.languages._framework.generic_support.capabilities import (
 from amussis.languages._framework.registry.registration import register_full_plugin
 from amussis.languages._framework.registry.state import register_lang_hooks
 from amussis.languages._framework.treesitter.phases import all_treesitter_phases
-from amussis.languages.rust import test_coverage as rust_test_coverage_hooks
-from amussis.languages.rust._fixers import get_rust_fixers
-from amussis.languages.rust.commands import get_detect_commands
-from amussis.languages.rust.detectors.deps import (
-    build_dep_graph as build_rust_dep_graph,
-)
-from amussis.languages.rust.extractors import (
-    RUST_FILE_EXCLUSIONS,
-    extract_functions,
-    find_rust_files,
-)
-from amussis.languages.rust.phases import (
-    RUST_CHECK_LABEL,
-    RUST_CLIPPY_LABEL,
-    RUST_POLICY_DETECTOR_IDS,
-    RUST_POLICY_LABEL,
-    RUST_RUSTDOC_LABEL,
-    phase_coupling,
-    phase_custom_policy,
-    phase_signature,
-    phase_structural,
-    tool_phase_check,
-    tool_phase_clippy,
-    tool_phase_rustdoc,
-)
-from amussis.languages.rust.phases_smells import phase_smells
-from amussis.languages.rust.review import (
-    HOLISTIC_REVIEW_DIMENSIONS,
-    MIGRATION_MIXED_EXTENSIONS,
-    MIGRATION_PATTERN_PAIRS,
-    REVIEW_GUIDANCE,
-    api_surface,
-    module_patterns,
-)
 
 RUST_ENTRY_PATTERNS = [
     "src/lib.rs",
@@ -86,8 +52,40 @@ class RustConfig(LangConfig):
     """Rust language configuration."""
 
     def __init__(self):
+        from amussis.languages.rust._fixers import get_rust_fixers
+        from amussis.languages.rust.commands import get_detect_commands
+        from amussis.languages.rust.detectors.deps import (
+            build_dep_graph as build_rust_dep_graph,
+        )
+        from amussis.languages.rust.extractors import (
+            RUST_FILE_EXCLUSIONS,
+            extract_functions,
+            find_rust_files,
+        )
+        from amussis.languages.rust.phases import (
+            RUST_POLICY_DETECTOR_IDS,
+            RUST_POLICY_LABEL,
+            phase_coupling,
+            phase_custom_policy,
+            phase_signature,
+            phase_structural,
+            tool_phase_check,
+            tool_phase_clippy,
+            tool_phase_rustdoc,
+        )
+        from amussis.languages.rust.phases_smells import phase_smells
+        from amussis.languages.rust.review import (
+            HOLISTIC_REVIEW_DIMENSIONS,
+            MIGRATION_MIXED_EXTENSIONS,
+            MIGRATION_PATTERN_PAIRS,
+            REVIEW_GUIDANCE,
+            api_surface,
+            module_patterns,
+        )
+
         tree_sitter_phases = [
-            phase for phase in all_treesitter_phases("rust")
+            phase
+            for phase in all_treesitter_phases("rust")
             if phase.label != UNUSED_IMPORTS_LABEL
         ]
 
@@ -155,6 +153,8 @@ class RustConfig(LangConfig):
 
 def register() -> None:
     """Register Rust language config + hooks through an explicit entrypoint."""
+    from amussis.languages.rust import test_coverage as rust_test_coverage_hooks
+
     register_full_plugin(
         "rust",
         RustConfig,
@@ -164,10 +164,44 @@ def register() -> None:
 
 def register_hooks() -> None:
     """Register Rust hook modules without language-config bootstrap."""
+    from amussis.languages.rust import test_coverage as rust_test_coverage_hooks
+
     register_lang_hooks("rust", test_coverage=rust_test_coverage_hooks)
 
 
 Config = RustConfig
+
+_REEXPORTED = {
+    "RUST_CHECK_LABEL": ("amussis.languages.rust.phases", "RUST_CHECK_LABEL"),
+    "RUST_CLIPPY_LABEL": ("amussis.languages.rust.phases", "RUST_CLIPPY_LABEL"),
+    "RUST_RUSTDOC_LABEL": ("amussis.languages.rust.phases", "RUST_RUSTDOC_LABEL"),
+    "RUST_POLICY_LABEL": ("amussis.languages.rust.phases", "RUST_POLICY_LABEL"),
+    "HOLISTIC_REVIEW_DIMENSIONS": (
+        "amussis.languages.rust.review",
+        "HOLISTIC_REVIEW_DIMENSIONS",
+    ),
+    "MIGRATION_MIXED_EXTENSIONS": (
+        "amussis.languages.rust.review",
+        "MIGRATION_MIXED_EXTENSIONS",
+    ),
+    "MIGRATION_PATTERN_PAIRS": (
+        "amussis.languages.rust.review",
+        "MIGRATION_PATTERN_PAIRS",
+    ),
+    "REVIEW_GUIDANCE": ("amussis.languages.rust.review", "REVIEW_GUIDANCE"),
+}
+
+
+def __getattr__(name: str):
+    target = _REEXPORTED.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+
+    module_name, attr = target
+    value = getattr(importlib.import_module(module_name), attr)
+    globals()[name] = value
+    return value
 
 
 __all__ = [
