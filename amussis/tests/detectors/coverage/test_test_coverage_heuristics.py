@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from amussis.engine.detectors.test_coverage import heuristics as heuristics_mod
+from amussis.engine.detectors.test_coverage import _lang_loader as lang_loader_mod
 from amussis.engine.detectors.test_coverage.degradation import (
     hook_degradation_tracker,
 )
@@ -13,7 +14,7 @@ from amussis.engine.hook_registry import HookResolution
 
 def test_load_lang_test_coverage_module_returns_none_without_hook(monkeypatch):
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "absent", "python", "test_coverage"
@@ -25,7 +26,7 @@ def test_load_lang_test_coverage_module_returns_none_without_hook(monkeypatch):
 
 def test_load_lang_test_coverage_module_reports_unavailable_hook(monkeypatch):
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "unavailable", "python", "test_coverage", error="boom"
@@ -41,7 +42,7 @@ def test_load_lang_test_coverage_module_reports_unavailable_hook(monkeypatch):
 
 def test_load_lang_test_coverage_module_absent_hook_is_silent(monkeypatch):
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "absent", "python", "test_coverage"

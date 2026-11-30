@@ -6,51 +6,24 @@ command modules so reconcile can own postflight triage kickoff.
 
 from __future__ import annotations
 
-from typing import cast
-
 from amussis.engine._plan.constants import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
     normalize_queue_workflow_and_triage_prefix,
 )
+from amussis.engine._plan.triage.plan_state_access import (
+    ensure_queue_order,
+    ensure_skipped_map,
+    ensure_triage_meta,
+)
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import coverage_open_ids
 from amussis.engine._state.schema import StateModel
-from amussis.engine.plan_state import EpicTriageMeta, PlanModel, SkipEntry
+from amussis.engine.plan_state import PlanModel
 
 _ACTIVE_TRIAGE_ISSUE_IDS_KEY = "active_triage_issue_ids"
 _UNDISPOSITIONED_TRIAGE_ISSUES_KEY = "undispositioned_issue_ids"
 _UNDISPOSITIONED_TRIAGE_COUNT_KEY = "undispositioned_issue_count"
-
-
-def ensure_queue_order(plan: PlanModel) -> list[str]:
-    """Return queue order, creating the stored list when missing."""
-    order = plan.get("queue_order")
-    if isinstance(order, list):
-        return order
-    normalized: list[str] = []
-    plan["queue_order"] = normalized
-    return normalized
-
-
-def ensure_skipped_map(plan: PlanModel) -> dict[str, SkipEntry]:
-    """Return skipped metadata, creating the stored map when missing."""
-    skipped = plan.get("skipped")
-    if isinstance(skipped, dict):
-        return cast(dict[str, SkipEntry], skipped)
-    normalized: dict[str, SkipEntry] = {}
-    plan["skipped"] = normalized
-    return normalized
-
-
-def ensure_triage_meta(plan: PlanModel) -> EpicTriageMeta:
-    """Return triage metadata, creating the stored map when missing."""
-    meta = plan.get("epic_triage_meta")
-    if isinstance(meta, dict):
-        return cast(EpicTriageMeta, meta)
-    normalized: EpicTriageMeta = {}
-    plan["epic_triage_meta"] = normalized
-    return normalized
 
 
 def has_triage_in_queue(plan: PlanModel) -> bool:

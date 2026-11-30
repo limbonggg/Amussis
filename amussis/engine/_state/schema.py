@@ -87,6 +87,7 @@ __all__ = [
     "work_items_of",
     "json_default",
     "migrate_state_keys",
+    "preserve_integrity_target",
 ]
 
 _ALLOWED_ISSUE_STATUSES: set[str] = {
@@ -667,3 +668,17 @@ def scan_reconstructed_issue_count(state: StateModel | dict[str, Any]) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return max(0, value)
     return 0
+
+
+def preserve_integrity_target(state: StateModel) -> float | None:
+    """Extract the current subjective integrity target so recompute doesn't erase it."""
+    integrity = state.get("subjective_integrity")
+    if not isinstance(integrity, dict):
+        return None
+    raw = integrity.get("target_score")
+    if raw is None:
+        return None
+    try:
+        return max(0.0, min(100.0, float(raw)))
+    except (TypeError, ValueError):
+        return None

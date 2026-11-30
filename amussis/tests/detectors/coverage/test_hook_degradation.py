@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.engine.detectors.coverage import mapping_imports
+from amussis.engine.detectors.test_coverage import _lang_loader as lang_loader_mod
 from amussis.engine.detectors.test_coverage import heuristics as heuristics_mod
 from amussis.engine.detectors.test_coverage.degradation import (
     MAX_REPORTED_FILES,
@@ -81,7 +82,7 @@ def test_tracker_does_not_leak_between_phases() -> None:
 
 def test_load_helper_reports_unavailable_hook(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "unavailable", "python", "test_coverage", error="ImportError: boom"
@@ -97,7 +98,7 @@ def test_load_helper_reports_unavailable_hook(monkeypatch) -> None:
 def test_mapping_imports_returns_none_instead_of_object_stand_in(monkeypatch) -> None:
     """5.2: the ``or object()`` coercion is gone; ``None`` is the honest value."""
     monkeypatch.setattr(
-        mapping_imports,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(None, "absent", "php", "test_coverage"),
     )
@@ -188,7 +189,7 @@ def _stub_phase(monkeypatch, detect) -> None:
 
 def test_phase_records_hook_load_failure(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "unavailable", "python", "test_coverage", error="ImportError: boom"
@@ -211,7 +212,7 @@ def test_phase_records_hook_load_failure(monkeypatch) -> None:
 
 def test_phase_is_silent_when_hook_is_healthy(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             SimpleNamespace(has_testable_logic=lambda *_a: True),

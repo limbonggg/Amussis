@@ -21,23 +21,10 @@ from amussis.engine._state.issue_semantics import is_review_finding
 from amussis.engine._state.schema import (
     StateModel,
     ensure_state_defaults,
+    preserve_integrity_target,
     utc_now,
     validate_state_invariants,
 )
-
-
-def _preserve_integrity_target(state: StateModel) -> float | None:
-    """Extract the current subjective integrity target so recompute doesn't erase it."""
-    integrity = state.get("subjective_integrity")
-    if not isinstance(integrity, dict):
-        return None
-    raw = integrity.get("target_score")
-    if raw is None:
-        return None
-    try:
-        return max(0.0, min(100.0, float(raw)))
-    except (TypeError, ValueError):
-        return None
 
 
 def coerce_assessment_score(value: object) -> float | None:
@@ -278,7 +265,7 @@ def _resolve_matches(
     _recompute_stats(
         state,
         scan_path=state.get("scan_path"),
-        subjective_integrity_target=_preserve_integrity_target(state),
+        subjective_integrity_target=preserve_integrity_target(state),
     )
     validate_state_invariants(state)
     return resolved
