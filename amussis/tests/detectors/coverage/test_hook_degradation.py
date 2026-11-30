@@ -29,9 +29,6 @@ from amussis.app.commands.scan.reporting import integrity_report as integrity_re
 from amussis.languages._framework.base import shared_phases_review as review_mod
 
 
-# ── tracker ────────────────────────────────────────────────────────────────
-
-
 def test_tracker_keeps_first_error_and_counts_every_lookup() -> None:
     tracker = HookDegradationTracker()
 
@@ -83,9 +80,6 @@ def test_tracker_does_not_leak_between_phases() -> None:
     assert second.degraded is False
 
 
-# ── hook resolution feeds the tracker ──────────────────────────────────────
-
-
 def test_load_helper_reports_unavailable_hook(monkeypatch) -> None:
     monkeypatch.setattr(
         heuristics_mod,
@@ -114,9 +108,6 @@ def test_mapping_imports_returns_none_instead_of_object_stand_in(monkeypatch) ->
         mapping_imports._discover_additional_test_mapping_files({"tests/a_test.php"}, set())
         == set()
     )
-
-
-# ── coverage records ───────────────────────────────────────────────────────
 
 
 def _lang() -> SimpleNamespace:
@@ -182,9 +173,6 @@ def test_absent_hook_records_nothing() -> None:
     assert lang.detector_coverage == {}
 
 
-# ── phase wiring ───────────────────────────────────────────────────────────
-
-
 def _stub_phase(monkeypatch, detect) -> None:
     monkeypatch.setattr(review_mod, "detect_test_coverage", detect)
     monkeypatch.setattr(review_mod, "_find_external_test_files", lambda *_a: set())
@@ -209,7 +197,6 @@ def test_phase_records_hook_load_failure(monkeypatch) -> None:
     )
 
     def _detect(*_args, **_kwargs):
-        # The real detector reaches for the hook while classifying files.
         heuristics_mod._load_lang_test_coverage_module("python")
         return [], 1
 
@@ -247,9 +234,6 @@ def test_phase_is_silent_when_hook_is_healthy(monkeypatch) -> None:
     review_mod.phase_test_coverage(Path("."), lang)
 
     assert lang.detector_coverage == {}
-
-
-# ── the record reaches the rendered warning ────────────────────────────────
 
 
 def test_degradation_renders_as_a_single_coverage_warning() -> None:

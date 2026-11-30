@@ -124,7 +124,6 @@ def test_scan_after_import_runs_followup_scan(tmp_path, monkeypatch):
     scan_kwargs = scan_calls[0]
     assert scan_kwargs["lang_name"] == "python"
     assert scan_kwargs["scan_path"] == "."
-    # The rescan must be pinned to the same state file the import wrote.
     assert scan_kwargs["state_file"] == tmp_path / "state.json"
     assert scan_kwargs["state_file"] == import_calls[0][0][3]
     deps = scan_kwargs["deps"]

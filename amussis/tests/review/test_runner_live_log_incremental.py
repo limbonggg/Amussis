@@ -66,9 +66,6 @@ class TestLiveSnapshotAppendAccounting:
 
         few_bytes = run(10)
         many_bytes = run(100)
-        # The append-only writer only calls safe_write_text_fn for the one-time
-        # empty-file create, so the recorded volume is ~0 no matter the tick
-        # count.  The pre-fix rewrite re-emitted the whole buffer every tick.
         assert few_bytes == 0
         assert many_bytes == 0
 
@@ -82,7 +79,7 @@ class TestLiveSnapshotAppendAccounting:
 
         text = ctx.log_file.read_text(encoding="utf-8")
         assert text.count(line) == 50
-        assert text.count("STATUS: running") == 51  # one header + one per tick
+        assert text.count("STATUS: running") == 51
 
 
 class TestDrainObserverAccounting:

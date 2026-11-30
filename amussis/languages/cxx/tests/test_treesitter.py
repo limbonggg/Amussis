@@ -27,8 +27,6 @@ pytestmark = [
     pytest.mark.skipif(
         not is_available(), reason="tree-sitter-language-pack not installed"
     ),
-    # The parse cache confines reads to the scanned tree; the fixture tree is
-    # that tree here, exactly as it is for a real scan.
     pytest.mark.usefixtures("set_project_root"),
 ]
 
@@ -75,7 +73,6 @@ def test_c_callback_named_throw_is_not_an_exception(tmp_path):
     source = tmp_path / "callback.c"
     source.write_bytes((_FIXTURES / "native_c" / "callback.c").read_bytes())
 
-    # Reuse the scan cache to verify that C and C++ trees stay separate.
     enable_parse_cache()
     try:
         for spec in (C_SPEC, CPP_SPEC):
@@ -130,15 +127,12 @@ def test_mixed_project_preserves_cpp_and_header_findings(tmp_path, suffix):
         "}\n"
     )
     lang = make_lang_run(CxxConfig())
-    # The established C++ path must still report exactly the same findings.
     cpp_lang = SimpleNamespace(file_finder=lambda _path: [str(cpp)], zone_map=None)
     expected_cpp, _ = make_ast_smells_phase(CPP_SPEC).run(tmp_path, cpp_lang)
 
     issues, potentials = _phase("AST smells").run(tmp_path, lang)
 
     assert len(issues) == len({issue["id"] for issue in issues}) == 3
-    # Two files parsed (native.c + widget<suffix>): one population under the
-    # detector id the issues carry, not a per-rule finding count.
     assert potentials == {"smells": 2}
     assert [
         issue for issue in issues if issue["file"].endswith(cpp.name)
@@ -152,8 +146,6 @@ def test_native_c17_constructs_do_not_produce_smells(tmp_path):
     issues, potentials = _phase("AST smells").run(tmp_path, make_lang_run(CxxConfig()))
 
     assert issues == []
-    # A parsed-but-clean file is still a measurement: the denominator is the
-    # population, so "no findings" stays distinct from "nothing was scanned".
     assert potentials == {"smells": 1}
 
 
@@ -162,7 +154,6 @@ def test_native_c17_constructs_do_not_produce_smells(tmp_path):
     "compile_command", [None, "cc -std=c17 clusters.c", "g++ -xc -std=c17 clusters.c"]
 )
 def test_cohesion_combines_c_and_cpp_findings(tmp_path, suffixes, compile_command):
-    # Three pairs and two standalone functions: five disconnected clusters.
     functions = [
         f"int leaf{i}(void) {{ return {i}; }}\n"
         f"int root{i}(void) {{ return leaf{i}(); }}\n"
@@ -173,8 +164,6 @@ def test_cohesion_combines_c_and_cpp_findings(tmp_path, suffixes, compile_comman
     )
     content = "".join(functions) + "\n" * 200
     for suffix in suffixes:
-        # mutable is an ordinary C identifier. The C++ query silently misses
-        # its definition, dropping this file below the eight-function minimum.
         source = content.replace("solo1", "mutable") if suffix == ".c" else content
         (tmp_path / f"clusters{suffix}").write_text(source)
     if compile_command is not None:
@@ -208,8 +197,6 @@ def test_phases_use_runtime_file_finder_once_per_grammar(tmp_path, monkeypatch):
     def record(detector):
         def detect(file_list, spec):
             calls.append((detector, spec.grammar, file_list))
-            # Every analyzer reports the population it parsed alongside its
-            # findings; the phases must never fall back to ``len(file_list)``.
             return [], len(file_list)
 
         return detect
@@ -218,7 +205,6 @@ def test_phases_use_runtime_file_finder_once_per_grammar(tmp_path, monkeypatch):
     monkeypatch.setattr(smells, "detect_unreachable_code", record("unreachable"))
     monkeypatch.setattr(cohesion, "detect_responsibility_cohesion", record("cohesion"))
     lang = SimpleNamespace(file_finder=lambda _path: files, zone_map=None)
-    # Each phase reports the 4 parsed files under its own detector id.
     assert _phase("AST smells").run(tmp_path, lang) == ([], {"smells": 4})
     assert _phase("Responsibility cohesion").run(
         tmp_path, lang
@@ -249,8 +235,6 @@ def test_c_parser_initialization_failure_keeps_cpp_findings(tmp_path, monkeypatc
     assert len(issues) == 1
     assert issues[0]["file"].endswith("widget.cpp")
     assert potentials == {"smells": 1}
-    # The C group was skipped, but widget.cpp still parsed: the cohesion phase
-    # reports that one file as its population.
     assert _phase("Responsibility cohesion").run(tmp_path, lang) == (
         [],
         {"responsibility_cohesion": 1},
@@ -275,8 +259,6 @@ def test_native_c_findings_reach_scan_pipeline(tmp_path):
     assert issues[0]["lang"] == "cxx"
     assert issues[0]["zone"] == "production"
     assert issues[0]["confidence"] == "high"
-    # Both phases report the population they parsed (one C file each) under
-    # their detector id, so the scan pipeline carries real denominators.
     assert potentials == {"smells": 1, "responsibility_cohesion": 1}
 
 
@@ -411,8 +393,6 @@ def test_compilation_database_is_loaded_once_per_phase(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cxx_treesitter, "load_compile_commands", load)
     lang = make_lang_run(CxxConfig())
-    # All 10 native C files parsed, nothing found: each phase still reports the
-    # population it covered, under its own detector id.
     assert _phase("AST smells").run(tmp_path, lang) == ([], {"smells": 10})
     assert _phase("Responsibility cohesion").run(
         tmp_path, lang

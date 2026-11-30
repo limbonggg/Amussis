@@ -78,12 +78,9 @@ def test_framework_root_contract_is_types_only_and_explicit() -> None:
 
 def test_public_framework_facade_exposes_operational_accessors(monkeypatch) -> None:
     """The facade must expose working accessors, not just re-export the names."""
-    # `get_lang` resolves through the real registry and returns the plugin.
     assert public_framework_mod.get_lang("python").name == "python"
-    # ...and `registry_state` must be that same live registry, not a copy.
     assert "python" in public_framework_mod.registry_state.all_keys()
 
-    # `reset_script_import_caches` is a facade *delegate*; prove it forwards.
     import amussis.languages._framework.treesitter as treesitter_pkg
 
     forwarded: list[str | None] = []
@@ -94,7 +91,6 @@ def test_public_framework_facade_exposes_operational_accessors(monkeypatch) -> N
     )
     public_framework_mod.reset_script_import_caches("/tmp/scan")
     assert forwarded == ["/tmp/scan"]
-
 
 
 def test_public_framework_facade_keeps_coverage_and_prewarm_exports() -> None:
@@ -139,16 +135,9 @@ def test_languages_readme_documents_current_runtime_boundary() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     readme_path = repo_root / "languages/README.md"
     source = readme_path.read_text(encoding="utf-8")
-    # Contract pins: the README names the canonical registration entrypoint and
-    # the runtime facade. The text pins must survive a reword (dropping
-    # backticks or the "()" call parens, rephrasing sentences) but fail when the
-    # doc stops naming either one — and each name must also resolve to a live
-    # symbol, so renaming or deleting the API fails the test even if the prose
-    # stays put.
     assert "register_full_plugin" in source
     assert hasattr(framework_registration_mod, "register_full_plugin")
     assert "amussis.languages.framework" in source
-    # The facade's own documented example symbols must exist on it.
     assert hasattr(public_framework_mod, "make_lang_run")
     assert hasattr(public_framework_mod, "LangRun")
 
@@ -157,10 +146,6 @@ def test_treesitter_grouped_namespaces_are_canonical() -> None:
     for module in (treesitter_cohesion_mod, treesitter_cache_mod, treesitter_specs_mod):
         assert not hasattr(module, "__getattr__"), module.__name__
 
-    # No private `_*.py` passthrough shim may live at the treesitter package
-    # root: these were deleted rather than re-created because they carry no
-    # owner and no removal date, and every one was a re-export that could be
-    # imported directly from the grouped namespace instead.
     package_root = Path(__file__).resolve().parents[3] / "languages/_framework/treesitter"
     assert not (package_root / "_cache.py").exists()
     assert not (package_root / "_cohesion.py").exists()
@@ -232,7 +217,6 @@ def test_major_language_command_registries_share_base_composition_pattern() -> N
 def test_framework_registration_owns_lang_class_registration_flow() -> None:
     """The registration flow lives here and must not recurse through the facade."""
     assert hasattr(framework_registration_mod, "register_lang_class")
-    # Must not import from the top-level facade it backs (would recurse).
     assert "amussis.languages" not in imported_modules(framework_registration_mod)
 
 
@@ -410,8 +394,6 @@ def test_generic_registration_helpers(monkeypatch, tmp_path) -> None:
         path_extensions=[".py"],
         opts=opts,
     )
-    # The returned finder must carry the requested extension filter; asserting
-    # `callable(finder)` could not tell a wired finder from a no-op.
     project = tmp_path / "project"
     project.mkdir()
     (project / "main.py").write_text("x = 1\n", encoding="utf-8")
@@ -582,6 +564,5 @@ def test_runtime_accessors_cover_state_and_default_resolution() -> None:
     assert default_setting == {"x": 9}
     assert default_option == [9]
 
-    # Unknown keys should use provided defaults.
     assert run.runtime_setting("missing", default="fallback") == "fallback"
     assert run.runtime_option("missing", default=123) == 123

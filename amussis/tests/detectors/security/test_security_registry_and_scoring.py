@@ -13,11 +13,6 @@ from amussis.engine.contracts.zones import ZONE_POLICIES, Zone
 from amussis.intelligence.narrative.headline import compute_headline
 
 
-# ═══════════════════════════════════════════════════════════
-# Integration Tests
-# ═══════════════════════════════════════════════════════════
-
-
 class TestSecurityRegistry:
     """Verify security detector is properly registered."""
 
@@ -46,7 +41,7 @@ class TestSecurityRegistry:
         assert dimension_action_type("File health") == "refactor"
         assert (
             dimension_action_type("Security") == "move"
-        )  # cycles detector is reorganize
+        )
 
 
 class TestSecurityDimensionScoring:

@@ -76,8 +76,6 @@ def test_partial_diagnostics_survive_failed_or_timed_out_cargo(workspace, timeou
     output = diagnostic("a/src/lib.rs") + "\n" + diagnostic("b/src/lib.rs")
 
     def runner(args, **kwargs):
-        # argv[0] is resolved to an absolute path on Windows (#714); the
-        # program name and the flags below are what this test protects.
         assert [Path(args[0]).stem, *args[1:2]] == ["cargo", "clippy"]
         assert "--workspace" not in args
         assert "--no-deps" in args
@@ -122,9 +120,6 @@ def test_phase_keeps_partial_findings_but_direct_command_refuses(
     assert len(issues) == 1
     assert potentials == {"clippy_warning": 1}
     assert lang.detector_coverage["clippy_warning"]["status"] == "reduced"
-    # The scan phase above degrades visibly and continues; the direct command
-    # a user or wrapper invoked must still show the parsed finding, but must
-    # not exit 0 on a check that did not finish.
     with pytest.raises(CommandError) as excinfo:
         cmd_clippy_warning(SimpleNamespace(path=str(workspace / "a"), json=True))
     result = json.loads(capsys.readouterr().out)

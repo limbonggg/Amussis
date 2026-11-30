@@ -17,10 +17,6 @@ from amussis.engine._plan.triage.validation.reflect_accounting import (
     parse_reflect_dispositions,
 )
 
-# ---------------------------------------------------------------------------
-# parse_reflect_dispositions
-# ---------------------------------------------------------------------------
-
 
 class TestParseReflectDispositions:
     """Tests for parsing the Coverage Ledger into structured dispositions."""
@@ -192,11 +188,6 @@ def test_backlog_decisions_reject_legacy_defer_and_break_up_actions() -> None:
     assert valid is False
     assert "auto/unused-imports" in messages[0]
     assert "auto/dead-code" in messages[0]
-
-
-# ---------------------------------------------------------------------------
-# validate_organize_against_reflect_ledger
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -415,11 +406,9 @@ class TestValidateOrganizeAgainstReflectLedger:
         plan = self._make_plan(
             clusters={
                 "cluster-x": {
-                    "issue_ids": ["review::aabb1122"],  # wrong: should be skipped
+                    "issue_ids": ["review::aabb1122"],
                     "description": "test",
                 },
-                # ccdd3344 missing from cluster-x
-                # eeff5566 missing from cluster-y
             },
         )
         stages = self._make_stages(ledger)
@@ -432,11 +421,6 @@ class TestValidateOrganizeAgainstReflectLedger:
             "review::aabb1122",
             "review::ccdd3344",
         ]
-
-
-# ---------------------------------------------------------------------------
-# Round-trip: parse -> validate
-# ---------------------------------------------------------------------------
 
 
 class TestLedgerRoundTrip:
@@ -485,7 +469,6 @@ class TestLedgerRoundTrip:
         valid_ids = {"review::aabb1122"}
         ledger = parse_reflect_dispositions(report, valid_ids)
 
-        # But plan still has it clustered (the bug this feature prevents)
         plan = {
             "clusters": {
                 "my-cluster": {

@@ -16,8 +16,6 @@ def test_cxx_uses_full_plugin_config(tmp_path):
         encoding="utf-8",
     )
 
-    # A placeholder would also be callable; the config must expose the real
-    # dependency-graph builder and function extractor.
     graph = cfg.build_dep_graph(tmp_path)
     assert set(graph) == {str(tmp_path / "widget.cpp")}
 

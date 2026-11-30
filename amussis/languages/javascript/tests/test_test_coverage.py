@@ -23,11 +23,6 @@ from amussis.languages.javascript.test_coverage import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Contract: all required exports exist and have the correct types
-# ---------------------------------------------------------------------------
-
-
 def test_assert_patterns_non_empty():
     assert len(ASSERT_PATTERNS) > 0
 
@@ -54,11 +49,6 @@ def test_barrel_basenames():
     assert "index.ts" not in BARREL_BASENAMES
 
 
-# ---------------------------------------------------------------------------
-# strip_test_markers
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "basename, expected",
     [
@@ -74,11 +64,6 @@ def test_strip_test_markers(basename, expected):
     assert strip_test_markers(basename) == expected
 
 
-# ---------------------------------------------------------------------------
-# map_test_to_source — __tests__/unit/ nested layout
-# ---------------------------------------------------------------------------
-
-
 PROD_FILES = {
     "src/utils/time.mjs",
     "src/utils/responses.mjs",
@@ -92,19 +77,13 @@ PROD_FILES = {
 @pytest.mark.parametrize(
     "test_path, expected",
     [
-        # __tests__/unit/<subdir>/<file> -> src/<subdir>/<file>
         ("src/__tests__/unit/utils/time.test.mjs", "src/utils/time.mjs"),
         ("src/__tests__/unit/utils/responses.test.mjs", "src/utils/responses.mjs"),
         ("src/__tests__/unit/utils/tryCatch.test.mjs", "src/utils/tryCatch.mjs"),
-        # __tests__/unit/queries/ -> src/db/queries/ (basename match)
         ("src/__tests__/unit/queries/getCampaign.test.mjs", "src/db/queries/getCampaign.mjs"),
-        # __tests__/integration/ category stripped
         ("src/__tests__/integration/utils/time.test.mjs", "src/utils/time.mjs"),
-        # Direct __tests__/ without category
         ("src/__tests__/utils/time.test.mjs", "src/utils/time.mjs"),
-        # Colocated test (no __tests__ dir)
         ("src/utils/time.test.mjs", "src/utils/time.mjs"),
-        # No match
         ("src/__tests__/unit/utils/nonexistent.test.mjs", None),
     ],
 )
@@ -119,19 +98,7 @@ def test_map_test_to_source_basename_cross_extension():
     result = map_test_to_source(
         "src/__tests__/unit/validators/isValidNumber.test.mjs", prod
     )
-    # basename match: isValidNumber.mjs != isValidNumber.js, but basename
-    # comparison strips the test marker first, yielding isValidNumber.mjs
-    # which doesn't match isValidNumber.js by basename either.
-    # This is a known limitation — the match relies on strip_test_markers
-    # producing the same extension as the production file.
-    # The naming_based_mapping fallback (strip_test_markers -> basename index)
-    # handles this case at the engine level.
     assert result is None or result == "src/validators/isValidNumber.js"
-
-
-# ---------------------------------------------------------------------------
-# has_testable_logic
-# ---------------------------------------------------------------------------
 
 
 def test_has_testable_logic_with_function():
@@ -167,11 +134,6 @@ def test_has_testable_logic_export_with_logic():
     assert has_testable_logic("logic.mjs", content)
 
 
-# ---------------------------------------------------------------------------
-# parse_test_import_specs
-# ---------------------------------------------------------------------------
-
-
 def test_parse_test_import_specs():
     content = """\
 import { vi } from 'vitest';
@@ -188,11 +150,6 @@ def test_parse_test_import_specs_dynamic():
     content = "const mod = await import('./dynamic.mjs');\n"
     specs = parse_test_import_specs(content)
     assert "./dynamic.mjs" in specs
-
-
-# ---------------------------------------------------------------------------
-# strip_comments
-# ---------------------------------------------------------------------------
 
 
 def test_strip_comments_removes_line_comments():

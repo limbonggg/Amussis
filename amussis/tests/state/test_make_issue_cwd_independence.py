@@ -66,7 +66,6 @@ def test_absolute_and_relative_spellings_produce_the_same_issue(project: Path):
 
 
 def test_issue_zone_resolves_when_cwd_differs(project: Path):
-    # Same construction as engine/planning/scan.py::_build_zone_map.
     files = [
         str(project / "app" / "a.js"),
         str(project / "tests" / "a.test.js"),

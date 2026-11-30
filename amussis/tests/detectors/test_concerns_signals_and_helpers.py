@@ -44,9 +44,6 @@ def _state_with_issues(*issues: dict) -> dict:
     return {"issues": {f["id"]: f for f in issues}}
 
 
-# ── Targeted _extract_signals tests ──────────────────────────────────
-
-
 class TestExtractSignals:
     """Boundary conditions for _extract_signals."""
 
@@ -196,9 +193,6 @@ class TestExtractSignals:
         assert signals["monster_funcs"] == ["do_all"]
 
 
-# ── Targeted _has_elevated_signals tests ─────────────────────────────
-
-
 class TestHasElevatedSignals:
     """Boundary conditions for threshold checks."""
 
@@ -272,9 +266,6 @@ class TestHasElevatedSignals:
         assert _has_elevated_signals(issues) is False
 
 
-# ── Targeted _classify tests ─────────────────────────────────────────
-
-
 class TestClassify:
     """Concern type classification priority."""
 
@@ -308,9 +299,6 @@ class TestClassify:
     def test_priority_three_detectors_beats_dupes(self):
         """3+ detectors wins even when dupes is present."""
         assert _classify({"dupes", "naming", "coupling"}, {}) == "mixed_responsibilities"
-
-
-# ── Targeted _build_summary tests ────────────────────────────────────
 
 
 class TestBuildSummary:
@@ -362,9 +350,6 @@ class TestBuildSummary:
         assert "patterns" in s
 
 
-# ── Targeted _build_evidence tests ───────────────────────────────────
-
-
 class TestBuildEvidence:
     """Evidence tuple construction."""
 
@@ -381,7 +366,6 @@ class TestBuildEvidence:
         evidence = _build_evidence([], signals)
         monster_ev = [e for e in evidence if "Monster" in e]
         assert len(monster_ev) == 1
-        # Only first 3 function names
         assert "f1" in monster_ev[0]
         assert "f3" in monster_ev[0]
         assert "f4" not in monster_ev[0]
@@ -398,12 +382,9 @@ class TestBuildEvidence:
         """Params < 8 and nesting < 6 not included in evidence."""
         signals = {"max_params": 5, "max_nesting": 4, "loc": 100}
         evidence = _build_evidence([], signals)
-        assert any("100" in e for e in evidence)  # loc included
+        assert any("100" in e for e in evidence)
         assert not any("parameters" in e.lower() for e in evidence)
         assert not any("nesting" in e.lower() for e in evidence)
-
-
-# ── Targeted _build_question tests ───────────────────────────────────
 
 
 class TestBuildQuestion:
@@ -426,9 +407,6 @@ class TestBuildQuestion:
         assert "nesting" in q.lower()
         assert "big" in q
         assert "responsibilit" in q.lower()
-
-
-# ── Targeted _group_by_file and _open_issues tests ─────────────────
 
 
 class TestGroupByFileAndOpenIssues:
@@ -479,9 +457,6 @@ class TestGroupByFileAndOpenIssues:
         assert len(grouped["b.py"]) == 1
 
 
-# ── Targeted _is_dismissed tests ─────────────────────────────────────
-
-
 class TestIsDismissed:
     """Dismissal matching logic."""
 
@@ -503,9 +478,6 @@ class TestIsDismissed:
     def test_dismissed_with_empty_sources_matches_empty(self):
         dismissals = {"fp123": {"source_issue_ids": []}}
         assert _is_dismissed(dismissals, "fp123", ()) is True
-
-
-# ── Targeted _file_concerns generator tests ──────────────────────────
 
 
 class TestFileConcernsGenerator:
@@ -535,7 +507,6 @@ class TestFileConcernsGenerator:
             _make_issue("unused", "a.py", "u1"),
             _make_issue("logs", "a.py", "l1"),
         )
-        # 1 judgment (naming) + 2 mechanical (unused, logs) = 3 total → triggers
         concerns = _file_concerns(state, {})
         assert len(concerns) == 1
         assert concerns[0].file == "a.py"
@@ -545,7 +516,6 @@ class TestFileConcernsGenerator:
             _make_issue("naming", "a.py", "n1"),
             _make_issue("patterns", "a.py", "p1"),
         )
-        # Generate to get the fingerprint
         concerns = _file_concerns(state, {})
         fp = concerns[0].fingerprint
         src_ids = concerns[0].source_issues
@@ -574,9 +544,6 @@ class TestFileConcernsGenerator:
         concerns = _file_concerns(state, {})
         assert len(concerns) == 1
         assert len(concerns[0].source_issues) == 3
-
-
-# ── Targeted _cross_file_patterns generator tests ────────────────────
 
 
 class TestCrossFilePatternsGenerator:
@@ -647,7 +614,6 @@ class TestCrossFilePatternsGenerator:
         patterns = _cross_file_patterns(state, {})
         assert len(patterns) == 1
         assert "4 files" in patterns[0].summary
-        # Evidence should list affected files
         assert any("alpha.py" in e for e in patterns[0].evidence)
 
     def test_pattern_dismissal_suppresses(self):

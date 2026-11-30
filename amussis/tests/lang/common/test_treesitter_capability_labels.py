@@ -34,12 +34,8 @@ from amussis.languages._framework.treesitter import (
     get_spec,
 )
 
-# Plugin discovery has to run before the parametrizations below are built.
 load_all()
 
-# Specs whose grammar exposes no import query: the shared bundle never
-# registers an unused-imports phase for them, so reporting one missing is a
-# false alarm on any host.
 NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript")
 
 
@@ -54,9 +50,6 @@ def _bare_host_cfg(name: str):
     cfg = copy.copy(get_lang(name))
     cfg.phases = [p for p in cfg.phases if p.label not in TREESITTER_PHASE_LABELS]
     return cfg
-
-
-# ── Published labels vs. what the factories register ─────────
 
 
 def test_published_labels_match_the_capabilities_contract():

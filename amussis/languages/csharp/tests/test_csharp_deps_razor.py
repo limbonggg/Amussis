@@ -42,9 +42,6 @@ def _csproj(tmp_path: Path, name: str = "App.csproj", root_namespace: str = "App
     )
 
 
-# ── Blazor components ───────────────────────────────────────────
-
-
 class TestBlazorViews:
     def test_code_behind_is_linked_from_its_view(self, tmp_path):
         """A .razor.cs partial is consumed by its own view, not by nothing."""
@@ -180,7 +177,6 @@ class TestBlazorViews:
             "    public static string Go() => \"x\";\n}\n",
         )
         _write(tmp_path, "Components/_Imports.razor", "@using App.Services\n")
-        # No local @using: the edge can only come from the ambient import file.
         _write(tmp_path, "Components/Deep/Card.razor", "<p>@Helper.Go()</p>\n")
 
         graph = deps_detector_mod.build_dep_graph(tmp_path)
@@ -213,9 +209,6 @@ class TestBlazorViews:
         widget = _key(tmp_path, "Components/Widget.razor")
         home = _key(tmp_path, "Pages/Home.razor")
         assert home not in graph[widget]["importers"]
-
-
-# ── Razor Pages and MVC ─────────────────────────────────────────
 
 
 class TestRazorPagesViews:
@@ -315,9 +308,6 @@ class TestRazorPagesViews:
         helper = _key(tmp_path, "TagHelpers/UnusedTagHelper.cs")
         index = _key(tmp_path, "Pages/Index.cshtml")
         assert index not in graph[helper]["importers"]
-
-
-# ── Interaction with the shared detectors ───────────────────────
 
 
 class TestRazorAndOrphanDetection:

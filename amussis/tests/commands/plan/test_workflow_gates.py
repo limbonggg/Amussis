@@ -40,13 +40,8 @@ def _resolve_expecting_refusal(args: argparse.Namespace) -> None:
     """
     with pytest.raises(CommandError) as excinfo:
         resolve_mod.cmd_plan_resolve(args)
-    # A gate refusal is EXIT_BLOCKED (3), not EXIT_USAGE (2): the invocation is
-    # well-formed, it is the gate that is not cleared (reference/cli.md#exit-codes).
     assert excinfo.value.exit_code == 3
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_workflow_item(
     wid: str = WORKFLOW_SCORE_CHECKPOINT_ID,
@@ -59,8 +54,6 @@ def _plan_with_workflow_item(
     plan = empty_plan()
     plan["queue_order"] = [wid]
     if triage_complete:
-        # Mimic real --complete behavior: stages archived to last_triage,
-        # triage_stages cleared, last_completed_at set
         plan["epic_triage_meta"] = {
             "triage_stages": {},
             "last_completed_at": "2025-01-01T00:00:00Z",
@@ -139,14 +132,8 @@ def _mock_state(monkeypatch, state):
     monkeypatch.setattr(resolve_workflow_mod, "state_path", lambda args: None)
     monkeypatch.setattr(misc_mod, "state_path", lambda args: None)
     monkeypatch.setattr(state_mod_real, "load_state", lambda path=None: state)
-    # Also patch the module-level import used in the split modules
     monkeypatch.setattr(resolve_workflow_mod.state_mod, "load_state", lambda path=None: state)
     monkeypatch.setattr(misc_mod, "load_state", lambda path=None: state)
-
-
-# ===========================================================================
-# Triage gate tests
-# ===========================================================================
 
 
 class TestTriageGateBlocksWorkflow:
@@ -160,7 +147,7 @@ class TestTriageGateBlocksWorkflow:
 
         out = capsys.readouterr().out
         assert "triage not complete" in out
-        assert "observe" in out  # next stage hint
+        assert "observe" in out
 
     def test_shows_next_stage_reflect(self, monkeypatch, capsys):
         """When observe is done, should hint at reflect."""
@@ -232,7 +219,7 @@ class TestTriageGateBlocksWorkflow:
             triage_complete=False,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(6)  # scan ran
+        state = _state_with_scan_count(6)
         saved = _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -254,7 +241,7 @@ class TestTriageGateBlocksWorkflow:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(6)  # scan ran
+        state = _state_with_scan_count(6)
         saved = _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -265,11 +252,6 @@ class TestTriageGateBlocksWorkflow:
         assert len(saved) >= 1
 
 
-# ===========================================================================
-# Scan gate tests
-# ===========================================================================
-
-
 class TestScanGateBlocksWorkflow:
     """workflow items blocked when no scan has run since plan cycle start."""
 
@@ -278,7 +260,7 @@ class TestScanGateBlocksWorkflow:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(5)  # same count = no new scan
+        state = _state_with_scan_count(5)
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -293,7 +275,7 @@ class TestScanGateBlocksWorkflow:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(6)  # scan ran
+        state = _state_with_scan_count(6)
         saved = _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -309,7 +291,7 @@ class TestScanGateBlocksWorkflow:
             scan_count_at_start=5,
             scan_gate_skipped=True,
         )
-        state = _state_with_scan_count(5)  # no new scan, but gate skipped
+        state = _state_with_scan_count(5)
         saved = _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -324,7 +306,7 @@ class TestScanGateBlocksWorkflow:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(5)  # no new scan
+        state = _state_with_scan_count(5)
         saved = _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -336,7 +318,6 @@ class TestScanGateBlocksWorkflow:
         ))
 
         out = capsys.readouterr().out
-        # force-resolve bypasses both triage (already complete) and scan gate
         assert "Resolved" in out
         assert len(saved) >= 1
 
@@ -344,7 +325,7 @@ class TestScanGateBlocksWorkflow:
         """When scan_count_at_plan_start is not set, scan gate doesn't apply."""
         plan = _plan_with_workflow_item(
             triage_complete=True,
-            scan_count_at_start=None,  # not set
+            scan_count_at_start=None,
         )
         saved = _mock_plan_io(monkeypatch, plan)
 
@@ -361,7 +342,7 @@ class TestScanGateBlocksWorkflow:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(5)  # no new scan
+        state = _state_with_scan_count(5)
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -369,11 +350,6 @@ class TestScanGateBlocksWorkflow:
 
         out = capsys.readouterr().out
         assert "no scan has run this cycle" in out
-
-
-# ===========================================================================
-# scan-gate subcommand tests
-# ===========================================================================
 
 
 class TestScanGateCommand:
@@ -388,8 +364,6 @@ class TestScanGateCommand:
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
-        # A blocked gate is a refusal, not an answer: exit 3 with the reason
-        # on the error, and nothing on stdout for a script to misread.
         with pytest.raises(PlanGateBlockedError) as excinfo:
             misc_mod.cmd_plan_scan_gate(_scan_gate_args())
 
@@ -435,7 +409,6 @@ class TestScanGateCommand:
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
-        # The note is the caller's input and it is too short: exit 2 (usage).
         with pytest.raises(UsageError) as excinfo:
             misc_mod.cmd_plan_scan_gate(_scan_gate_args(skip=True, note="too short"))
 
@@ -465,7 +438,7 @@ class TestScanGateCommand:
             triage_complete=True,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(6)  # scan already ran
+        state = _state_with_scan_count(6)
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -475,18 +448,13 @@ class TestScanGateCommand:
         assert "already ran" in out
 
     def test_no_plan_cycle(self, monkeypatch, capsys):
-        plan = empty_plan()  # no scan_count_at_plan_start
+        plan = empty_plan()
         _mock_plan_io(monkeypatch, plan)
 
         misc_mod.cmd_plan_scan_gate(_scan_gate_args())
 
         out = capsys.readouterr().out
         assert "not applicable" in out
-
-
-# ===========================================================================
-# Both gates together
-# ===========================================================================
 
 
 class TestBothGatesInteraction:
@@ -498,7 +466,7 @@ class TestBothGatesInteraction:
             triage_complete=False,
             scan_count_at_start=5,
         )
-        state = _state_with_scan_count(5)  # no scan either
+        state = _state_with_scan_count(5)
         _mock_plan_io(monkeypatch, plan)
         _mock_state(monkeypatch, state)
 
@@ -506,7 +474,7 @@ class TestBothGatesInteraction:
 
         out = capsys.readouterr().out
         assert "triage not complete" in out
-        assert "no scan has run" not in out  # scan gate not reached
+        assert "no scan has run" not in out
 
     def test_both_complete_resolves(self, monkeypatch, capsys):
         """Both triage and scan satisfied → clean resolve."""

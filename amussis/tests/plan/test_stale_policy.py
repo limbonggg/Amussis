@@ -12,10 +12,6 @@ from amussis.engine._plan.policy.stale import (
     review_issue_snapshot_hash,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _state_empty() -> dict:
     return {"issues": {}, "scan_count": 1}
@@ -125,7 +121,6 @@ def _state_with_unscored_dimensions_via_dim_scores(*dim_keys: str) -> dict:
         "issues": {},
         "scan_count": 1,
         "dimension_scores": dim_scores,
-        # No subjective_assessments key at all
     }
 
 
@@ -174,10 +169,6 @@ def _state_with_scored_and_placeholder_only_dim(
     )
     return state
 
-# ===========================================================================
-# review_issue_snapshot_hash
-# ===========================================================================
-
 
 class TestReviewIssueSnapshotHash:
     def test_empty_issues_returns_empty_string(self):
@@ -207,7 +198,7 @@ class TestReviewIssueSnapshotHash:
         state = _state_with_review_issues("r1")
         h = review_issue_snapshot_hash(state)
         assert h != ""
-        assert len(h) == 16  # truncated sha256
+        assert len(h) == 16
 
     def test_concerns_issues_included(self):
         state = _state_with_concerns_issues("c1")
@@ -244,15 +235,9 @@ class TestReviewIssueSnapshotHash:
                 "concerns::c": {"status": "open", "detector": "concerns"},
             }
         }
-        # Only review::b and concerns::c should be in the hash
         expected_ids = sorted(["review::b", "concerns::c"])
         expected = hashlib.sha256("|".join(expected_ids).encode()).hexdigest()[:16]
         assert review_issue_snapshot_hash(state) == expected
-
-
-# ===========================================================================
-# current_stale_ids
-# ===========================================================================
 
 
 class TestCurrentStaleIds:
@@ -298,11 +283,6 @@ class TestCurrentStaleIds:
         assert result == {"sub::design_coherence"}
 
 
-# ===========================================================================
-# current_unscored_ids
-# ===========================================================================
-
-
 class TestCurrentUnscoredIds:
     def test_empty_state_returns_empty_set(self):
         assert current_unscored_ids({}) == set()
@@ -344,7 +324,7 @@ class TestCurrentUnscoredIds:
     def test_empty_subjective_assessments_does_not_hide_dim_scores(self):
         """An empty assessments dict still exposes dim_scores placeholders."""
         state = _state_with_unscored_dimensions_via_dim_scores("design_coherence")
-        state["subjective_assessments"] = {}  # empty dict
+        state["subjective_assessments"] = {}
         result = current_unscored_ids(state)
         assert result == {"subjective::design_coherence"}
 
@@ -446,11 +426,6 @@ class TestCurrentUnscoredIds:
         assert result == set()
 
 
-# ===========================================================================
-# current_under_target_ids
-# ===========================================================================
-
-
 class TestCurrentUnderTargetIds:
     def test_empty_state_returns_empty_set(self):
         assert current_under_target_ids({}) == set()
@@ -495,7 +470,6 @@ class TestCurrentUnderTargetIds:
         """Only dimensions actually below target are returned."""
         state_low = _scored_state("dim_low", score=50.0)
         state_high = _scored_state("dim_high", score=100.0)
-        # Merge the two states
         state_low["dimension_scores"].update(state_high["dimension_scores"])
         state_low["subjective_assessments"].update(
             state_high["subjective_assessments"]
@@ -514,11 +488,6 @@ class TestCurrentUnderTargetIds:
         assert result_high == set()
 
 
-# ===========================================================================
-# compute_new_issue_ids
-# ===========================================================================
-
-
 class TestComputeNewIssueIds:
     def test_empty_state_returns_empty_set(self):
         plan = {"epic_triage_meta": {}}
@@ -529,10 +498,7 @@ class TestComputeNewIssueIds:
         """When triaged_ids is empty, all current review IDs are new."""
         plan = {"epic_triage_meta": {"triaged_ids": []}}
         state = _state_with_review_issues("r1", "r2")
-        # Empty triaged => triaged is empty set, but the function returns
-        # current - triaged only if triaged is truthy
         result = compute_new_issue_ids(plan, state)
-        # triaged is empty set => falsy => returns set() per implementation
         assert result == set()
 
     def test_returns_new_issues_since_triage(self):

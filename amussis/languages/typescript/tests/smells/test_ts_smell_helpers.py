@@ -34,9 +34,6 @@ def _ctx(content: str, filepath: str = "test.ts") -> _FileContext:
     return _FileContext(filepath=filepath, content=content, lines=lines, line_state={})
 
 
-# ── _strip_ts_comments ───────────────────────────────────────
-
-
 class TestStripTsComments:
     def test_strips_line_comment(self):
         assert _strip_ts_comments("code // comment") == "code "
@@ -71,14 +68,12 @@ class TestStripTsComments:
         assert _strip_ts_comments(code) == code
 
     def test_nested_string_in_comment_region(self):
-        # The comment contains string-like characters
         result = _strip_ts_comments('code /* "not a string" */ more')
         assert "code" in result
         assert "more" in result
         assert "not a string" not in result
 
     def test_unterminated_block_comment(self):
-        # Unterminated block comment -- should strip to end
         result = _strip_ts_comments("code /* unterminated")
         assert result == "code "
 
@@ -87,16 +82,12 @@ class TestStripTsComments:
         assert result == "code "
 
 
-# ── _code_text ───────────────────────────────────────────────
-
-
 class TestCodeText:
     def test_preserves_plain_code(self):
         assert _code_text("const x = 1;") == "const x = 1;"
 
     def test_blanks_double_quoted_string(self):
         result = _code_text('const s = "hello";')
-        # Opening quote + contents blanked; closing quote preserved by scan_code
         assert "hello" not in result
         assert len(result) == len('const s = "hello";')
 
@@ -141,9 +132,6 @@ class TestCodeText:
         assert result.startswith("return 1;")
 
 
-# ── _ts_match_is_in_string ───────────────────────────────────
-
-
 class TestTsMatchIsInString:
     def test_match_in_double_quoted_string(self):
         line = 'const s = "any type";'
@@ -172,7 +160,6 @@ class TestTsMatchIsInString:
 
     def test_match_after_escaped_quote(self):
         line = r"const s = 'it\'s any type';"
-        # After the escaped quote, "any" is still inside the string
         pos = line.index("any")
         assert _ts_match_is_in_string(line, pos) is True
 
@@ -187,9 +174,6 @@ class TestTsMatchIsInString:
 
     def test_empty_line(self):
         assert _ts_match_is_in_string("", 0) is False
-
-
-# ── _track_brace_body ────────────────────────────────────────
 
 
 class TestTrackBraceBody:
@@ -214,9 +198,6 @@ class TestTrackBraceBody:
         assert _track_brace_body(lines, 0) is None
 
 
-# ── _extract_block_body ──────────────────────────────────────
-
-
 class TestExtractBlockBody:
     def test_simple_block(self):
         content = "if (x) { return 1; }"
@@ -239,9 +220,6 @@ class TestExtractBlockBody:
         assert _extract_block_body(content, brace_pos) == " const s = '{}'; "
 
 
-# ── _content_line_info ───────────────────────────────────────
-
-
 class TestContentLineInfo:
     def test_first_line(self):
         content = "catch (e) { console.log(e); }"
@@ -260,9 +238,6 @@ class TestContentLineInfo:
         content = f"first\n{long_line}\nthird"
         _, snippet = _content_line_info(content, content.index(long_line))
         assert len(snippet) == 100
-
-
-# ── _find_function_start ─────────────────────────────────────
 
 
 class TestFindFunctionStart:
@@ -299,16 +274,12 @@ class TestFindFunctionStart:
         assert _find_function_start("class Foo {", []) is None
 
     def test_plain_const_not_function(self):
-        # A const that is not a function assignment
         result = _find_function_start("const x = 5;", [])
         assert result is None
 
     def test_const_function_keyword(self):
         result = _find_function_start("const handler = function() {", [])
         assert result == "handler"
-
-
-# ── Multi-line smell helpers (direct invocation) ─────────────
 
 
 def _make_counts():

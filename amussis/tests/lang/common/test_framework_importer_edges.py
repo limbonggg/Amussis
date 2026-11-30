@@ -34,8 +34,6 @@ pytestmark = pytest.mark.skipif(
     reason="tree_sitter_language_pack not installed (grammars come from the pack, not tree_sitter)",
 )
 
-# 10+ lines so ``detect_orphaned_files`` (which skips files under 10 LOC) would
-# actually report it before the fix.
 LIB_JS = """\
 export const value = 1;
 export function helper() {
@@ -104,10 +102,8 @@ def test_framework_files_never_become_graph_nodes(tmp_path, monkeypatch):
 
     assert list(graph) == ["lib.js"]
     assert not any(key.endswith(".svelte") for key in graph)
-    # The edge is one-directional: the host file's imports stay untouched.
     assert graph["lib.js"]["imports"] == set()
     assert graph["lib.js"]["import_count"] == 0
-    # ... and it did land, as an importer edge on the existing host node.
     assert graph["lib.js"]["importers"] == {_importer_abs(tmp_path, "app.svelte")}
 
 
@@ -186,7 +182,6 @@ def test_framework_file_finder_decides_which_files_are_read(tmp_path, monkeypatc
 
     assert calls == [tmp_path]
     assert graph["lib.js"]["importer_count"] == 1
-    # On disk and matching the extensions, but the finder excluded it.
     assert graph["other-lib.js"]["importer_count"] == 0
 
 
@@ -248,10 +243,8 @@ def test_unresolvable_imports_do_not_cost_the_files_other_edges(
     )
 
     importer = {_importer_abs(tmp_path, "app.svelte")}
-    # One importer, not one per matching statement.
     assert graph["lib.js"]["importers"] == importer
     assert graph["lib.js"]["importer_count"] == 1
-    # ``import 'x'`` (side-effect form) is a real edge, not just noise.
     assert graph["side-effect.js"]["importers"] == importer
     assert graph["side-effect.js"]["importer_count"] == 1
 
@@ -282,7 +275,6 @@ def test_raising_resolver_and_unreadable_file_are_isolated(tmp_path, monkeypatch
         raising_spec,
         ["lib.js", "other.js"],
         framework_extensions=(".svelte",),
-        # ``missing.svelte`` is unreadable; it must not abort the pass either.
         framework_file_finder=lambda _path: ["missing.svelte", "app.svelte"],
     )
 

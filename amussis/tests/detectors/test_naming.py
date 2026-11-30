@@ -24,7 +24,6 @@ class TestClassifyConvention:
 
     def test_unclassifiable(self):
         """Filenames that don't match any pattern return None."""
-        # Mixed case with hyphens doesn't match any convention
         assert _classify_convention("My-Component.tsx") is None
 
     def test_empty_stem(self):
@@ -66,9 +65,7 @@ class TestDetectNamingInconsistencies:
 
     def test_mixed_conventions_detected(self, tmp_path, set_project_root):
         """A directory with significant minority convention should be flagged."""
-        # Majority: kebab-case (15 files)
         kebab_files = [f"comp-{i}.tsx" for i in range(15)]
-        # Minority: PascalCase (6 files) — meets both >=5 and >=15% thresholds
         pascal_files = [f"Comp{i}.tsx" for i in range(6)]
         files = self._build_files(tmp_path, "components", kebab_files + pascal_files)
 
@@ -84,7 +81,7 @@ class TestDetectNamingInconsistencies:
     def test_minority_below_absolute_threshold(self, tmp_path, set_project_root):
         """A minority with < 5 files should NOT be flagged."""
         kebab_files = [f"comp-{i}.tsx" for i in range(20)]
-        pascal_files = [f"Comp{i}.tsx" for i in range(4)]  # only 4
+        pascal_files = [f"Comp{i}.tsx" for i in range(4)]
         files = self._build_files(tmp_path, "components", kebab_files + pascal_files)
 
         entries, total = detect_naming_inconsistencies(
@@ -95,7 +92,6 @@ class TestDetectNamingInconsistencies:
 
     def test_minority_below_proportional_threshold(self, tmp_path, set_project_root):
         """A minority < 15% of total should NOT be flagged."""
-        # 50 kebab + 5 pascal = 55 total; 5/55 = 9% < 15%
         kebab_files = [f"comp-{i}.tsx" for i in range(50)]
         pascal_files = [f"Comp{i}.tsx" for i in range(5)]
         files = self._build_files(tmp_path, "components", kebab_files + pascal_files)
@@ -109,7 +105,6 @@ class TestDetectNamingInconsistencies:
     def test_skip_names_excluded(self, tmp_path, set_project_root):
         """Files in skip_names should be excluded from analysis."""
         kebab_files = [f"comp-{i}.tsx" for i in range(15)]
-        # These would normally be flagged but are skipped
         pascal_files = [f"Comp{i}.tsx" for i in range(6)]
         skip = {f"Comp{i}.tsx" for i in range(6)}
         files = self._build_files(tmp_path, "components", kebab_files + pascal_files)
@@ -179,13 +174,11 @@ class TestDetectNamingInconsistencies:
 
     def test_sorted_by_minority_count_descending(self, tmp_path, set_project_root):
         """Entries should be sorted by minority count descending."""
-        # Dir 1: 15 kebab + 6 pascal
         d1_files = self._build_files(
             tmp_path,
             "dir1",
             [f"comp-{i}.tsx" for i in range(15)] + [f"Comp{i}.tsx" for i in range(6)],
         )
-        # Dir 2: 15 kebab + 10 pascal
         d2_files = self._build_files(
             tmp_path,
             "dir2",

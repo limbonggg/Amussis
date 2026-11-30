@@ -30,7 +30,6 @@ from amussis.engine._work_queue.snapshot import build_queue_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: ``Queue: 3 items``, ``Queue: 1 of 3 items``, then any trailing detail.
 _QUEUE_LINE = re.compile(
     r"^\s*Queue: (?P<shown>\d+)(?: of (?P<available>\d+))? (?:item|items)\b"
 )
@@ -208,8 +207,6 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     )
     queue_order = list(plan["queue_order"])
 
-    # The import covers one dimension (its review findings represent it) and
-    # appends those findings; the other nineteen reviews keep their slots.
     covered_id = f"subjective::{dimension}"
     assert covered_id not in queue_order
     review_ids = {
@@ -230,20 +227,10 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     }
     assert {i.split("::", 1)[1] for i in subjective_ids} == placeholder_dims
 
-    # Engine-level frozen acceptance: execution items are the live queue.
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == "review_initial"
     assert {item["id"] for item in snapshot.execution_items} == set(queue_order)
 
-    # Family rule for open work (env-independent, registry-derived):
-    # * detectors with auto_queue=True (unused, logs) must have every open
-    #   finding in queue_order — cluster sync appends active auto-cluster
-    #   members at scan time;
-    # * `review` findings are queued by the import itself (the imported
-    #   findings are the executable work), so they must be in queue_order;
-    # * every other detector is planned_only: triage owns its queueing, so
-    #   its open findings must be OUT of queue_order but ON the backlog
-    #   partition (rendered by `plan`), never on no surface at all.
     auto_queue_detectors = {
         name
         for name, meta in DETECTORS.items()
@@ -290,7 +277,6 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     assert len(set(totals.values())) == 1, totals
     assert totals["next json"] == len(payload["items"])
 
-    # A cluster meta item serializes its full member items, not bare IDs.
     served: set[str] = set()
     for item in payload["items"]:
         members = item.get("members") or []
@@ -333,11 +319,6 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
         [str(REPO_ROOT)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
     )
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    # The venv interpreter usually has ruff installed, so the refusal must be
-    # forced at the seam the CLI itself uses (`detect_unused_checked`), the
-    # same bridge pattern `tests/commands/scan/test_python_detector_refusal_cli.py`
-    # pins: only the linter seam is stubbed; phases, coverage recording, the
-    # merge and persistence are production code.
     bridge = textwrap.dedent(
         """
         import sys
@@ -377,8 +358,6 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
         (root / ".amussis" / "state-python.json").read_text(encoding="utf-8")
     )
 
-    # The refusal is recorded on the persisted coverage surface with its
-    # remediation, so the missing detector is disclosed, never silent.
     unused_records = [
         record
         for record in (state.get("scan_coverage") or {})
@@ -393,8 +372,6 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
         for record in unused_records
     )
 
-    # No unused findings -> no unused ids anywhere -> auto_queue rule holds
-    # vacuously; the judgment families must still be backlog-served.
     auto_queue_detectors = {
         name
         for name, meta in DETECTORS.items()

@@ -32,8 +32,6 @@ def _state(fixers_by_lang: dict[str, list[str]]) -> dict:
 
 
 def test_python_without_fixers_is_manual():
-    # This is the measured production case: the fixture is Python, its scan
-    # stores ``fixers: []``, and the label used to say "autofix".
     state = _state({"python": []})
     assert dimension_action_type("Code quality", state=state) == "manual"
     assert dimension_action_type("Test health", state=state) == "manual"
@@ -45,14 +43,11 @@ def test_language_with_a_fixer_keeps_autofix():
 
 
 def test_any_scanned_language_with_a_fixer_is_enough():
-    # A merged multi-language state offers autofix when any language can run one.
     state = _state({"python": [], "javascript": ["eslint-warning"]})
     assert dimension_action_type("Code quality", state=state) == "autofix"
 
 
 def test_unknown_capabilities_keep_the_static_label():
-    # No state, no capabilities, or an unreadable entry: nothing to narrow with,
-    # so the historical label is preserved rather than guessed to "manual".
     assert dimension_action_type("Code quality") == "autofix"
     assert dimension_action_type("Code quality", state={}) == "autofix"
     assert (
@@ -68,7 +63,6 @@ def test_unknown_capabilities_keep_the_static_label():
 
 
 def test_manual_dimensions_are_unaffected():
-    # A dimension with no auto-fix detector never depended on capabilities.
     assert dimension_action_type("Security", state=_state({"python": []})) == "move"
 
 

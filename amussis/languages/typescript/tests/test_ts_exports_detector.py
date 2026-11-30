@@ -14,8 +14,6 @@ import amussis.languages.typescript.detectors.exports as exports_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.languages.typescript.detectors.knip_adapter import KnipRunStatus
 
-# ── detect_dead_exports ─────────────────────────────────────────────
-
 
 def test_detect_dead_exports_returns_empty_when_knip_unavailable():
     """Returns ([], 0) when Knip is not installed / returns None."""
@@ -56,9 +54,6 @@ def test_detect_dead_exports_empty_results():
         entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
     assert entries == []
     assert total == 0
-
-
-# ── cmd_exports ─────────────────────────────────────────────────────
 
 
 def _make_args(path: str = "/tmp/fake", json_output: bool = False, top: int = 10):
@@ -106,13 +101,11 @@ def test_cmd_exports_table_output(capsys):
     out = capsys.readouterr().out
     assert "Dead exports: 3 across 2 files" in out
 
-    # Verify print_table was called with correct structure
     mock_table.assert_called_once()
     headers, rows, widths = mock_table.call_args[0]
     assert headers == ["File", "Count", "Exports"]
     assert len(rows) == 2
-    # Files sorted by count descending — src/utils.ts (2) comes first
-    assert rows[0][1] == "2"  # count column for utils.ts
+    assert rows[0][1] == "2"
     assert "unusedA" in rows[0][2]
     assert "unusedB" in rows[0][2]
 
@@ -152,7 +145,6 @@ def test_cmd_exports_truncates_export_names_over_five(capsys):
     _, rows, _ = mock_table.call_args[0]
     assert len(rows) == 1
     names_col = rows[0][2]
-    # First 5 names shown, then truncation indicator
     assert "exp0" in names_col
     assert "exp4" in names_col
     assert "(+3)" in names_col
@@ -166,7 +158,6 @@ def test_cmd_exports_prints_scanning_message(capsys):
     err = capsys.readouterr().err
     assert "Scanning exports via Knip" in err
 
-# ── refusal when Knip never ran ─────────────────────────────────────
 
 def test_detect_dead_exports_checked_reports_why_knip_could_not_run():
     """The reason names what was missing, not just "detector failed"."""
@@ -451,7 +442,6 @@ def test_cmd_exports_clean_knip_run_exits_zero(tmp_path, capsys):
 
     assert "No dead exports found" in capsys.readouterr().out
 
-# ── exit codes from knip ──────────────────────────────────────
 
 def test_cmd_exports_refuses_when_knip_could_not_run_despite_a_report(tmp_path):
     """knip writes its JSON *before* setting exit 2 ("could not run").

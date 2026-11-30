@@ -28,8 +28,6 @@ from amussis.engine.detectors.test_coverage.io import (
 from amussis.engine.detectors.test_coverage.metrics import _file_loc
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _make_zone_map(file_list: list[str]) -> FileZoneMap:
     """Build a minimal FileZoneMap with standard test-detection rules.
@@ -60,9 +58,6 @@ def _reset_read_warning_cache():
     clear_coverage_read_warning_cache_for_tests()
 
 
-# ── _strip_test_markers ───────────────────────────────────
-
-
 class TestStripTestMarkers:
     def test_python_test_prefix(self):
         assert _strip_test_markers("test_utils.py", "python") == "utils.py"
@@ -86,7 +81,6 @@ class TestStripTestMarkers:
         assert _strip_test_markers("helpers.spec.ts", "typescript") == "helpers.ts"
 
     def test_python_test_prefix_nested(self):
-        # Only basename is passed, so nested name shouldn't matter
         assert _strip_test_markers("test_deep_module.py", "python") == "deep_module.py"
 
     def test_go_test_suffix(self):
@@ -94,9 +88,6 @@ class TestStripTestMarkers:
 
     def test_go_no_marker(self):
         assert _strip_test_markers("utils.go", "go") is None
-
-
-# ── _infer_lang_name ──────────────────────────────────────
 
 
 class TestInferLangName:
@@ -116,9 +107,6 @@ class TestInferLangName:
     def test_returns_none_when_paths_have_no_known_extensions(self):
         result = _infer_lang_name({"docs/test_notes.txt"}, {"docs/notes.txt"})
         assert result is None
-
-
-# ── _map_test_to_source ──────────────────────────────────
 
 
 class TestMapTestToSource:
@@ -163,9 +151,6 @@ class TestMapTestToSource:
         assert result is None
 
 
-# ── _file_loc ─────────────────────────────────────────────
-
-
 class TestFileLoc:
     def test_counts_lines(self, tmp_path):
         path = _write_file(tmp_path, "sample.py", "line1\nline2\nline3\n")
@@ -181,9 +166,6 @@ class TestFileLoc:
     def test_single_line_no_newline(self, tmp_path):
         path = _write_file(tmp_path, "one.py", "hello")
         assert _file_loc(path) == 1
-
-
-# ── _import_based_mapping ────────────────────────────────
 
 
 class TestImportBasedMapping:
@@ -209,8 +191,6 @@ class TestImportBasedMapping:
         graph = {}
         test_files = {"tests/test_foo.py"}
         production_files = {"src/foo.py"}
-        # The test file isn't in graph, so it falls through to _parse_test_imports
-        # which tries to read the file — nonexistent file returns empty set
         result = import_based_mapping(graph, test_files, production_files)
         assert result == set()
 
@@ -222,7 +202,6 @@ class TestImportBasedMapping:
         module name (basename without extension) which is also indexed.
         """
         prod_file = _write_file(tmp_path, "src/utils.py", "# production code\n" * 15)
-        # Import "utils" — _import_based_mapping indexes basename "utils" → prod_file
         test_file = _write_file(
             tmp_path,
             "external_tests/test_utils.py",
@@ -405,9 +384,6 @@ class TestInlineRustCoverage:
         assert potential >= 3
 
 
-# ── _parse_test_imports ──────────────────────────────────
-
-
 class TestParseTestImports:
     def test_python_from_import(self, tmp_path):
         tf = _write_file(tmp_path, "test_x.py", "from mymod import func\n")
@@ -463,9 +439,6 @@ class TestGetTestFilesForProd:
         graph = {test_file: {"imports": set()}}
         related = get_test_files_for_prod(prod_file, {test_file}, graph, "typescript")
         assert test_file in related
-
-
-# ── _transitive_coverage ─────────────────────────────────
 
 
 class TestTransitiveCoverage:
@@ -529,9 +502,6 @@ class TestTransitiveCoverage:
         assert result == set()
 
 
-# ── _analyze_test_quality ────────────────────────────────
-
-
 class TestAnalyzeTestQuality:
     @pytest.mark.parametrize("module", ["np", "numpy"])
     def test_python_numpy_testing_assertions(self, tmp_path, module):
@@ -559,10 +529,8 @@ class TestAnalyzeTestQuality:
         result = analyze_test_quality({tf}, "python")
         assert result[tf]["assertions"] == 0
 
-    # Python test function counting uses MULTILINE and should count all test defs.
 
     def test_python_thorough(self, tmp_path):
-        # Single test function with many assertions → thorough
         content = (
             "def test_a():\n"
             "    assert 1 == 1\n"
@@ -645,7 +613,6 @@ class TestAnalyzeTestQuality:
         )
         tf = _write_file(tmp_path, "smoke.test.ts", content)
         result = analyze_test_quality({tf}, "typescript")
-        # 1 assertion across 3 test functions → ratio < 1 → smoke
         assert result[tf]["quality"] == "smoke"
 
     def test_typescript_placeholder_smoke(self, tmp_path):
@@ -703,9 +670,6 @@ class TestAnalyzeTestQuality:
         assert result[tf]["quality"] in ("thorough", "adequate")
 
 
-# ── detect_test_coverage (integration) ───────────────────
-
-
 class TestDetectTestCoverage:
     def test_zero_production_files(self, tmp_path):
         """No production files → empty results, potential=0."""
@@ -726,7 +690,6 @@ class TestDetectTestCoverage:
         zone_map = _make_zone_map([prod_f])
         graph = {prod_f: {"imports": set(), "importer_count": 0}}
         entries, potential = detect_test_coverage(graph, zone_map, "python")
-        # Potential is LOC-weighted: round(sqrt(15)) = round(3.87) = 4
         assert potential > 0
         assert len(entries) >= 1
         assert entries[0]["detail"]["kind"] == "untested_module"
@@ -791,7 +754,6 @@ class TestDetectTestCoverage:
         }
         entries, potential = detect_test_coverage(graph, zone_map, "python")
         assert potential > 0
-        # Should not have any untested_module or untested_critical issues
         untested = [
             e
             for e in entries
@@ -906,13 +868,11 @@ class TestDetectTestCoverage:
         prod_f = _write_file(
             tmp_path, "src/utils.py", "def foo():\n    return 1\n" * 10
         )
-        # External test file outside the zone map
         ext_test = _write_file(
             tmp_path,
             "external/test_utils.py",
             "def test_foo():\n    assert True\n    assert True\n    assert True\n",
         )
-        # Only production file in zone map
         zone_map = _make_zone_map([prod_f])
         graph = {
             prod_f: {"imports": set(), "importer_count": 0},
@@ -925,7 +885,6 @@ class TestDetectTestCoverage:
             extra_test_files={ext_test},
         )
         assert potential > 0
-        # prod_f should be directly tested via ext_test
         untested = [
             e
             for e in entries
@@ -935,11 +894,9 @@ class TestDetectTestCoverage:
 
     def test_loc_weighted_potential(self, tmp_path):
         """Potential is LOC-weighted: sum of sqrt(loc) capped at 50."""
-        # 100-LOC file: sqrt(100) = 10
         prod_big = _write_file(
             tmp_path, "big.py", "def run():\n    pass\n" + "x = 1\n" * 98
         )
-        # 25-LOC file: sqrt(25) = 5
         prod_small = _write_file(
             tmp_path, "small.py", "def run():\n    pass\n" + "x = 1\n" * 23
         )
@@ -949,7 +906,7 @@ class TestDetectTestCoverage:
             prod_small: {"imports": set(), "importer_count": 0},
         }
         entries, potential = detect_test_coverage(graph, zone_map, "python")
-        expected = round(math.sqrt(100) + math.sqrt(25))  # 10 + 5 = 15
+        expected = round(math.sqrt(100) + math.sqrt(25))
         assert potential == expected
 
     def test_small_files_excluded(self, tmp_path):
@@ -1122,14 +1079,12 @@ class TestDetectTestCoverage:
         )
         all_files = [prod_f, test_f]
         zone_map = _make_zone_map(all_files)
-        # Test file does NOT import production file via graph
         graph = {
             prod_f: {"imports": set(), "importer_count": 0},
             test_f: {"imports": set()},
         }
         entries, potential = detect_test_coverage(graph, zone_map, "python")
         assert potential > 0
-        # Should be matched by naming convention, not untested
         untested = [
             e
             for e in entries

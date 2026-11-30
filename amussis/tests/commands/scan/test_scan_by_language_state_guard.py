@@ -34,7 +34,6 @@ def test_by_language_with_pinned_state_is_usage_error(monkeypatch) -> None:
     assert "--by-language" in excinfo.value.message
 
 
-
 def test_by_language_with_explicit_lang_is_usage_error(monkeypatch, tmp_path) -> None:
     """``--lang X --by-language`` must be refused, not silently overridden.
 
@@ -59,8 +58,6 @@ def test_by_language_with_explicit_lang_is_usage_error(monkeypatch, tmp_path) ->
     assert "--by-language" in excinfo.value.message
 
 def test_by_language_without_state_still_dispatches(monkeypatch, tmp_path) -> None:
-    # ``path="."`` must resolve inside the active root, which the state sandbox
-    # pins to this test's tmp_path.
     monkeypatch.chdir(tmp_path)
     called: list[object] = []
     monkeypatch.setattr(

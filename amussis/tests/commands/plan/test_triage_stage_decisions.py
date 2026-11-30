@@ -243,4 +243,4 @@ class TestRealCallers:
             "observe": record("observe"),
             "reflect": record("reflect"),
         }
-        _require_reflect_stage_for_organize(stages)  # no raise
+        _require_reflect_stage_for_organize(stages)

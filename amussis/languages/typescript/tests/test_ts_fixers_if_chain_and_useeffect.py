@@ -9,11 +9,6 @@ from amussis.languages.typescript.fixers.if_chain import (
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
 
 
-# =====================================================================
-# if_chain.py — fix_empty_if_chain, _find_if_chain_end
-# =====================================================================
-
-
 class TestFindIfChainEnd:
     """Tests for _find_if_chain_end()."""
 
@@ -24,11 +19,6 @@ class TestFindIfChainEnd:
 
     def test_if_else_chain_same_line(self):
         """if/else chain where else is on the closing-brace line continues tracking."""
-        # When "} else {" is on one line, the brace tracker sees } (depth=0),
-        # recognizes "else" follows, breaks out of the char loop, but does NOT
-        # re-enter the second { on that line.  So brace_depth stays 0 and the
-        # function never finds the closing } of the else branch.  It falls
-        # through and returns `start`.
         lines = [
             "if (x) {\n",
             "  a();\n",
@@ -37,8 +27,6 @@ class TestFindIfChainEnd:
             "}\n",
         ]
         result = _find_if_chain_end(lines, 0)
-        # The current implementation returns start (0) for this pattern;
-        # fix_empty_if_chain uses apply_fixer/collapse which handles it
         assert isinstance(result, int)
 
     def test_fallback_to_start(self):
@@ -76,11 +64,6 @@ class TestFixEmptyIfChain:
         result = fix_empty_if_chain(entries, dry_run=True)
         assert len(result.entries) == 1
         assert ts_file.read_text() == original
-
-
-# =====================================================================
-# useeffect.py — fix_dead_useeffect
-# =====================================================================
 
 
 class TestFixDeadUseEffect:

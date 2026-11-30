@@ -22,10 +22,6 @@ import amussis.app.commands.status.render as status_render_mod
 import amussis.app.commands.status.render_structural as render_structural
 from amussis.base.output.terminal import safe_display
 
-# ESC [2J (clear screen), a colour code, BEL, a right-to-left override and a
-# newline followed by a forged score line: every class the sanitizer must
-# neutralise. Two spaces after the newline are what would put the forged line
-# at the same indent as a real status line.
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\n  Score: 100.0% health"
 _CLEAN = safe_display(_HOSTILE, limit=0)
 _FORGED = "Score: 100.0% health"
@@ -48,10 +44,6 @@ def _assert_forged_line_cannot_start(out: str) -> None:
     for line in out.splitlines():
         assert not line.startswith(f"  {_FORGED}")
 
-
-# ---------------------------------------------------------------------------
-# status: show_structural_areas (area cell built from issue["file"])
-# ---------------------------------------------------------------------------
 
 _STRUCTURAL_WIDTHS = [42, 6, 10, 5, 5, 7]
 
@@ -101,14 +93,11 @@ def test_structural_area_sanitizes_hostile_path_prefix(capsys) -> None:
     )
     lines = out.splitlines()
     assert expected in lines
-    # The cell is still ljust-padded to the column width, so the following
-    # columns keep their offsets.
     assert expected.startswith(safe_display(area, limit=0).ljust(42) + "  ")
     assert expected.index("T3:3 T4:0") == 52
     _assert_no_controls(out)
     _assert_forged_line_cannot_start(out)
     assert _HOSTILE not in out
-    # The stored issue still carries the raw path bytes.
     assert state["issues"]["a0"]["file"] == f"{area}/a0.ts"
 
 
@@ -126,7 +115,6 @@ def test_structural_area_canonical_row_is_byte_identical(capsys) -> None:
     )
     assert alpha_row in lines
     assert beta_row in lines
-    # Ordering is still by descending tier weight: beta (12) precedes alpha (9).
     assert lines.index(beta_row) < lines.index(alpha_row)
 
 
@@ -141,11 +129,6 @@ def test_structural_area_gate_unchanged(capsys) -> None:
     }
     status_render_mod.show_structural_areas(state)
     assert capsys.readouterr().out == ""
-
-
-# ---------------------------------------------------------------------------
-# status: show_focus_suggestion (Focus line, subjective + mechanical channels)
-# ---------------------------------------------------------------------------
 
 
 def _subjective_dim() -> dict[str, Any]:
@@ -169,7 +152,6 @@ def test_status_focus_sanitizes_hostile_subjective_dimension(capsys) -> None:
     _assert_no_controls(out)
     _assert_forged_line_cannot_start(out)
     assert _HOSTILE not in out
-    # The persisted key keeps its bytes.
     assert _HOSTILE in dim_scores
 
 
@@ -216,11 +198,6 @@ def test_status_focus_canonical_mechanical_line_is_byte_identical(capsys) -> Non
     ]
 
 
-# ---------------------------------------------------------------------------
-# scan: show_score_model_breakdown (biggest weighted drags)
-# ---------------------------------------------------------------------------
-
-
 def _breakdown_state(name: str) -> dict[str, Any]:
     return {
         "dimension_scores": {
@@ -253,11 +230,6 @@ def test_score_breakdown_canonical_drag_line_is_byte_identical(capsys) -> None:
     out = capsys.readouterr().out
 
     assert _drag_line("Code quality") in out.splitlines()
-
-
-# ---------------------------------------------------------------------------
-# scan: show_low_dimension_hints ("Needs attention" names)
-# ---------------------------------------------------------------------------
 
 
 def test_low_dimension_hints_sanitize_hostile_name(capsys) -> None:
@@ -297,11 +269,6 @@ def test_low_dimension_hints_threshold_gate_unchanged(capsys) -> None:
         {"File health": {"score": 50.0, "strict": 50.0}}
     )
     assert capsys.readouterr().out == ""
-
-
-# ---------------------------------------------------------------------------
-# scan: _augment_with_stale_exclusion_issues (stale-exclude summary)
-# ---------------------------------------------------------------------------
 
 
 def _stale_exclude_runtime() -> Any:
@@ -353,11 +320,6 @@ def test_stale_exclude_canonical_line_is_byte_identical(
     out = capsys.readouterr().out
 
     assert out.splitlines() == [f"  ℹ {augmented[0]['summary']}"]
-
-
-# ---------------------------------------------------------------------------
-# scan: post-scan coverage prose and score-confidence integrity
-# ---------------------------------------------------------------------------
 
 
 def _post_scan_diff() -> dict[str, Any]:
@@ -421,7 +383,6 @@ def test_coverage_warning_sanitizes_hostile_detector_text(
     _assert_no_controls(out)
     _assert_forged_line_cannot_start(out)
     assert _HOSTILE not in out
-    # The stored coverage payload keeps its bytes.
     payload = state["scan_coverage"]["python"]["detectors"][detector]
     assert payload["summary"] == summary
     assert payload["impact"] == f"Impact {_HOSTILE}"
@@ -441,11 +402,6 @@ def test_coverage_warning_canonical_line_is_byte_identical(
     assert out.splitlines()[0] == f"  {warnings[0]}"
 
 
-# ---------------------------------------------------------------------------
-# scan: _print_dimension_gap_summary (wontfix integrity block)
-# ---------------------------------------------------------------------------
-
-
 def test_dimension_gap_summary_sanitizes_hostile_dimension_name(capsys) -> None:
     dim_scores = {_HOSTILE: {"score": 50.0, "strict": 40.0}}
     state = {"dimension_scores": dim_scores}
@@ -457,12 +413,10 @@ def test_dimension_gap_summary_sanitizes_hostile_dimension_name(capsys) -> None:
     _assert_no_controls(out)
     _assert_forged_line_cannot_start(out)
     assert _HOSTILE not in out
-    # The persisted key keeps its bytes.
     assert _HOSTILE in dim_scores
 
 
 def test_dimension_gap_summary_canonical_line_is_byte_identical(capsys) -> None:
-    # Input order is the reverse of the expected report order.
     state = {
         "dimension_scores": {
             "File health": {"score": 65.0, "strict": 60.0},

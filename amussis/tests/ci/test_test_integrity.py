@@ -59,8 +59,6 @@ from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXCLUDED_DIRS = frozenset({"fixtures", "__pycache__"})
-# A checkout whose scan roots resolve to almost nothing would make every rule
-# below pass vacuously.  The floor turns that into a loud failure instead.
 MIN_SCANNED_MODULES = 300
 
 def _configured_scan_roots() -> tuple[Path, ...]:
@@ -79,10 +77,6 @@ def _configured_scan_roots() -> tuple[Path, ...]:
     return tuple(dict.fromkeys(roots))
 
 SCAN_ROOTS = _configured_scan_roots()
-
-# ---------------------------------------------------------------------------
-# Scanning
-# ---------------------------------------------------------------------------
 
 
 class ScanResult(NamedTuple):
@@ -156,7 +150,6 @@ def _tautology_reasons(body: ast.AST) -> list[str]:
         if not isinstance(node, ast.Assert):
             continue
         test = node.test
-        # `assert mod is not None` where mod came from import_module().
         if (
             isinstance(test, ast.Compare)
             and len(test.ops) == 1
@@ -167,7 +160,6 @@ def _tautology_reasons(body: ast.AST) -> list[str]:
             and test.left.id in imported_names
         ):
             reasons.append(f"assert {test.left.id} is not None after import_module()")
-        # `assert module.__name__.endswith(...)`.
         if isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute):
             if test.func.attr == "endswith" and isinstance(test.func.value, ast.Attribute):
                 if test.func.value.attr == "__name__":
@@ -230,8 +222,6 @@ def _uncollectable_reason(
     for cls in classes:
         unittest_style = _is_unittest_case(cls, classmap)
         if unittest_style is not False:
-            # True: pytest collects TestCase methods by inheritance.
-            # None: a base class outside this module — do not guess.
             continue
         if not cls.name.startswith("Test"):
             return f"class {cls.name!r} is not a pytest test class (name must start with 'Test')"
@@ -422,9 +412,6 @@ def _orphaned_test_modules(root: Path) -> dict[str, int]:
         except (OSError, SyntaxError, UnicodeDecodeError):
             continue
 
-    # Reachability closure over re-export edges, seeded with the entry points
-    # pytest imports directly.  Only a module whose tests land in a collected
-    # namespace actually runs them.
     known_stems = {path.stem for path in trees}
     reachable = {path.stem for path in trees if path.name.startswith("test_")}
     frontier = set(reachable)
@@ -451,7 +438,6 @@ def _orphaned_test_modules(root: Path) -> dict[str, int]:
 def scan(root: Path = REPO_ROOT) -> ScanResult:
     """Return what the gate knows about the tree rooted at ``root``."""
     cached = _scan_cached(root)
-    # Hand out copies: callers must not be able to poison the cache.
     return ScanResult(
         dict(cached.callable_only),
         {key: list(value) for key, value in cached.tautologies.items()},
@@ -506,11 +492,6 @@ def _scan_cached(root: Path) -> ScanResult:
         callable_asserts,
         _orphaned_test_modules(root),
     )
-
-
-# ---------------------------------------------------------------------------
-# Gate
-# ---------------------------------------------------------------------------
 
 
 def test_no_callable_only_tests() -> None:
@@ -598,11 +579,6 @@ def test_no_orphaned_test_modules() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Self-probes: proof each rule still bites
-# ---------------------------------------------------------------------------
-
-
 def test_the_gate_flags_a_vacuous_test_it_has_never_seen(tmp_path: Path) -> None:
     """Proof the scanner works: a fresh callable-only test is caught."""
     probe = tmp_path / "test_probe_vacuous.py"
@@ -638,9 +614,7 @@ def test_the_gate_flags_a_vacuous_assertion_hidden_by_a_real_one(tmp_path: Path)
 
     result = scan(tmp_path)
 
-    # The whole-function rule stays quiet: this function is not purely vacuous.
     assert result.callable_only == {}
-    # The per-assert rule must still name both vacuous lines.
     assert result.callable_asserts == {
         "test_probe_mixed.test_mixed": [
             "line 5: callable(os.path.join)",
@@ -712,7 +686,6 @@ def test_the_gate_accepts_a_cases_module_that_a_wrapper_imports(tmp_path: Path) 
 
     result = scan(tmp_path)
 
-    # The wrapper binds the tests into its own namespace, so they run.
     assert result.orphaned == {}
 
 def test_the_gate_flags_a_cases_module_a_wrapper_only_imports(tmp_path: Path) -> None:
@@ -770,7 +743,6 @@ def test_the_gate_scans_modules_that_are_not_named_test(tmp_path: Path) -> None:
             "line 5: callable(os.path.join)",
         ]
     }
-    # ...and the wrapper that re-exports it is not an orphan.
     assert result.orphaned == {}
 
 

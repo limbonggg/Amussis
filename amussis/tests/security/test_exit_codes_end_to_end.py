@@ -29,8 +29,6 @@ from amussis.engine._plan.persistence import plan_path_for_state, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.filtering import make_issue
 from amussis.engine._state.schema import empty_state
-#: Repository root, prepended to ``PYTHONPATH`` so the child imports this
-#: checkout rather than whatever ``amussis`` happens to be installed.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 _NOTE = "Reviewed the synthetic finding against its fixture evidence"
@@ -136,9 +134,6 @@ def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
     ):
         env.pop(key, None)
     env["AMUSSIS_ROOT"] = str(root)
-    # Outside ``root``: an operator config inside the scanned tree is ignored
-    # (and warns), which would make the child's behaviour depend on a path we
-    # did not intend to test.
     env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
     python_path = [str(REPO_ROOT)]
     if env.get("PYTHONPATH"):
@@ -273,7 +268,6 @@ def test_attested_scope_levers_return_zero(tmp_path: Path) -> None:
     assert rezoned.returncode == 0, rezoned.stdout + rezoned.stderr
     assert "src/sample.py" in rezoned.stdout
 
-    # Zoning *into* scoring was never gated, and still is not.
     back = _run_cli(tmp_path, root, "zone", "set", "src/sample.py", "production")
     assert back.returncode == 0, back.stdout + back.stderr
 
@@ -483,9 +477,6 @@ def test_exit_2_config_set_lever_refuses_an_operator_path_inside_the_tree(
             "needs_rescan"
         ), "a lever that never moved marked the scores stale"
 
-    # The gate is the reason that path is reachable at all: an attestation-gated
-    # lever must refuse an unattested invocation with the same usage code, and
-    # its remedy must name the flag.
     unattested = _run_cli(
         tmp_path, root, "config", "set", "target_strict_score", "95"
     )
@@ -534,12 +525,6 @@ def test_exit_1_config_set_lever_write_failure_is_a_command_failure(
     assert json.loads(project_config.read_text(encoding="utf-8"))["needs_rescan"] is True, (
         "an ambiguous write has to disclose staleness, not hide it"
     )
-
-
-# ---------------------------------------------------------------------------
-# OperatorConfigInTreeError is a deliberate refusal (exit 2), not a disk
-# failure (exit 1) — on every route save_operator_config can raise it.
-# ---------------------------------------------------------------------------
 
 
 def _write_plugin(root: Path) -> Path:
@@ -717,8 +702,6 @@ def test_config_migrate_refusal_leaves_the_operator_config_untouched(
         + "\n",
         encoding="utf-8",
     )
-    # ``_cli_env`` already points the operator config at this path, outside the
-    # tree: the operator's own file, holding the operator's own decisions.
     operator_file = tmp_path / "operator-config.json"
     mine = {"target_strict_score": 42, "exclude": ["docs/**"]}
     operator_file.write_text(json.dumps(mine, indent=2) + "\n", encoding="utf-8")
@@ -744,13 +727,11 @@ def test_config_migrate_refusal_leaves_the_operator_config_untouched(
         "badge_path",
     ):
         assert key in out, f"{key} was refused but is not named"
-    # Each refusal carries the deliberate command, read from the policy table.
     assert "plugins trust" in out
     assert "amussis exclude" in out
     assert "config set target_strict_score" in out
     assert "(keys removed)" not in out
 
-    # The repository's own attempt stays where it was, as the evidence.
     stored = json.loads(repo_file.read_text(encoding="utf-8"))
     assert stored["exclude"] == ["**"]
     assert stored["target_strict_score"] == 0
@@ -760,9 +741,6 @@ def test_config_migrate_refusal_leaves_the_operator_config_untouched(
 def test_exit_3_workflow_gate_refusal(tmp_path: Path) -> None:
     """A well-formed request refused by a workflow gate returns 3."""
     root = _fixture_project(tmp_path)
-    # The workflow gate only sees ids the plan actually holds: seed
-    # queue_order so the request is well-formed and reaches the triage gate
-    # rather than the unknown-synthetic usage refusal (exit 2).
     state_dir = root / ".amussis"
     state_dir.mkdir()
     plan = empty_plan()
@@ -783,8 +761,6 @@ def test_exit_3_workflow_gate_refusal(tmp_path: Path) -> None:
 
     assert result.returncode == 3, result.stdout + result.stderr
     assert "Workflow resolution was blocked" in result.stderr
-    # The refusal is a gate, not a malformed invocation: the command explained
-    # which workflow stage is missing.
     assert "triage not complete" in result.stdout
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals and flock")
@@ -811,11 +787,6 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
     state_file.write_text(json.dumps(empty_state()), encoding="utf-8")
     config_file = state_dir / "config.json"
 
-    # The readiness probe must be a step that runs *before* the state lock is
-    # taken. ``cmd_suppress`` writes its staleness marker as a separate config
-    # save before the locked read-modify-write (disclosure -> score move ->
-    # lever), so the marker file proves the handler is past module import
-    # without waiting on the lock.
     lock_fd = os.open(str(state_dir / "state.json.lock"), os.O_CREAT | os.O_RDWR)
     fcntl.flock(lock_fd, fcntl.LOCK_EX)
     process: subprocess.Popen[str] | None = None
@@ -842,11 +813,6 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
             start_new_session=True,
         )
 
-        # Wait for the handler's own marker write, not a fixed sleep: a sleep
-        # could fire during import on a loaded machine and measure the wrong
-        # path. The staleness marker is the first config save — it lands
-        # before the locked state transaction, so it proves the handler is
-        # running without waiting on the lock.
         deadline = time.monotonic() + 60
         while True:
             if process.poll() is not None:
@@ -869,8 +835,6 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
         try:
             os.killpg(os.getpgid(process.pid), signal.SIGINT)
         except ProcessLookupError:
-            # The child exited between the config write and the signal; the
-            # return-code assertion below reports it with its output.
             pass
         stdout, stderr = process.communicate(timeout=60)
     finally:
@@ -884,16 +848,8 @@ def test_exit_130_sigint(tmp_path: Path) -> None:
         os.close(lock_fd)
 
     assert process.returncode == 130, stdout + stderr
-    # The funnel prints the interruption on stderr only: a wrapper that parses
-    # stdout must never see "Interrupted." mixed into machine output.
     assert "Interrupted." in stderr
     assert "Interrupted." not in stdout
-
-
-# ---------------------------------------------------------------------------
-# A refusal must not look like an answer, and an empty queue is still
-# an answer.
-# ---------------------------------------------------------------------------
 
 
 _NO_SCAN = "No scans yet. Run: amussis scan"
@@ -910,8 +866,6 @@ _NO_METRICS = "No completed scan metrics yet. Run: amussis scan"
         (("show", "src/sample.py"), _NO_SCAN),
         (("plan", "queue"), _NO_SCAN),
         (("plan", "triage"), _NO_SCAN),
-        # ``review`` needs scan *metrics*, not just the inventory, so it names
-        # the stricter gate -- same exit code and same remedy.
         (("review", "--prepare"), _NO_METRICS),
     ],
 )
@@ -990,7 +944,6 @@ def test_no_scan_gate_leaves_json_stdout_machine_readable(
             "details": {},
         }
     }
-    # The human remedy still reaches stderr, where diagnostics belong.
     assert _NO_SCAN in result.stderr
 
 def test_exit_3_status_json_refusal_is_a_machine_readable_document(tmp_path: Path) -> None:
@@ -1010,9 +963,7 @@ def test_exit_3_status_json_refusal_is_a_machine_readable_document(tmp_path: Pat
     assert document["error"]["exit_code"] == 3
     assert document["error"]["code"] == "blocked"
     assert _NO_SCAN in document["error"]["message"]
-    # The human remedy still reaches stderr, where diagnostics belong.
     assert _NO_SCAN in result.stderr
-    # The refusal is not a payload of nulls pretending to be an answer.
     assert "overall_score" not in document
 
 
@@ -1034,9 +985,6 @@ def test_empty_queue_honours_format_json(tmp_path: Path, command: str) -> None:
     payload = json.loads(result.stdout)
     assert payload["command"] == command
     assert payload["items"] == []
-    # The narrative must have the same shape the populated queue produces.
-    # It used to be ``{}``, so a poller reading ``narrative["headline"]``
-    # raised KeyError exactly when the queue drained.
     assert isinstance(payload["narrative"], dict)
     assert payload["narrative"], "empty-queue narrative must not be an empty dict"
 
@@ -1044,9 +992,6 @@ def test_empty_queue_honours_format_json(tmp_path: Path, command: str) -> None:
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        # The directory branch of ``move`` had its own three raises, all of
-        # them bad input, all of them answering 1 while the file branch
-        # answered 2. Fixing only the file branch left half the command wrong.
         (("src/pkg", "src/target"), "Destination already exists: src/target"),
         (("src/emptydir", "src/gone"), "No python files found in src/emptydir"),
         (("src/nosuch", "src/gone2"), "Source not found: src/nosuch"),
@@ -1088,10 +1033,6 @@ def test_empty_queue_payload_echoes_active_filters(tmp_path: Path) -> None:
     assert payload["items"] == []
     filters = payload["queue"]["filters"]
     assert filters["scope"] == "no-such-scope"
-    # `status: open` is a default, and it is echoed because it is genuinely
-    # applied -- the queue really is restricted to open items. Echoing only
-    # explicitly-passed flags would describe the command line, not the view,
-    # and the view is what an empty payload has to explain.
     assert filters["status"] == "open"
 
 
@@ -1121,8 +1062,6 @@ def test_empty_queue_honours_output_file(tmp_path: Path, command: str) -> None:
     assert destination.exists()
     payload = json.loads(destination.read_text(encoding="utf-8"))
     assert payload["items"] == []
-    # The confirmation is a diagnostic: stdout must stay empty so a caller
-    # piping it gets nothing, not prose.
     assert "Wrote 0 items" in result.stderr
     assert result.stdout == ""
 
@@ -1144,13 +1083,7 @@ def test_show_rejects_notes_flag(tmp_path: Path) -> None:
     assert result.stdout == ""
 
 
-# ---------------------------------------------------------------------------
-# Plan refusals, persisted as a matrix.
-# ---------------------------------------------------------------------------
-
-
 _PLAN_REFUSAL_ROWS = [
-    # Zero-match pattern: a typo must not read as a successful no-op.
     (
         "plan unskip zero-match",
         "scanned",
@@ -1172,8 +1105,6 @@ _PLAN_REFUSAL_ROWS = [
         "No matching issues found for pattern(s)",
         None,
     ),
-    # No git HEAD and no --sha: recording a guessed identity is worse than
-    # recording nothing.
     (
         "commit-log record without a resolvable SHA",
         "fixture",
@@ -1181,7 +1112,6 @@ _PLAN_REFUSAL_ROWS = [
         "Cannot detect HEAD",
         "git-ceiling",
     ),
-    # --only that matches no uncommitted issue.
     (
         "commit-log record --only zero-match",
         "plan",
@@ -1189,7 +1119,6 @@ _PLAN_REFUSAL_ROWS = [
         "No uncommitted issues match --only patterns",
         None,
     ),
-    # Refusing to overwrite an existing artifact.
     (
         "plan --output refuses an existing file",
         "scanned-output",
@@ -1197,7 +1126,6 @@ _PLAN_REFUSAL_ROWS = [
         "already exists",
         None,
     ),
-    # Policy index past the end of the rule list.
     (
         "plan policy remove missing index",
         "fixture",
@@ -1205,7 +1133,6 @@ _PLAN_REFUSAL_ROWS = [
         "No rule at index 99",
         None,
     ),
-    # Cluster-side target guard: a typo'd target must not fall back to top.
     (
         "plan cluster reorder unresolvable target",
         "plan",
@@ -1213,7 +1140,6 @@ _PLAN_REFUSAL_ROWS = [
         "is not in the queue",
         None,
     ),
-    # Cluster that does not exist.
     (
         "plan cluster update missing cluster",
         "plan",
@@ -1221,7 +1147,6 @@ _PLAN_REFUSAL_ROWS = [
         "does not exist",
         None,
     ),
-    # Queue-side target guard added by the reorder fallback fix.
     (
         "plan reorder unresolvable target",
         "plan",

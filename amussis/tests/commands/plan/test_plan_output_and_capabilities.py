@@ -89,11 +89,6 @@ def _run_cli(monkeypatch, root: Path, argv: list[str]) -> int:
     return 0
 
 
-# ---------------------------------------------------------------------------
-# Contract: every plan action either writes the file or refuses the flag
-# ---------------------------------------------------------------------------
-
-#: (plan action, cluster action) pairs that reach a plan subcommand.
 _ACTION_CASES = [
     (action, None) for action in sorted(plan_cmd._PLAN_ACTION_HANDLERS)
 ] + [
@@ -222,11 +217,6 @@ def test_output_refuses_to_overwrite_an_existing_file(monkeypatch, tmp_path, cap
     assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# Contract: the CLI honours --output for the document commands
-# ---------------------------------------------------------------------------
-
-
 def test_plan_queue_writes_the_table_to_the_output_file(monkeypatch, tmp_path, capsys):
     """`plan --output FILE queue` writes the table and leaves stdout empty."""
     _write_scanned_project(tmp_path)
@@ -315,11 +305,6 @@ def test_plan_mutation_subcommand_refuses_the_output_flag(monkeypatch, tmp_path,
     assert "--output" in captured.err
 
 
-# ---------------------------------------------------------------------------
-# The same flag written AFTER the subcommand
-# ---------------------------------------------------------------------------
-
-
 def test_trailing_output_flag_is_accepted_where_leading_is(monkeypatch, tmp_path, capsys):
     """``plan queue --output FILE`` must work, not only ``plan --output FILE queue``.
 
@@ -403,8 +388,6 @@ def test_the_parser_wires_output_onto_exactly_the_document_subcommands() -> None
     assert set(impl._PLAN_OUTPUT_SUBCOMMANDS) == set(plan_cmd._PLAN_OUTPUT_ACTIONS)
     nested = {name for parent, name in impl._PLAN_OUTPUT_NESTED_SUBCOMMANDS}
     assert nested == set(plan_cmd._PLAN_OUTPUT_CLUSTER_ACTIONS)
-    # Every name on the parser side must be a subcommand that still exists, or
-    # the wiring silently stops applying after a rename.
     plan_parser = _subparser(create_parser(), "plan")
     plan_children = _subparsers_of(plan_parser)
     for name in impl._PLAN_OUTPUT_SUBCOMMANDS:
@@ -413,9 +396,6 @@ def test_the_parser_wires_output_onto_exactly_the_document_subcommands() -> None
         assert parent in plan_children, f"plan subcommand {parent!r} no longer exists"
         nested_parser = plan_children[parent]
         assert name in _subparsers_of(nested_parser), f"plan {parent} {name!r} no longer exists"
-        # The flag is really registered on the parser, not merely intended: a
-        # wiring helper that silently skipped a renamed target would pass the
-        # name checks above and still leave the trailing spelling broken.
         assert any(
             "--output" in action.option_strings
             for action in _subparsers_of(nested_parser)[name]._actions
@@ -448,11 +428,6 @@ def test_plan_without_a_subcommand_still_writes_the_markdown_plan(
     assert target.read_text(encoding="utf-8").strip()
     assert "Plan written to" in captured.err
     assert captured.out == ""
-
-
-# ---------------------------------------------------------------------------
-# Contract: a missing optional capability is a failure, not a note
-# ---------------------------------------------------------------------------
 
 
 def test_missing_pyyaml_fails_with_the_message_on_stderr(monkeypatch, tmp_path, capsys):
@@ -512,11 +487,6 @@ def test_missing_pyyaml_fails_the_cluster_import(monkeypatch, tmp_path, capsys):
     assert "requires PyYAML" in captured.err
 
 
-# ---------------------------------------------------------------------------
-# Contract: advisories never land inside the --output artifact
-# ---------------------------------------------------------------------------
-
-
 def _plant_stale_triage(root: Path) -> None:
     """Give the scanned project a triage baseline so the open review issue
     reads as new-since-triage and the guardrail advisory fires."""
@@ -544,7 +514,6 @@ def test_plan_queue_output_file_carries_no_triage_banner(
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    # The advisory really fired — the artifact check below is not vacuous.
     assert "not yet triaged" in captured.err or "TRIAGE " in captured.err
     content = target.read_text(encoding="utf-8")
     assert "frontend ownership defect" in content

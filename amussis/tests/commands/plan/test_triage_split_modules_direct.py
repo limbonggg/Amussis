@@ -699,8 +699,6 @@ def test_confirm_organize_passes_state_to_enrichment_gate(monkeypatch, capsys) -
         command_runtime=lambda _args: SimpleNamespace(state=state),
     )
 
-    # No attestation was passed, so the shared confirmation refuses exit 2 —
-    # after the enrichment gate has already run with the live state.
     with pytest.raises(TriageValidationError) as excinfo:
         confirmations_organize_mod.confirm_organize(
             argparse.Namespace(),
@@ -1751,7 +1749,6 @@ def test_default_sense_handler_enables_apply_update_mode(monkeypatch, tmp_path: 
     assert result.ok
     assert captured["cli_command"] == "/tmp/run_amussis.sh"
     assert captured["apply_updates"] is True
-    # The handler must forward the injected plan loader, not invent its own.
     assert captured["reload_plan"] is context.services.load_plan
 
 
@@ -1827,13 +1824,9 @@ def test_orchestrator_pipeline_writes_exact_cli_helper(tmp_path: Path) -> None:
     text = helper.read_text(encoding="utf-8")
     assert helper.exists()
     if os.name == "posix":
-        # Windows has no permission bits (st_mode is always 0o100666), so this
-        # assertion can only be made where the bit is meaningful.
         assert helper.stat().st_mode & 0o111
     assert "PYTHONPATH=" in text
     assert "-m amussis.cli" in text
-    # The helper is a shell script: the path is quoted so spaces in the temp
-    # path survive. Assert the assignment, not the literal quoting style.
     assert f"state_path={shlex.quote(str(state_path.resolve()))}" in text
     assert 'plan --state "$state_path" "$@"' in text
     assert '"$@" --state "$state_path"' in text
@@ -2242,8 +2235,6 @@ def test_pipeline_execution_helpers_cover_leaf_paths(monkeypatch, tmp_path: Path
     assert orchestrator_pipeline_execution_mod.read_stage_output(report_file) == "report text"
 
     deps = orchestrator_pipeline_execution_mod.default_stage_execution_dependencies()
-    # A stub defined inside the execution module would satisfy `callable()`;
-    # the wiring must point at the real prompt builder and stage runner.
     assert deps.build_stage_prompt.__module__ == (
         "amussis.app.runners.triage.stage_prompts"
     )

@@ -26,9 +26,6 @@ def _detect(path: Path) -> tuple[list[dict], int]:
     return result.entries, result.population_size
 
 
-# ── _extract_deprecated_symbol ───────────────────────────────
-
-
 class TestExtractDeprecatedSymbol:
     def test_inline_jsdoc_top_level_const(self, tmp_path):
         """Inline JSDoc @deprecated on top-level const is extracted."""
@@ -128,9 +125,6 @@ class TestExtractDeprecatedSymbol:
         )
         assert symbol is None
         assert kind == "unknown"
-
-
-# ── detect_deprecated ────────────────────────────────────────
 
 
 class TestDetectDeprecated:

@@ -66,8 +66,6 @@ class TestReviewImports:
             if name.isupper() or name.startswith("DEFAULT_"):
                 assert obj, f"Key constant {name} should be non-empty"
             else:
-                # A stub would also be callable; the export must be the real
-                # object defined inside the review package.
                 assert obj.__module__.startswith("amussis.intelligence.review"), (
                     f"{name} exported from {obj.__module__}"
                 )
@@ -91,25 +89,19 @@ class TestSubmoduleImports:
     )
     def test_submodule_importable(self, module):
         mod = importlib.import_module(module)
-        # import_module raises when the import fails, so "is not None" could not
-        # fail. A submodule that resolves but exposes nothing is a stub, and that
-        # is the regression worth catching.
         public_names = [name for name in vars(mod) if not name.startswith("_")]
         assert public_names, f"{module} imported but defines nothing"
 
     def test_no_circular_import(self):
         """Fresh import of amussis.intelligence.review succeeds without circular import errors."""
-        # Remove cached modules to force fresh import
         to_remove = [k for k in sys.modules if k.startswith("amussis.intelligence.review")]
         removed = {}
         for k in to_remove:
             removed[k] = sys.modules.pop(k)
         try:
-            # If we get here, no circular import
             imported = importlib.import_module("amussis.intelligence.review")
             assert hasattr(imported, "__all__")
         finally:
-            # Restore removed modules
             sys.modules.update(removed)
 
     def test_runner_parallel_types_import_is_light(self):
@@ -124,9 +116,6 @@ class TestSubmoduleImports:
         probe = (
             "import sys\n"
             "import amussis.app.commands.review.runner_parallel.types  # noqa: F401\n"
-            # types.py legitimately needs batch.core_models and
-            # importing.contracts_types; the heavy review.context stack is
-            # what the eager package __init__ used to drag in.
             "assert 'amussis.intelligence.review.context' not in sys.modules, (\n"
             "    'runner_parallel.types pulled in the review.context stack'\n"
             ")\n"

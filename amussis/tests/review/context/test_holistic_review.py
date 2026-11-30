@@ -57,9 +57,6 @@ def patch_project_root(monkeypatch):
     return _patch
 
 
-# ── Helpers ──────────────────────────────────────────────────────
-
-
 def _make_file(tmpdir, name, lines=30, content=None):
     """Create a file with content."""
     p = os.path.join(tmpdir, name)
@@ -110,11 +107,6 @@ def _call_import_holistic_issues(issues_data, state, lang_name, **kwargs):
     return _import_holistic_issues_impl(payload, state, lang_name, **kwargs)
 
 
-# ===================================================================
-# DIMENSIONS and prompts
-# ===================================================================
-
-
 class TestHolisticConstants:
     def test_fifteen_dimensions(self):
         assert len(DIMENSIONS) == 20
@@ -136,11 +128,6 @@ class TestHolisticConstants:
         assert "root_cause_cluster" in REVIEW_SYSTEM_PROMPT
 
 
-# ===================================================================
-# HOLISTIC_DIMENSIONS_BY_LANG
-# ===================================================================
-
-
 class TestHolisticDimensionsByLang:
     def test_curated_dims_are_subset_of_superset(self):
         for lang_name, dims in HOLISTIC_DIMENSIONS_BY_LANG.items():
@@ -159,7 +146,7 @@ class TestHolisticDimensionsByLang:
     def test_unknown_lang_falls_back_to_full(self, tmp_path):
         f1 = _make_file(str(tmp_path), "module.xx", lines=50)
         lang = _mock_lang([f1])
-        lang.name = "unknownlang"  # not in HOLISTIC_DIMENSIONS_BY_LANG
+        lang.name = "unknownlang"
         state = empty_state()
 
         data = _call_prepare_holistic_review(tmp_path, lang, state, files=[f1])
@@ -173,7 +160,6 @@ class TestHolisticDimensionsByLang:
 
         data = _call_prepare_holistic_review(tmp_path, lang, state, files=[f1])
 
-        # Full scorecard: all 20 dimensions, not the curated subset
         assert len(data["dimensions"]) == 20
         assert "package_organization" in data["dimensions"]
         assert "api_surface_coherence" in data["dimensions"]
@@ -191,18 +177,12 @@ class TestHolisticDimensionsByLang:
 
         data = _call_prepare_holistic_review(tmp_path, lang, state, files=[f1])
 
-        # Full scorecard: all 20 dimensions, not the curated subset
         assert len(data["dimensions"]) == 20
         assert "api_surface_coherence" in data["dimensions"]
         assert "package_organization" in data["dimensions"]
         assert "high_level_elegance" in data["dimensions"]
         assert "mid_level_elegance" in data["dimensions"]
         assert "low_level_elegance" in data["dimensions"]
-
-
-# ===================================================================
-# build_holistic_context
-# ===================================================================
 
 
 class TestBuildHolisticContext:
@@ -246,7 +226,6 @@ class TestBuildHolisticContext:
         )
 
         util_names = [u["file"] for u in ctx["abstractions"]["util_files"]]
-        # Should find the utils file
         assert any("utils" in n for n in util_names)
 
     def test_abstraction_hotspots_detected(self, tmp_path):
@@ -310,11 +289,6 @@ class TestBuildHolisticContext:
         assert ctx["codebase_stats"]["total_files"] == 0
 
 
-# ===================================================================
-# prepare_holistic_review
-# ===================================================================
-
-
 class TestPrepareHolisticReview:
     def test_returns_holistic_mode(self, tmp_path):
         f1 = _make_file(str(tmp_path), "module.py", lines=50)
@@ -325,7 +299,6 @@ class TestPrepareHolisticReview:
 
         assert data["mode"] == "holistic"
         assert data["command"] == "review"
-        # Full scorecard: all 20 dimensions (no longer filtered to curated subset)
         assert len(data["dimensions"]) == 20
         assert "holistic_context" in data
         assert "system_prompt" in data
@@ -405,7 +378,6 @@ class TestPrepareHolisticReview:
         assert signals[1]["fingerprint"] == "xyz789"
         assert signals[1]["finding_ids"] == ["smells::utils.ts::broad_except"]
 
-        # judgment_finding_counts should be keyed by detector (from source issue IDs)
         counts = batch["judgment_finding_counts"]
         assert counts["structural"] == 2
         assert counts["smells"] == 1
@@ -466,8 +438,6 @@ class TestPrepareHolisticReview:
         ]
         assert len(concern_batches) == 1
         concern_batch = concern_batches[0]
-        # Concern signals are merged into the design_coherence batch, capped
-        # by max_files_per_batch with the omission disclosed.
         assert concern_batch.get("concern_signal_count", 0) == 2
         assert concern_batch.get("concern_signals_dropped") == 4
 
@@ -515,7 +485,6 @@ class TestPrepareHolisticReview:
             ),
         )
 
-        # design_coherence is not in active_dims, so concern batch should be filtered out
         concern_batches = [
             batch
             for batch in data["investigation_batches"]
@@ -583,8 +552,6 @@ class TestPrepareHolisticReview:
             ),
         )
 
-        # Batches no longer carry files_to_read; verify they exist and
-        # concern signals are properly scoped.
         assert data["investigation_batches"]
 
         concern_signals = [
@@ -596,11 +563,6 @@ class TestPrepareHolisticReview:
             not str(signal.get("file", "")).startswith("Wan2GP/")
             for signal in concern_signals
         )
-
-
-# ===================================================================
-# import_holistic_issues
-# ===================================================================
 
 
 class TestImportHolisticIssues:
@@ -650,7 +612,7 @@ class TestImportHolisticIssues:
         state = empty_state()
         issues_data = [
             {"dimension": "cross_module_architecture"}
-        ]  # missing identifier, summary, confidence
+        ]
 
         diff = _call_import_holistic_issues(issues_data, state, "python")
 
@@ -889,7 +851,6 @@ class TestImportHolisticIssues:
 
         diff = _call_import_holistic_issues(issues_data, state, "python")
 
-        # Only the actual defect should be imported
         assert diff["new"] == 1
         assert diff.get("skipped", 0) == 2
         issues = list(state["work_items"].values())
@@ -907,7 +868,6 @@ class TestImportHolisticIssues:
                 "confidence": "high",
                 "related_files": ["utils.py"],
                 "evidence": ["Utility module is a fan-in bottleneck."],
-                # Missing: suggestion
             },
         ]
 
@@ -916,11 +876,6 @@ class TestImportHolisticIssues:
         assert diff["new"] == 0
         assert diff.get("skipped", 0) == 1
         assert "suggestion" in " ".join(diff["skipped_details"][0]["missing"])
-
-
-# ===================================================================
-# Scoring: holistic multiplier
-# ===================================================================
 
 
 class TestHolisticScoring:
@@ -995,11 +950,6 @@ class TestHolisticScoring:
         assert rate == 1.0
 
 
-# ===================================================================
-# path_scoped_issues includes holistic
-# ===================================================================
-
-
 class TestPathScopedIssues:
     def test_holistic_included_with_scan_path(self):
         issues = {
@@ -1023,7 +973,6 @@ class TestPathScopedIssues:
 
         result = path_scoped_issues(issues, "src")
 
-        # Should include holistic (file=".") and src/a.py, but not lib/b.py
         assert "review::.::holistic::arch::abc" in result
         assert "unused::src/a.py::foo" in result
         assert "unused::lib/b.py::bar" not in result
@@ -1051,11 +1000,6 @@ class TestPathScopedIssues:
         assert len(result) == 1
 
 
-# ===================================================================
-# Narrative: _count_open_by_detector holistic tracking
-# ===================================================================
-
-
 class TestNarrativeHolisticCounting:
     def test_review_holistic_counted_separately(self):
         issues = {
@@ -1073,8 +1017,8 @@ class TestNarrativeHolisticCounting:
 
         by_det = _count_open_by_detector(issues)
 
-        assert by_det["review"] == 2  # total review issues
-        assert by_det["review_holistic"] == 1  # holistic subset
+        assert by_det["review"] == 2
+        assert by_det["review_holistic"] == 1
 
     def test_no_holistic_no_key(self):
         issues = {
@@ -1105,16 +1049,6 @@ class TestNarrativeHolisticCounting:
         assert by_det.get("review_holistic", 0) == 0
 
 
-# ===================================================================
-# Show display: "Codebase-wide" for file="."
-# ===================================================================
-
-
-# ===================================================================
-# file_excerpt
-# ===================================================================
-
-
 class TestFileExcerpt:
     def test_short_file_returns_full(self, tmp_path):
         p = _make_file(str(tmp_path), "short.py", lines=10)
@@ -1127,7 +1061,6 @@ class TestFileExcerpt:
         excerpt = file_excerpt(p, max_lines=30)
         assert excerpt is not None
         assert "70 more lines" in excerpt
-        # First 30 lines present
         assert "def func_0" in excerpt
         assert "def func_29" in excerpt
 
@@ -1138,11 +1071,6 @@ class TestFileExcerpt:
         p = _make_file(str(tmp_path), "medium.py", lines=20)
         excerpt = file_excerpt(p, max_lines=5)
         assert "15 more lines" in excerpt
-
-
-# ===================================================================
-# extract_imported_names
-# ===================================================================
 
 
 class TestExtractImportedNames:
@@ -1161,7 +1089,7 @@ class TestExtractImportedNames:
     def test_import_as(self):
         code = "from collections import Counter as Cnt\n"
         names = extract_imported_names(code)
-        assert "Counter" in names  # Takes the original name
+        assert "Counter" in names
 
     def test_empty(self):
         code = "x = 1\ny = 2\n"
@@ -1174,15 +1102,9 @@ class TestExtractImportedNames:
         assert names == {"bar", "baz", "qux"}
 
 
-# ===================================================================
-# Sibling behavior analysis in build_holistic_context
-# ===================================================================
-
-
 class TestSiblingBehavior:
     def test_detects_outlier(self, tmp_path):
         """A file missing an import shared by >60% of siblings is flagged."""
-        # 4 files in same dir, 3 import compute_narrative, 1 doesn't
         for i in range(3):
             _make_file(
                 str(tmp_path),
@@ -1191,7 +1113,7 @@ class TestSiblingBehavior:
             )
         _make_file(
             str(tmp_path), "commands/cmd_review.py", content="def cmd_review(): pass\n"
-        )  # Missing compute_narrative — same directory as siblings
+        )
         files = [
             os.path.join(str(tmp_path), f"commands/{n}")
             for n in [f"cmd_{i}.py" for i in range(3)] + ["cmd_review.py"]
@@ -1206,7 +1128,6 @@ class TestSiblingBehavior:
         outliers = sibling["commands/"]["outliers"]
         outlier_files = [o["file"] for o in outliers]
         assert any("cmd_review" in f for f in outlier_files)
-        # compute_narrative should be in shared_patterns
         shared = sibling["commands/"]["shared_patterns"]
         assert "compute_narrative" in shared
 
@@ -1225,7 +1146,6 @@ class TestSiblingBehavior:
         ctx = build_holistic_context(tmp_path, lang, state, files=files)
 
         sibling = ctx["conventions"].get("sibling_behavior", {})
-        # join is shared by all, no outliers
         if "lib/" in sibling:
             assert len(sibling["lib/"]["outliers"]) == 0
 
@@ -1243,17 +1163,11 @@ class TestSiblingBehavior:
         assert "tiny/" not in sibling
 
 
-# ===================================================================
-# File excerpts on god_modules and util_files
-# ===================================================================
-
-
 class TestExcerptsInContext:
     def test_god_module_has_excerpt(self, tmp_path):
         """God modules include an excerpt field."""
         f1 = _make_file(str(tmp_path), "core.py", lines=50)
         lang = _mock_lang([f1])
-        # Build a dep graph that makes f1 a god module (>=5 importers)
         lang.dep_graph = {
             f1: {"importers": {f"mod_{i}" for i in range(6)}, "imports": set()},
         }
@@ -1278,11 +1192,6 @@ class TestExcerptsInContext:
         assert len(util_files) >= 1
         assert "excerpt" in util_files[0]
         assert "def func_0" in util_files[0]["excerpt"]
-
-
-# ===================================================================
-# _build_investigation_batches
-# ===================================================================
 
 
 class TestBuildInvestigationBatches:
@@ -1335,11 +1244,9 @@ class TestBuildInvestigationBatches:
 
         assert len(batches) >= 1
         names = [b["name"] for b in batches]
-        # Each batch is named by its single dimension
         assert "cross_module_architecture" in names
         assert "convention_outlier" in names
 
-        # Batches no longer carry files_to_read — verify structure only
         arch_batch = next(b for b in batches if b["name"] == "cross_module_architecture")
         assert arch_batch["dimensions"] == ["cross_module_architecture"]
         assert "why" in arch_batch
@@ -1388,7 +1295,6 @@ class TestBuildInvestigationBatches:
             b for b in batches if b["name"] == "abstraction_fitness"
         )
 
-        # Batches no longer carry files_to_read — verify batch exists with correct structure
         assert abstraction_batch["dimensions"] == ["abstraction_fitness"]
         assert "why" in abstraction_batch
 
@@ -1508,7 +1414,6 @@ class TestBuildInvestigationBatches:
         batches = _build_investigation_batches(ctx, lang)
         conv_batch = next(b for b in batches if b["name"] == "convention_outlier")
 
-        # Batches no longer carry files_to_read — verify structure
         assert conv_batch["dimensions"] == ["convention_outlier"]
         assert "why" in conv_batch
 
@@ -1594,7 +1499,6 @@ class TestFilterBatchesToDimensions:
         assert len(filtered) == 1
         assert filtered[0]["name"] == "high_level_elegance"
         assert filtered[0]["dimensions"] == ["high_level_elegance"]
-        # Fallback batches have no files_to_read
         assert "files_to_read" not in filtered[0]
 
     def test_fallback_only_covers_missing_dimensions(self):

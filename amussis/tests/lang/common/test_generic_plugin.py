@@ -34,9 +34,6 @@ from amussis.languages._framework.generic_parts.tool_spec import (
 )
 
 
-# ── Output parser tests ──────────────────────────────────
-
-
 class TestParseGnu:
     def test_extracts_file_line_message(self):
         output = "src/main.go:42: undefined: foo\nsrc/util.go:10: unused variable\n"
@@ -358,9 +355,6 @@ class TestParsePhpstan:
         assert parse_phpstan(json.dumps([1, 2, 3]), Path(".")) == []
 
 
-# ── make_tool_phase tests ─────────────────────────────────
-
-
 class TestMakeToolPhase:
     def test_missing_tool_returns_no_issues(self):
         phase = make_tool_phase("test", "nonexistent_tool_xyz_123", "gnu", "test_id", 2)
@@ -520,8 +514,8 @@ class TestMakeToolPhase:
         assert result.status == "error"
         assert result.error_kind == "tool_failed_unparsed_output"
         assert result.message is not None
-        assert "not" in result.message  # from stdout
-        assert "diagnostic from stderr" in result.message  # from stderr
+        assert "not" in result.message
+        assert "diagnostic from stderr" in result.message
 
     def test_resolve_command_argv_plain_command_does_not_shell_fallback(self):
         argv = resolve_command_argv("nonexistent_tool_xyz_123 --version")
@@ -577,9 +571,6 @@ class TestToolSpecNormalization:
             supported_formats={"gnu"},
         )
         assert normalized[0]["fix_cmd"] is None
-
-
-# ── generic_lang registration tests ──────────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry")
@@ -689,9 +680,6 @@ class TestGenericLang:
             )
 
 
-# ── Stub tests ────────────────────────────────────────────
-
-
 class TestStubs:
     def test_file_finder_returns_only_files_with_the_requested_extension(
         self, tmp_path
@@ -720,9 +708,6 @@ class TestStubs:
         result = make_file_finder([".go"], exclusions=["vendor"])(tmp_path)
 
         assert {Path(p).name for p in result} == {"main.go"}
-
-
-# ── Langs command tests ───────────────────────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry")
@@ -805,9 +790,6 @@ class TestJavaPmdCommand:
         assert _pmd_threads_arg("$(rm -rf /)") == "--threads 0"
 
 
-# ── Dynamic registration tests ──────────────────────────
-
-
 @pytest.mark.usefixtures("clean_generic_registry")
 class TestDynamicRegistration:
     def test_register_detector_adds_to_detectors_dict(self):
@@ -859,9 +841,6 @@ class TestDynamicRegistration:
         assert name in FILE_BASED_DETECTORS
         cq = next(d for d in DIMENSIONS if d.name == "Code quality")
         assert name in cq.detectors
-        # Unregistering must rebuild the derived views, not just drop the row:
-        # a policy left behind in FILE_BASED_DETECTORS is one DIMENSIONS keeps
-        # reporting after the test that created it is gone.
         assert unregister_scoring_policy(name)
         assert name not in DETECTOR_SCORING_POLICIES
         assert name not in FILE_BASED_DETECTORS
@@ -882,7 +861,6 @@ class TestDynamicRegistration:
             name=name, display="test", dimension="Code quality",
             action_type="manual_fix", guidance="auto refresh test",
         ))
-        # Should be in DETECTOR_TOOLS without any manual refresh call
         assert name in DETECTOR_TOOLS
         assert DETECTOR_TOOLS[name]["guidance"] == "auto refresh test"
         unregister_detector(name)
@@ -914,8 +892,6 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
         return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
 
     monkeypatch.setattr(tool_runner_mod.subprocess, "run", fake_run)
-    # The filter imports the patterns itself, so patch the module that holds
-    # the bound name (patching `source` after import has no effect).
     monkeypatch.setattr(tool_exclusions_mod, "get_exclusions", lambda: ("vendor",))
     monkeypatch.setattr(source_mod, "get_exclusions", lambda **_: ("vendor",))
 

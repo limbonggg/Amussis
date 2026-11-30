@@ -11,9 +11,6 @@ import amussis.app.commands.scan.reporting.integrity_report as integrity_report_
 import amussis.app.commands.scan.reporting.summary as scan_reporting_summary_mod
 import amussis.state as state_mod
 
-# Pinned independently of the production constant: the two scan integrity
-# notices must both point at the path ``review --prepare`` publishes (its
-# ``Blind packet: <path>`` line), never at a fixed packet filename.
 _BLIND_PACKET_POINTER = (
     "Use a blind, isolated reviewer on the packet `amussis review --prepare`"
     " prints (`Blind packet: <path>`) to avoid score anchoring."
@@ -85,9 +82,6 @@ def test_both_scan_integrity_notices_point_at_the_published_blind_packet(
     for out in (score_delta_out, paths_out):
         assert _BLIND_PACKET_POINTER in out
         assert "Blind packet:" in out
-        # A pointer is not a path: no message may name the packet file, whether
-        # the old fixed name or the run-scoped ``review_packet_blind_<run>`` form
-        # (both contain the substring below).
         assert "review_packet_blind" not in out
 
 
@@ -192,7 +186,6 @@ def test_show_score_delta_hides_legend_on_subsequent_scans(monkeypatch, capsys):
             verified=92.0,
         ),
     )
-    # Ensure not in agent environment so the non-agent path hides the legend
     monkeypatch.setattr(scan_reporting_summary_mod, "is_agent_environment", lambda: False)
 
     scan_reporting_summary_mod.show_score_delta(
@@ -259,7 +252,6 @@ def test_show_score_delta_prints_scores_without_open_breakdown(monkeypatch, caps
         prev_verified=90.0,
     )
     out = capsys.readouterr().out
-    # Scores present, open-count breakdown moved to status
     assert "overall 95.0/100" in out
     assert "open (in-scope)" not in out
 
@@ -329,8 +321,6 @@ def test_show_score_delta_escalates_repeated_subjective_integrity_penalty(
     )
     out = capsys.readouterr().out
     assert "Repeated penalty across scans" in out
-    # The blind packet's path is published, not fixed: scan output must point at
-    # what ``review --prepare`` prints instead of naming a file nothing writes.
     assert _BLIND_PACKET_POINTER in out
     assert "review_packet_blind" not in out
 
@@ -370,7 +360,6 @@ def test_show_post_scan_analysis_surfaces_warnings_and_headline(monkeypatch, cap
     assert any("reopened" in warning for warning in warnings)
     assert any("cascading" in warning.lower() for warning in warnings)
     assert any("chronic reopener" in warning.lower() for warning in warnings)
-    # Slimmed scan: headline + pointers only (no Agent Plan, no review nudge)
     assert "AGENT PLAN" not in out
     assert "Tighten structural debt first" in out
     assert "amussis next" in out
@@ -395,13 +384,11 @@ def test_show_post_scan_analysis_no_committee_sections(
         lang=SimpleNamespace(name="python"),
     )
     out = capsys.readouterr().out
-    # Slimmed scan: no committee sections
     assert "AGENT PLAN" not in out
     assert "Subjective integrity:" not in out
     assert "Subjective coverage:" not in out
     assert "Review:" not in out
     assert "complex files have never been reviewed" not in out
-    # Pointers are always present
     assert "amussis next" in out
     assert "amussis status" in out
 
@@ -483,10 +470,6 @@ def test_show_score_integrity_surfaces_wontfix_and_ignored(monkeypatch, capsys):
     assert "wontfix" in out
     assert "Biggest gaps:" in out
     assert "suppressed 120 issues" in out
-    # Scoring skips suppressed findings entirely (they are excluded from
-    # scoring), so the integrity block must disclose that exemption. The old
-    # line claimed the opposite -- "still count against strict and verified
-    # scores" -- which is false.
     assert "still count" not in out
     assert "excluded from scoring" in out.lower()
 
@@ -897,8 +880,6 @@ def test_show_score_integrity_does_not_invent_a_gap_from_a_missing_score(capsys)
     out = capsys.readouterr().out
     assert "Score Integrity" in out
     assert "Biggest gaps" not in out
-    # No gap row at all: the old code printed ``Code quality (−100.0 pts)``
-    # here (the missing lenient score defaulted to 100).
     assert "pts)" not in out
 
 def test_show_score_integrity_reports_a_readable_dimension_gap(capsys):
@@ -906,7 +887,6 @@ def test_show_score_integrity_reports_a_readable_dimension_gap(capsys):
         state=_integrity_state(
             {
                 "Code quality": {"score": 90.0, "strict": 80.0},
-                # Numeric strings are measurements, matching coerce_number.
                 "File health": {"score": "88", "strict": "80"},
             }
         ),

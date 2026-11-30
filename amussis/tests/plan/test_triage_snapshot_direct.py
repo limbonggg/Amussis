@@ -24,7 +24,6 @@ def test_cluster_issue_ids_uses_issue_ids_only() -> None:
         ],
     }
 
-    # action_steps issue_refs are traceability metadata, not membership
     assert snapshot_mod._cluster_issue_ids(cluster) == [
         "review::a",
         "review::b",

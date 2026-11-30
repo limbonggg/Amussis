@@ -28,8 +28,6 @@ from amussis.languages._framework.registry.discovery import load_all
 from amussis.languages._framework.registry.resolution import get_lang
 from amussis.languages._framework.treesitter import get_spec, is_available
 
-# Phase labels only the tree-sitter phase factories produce. A plugin that
-# registers any of these has them because the extras were importable.
 TREESITTER_PHASE_LABELS = frozenset(
     {"AST smells", "Responsibility cohesion", "Unused imports"}
 )
@@ -41,13 +39,8 @@ requires_no_extras = pytest.mark.skipif(
     is_available(), reason="tree-sitter-language-pack is installed, nothing degrades"
 )
 
-# Plugins declare their tree-sitter surface at import time, so discovery has to
-# run before the parametrization below is built.
 load_all()
 
-# Languages that declare their surface instead of deriving it from a spec
-# registered under their own name: C/C++ borrows two grammars, Rust and
-# TypeScript cherry-pick from the shared bundle.
 DECLARED_CONTRACT = treesitter_phase_contract()
 
 
@@ -77,14 +70,10 @@ def _has_treesitter_surface(cfg) -> bool:
     )
 
 
-# ── Guards ────────────────────────────────────────────────────
-
-
 @pytest.mark.usefixtures("clean_generic_registry")
 class TestAvailabilityGuards:
     def test_is_available_false_when_uninstalled(self):
         with patch.dict("sys.modules", {"tree_sitter_language_pack": None}):
-            # Re-importing won't change the cached _AVAILABLE, so test the guard
             import amussis.languages._framework.treesitter as ts_mod
 
             saved = ts_mod._AVAILABLE
@@ -125,13 +114,7 @@ class TestAvailabilityGuards:
             assert cfg.extract_functions is noop_extract_functions
             assert cfg.build_dep_graph is empty_dep_graph
         finally:
-            # The language, its detector and its scoring policy are the fixture's
-            # job (clean_generic_registry); _AVAILABLE is module state, not
-            # registry state, so the fixture must not know about it.
             ts_mod._AVAILABLE = saved
-
-
-# ── Capability honesty ────────────────────────────────────────
 
 
 class TestFullPluginCapabilityHonesty:

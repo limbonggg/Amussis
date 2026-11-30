@@ -13,19 +13,11 @@ from amussis.languages import get_lang
 from amussis.languages._framework.treesitter import is_available
 
 
-# ---------------------------------------------------------------------------
-# Shared fixture
-# ---------------------------------------------------------------------------
-
 @pytest.fixture(scope="module")
 def ruby_cfg():
     """Return the registered Ruby LangConfig (loaded once per test session)."""
     return get_lang("ruby")
 
-
-# ---------------------------------------------------------------------------
-# Basic identity
-# ---------------------------------------------------------------------------
 
 def test_config_name(ruby_cfg):
     assert ruby_cfg.name == "ruby"
@@ -40,15 +32,11 @@ def test_default_src_is_lib(ruby_cfg):
     assert ruby_cfg.default_src == "lib"
 
 
-# ---------------------------------------------------------------------------
-# Project detection markers
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("marker", [
-    "Gemfile",       # Bundler manifest
-    "Rakefile",      # Build/task file
-    ".ruby-version", # rbenv/rvm version pin
-    "*.gemspec",     # Gem specification (glob — supported by resolution.py)
+    "Gemfile",
+    "Rakefile",
+    ".ruby-version",
+    "*.gemspec",
 ])
 def test_detect_markers_present(ruby_cfg, marker):
     assert marker in ruby_cfg.detect_markers, (
@@ -56,18 +44,10 @@ def test_detect_markers_present(ruby_cfg, marker):
     )
 
 
-# ---------------------------------------------------------------------------
-# Tool wiring
-# ---------------------------------------------------------------------------
-
 def test_rubocop_detect_command_registered(ruby_cfg):
     """rubocop_offense must be present so the RuboCop phase can run."""
     assert "rubocop_offense" in ruby_cfg.detect_commands
 
-
-# ---------------------------------------------------------------------------
-# Phases
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("label", [
     "Structural analysis",
@@ -92,8 +72,6 @@ def test_shallow_plugin_omits_full_depth_phases(ruby_cfg):
     hand-written detectors.
     """
     labels = {p.label for p in ruby_cfg.phases}
-    # Non-vacuity anchor: a plugin advertising (almost) no phases must not be
-    # able to satisfy the negative branch below.
     assert {"rubocop", "Structural analysis"} <= labels
 
     if is_available():
@@ -104,20 +82,14 @@ def test_shallow_plugin_omits_full_depth_phases(ruby_cfg):
         assert "Coupling + cycles + orphaned" not in labels
 
 
-# ---------------------------------------------------------------------------
-# File finder exclusions
-# ---------------------------------------------------------------------------
-
 _EXCLUDED_DIRS = [".bundle", "coverage", "tmp", "log", "vendor", "bin"]
 
 
 def test_file_finder_skips_excluded_dirs(tmp_path, ruby_cfg):
     """Files inside excluded directories must not appear in scan results."""
-    # Create one legitimate source file.
     (tmp_path / "lib").mkdir()
     (tmp_path / "lib" / "app.rb").write_text("class App; end\n")
 
-    # Create an .rb file inside each excluded directory.
     for name in _EXCLUDED_DIRS:
         d = tmp_path / name
         d.mkdir(exist_ok=True)

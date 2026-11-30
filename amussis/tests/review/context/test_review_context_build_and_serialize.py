@@ -19,9 +19,6 @@ from amussis.intelligence.review.context_holistic.orchestrator import (
 from amussis.state import empty_state as make_empty_state
 
 
-# ── Integration: build_review_context ─────────────────────────────
-
-
 class TestBuildReviewContext:
     """Tests for build_review_context populating signal fields."""
 
@@ -40,7 +37,6 @@ class TestBuildReviewContext:
 
     def test_ai_debt_signals_populated(self, mock_lang, empty_state):
         """build_review_context should populate ai_debt_signals."""
-        # Create a file with high comment ratio
         comment_heavy = "# comment\n" * 8 + "x = 1\n" * 2
 
         with patch(
@@ -114,9 +110,6 @@ class TestBuildReviewContext:
         assert ctx.ai_debt_signals == {}
         assert ctx.auth_patterns == {}
         assert ctx.error_strategies == {}
-
-
-# ── Integration: build_holistic_context ───────────────────────────
 
 
 class TestBuildHolisticContext:
@@ -281,9 +274,6 @@ class TestBuildHolisticContext:
         assert "total_loc" in ctx["codebase_stats"]
 
 
-# ── Serialization ─────────────────────────────────────────────────
-
-
 class TestSerializeContext:
     """Tests for serialize_context."""
 
@@ -352,7 +342,6 @@ class TestSerializeContext:
         ctx.auth_patterns = {"auth_patterns": {"a.py": 1}}
         ctx.error_strategies = {"a.py": "throw"}
         d = serialize_context(ctx)
-        # ai_debt_signals has truthy value (non-empty dict with keys)
         assert "ai_debt_signals" in d
         assert "auth_patterns" in d
         assert "error_strategies" in d

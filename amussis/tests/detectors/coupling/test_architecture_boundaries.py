@@ -10,9 +10,6 @@ import pytest
 
 from amussis.tests._import_edges import absolute_imports, offending_files
 
-# parents[4] is the repository root: tests/detectors/coupling -> tests -> amussis -> repo.
-# (parents[2] used to land on ``amussis/tests``, which silently made the two
-# detector tests below scan a nonexistent directory and pass vacuously.)
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DETECTORS_DIR = _REPO_ROOT / "amussis" / "engine" / "detectors"
 _ENGINE_DIR = _REPO_ROOT / "amussis" / "engine"

@@ -18,9 +18,6 @@ def _fn(name, file, params=None, line=1, return_annotation=None):
     )
 
 
-# ── Basic variance detection ────────────────────────────────
-
-
 def test_detects_variance_across_files():
     """Functions with the same name but different params across 3+ files are flagged."""
     functions = [
@@ -112,9 +109,6 @@ def test_phase_pattern_grouping_detects_variance_for_private_phase_functions():
     assert phase_entries[0]["has_return_variance"] is True
 
 
-# ── Filtering rules ─────────────────────────────────────────
-
-
 def test_private_functions_skipped():
     """Single-underscore private functions are skipped."""
     functions = [
@@ -161,9 +155,6 @@ def test_test_functions_skipped():
     assert len(entries) == 0
 
 
-# ── self/cls filtering ───────────────────────────────────────
-
-
 def test_self_and_cls_ignored_in_comparison():
     """Parameters named 'self' and 'cls' are excluded from signature comparison."""
     functions = [
@@ -172,7 +163,6 @@ def test_self_and_cls_ignored_in_comparison():
         _fn("process", "c.py", ["data"]),
     ]
     entries, _ = detect_signature_variance(functions)
-    # After stripping self/cls, all have ["data"]
     assert len(entries) == 0
 
 
@@ -188,18 +178,13 @@ def test_self_stripped_but_variance_remains():
     assert entries[0]["signature_count"] == 2
 
 
-# ── Sorting ──────────────────────────────────────────────────
-
-
 def test_entries_sorted_by_signature_count_then_occurrences():
     """Results sorted by descending signature_count, then descending occurrences."""
     functions = [
-        # "alpha" has 3 variants across 4 files
         _fn("alpha", "a.py", ["x"]),
         _fn("alpha", "b.py", ["x", "y"]),
         _fn("alpha", "c.py", ["x", "y", "z"]),
         _fn("alpha", "d.py", ["x"]),
-        # "beta" has 2 variants across 3 files
         _fn("beta", "e.py", ["a"]),
         _fn("beta", "f.py", ["a", "b"]),
         _fn("beta", "g.py", ["a"]),
@@ -210,9 +195,6 @@ def test_entries_sorted_by_signature_count_then_occurrences():
     assert entries[1]["name"] == "beta"
 
 
-# ── Same file duplicates ────────────────────────────────────
-
-
 def test_same_file_multiple_definitions_needs_distinct_files():
     """Multiple definitions in the same file still need min distinct files."""
     functions = [
@@ -220,12 +202,8 @@ def test_same_file_multiple_definitions_needs_distinct_files():
         _fn("process", "a.py", ["x", "y"], line=20),
         _fn("process", "b.py", ["x"]),
     ]
-    # Only 2 distinct files, default min_occurrences=3
     entries, _ = detect_signature_variance(functions)
     assert len(entries) == 0
-
-
-# ── Empty input ──────────────────────────────────────────────
 
 
 def test_empty_functions_list():
@@ -233,9 +211,6 @@ def test_empty_functions_list():
     entries, total = detect_signature_variance([])
     assert total == 0
     assert entries == []
-
-
-# ── Variants detail ──────────────────────────────────────────
 
 
 def test_variants_contain_correct_detail():
@@ -254,7 +229,6 @@ def test_variants_contain_correct_detail():
         assert "line" in v
         assert "params" in v
         assert "param_count" in v
-    # Check specific variant
     a_variant = [v for v in variants if v["file"] == "a.py"][0]
     assert a_variant["line"] == 10
     assert a_variant["params"] == ["data"]

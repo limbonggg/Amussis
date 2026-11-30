@@ -182,8 +182,6 @@ def test_new_live_review_under_prior_empty_scope_still_blocks_quality():
 
 
 def test_exhausted_nonempty_scope_without_state_retains_prior_history_check():
-    # Callers currently collapse a computed-empty live scope to None. The quality
-    # API has no state, so it cannot distinguish this from the frozen raw scope.
     plan = plan_fixture(["review::past"])
     issue = quality(plan, None).failure("underspecified")
     assert issue is not None

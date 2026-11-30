@@ -368,8 +368,6 @@ def test_external_launch_prompt_contains_shared_sections():
     assert render_scoring_frame() in prompt
     assert render_scan_evidence_note() in prompt
     assert render_scope_enums() in prompt
-    # The batch name is packet metadata, so it renders inside a fence rather
-    # than into the section header; the header keeps only the index.
     assert "--- Batch 1 ---" in prompt
     assert "name: B1" in prompt
     assert "Codebase Characteristics" in prompt
@@ -492,6 +490,5 @@ def test_two_external_sessions_get_distinct_blind_packets(tmp_path, monkeypatch)
             blind_path.read_bytes()
         ).hexdigest()
 
-    # The packet each session hands its reviewer still describes the review.
     for blind_path in blind_paths:
         assert json.loads(blind_path.read_text())["dimensions"] == ["naming_quality"]

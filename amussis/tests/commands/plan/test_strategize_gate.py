@@ -18,8 +18,6 @@ from amussis.app.commands.plan.triage.stages import strategize
 from amussis.app.runners.triage import stage_prompts_validation
 from amussis.base.exception_sets import TriageValidationError
 
-# The documented contract (docs/SKILL.md): executive_summary 100+ chars and
-# every guidance field 50+ chars.
 _EXEC_SUMMARY_MIN = 100
 _GUIDANCE_MIN = 50
 _GUIDANCE_FIELD_NAMES = (
@@ -62,7 +60,6 @@ class TestParseBriefingMinimums:
             f"executive_summary is {_EXEC_SUMMARY_MIN - 1} chars, needs {_EXEC_SUMMARY_MIN}+"
             in str(excinfo.value)
         )
-        # The refusal is a raised reason on stderr, never prose on stdout.
         assert "executive_summary" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("field", _GUIDANCE_FIELD_NAMES)

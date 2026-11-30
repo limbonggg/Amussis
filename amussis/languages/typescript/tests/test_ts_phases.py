@@ -72,20 +72,16 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
     lang = _FakeLang()
     issues, potentials = phases_structural_mod.phase_structural(tmp_path, lang)
 
-    # Issues should be empty since all detectors return empty lists
     assert issues == []
     assert isinstance(issues, list)
 
-    # Potentials dict structure
     assert isinstance(potentials, dict)
     assert potentials["structural"] == 0
     assert potentials["props"] == 0
     assert potentials["flat_dirs"] == 0
     assert set(potentials.keys()) == {"structural", "props", "flat_dirs"}
-    # All potential values should be non-negative integers
     assert all(isinstance(v, int) and v >= 0 for v in potentials.values())
 
-    # Thresholds were forwarded from the lang config
     assert len(captured) == 2
     assert set(captured.keys()) == {"large_threshold", "complexity_threshold"}
     assert captured["large_threshold"] == 777
@@ -151,23 +147,18 @@ def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):
     lang = _FakeCouplingLang()
     issues, potentials = phases_coupling_mod.phase_coupling(tmp_path, lang)
 
-    # Issues should be empty since all detectors return empty lists
     assert issues == []
     assert isinstance(issues, list)
 
-    # Potentials dict should contain all expected coupling dimension keys
     assert isinstance(potentials, dict)
     expected_keys = {"single_use", "coupling", "cycles", "orphaned", "patterns", "naming", "facade"}
     assert set(potentials.keys()) == expected_keys
     assert "orphaned" in potentials
-    # All potential values should be non-negative integers
     assert all(isinstance(v, int) and v >= 0 for v in potentials.values())
 
-    # The dep_graph should have been set on the lang object
     assert hasattr(lang, "dep_graph")
     assert lang.dep_graph == {}
 
-    # Orphaned detector options were correctly constructed
     options = captured.get("options")
     assert options is not None
     assert isinstance(
@@ -176,8 +167,6 @@ def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):
     )
     assert options.extra_entry_patterns == _FakeCouplingLang.entry_patterns
     assert options.extra_barrel_names == _FakeCouplingLang.barrel_names
-    # The finders must be the real TypeScript dependency-graph functions, not
-    # placeholders; `callable()` could not tell the difference.
     assert (
         options.dynamic_import_finder
         is phases_coupling_mod.deps_detector_mod.build_dynamic_import_targets
@@ -187,5 +176,4 @@ def test_phase_coupling_passes_orphaned_options(monkeypatch, tmp_path: Path):
         is phases_coupling_mod.deps_detector_mod.ts_alias_resolver
     )
 
-    # Extensions were correctly passed from lang config
     assert captured["extensions"] == [".ts", ".tsx"]

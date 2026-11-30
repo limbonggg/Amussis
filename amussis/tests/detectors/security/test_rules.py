@@ -117,9 +117,6 @@ def test_sensitive_log_entries_ignore_noncredential_token_vocabulary():
     assert issues == []
 
 
-# ── _looks_like_non_secret_value heuristic ────────────────
-
-
 class TestLooksLikeNonSecretValue:
     """Regression tests for issue #496: false positives on non-secret values."""
 
@@ -158,9 +155,6 @@ class TestLooksLikeNonSecretValue:
         assert _looks_like_non_secret_value("auth:token_key") is True
 
 
-# ── is_placeholder integration with new heuristic ─────────
-
-
 class TestIsPlaceholderNonSecretValues:
     """Issue #496: is_placeholder should catch non-secret field names."""
 
@@ -192,9 +186,6 @@ class TestIsPlaceholderNonSecretValues:
     def test_short_values_still_skipped(self):
         assert is_placeholder("abc") is True
         assert is_placeholder("1234567") is True
-
-
-# ── _secret_name_entries with false-positive values ───────
 
 
 class TestSecretNameFalsePositives:
@@ -271,8 +262,6 @@ def test_two_secret_formats_on_one_line_become_two_distinct_entries():
     assert "AWS access key" in summaries
     assert "GitHub token" in summaries
 
-    # The issue ID is ``<detector>::<file>::<name>``; distinct names are what
-    # keeps both findings in the store instead of the second replacing the first.
     issues = _entries_to_issues("security", entries, include_zone=False)
     assert len({issue["id"] for issue in issues}) == 2
     issue_summaries = " | ".join(issue["summary"] for issue in issues)

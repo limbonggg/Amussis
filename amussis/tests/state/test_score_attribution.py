@@ -61,11 +61,6 @@ def _map(*items: dict) -> dict[str, dict]:
     return {item["id"]: item for item in items}
 
 
-# ---------------------------------------------------------------------------
-# Absent / legacy input
-# ---------------------------------------------------------------------------
-
-
 def test_empty_inputs_yield_a_neutral_attribution():
     attribution = compute_score_attribution({}, {}, {}, {})
 
@@ -104,11 +99,6 @@ def test_malformed_input_never_raises(arguments):
 def test_unknown_mode_falls_back_to_the_persisted_channel():
     assert compute_score_attribution({}, {}, {}, {}, mode="bogus").mode == "lenient"
     assert compute_score_attribution({}, {}, {}, {}, mode=None).mode == "lenient"
-
-
-# ---------------------------------------------------------------------------
-# Parity with the scoring predicate
-# ---------------------------------------------------------------------------
 
 
 def test_failing_counts_match_detector_stats_by_mode():
@@ -190,11 +180,6 @@ def test_suppressed_and_zone_excluded_findings_do_not_move_the_score():
     assert attribution.failing_delta_by_detector == {}
     assert attribution.top_movers == ()
     assert attribution.net_delta == 0.0
-
-
-# ---------------------------------------------------------------------------
-# Status transitions
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -404,11 +389,6 @@ def test_corroboration_upgrade_without_a_status_change_counts_as_resolved():
     assert "verified resolution" in attribution.top_movers[0].reason
 
 
-# ---------------------------------------------------------------------------
-# Denominators
-# ---------------------------------------------------------------------------
-
-
 def test_exclusion_raises_the_score_through_the_denominator():
     before = _map(
         _item("a", "cycles", file="billing/x.py"),
@@ -459,14 +439,8 @@ def test_denominator_growth_lowers_a_clean_detector():
 
     assert attribution.score_before == attribution.score_after
     assert attribution.denominator_movement == {"cycles": DetectorDelta(6, 10, 4)}
-    # Nothing failed on either side, so no denominator can move the score.
     assert attribution.net_delta == 0.0
     assert attribution.top_movers == ()
-
-
-# ---------------------------------------------------------------------------
-# Channel selection
-# ---------------------------------------------------------------------------
 
 
 def test_mode_selects_which_failures_count():
@@ -498,13 +472,7 @@ def test_verified_strict_keeps_charging_an_unverified_resolution():
 
     assert lenient.score_after > lenient.score_before
     assert verified.score_after == verified.score_before
-    # 1 before, 1 after: the finding never stopped failing this channel.
     assert "cycles" not in verified.failing_delta_by_detector
-
-
-# ---------------------------------------------------------------------------
-# Bounds, determinism, purity
-# ---------------------------------------------------------------------------
 
 
 def _many_detector_state(count: int) -> tuple[dict[str, dict], dict[str, int]]:
@@ -517,8 +485,6 @@ def _many_detector_state(count: int) -> tuple[dict[str, dict], dict[str, int]]:
     issues = _map(
         *(_item(f"{detector}::x.py", detector, file="x.py") for detector in detectors)
     )
-    # One check per detector, one failing finding against it: every detector is
-    # at 30% before the diff, so each disappearance is a full-point movement.
     return issues, {detector: 1 for detector in detectors}
 
 
@@ -532,7 +498,6 @@ def test_detector_rows_and_movers_are_capped_and_disclosed():
     assert payload["truncated"] == {"failing_detectors": 4}
     assert len(payload["top_movers"]) == MAX_TOP_MOVERS
     assert all(mover["effect"] != 0 for mover in payload["top_movers"])
-    # Deterministic: the same inputs keep the same rows every time.
     assert (
         compute_score_attribution(before, {}, potentials, potentials).to_payload()
         == payload
@@ -589,11 +554,6 @@ def test_inputs_are_never_mutated():
     )
 
     assert (before, after, previous_potentials, current_potentials) == frozen
-
-
-# ---------------------------------------------------------------------------
-# A carried dimension keeps the weight the persisted score gave it
-# ---------------------------------------------------------------------------
 
 
 def _carried_duplication_row() -> dict:
@@ -669,9 +629,7 @@ def test_carried_dimension_keeps_its_weight_in_the_effects():
     (mover,) = attribution.top_movers
     assert mover.detector == "unused"
     assert mover.effect == -1
-    # Every mover is rounded to a whole point, so one point is the tolerance.
     assert abs(mover.effect - attribution.net_delta) <= 1
-    # The caller's persisted rows are read, never rewritten.
     assert persisted == frozen
 
 
@@ -734,15 +692,8 @@ def test_payload_is_json_safe_and_tuple_free():
     assert isinstance(payload["transitions"], dict)
     assert all(isinstance(key, str) for key in payload["transitions"])
     assert json.loads(json.dumps(payload, sort_keys=True)) == payload
-    # An id that vanished from the map entirely is not a transition: the state
-    # no longer carries any record of it to explain.
     assert payload["new_findings"] == 1
     assert payload["resolved_findings"] == 0
-
-
-# ---------------------------------------------------------------------------
-# Uncharged resolutions are not progress
-# ---------------------------------------------------------------------------
 
 
 def _phantom_resolution(kind: str) -> tuple[dict, dict]:
@@ -826,15 +777,8 @@ def test_suppression_flip_is_suppression_not_a_resolution():
     assert mover.reason == "1 fewer failing finding(s)"
 
 
-# ---------------------------------------------------------------------------
-# Persisted detector labels are byte-bounded
-# ---------------------------------------------------------------------------
-
-
 def test_crafted_detector_keys_do_not_bloat_the_payload():
     huge = "K" * 10_240
-    # Distinct within the first 128 chars, so all 20 survive truncation as
-    # separate rows (identical prefixes would collide by design).
     detectors = [
         f"detector-{index:02d}-{huge}" for index in range(MAX_DETECTOR_ROWS + 4)
     ]

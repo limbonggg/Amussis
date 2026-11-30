@@ -5,10 +5,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-# parents[4]: tests/lang/common -> tests/lang -> tests -> amussis -> repo.
-# Resolving from the test file keeps the scan independent of the cwd pytest
-# was started from; a relative Path was resolved against the cwd and silently
-# scanned nothing.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -54,7 +50,6 @@ def test_review_cmd_uses_split_modules():
     assert "do_import_run" in entrypoint_src
     assert "from .importing.cmd import do_import" in entrypoint_src
     assert "from .prepare import do_prepare" in entrypoint_src
-    # registry imports packaged command handlers from package-root entrypoints.
     registry_src = (
         _REPO_ROOT / "amussis" / "app" / "commands" / "registry.py"
     ).read_text()

@@ -98,9 +98,6 @@ def test_unscored_selected_dimension_is_warned_and_not_demanded(
     def write_text(path: Path, contents: str) -> None:
         path.write_text(contents, encoding="utf-8")
 
-    # Batch declared two dimensions; the payload assesses neither.
-    # ``naming_quality`` is still scored -> demanded in missing_selected.
-    # ``comment_quality`` is not a dimension this language scores -> dropped.
     _, missing = merge_and_write_results(
         merge_batch_results_fn=lambda _results: {"assessments": {}, "issues": []},
         build_import_provenance_fn=lambda **_kwargs: {},
@@ -120,11 +117,9 @@ def test_unscored_selected_dimension_is_warned_and_not_demanded(
     )
 
     coverage = json.loads(output.read_text(encoding="utf-8"))["assessment_coverage"]
-    # Scored-but-missing is demanded; unscored selected dim is not.
     assert missing == ["naming_quality"]
     assert coverage["missing_selected_dimensions"] == ["naming_quality"]
     assert coverage["unscored_selected_dimensions"] == ["comment_quality"]
-    # Selected scope is preserved verbatim for provenance.
     assert coverage["selected_dimensions"] == ["naming_quality", "comment_quality"]
 
     warning = capsys.readouterr().out
@@ -175,8 +170,6 @@ def test_raw_spelled_packet_dimension_answered_canonically_is_not_missing(
     assert missing == []
     assert coverage["missing_selected_dimensions"] == []
     assert coverage["unscored_selected_dimensions"] == []
-    # ``missing_dimensions`` is the global gap scoped to the selected packet,
-    # and the packet selects only house_style, so nothing in scope is missing.
     assert coverage["missing_dimensions"] == []
     assert "does not score" not in capsys.readouterr().out
 

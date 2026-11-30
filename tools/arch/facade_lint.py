@@ -45,7 +45,6 @@ PKG = REPO / "amussis"
 BASELINE = Path(__file__).with_name("facade_baseline.json")
 EXCLUDE_DIRS = {"tests", "data", "__pycache__"}
 
-# (name, private package prefix, public facade modules)
 RULES: list[dict[str, object]] = [
     {
         "name": "work_queue",
@@ -60,13 +59,6 @@ RULES: list[dict[str, object]] = [
             "amussis.engine.plan_ops",
             "amussis.engine.plan_triage",
         ],
-        # ``_plan/lifecycle`` is the new shared home for phase derivation,
-        # not an implementation detail behind a plan_* facade.
-        # Importing it directly is the intended usage.
-        #
-        # These thirteen triage modules are the deliberately-public domain modules
-        # created by the package split; app command adapters are intended
-        # consumers. Exact paths keep every other ``_plan`` bypass ratcheted.
         "exempt": [
             "amussis.engine._plan.lifecycle",
             "amussis.engine._plan.triage.plan_state_access",
@@ -81,9 +73,6 @@ RULES: list[dict[str, object]] = [
             "amussis.engine._plan.triage.validation.enrich_checks",
             "amussis.engine._plan.triage.validation.enrich_quality",
             "amussis.engine._plan.triage.validation.organize_policy",
-            # Decision cores: the completion/confirm decisions live in
-            # the engine, the app shells only render them, so app command
-            # adapters are the intended consumers of these modules too.
             "amussis.engine._plan.triage.validation.decision_messages",
             "amussis.engine._plan.triage.validation.completion_decisions",
             "amussis.engine._plan.triage.validation.stage_decisions",
@@ -188,13 +177,13 @@ def collect_metrics() -> dict[str, RuleMetrics]:
             name = str(rule["name"])
             private = str(rule["private"])
             if me == private or me.startswith(private + "."):
-                continue  # inside the private package: legitimate
+                continue
             facades = tuple(str(f) for f in rule["facades"])  # type: ignore[union-attr]
             if me in facades:
-                continue  # the facade itself
+                continue
             exempt = tuple(rule.get("exempt", ()))  # type: ignore[arg-type]
             if any(me == e or me.startswith(e + ".") for e in exempt):
-                continue  # deliberately-public subpackage
+                continue
             bucket = out[name]
             for node in statements:
                 hit = False
@@ -214,7 +203,7 @@ def collect(metrics: dict[str, RuleMetrics] | None = None) -> dict[str, list[str
     out: dict[str, list[str]] = {}
     for rule in RULES:
         if rule.get("deprecated"):
-            continue  # reported for visibility, never ratcheted
+            continue
         name = str(rule["name"])
         out[name] = sorted(resolved[name]["pairs"])
     return out

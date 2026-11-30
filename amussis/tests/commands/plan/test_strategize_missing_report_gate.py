@@ -105,8 +105,6 @@ def _patch_entry(monkeypatch, plan, state, saved):
         append_log_entry=lambda *a, **kw: None,
         extract_issue_citations=lambda text, ids: set(),
         build_triage_prompt=lambda si: "prompt",
-        # The real plan_lock is non-reentrant and resolves the project dir; a
-        # no-op scope keeps this hermetic.
         plan_lock=lambda: nullcontext(),
     )
     monkeypatch.setattr(triage_mod, "default_triage_services", lambda: services)
@@ -114,10 +112,6 @@ def _patch_entry(monkeypatch, plan, state, saved):
 
 
 class TestStrategizeMissingReportGate:
-    # Only falsy reports reach the guard: ``resolve_reusable_report`` passes any
-    # truthy string through, so a whitespace-only ``--report "   "`` clears it and
-    # is rejected downstream by ``_parse_briefing`` as invalid JSON instead --
-    # still exit 2, just a different reason.
     @pytest.mark.parametrize("report", [None, ""])
     def test_absent_or_empty_report_raises_usage(self, monkeypatch, capsys, report):
         plan, state, saved = _queued_plan(), _state(), []
@@ -126,19 +120,15 @@ class TestStrategizeMissingReportGate:
         with pytest.raises(TriageValidationError) as excinfo:
             triage_mod.cmd_plan_triage(_fake_args(stage="strategize", report=report))
 
-        # Missing required *input* is usage (exit 2), not a workflow block (3).
         assert excinfo.value.exit_code == 2
         assert REFUSAL_HEADLINE in str(excinfo.value)
         assert REFUSAL_REMEDY in str(excinfo.value)
 
-        # The reason travels on the exception, so the CLI emits it to stderr;
-        # stdout carries no refusal prose.
         out = capsys.readouterr().out
         assert REFUSAL_HEADLINE not in out
         assert REFUSAL_REMEDY not in out
         assert "--report" not in out
 
-        # A refused stage persists nothing.
         assert saved == []
 
     def test_reusable_report_from_an_existing_stage_still_passes_the_guard(self, monkeypatch, capsys):
@@ -161,9 +151,6 @@ class TestStrategizeMissingReportGate:
         }
         _patch_entry(monkeypatch, plan, state, saved)
 
-        # The resolved report is "{}", so the guard is cleared and the failure
-        # (if any) comes from briefing validation instead -- never from the
-        # missing-report refusal.
         with pytest.raises(TriageValidationError) as excinfo:
             triage_mod.cmd_plan_triage(_fake_args(stage="strategize", report=None))
 

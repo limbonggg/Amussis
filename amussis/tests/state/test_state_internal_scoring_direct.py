@@ -78,10 +78,6 @@ def test_persisted_verified_score_matches_bundle_with_subjective_assessments(
         issues,
         potentials,
         subjective_assessments=assessments,
-        # Production scores only the assessed dimensions the scorecard defines;
-        # without this the bundle appends every unassessed scorecard dimension
-        # as a 0-score placeholder, so the comparison would be against a
-        # different scoring rule.
         allowed_subjective_dimensions=set(assessments),
     )
     state = {
@@ -95,8 +91,6 @@ def test_persisted_verified_score_matches_bundle_with_subjective_assessments(
     assert state["objective_score"] == bundle.objective_score
     assert state["strict_score"] == bundle.strict_score
     assert state["verified_strict_score"] == bundle.verified_strict_score
-    # Unassessed dimensions stay listed as unscored placeholders for the review
-    # queue; only the scored ones must match the bundle.
     assert _scored_dimensions(state) == set(bundle.dimension_scores)
 
 
@@ -160,7 +154,6 @@ def test_update_objective_health_preserves_two_target_matched_subjective_dimensi
     )
 
     dim_scores = state["dimension_scores"]
-    # Scores are preserved — integrity policy is disabled
     assert dim_scores["Naming quality"]["score"] == 95.0
     assert dim_scores["Logic clarity"]["score"] == 95.0
     assert dim_scores["AI generated debt"]["score"] == 90.0
@@ -198,7 +191,6 @@ def test_update_objective_health_disabled_single_target_matched_subjective_dimen
         ]
         == 95.0
     )
-    # Integrity policy is disabled — no warn/penalize status
     assert state["subjective_integrity"]["status"] == "disabled"
     assert state["subjective_integrity"]["matched_count"] == 0
     assert state["subjective_integrity"]["reset_dimensions"] == []

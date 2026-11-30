@@ -119,7 +119,6 @@ class TestDetectUnusedEnums:
             ),
             "main.py": "from v2.enums import Status\n",
         })
-        # Both are conservatively excluded — no false positives.
         assert len(entries) == 0
 
     def test_star_import_does_not_count(self, tmp_path: Path):

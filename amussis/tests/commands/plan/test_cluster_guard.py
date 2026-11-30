@@ -7,9 +7,6 @@ from amussis.app.commands.plan.override.resolve_helpers import (
 )
 from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_cluster(name: str, issue_ids: list[str]) -> dict:
     plan = empty_plan()
@@ -39,10 +36,6 @@ def _state_with_issues(*ids: str) -> dict:
         }
     return {"issues": issues}
 
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 def test_cluster_guard_allows_small_cluster():
     """Cluster-name resolve should expand small clusters instead of blocking."""

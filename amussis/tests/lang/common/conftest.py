@@ -63,8 +63,6 @@ def clean_generic_registry():
     }
     yield
 
-    # 1. Remove what this test added. unregister_detector cascades to the
-    #    scoring policy, which also refreshes the derived views.
     for name in set(lang_state.all_keys()) - set(before_langs):
         lang_state.remove(name)
     for name in set(DETECTORS) - set(before_detectors):
@@ -72,7 +70,6 @@ def clean_generic_registry():
     for name in set(DETECTOR_SCORING_POLICIES) - set(before_policies):
         unregister_scoring_policy(name)
 
-    # 2. Restore the values of what it overwrote: membership is not a restore.
     for name, meta in before_detectors.items():
         if DETECTORS.get(name) is not meta:
             register_detector(meta)
@@ -83,13 +80,9 @@ def clean_generic_registry():
         if lang_state.get(name) is not cfg:
             lang_state.register(name, cfg)
 
-    # 3. Hooks: remove() does not clear them, so a removed language would leave
-    #    its hooks behind forever. Clearing and replaying the snapshot also
-    #    undoes a hook the test overwrote for a language it did not add.
     lang_state.clear_hooks()
     for name, hooks in before_hooks.items():
         for hook_name, hook in hooks.items():
             lang_state.register_hook(name, hook_name, hook)
 
-    # Idempotent; runs even when only values changed.
     _rebuild_derived()

@@ -82,7 +82,6 @@ def test_migrate_synthesis_to_triage_keeps_a_real_zero_version() -> None:
 
     assert plan["clusters"]["c"]["triage_version"] == 0
     assert "synthesis_version" not in plan["clusters"]["c"]
-    # The container renames still promote an empty canonical slot.
     assert plan["epic_triage_meta"]["triage_stages"] == {}
     assert plan["epic_triage_meta"]["triaged_ids"] == []
 

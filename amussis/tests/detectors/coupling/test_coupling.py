@@ -12,11 +12,7 @@ from amussis.engine.detectors.coupling import (
     detect_coupling_violations,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
-# Fixed prefixes for all tests — simulate a /project/src layout.
 SHARED_PREFIX = "/project/src/shared/"
 TOOLS_PREFIX = "/project/src/tools/"
 
@@ -40,11 +36,6 @@ def _write_file(path: Path, lines: int = 20) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(f"line {i}" for i in range(lines)))
     return path
-
-
-# ===================================================================
-# detect_coupling_violations
-# ===================================================================
 
 
 class TestDetectCouplingViolations:
@@ -89,7 +80,7 @@ class TestDetectCouplingViolations:
             )
 
         assert entries == []
-        assert total_edges.eligible_edges == 1  # shared->shared edge counted
+        assert total_edges.eligible_edges == 1
 
     def test_returns_entries_and_total_edges(self):
         """Return tuple is (violation_entries, total_cross_boundary_edges)."""
@@ -111,7 +102,7 @@ class TestDetectCouplingViolations:
             )
 
         assert len(entries) == 1
-        assert total_edges.eligible_edges == 2  # one shared->tools + one shared->shared
+        assert total_edges.eligible_edges == 2
 
     def test_sorted_by_file_then_target(self):
         """Results are sorted by (file, target)."""
@@ -136,10 +127,8 @@ class TestDetectCouplingViolations:
             )
 
         assert len(entries) == 3
-        # a.ts targets should be sorted, then z.ts
         assert entries[0]["file"] == f"{SHARED_PREFIX}a.ts"
         assert entries[-1]["file"] == f"{SHARED_PREFIX}z.ts"
-        # Within a.ts, sorted by target
         targets_for_a = [
             e["target"] for e in entries if e["file"] == f"{SHARED_PREFIX}a.ts"
         ]
@@ -250,11 +239,6 @@ class TestDetectCouplingViolations:
             )
 
         assert entries[0]["tool"] == "standalone.ts"
-
-
-# ===================================================================
-# detect_boundary_candidates
-# ===================================================================
 
 
 class TestDetectBoundaryCandidates:
@@ -459,7 +443,7 @@ class TestDetectBoundaryCandidates:
                 importer_count=2,
                 importers=[
                     f"{tp}editor/a.ts",
-                    f"{sp}other.ts",  # non-tool importer
+                    f"{sp}other.ts",
                 ],
             ),
         }
@@ -519,7 +503,6 @@ class TestDetectBoundaryCandidates:
                 importer_count=2, importers=[f"{tp}x/b.ts", f"{tp}y/c.ts"]
             ),
             str(f3): _graph_entry(importer_count=1, importers=[f"{tp}z/d.ts"]),
-            # Non-shared file should not be counted in total
             f"{tp}x/a.ts": _graph_entry(importer_count=0),
         }
 
@@ -529,8 +512,8 @@ class TestDetectBoundaryCandidates:
         ):
             entries, total_shared = detect_boundary_candidates(tmp_path, graph, sp, tp)
 
-        assert total_shared == 3  # Only shared files counted
-        assert len(entries) == 2  # f1 and f3 are candidates (single tool each)
+        assert total_shared == 3
+        assert len(entries) == 2
 
     def test_empty_graph(self, tmp_path):
         """Empty graph returns no entries and zero total."""
@@ -591,10 +574,5 @@ class TestDetectBoundaryCandidates:
             detect_boundary_candidates(tmp_path, {}, "", TOOLS_PREFIX)
         with pytest.raises(ValueError, match="tools_prefix"):
             detect_boundary_candidates(tmp_path, {}, SHARED_PREFIX, "")
-
-
-# ===================================================================
-# detect_cross_tool_imports
-# ===================================================================
 
 

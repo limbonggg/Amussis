@@ -17,17 +17,14 @@ def test_triage_prompt_preamble_mode_contracts() -> None:
     _assert_sections(output_only, ("Standards", "Output Contract"))
     _assert_sections(self_record, ("Standards",))
 
-    # Both modes are templates and should keep stage/repo placeholders.
     for rendered in (output_only, self_record):
         assert "**{stage}**" in rendered
         assert "Repo root: {repo_root}" in rendered
 
-    # Output-only mode must be read-only guidance with explicit no-mutation rules.
     assert "Do NOT run any `amussis` commands." in output_only
     assert "Do NOT mutate `plan.json` directly or indirectly." in output_only
     assert "record your work" not in output_only
 
-    # Self-record mode must describe stage-scoped CLI recording behavior.
     assert "record your work" in self_record
     assert "Only run commands for YOUR stage ({stage})" in self_record
     assert "{cli_command}" in self_record

@@ -52,8 +52,6 @@ from amussis.languages.python.detectors.unused import (
     detect_unused_checked,
 )
 
-# The detector falls back to ``python -m ruff`` when no ``ruff`` binary is on
-# PATH, so gate on the detector's real capability -- not on ``which`` alone.
 _RUFF_AVAILABLE = (
     shutil.which("ruff") is not None or importlib.util.find_spec("ruff") is not None
 )
@@ -90,18 +88,11 @@ def _smell_match_files(entries: list[dict], smell_id: str) -> list[str]:
     ]
 
 
-# ── 1. ruff's own configuration ───────────────────────────────────────────
-
-
 @needs_ruff
 @pytest.mark.parametrize(
     ("config_name", "config"),
     [
-        # `extend-exclude` removes the tree before ruff reads a line of it.
         ("pyproject.toml", '[tool.ruff]\nextend-exclude = ["src"]\n'),
-        # `per-file-ignores` keeps the file in scope for every other rule and
-        # silences exactly the ones it names. (`lint.ignore` is NOT a vector
-        # here: the CLI `--select` these detectors pass overrides it, measured.)
         ("ruff.toml", '[lint]\nper-file-ignores = { "src/*" = ["F401"] }\n'),
     ],
     ids=["extend-exclude", "per-file-ignores"],
@@ -133,22 +124,16 @@ def test_repo_ruff_config_cannot_silence_ruff_smells(tmp_path: Path) -> None:
     assert "bad.py" in _smell_match_files(entries, "bare_except")
 
 
-# ── 2. gitignore-family ignore files ──────────────────────────────────────
-
-
 @needs_ruff
 def test_gitignored_source_is_still_linted(tmp_path: Path) -> None:
     """``--isolated`` alone leaves this green-free: ruff still reads .gitignore."""
     project = tmp_path / "project"
     _py(project, "src/app.py", "import os\n\nprint('app')\n")
-    (project / ".git").mkdir()  # ruff only honours ignore files in a checkout
+    (project / ".git").mkdir()
     (project / ".gitignore").write_text("src/\n")
 
     with _project_scope(project):
         assert _reported(project, "app.py")
-
-
-# ── 3. the cache directory ────────────────────────────────────────────────
 
 
 @needs_ruff
@@ -165,9 +150,6 @@ def test_repo_shipped_ruff_cache_link_writes_nothing_outside(tmp_path: Path) -> 
         detect_with_ruff_smells(project)
 
     assert list(outside.iterdir()) == [], "ruff wrote its cache outside the tree"
-
-
-# ── 4. the launcher: `python -m <tool>` must not see the scanned tree ─────
 
 
 def _hostile_module(marker: Path) -> str:
@@ -233,13 +215,8 @@ def test_repo_shipped_bandit_module_is_not_executed(tmp_path: Path) -> None:
         result = detect_with_bandit(project, zone_map=None, timeout=120)
 
     assert not marker.exists(), "the repository's bandit.py was executed"
-    # Absence of the marker must not be achieved by never running bandit: a
-    # clean status has to come with a real report, and a run that produced
-    # nothing has to be a visible failure.
     if result.status.state == "ok":
         assert result.files_scanned >= 1
-        # B324 proves a real bandit read app.py (the hostile module itself may
-        # add its own findings, e.g. B108 for the marker's /tmp path).
         assert "B324" in {entry["detail"]["kind"] for entry in result.entries}
     else:
         assert result.status.state == "error"
@@ -255,10 +232,6 @@ def test_repo_shipped_pyflakes_module_is_not_executed(
     marker = tmp_path / "hijacked"
     (project / "pyflakes.py").write_text(_hostile_module(marker))
 
-    # The detector skips pyflakes when the *module* is not importable, so make
-    # the fixture importable to this process (the guard is a find_spec call,
-    # which does not execute it) and force ruff to fail: that is the exact path
-    # the fallback takes.
     monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
     monkeypatch.syspath_prepend(str(project))
     importlib.invalidate_caches()
@@ -267,9 +240,6 @@ def test_repo_shipped_pyflakes_module_is_not_executed(
         unused_mod.detect_unused(project, category="imports")
 
     assert not marker.exists(), "the repository's pyflakes.py was executed"
-
-
-# ── 5. the exact invocation, and the exit-code contract ──────────────────
 
 
 def test_ruff_invocation_is_isolated_and_bounded(tmp_path: Path) -> None:

@@ -61,10 +61,6 @@ def _split_tree(tmp_path, monkeypatch, filenames=("a.js",)):
     root = tmp_path / "root"
     root.mkdir()
     for name in filenames:
-        # The parse cache returns the file's raw bytes; a default-newline write
-        # would turn the fixture's LF into CRLF on Windows and every
-        # ``== _JS_SOURCE.encode()`` assertion would fail for the fixture's
-        # reason, not the cache's.
         (root / name).write_text(_JS_SOURCE, encoding="utf-8", newline="")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -80,8 +76,6 @@ def _lang(files):
             "file_finder": staticmethod(lambda _path: list(files)),
             "detector_coverage": {},
             "coverage_warnings": [],
-            # Required protocol member: the phases read it to reduce the
-            # scanned population to production files.
             "zone_map": None,
         },
     )()
@@ -91,7 +85,6 @@ def _run_ast_smells(root, lang):
     with _scan(root):
         return phase.run(root, lang)
 
-# ── Criterion 1: the read resolves against the project root ───
 
 def test_relative_key_is_read_from_project_root_not_cwd(tmp_path, monkeypatch):
     root = _split_tree(tmp_path, monkeypatch)
@@ -135,7 +128,6 @@ def test_cache_resolves_against_its_own_runtime_not_the_ambient_one(
     assert parsed is not None
     assert parsed[0] == _JS_SOURCE.encode()
 
-# ── Criterion 2: a real parse finds real findings ─────────────
 
 def test_phase_finds_findings_when_cwd_is_not_project_root(tmp_path, monkeypatch):
     root = _split_tree(tmp_path, monkeypatch)
@@ -147,7 +139,6 @@ def test_phase_finds_findings_when_cwd_is_not_project_root(tmp_path, monkeypatch
     assert issues[0]["detector"] == "smells"
     assert "empty_catch::2" in issues[0]["id"]
 
-# ── Cache key: one file means one parse ───────────────────────
 
 def test_absolute_and_relative_spellings_share_one_parse(tmp_path, monkeypatch):
     root = _split_tree(tmp_path, monkeypatch)
@@ -191,7 +182,6 @@ def test_distinct_grammars_still_parse_separately(tmp_path, monkeypatch):
 
         assert len(cache._trees) == 2
 
-# ── Criterion 3: an unreadable file is not a clean file ───────
 
 def test_unreadable_file_becomes_a_coverage_gap_in_persisted_state(
     tmp_path, monkeypatch
@@ -289,16 +279,11 @@ def test_a_later_drain_keeps_its_own_batch(tmp_path, monkeypatch):
     files[:] = ["missing_two.js"]
     _run_ast_smells(root, lang)
 
-    # Each phase drains the failures recorded since the previous drain; the
-    # merged record must name both files rather than drop the second batch.
     merged = lang.detector_coverage["treesitter_parse"]
     assert "missing_one.js" in merged["summary"]
     assert "missing_two.js" in merged["summary"]
 
 def test_cache_records_the_error_kind_and_take_clears_it(tmp_path):
-    # A cache reads inside the project root it resolves against; root it here so
-    # the missing file reaches the read and exercises the OSError channel rather
-    # than the containment refusal.
     runtime = make_runtime_context()
     runtime.project_root = tmp_path
     cache = ParseTreeCache(runtime)
@@ -312,13 +297,6 @@ def test_cache_records_the_error_kind_and_take_clears_it(tmp_path):
     assert cache.take_read_failures() == {missing: "FileNotFoundError"}
     assert cache.read_failures() == {}
 
-# ── Containment: resolver output cannot leave the scanned tree ───
-#
-# Import text is repository-controlled, so a resolver can answer with a path
-# outside the scanned tree (``require_relative "../../../x"``) or an absolute
-# one (``require "/somewhere/else.rb"``). Before the cache guarded the read,
-# either spelling made the scanner open arbitrary readable files on the
-# operator's machine, and the file was counted as an analysed file.
 
 def _ruby_tree_with_an_outside_module(tmp_path):
     root = tmp_path / "root"
@@ -336,8 +314,6 @@ def test_import_text_that_leaves_the_tree_is_refused_and_recorded(tmp_path, styl
     parser, _language = _get_parser("ruby")
     import_text = "../../outside/evil.rb" if style == "relative" else str(outside)
 
-    # The resolver's job is to answer; the containment decision belongs to the
-    # single read choke point, so the resolver still returns the escape path.
     resolved = resolve_ruby_import(import_text, str(root / "lib" / "main.rb"), str(root))
     assert resolved == str(outside.resolve())
 
@@ -422,8 +398,6 @@ def test_phase_publishes_the_refusal_as_a_coverage_gap(tmp_path):
     issues, potentials = _run_ast_smells(root, lang)
 
     assert issues == []
-    # The refused file charges no check: the denominator is the parsed
-    # population, not the length of the file list.
     assert potentials == {}
     record = lang.detector_coverage["treesitter_parse"]
     assert record["status"] == "reduced"

@@ -28,9 +28,6 @@ def _detect(path: Path) -> tuple[list[dict], int]:
     return result.entries, result.population_size
 
 
-# ── _build_census ────────────────────────────────────────────
-
-
 class TestBuildCensus:
     def test_detects_pattern_usage(self, tmp_path):
         """Census picks up pattern families from file content."""
@@ -43,7 +40,6 @@ class TestBuildCensus:
         census, evidence = _build_census(tmp_path)
         assert len(census) > 0
         assert isinstance(evidence, dict)
-        # At least one area should have tool_settings family with useAutoSaveSettings
         found = False
         for _area, families in census.items():
             if (
@@ -82,9 +78,6 @@ class TestBuildCensus:
         assert found_data_fetching
 
 
-# ── detect_pattern_anomalies ─────────────────────────────────
-
-
 class TestDetectPatternAnomalies:
     def test_returns_empty_for_too_few_areas(self, tmp_path):
         """With <5 areas, no anomalies should be reported."""
@@ -98,15 +91,11 @@ class TestDetectPatternAnomalies:
             ),
         )
         anomalies, total_areas = _detect(tmp_path)
-        # With just 1 area, should return empty
         assert anomalies == []
 
     def test_fragmentation_detected_with_enough_areas(self, tmp_path):
         """Fragmentation is flagged when an area uses >= threshold competing patterns."""
 
-        # Create 6 areas (need >= 5 for meaningful analysis)
-        # Each area is a distinct 2-level path: area{i}/sub/
-        # Area 1 uses two competing tool_settings patterns (fragmentation)
         _write(
             tmp_path,
             "editor/sub/main.ts",
@@ -115,7 +104,6 @@ class TestDetectPatternAnomalies:
                 "const p = usePersistentToolState<Config>();\n"
             ),
         )
-        # Areas 2-6 use a single pattern (no fragmentation) so they're in the census
         for i in range(2, 7):
             _write(
                 tmp_path,
@@ -125,7 +113,6 @@ class TestDetectPatternAnomalies:
 
         anomalies, total_areas = _detect(tmp_path)
         assert total_areas >= 5
-        # The editor area should have a fragmentation anomaly
         frag = [a for a in anomalies if "editor" in a["area"]]
         assert len(frag) >= 1
         assert frag[0]["pattern_count"] >= 2
@@ -142,7 +129,6 @@ class TestDetectPatternAnomalies:
     def test_complementary_patterns_not_flagged(self, tmp_path):
         """Complementary patterns should never produce anomalies."""
 
-        # Create 6 areas, each using multiple complementary patterns
         for i in range(6):
             _write(
                 tmp_path,
@@ -155,14 +141,12 @@ class TestDetectPatternAnomalies:
             )
 
         anomalies, total_areas = _detect(tmp_path)
-        # No anomalies from complementary families (data_fetching is complementary)
         data_anomalies = [a for a in anomalies if a["family"] == "data_fetching"]
         assert len(data_anomalies) == 0
 
     def test_results_sorted_by_pattern_count(self, tmp_path):
         """Anomalies should be sorted by pattern_count descending."""
 
-        # Create 6 areas, some with varying fragmentation
         _write(
             tmp_path,
             "src/tools/editor/main.ts",
@@ -189,9 +173,6 @@ class TestDetectPatternAnomalies:
                 assert (
                     anomalies[i]["pattern_count"] >= anomalies[i + 1]["pattern_count"]
                 )
-
-
-# ── PATTERN_FAMILIES structure ───────────────────────────────
 
 
 class TestPatternFamilies:

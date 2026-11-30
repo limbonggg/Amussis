@@ -14,8 +14,6 @@ from amussis.languages.typescript.extractors_functions import (
     normalize_ts_body,
 )
 
-# ── _parse_param_names() ──────────────────────────────────────
-
 
 def test_parse_param_names_simple():
     """Simple comma-separated param names are extracted."""
@@ -53,9 +51,6 @@ def test_parse_param_names_empty():
     assert _parse_param_names("") == []
 
 
-# ── _extract_ts_params() ─────────────────────────────────────
-
-
 def test_extract_ts_params_function_decl():
     """Params from a standard function declaration."""
     sig = "function foo(a: string, b: number) {"
@@ -86,9 +81,6 @@ def test_extract_ts_params_empty_parens():
     """Empty param list yields no params."""
     sig = "function noArgs() {"
     assert _extract_ts_params(sig) == []
-
-
-# ── normalize_ts_body() ──────────────────────────────────────
 
 
 def test_normalize_strips_comments():
@@ -122,9 +114,6 @@ def test_normalize_strips_block_comments():
     assert "middle" not in result
 
 
-# ── extract_ts_functions() ───────────────────────────────────
-
-
 def test_extract_named_function(tmp_path):
     """Named function declaration is extracted with correct metadata."""
     ts_file = tmp_path / "sample.ts"
@@ -145,7 +134,7 @@ def test_extract_named_function(tmp_path):
     assert fn.line == 1
     assert fn.loc == 5
     assert fn.params == ["name"]
-    assert fn.body_hash  # non-empty
+    assert fn.body_hash
 
 
 def test_extract_arrow_function(tmp_path):
@@ -194,8 +183,6 @@ def test_extract_skips_short_functions(tmp_path):
     """)
     )
     funcs = extract_ts_functions(str(ts_file))
-    # 3 lines total, but after normalization: "function tiny() {" and "return 1;" and "}"
-    # That's 3 normalized lines, so it should be included
     assert len(funcs) == 1
 
 
@@ -267,9 +254,6 @@ def test_extract_skips_strings_with_braces(tmp_path):
     assert funcs[0].name == "withStrings"
 
 
-# ── extract_props() ──────────────────────────────────────────
-
-
 def test_extract_props_simple():
     """Simple prop names are extracted."""
     assert extract_props("name, value, onChange") == ["name", "value", "onChange"]
@@ -289,7 +273,6 @@ def test_extract_props_with_alias():
     before the colon is kept.  An actual alias only survives if the regex does
     not strip it (e.g. complex type).
     """
-    # After type-stripping, `name: aliasName` becomes just `name`
     result = extract_props("name: aliasName, value")
     assert result == ["name", "value"]
 
@@ -303,16 +286,12 @@ def test_extract_props_with_rest():
 def test_extract_props_with_types():
     """Type annotations are stripped before extraction."""
     result = extract_props("name: string, count: number, items: Array<string>")
-    # After type annotation stripping, the names should be extracted
     assert "name" in result
 
 
 def test_extract_props_empty():
     """Empty string yields no props."""
     assert extract_props("") == []
-
-
-# ── tsx_passthrough_pattern() ─────────────────────────────────
 
 
 def test_tsx_passthrough_pattern_matches():

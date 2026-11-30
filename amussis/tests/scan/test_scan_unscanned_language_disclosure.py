@@ -70,9 +70,6 @@ _EXTENSIONS = {
 }
 
 
-# ── The counts ─────────────────────────────────────────────────────────────
-
-
 def test_every_present_language_but_the_scanned_one_is_counted(polyglot, tmp_path) -> None:
     rows = cmd_mod._unscanned_language_counts(tmp_path, "go")
 
@@ -145,9 +142,6 @@ def test_the_predicate_agrees_with_detect_present_languages(tmp_path, monkeypatc
     assert present == ["python"], present
 
 
-# ── The disclosure ─────────────────────────────────────────────────────────
-
-
 def _args(tmp_path: Path, **overrides) -> SimpleNamespace:
     base: dict = {"path": str(tmp_path), "_by_language_child": False}
     base.update(overrides)
@@ -171,7 +165,6 @@ def test_a_polyglot_scan_names_what_it_skipped(
     assert "python (3)" in out
     assert "ruby (2)" in out
     assert "rust (1)" in out
-    # The remedy rides on the same line as the number, not in a later report.
     assert "amussis scan --by-language" in out
     assert "The score below covers those files alone, not the project." in out
 
@@ -252,7 +245,6 @@ def test_the_plural_form_is_pinned_too(monkeypatch, tmp_path, capsys) -> None:
     cmd_mod._disclose_unscanned_languages(_args(tmp_path), runtime)
 
     out = capsys.readouterr().out
-    # Biggest first, so the operator sees where the bulk of the tree went.
     assert "3 files in other languages were not scanned -- rust (2), ruby (1)." in out
 
 
@@ -301,8 +293,6 @@ def test_the_by_language_sweep_marks_its_children(monkeypatch, tmp_path) -> None
     )
 
     def fake_cmd_scan(lang_args):
-        # Returning normally lets the sweep visit every language; raising here
-        # would break the loop after the first child and hide the second.
         seen.append(bool(getattr(lang_args, "_by_language_child", False)))
 
     monkeypatch.setattr(cmd_mod, "cmd_scan", fake_cmd_scan)

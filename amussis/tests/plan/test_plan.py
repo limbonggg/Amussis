@@ -18,10 +18,6 @@ from amussis.engine.planning.render import (
     _plan_item_sections,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _issue(
     fid,
@@ -76,20 +72,10 @@ def _state(
     }
 
 
-# ===========================================================================
-# CONFIDENCE_ORDER constant
-# ===========================================================================
-
-
 class TestConstants:
     def test_confidence_order_ranking(self):
         assert CONFIDENCE_ORDER["high"] < CONFIDENCE_ORDER["medium"]
         assert CONFIDENCE_ORDER["medium"] < CONFIDENCE_ORDER["low"]
-
-
-# ===========================================================================
-# _plan_header
-# ===========================================================================
 
 
 class TestPlanHeader:
@@ -157,11 +143,6 @@ class TestPlanHeader:
         assert "files" not in joined.lower() or "0 open" in joined
 
 
-# ===========================================================================
-# _plan_dimension_table
-# ===========================================================================
-
-
 class TestPlanDimensionTable:
     def test_returns_empty_when_no_dimension_scores(self):
         st = _state()
@@ -215,11 +196,6 @@ class TestPlanDimensionTable:
         assert "Import hygiene" in row_lines[0]
 
 
-# ===========================================================================
-# _plan_item_sections
-# ===========================================================================
-
-
 class TestPlanItemSections:
     def test_empty_issues_produces_no_sections(self):
         assert _plan_item_sections({}) == []
@@ -250,9 +226,7 @@ class TestPlanItemSections:
             "b3": _issue("b3", tier=1, file="many.py"),
         }
         lines = _plan_item_sections(issues)
-        # Find the file header lines
         file_headers = [line for line in lines if line.startswith("### ")]
-        # "many.py" should come before "few.py"
         assert "many.py" in file_headers[0]
         assert "few.py" in file_headers[1]
 
@@ -318,11 +292,6 @@ class TestPlanItemSections:
         assert "subjective::naming_quality" in joined
 
 
-# ===========================================================================
-# generate_plan_md
-# ===========================================================================
-
-
 class TestGeneratePlanMd:
     def test_returns_string(self):
         st = _state()
@@ -357,11 +326,6 @@ class TestGeneratePlanMd:
         md = generate_plan_md(st)
         assert "backwards compat" in md
         assert "det::f.py::x" in md
-
-
-# ===========================================================================
-# get_next_item / get_next_items
-# ===========================================================================
 
 
 class TestGetNextItem:
@@ -498,7 +462,6 @@ class TestGetNextItems:
             confidence="high",
             detail={"dimension": "naming_quality"},
         )
-        # Review is non-objective — only surfaces when no objective items remain.
         st = _state(
             [review],
             subjective_assessments={"naming_quality": {"score": 92}},
@@ -530,7 +493,6 @@ class TestGetNextItems:
             },
         )
         items = get_next_items(st, count=2)
-        # Confidence takes precedence: high before low
         assert [item["id"] for item in items] == ["a_review_mild", "z_review_critical"]
 
     def test_mechanical_and_review_both_in_queue(self):
@@ -548,6 +510,5 @@ class TestGetNextItems:
         )
         items = get_next_items(st, count=2)
         ids = {item["id"] for item in items}
-        # Review is non-objective — filtered when objective items exist
         assert "urgent" in ids
         assert "review_low" not in ids

@@ -39,9 +39,6 @@ def test_auto_confirm_observe_requires_attestation(capsys) -> None:
             triage_input=_triage_input(),
         )
 
-    # An unconfirmed predecessor is a workflow gate, not a malformed argument:
-    # exit 3, with the reason and both remediation hints on the exception and
-    # nothing on stdout.
     assert excinfo.value.exit_code == 3
     assert "Cannot reflect: observe stage not confirmed" in str(excinfo.value)
     assert "amussis plan triage --confirm observe" in str(excinfo.value)
@@ -145,10 +142,6 @@ def test_auto_confirm_reflect_for_organize_blocks_incomplete_accounting(capsys) 
             ),
         )
 
-    # What fails here is the RECORDED reflect report, not this command's own
-    # argument, so re-running organize cannot clear it: a workflow gate (exit 3)
-    # carrying the accounting reason and the missing token, with nothing on
-    # stdout.
     assert excinfo.value.exit_code == 3
     assert "account for every open review issue exactly once" in str(excinfo.value)
     assert "def45678" in str(excinfo.value)

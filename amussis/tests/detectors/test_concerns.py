@@ -9,8 +9,6 @@ from amussis.engine._concerns.generators import (
 )
 from amussis.engine._concerns.utils import _fingerprint
 
-# ── Helpers ──────────────────────────────────────────────────────────
-
 
 def _make_issue(
     detector: str,
@@ -40,9 +38,6 @@ def _make_issue(
 
 def _state_with_issues(*issues: dict) -> dict:
     return {"issues": {f["id"]: f for f in issues}}
-
-
-# ── Elevated single-detector signals ─────────────────────────────────
 
 
 class TestElevatedSignals:
@@ -108,9 +103,6 @@ class TestElevatedSignals:
         assert concerns[0].type == "mixed_responsibilities"
 
 
-# ── Non-elevated single-detector — no flag ───────────────────────────
-
-
 class TestNonElevatedSkipped:
     """A single judgment detector without elevated signals is NOT flagged."""
 
@@ -137,9 +129,6 @@ class TestNonElevatedSkipped:
         assert generate_concerns(_state_with_issues(f)) == []
 
 
-# ── Clear-cut detectors — never flagged alone ────────────────────────
-
-
 class TestClearCutDetectorsSkipped:
     """Auto-fixable / clear-cut detectors don't generate concerns."""
 
@@ -162,9 +151,6 @@ class TestClearCutDetectorsSkipped:
             _make_issue("logs", "app/file.py", "log1"),
         ]
         assert generate_concerns(_state_with_issues(*issues)) == []
-
-
-# ── Multi-detector files ─────────────────────────────────────────────
 
 
 class TestMultiDetector:
@@ -199,9 +185,6 @@ class TestMultiDetector:
         assert generate_concerns(_state_with_issues(*issues)) == []
 
 
-# ── Evidence and questions ───────────────────────────────────────────
-
-
 class TestEvidenceAndQuestions:
     """Concerns bundle full context for the LLM."""
 
@@ -213,7 +196,6 @@ class TestEvidenceAndQuestions:
         concerns = generate_concerns(_state_with_issues(*issues))
         assert len(concerns) == 1
         evidence = concerns[0].evidence
-        # Should include detector list and individual issue summaries.
         assert any("Flagged by:" in e for e in evidence)
         assert any("[smells]" in e for e in evidence)
         assert any("[naming]" in e for e in evidence)
@@ -274,9 +256,6 @@ class TestEvidenceAndQuestions:
                     for _ in [1])
 
 
-# ── Cross-file systemic patterns ─────────────────────────────────────
-
-
 class TestSystemicPatterns:
     """3+ files with the same detector combo → systemic pattern."""
 
@@ -306,14 +285,10 @@ class TestSystemicPatterns:
             issues.append(_make_issue("smells", fname, "s"))
             issues.append(_make_issue("naming", fname, "n"))
         concerns = generate_concerns(_state_with_issues(*issues))
-        # Should have per-file concerns AND a systemic pattern.
         per_file = [c for c in concerns if c.type != "systemic_pattern"]
         systemic = [c for c in concerns if c.type == "systemic_pattern"]
         assert len(per_file) == 3
         assert len(systemic) == 1
-
-
-# ── Dismissal tracking ──────────────────────────────────────────────
 
 
 class TestDismissals:
@@ -347,7 +322,6 @@ class TestDismissals:
         assert len(concerns) == 1
         fp = concerns[0].fingerprint
 
-        # Dismissal with correct source IDs suppresses.
         state["concern_dismissals"] = {
             fp: {
                 "dismissed_at": "2026-01-01T00:00:00+00:00",
@@ -367,7 +341,6 @@ class TestDismissals:
         concerns = generate_concerns(state)
         fp = concerns[0].fingerprint
 
-        # Create a dismissal referencing issues that no longer exist.
         state["concern_dismissals"] = {
             "stale_fp_abc123": {
                 "dismissed_at": "2026-01-01T00:00:00+00:00",
@@ -381,7 +354,6 @@ class TestDismissals:
             },
         }
         removed = cleanup_stale_dismissals(state)
-        # Stale dismissal removed, valid one stays.
         assert removed == 1
         assert "stale_fp_abc123" not in state["concern_dismissals"]
         assert fp in state["concern_dismissals"]
@@ -400,7 +372,6 @@ class TestDismissals:
             },
         }
         removed = cleanup_stale_dismissals(state)
-        # Legacy dismissal without source_issue_ids is NOT cleaned up.
         assert removed == 0
         assert "legacy_fp" in state["concern_dismissals"]
 
@@ -424,7 +395,6 @@ class TestDismissals:
             },
         }
         generate_concerns(state)
-        # generate_concerns must NOT remove stale dismissals.
         assert "stale_fp" in state["concern_dismissals"]
 
     def test_dismissed_resurfaces_on_changed_issues(self):
@@ -444,9 +414,6 @@ class TestDismissals:
             }
         }
         assert len(generate_concerns(state)) == 1
-
-
-# ── Edge cases ───────────────────────────────────────────────────────
 
 
 class TestEdgeCases:
@@ -495,9 +462,6 @@ class TestEdgeCases:
         assert len(fps) == len(set(fps))
 
 
-# ── Fingerprint stability ───────────────────────────────────────────
-
-
 class TestFingerprint:
     def test_deterministic(self):
         fp1 = _fingerprint("t", "f.py", ("x", "y"))
@@ -508,9 +472,6 @@ class TestFingerprint:
         fp1 = _fingerprint("a", "f.py", ("x",))
         fp2 = _fingerprint("b", "f.py", ("x",))
         assert fp1 != fp2
-
-
-# ── Registry integration ─────────────────────────────────────────
 
 
 class TestRegistryIntegration:

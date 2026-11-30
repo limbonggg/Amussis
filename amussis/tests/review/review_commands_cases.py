@@ -802,7 +802,6 @@ class TestCmdReviewPrepare:
         state_file = tmp_path / "state.json"
         with pytest.raises(CommandError):
             _do_import(str(issues_file), empty_state, lang, state_file)
-        # A refused import writes nothing, including the file itself.
         assert not state_file.exists()
         assert empty_state.get("subjective_assessments", {}) == {}
         assert empty_state.get("work_items", {}) == {}
@@ -965,8 +964,6 @@ class TestCmdReviewPrepare:
         assert not mock_import.called
         packet_files = sorted(review_packet_dir.glob("holistic_packet_*.json"))
         assert len(packet_files) == 1
-        # The blind packet's name carries this run's stamp, so the only honest
-        # way to find it is the path the run recorded for itself.
         summaries = sorted(runs_dir.glob("*/run_summary.json"))
         assert len(summaries) == 1
         run_summary = json.loads(summaries[0].read_text())
@@ -974,9 +971,6 @@ class TestCmdReviewPrepare:
         assert blind_packet.exists()
         assert blind_packet.parent == review_packet_dir
         assert not (tmp_path / ".amussis" / "review_packet_blind.json").exists()
-        # Sort: prompt files are named batch-1.md, batch-2.md; glob order is
-        # filesystem-dependent (differs Linux vs macOS) and the assertions
-        # below assume batch-1 (high_level_elegance, with historical_focus) first.
         prompt_files = sorted(runs_dir.glob("*/prompts/batch-*.md"))
         assert len(prompt_files) == 2
         prompt_text = prompt_files[0].read_text()
@@ -1233,8 +1227,6 @@ class TestCmdReviewPrepare:
         assert payload["assessments"]["high_level_elegance"] == 77.0
         assert payload["assessments"]["mid_level_elegance"] == 65.0
         assert payload["assessments"]["low_level_elegance"] == 80.0
-        # Successful batches declare their read scope; those files seed the
-        # review cache so staleness can be tracked (duplicates collapse).
         assert payload["reviewed_files"] == [
             "src/a.ts",
             "src/b.ts",
@@ -1453,9 +1445,6 @@ class TestCmdReviewPrepare:
             tasks = kwargs.get("tasks")
             assert isinstance(tasks, dict)
             assert sorted(tasks) == [0]
-            # The task map must hold the runnable task for batch 0, bound to
-            # its own index — a bare callable would satisfy `callable()` but
-            # could be any function at all.
             task = tasks[0]
             assert isinstance(task, partial)
             assert task.func is batches_runtime_mod._run_batch_task
@@ -1588,9 +1577,6 @@ class TestCmdReviewPrepare:
             input=None,
         ):
             _ = capture_output, text, timeout, cwd
-            # Simulate Codex occasionally returning JSON on stdout while failing
-            # to write the -o output file. collect_batch_results should recover
-            # from the batch log and persist the recovered raw payload.
             return MagicMock(returncode=0, stdout=json.dumps(raw_payload), stderr="")
 
         captured: dict[str, object] = {}
@@ -1778,8 +1764,6 @@ class TestCmdReviewPrepare:
 
         payload = captured["payload"]
         assert payload["assessments"]["mid_level_elegance"] == pytest.approx(77.0, abs=0.1)
-        # Only the successful batch contributes review scope; the timed-out
-        # batch's files stay uncached.
         assert payload["reviewed_files"] == ["src/a.ts"]
         import_config = captured["kwargs"]["import_config"]
         assert isinstance(import_config, ReviewImportConfig)
@@ -2166,9 +2150,7 @@ class TestCmdReviewPrepare:
                 ),
             )
 
-        # Stall detection should NOT have fired — no output file means
-        # the batch was still initialising.
-        assert code == 1  # process exited 0 but output file missing
+        assert code == 1
         log_text = log_file.read_text()
         assert "STALL RECOVERY" not in log_text
 
@@ -2224,10 +2206,7 @@ class TestSetupLang:
 
         lang_run, files = _setup_lang(lang, tmp_path, {})
         assert files == []
-        assert lang_run.dep_graph is None  # Not set due to error
-
-
-# ── update_review_cache robustness test ─────────────────────────
+        assert lang_run.dep_graph is None
 
 
 class TestUpdateReviewCache:
@@ -2247,7 +2226,7 @@ class TestUpdateReviewCache:
 
     def test_cache_survives_partial_review_cache(self, sample_issues_data, tmp_path):
         """If review_cache exists without files key, shouldn't crash."""
-        state = {"review_cache": {}}  # No "files" key
+        state = {"review_cache": {}}
         (tmp_path / "src").mkdir(exist_ok=True)
         (tmp_path / "src" / "foo.ts").write_text("content")
         (tmp_path / "src" / "bar.ts").write_text("content")
@@ -2259,9 +2238,6 @@ class TestUpdateReviewCache:
         assert "files" in state["review_cache"]
 
 
-# ── Skipped issues tests ────────────────────────────────────────
-
-
 class TestSkippedIssues:
     """Issues missing required fields are tracked and reported."""
 
@@ -2269,7 +2245,6 @@ class TestSkippedIssues:
         state = build_empty_state()
         data = {
             "issues": [
-                # Valid issue
                 {
                     "file": "src/a.ts",
                     "dimension": "naming_quality",
@@ -2277,14 +2252,12 @@ class TestSkippedIssues:
                     "summary": "bad",
                     "confidence": "high",
                 },
-                # Missing 'identifier'
                 {
                     "file": "src/b.ts",
                     "dimension": "naming_quality",
                     "summary": "bad",
                     "confidence": "high",
                 },
-                # Missing 'confidence'
                 {
                     "file": "src/c.ts",
                     "dimension": "naming_quality",
@@ -2322,7 +2295,6 @@ class TestSkippedIssues:
         state = build_empty_state()
         data = {
             "issues": [
-                # Valid
                 {
                     "dimension": "cross_module_architecture",
                     "identifier": "god_mod",
@@ -2332,7 +2304,6 @@ class TestSkippedIssues:
                     "evidence": ["Module imports are overly centralized."],
                     "suggestion": "split it",
                 },
-                # Missing 'summary' and 'suggestion'
                 {
                     "dimension": "cross_module_architecture",
                     "identifier": "god_mod2",
@@ -2367,9 +2338,6 @@ class TestSkippedIssues:
         assert "skipped" not in diff
 
 
-# ── Auto-resolve on re-import tests ──────────────────────────────
-
-
 class TestAutoResolveOnReImport:
     """Old issues should auto-resolve when re-imported without them."""
 
@@ -2399,7 +2367,6 @@ class TestAutoResolveOnReImport:
     def test_holistic_auto_resolve_on_reimport(self):
         state = build_empty_state()
 
-        # First import: 2 holistic issues
         data1 = {
             "issues": [
                 {
@@ -2429,7 +2396,6 @@ class TestAutoResolveOnReImport:
         ]
         assert len(open_ids) == 2
 
-        # Re-review all three dimensions; only one issue remains.
         data2 = {
             "issues": [
                 {
@@ -2453,7 +2419,6 @@ class TestAutoResolveOnReImport:
         }
         diff2 = import_holistic_issues(_as_review_payload(data2), state, "typescript")
         assert diff2["new"] == 1
-        # The 2 old issues should be marked fixed by the import.
         assert diff2["auto_resolved"] >= 2
         still_open = [
             fid for fid, f in state["work_items"].items() if f["status"] == "open"
@@ -2518,7 +2483,6 @@ class TestAutoResolveOnReImport:
     def test_per_file_auto_resolve_on_reimport(self):
         state = build_empty_state()
 
-        # First import: issues for src/a.ts
         data1 = {
             "issues": [
                 {
@@ -2540,7 +2504,6 @@ class TestAutoResolveOnReImport:
         diff1 = import_review_issues(_as_review_payload(data1), state, "typescript")
         assert diff1["new"] == 2
 
-        # Second import: re-review src/a.ts but only 1 issue remains
         data2 = {
             "issues": [
                 {
@@ -2553,7 +2516,6 @@ class TestAutoResolveOnReImport:
             ],
         }
         import_review_issues(_as_review_payload(data2), state, "typescript")
-        # The type_safety issue should be marked fixed by the explicit import.
         resolved = [
             f
             for f in state["work_items"].values()
@@ -2566,7 +2528,6 @@ class TestAutoResolveOnReImport:
         """Holistic re-import should not touch per-file review issues."""
         state = build_empty_state()
 
-        # Import per-file issues
         per_file = {
             "issues": [
                 {
@@ -2584,8 +2545,6 @@ class TestAutoResolveOnReImport:
         ]
         assert len(per_file_ids) == 1
 
-        # Import holistic issues (empty) — should NOT resolve per-file
         holistic = {"issues": []}
         import_holistic_issues(_as_review_payload(holistic), state, "typescript")
-        # Per-file issue should still be open
         assert state["work_items"][per_file_ids[0]]["status"] == "open"

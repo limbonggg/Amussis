@@ -10,11 +10,8 @@ pytestmark = [
     pytest.mark.skipif(
         not is_available(), reason="tree-sitter-language-pack not installed"
     ),
-    # The parse cache confines reads to the project root; the fixture tree is
-    # that root here, exactly as it is for a real scan.
     pytest.mark.usefixtures("set_project_root"),
 ]
-# ── AST complexity tests ──────────────────────────────────────
 
 
 class TestASTComplexity:
@@ -50,7 +47,7 @@ func complex() {
         try:
             depth = compute_nesting_depth_ts(str(f), GO_SPEC, parser, language)
             assert depth is not None
-            assert depth >= 3  # if > for > if
+            assert depth >= 3
         finally:
             disable_parse_cache()
 
@@ -95,7 +92,6 @@ func simple() {
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # Create a function with > 80 lines.
         body_lines = "\n".join(f"    x{i} := {i}" for i in range(90))
         code = f"package main\n\nfunc big() {{\n{body_lines}\n}}\n"
         f = tmp_path / "big.go"
@@ -134,12 +130,9 @@ func simple() {
             result = compute(code, code.splitlines(), _filepath=str(f))
             assert result is not None
             count, _label = result
-            assert count < 80  # Below threshold
+            assert count < 80
         finally:
             disable_parse_cache()
-
-
-# ── Erlang extraction tests ───────────────────────────────────
 
 
 class TestErlangExtraction:
@@ -171,11 +164,7 @@ add(A, B) ->
         from amussis.languages._framework.treesitter.specs.functional import ERLANG_SPEC
 
         functions = ts_extract_functions(tmp_path, ERLANG_SPEC, [erlang_file])
-        # Erlang functions — at least some should be extracted.
         assert len(functions) >= 1
-
-
-# ── OCaml extraction tests ────────────────────────────────────
 
 
 class TestOcamlExtraction:
@@ -209,9 +198,6 @@ end
         assert len(functions) >= 1
 
 
-# ── F# extraction tests ──────────────────────────────────────
-
-
 class TestFsharpExtraction:
     @pytest.fixture
     def fsharp_file(self, tmp_path):
@@ -236,12 +222,7 @@ let add a b =
         from amussis.languages._framework.treesitter.specs.functional import FSHARP_SPEC
 
         functions = ts_extract_functions(tmp_path, FSHARP_SPEC, [fsharp_file])
-        # F# let bindings may or may not match — depends on grammar details.
-        # At minimum the spec should not error.
         assert isinstance(functions, list)
-
-
-# ── Generic lang integration for new languages ────────────────
 
 
 class TestNewLanguageIntegration:
@@ -278,9 +259,6 @@ class TestNewLanguageIntegration:
 
         lang = get_lang("fsharp")
         assert ".fs" in lang.extensions
-
-
-# ── Cyclomatic complexity tests ───────────────────────────────
 
 
 class TestCyclomaticComplexity:
@@ -320,7 +298,6 @@ func decide(x int) int {
             result = compute(code, code.splitlines(), _filepath=str(f))
             assert result is not None
             cc, label = result
-            # 1 + if + else_if + for + if = 5
             assert cc >= 4
             assert "cyclomatic" in label
         finally:
@@ -344,7 +321,6 @@ func decide(x int) int {
         enable_parse_cache()
         try:
             result = compute(code, code.splitlines(), _filepath=str(f))
-            # CC = 1 for trivial function, should return None (below threshold)
             assert result is None
         finally:
             disable_parse_cache()
@@ -412,13 +388,10 @@ const nested = () => {
             result = compute(code, code.splitlines(), _filepath=str(f))
             assert result is not None
             depth, label = result
-            assert depth >= 3  # 3 nested arrow functions
+            assert depth >= 3
             assert "callback" in label
         finally:
             disable_parse_cache()
-
-
-# ── Empty catch / unreachable code tests ──────────────────────
 
 
 class TestEmptyCatches:
@@ -427,7 +400,6 @@ class TestEmptyCatches:
             detect_empty_catches,
         )
 
-        # Python uses "except_clause"
         code = """\
 try:
     x = 1
@@ -437,7 +409,6 @@ except Exception:
         f = tmp_path / "test.py"
         f.write_text(code)
 
-        # We need a spec that uses the python grammar
         from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
         py_spec = TreeSitterLangSpec(
@@ -446,7 +417,6 @@ except Exception:
             comment_node_types=frozenset({"comment"}),
         )
         entries, _ = detect_empty_catches([str(f)], py_spec)
-        # pass is in IGNORABLE_NODE_TYPES — so this IS an empty catch
         assert len(entries) >= 1
         assert entries[0]["file"] == str(f)
 
@@ -667,9 +637,6 @@ function foo(x) {
         assert len(entries) == 0
 
 
-# ── Responsibility cohesion tests ─────────────────────────────
-
-
 class TestResponsibilityCohesion:
     def test_cohesive_file_no_flags(self, tmp_path):
         from amussis.languages._framework.treesitter.analysis.cohesion import (
@@ -677,7 +644,6 @@ class TestResponsibilityCohesion:
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # Create a file with connected functions (all call each other).
         code = "package main\n\n"
         for i in range(10):
             next_fn = f"fn{i + 1}" if i < 9 else "fn0"
@@ -689,7 +655,6 @@ class TestResponsibilityCohesion:
         entries, checked = detect_responsibility_cohesion(
             [str(f)], GO_SPEC, min_loc=5,
         )
-        # All functions are connected — should NOT be flagged.
         assert len(entries) == 0
         assert checked == 1
 
@@ -699,7 +664,6 @@ class TestResponsibilityCohesion:
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # All-singleton file (toolkit pattern) — should NOT be flagged.
         code = "package main\n\n"
         for i in range(10):
             code += f"func isolated{i}() {{\n    x{i} := {i}\n    _ = x{i}\n    y{i} := {i * 2}\n    _ = y{i}\n}}\n\n"
@@ -710,7 +674,6 @@ class TestResponsibilityCohesion:
         entries, checked = detect_responsibility_cohesion(
             [str(f)], GO_SPEC, min_loc=5,
         )
-        # All singletons — toolkit pattern, not mixed responsibilities.
         assert len(entries) == 0
         assert checked == 1
 
@@ -720,22 +683,16 @@ class TestResponsibilityCohesion:
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # File with 3+ distinct groups of interrelated functions —
-        # genuinely mixed responsibilities.
         code = "package main\n\n"
-        # Group A: auth functions that call each other
         code += "func authLogin() { authValidate() }\n"
         code += "func authValidate() { authHash() }\n"
         code += "func authHash() { _ = 1 }\n\n"
-        # Group B: database functions that call each other
         code += "func dbConnect() { dbQuery() }\n"
         code += "func dbQuery() { dbParse() }\n"
         code += "func dbParse() { _ = 1 }\n\n"
-        # Group C: HTTP functions that call each other
         code += "func httpServe() { httpRoute() }\n"
         code += "func httpRoute() { httpRespond() }\n"
         code += "func httpRespond() { _ = 1 }\n\n"
-        # Padding to reach min functions
         code += "func utilA() { _ = 1 }\n"
         code += "func utilB() { _ = 1 }\n"
 
@@ -745,13 +702,9 @@ class TestResponsibilityCohesion:
         entries, checked = detect_responsibility_cohesion(
             [str(f)], GO_SPEC, min_loc=5,
         )
-        # 3 non-singleton clusters (auth, db, http) + 2 singletons = 5 clusters
         assert len(entries) == 1
         assert entries[0]["component_count"] >= 5
         assert checked == 1
-
-
-# ── Unused imports tests ──────────────────────────────────────
 
 
 class TestUnusedImports:
@@ -797,10 +750,8 @@ func main() {
         f.write_text(code)
 
         entries, _ = detect_unused_imports([str(f)], GO_SPEC)
-        # "os" is imported but never used.
         names = [e["name"] for e in entries]
         assert "os" in names
-        # "fmt" IS used.
         assert "fmt" not in names
 
     def test_no_unused_imports(self, tmp_path):
@@ -848,10 +799,8 @@ func main() {
 
         entries, _ = detect_unused_imports([str(f)], GO_SPEC)
         names = [e["name"] for e in entries]
-        # The alias "daysailv1" is used — should NOT be flagged.
         assert "daysailv1" not in names
         assert "v1" not in names
-        # "fmt" is also used.
         assert "fmt" not in names
 
     def test_go_aliased_import_unused(self, tmp_path):
@@ -878,9 +827,7 @@ func main() {
 
         entries, _ = detect_unused_imports([str(f)], GO_SPEC)
         names = [e["name"] for e in entries]
-        # "daysailv1" is NOT used — should be flagged.
         assert "daysailv1" in names
-        # "fmt" IS used.
         assert "fmt" not in names
 
     def test_no_import_query_returns_empty(self, tmp_path):
@@ -893,7 +840,7 @@ func main() {
             grammar="go",
             function_query='(function_declaration name: (identifier) @name body: (block) @body) @func',
             comment_node_types=frozenset({"comment"}),
-            import_query="",  # no import query
+            import_query="",
         )
         entries, checked = detect_unused_imports([], spec)
         assert (entries, checked) == ([], 0), "no import query means nothing was analysed"
@@ -1031,8 +978,6 @@ console.log(used);
 
         issues, potentials = phase.run(tmp_path, mock_lang)
 
-        # The denominator is the one parsed file, keyed on the ``unused``
-        # detector id the issue carries — not the rule name.
         assert potentials["unused"] == 1
         assert len(issues) == 1
         assert issues[0]["id"].endswith("::unused_import::1::unused")
@@ -1154,8 +1099,6 @@ export const z = used;
 
         issues, potentials = phase.run(tmp_path, mock_lang)
 
-        # The denominator is the one parsed file, keyed on the ``unused``
-        # detector id the issue carries — not the rule name.
         assert potentials["unused"] == 1
         assert len(issues) == 1
         assert issues[0]["id"].endswith("::unused_import::1::unused")
@@ -1240,9 +1183,6 @@ export function f(x: Foo) {
         assert entries == []
 
 
-# ── Signature variance tests ─────────────────────────────────
-
-
 class TestSignatureVariance:
     def test_detects_variance(self, tmp_path):
         from amussis.engine.detectors.signature import detect_signature_variance
@@ -1251,7 +1191,6 @@ class TestSignatureVariance:
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # Create 3 files with same function name but different params.
         for i in range(3):
             params = ", ".join(f"p{j} int" for j in range(i + 1))
             body_lines = "\n".join(f"    x{j} := {j}" for j in range(5))
@@ -1262,7 +1201,6 @@ class TestSignatureVariance:
         functions = ts_extract_functions(tmp_path, GO_SPEC, file_list)
 
         entries, total = detect_signature_variance(functions, min_occurrences=3)
-        # 3 occurrences of "process" with different param counts.
         assert any(e["name"] == "process" for e in entries)
 
     def test_no_variance_when_identical(self, tmp_path):
@@ -1272,7 +1210,6 @@ class TestSignatureVariance:
         )
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
-        # Create 3 files with identical function signatures.
         for i in range(3):
             body_lines = "\n".join(f"    x{j} := {j}" for j in range(5))
             code = f"package main\n\nfunc process(a int) int {{\n{body_lines}\n    return a\n}}\n"
@@ -1282,11 +1219,7 @@ class TestSignatureVariance:
         functions = ts_extract_functions(tmp_path, GO_SPEC, file_list)
 
         entries, total = detect_signature_variance(functions, min_occurrences=3)
-        # All identical — no variance.
         assert not any(e["name"] == "process" for e in entries)
-
-
-# ── Phase wiring integration tests ───────────────────────────
 
 
 class TestPhaseWiring:
@@ -1330,5 +1263,4 @@ class TestPhaseWiring:
 
         lang = get_lang("bash")
         labels = [p.label for p in lang.phases]
-        # Bash has an import_query, so it should have unused imports.
         assert "Unused imports" in labels

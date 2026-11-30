@@ -23,9 +23,6 @@ from amussis.engine._plan.triage.validation.completion_decisions import (
     evaluate_completion_readiness,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
     issues = {}
@@ -139,10 +136,6 @@ def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
     monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
-# ---------------------------------------------------------------------------
-# Tests: reflect auto-confirms observe
-# ---------------------------------------------------------------------------
-
 class TestReflectFoldConfirmObserve:
     def test_reflect_auto_confirms_observe_with_attestation(self, monkeypatch, capsys):
         """When observe is unconfirmed, --stage reflect with --attestation auto-confirms observe."""
@@ -168,9 +161,7 @@ class TestReflectFoldConfirmObserve:
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Observe should now be confirmed
         assert stages["observe"].get("confirmed_at") is not None
-        # Reflect should be recorded
         assert "reflect" in stages
 
         out = capsys.readouterr().out
@@ -191,15 +182,12 @@ class TestReflectFoldConfirmObserve:
             triage_mod.cmd_plan_triage(args)
 
         err = capsys.readouterr()
-        # An unconfirmed predecessor is a workflow gate: exit 3, with the reason
-        # and the remediation hints on the exception and none of it on stdout.
         assert excinfo.value.exit_code == EXIT_BLOCKED
         assert "Cannot reflect" in str(excinfo.value)
         assert "not confirmed" in str(excinfo.value).lower()
         assert "attestation" in str(excinfo.value).lower()
         assert "Cannot reflect" not in err.out
         assert "not confirmed" not in err.out.lower()
-        # Reflect should NOT be recorded
         stages = plan["epic_triage_meta"]["triage_stages"]
         assert "reflect" not in stages
 
@@ -210,7 +198,6 @@ class TestReflectFoldConfirmObserve:
 
         _patch_triage(monkeypatch, plan, state)
 
-        # Attestation that does NOT reference any dimension
         attestation = (
             "I have thoroughly reviewed the analysis and it appears to be "
             "complete and correct and covers all aspects adequately"
@@ -227,21 +214,13 @@ class TestReflectFoldConfirmObserve:
         with pytest.raises(TriageValidationError) as excinfo:
             triage_mod.cmd_plan_triage(args)
 
-        # The attestation TEXT is this command's own argument — rewrite it and
-        # the same command succeeds — so the content check refuses with exit 2
-        # on the exception, naming the dimension the caller must mention.
         assert excinfo.value.exit_code == EXIT_USAGE
         assert "must reference at least one dimension" in str(excinfo.value)
         assert "naming" in str(excinfo.value)
         assert "must reference at least one dimension" not in capsys.readouterr().out
-        # Observe should NOT be confirmed (bad attestation)
         stages = plan["epic_triage_meta"]["triage_stages"]
         assert stages["observe"].get("confirmed_at") is None
 
-
-# ---------------------------------------------------------------------------
-# Tests: organize auto-confirms reflect
-# ---------------------------------------------------------------------------
 
 class TestOrganizeFoldConfirmReflect:
     def test_organize_auto_confirms_reflect_with_attestation(self, monkeypatch, capsys):
@@ -255,8 +234,6 @@ class TestOrganizeFoldConfirmReflect:
         plan = _plan_with_enriched_clusters(
             ["strategize", "observe", "reflect"], confirmed=False,
         )
-        # Manually confirm strategize and observe (needed for the
-        # reflect->organize flow)
         stages = plan["epic_triage_meta"]["triage_stages"]
         stages["strategize"]["confirmed_at"] = "2025-06-01T00:00:00Z"
         stages["strategize"]["confirmed_text"] = "confirmed"
@@ -267,7 +244,6 @@ class TestOrganizeFoldConfirmReflect:
 
         _patch_triage(monkeypatch, plan, state)
 
-        # Attestation references a cluster name
         attestation = (
             "I have thoroughly reviewed the strategy and the fix-naming cluster "
             "approach addresses the core naming dimension issues properly"
@@ -285,18 +261,12 @@ class TestOrganizeFoldConfirmReflect:
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Reflect should now be confirmed
         assert stages["reflect"].get("confirmed_at") is not None
-        # Organize should be recorded
         assert "organize" in stages
 
         out = capsys.readouterr().out
         assert "auto-confirmed" in out.lower()
 
-
-# ---------------------------------------------------------------------------
-# Tests: complete auto-confirms organize
-# ---------------------------------------------------------------------------
 
 class TestCompleteFoldConfirmOrganize:
     def test_complete_auto_confirms_organize_with_attestation(self, monkeypatch, capsys):
@@ -315,8 +285,6 @@ class TestCompleteFoldConfirmOrganize:
             confirmed=True,
         )
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Only organize is left awaiting confirmation; that is what the
-        # attestation must clear inline.
         stages["organize"].pop("confirmed_at")
         stages["organize"].pop("confirmed_text")
 
@@ -324,7 +292,6 @@ class TestCompleteFoldConfirmOrganize:
 
         _patch_triage(monkeypatch, plan, state)
 
-        # Attestation references a cluster name
         attestation = (
             "I have thoroughly reviewed the prioritized plan and the fix-naming "
             "cluster is correctly organized with proper action steps"
@@ -345,8 +312,6 @@ class TestCompleteFoldConfirmOrganize:
 
         out = capsys.readouterr().out
         assert "auto-confirmed" in out.lower()
-        # Completion really ran: the stages were archived into ``last_triage``
-        # with organize carrying the attestation-derived confirmation.
         last = plan["epic_triage_meta"]["last_triage"]
         assert "organize" in last["stages"]
         assert last["stages"]["organize"]["confirmed_at"] is not None
@@ -354,10 +319,6 @@ class TestCompleteFoldConfirmOrganize:
         assert last["strategy"] == strategy
         assert plan["epic_triage_meta"]["triage_stages"] == {}
 
-
-# ---------------------------------------------------------------------------
-# Tests: existing confirm path still works
-# ---------------------------------------------------------------------------
 
 class TestExistingConfirmPathUnchanged:
     def test_existing_confirm_path_still_works(self, monkeypatch, capsys):
@@ -380,10 +341,6 @@ class TestExistingConfirmPathUnchanged:
         assert "confirmed" in out.lower()
 
 
-# ---------------------------------------------------------------------------
-# Tests: completion archives stages
-# ---------------------------------------------------------------------------
-
 class TestCompleteArchivesStages:
     def test_complete_archives_stages(self, monkeypatch, capsys):
         """After --complete, last_triage contains the stage data.
@@ -396,7 +353,6 @@ class TestCompleteArchivesStages:
             ["strategize", "observe", "reflect", "organize", "enrich", "sense-check"],
             confirmed=True,
         )
-        # Add review issues to queue_order and cluster so coverage check works
         plan["queue_order"] = [*TRIAGE_STAGE_IDS, "review::test.py::r1", "review::test.py::r2"]
         plan["clusters"]["fix-naming"]["issue_ids"] = ["review::test.py::r1", "review::test.py::r2"]
         state = _state_with_issues("review::test.py::r1", "review::test.py::r2")
@@ -570,7 +526,6 @@ class TestCompleteEnforcesSixStages:
 
         assert excinfo.value.default_exit_code == EXIT_BLOCKED
         assert "Stage strategize not confirmed." in str(excinfo.value)
-        # Nothing was finalized.
         assert "last_triage" not in plan["epic_triage_meta"]
 
     def test_complete_refuses_a_missing_strategize_without_finalizing(
@@ -596,7 +551,6 @@ class TestCompleteEnforcesSixStages:
 
         assert excinfo.value.default_exit_code == EXIT_BLOCKED
         assert "strategize" in str(excinfo.value).lower()
-        # The refusal is on stderr only, and nothing was finalized.
         assert "strategize" not in capsys.readouterr().out.lower()
         assert "last_triage" not in plan["epic_triage_meta"]
 
@@ -613,10 +567,6 @@ class TestCompleteEnforcesSixStages:
 
         assert "last_triage" in plan["epic_triage_meta"]
 
-
-# ---------------------------------------------------------------------------
-# Tests: every completion refusal exits non-zero on stderr
-# ---------------------------------------------------------------------------
 
 _COMPLETION_STRATEGY = (
     "Execute fix-naming cluster first to resolve all naming convention "
@@ -684,7 +634,6 @@ class TestCompleteRefusalsExitNonZero:
     the exception so it lands on stderr.
     """
 
-    # -- site: empty queue on a run that never started ----------------------
 
     def test_a_never_started_queue_refuses_instead_of_claiming_nothing_to_complete(
         self, monkeypatch, capsys
@@ -702,7 +651,6 @@ class TestCompleteRefusalsExitNonZero:
         assert "triage has not started" in str(excinfo.value)
         assert "strategize" in str(excinfo.value)
         assert "last_triage" not in plan["epic_triage_meta"]
-        # The refusal is on stderr only; stdout stays free of gate text.
         captured = capsys.readouterr()
         assert "Cannot complete" not in captured.out
 
@@ -727,7 +675,6 @@ class TestCompleteRefusalsExitNonZero:
         assert "nothing to complete" in out
         assert "last_triage" in plan["epic_triage_meta"]
 
-    # -- sites: the six stage gates ----------------------------------------
 
     @pytest.mark.parametrize(
         "gate_name,only_stage,fallback_fragment",
@@ -848,7 +795,6 @@ class TestCompleteRefusalsExitNonZero:
         assert "auto-confirmed" in capsys.readouterr().out
         assert "last_triage" in plan["epic_triage_meta"]
 
-    # -- site: the cluster/disposition readiness gate ----------------------
 
     def test_the_cluster_readiness_gate_refuses_non_zero_and_still_persists_recovery(
         self, monkeypatch, capsys
@@ -860,8 +806,6 @@ class TestCompleteRefusalsExitNonZero:
         because the recovery guidance reads it back.
         """
         plan = _ready_plan_with_all_six()
-        # r6 is open but in no cluster: every stage gate passes, readiness
-        # refuses on the unclustered-issue branch.
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5", "r6")
         saved: list[dict] = []
         _patch_triage(monkeypatch, plan, state, save_plan_fn=lambda p, *a, **kw: saved.append(p))
@@ -872,7 +816,6 @@ class TestCompleteRefusalsExitNonZero:
 
         assert excinfo.value.default_exit_code == EXIT_BLOCKED
         assert "no action plan" in str(excinfo.value)
-        # The legitimate side effect persisted before the raise.
         assert saved == [plan]
         meta = plan["epic_triage_meta"]
         assert meta.get("undispositioned_issue_ids") == ["r6"]
@@ -880,7 +823,6 @@ class TestCompleteRefusalsExitNonZero:
         assert "last_triage" not in meta
         assert "no action plan" not in capsys.readouterr().out
 
-    # -- site: zero cluster coverage ---------------------------------------
 
     def test_zero_cluster_coverage_refuses_with_a_gate(self, monkeypatch, capsys) -> None:
         """The coverage notice was a refusal wearing a warning's colours."""
@@ -935,7 +877,6 @@ class TestCompleteRefusalsExitNonZero:
         assert "3/5 issues are not yet in any cluster" in out
         assert "last_triage" in plan["epic_triage_meta"]
 
-    # -- sites: strategy input (usage, exit 2) ------------------------------
 
     def test_a_missing_strategy_refuses_with_usage(self, monkeypatch, capsys) -> None:
         plan = _ready_plan_with_all_six()
@@ -1189,13 +1130,10 @@ class TestCompletionReplayFidelity:
             confirm_existing=True, note=None, strategy="same", confirmed=None
         )
 
-        # The fast-track still refuses on the missing --confirmed input, but
-        # the recap the gate printed on its SUCCESS path is already out.
         with pytest.raises(TriageValidationError):
             triage_mod.cmd_plan_triage(args)
 
         replayed = tty.getvalue()
-        # escape + the two-space margin, in one assertion.
         assert "\033[36m  1 new issue(s) since last triage:" in replayed
         assert "\033[0m" in replayed
         assert "    * [r1] a naming issue" in replayed
@@ -1210,7 +1148,6 @@ class TestCompletionReplayFidelity:
         tty = self._tty_stdout(monkeypatch)
         plan = _plan_with_enriched_clusters(list(_ALL_SIX), confirmed=True)
         plan["epic_triage_meta"]["strategy_summary"] = "Fix naming first, then cycles."
-        # Drop strategize so the stage gate refuses instead of passing.
         del plan["epic_triage_meta"]["triage_stages"]["strategize"]
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5")
         self._patch(
@@ -1229,5 +1166,4 @@ class TestCompletionReplayFidelity:
         assert "\033[" not in message
         assert "Cannot confirm existing: strategize stage not complete." in message
         assert "amussis plan triage --stage strategize" in message
-        # The refusal text never touched stdout.
         assert "Cannot confirm existing" not in tty.getvalue()

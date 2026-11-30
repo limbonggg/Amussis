@@ -79,7 +79,7 @@ def test_degraded_security_result_is_retried_when_tool_becomes_available(tmp_pat
     assert first == []
     assert first_lang.detector_coverage["security"]["status"] == "reduced"
 
-    available["bandit"] = True  # `pip install bandit` between scans.
+    available["bandit"] = True
 
     second_lang = _lang(review_cache, available=available, calls=calls)
     second, _ = phase_security(tmp_path, second_lang, detect_security_issues=_NO_CROSS)
@@ -216,7 +216,7 @@ def test_security_result_is_recomputed_after_mtime_preserving_edit(tmp_path):
     )
     assert calls["count"] == 1 and len(first) == 1
 
-    target.write_text("y" * 128)  # same size
+    target.write_text("y" * 128)
     os.utime(target, ns=(preserved_mtime, preserved_mtime))
 
     second, _ = phase_security(
@@ -253,7 +253,6 @@ def test_tool_version_change_invalidates_security_cache(tmp_path, monkeypatch):
     )
     assert calls["count"] == 1 and len(first) == 1
 
-    # Inputs unchanged; only the tool version moved (e.g. pip install -U bandit).
     second, _ = phase_security(
         tmp_path,
         _lang(review_cache, available=available, calls=calls),
@@ -302,7 +301,7 @@ def test_fingerprint_distinguishes_distinct_unreadable_files(tmp_path):
 
 def test_fingerprint_streams_large_files(tmp_path):
     """A multi-MB file hashes via the chunked buffer and still detects edits."""
-    payload = (b"0123456789abcdef" * 64 * 1024) * 4  # 4 MiB, larger than the chunk
+    payload = (b"0123456789abcdef" * 64 * 1024) * 4
     target = tmp_path / "big.py"
     target.write_bytes(payload)
     baseline = _file_fingerprint(scan_root=tmp_path, files=["big.py"])

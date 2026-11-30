@@ -23,9 +23,6 @@ import amussis.languages.typescript.fixers.syntax_scan as ts_syntax_scan_mod
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# ---------------------------------------------------------------------------
-# Behaviour
-# ---------------------------------------------------------------------------
 
 def test_direct_coverage_priority_modules_behavior():
     assert display_mod.short_issue_id("foo::bar::baz").startswith("foo")
@@ -45,9 +42,6 @@ def test_review_import_parse_normalizes_legacy_findings_alias():
     assert errors == []
     assert payload == {"issues": []}
 
-# ---------------------------------------------------------------------------
-# Import edges — asserted on a real interpreter, not on source text
-# ---------------------------------------------------------------------------
 
 def _modules_after(import_statements: str) -> set[str]:
     """Import *import_statements* in a clean interpreter; return ``sys.modules``.
@@ -98,9 +92,6 @@ def test_the_removed_plan_queue_facade_is_gone():
     """
     assert importlib.util.find_spec("amussis.engine.plan_queue") is None
 
-# ---------------------------------------------------------------------------
-# Package-level contracts, asserted on the module objects
-# ---------------------------------------------------------------------------
 
 def test_next_and_status_packages_do_not_re_export_through_getattr():
     """Both packages are thin stubs; a lazy `__getattr__` would hide that."""

@@ -52,12 +52,6 @@ def test_no_extra_bundled_files() -> None:
     assert not extra, f"Extra bundled files not in docs/: {extra}"
 
 
-# The blind packet is named per run and its path is printed by
-# `review --prepare` / published in `query.json`, so no overlay may name a
-# fixed file. This is a *prose* contract: nothing in the code enforces it, and
-# the fixed name used to appear in twelve overlays until it was replaced. A
-# regression here sends every agent following the skill to read a packet that
-# does not exist, and the failure looks like an empty review, not a bad path.
 _FIXED_PACKET_NAME = "review_packet_blind.json"
 
 
@@ -91,15 +85,6 @@ def test_skill_version_matches_the_overlay_stamp() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# docs/scoring.md <-> engine/_scoring
-#
-# The overlay said that *every* `auto_resolved` finding counts in strict while
-# `is_failure` exempted the verified resolution kinds, and nothing failed: the
-# whole claim lived in prose. Widening `VERIFIED_RESOLUTION_KINDS` (it now
-# includes `excluded`) repeated the same lie on a third kind. These pins are the
-# only tie between that paragraph and the code it describes.
-
 _SCORING_DOC = DOCS_DIR / "scoring.md"
 _KIND_TABLE_HEADER = "| `resolution_kind` |"
 _STRICT_BULLET_PREFIX = "- **Strict:**"
@@ -126,7 +111,7 @@ def _kind_table_rows() -> list[str]:
     for line in lines[start + 1 :]:
         if not line.startswith("|"):
             break
-        if not set(line) - set("|-: "):  # the separator row
+        if not set(line) - set("|-: "):
             continue
         rows.append(line)
     return rows
@@ -172,12 +157,9 @@ def test_scoring_doc_strict_bullet_matches_is_failure() -> None:
     for kind in VERIFIED_RESOLUTION_KINDS:
         assert is_failure({"status": "auto_resolved", "resolution_kind": kind}, "strict") is False
         assert is_failure({"status": "auto_resolved", "resolution_kind": kind}, "lenient") is False
-    # An inference, not a fact: still charged in strict, which is the half the
-    # doc's table exists to make readable.
     for record in ({"status": "auto_resolved"}, {"status": "auto_resolved", "resolution_kind": None}):
         assert is_failure(record, "strict") is True
         assert is_failure(record, "lenient") is False
-    # An unknown kind buys nothing, and no other status is exempted by kind.
     assert is_failure({"status": "auto_resolved", "resolution_kind": "said_so"}, "strict") is True
     for status in ("open", "wontfix", "deferred", "triaged_out"):
         for kind in VERIFIED_RESOLUTION_KINDS:
@@ -201,9 +183,6 @@ def test_scoring_doc_denominator_section_matches_the_implementation() -> None:
     assert '"detector reported findings without a scan denominator"' in text, (
         "the reason string no longer matches what _update_objective_health writes."
     )
-    # `show_score_integrity` has exactly one production caller: the scan report
-    # (`show_post_scan_analysis`). Naming a second surface here is the claim
-    # that went stale once already.
     printers = {
         path.relative_to(PACKAGE_DIR).as_posix()
         for path in (PACKAGE_DIR / "app").rglob("*.py")
@@ -247,7 +226,6 @@ def test_scoring_doc_zone_row_follows_the_derived_gate() -> None:
             f"`{name}` is the ungated zone value but the overlay row does not "
             f"name it; the row claims {sorted(ungated)}."
         )
-    # The doc's pattern list is the code's, in both directions.
     documented = set(re.findall(r"`(/[^`]*/)`", row))
     coded = {p for rule in COMMON_ZONE_RULES for p in rule.patterns}
     assert documented == coded, (

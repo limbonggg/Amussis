@@ -24,8 +24,6 @@ from amussis.languages._framework.base.shared_phases import (
 )
 from amussis.languages._framework.base.types import DetectorPhase
 
-# ── Individual factory functions ──────────────────────────────
-
 
 def test_detector_phase_test_coverage_returns_correct_label():
     phase = detector_phase_test_coverage()
@@ -69,9 +67,6 @@ def test_detector_phase_boilerplate_duplication_is_slow():
     assert phase.slow is True
 
 
-# ── All factory functions produce callable run ────────────────
-
-
 def test_each_factory_wires_its_own_shared_phase_function():
     """Each factory must run *its* shared phase, not just any callable.
 
@@ -94,9 +89,6 @@ def test_each_factory_wires_its_own_shared_phase_function():
         phase = factory()
         run_fn = getattr(phase.run, "func", phase.run)
         assert run_fn is expected[name], f"{name} runs {run_fn!r}"
-
-
-# ── shared_subjective_duplicates_tail ─────────────────────────
 
 
 def test_shared_tail_default_has_three_phases():
@@ -144,12 +136,9 @@ def test_shared_tail_empty_pre_duplicates_same_as_default():
 def test_shared_tail_slow_flags():
     """Last two phases (boilerplate duplication + duplicates) are slow."""
     phases = shared_subjective_duplicates_tail()
-    assert phases[0].slow is False  # subjective review
-    assert phases[1].slow is True   # boilerplate duplication
-    assert phases[2].slow is True   # duplicates
-
-
-# ── Treesitter phase factories ────────────────────────────────
+    assert phases[0].slow is False
+    assert phases[1].slow is True
+    assert phases[2].slow is True
 
 
 def test_make_ast_smells_phase_label():
@@ -191,8 +180,6 @@ def test_make_ast_smells_phase_run_with_no_issues():
 
     mock_lang = MagicMock()
     mock_lang.file_finder.return_value = ["/tmp/test.cs"]
-    # ``zone_map`` is a required protocol member; the phase reads it to strip
-    # non-production files out of the population it reports.
     mock_lang.zone_map = None
 
     with patch(
@@ -204,8 +191,6 @@ def test_make_ast_smells_phase_run_with_no_issues():
     ):
         issues, potentials = phase.run("/tmp", mock_lang)
     assert issues == []
-    # No findings, but one file was parsed: the denominator is the population,
-    # so a clean scan is still a measurement rather than an absence of one.
     assert potentials == {"smells": 1}
 
 
@@ -233,10 +218,7 @@ def test_make_ast_smells_phase_run_with_catches_and_unreachable():
         issues, potentials = phase.run("/tmp", mock_lang)
 
     assert len(issues) == 2
-    # One file parsed, two rules fired: the denominator is the population keyed
-    # on the detector id the issues carry, never a per-rule finding count.
     assert potentials == {"smells": 1}
-    # Check issue content
     assert issues[0]["detector"] == "smells"
     assert "empty_catch" in issues[0]["id"]
     assert issues[1]["detector"] == "smells"
@@ -300,8 +282,6 @@ def test_make_unused_imports_phase_run_with_entries():
         issues, potentials = phase.run("/tmp", mock_lang)
 
     assert len(issues) == 2
-    # Two unused imports in one file: the denominator is that one parsed file,
-    # keyed on the ``unused`` detector id the issues carry.
     assert potentials == {"unused": 1}
     assert issues[0]["detector"] == "unused"
     assert "fmt" in issues[0]["summary"]
@@ -387,9 +367,6 @@ def test_all_treesitter_phases_excludes_imports_when_no_import_query():
     assert "Unused imports" not in labels
 
 
-# ── Shipped phase metadata ────────────────────────────────────
-
-
 def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     """Invariant 1 at the phase layer: a crashed phase must name real ids.
 
@@ -425,7 +402,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     from amussis.languages.rust import RustConfig
     from amussis.languages.typescript import TypeScriptConfig
 
-    # Shared factories: one phase per detector family.
     expected_shared = {
         "Test coverage": {"test_coverage"},
         "Security": {"security"},
@@ -447,9 +423,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         set(phase.detector_ids) == expected_shared[phase.label] for phase in tail
     )
 
-    # Generic factories. The generic structural phase emits flat-directory
-    # findings but never prop findings; only the Python/TS dedicated phases
-    # add ``props``.
     for phase in (_make_structural_phase(), _make_structural_phase(JS_SPEC)):
         assert set(phase.detector_ids) == {"structural", "flat_dirs"}
     assert set(_make_coupling_phase(lambda _path: {}).detector_ids) == {
@@ -476,7 +449,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         "Unused imports": {"unused"},
     }
 
-    # Framework wrappers copy their wrapped phase's metadata; no id is lost.
     assert {
         phase.label: set(phase.detector_ids)
         for phase in framework_phases("typescript")
@@ -488,7 +460,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         "Vue framework smells": {"vue"},
     }
 
-    # Every phase in a shipped full-language config declares ids.
     configs = [
         PythonConfig(),
         TypeScriptConfig(),
@@ -507,7 +478,6 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     ]
     assert undeclared == []
 
-    # Exact structural ids, including the two dedicated phases that emit props.
     for config in (PythonConfig(), TypeScriptConfig()):
         structural = next(
             phase for phase in config.phases if phase.label == "Structural analysis"
@@ -533,7 +503,5 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
             "flat_dirs",
         }, config.name
 
-    # The field stays additive: a third-party phase may omit metadata and
-    # keeps the legacy label-keyed failure record.
     custom = DetectorPhase("Custom detector", lambda _path, _lang: ([], {}))
     assert custom.detector_ids == ()

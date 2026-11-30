@@ -21,7 +21,7 @@ class TestHeadlineBugFix:
             None,
             None,
             None,
-            None,  # obj_strict=None → headline_inner falls through to None
+            None,
             {"open": 0},
             [],
             open_by_detector={"review": 5},

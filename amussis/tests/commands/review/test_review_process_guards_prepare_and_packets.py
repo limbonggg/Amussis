@@ -177,10 +177,8 @@ def test_review_prepare_publishes_the_blind_packet_it_announces(tmp_path, capsys
     assert blind_path.exists(), "prepare must persist the blind packet"
     blind_payload = json.loads(blind_path.read_text())
     assert blind_payload["dimensions"] == ["naming_quality", "logic_clarity"]
-    # Score-anchoring fields must not reach the blind copy.
     assert "narrative" not in blind_payload
     assert "target_strict_score" not in blind_payload.get("config", {})
-    # The location is query.json's business, not the packet's.
     assert "blind_packet_path" not in blind_payload
 
     out = capsys.readouterr().out
@@ -212,7 +210,6 @@ def test_two_prepares_get_distinct_blind_packets(tmp_path, capsys):
         "the second prepare must not modify the packet the first run handed out"
     )
 
-    # Each packet hashes to its own digest, so each run's provenance stands.
     assert hashlib.sha256(first_bytes).hexdigest() != hashlib.sha256(
         second_path.read_bytes()
     ).hexdigest()
@@ -225,13 +222,7 @@ def test_two_prepares_get_distinct_blind_packets(tmp_path, capsys):
     on_disk = sorted(packet_dir.glob("review_packet_blind_*.json"))
     assert len(on_disk) == 2
     assert set(on_disk) == {first_path, second_path}
-    # The immutable sibling collided too at HEAD (both runs in the same second
-    # derived the same ``run_stamp()`` name), so pin its count as well.
     assert len(list(packet_dir.glob("holistic_packet_*.json"))) == 2
-    # Nothing writes the unstamped name any more; only legacy provenance reads it.
-    # This is not vacuous: at HEAD ``blind_packet_path`` honoured the same
-    # PROJECT_ROOT hook and put the shared file exactly here, so a writer
-    # reintroducing the fixed name under a patched root fails this line.
     assert not (tmp_path / ".amussis" / "review_packet_blind.json").exists()
 
     out = capsys.readouterr().out
@@ -312,7 +303,6 @@ def test_packet_override_never_inherits_another_runs_blind_path(tmp_path):
         assert payload.get("blind_packet_path") is None, (
             f"{artifact.name} carries a foreign blind-packet path"
         )
-    # The caller's own file is left alone — this run snapshots, never edits.
     assert json.loads(incoming.read_text())["blind_packet_path"] == str(foreign)
 
 
@@ -331,8 +321,6 @@ def test_session_id_validator_returns_the_canonical_token(tmp_path):
     assert external_mod._validate_session_id(padded) == (
         "ext_20261123_141501_9f3ac201"
     )
-    # Padded and canonical spellings resolve to the SAME packet, so whichever
-    # derivation a caller uses, one session still owns one identity.
     assert runtime_paths_mod.blind_packet_path(
         stamp=padded, project_root_override=tmp_path
     ) == runtime_paths_mod.blind_packet_path(
@@ -396,7 +384,6 @@ def test_intelligence_review_modules_do_not_import_app_review_commands() -> None
 
 def test_review_packet_payload_ownership_is_centered_in_packet_build() -> None:
     """Packet payload construction lives in `packet.build`, not `coordinator`."""
-    # The builders must be imported from the packet package...
     for module in (prepare_mod, external_mod):
         assert "amussis.intelligence.review.packet.build" in imports_under(
             module, "amussis.intelligence.review.packet"
@@ -405,6 +392,5 @@ def test_review_packet_payload_ownership_is_centered_in_packet_build() -> None:
             imports_under(module, "amussis.intelligence.review.coordinator") == set()
         ), module.__name__
 
-    # ...and must not be defined a second time in the coordinator.
     assert not hasattr(coordinator_mod, "build_review_packet_payload")
     assert not hasattr(coordinator_mod, "write_review_packet_snapshot")

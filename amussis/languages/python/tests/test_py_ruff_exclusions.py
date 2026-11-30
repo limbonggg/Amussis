@@ -26,9 +26,6 @@ from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smel
 from amussis.languages.python.detectors.unused import detect_unused
 from amussis.languages.python.phases import phase_unused
 
-# The detector falls back to ``python -m ruff`` when no ``ruff`` binary is on
-# PATH, so gate on the detector's real capability -- not on ``which`` alone.
-# Gating on ``which`` skipped the whole unused suite on a venv that can run it.
 _RUFF_AVAILABLE = (
     shutil.which("ruff") is not None or importlib.util.find_spec("ruff") is not None
 )
@@ -54,9 +51,6 @@ def _files(entries: list[dict]) -> list[str]:
     return [str(Path(entry["file"])) for entry in entries]
 
 
-# ── Matcher contract: the caller must normalize absolute tool output ──────
-
-
 def test_absolute_tool_path_cannot_match_a_dir_glob(tmp_path: Path) -> None:
     """``billing/*`` matches the project-relative spelling and nothing else.
 
@@ -68,9 +62,6 @@ def test_absolute_tool_path_cannot_match_a_dir_glob(tmp_path: Path) -> None:
 
     assert matches_exclusion("billing/core.py", "billing/*") is True
     assert matches_exclusion(absolute, "billing/*") is False
-
-
-# ── unused detector: entries ──────────────────────────────────────────────
 
 
 def test_dir_glob_exclusion_drops_absolute_ruff_findings(tmp_path: Path) -> None:
@@ -90,7 +81,7 @@ def test_dir_glob_exclusion_drops_absolute_ruff_findings(tmp_path: Path) -> None
     files = _files(entries)
     assert all(not Path(file).is_relative_to(billing) for file in files), files
     assert any(Path(file).name == "app.py" for file in files), files
-    assert total == 2  # app.py + core.py; billing/core.py left scan scope
+    assert total == 2
 
 
 def test_exact_name_exclusion_still_matches_at_any_depth(tmp_path: Path) -> None:
@@ -184,9 +175,6 @@ def test_exclusion_filter_also_applies_to_pyflakes_entries(
     assert entries == [app_entry]
 
 
-# ── unused detector: the scored population (denominator) ──────────────────
-
-
 def test_unused_potential_is_the_discovery_population(tmp_path: Path) -> None:
     """An excluded file must not inflate the population ``unused`` is scored on.
 
@@ -211,9 +199,6 @@ def test_unused_potential_is_the_discovery_population(tmp_path: Path) -> None:
     assert excluded_total == 2
     assert unexcluded_potentials == {"unused": 3}
     assert excluded_potentials == {"unused": 2}
-
-
-# ── ruff smells detector: entries ─────────────────────────────────────────
 
 
 def _smell_matches(entries: list[dict], smell_id: str) -> list[str]:

@@ -163,7 +163,6 @@ def test_load_dimensions_for_lang_override_replaces_dimension_list(
         },
         "system_prompt": "s" * 120,
     }
-    # Override fully replaces the dimension list and removes the shared prompt entry.
     override_payload = {
         "default_dimensions": ["lang_dim"],
         "dimension_prompts": {
@@ -646,6 +645,4 @@ def test_dimension_metadata_can_override_weight_per_language():
             lang_name="python"
         )
     finally:
-        # reset_* also clears both metadata caches, so a later test cannot see
-        # this lambda through the global PROVIDER_STATE.
         dimensions_metadata_mod.reset_subjective_dimension_providers()

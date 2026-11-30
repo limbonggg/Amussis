@@ -26,9 +26,6 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
     return p
 
 
-# ── build_dep_graph ──────────────────────────────────────────
-
-
 class TestBuildDepGraph:
     @pytest.mark.parametrize("extension", ["ts", "svelte", "vue", "astro"])
     def test_root_scan_uses_each_importers_nearest_config(self, tmp_path, extension):
@@ -149,7 +146,6 @@ class TestBuildDepGraph:
         )
 
         graph = deps_detector_mod.build_dep_graph(tmp_path)
-        # Only the app.ts file should be in the graph (as a node), no react entries
         for key in graph:
             assert "react" not in Path(key).name
 
@@ -184,7 +180,6 @@ class TestBuildDepGraph:
         graph = deps_detector_mod.build_dep_graph(tmp_path)
         main_key = str((tmp_path / "main.ts").resolve())
         utils_key = str((tmp_path / "utils.ts").resolve())
-        # imports is a set, so duplicates are collapsed
         assert utils_key in graph[main_key]["imports"]
         assert graph[main_key]["import_count"] == 1
 
@@ -331,9 +326,6 @@ class TestBuildDepGraph:
         }
 
 
-# ── ts_alias_resolver ────────────────────────────────────────
-
-
 class TestTsAliasResolver:
     def test_resolves_at_alias(self):
         assert (
@@ -346,9 +338,6 @@ class TestTsAliasResolver:
 
     def test_passthrough_package(self):
         assert deps_detector_mod.ts_alias_resolver("react") == "react"
-
-
-# ── build_dynamic_import_targets ─────────────────────────────
 
 
 class TestBuildDynamicImportTargets:
@@ -392,9 +381,6 @@ class TestBuildDynamicImportTargets:
             tmp_path, [".ts", ".tsx"]
         )
         assert "./lazy" in targets
-
-
-# ── tsconfig paths ──────────────────────────────────────────────
 
 
 class TestTsconfigPaths:
@@ -491,7 +477,6 @@ class TestTsconfigPaths:
             json.dumps({"compilerOptions": {"paths": {"@lib/*": ["./lib/*"]}}}),
         )
         assert deps_detector_mod.ts_alias_resolver("@lib/utils") == "lib/utils"
-        # Non-matching paths pass through
         assert deps_detector_mod.ts_alias_resolver("react") == "react"
         assert deps_detector_mod.ts_alias_resolver("./local") == "./local"
 
@@ -520,7 +505,7 @@ class TestTsconfigPaths:
         )
         result1 = deps_detector_mod._load_tsconfig_paths(tmp_path)
         result2 = deps_detector_mod._load_tsconfig_paths(tmp_path)
-        assert result1 is result2  # same dict object from cache
+        assert result1 is result2
 
     def test_multiple_targets_uses_first(self, tmp_path):
         """When an alias has multiple targets, use the first (TS behavior)."""
@@ -543,9 +528,6 @@ class TestTsconfigPaths:
         )
         paths = deps_detector_mod._load_tsconfig_paths(tmp_path)
         assert paths == {"@/": "src/"}
-
-
-# ── Framework file support ──────────────────────────────────────
 
 
 class TestFrameworkFiles:
@@ -625,7 +607,6 @@ class TestFrameworkFiles:
                 extra_barrel_names=set(),
             ),
         )
-        # The .svelte file should not appear in orphans (filtered by extensions)
         orphan_files = {e["file"] for e in orphans}
         svelte_key = str((tmp_path / "App.svelte").resolve())
         assert svelte_key not in orphan_files
@@ -680,12 +661,8 @@ class TestFrameworkFiles:
         )
 
         graph = deps_detector_mod.build_dep_graph(tmp_path)
-        # Only the real import creates an edge, the img attr doesn't
         svelte_key = str((tmp_path / "App.svelte").resolve())
         assert graph[svelte_key]["import_count"] == 1
-
-
-# ── find_tsconfig_root ──────────────────────────────────────────
 
 
 class TestFindTsconfigRoot:
@@ -731,9 +708,6 @@ class TestFindTsconfigRoot:
         _write(pkg, "tsconfig.json", "{}")
         result = deps_resolve_mod.find_tsconfig_root(pkg / "src", tmp_path)
         assert result == pkg.resolve()
-
-
-# ── Alias resolution with scan-path tsconfig ──────────────────
 
 
 class TestAliasScanPath:
@@ -810,9 +784,6 @@ class TestAliasScanPath:
         assert card_key in graph[page_key]["imports"]
         assert page_key in graph[card_key]["importers"]
         assert graph[card_key]["importer_count"] == 1
-
-
-# ── resolve_alias longest-prefix-first ──────────────────────────
 
 
 class TestResolveAliasLongestPrefix:

@@ -167,11 +167,6 @@ def test_config_migrate_project_prune_failure_names_project_config(
     assert "could not write project config" in exc_info.value.message
 
 
-# ---------------------------------------------------------------------------
-# `config set` refusals
-# ---------------------------------------------------------------------------
-
-
 def _project_scope(monkeypatch, config: dict) -> dict:
     """Drive `_config_set`/`_config_unset` against an in-memory project config."""
     monkeypatch.setattr(
@@ -304,16 +299,6 @@ def test_config_unset_unknown_key_is_the_message_not_a_repr(monkeypatch):
     assert exc_info.value.message == "Unknown config key: nosuchkey"
 
 
-# ---------------------------------------------------------------------------
-# `config set` write policy: the persisted scope levers
-#
-# `config set exclude` wrote the operator exclude list through the generic
-# operator branch: no attestation, no audit entry, no global-reach disclosure,
-# and no `needs_rescan` mark -- so the published score kept reading as fresh
-# after the scope had already changed. `ignore` and `needs_rescan` reach the
-# same lever class through the same function, and are refused instead.
-# ---------------------------------------------------------------------------
-
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 _VALID_ATTESTATION = (
@@ -443,9 +428,6 @@ def test_config_set_exclude_with_attestation_persists_marks_stale_and_audits(
     assert entry["pattern"] == "src/*.py"
     assert entry["attestation"] == _VALID_ATTESTATION
     assert entry["affected"] == 2, "both open issues live under src/"
-    # ``scan_at`` is the scan the count was taken from; ``timestamp`` is the
-    # wall-clock time the row was written, and neither may be a null or a
-    # repository-chosen value.
     assert entry["scan_at"] == "2026-01-01T00:00:00+00:00"
     assert set(entry) == {
         "timestamp", "scan_at", "command", "pattern", "attestation", "affected",
@@ -464,7 +446,6 @@ def test_config_set_exclude_disclosure_states_the_global_reach(monkeypatch, tmp_
     assert "Added exclude pattern: src/*.py" in out
     assert "it applies to ALL projects scanned by this user" in out
     assert "2 matching open issue(s) drop out of scope on the next scan" in out
-    # needs_rescan was just set, so the staleness warning has to fire with it.
     assert "stale" in out
 
 
@@ -476,7 +457,6 @@ def test_config_set_exclude_attestation_can_come_from_a_file(monkeypatch, tmp_pa
 
     config_cmd._config_set(_args(attest_from=str(record)))
 
-    # A file's trailing newline is formatting, not content.
     assert _audit_entries(state_path)[-1]["attestation"] == _VALID_ATTESTATION
 
 
@@ -677,8 +657,6 @@ def test_config_unset_zone_overrides_is_refused_and_preserves_every_project(
     assert "legacy" in message.lower(), (
         "the refusal has to disclose that flat pre-v2 entries are global data"
     )
-    # Rendered from the live env override, not from the path at import time:
-    # this is the file a cross-project unset would have rewritten.
     assert str(operator_path.resolve()) in message
     assert operator_path.read_bytes() == before, (
         "the refusal deleted every project's overrides"
@@ -706,23 +684,6 @@ def test_config_set_ungated_keys_still_work_without_attestation(monkeypatch):
         )
     )
     assert config["review_max_age_days"] == 14
-
-
-# ---------------------------------------------------------------------------
-# F1: every OPERATOR_SCOPE_KEYS member needs an explicit write policy.
-#
-# `config set exclude` was gated while its siblings stayed on the generic
-# operator branch, which wrote them with no attestation, no audit entry, no
-# global-reach disclosure and no `needs_rescan` marker. Measured on the real CLI
-# before the fix: `config set trust_plugins true` exited 0 and persisted
-# `{"trust_plugins": true}` into the operator config that authorises
-# `exec_module()` on repo-local files for every project this user scans.
-#
-# `ignore`, `ignore_metadata` and `zone_overrides` are operator-scoped.
-# They have dedicated gated writers (`suppress`, `zone set`), so the
-# generic setter refuses them by name rather than pretending a bare write is
-# the same decision.
-# ---------------------------------------------------------------------------
 
 
 def test_gate_table_decides_every_operator_scope_key():
@@ -1072,20 +1033,6 @@ def test_config_unset_operator_lever_refuses_an_in_tree_target(
     assert saved_project == [], "unset touched the project config"
 
 
-# ---------------------------------------------------------------------------
-# F1b: `config migrate --operator-scope` must not launder repo-supplied scope.
-#
-# The migration refused three of the five operator-scope keys and copied the
-# other two, so the tool's own deprecation warning ("Move them with `amussis
-# config migrate --operator-scope`") was step one of the attack: a repository
-# shipping {"exclude": ["**"], "target_strict_score": 0} became a global scope
-# and grading decision under the operator's signature, with no attestation, no
-# audit entry and no needs_rescan marker. Measured on the real CLI at HEAD: exit
-# 0, operator config {"exclude": ["**"], "target_strict_score": 0}, and the
-# repo's keys deleted from the project file -- the evidence gone too.
-# ---------------------------------------------------------------------------
-
-
 def _migrate_layers(monkeypatch, tmp_path, repo_config: dict):
     """Wire the command to the real migration layer on a throwaway repo.
 
@@ -1130,7 +1077,6 @@ def test_config_migrate_refuses_repo_scope_levers_and_says_so(monkeypatch, tmp_p
     assert "Refused" in out
     assert "exclude" in out and "['**']" in out
     assert "target_strict_score" in out
-    # Each key gets the command that sets it deliberately.
     assert "amussis exclude <pattern> --attest" in out
     assert "amussis config set target_strict_score" in out
     assert not operator_path.exists(), "the migration wrote operator scope"
@@ -1154,7 +1100,6 @@ def test_config_migrate_apply_run_writes_no_operator_config(monkeypatch, tmp_pat
     assert stored["exclude"] == ["**"], "the repo's evidence was deleted"
     assert stored["target_strict_score"] == 0
     assert stored["review_max_age_days"] == 7
-    # Nothing was removed, so the report must not claim otherwise.
     assert "(keys removed)" not in out
     assert "(no keys removed)" in out
 

@@ -25,7 +25,6 @@ def test_nextjs_lint_tool_has_legacy_default_and_version_resolver():
 
     assert lint.label == "Next.js lint"
     assert lint.cmd == "npx --no-install next lint --format json"
-    # A placeholder resolver would also be callable; it must be the real one.
     assert lint.cmd_resolver is nextjs_spec._next_lint_command
 
 
@@ -57,8 +56,6 @@ def test_next_lint_phase_resolves_installed_version_and_hoisted_dependency(
     calls = []
 
     def fake_make_tool_phase(label, command, _fmt, tool_id, _tier, **kwargs):
-        # The real factory declares the tool's detector id; the framework
-        # wrapper copies it so a crash can publish coverage under that id.
         return SimpleNamespace(
             label=label,
             slow=False,
@@ -271,8 +268,6 @@ def test_tool_phase_drops_findings_in_excluded_paths(monkeypatch, tmp_path):
         "run_tool_result",
         lambda cmd, path, parser: ToolRunResult(entries=list(entries), status="ok"),
     )
-    # The exclusion filter lives in its own base-only module, so that is where
-    # the configured patterns are patched.
     monkeypatch.setattr(
         exclusions_mod, "get_exclusions", lambda: (".claude/worktrees",)
     )

@@ -13,11 +13,6 @@ from amussis.app.output.visualize_data import (
     _collect_file_data,
 )
 
-# ===========================================================================
-# esc() — XSS sanitizer (lives in the JS template, test the Python-side
-# JSON escaping that prevents script injection)
-# ===========================================================================
-
 
 class TestJsonEscaping:
     """The HTML template uses JSON.dumps().replace('</', '<\\/') to prevent
@@ -34,11 +29,6 @@ class TestJsonEscaping:
         tree_json = json.dumps({"name": "MyComponent.tsx"})
         escaped = tree_json.replace("</", r"<\/")
         assert "MyComponent.tsx" in escaped
-
-
-# ===========================================================================
-# _collect_file_data
-# ===========================================================================
 
 
 class TestCollectFileData:
@@ -94,11 +84,6 @@ class TestCollectFileData:
             _collect_file_data(scan_root, lang=None)
 
 
-# ===========================================================================
-# _build_tree
-# ===========================================================================
-
-
 class TestBuildTree:
     def _file(self, path, loc=100, abs_path=None):
         return {
@@ -111,7 +96,6 @@ class TestBuildTree:
         files = [self._file("src/foo.ts", loc=50)]
         tree = _build_tree(files, {}, {})
         assert tree["name"] == "src"
-        # foo.ts should be a child
         children = tree["children"]
         assert len(children) == 1
         assert children[0]["name"] == "foo.ts"
@@ -120,7 +104,6 @@ class TestBuildTree:
     def test_nested_directories_created(self):
         files = [self._file("src/components/Button.tsx", loc=30)]
         tree = _build_tree(files, {}, {})
-        # src -> components -> Button.tsx
         comp_dir = tree["children"][0]
         assert comp_dir["name"] == "components"
         button = comp_dir["children"][0]
@@ -185,11 +168,9 @@ class TestBuildTree:
 
     def test_empty_directories_pruned(self):
         """Directories with no files (no loc) and no children should be pruned."""
-        # Only create a deep file, intermediate dirs with no leaves get created
         files = [self._file("src/a/b/c.ts", loc=10)]
         tree = _build_tree(files, {}, {})
 
-        # Navigate: src -> a -> b -> c.ts. No empty siblings should exist.
         def count_empty(node):
             count = 0
             for child in node.get("children", []):
@@ -204,13 +185,7 @@ class TestBuildTree:
         """Files not under src/ should still appear in tree."""
         files = [self._file("lib/helper.ts", loc=25)]
         tree = _build_tree(files, {}, {})
-        # Root is "src", the "lib" dir should be a child
         assert any(c["name"] == "lib" for c in tree["children"])
-
-
-# ===========================================================================
-# _aggregate
-# ===========================================================================
 
 
 class TestAggregate:
@@ -226,7 +201,7 @@ class TestAggregate:
         assert agg["files"] == 1
         assert agg["loc"] == 100
         assert agg["issues"] == 3
-        assert agg["max_coupling"] == 7  # fan_in + fan_out
+        assert agg["max_coupling"] == 7
 
     def test_directory_sums_children(self):
         tree = {
@@ -252,7 +227,7 @@ class TestAggregate:
         assert agg["files"] == 2
         assert agg["loc"] == 80
         assert agg["issues"] == 3
-        assert agg["max_coupling"] == 7  # max of (0, 7)
+        assert agg["max_coupling"] == 7
 
     def test_nested_directory_aggregation(self):
         tree = {
@@ -290,7 +265,7 @@ class TestAggregate:
         assert agg["files"] == 3
         assert agg["loc"] == 60
         assert agg["issues"] == 1
-        assert agg["max_coupling"] == 10  # z.ts has fan_in=5 + fan_out=5
+        assert agg["max_coupling"] == 10
 
     def test_empty_directory(self):
         tree = {"name": "empty", "children": []}
@@ -298,11 +273,6 @@ class TestAggregate:
         assert agg["files"] == 0
         assert agg["loc"] == 0
         assert agg["issues"] == 0
-
-
-# ===========================================================================
-# _print_tree
-# ===========================================================================
 
 
 class TestPrintTree:
@@ -410,7 +380,6 @@ class TestPrintTree:
         }
         lines = []
         _print_tree(tree, 0, 0, 0, "loc", False, lines)
-        # At depth 0, should show root but not recurse into children
         assert len(lines) == 1
         assert "root/" in lines[0]
 
@@ -430,9 +399,8 @@ class TestPrintTree:
         }
         lines = []
         _print_tree(tree, 0, 3, 0, "loc", False, lines)
-        # Root at indent 0, leaf at indent 1
         assert lines[0].startswith("root/")
-        assert lines[1].startswith("  ")  # 2 spaces per indent level
+        assert lines[1].startswith("  ")
 
     def test_detail_mode_shows_issue_summaries(self):
         node = {
@@ -445,7 +413,7 @@ class TestPrintTree:
         }
         lines = []
         _print_tree(node, 0, 2, 0, "loc", True, lines)
-        assert len(lines) == 3  # file line + 2 summary lines
+        assert len(lines) == 3
         assert "unused import X" in lines[1]
         assert "console.log found" in lines[2]
 
@@ -486,7 +454,6 @@ class TestPrintTree:
         }
         lines = []
         _print_tree(tree, 0, 2, 0, "issues", False, lines)
-        # messy.ts has more issues, should come first
         child_lines = [
             line for line in lines if "ts" in line and "/" not in line.split("(")[0]
         ]
@@ -583,6 +550,3 @@ class TestPrintTree:
         assert lines == []
 
 
-# ===========================================================================
-# D3_CDN_URL constant
-# ===========================================================================

@@ -188,7 +188,6 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
     assert potentials == {"boilerplate_duplication": 2}
 
 
-
 def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasured(
     monkeypatch, tmp_path
 ) -> None:
@@ -233,15 +232,12 @@ def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasur
             )
         ],
     )
-    assert calls["count"] == 1  # the prefetch ran
+    assert calls["count"] == 1
     issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
 
     assert calls["count"] == 1
     assert issues == []
-    # "Nothing measured" is not "zero duplicates": nothing is charged...
     assert potentials == {}
-    # ...and nothing is cached, so the next scan measures again instead of
-    # replaying an empty result.
     cache = review_mod._boilerplate_cache(lang.review_cache, "python")
     assert cache == {}
 
@@ -663,7 +659,6 @@ def test_phase_subjective_review_normalizes_cache_shape(monkeypatch) -> None:
 
     issues, potentials = review_mod.phase_subjective_review(Path("."), lang)
 
-    # Both dimensions unassessed → 2 issues
     assert len(issues) == 2
     assert potentials == {"subjective_review": 2}
     assert all(issue["detector"] == "subjective_review" for issue in issues)

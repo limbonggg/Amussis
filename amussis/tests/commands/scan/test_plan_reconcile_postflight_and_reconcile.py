@@ -16,9 +16,6 @@ from amussis.tests.commands.scan.test_plan_reconcile import (
     _runtime,
 )
 
-# ---------------------------------------------------------------------------
-# Tests: _clear_plan_start_scores_if_queue_empty
-# ---------------------------------------------------------------------------
 
 class TestClearPlanStartScoresIfQueueEmpty:
 
@@ -126,13 +123,8 @@ class TestClearPlanStartScoresIfQueueEmpty:
         )
         result = reconcile_mod._clear_plan_start_scores_if_queue_empty(state, plan)
         assert result is False
-        # Scores not cleared on error
         assert plan["plan_start_scores"]["strict"] == 80.0
 
-
-# ---------------------------------------------------------------------------
-# Tests: _sync_postflight_scan_completion_and_log
-# ---------------------------------------------------------------------------
 
 class TestSyncPostflightScanCompletionAndLog:
 
@@ -165,10 +157,6 @@ class TestSyncPostflightScanCompletionAndLog:
         assert changed is False
         assert plan["refresh_state"] == {}
 
-
-# ---------------------------------------------------------------------------
-# Tests: _refresh_plan_start_baseline
-# ---------------------------------------------------------------------------
 
 class TestRefreshPlanStartBaseline:
 
@@ -224,10 +212,6 @@ class TestRefreshPlanStartBaseline:
         assert plan["plan_start_scores"]["strict"] == 82.0
 
 
-# ---------------------------------------------------------------------------
-# Tests: reconcile_plan_post_scan (full orchestration)
-# ---------------------------------------------------------------------------
-
 class TestReconcilePlanPostScan:
 
     def test_saves_when_superseded_issues_detected(self, monkeypatch):
@@ -268,7 +252,6 @@ class TestReconcilePlanPostScan:
             reconcile_mod, "load_plan",
             lambda _path=None: (_ for _ in ()).throw(OSError("boom")),
         )
-        # Should not raise
         reconcile_mod.reconcile_plan_post_scan(_runtime())
 
     def test_swallows_save_plan_exception(self, monkeypatch):
@@ -283,7 +266,6 @@ class TestReconcilePlanPostScan:
         monkeypatch.setattr(reconcile_mod, "save_plan",
                             lambda p, _path=None: (_ for _ in ()).throw(OSError("disk full")))
 
-        # Should not raise
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
     def test_resurface_claim_is_gated_on_the_save(self, monkeypatch, capsys):
@@ -347,7 +329,6 @@ class TestReconcilePlanPostScan:
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
         assert len(saved) == 1
-        # Scores get seeded because the state has scores and plan_start_scores was empty.
         assert isinstance(saved[0]["plan_start_scores"].get("strict"), float)
         assert saved[0]["refresh_state"]["postflight_scan_completed_at_scan_count"] == 1
 
@@ -594,9 +575,6 @@ class TestReconcilePlanPostScan:
         monkeypatch.setattr(reconcile_mod, "load_plan", mock_load)
         monkeypatch.setattr(reconcile_mod, "save_plan", mock_save)
 
-        # Derivation must be relative to the state file, not to a hardcoded
-        # absolute root: a literal "/project" is unwritable on POSIX runners
-        # and silently maps to a drive-relative "\\project" on Windows.
         state_dir = tmp_path / ".amussis"
         rt = SimpleNamespace(
             state=state,

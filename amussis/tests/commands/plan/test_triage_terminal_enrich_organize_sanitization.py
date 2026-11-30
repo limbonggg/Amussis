@@ -45,9 +45,6 @@ CONTROLS = "\x1b\x07\x7f\x85\u202e\r"
 
 @pytest.fixture(autouse=True)
 def _plain_terminal(monkeypatch) -> None:
-    # ``organize_rendering`` is deliberately absent: it no longer prints at all,
-    # so it has no ``colorize`` to neutralize — every helper there raises its
-    # refusal and the sanitizer runs on the exception message instead.
     for module in (
         enrich_confirmation,
         organize_confirmation,
@@ -78,10 +75,6 @@ def _stage_deps() -> enrich_stage.EnrichStageDeps:
     return enrich_stage.EnrichStageDeps(colorize=lambda text, _color: text)
 
 
-# The four row helpers now RENDER: they return the block that
-# ``_refuse_confirmation_failure`` folds into the refusal message, so nothing
-# reaches stdout. ``_print_stale_ref_warning`` is unchanged advisory output and
-# keeps its own stdout tests below.
 _RENDER_CASES = [
     (
         "_render_underspecified_rows",
@@ -123,8 +116,6 @@ def test_enrich_confirmation_rows_sanitize_inline_values(
     assert rendered == expected
     assert "TAIL" in rendered
     assert issue == before
-    # the rows ride inside the refusal now; a copy on stdout would mean the
-    # caller still gets prose with exit 0.
     assert capsys.readouterr().out == ""
 
 
@@ -206,8 +197,6 @@ def test_enrich_confirmation_keeps_row_and_ref_caps(capsys) -> None:
     enrich_confirmation._print_stale_ref_warning(_issue(stale_refs))
 
     output = capsys.readouterr().out
-    # the underspecified cap of five rows now applies to the rendered block,
-    # which never touches stdout at all
     assert "cluster-4:" in rendered
     assert "cluster-5:" not in rendered
     assert "cluster-4:" not in output
@@ -268,7 +257,6 @@ def test_enrich_stage_rows_sanitize_inline_values_and_keep_inputs_raw(capsys) ->
         CLEAN, f"{CLEAN_PATH}, src/second.py, src/third.py"
     )
     assert "src/fourth.py" not in output
-    # the refusal left stdout for the exception; only the advisory remains
     assert "lack detail or issue_refs" not in output
     assert (underspecified, report) == before
 
@@ -342,7 +330,6 @@ def test_organize_confirmation_rows_sanitize_names_and_paths(monkeypatch, capsys
 
     output = capsys.readouterr().out
     _assert_inline_safe(output)
-    # the enrichment refusal is no longer stdout; the advisories still are
     assert "Cannot confirm" not in output
     assert f"    {CLEAN}: missing description\n" not in output
     assert f"    {CLEAN}: 6 directories — likely grouped by theme, not area\n" in output
@@ -559,8 +546,6 @@ def test_organize_rendering_keeps_canonical_ledger_row_bytes(monkeypatch, capsys
     assert capsys.readouterr().out == ""
 
 
-#: The activity gate's own refusal text, replayed by the patch below so the
-#: blocking case carries a message the assertion can name.
 _ACTIVITY_REFUSAL = (
     "Cannot organize: only 0 cluster operation(s) logged since reflect (need 3+).\n"
     "  Cluster operations (create/add/update/remove) are logged automatically\n"
@@ -618,8 +603,6 @@ def _stub_organize_validation(
     )
 
     def cluster_activity(**_kwargs) -> None:
-        # The gate is ``-> None`` now: it either clears silently or raises. A
-        # patch that returned a falsy value would read as success.
         if not enforce_activity:
             raise refuse_blocked(_ACTIVITY_REFUSAL)
 
@@ -690,7 +673,6 @@ def test_organize_stage_sanitizes_backlog_warning(monkeypatch, capsys) -> None:
 
     output = capsys.readouterr().out
     _assert_inline_safe(output)
-    # the advisory warning keeps stdout; the refusal rides on the exception
     assert output == f"  Warning: Backlog promotion for {CLEAN} was not executed.\n"
     assert "cluster operation(s)" not in output
     assert plan == before

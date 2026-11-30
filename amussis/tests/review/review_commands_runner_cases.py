@@ -191,9 +191,6 @@ class TestCmdReviewPrepareRunnerHelpers:
                 raise RuntimeError("heartbeat callback failed")
 
         def _waits_for_the_heartbeat():
-            # Hold the worker until the heartbeat guard has actually run.  A
-            # fixed sleep lets this test pass whenever no tick lands inside it,
-            # so the non-fatal guard would never be entered.
             deadline = time.monotonic() + 5.0
             while not heartbeats and time.monotonic() < deadline:
                 time.sleep(0.005)
@@ -207,7 +204,6 @@ class TestCmdReviewPrepareRunnerHelpers:
                 heartbeat_seconds=0.02,
             ),
             progress_fn=_heartbeat_only_failure,
-            # Intentionally fragile callback: idx=-1 used by heartbeat is unsupported.
             error_log_fn=lambda idx, exc: {0: []}[idx].append(str(exc)),
         )
 

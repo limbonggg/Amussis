@@ -93,7 +93,6 @@ def test_python_deps_json_payload_uses_canonical_envelope(
     assert "count" in payload
     assert "entries" in payload
     assert payload["count"] == len(payload["entries"]) == 2
-    # Legacy alias: the payload used to carry the file count and nothing else.
     assert payload["files"] == payload["count"]
     most_imported, least_imported = payload["entries"]
     assert most_imported == {
@@ -127,7 +126,6 @@ def test_python_cycles_json_payload_uses_canonical_envelope(
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == len(payload["entries"]) == 1
     assert payload["entries"] == cycles
-    # Legacy alias of "entries": the payload used to carry the cycles here.
     assert payload["cycles"] == payload["entries"]
 
 

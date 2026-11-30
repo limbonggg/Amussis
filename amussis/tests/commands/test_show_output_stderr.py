@@ -26,14 +26,7 @@ from pathlib import Path
 from amussis.app.commands.show.render import write_show_output_file
 from amussis.engine._state.schema import empty_state
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child CLI imports this
-#: checkout rather than any installed ``amussis``.
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-# ---------------------------------------------------------------------------
-# Unit: write_show_output_file
-# ---------------------------------------------------------------------------
 
 
 def test_write_show_output_file_keeps_stdout_empty(tmp_path, capsys) -> None:
@@ -65,13 +58,7 @@ def test_write_show_output_file_leaves_the_payload_bytes_untouched(
     capsys.readouterr()
     raw = out_file.read_text(encoding="utf-8")
     assert raw == json.dumps(payload, indent=2) + "\n"
-    # Canonical serialization: nothing but the payload, re-readable as JSON.
     assert json.loads(raw) == payload
-
-
-# ---------------------------------------------------------------------------
-# Real CLI: stdout vs stderr, captured separately
-# ---------------------------------------------------------------------------
 
 
 def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
@@ -85,8 +72,6 @@ def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
     ):
         env.pop(key, None)
     env["AMUSSIS_ROOT"] = str(root)
-    # Outside ``root``: an operator config inside the scanned tree is ignored
-    # (and warns), which would perturb the channels under test.
     env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
     python_path = [str(REPO_ROOT)]
     if env.get("PYTHONPATH"):
@@ -159,10 +144,8 @@ def test_show_output_puts_the_confirmation_on_stderr(tmp_path) -> None:
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    # Nothing on stdout: no confirmation, no prose at all.
     assert result.stdout == ""
     assert "Wrote" not in result.stdout
-    # The confirmation is a stderr message about the file that was written.
     assert "Wrote 1 issues to" in result.stderr
     assert str(out_file) in result.stderr
 
@@ -186,7 +169,6 @@ def test_show_output_file_holds_the_json_payload(tmp_path) -> None:
 
     raw = out_file.read_text(encoding="utf-8")
     payload = json.loads(raw)
-    # Canonical serialization: ``json.dumps(payload, indent=2) + "\\n"``.
     assert raw == json.dumps(payload, indent=2) + "\n"
     assert payload["query"] == "src/sample.py"
     assert payload["total"] == 1
@@ -203,6 +185,5 @@ def test_show_without_output_still_writes_prose_to_stdout(tmp_path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 open issues matching 'src/sample.py'" in result.stdout
-    # No file was written, so there is no confirmation to report anywhere.
     assert "Wrote" not in result.stdout
     assert "Wrote" not in result.stderr

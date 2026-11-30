@@ -30,8 +30,6 @@ from amussis.engine._state.recovery import (
 )
 from amussis.app.commands.helpers.subjective import print_subjective_followup
 
-# ── rendering.py: print_agent_plan ────────────────────────────────────
-
 
 def test_print_agent_plan_empty_steps(capsys):
     """Empty step list prints nothing."""
@@ -108,9 +106,6 @@ def test_print_agent_plan_living_plan_singular(capsys):
     assert "Living plan active: 1 item ordered" in out
 
 
-# ── rendering.py: print_replacement_groups ────────────────────────────
-
-
 def test_print_replacement_groups_empty(capsys):
     """Empty groups dict prints nothing."""
     print_replacement_groups({}, title="Replacements")
@@ -130,10 +125,9 @@ def test_print_replacement_groups_shows_arrow(capsys):
     groups = {"/a/b.py": [("foo", "bar")]}
     print_replacement_groups(groups, title="Changes:", rel_fn=lambda p: p)
     out = capsys.readouterr().out
-    # The arrow character
     assert "foo" in out
     assert "bar" in out
-    assert "\u2192" in out  # →
+    assert "\u2192" in out
 
 
 def test_print_replacement_groups_sorted_by_filepath(capsys):
@@ -147,9 +141,6 @@ def test_print_replacement_groups_sorted_by_filepath(capsys):
     pos_a = out.index("/a/a.py")
     pos_z = out.index("/z/z.py")
     assert pos_a < pos_z
-
-
-# ── rendering.py: print_ranked_actions ────────────────────────────────
 
 
 def test_print_ranked_actions_empty(capsys):
@@ -210,9 +201,6 @@ def test_print_ranked_actions_tiebreak_by_count(capsys):
     assert out.index("many") < out.index("few")
 
 
-# ── state.py: state_path ─────────────────────────────────────────────
-
-
 def test_state_path_from_explicit_state_arg():
     """Explicit --state argument is used directly.
 
@@ -228,8 +216,6 @@ def test_state_path_from_explicit_state_arg():
     args = SimpleNamespace(state="/custom/.amussis/state.json", lang=None)
     result = state_path(args)
     assert result is not None
-    # Compare as paths: the CLI accepts either separator spelling, and the
-    # resolved Path renders with the platform's native separator.
     assert Path(result) == Path("/custom/.amussis/state.json")
 
 
@@ -338,7 +324,6 @@ def test_state_path_no_args_with_auto_detect(monkeypatch):
         "amussis.app.commands.helpers.state.auto_detect_lang_name",
         lambda _: "typescript",
     )
-    # Disable the sole-state-file fallback so the test exercises auto-detect.
     monkeypatch.setattr(
         "amussis.app.commands.helpers.state._sole_existing_lang_state_file",
         lambda: None,
@@ -392,9 +377,6 @@ def test_state_path_ignores_empty_state_string(monkeypatch):
     result = state_path(SimpleNamespace(state="", lang=None))
     assert result is not None
     assert result.name == "state-python.json"
-
-
-# ── state.py: require_issue_inventory ─────────────────────────────────
 
 
 def test_require_issue_inventory_with_last_scan():
@@ -474,9 +456,6 @@ def test_recover_state_from_saved_plan_rehydrates_queue_and_step_refs():
         == "Recovered review item for a.py: 1234"
     )
     assert recovered["issues"]["concerns::b.ts::5678"]["detector"] == "concerns"
-
-
-# ── subjective.py: print_subjective_followup ──────────────────────────
 
 
 def _make_followup(**overrides) -> SimpleNamespace:

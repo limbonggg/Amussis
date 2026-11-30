@@ -2,8 +2,6 @@
 
 from amussis.languages.typescript.commands import get_detect_commands
 
-# ── get_detect_commands() ─────────────────────────────────────
-
 
 def test_returns_dict():
     """get_detect_commands() returns a dict."""

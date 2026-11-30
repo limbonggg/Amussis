@@ -20,8 +20,6 @@ from amussis.app.commands.scan.reporting.presentation import dimension_bar
 from amussis.base.output.terminal import format_percent_cell, safe_display
 from amussis.intelligence.narrative.headline import compute_headline
 
-# ESC [2J (clear screen), a colour code, BEL, a right-to-left override and an
-# embedded newline: every class of character the sanitizer must neutralise.
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
 _CLEAN = safe_display(_HOSTILE)
 _CANONICAL_NAME = "Naming quality"
@@ -55,10 +53,6 @@ def _subjective_dim_data(name: str, *, checks: int = 10) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# status: render_subjective_dimensions (fixed-width table cell)
-# ---------------------------------------------------------------------------
-
 def _status_subjective_row(name: str) -> str:
     bar = dimension_bar(72.0, colorize_fn=_identity, bar_len=5)
     return (
@@ -86,7 +80,6 @@ def test_status_subjective_cell_sanitizes_hostile_dimension_name(
     out = capsys.readouterr().out
 
     _assert_no_controls(out)
-    # Visible text survives, padded inside the same fixed-width cell.
     assert _status_subjective_row(_CLEAN) in out.splitlines()
     _assert_no_controls(_status_subjective_row(_CLEAN), single_line=True)
     assert _HOSTILE not in out
@@ -103,7 +96,6 @@ def test_status_subjective_cell_renders_canonical_name_identically(
     out = capsys.readouterr().out
 
     assert out.splitlines()[-1] == _status_subjective_row(_CANONICAL_NAME)
-    # Whole padded cell, not a prefix match: ``:<22`` alignment is preserved.
     assert f"  {_CANONICAL_NAME:<22} " in out
 
 
@@ -113,10 +105,6 @@ def test_status_subjective_empty_gate_unchanged(capsys) -> None:
     )
     assert capsys.readouterr().out == ""
 
-
-# ---------------------------------------------------------------------------
-# status: _render_dimension_legend (copy-pasteable --dimensions command)
-# ---------------------------------------------------------------------------
 
 def test_status_legend_sanitizes_stale_dimension_key(monkeypatch, capsys) -> None:
     monkeypatch.setattr(status_render_mod, "colorize", _identity)
@@ -185,10 +173,6 @@ def test_status_legend_backlog_gate_unchanged(monkeypatch, capsys) -> None:
     assert "[stale] = assessment outdated" in out
     assert "--force-review-rerun" not in out
 
-
-# ---------------------------------------------------------------------------
-# scan: show_scorecard_subjective_measures (row names + stale follow-up)
-# ---------------------------------------------------------------------------
 
 def _scan_scorecard_row(name: str) -> str:
     bar = dimension_bar(72.0, colorize_fn=_identity, bar_len=15)
@@ -343,10 +327,6 @@ def test_scan_scorecard_empty_gate_unchanged(capsys) -> None:
     assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# next: _render_subjective_dimension
-# ---------------------------------------------------------------------------
-
 def _next_item(detail: dict) -> dict:
     return {
         "kind": "subjective_dimension",
@@ -398,10 +378,6 @@ def test_next_subjective_dimension_unreadable_score_gate_unchanged(
     assert out.splitlines()[1] == "  Score: n/a"
 
 
-# ---------------------------------------------------------------------------
-# plan: _build_rows summary column (sanitise before truncation)
-# ---------------------------------------------------------------------------
-
 def _queue_item(summary: str) -> dict:
     return {
         "id": "smells::src/x.py::fn",
@@ -421,7 +397,6 @@ def test_plan_queue_summary_sanitizes_hostile_name() -> None:
     _assert_no_controls(cell, single_line=True)
     assert cell == f"Fix {_CLEAN} naming"
     assert "FAKE" in cell
-    # Rendering must not mutate the stored queue item.
     assert item["summary"] == stored
 
 
@@ -438,7 +413,7 @@ def test_plan_queue_summary_truncation_never_cuts_an_escape() -> None:
         item = _queue_item("a" * pad + _HOSTILE + " tail")
         cell = queue_render_mod._build_rows([item])[0][3]
 
-        assert len(cell) == 48  # _truncate remains the length bound
+        assert len(cell) == 48
         _assert_no_controls(cell)
 
 
@@ -446,10 +421,6 @@ def test_plan_queue_rows_empty_gate_unchanged(capsys) -> None:
     assert queue_render_mod._render_queue_rows([], set()) is False
     assert capsys.readouterr().out == ""
 
-
-# ---------------------------------------------------------------------------
-# narrative headline: stagnation points at the stored dimension name
-# ---------------------------------------------------------------------------
 
 def _stagnation_headline(name: str, *, strict_score: float | None = 72.0) -> str | None:
     return compute_headline(

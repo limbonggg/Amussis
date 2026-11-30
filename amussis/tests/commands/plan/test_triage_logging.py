@@ -10,9 +10,6 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
 from amussis.engine.plan_ops import append_log_entry
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_review_issues(*ids: str) -> dict:
     issues = {}
@@ -111,10 +108,6 @@ def _log_actions(plan: dict) -> list[str]:
     return [e.get("action", "") for e in plan.get("execution_log", [])]
 
 
-# ---------------------------------------------------------------------------
-# Observe stage logs entry
-# ---------------------------------------------------------------------------
-
 class TestObserveLogging:
     def test_observe_stage_logs_entry(self, monkeypatch, capsys):
         plan = _plan_with_stages("strategize", confirmed=True)
@@ -140,10 +133,6 @@ class TestObserveLogging:
         assert "triage_observe" in _log_actions(plan)
 
 
-# ---------------------------------------------------------------------------
-# Confirm observe logs entry
-# ---------------------------------------------------------------------------
-
 class TestConfirmObserveLogging:
     def test_confirm_observe_logs_entry(self, monkeypatch, capsys):
         plan = _plan_with_stages("observe")
@@ -157,10 +146,6 @@ class TestConfirmObserveLogging:
         assert "triage_confirm_observe" in _log_actions(plan)
 
 
-# ---------------------------------------------------------------------------
-# Reflect stage logs entry
-# ---------------------------------------------------------------------------
-
 class TestReflectLogging:
     def test_reflect_stage_logs_entry(self, monkeypatch, capsys):
         plan = _plan_with_stages("observe", confirmed=True)
@@ -173,10 +158,6 @@ class TestReflectLogging:
         triage_mod.cmd_plan_triage(args)
         assert "triage_reflect" in _log_actions(plan)
 
-
-# ---------------------------------------------------------------------------
-# Complete logs entry
-# ---------------------------------------------------------------------------
 
 class TestCompleteLogging:
     def test_complete_logs_entry(self, monkeypatch, capsys):

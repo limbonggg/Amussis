@@ -9,16 +9,10 @@ import pytest
 
 from amussis.languages.python.detectors.unused import detect_unused
 
-# The detector falls back to ``python -m ruff`` when no ``ruff`` binary is on
-# PATH, so gate on the detector's real capability -- not on ``which`` alone.
-# Gating on ``which`` skipped this file on a venv that can run it.
 pytestmark = pytest.mark.skipif(
     shutil.which("ruff") is None and importlib.util.find_spec("ruff") is None,
     reason="ruff not installed",
 )
-
-
-# ── Helpers ────────────────────────────────────────────────
 
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
@@ -26,9 +20,6 @@ def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     f = tmp_path / filename
     f.write_text(textwrap.dedent(code))
     return tmp_path
-
-
-# ── Unused import detection ───────────────────────────────
 
 
 class TestUnusedImports:
@@ -76,9 +67,6 @@ class TestUnusedImports:
         assert "_chain" not in names
 
 
-# ── Unused variable detection ─────────────────────────────
-
-
 class TestUnusedVars:
     def test_unused_var_detected(self, tmp_path):
         path = _write_py(
@@ -107,9 +95,6 @@ class TestUnusedVars:
         assert "used_var" not in names
 
 
-# ── Category filtering ────────────────────────────────────
-
-
 class TestCategoryFilter:
     def test_all_category(self, tmp_path):
         path = _write_py(
@@ -124,7 +109,6 @@ class TestCategoryFilter:
         )
         entries, _ = detect_unused(path, category="all")
         categories = {e["category"] for e in entries}
-        # Both imports and vars should be present
         assert "imports" in categories
         assert "vars" in categories
 
@@ -159,9 +143,6 @@ class TestCategoryFilter:
         assert categories <= {"vars"}
 
 
-# ── Output structure ──────────────────────────────────────
-
-
 class TestOutputStructure:
     def test_entry_keys(self, tmp_path):
         path = _write_py(
@@ -179,9 +160,6 @@ class TestOutputStructure:
             assert "line" in e
             assert "name" in e
             assert "category" in e
-
-
-# ── Clean code ────────────────────────────────────────────
 
 
 class TestInitReexportFiltering:

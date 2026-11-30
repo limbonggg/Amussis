@@ -637,8 +637,6 @@ def test_reflect_submission_preserves_evidence_diagnostic_layout(
 
     assert excinfo.value.exit_code == 2
     refusal = str(excinfo.value)
-    # Byte-exact canonical layout, minus the stdout print framing the refusal
-    # no longer needs.
     assert refusal == expected
     assert not any(control in refusal for control in _CONTROLS)
     assert capsys.readouterr().out == ""

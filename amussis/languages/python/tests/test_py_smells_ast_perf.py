@@ -28,5 +28,4 @@ def test_ast_smell_dispatch_runtime_budget():
     detect_ast_smells("perf_sample.py", source, smell_counts)
     elapsed = time.perf_counter() - start
 
-    # Coarse guard against accidental super-linear regressions.
     assert elapsed < 5.0

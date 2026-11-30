@@ -29,19 +29,14 @@ from amussis.languages._framework.treesitter import (
     is_available,
 )
 
-# Plugin discovery has to run before the parametrizations below are built.
 load_all()
 
 pytestmark = pytest.mark.skipif(
     not is_available(), reason="tree-sitter-language-pack not installed"
 )
 
-# Specs whose grammar exposes no import query: the shared bundle never
-# registers an unused-imports phase for them, so reporting one missing is a
-# false alarm on any host.
 NO_IMPORT_QUERY_LANGS = ("swift", "nim", "powershell", "clojure", "gdscript")
 
-# ── Published labels vs. what the factories register ─────────
 
 @pytest.mark.parametrize("name", sorted(TREESITTER_SPECS))
 def test_published_labels_equal_the_phases_the_bundle_registers(name):
@@ -49,7 +44,6 @@ def test_published_labels_equal_the_phases_the_bundle_registers(name):
     expected = tuple(phase.label for phase in all_treesitter_phases(name))
     assert registered_spec_phase_labels(name) == expected
 
-# ── Provisioned host: no phase is reported missing that never applies ──
 
 @pytest.mark.parametrize("lang", NO_IMPORT_QUERY_LANGS)
 def test_capability_report_never_names_unused_imports_for_specs_without_imports(lang):

@@ -73,10 +73,6 @@ def _render_show(monkeypatch, capsys, snippet: str) -> str:
     return capsys.readouterr().out
 
 
-# ---------------------------------------------------------------------------
-# A1: safe_block keeps layout, replaces every non-printable except \n and \t
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("hostile", HOSTILE_BYTES)
 def test_safe_block_turns_each_hostile_char_into_one_space(hostile: str) -> None:
     assert terminal_mod.safe_block(f"x{hostile}y") == "x y"
@@ -104,13 +100,8 @@ def test_safe_block_does_not_collapse_cap_or_trim() -> None:
     long_line = "x" * 500
     text = "  " + long_line + "  \n" + ESC + ESC + "  \n"
 
-    # Each hostile char is its own space; the 500-char line is untouched.
     assert terminal_mod.safe_block(text) == "  " + long_line + "  \n    \n"
 
-
-# ---------------------------------------------------------------------------
-# A2: both snippet print sites scrub hostile bytes, keep gutter and newlines
-# ---------------------------------------------------------------------------
 
 def test_next_snippet_spaces_out_hostile_bytes(monkeypatch, capsys) -> None:
     out = _render_next(monkeypatch, capsys, HOSTILE_SNIPPET)
@@ -133,10 +124,6 @@ def test_show_snippet_spaces_out_hostile_bytes(monkeypatch, capsys) -> None:
     assert EXPECTED_HOSTILE_LINE in lines
     assert INDENTED_LINE in lines
 
-
-# ---------------------------------------------------------------------------
-# A3: a canonical excerpt is byte-identical at both sites
-# ---------------------------------------------------------------------------
 
 def test_next_canonical_snippet_byte_identical(monkeypatch, capsys) -> None:
     out = _render_next(monkeypatch, capsys, CANONICAL_SNIPPET)

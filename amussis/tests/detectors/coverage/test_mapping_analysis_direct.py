@@ -9,8 +9,6 @@ from types import SimpleNamespace
 
 import amussis.engine.detectors.coverage.mapping_analysis as analysis_mod
 
-# Synthetic project root used by the index-building tests. Normalised so the
-# literal matches the native form the module derives via ``project_root + os.sep``.
 _REPO_ROOT = os.path.normpath("/repo")
 
 

@@ -79,9 +79,6 @@ def _gap(text: str) -> str:
     assert match, f"no strict gap printed in: {text}"
     return match.group(1)
 
-# ---------------------------------------------------------------------------
-# rebuild_strict_dimension_payload — the strict channel the focus line reads
-# ---------------------------------------------------------------------------
 
 def test_rebuild_refuses_a_perfect_score_rounding_minted():
     """A stored strict of 100.0 the findings cannot reproduce is not blessed.
@@ -94,8 +91,6 @@ def test_rebuild_refuses_a_perfect_score_rounding_minted():
     with the stored 100.0, and abstains.
     """
     state = _state(*(("wontfix",) * 3), potential=10000)
-    # The writer stores the display value, so this state is the control: the
-    # defect needs a stored strict that rounding minted.
     assert state["dimension_scores"][DIMENSION]["strict"] == 99.9
 
     legacy = _legacy_payload(state)
@@ -133,15 +128,8 @@ def test_rebuild_keeps_reproducing_an_exact_measurement():
     assert rebuilt["failing"] == stored["strict_failing"]
     assert rebuilt["detectors"] == stored["strict_detectors"]
 
-# ---------------------------------------------------------------------------
-# integrity_report vs agent_context — one number, one derivation
-# ---------------------------------------------------------------------------
 
 def _integrity_state() -> dict:
-    # 6 wontfix of 6 actionable: the section shows and prints the gap. The
-    # scores are stored aggregates: 99.958 is what the writer kept, and it
-    # displays 99.9 — so the gap a reader can reproduce is 7.0, not the raw
-    # difference 7.1.
     return {
         "stats": {
             "open": 0,
@@ -204,18 +192,13 @@ def test_strict_gap_defaults_agree_when_no_score_was_measured(capsys):
 
     assert integrity_gap == agent_gap == "0.0"
 
-# ---------------------------------------------------------------------------
-# _carried_score — a carried payload conforms to the stored convention
-# ---------------------------------------------------------------------------
 
 def test_carried_score_conforms_to_the_display_rounding():
     """A carried 99.96 is republished as the 99.9 every renderer displays."""
     assert _carried_score(99.96) == 99.9
-    # Conforming values are untouched: the rounding is idempotent.
     assert _carried_score(40.0) == 40.0
     assert _carried_score(100.0) == 100.0
     assert _carried_score(0.0) == 0.0
-    # The documented absent and corrupt defaults are unchanged.
     assert _carried_score(None) == 0.0
     assert _carried_score(500) == 0.0
 
@@ -243,8 +226,6 @@ def test_carried_forward_dimension_republishes_display_rounded_scores():
     assert carried["carried_forward"] is True
     assert carried["score"] == carried["strict"] == carried["verified_strict_score"] == 99.9
 
-    # ``save_state`` re-runs the carry through ``normalize_and_repair``, so a
-    # second application is routine and must not drift.
     carried_again = _carried_forward_dimension(carried)
     assert (
         carried_again["score"]
@@ -264,8 +245,6 @@ def test_carried_scores_aggregate_from_the_stored_value():
     carried = state["dimension_scores"]["File health"]
     assert carried["carried_forward"] is True
     assert carried["score"] == 99.9
-    # The breakdown over the same structure reproduces the aggregate, so the
-    # stored payload and the headline tell one story.
     assert state["overall_score"] == pytest.approx(
         compute_health_breakdown(state["dimension_scores"])["overall_score"]
     )

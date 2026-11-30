@@ -33,9 +33,6 @@ CONCERN_PEER_ID = "concerns::design::wide_interface"
 PLAIN_IDS = ("unused::alpha", "unused::beta")
 PLAIN_ID = PLAIN_IDS[0]
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _corrupt_meta_plan() -> dict:
     """Persisted protection record present but unusable (wrong entry type)."""
@@ -106,9 +103,6 @@ def _concern_pair() -> dict[str, dict]:
 def _plain_pair() -> dict[str, dict]:
     return {fid: _issue(fid, "unused") for fid in PLAIN_IDS}
 
-# ---------------------------------------------------------------------------
-# _evictable_auto_cluster_issue_ids
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("plan_factory", CORRUPT_PLAN_FACTORIES)
 def test_corrupt_record_keeps_review_ids_out_of_eviction(plan_factory):
@@ -122,9 +116,6 @@ def test_corrupt_record_keeps_review_ids_out_of_eviction(plan_factory):
 
     assert evictable == {PLAIN_ID}
 
-# ---------------------------------------------------------------------------
-# _sync_active_auto_cluster_queue_membership
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("plan_factory", CORRUPT_PLAN_FACTORIES)
 def test_corrupt_record_keeps_review_ids_out_of_active_queue(plan_factory):
@@ -138,9 +129,6 @@ def test_corrupt_record_keeps_review_ids_out_of_active_queue(plan_factory):
 
     assert plan["queue_order"] == [PLAIN_ID]
 
-# ---------------------------------------------------------------------------
-# auto_cluster_sync_issue.sync_issue_clusters
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("plan_factory", CORRUPT_PLAN_FACTORIES)
 def test_corrupt_record_keeps_review_ids_out_of_new_clusters(plan_factory):
@@ -154,16 +142,11 @@ def test_corrupt_record_keeps_review_ids_out_of_new_clusters(plan_factory):
         plan, issues, clusters, existing_by_key, active_auto_keys, NOW
     )
 
-    # Both review-shaped groups would have reached the minimum cluster size
-    # pre-fix; only the mechanical pair may still cluster.
     assert set(clusters) == {"auto/unused"}
     assert set(clusters["auto/unused"]["issue_ids"]) == set(PLAIN_IDS)
     assert active_auto_keys == {"auto::unused"}
     assert set(plan["overrides"]) == set(PLAIN_IDS)
 
-# ---------------------------------------------------------------------------
-# _repair_ghost_cluster_refs — over-approximation would INVERT here
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("plan_factory", CORRUPT_PLAN_FACTORIES)
 def test_corrupt_record_preserves_override_ref_to_existing_cluster(plan_factory):
@@ -222,9 +205,6 @@ def test_corrupt_record_still_clears_refs_to_missing_clusters(plan_factory):
     assert repaired == 1
     assert plan["overrides"][REVIEW_ID]["cluster"] is None
 
-# ---------------------------------------------------------------------------
-# Readable record: behaviour is unchanged
-# ---------------------------------------------------------------------------
 
 def _readable_plan(protected: list[str]) -> dict:
     plan = empty_plan()

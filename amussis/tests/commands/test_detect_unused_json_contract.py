@@ -97,8 +97,6 @@ def test_human_and_json_agree_on_the_project_relative_path(
     assert code == 0, human_err
     assert "Unused symbols: 1" in human
     assert "src/app.py:1  imports: os" in human
-    # The human channel never showed the linter's absolute spelling, and the
-    # machine channel must not either.
     absolute = str(project / "src" / "app.py")
     assert absolute not in human
 
@@ -116,7 +114,5 @@ def test_human_and_json_agree_on_the_project_relative_path(
         "name": "os",
         "category": "imports",
     }
-    # The agreement is the contract: the path the JSON reports is the path
-    # the human line printed.
     assert f"  {entry['file']}:{entry['line']}  " in human
     assert absolute not in out

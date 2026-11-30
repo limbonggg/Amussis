@@ -66,15 +66,12 @@ class TestReviewIssuesExcludedFromScoring:
         """Open review issues don't change objective/strict scores."""
         potentials = {"unused": 100, "review": 10}
 
-        # No review issues
         baseline = compute_score_bundle({}, potentials)
 
-        # Add open review issues
         review_f = _issue("review", confidence="high", file=".")
         review_f["detail"] = {"holistic": True, "dimension": "naming_quality"}
         result = compute_score_bundle(_issues_dict(review_f), potentials)
 
-        # Scores should be identical — review issues don't affect scoring
         assert result.overall_score == baseline.overall_score
         assert result.strict_score == baseline.strict_score
         assert result.objective_score == baseline.objective_score
@@ -193,5 +190,4 @@ class TestReviewIssuesExcludedFromScoring:
             {}, potentials, subjective_assessments=assessments_high
         )
 
-        # Higher assessment → higher overall score
         assert result_high.overall_score > result_low.overall_score

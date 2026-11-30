@@ -26,10 +26,6 @@ from amussis.engine._plan.skip_policy import (
     skip_kind_state_status,
 )
 
-# ---------------------------------------------------------------------------
-# Schema: IssueDisposition exists and is well-typed
-# ---------------------------------------------------------------------------
-
 
 def test_issue_disposition_type_exists():
     """IssueDisposition is importable and has expected fields."""
@@ -46,11 +42,6 @@ def test_issue_disposition_type_exists():
     assert d["decision_source"] == "reflect"
 
 
-# ---------------------------------------------------------------------------
-# resolve_short_hash_to_full_id: collision-aware resolution
-# ---------------------------------------------------------------------------
-
-
 class TestResolveShortHash:
     def test_direct_match(self):
         valid = {"review::complexity::abcd1234"}
@@ -61,7 +52,6 @@ class TestResolveShortHash:
         assert resolve_short_hash_to_full_id("abcd1234", valid) == "review::complexity::abcd1234"
 
     def test_ambiguous_short_hash_returns_none(self):
-        # Two IDs with the same short hash
         valid = {
             "review::complexity::abcd1234",
             "review::naming::abcd1234",
@@ -71,11 +61,6 @@ class TestResolveShortHash:
     def test_unknown_hash_returns_none(self):
         valid = {"review::complexity::abcd1234"}
         assert resolve_short_hash_to_full_id("deadbeef", valid) is None
-
-
-# ---------------------------------------------------------------------------
-# cascade_clear_dispositions
-# ---------------------------------------------------------------------------
 
 
 class TestCascadeClearDispositions:
@@ -108,14 +93,11 @@ class TestCascadeClearDispositions:
             }
         }
         cascade_clear_dispositions(meta, "reflect")
-        # Verdicts preserved
         assert meta["issue_dispositions"]["id1"]["verdict"] == "genuine"
         assert meta["issue_dispositions"]["id1"]["verdict_reasoning"] == "real"
-        # Decisions cleared
         assert "decision" not in meta["issue_dispositions"]["id1"]
         assert "target" not in meta["issue_dispositions"]["id1"]
         assert "decision_source" not in meta["issue_dispositions"]["id1"]
-        # Observe-auto decisions are preserved because reflect does not own them.
         assert meta["issue_dispositions"]["id2"]["verdict"] == "false positive"
         assert meta["issue_dispositions"]["id2"]["decision"] == "skip"
         assert meta["issue_dispositions"]["id2"]["target"] == "fp"
@@ -146,11 +128,6 @@ class TestCascadeClearDispositions:
         assert meta["issue_dispositions"] == {}
 
 
-# ---------------------------------------------------------------------------
-# Auto-skip on observe confirmation
-# ---------------------------------------------------------------------------
-
-
 class _FakeServices:
     def __init__(self):
         self.saved = False
@@ -177,10 +154,8 @@ class TestAutoSkip:
         assert plan["skipped"]["id1"]["kind"] == "triage_observe_auto"
         assert plan["skipped"]["id1"]["reason"] == "false positive"
         assert "id2" not in plan["skipped"]
-        # id1 removed from queue
         assert "id1" not in plan["queue_order"]
         assert "id2" in plan["queue_order"]
-        # Disposition updated
         assert meta["issue_dispositions"]["id1"]["decision"] == "skip"
         assert meta["issue_dispositions"]["id1"]["decision_source"] == "observe_auto"
 
@@ -206,7 +181,7 @@ class TestAutoSkip:
 
         services = _FakeServices()
         count = _apply_observe_auto_skips(plan, meta, services)
-        assert count == 0  # Already skipped
+        assert count == 0
 
     def test_actionability_verdicts_not_auto_skipped(self):
         plan = empty_plan()
@@ -232,12 +207,7 @@ class TestAutoSkip:
         count = _undo_observe_auto_skips(plan, meta)
         assert count == 1
         assert "id1" not in plan["skipped"]
-        assert "id2" in plan["skipped"]  # Not touched
-
-
-# ---------------------------------------------------------------------------
-# Skip policy: triage_observe_auto kind
-# ---------------------------------------------------------------------------
+        assert "id2" in plan["skipped"]
 
 
 def test_triage_observe_auto_in_valid_kinds():
@@ -250,11 +220,6 @@ def test_triage_observe_auto_no_attestation():
 
 def test_triage_observe_auto_state_status():
     assert skip_kind_state_status("triage_observe_auto") == "false_positive"
-
-
-# ---------------------------------------------------------------------------
-# Organize validates against dispositions
-# ---------------------------------------------------------------------------
 
 
 class TestOrganizeDispositionValidation:
@@ -285,7 +250,6 @@ class TestOrganizeDispositionValidation:
 
     def test_mismatch_detected(self):
         plan = empty_plan()
-        # id1 should be in cluster but isn't
         meta = plan["epic_triage_meta"]
         meta["issue_dispositions"] = {
             "id1": {"verdict": "genuine", "decision": "cluster", "target": "my-cluster", "decision_source": "reflect"},
@@ -298,7 +262,7 @@ class TestOrganizeDispositionValidation:
         plan = empty_plan()
         meta = plan["epic_triage_meta"]
         meta["issue_dispositions"] = {
-            "id1": {"verdict": "genuine"},  # No decision yet
+            "id1": {"verdict": "genuine"},
         }
         assert validate_organize_against_dispositions(plan=plan) == []
 
@@ -322,15 +286,9 @@ class TestOrganizeDispositionValidation:
         assert plan == before
 
 
-# ---------------------------------------------------------------------------
-# Auto-skip verdicts taxonomy
-# ---------------------------------------------------------------------------
-
-
 def test_auto_skip_verdicts_are_validity_only():
     """Only validity verdicts (false positive, exaggerated) trigger auto-skip."""
     assert _AUTO_SKIP_VERDICTS == frozenset({"false positive", "exaggerated"})
-    # Actionability verdicts should NOT be in auto-skip
     assert "over engineering" not in _AUTO_SKIP_VERDICTS
     assert "not worth it" not in _AUTO_SKIP_VERDICTS
     assert "genuine" not in _AUTO_SKIP_VERDICTS

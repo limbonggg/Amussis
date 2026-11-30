@@ -13,10 +13,6 @@ from amussis.app.commands.status.summary import (
     score_summary_lines,
 )
 
-# ---------------------------------------------------------------------------
-# Module-level sanity — minimal behavioral checks
-# ---------------------------------------------------------------------------
-
 
 class TestStatusModuleSanity:
     """Verify the module exports work with minimal inputs."""
@@ -61,7 +57,6 @@ class TestStatusModuleSanity:
         assert "80.0" in text
         assert "75.0" in text
         assert style == "bold"
-        # Score legend lines
         assert "Score guide:" in lines[1][0]
         assert "north star" in lines[2][0]
 
@@ -90,11 +85,6 @@ class TestStatusModuleSanity:
         assert "open (in-scope): 1" in out
         assert "open (out-of-scope carried): 1" in out
         assert "open (global): 2" in out
-
-
-# ---------------------------------------------------------------------------
-# show_structural_areas
-# ---------------------------------------------------------------------------
 
 
 class TestShowStructuralAreas:
@@ -133,7 +123,6 @@ class TestShowStructuralAreas:
             }
         }
         show_structural_areas(state)
-        # All files in same area "src/area" -> should not print
         assert capsys.readouterr().out == ""
 
     def test_output_when_multiple_areas(self, capsys):

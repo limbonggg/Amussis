@@ -77,13 +77,10 @@ def test_sql_phase_reaches_migrations_through_the_real_feed(project):
     assert issue["file"] == "supabase/migrations/0001_init.sql"
     assert issue["detail"]["line"] == 1
     assert issue["zone"] == "production"
-    # The phase charges nothing: _run_phases merges potentials with dict.update,
-    # so any {"security": n} here would overwrite the shared phase's denominator.
     assert potentials == {}
 
     kinds = {i["detail"]["kind"] for i in issues}
     assert "scan_read_error" not in kinds
-    # SQL text must only trigger SQL-grammar checks, never TypeScript rules.
     leaked = kinds - {"rls_bypass_views"}
     assert not leaked, f"SQL content reached TypeScript-only rules: {leaked}"
 
@@ -96,9 +93,6 @@ def test_second_scan_finds_new_migration_and_never_touches_the_shared_cache(
     lang_run = make_lang_run(cfg)
     phase = _sql_phase(cfg)
 
-    # A stale shared-security payload. The SQL phase must neither consult nor
-    # mutate the shared detector cache: if it did, this seeded payload could
-    # suppress the finding.
     lang_run.review_cache["detectors"] = {
         "typescript": {
             "security": {

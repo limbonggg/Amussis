@@ -19,9 +19,6 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
     return p
 
 
-# ── detect_prop_interface_bloat ──────────────────────────────
-
-
 class TestDetectPropInterfaceBloat:
     def test_detects_bloated_props_interface(self, tmp_path):
         """Interface with >14 props is flagged."""
@@ -112,7 +109,6 @@ class TestDetectPropInterfaceBloat:
             (f"interface TestProps {{\n{real_props}\n{comments}\n}}\n"),
         )
         entries, _ = detect_prop_interface_bloat(tmp_path)
-        # Should only count the 10 real props, not the 10 comments
         assert len(entries) == 0
 
     def test_results_sorted_by_prop_count_descending(self, tmp_path):

@@ -25,9 +25,6 @@ def _parse(content: str) -> ast.Module:
     return ast.parse(content)
 
 
-# ── _is_dict_str_any ─────────────────────────────────────
-
-
 class TestIsDictStrAny:
     """Detect dict[str, Any] annotations in AST nodes."""
 
@@ -57,9 +54,6 @@ class TestIsDictStrAny:
         assert _is_dict_str_any(fn.args.args[0].annotation) is False
 
 
-# ── _guess_alternative ───────────────────────────────────
-
-
 class TestGuessAlternative:
 
     def test_exact_match(self):
@@ -73,9 +67,6 @@ class TestGuessAlternative:
 
     def test_empty_dict_names(self):
         assert _guess_alternative("config", set()) is None
-
-
-# ── _find_dict_any_annotations ───────────────────────────
 
 
 class TestFindDictAnyAnnotations:
@@ -167,9 +158,6 @@ class TestFindDictAnyAnnotations:
         assert _find_dict_any_annotations({}, set()) == []
 
 
-# ── _collect_enum_defs ───────────────────────────────────
-
-
 class TestCollectEnumDefs:
 
     def test_str_enum_collected(self):
@@ -181,7 +169,6 @@ class TestCollectEnumDefs:
         )
         trees = {"/fake/enums.py": _parse(content)}
         defs = _collect_enum_defs(trees)
-        # Keyed by (file, name) tuple
         key = next(k for k in defs if k[1] == "Status")
         assert defs[key]["members"]["ACTIVE"] == "active"
         assert defs[key]["members"]["INACTIVE"] == "inactive"
@@ -244,9 +231,6 @@ class TestCollectEnumDefs:
         assert len(status_keys) == 2
 
 
-# ── _find_enum_bypass ────────────────────────────────────
-
-
 class TestFindEnumBypass:
 
     def test_string_comparison_matching_enum_value_detected(self):
@@ -262,7 +246,6 @@ class TestFindEnumBypass:
         }
         defs = _collect_enum_defs(trees)
         results = _find_enum_bypass(trees, defs)
-        # Should find the bypass in usage.py
         usage_hits = [r for r in results if "usage" in r["file"]]
         assert len(usage_hits) >= 1
         assert usage_hits[0]["enum_name"] == "Status"
@@ -299,7 +282,6 @@ class TestFindEnumBypass:
         }
         defs = _collect_enum_defs(trees)
         results = _find_enum_bypass(trees, defs)
-        # Only the enum definition file might match (comparing with its own value)
         usage_hits = [r for r in results if "usage" in r["file"]]
         assert usage_hits == []
 
@@ -373,9 +355,6 @@ class TestFindEnumBypass:
         assert usage_hits == []
 
 
-# ── _census_type_strategies ──────────────────────────────
-
-
 class TestCensusTypeStrategies:
 
     def test_typed_dict_classified(self):
@@ -435,7 +414,6 @@ class TestCensusTypeStrategies:
         content = "class Foo:\n    bar: int = 42\n"
         trees = {"/fake/mod.py": _parse(content)}
         census = _census_type_strategies(trees)
-        # Regular class matches none of the strategies
         assert census == {}
 
     def test_multiple_strategies_in_one_file(self):

@@ -71,15 +71,12 @@ def _make_triage_input(
     )
 
 
-# ---------- Stage prompts ----------
-
-
 def test_build_observe_prompt(tmp_path: Path) -> None:
     si = _make_triage_input()
     prompt = build_stage_prompt("observe", si, {}, repo_root=tmp_path)
     assert "OBSERVE" in prompt
     assert "amussis plan triage --stage observe" in prompt
-    assert "src/foo0.ts" in prompt  # issue data included
+    assert "src/foo0.ts" in prompt
 
 
 def test_build_reflect_prompt_includes_prior(tmp_path: Path) -> None:
@@ -476,9 +473,6 @@ def test_build_organize_prompt_output_only_omits_mutating_cli_instructions(tmp_p
     assert "amussis plan skip --permanent" not in prompt
 
 
-# ---------- Stage validation ----------
-
-
 def _plan_with_stages(**kwargs: dict) -> dict:
     """Create a plan with triage stages."""
     stages = dict(kwargs)
@@ -513,7 +507,6 @@ def test_validate_observe_short_report(tmp_path: Path) -> None:
 
 
 def test_validate_observe_ok(tmp_path: Path) -> None:
-    # Report needs verdict entries when triage_input has hex IDs; use non-hex IDs to skip evidence parsing
     plan = _plan_with_stages(observe={"report": "x" * 150, "cited_ids": ["a", "b", "c", "d", "e"], "issue_count": 10})
     ok, msg = validate_stage("observe", plan, {}, tmp_path)
     assert ok, msg
@@ -795,9 +788,6 @@ def test_validate_sense_check_ignores_out_of_scope_clusters_for_frozen_triage(tm
     assert ok, msg
 
 
-# ---------- Underspecified steps (AND→OR fix) ----------
-
-
 def test_underspecified_catches_refs_but_no_detail(tmp_path: Path) -> None:
     """A step with issue_refs but no detail should be caught."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
@@ -817,7 +807,7 @@ def test_underspecified_catches_refs_but_no_detail(tmp_path: Path) -> None:
     results = _underspecified_steps(plan)
     assert len(results) == 1
     assert results[0][0] == "c1"
-    assert results[0][1] == 1  # 1 bare step
+    assert results[0][1] == 1
 
 
 def test_underspecified_catches_detail_but_no_refs(tmp_path: Path) -> None:
@@ -865,9 +855,6 @@ def test_underspecified_passes_complete_step() -> None:
     assert results == []
 
 
-# ---------- Vague detail flags missing detail ----------
-
-
 def test_vague_detail_flags_missing_detail(tmp_path: Path) -> None:
     """A step with no detail at all should be flagged as vague."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
@@ -910,9 +897,6 @@ def test_vague_detail_flags_empty_string_detail(tmp_path: Path) -> None:
     assert len(results) == 1
 
 
-# ---------- Auto attestation ----------
-
-
 def test_auto_attestation_observe() -> None:
     si = _make_triage_input()
     plan = {}
@@ -938,9 +922,6 @@ def test_auto_attestation_organize_zero_issue_batch() -> None:
     att = build_auto_attestation("organize", {"clusters": {}}, si)
     assert len(att) >= 80
     assert "zero open review issues" in att.lower()
-
-
-# ---------- Completion validation ----------
 
 
 def test_validate_completion_missing_stages(tmp_path: Path) -> None:
@@ -1109,9 +1090,6 @@ def test_validate_stage_sense_check_allows_zero_issue_noop(tmp_path: Path) -> No
     assert msg == ""
 
 
-# ---------- Sense-check prompts ----------
-
-
 def test_sense_check_prompt_includes_cluster_data(tmp_path: Path) -> None:
     """Content prompt should include cluster steps, issue refs, and repo root."""
     from amussis.app.runners.triage.stage_prompts import (
@@ -1177,9 +1155,6 @@ def test_sense_check_structure_prompt_includes_clusters(tmp_path: Path) -> None:
     assert "SHARED FILES" in prompt
     assert "CIRCULAR DEPS" in prompt
     assert "Do NOT add cascade steps that point at speculative future files" in prompt
-
-
-# ---------- Sense-check validation ----------
 
 
 def test_sense_check_validation_reruns_enrich_checks(tmp_path: Path) -> None:
@@ -1291,9 +1266,6 @@ def test_sense_check_stage_in_pipeline_order() -> None:
     assert enrich_idx < sense_idx < commit_idx
 
 
-# ---------- Plan lock ----------
-
-
 def test_plan_lock_prevents_concurrent_writes(tmp_path: Path) -> None:
     """plan_lock should serialize access via file locking."""
     import threading
@@ -1307,12 +1279,11 @@ def test_plan_lock_prevents_concurrent_writes(tmp_path: Path) -> None:
     barrier = threading.Barrier(2)
 
     def worker(value: int) -> None:
-        barrier.wait()  # ensure both threads start ~simultaneously
+        barrier.wait()
         with plan_lock(plan_file):
-            # If locking works, only one thread is in here at a time
             current = len(results)
             results.append(value)
-            assert len(results) == current + 1  # no interleaving
+            assert len(results) == current + 1
 
     t1 = threading.Thread(target=worker, args=(1,))
     t2 = threading.Thread(target=worker, args=(2,))
@@ -1322,9 +1293,6 @@ def test_plan_lock_prevents_concurrent_writes(tmp_path: Path) -> None:
     t2.join(timeout=5)
 
     assert sorted(results) == [1, 2]
-
-
-# ---------- Triage codex runner ----------
 
 
 def test_run_triage_stage_defaults_to_text_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

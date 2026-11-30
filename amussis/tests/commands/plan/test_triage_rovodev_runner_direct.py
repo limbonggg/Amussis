@@ -43,7 +43,7 @@ def test_run_triage_stage_rovodev_delegates_to_run_rovodev_batch(
     """The triage runner forwards real prompts to the rovodev batch runner."""
     output_file = tmp_path / "out.txt"
     log_file = tmp_path / "out.log"
-    output_file.write_text("ok")  # so the default validate_output_fn passes
+    output_file.write_text("ok")
 
     with patch.object(
         rovodev_runner_mod,
@@ -65,8 +65,6 @@ def test_run_triage_stage_rovodev_delegates_to_run_rovodev_batch(
     assert call_kwargs["prompt"] == "evaluate clarity"
     assert call_kwargs["output_file"] == output_file
     assert call_kwargs["log_file"] == log_file
-    # The default validator must be the runner's own output-file check, not a
-    # placeholder that would accept any file.
     assert call_kwargs["deps"].validate_output_fn is rovodev_runner_mod._output_file_has_text
 
 
@@ -127,7 +125,6 @@ def test_run_rovodev_pipeline_overrides_then_restores_runner(tmp_path: Path) -> 
 
     assert captured["runner"] is rovodev_runner_mod.run_triage_stage_rovodev
     assert captured["label"] == "rovodev"
-    # The wrapper must restore the previous module-level state.
     assert override_mod._STAGE_RUNNER_OVERRIDE is sentinel_state_before_runner
     assert override_mod._RUNNER_NAME_OVERRIDE is sentinel_state_before_label
 
@@ -235,16 +232,12 @@ def test_active_stage_runner_propagates_override_to_observe_and_sense() -> None:
         run_triage_stage as codex_default,
     )
 
-    # Both sub-runners must consult the central registry (not the codex
-    # default directly).
     assert observe_mod.active_stage_runner is override_mod.active_stage_runner
     assert sense_mod.active_stage_runner is override_mod.active_stage_runner
 
-    # Default behaviour: no override → codex stage runner.
     assert override_mod._STAGE_RUNNER_OVERRIDE is None
     assert override_mod.active_stage_runner() is codex_default
 
-    # With override installed: the active runner is the override.
     sentinel = object()
     override_mod.set_stage_runner_override(sentinel, "rovodev")
     try:

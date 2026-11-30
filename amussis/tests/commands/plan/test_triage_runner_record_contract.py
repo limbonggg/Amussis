@@ -254,7 +254,6 @@ class TestParallelRecordRefusal:
             self._parallel_context(tmp_path, run_log),
             handlers={"observe": handler},
             dependencies=_dependencies(tmp_path),
-            # the parallel path never re-reads the plan, so no load_plan assertion here
         )
 
         assert result.status == "ready"

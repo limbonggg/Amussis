@@ -25,8 +25,6 @@ from pathlib import Path
 from amussis.engine._state.schema import empty_state
 from amussis.intelligence.review.dimensions.data import scored_dimensions_for_lang
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child imports this
-#: checkout rather than whatever ``amussis`` happens to be installed.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 _ATTEST = (
@@ -115,12 +113,8 @@ def test_prepare_refuses_unknown_dimension(tmp_path: Path) -> None:
     )
     valid = _refusal_valid_set(result.stderr)
     assert "naming_quality" in valid
-    # Neither name is a shipped dimension any more; the refusal must not
-    # invent them in the valid set.
     assert "comment_quality" not in valid
     assert "authorization_coherence" not in valid
-    # Non-vacuous: the valid-pair test proves a successful prepare creates
-    # both artifacts in this same fixture factory.
     assert not (root / ".amussis" / "query.json").exists()
     assert not (root / ".amussis" / "review_packets").exists()
 
@@ -145,8 +139,6 @@ def test_prepare_refuses_a_name_without_a_shipped_dimension(tmp_path: Path) -> N
     )
     valid = _refusal_valid_set(result.stderr)
     assert "comment_quality" not in valid
-    # Non-vacuous: the valid-pair test proves a successful prepare creates
-    # both artifacts in this same fixture factory.
     assert not (root / ".amussis" / "query.json").exists()
     assert not (root / ".amussis" / "review_packets").exists()
 
@@ -165,8 +157,6 @@ def test_prepare_refuses_mixed_valid_and_unknown_dimensions(tmp_path: Path) -> N
     assert "custom_house_style" in invalid_section
     assert "naming_quality" not in invalid_section
     assert "naming_quality" in _refusal_valid_set(result.stderr)
-    # Non-vacuous: the valid-pair test proves a successful prepare creates
-    # both artifacts in this same fixture factory.
     assert not (root / ".amussis" / "query.json").exists()
     assert not (root / ".amussis" / "review_packets").exists()
 
@@ -217,7 +207,6 @@ def test_prepare_accepts_noncanonical_spelling_of_scored_dimension(
     query = json.loads(
         (root / ".amussis" / "query.json").read_text(encoding="utf-8")
     )
-    # Both spellings normalise to the same canonical name and dedupe.
     assert query["dimensions"] == ["naming_quality"]
     assert query["invalid_dimensions"] == {"requested": [], "default": []}
     assert sorted(query["dimension_prompts"]) == ["naming_quality"]
@@ -271,7 +260,6 @@ def test_import_refuses_unscoreable_assessment_dimension(tmp_path: Path) -> None
     assert "comment_quality" not in valid
     assert "naming_quality" in valid
     assert "import payload validation failed" in result.stderr
-    # The refusal happens in payload validation, before any state write.
     assert state_path.read_bytes() == state_before
 
 

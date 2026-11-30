@@ -13,9 +13,6 @@ from types import SimpleNamespace
 from amussis.app.commands.helpers import subjective as subjective_mod
 from amussis.app.commands.status import render as status_render
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _make_followup(**overrides):
     payload = {
@@ -39,10 +36,6 @@ def _subjective_entry(dimension_key: str, *, stale: bool = False, score: float =
         "placeholder": False,
     }
 
-
-# ---------------------------------------------------------------------------
-# print_subjective_followup — suppressed vs actionable
-# ---------------------------------------------------------------------------
 
 class TestPrintSubjectiveFollowup:
     """Test the shared subjective followup renderer."""
@@ -82,10 +75,6 @@ class TestPrintSubjectiveFollowup:
         assert "Next command to improve subjective scores" in out
 
 
-# ---------------------------------------------------------------------------
-# _render_dimension_legend — stale commands gated
-# ---------------------------------------------------------------------------
-
 class TestRenderDimensionLegend:
     """Test the stale-dimension legend in the status dimension table."""
 
@@ -101,9 +90,7 @@ class TestRenderDimensionLegend:
         entries = [_subjective_entry("design_coherence", stale=True)]
         status_render._render_dimension_legend(entries, objective_backlog=1900)
         out = capsys.readouterr().out
-        # Tag explanation present
         assert "[stale] = assessment outdated" in out
-        # No actionable rerun command
         assert "force-review-rerun" not in out
 
     def test_no_stale_no_stale_output(self, monkeypatch, capsys):
@@ -112,7 +99,6 @@ class TestRenderDimensionLegend:
         status_render._render_dimension_legend(entries, objective_backlog=0)
         out = capsys.readouterr().out
         assert "[stale]" not in out
-        # Legend lines still present
         assert "Health = open penalized" in out
 
     def test_multiple_stale_command_shown_when_clear(self, monkeypatch, capsys):

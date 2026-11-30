@@ -25,8 +25,6 @@ from amussis.intelligence.narrative.strategy_engine import (
     open_files_by_detector as _open_files_by_detector,
 )
 from amussis.tests.narrative.test_narrative import _history_entry, _issue, _issues_dict
-# compute_headline
-# ===================================================================
 
 
 class TestComputeHeadline:
@@ -304,11 +302,6 @@ class TestComputeHeadline:
         assert "Organization" in result
 
 
-# ===================================================================
-# _open_files_by_detector
-# ===================================================================
-
-
 class TestOpenFilesByDetector:
     def test_empty_issues(self):
         assert _open_files_by_detector({}) == {}
@@ -355,11 +348,6 @@ class TestOpenFilesByDetector:
         assert result == {"unused": {"a.py"}}
 
 
-# ===================================================================
-# _compute_fixer_leverage
-# ===================================================================
-
-
 class TestFixerLeverage:
     def test_no_auto_fix_actions_recommend_none(self):
         result = _compute_fixer_leverage(
@@ -403,7 +391,6 @@ class TestFixerLeverage:
             "middle_grind",
             "typescript",
         )
-        # impact_ratio = 8/10 = 0.8 > 0.3
         assert result["recommendation"] == "strong"
 
     def test_phase_boost_first_scan(self):
@@ -456,11 +443,6 @@ class TestFixerLeverage:
         )
         # coverage = 2/62 ≈ 0.03 < 0.1
         assert result["recommendation"] == "none"
-
-
-# ===================================================================
-# _compute_lanes
-# ===================================================================
 
 
 class TestComputeLanes:
@@ -519,10 +501,9 @@ class TestComputeLanes:
         ]
         files = {
             "structural": {"a.py", "b.py"},
-            "props": {"c.tsx", "d.tsx"},  # disjoint from structural
+            "props": {"c.tsx", "d.tsx"},
         }
         lanes = _compute_lanes(actions, files)
-        # Should create two separate refactor lanes
         refactor_lanes = [n for n in lanes if n.startswith("refactor")]
         assert len(refactor_lanes) == 2
 
@@ -545,7 +526,7 @@ class TestComputeLanes:
         ]
         files = {
             "structural": {"a.py", "shared.py"},
-            "props": {"shared.py", "c.tsx"},  # overlap via shared.py
+            "props": {"shared.py", "c.tsx"},
         }
         lanes = _compute_lanes(actions, files)
         refactor_lanes = [n for n in lanes if n.startswith("refactor")]
@@ -571,7 +552,7 @@ class TestComputeLanes:
         ]
         files = {
             "structural": {"a.py"},
-            "test_coverage": {"a.py"},  # same file, but test_coverage separated
+            "test_coverage": {"a.py"},
         }
         lanes = _compute_lanes(actions, files)
         assert "test_coverage" in lanes
@@ -598,7 +579,6 @@ class TestComputeLanes:
         ]
         files = {"unused": {"a.py"}, "logs": {"b.py"}}
         lanes = _compute_lanes(actions, files)
-        # logs cascades into unused, so logs should come first
         assert lanes["cleanup"]["actions"] == [2, 1]
 
     def test_debt_review_lane(self):
@@ -663,11 +643,6 @@ class TestComputeLanes:
         }
         lanes = _compute_lanes(actions, files)
         assert lanes["cleanup"]["run_first"] is False
-
-
-# ===================================================================
-# _compute_strategy_hint
-# ===================================================================
 
 
 class TestComputeStrategyHint:
@@ -748,11 +723,6 @@ class TestComputeStrategyHint:
         assert "rescan" in hint.lower()
 
 
-# ===================================================================
-# _compute_strategy
-# ===================================================================
-
-
 class TestComputeStrategy:
     def test_structure_has_expected_keys(self):
         issues = _issues_dict(
@@ -808,7 +778,6 @@ class TestComputeStrategy:
             _issue("unused", file="a.py"),
         )
         by_det = {"unused": 1}
-        # Python actions are manual_fix, not auto_fix
         actions = [
             {
                 "priority": 1,
@@ -854,7 +823,7 @@ class TestComputeStrategy:
         issues = _issues_dict(
             *[_issue("structural", file=f"file_{i}.py") for i in range(10)],
             *[_issue("props", file=f"comp_{i}.tsx") for i in range(10)],
-            _issue("deprecated", file="tiny.ts"),  # 1 file, tiny lane
+            _issue("deprecated", file="tiny.ts"),
         )
         by_det = {"structural": 10, "props": 10, "deprecated": 1}
         actions = [
@@ -883,7 +852,6 @@ class TestComputeStrategy:
         result = _compute_strategy(
             issues, by_det, actions, "middle_grind", "typescript"
         )
-        # structural and props are significant, deprecated is not — still parallelizable
         assert result["can_parallelize"] is True
 
     def test_can_parallelize_false_single_lane(self):
@@ -904,11 +872,6 @@ class TestComputeStrategy:
             issues, by_det, actions, "middle_grind", "typescript"
         )
         assert result["can_parallelize"] is False
-
-
-# ===================================================================
-# Review headline / reminder / strategy tests
-# ===================================================================
 
 
 class TestReviewHeadline:
@@ -983,7 +946,6 @@ class TestReviewHeadline:
             [],
             open_by_detector=by_det,
         )
-        # Should not mention review at all
         if headline:
             assert "review work item" not in headline.lower()
 
@@ -1003,8 +965,8 @@ class TestReviewUninvestigatedCount:
             "d": {"status": "fixed", "detector": "review", "detail": {}},
         }
         result = _count_open_by_detector(issues)
-        assert result["review"] == 3  # a, b, c
-        assert result["review_uninvestigated"] == 2  # a, c
+        assert result["review"] == 3
+        assert result["review_uninvestigated"] == 2
 
     def test_no_review_issues(self):
         issues = {

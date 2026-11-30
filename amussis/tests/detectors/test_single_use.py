@@ -16,7 +16,6 @@ class TestDetectSingleUseAbstractions:
     def test_file_with_one_importer_detected(self, tmp_path):
         """A file imported by exactly one other file should be detected."""
         target = tmp_path / "helper.py"
-        # Create a file with 50 lines (within 20-300 range)
         target.write_text("\n".join(f"line_{i} = {i}" for i in range(50)))
 
         graph = {
@@ -94,7 +93,6 @@ class TestDetectSingleUseAbstractions:
             tmp_path, graph, barrel_names=set()
         )
         assert entries == []
-        # But it should still count as a candidate
         assert total == 1
 
     def test_file_too_large_excluded(self, tmp_path):

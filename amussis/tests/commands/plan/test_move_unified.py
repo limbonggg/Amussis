@@ -10,9 +10,6 @@ from amussis.base.exception_sets import EXIT_USAGE, UsageError
 from amussis.engine._plan.operations.queue import move_items
 from amussis.engine._plan.schema import empty_plan
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_queue(*ids: str) -> dict:
     plan = empty_plan()
@@ -36,10 +33,6 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
         }
     return {"issues": issues, "scan_count": 5}
 
-
-# ---------------------------------------------------------------------------
-# resolve_ids_from_patterns — cluster-name fallback
-# ---------------------------------------------------------------------------
 
 def test_resolve_cluster_name_to_member_ids():
     """Pattern 'my-cluster' expands to cluster members."""
@@ -79,7 +72,6 @@ def test_resolve_mix_of_cluster_and_issue():
     state = _state_with_issues("a", "b", "c")
 
     result = resolve_ids_from_patterns(state, ["my-cluster", "c"], plan=plan)
-    # "my-cluster" → ["a"], "c" → exact match on issue ID "c"
     assert "a" in result
     assert "c" in result
     assert len(result) == 2
@@ -93,9 +85,7 @@ def test_resolve_cluster_deduplicates():
     }
     state = _state_with_issues("a", "b", "c")
 
-    # "a" matches as a issue ID, "my-cluster" expands to [a, b]
     result = resolve_ids_from_patterns(state, ["a", "my-cluster"], plan=plan)
-    # "a" from direct match, "b" from cluster (no dup of "a")
     assert result == ["a", "b"]
 
 
@@ -105,19 +95,12 @@ def test_issue_pattern_priority_over_cluster_name():
     plan["clusters"] = {
         "review": {"issue_ids": ["other::x"]},
     }
-    # "review" detector matches the issue
     state = _state_with_issues("review::file.py::naming", "other::x")
 
     result = resolve_ids_from_patterns(state, ["review"], plan=plan)
-    # Should match the detector "review", not the cluster named "review"
     assert "review::file.py::naming" in result
-    # "other::x" should NOT be included (cluster fallback not triggered)
     assert "other::x" not in result
 
-
-# ---------------------------------------------------------------------------
-# resolve_target — cluster name as before/after target
-# ---------------------------------------------------------------------------
 
 def test_before_cluster_target():
     """`before my-cluster` resolves to first member in queue order."""
@@ -193,10 +176,6 @@ def test_resolve_target_unqueued_cluster_passthrough_for_other_positions() -> No
     assert resolve_target(plan, "my-cluster", "top") == "x"
 
 
-# ---------------------------------------------------------------------------
-# Multi-cluster move — collects all members, moves as one batch
-# ---------------------------------------------------------------------------
-
 def test_multi_cluster_move():
     """Moving 2 cluster names moves all members as one batch."""
     plan = _plan_with_queue("a", "b", "c", "d", "e")
@@ -205,7 +184,6 @@ def test_multi_cluster_move():
         "c2": {"issue_ids": ["d", "e"]},
     }
 
-    # Collect all member IDs from both clusters
     seen: set[str] = set()
     all_ids: list[str] = []
     for name in ["c1", "c2"]:
@@ -216,16 +194,10 @@ def test_multi_cluster_move():
 
     assert all_ids == ["a", "b", "d", "e"]
 
-    # Move to bottom
     count = move_items(plan, all_ids, "bottom")
     assert count == 4
-    # "c" should be first (only non-moved item), then the moved items
     assert plan["queue_order"] == ["c", "a", "b", "d", "e"]
 
-
-# ---------------------------------------------------------------------------
-# move_items — up/down offset resolution
-# ---------------------------------------------------------------------------
 
 def test_move_items_down_one_shifts_one_slot() -> None:
     """`down -t 1` moves the item one slot toward the bottom — the anchor is

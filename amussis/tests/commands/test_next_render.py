@@ -9,9 +9,6 @@ from amussis.engine.plan_triage import (
     triage_run_stages_command,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers — realistic work-queue items
-# ---------------------------------------------------------------------------
 
 def _issue_item(
     *,
@@ -143,10 +140,6 @@ def _commands_in_output(text: str) -> list[str]:
     return commands
 
 
-# ---------------------------------------------------------------------------
-# _item_label
-# ---------------------------------------------------------------------------
-
 def test_item_label_single_item_no_queue_pos() -> None:
     item: dict = {"summary": "x"}
     assert render_mod._item_label(item, 0, 1) == "  Next item"
@@ -170,10 +163,6 @@ def test_item_label_multiple_items_no_queue_pos() -> None:
     label = render_mod._item_label(item, 1, 3)
     assert "[2/3]" in label
 
-
-# ---------------------------------------------------------------------------
-# Single issue item rendering
-# ---------------------------------------------------------------------------
 
 def test_render_single_issue_item_basic(monkeypatch, capsys) -> None:
     """A single issue item prints confidence, separator, summary, file, and ID."""
@@ -262,10 +251,6 @@ def test_render_single_issue_with_category_and_importers(monkeypatch, capsys) ->
     assert "Active importers: 3" in out
 
 
-# ---------------------------------------------------------------------------
-# Auto-fix type and batch hint
-# ---------------------------------------------------------------------------
-
 def test_render_auto_fix_type_label(monkeypatch, capsys) -> None:
     """An auto-fixable item shows the Type: Auto-fixable label."""
     monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
@@ -317,10 +302,6 @@ def test_render_review_type_label(monkeypatch, capsys) -> None:
     assert "Design review" in out
 
 
-# ---------------------------------------------------------------------------
-# Cluster item rendering
-# ---------------------------------------------------------------------------
-
 def test_render_cluster_item_output(monkeypatch, capsys) -> None:
     """Cluster items print type label, member count, summary, sample, and commands."""
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
@@ -358,10 +339,6 @@ def test_render_optional_cluster_shows_skip(monkeypatch, capsys) -> None:
     assert "optional" in out
     assert expected["skip"] in commands
 
-
-# ---------------------------------------------------------------------------
-# Workflow stage and action rendering
-# ---------------------------------------------------------------------------
 
 def test_render_workflow_stage_unblocked(monkeypatch, capsys) -> None:
     """An unblocked workflow stage shows the stage name and action."""
@@ -450,10 +427,6 @@ def test_render_workflow_action(monkeypatch, capsys) -> None:
     assert item["primary_command"] in commands
 
 
-# ---------------------------------------------------------------------------
-# Subjective dimension rendering
-# ---------------------------------------------------------------------------
-
 def test_render_subjective_dimension(monkeypatch, capsys) -> None:
     """Subjective dimension items show dimension name, score, and re-review note."""
     monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
@@ -482,10 +455,6 @@ def test_render_subjective_dimension_explain_mode(monkeypatch, capsys) -> None:
     assert "subjective items are deprioritized" in out
 
 
-# ---------------------------------------------------------------------------
-# Explain mode for regular items
-# ---------------------------------------------------------------------------
-
 def test_render_explain_mode_shows_ranking_info(monkeypatch, capsys) -> None:
     """Explain mode shows confidence, count, and ID in the explain line."""
     monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
@@ -506,14 +475,9 @@ def test_render_explain_mode_shows_ranking_info(monkeypatch, capsys) -> None:
     assert "id=smells::src/a.py::fn" in out
 
 
-# ---------------------------------------------------------------------------
-# Grouped output
-# ---------------------------------------------------------------------------
-
 def test_render_grouped_output(monkeypatch, capsys) -> None:
     """Group mode delegates to render_grouped and prints grouped output."""
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
-    # Stub group_queue_items to return a simple grouping
     monkeypatch.setattr(
         support_mod, "group_queue_items",
         lambda items, group: {"smells": items},
@@ -531,10 +495,6 @@ def test_render_grouped_output(monkeypatch, capsys) -> None:
     assert "Issue A" in out
     assert "Issue B" in out
 
-
-# ---------------------------------------------------------------------------
-# Cluster drill-in (compact rendering for follow-up items)
-# ---------------------------------------------------------------------------
 
 def test_cluster_drill_in_first_full_rest_compact(monkeypatch, capsys) -> None:
     """With active_cluster, first item is full, rest are compact one-liners."""
@@ -557,12 +517,9 @@ def test_cluster_drill_in_first_full_rest_compact(monkeypatch, capsys) -> None:
     )
     out = capsys.readouterr().out
 
-    # Focus header
     assert "Cluster: import-cleanup" in out
-    # First item is full — has confidence and file
     assert "(high confidence)" in out
     assert "File: src/a.py" in out
-    # Compact items show index labels
     assert "[2/3]" in out
     assert "[3/3]" in out
     assert "Second issue" in out
@@ -593,10 +550,6 @@ def test_stale_active_cluster_does_not_render_a_drill_header(monkeypatch, capsys
     assert "Cluster: ghost" not in out
     assert "0 remaining" not in out
 
-
-# ---------------------------------------------------------------------------
-# Plan note
-# ---------------------------------------------------------------------------
 
 def test_render_plan_note_shown(monkeypatch, capsys) -> None:
     """A plan_note on an item is printed."""

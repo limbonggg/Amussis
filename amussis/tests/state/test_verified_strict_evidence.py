@@ -102,11 +102,6 @@ def _manual_record(
     return issue
 
 
-# ---------------------------------------------------------------------------
-# The predicate
-# ---------------------------------------------------------------------------
-
-
 class TestVerifiedStrictPredicate:
     def test_corroborated_fixed_work_stops_failing(self) -> None:
         assert is_failure(_record("fixed", scan_verified=True), "verified_strict") is False
@@ -119,13 +114,10 @@ class TestVerifiedStrictPredicate:
 
     @pytest.mark.parametrize("status", sorted(ATTESTED_RESOLUTION_STATUSES))
     def test_unverified_manual_resolution_still_fails(self, status: str) -> None:
-        # This is the point of the mode: a person's label is not evidence.
         assert is_failure(_record(status), "verified_strict") is True
         assert is_failure(_record(status, scan_verified=False), "verified_strict") is True
 
     def test_unverified_absence_is_charged(self) -> None:
-        # `auto_resolved` with no verified kind is inference from absence; it
-        # must not buy a better verified score than strict.
         assert is_failure({"status": "auto_resolved"}, "verified_strict") is True
         assert (
             is_failure(
@@ -147,8 +139,6 @@ class TestVerifiedStrictPredicate:
 
     @pytest.mark.parametrize("kind", sorted(SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS))
     def test_out_of_scope_kind_cannot_read_as_verification(self, kind: str) -> None:
-        # A narrowed scan that never covered the file records this kind. A
-        # stale record can carry both it and the flag; the structure wins.
         record = _record("fixed", scan_verified=True)
         record["resolution_kind"] = kind
         assert is_failure(record, "verified_strict") is True
@@ -161,11 +151,6 @@ class TestVerifiedStrictPredicate:
         assert is_failure({"status": "auto_resolved"}, "strict") is True
         for status in ("open", "wontfix", "deferred", "triaged_out"):
             assert is_failure({"status": status}, "verified_strict") is True
-
-
-# ---------------------------------------------------------------------------
-# The score channels
-# ---------------------------------------------------------------------------
 
 
 class TestVerifiedStrictScore:
@@ -213,7 +198,6 @@ class TestVerifiedStrictScore:
             _scored_issue("b.py", status="fixed", resolution_attestation=_attestation(scan_verified=True)),
         )
         assert corroborated.verified_strict_score > unverified.verified_strict_score
-        # Strict never charged the manual resolution in either case.
         assert corroborated.strict_score == unverified.strict_score
 
     def test_a_scan_that_fixes_nothing_does_not_raise_the_verified_score(self) -> None:
@@ -248,11 +232,6 @@ class TestVerifiedStrictScore:
             assert issue["resolution_kind"] is None
         assert state["strict_score"] == 70.0
         assert state["verified_strict_score"] == state["strict_score"]
-
-
-# ---------------------------------------------------------------------------
-# The merge's evidence record
-# ---------------------------------------------------------------------------
 
 
 class TestOutOfScopeEvidence:
@@ -338,8 +317,6 @@ class TestOutOfScopeEvidence:
         assert is_failure(issue, "verified_strict") is False
 
     def test_a_full_scan_later_corroborates_a_previously_out_of_scope_record(self) -> None:
-        # The out-of-scope kind records an observation, not a verdict: a later
-        # scan that actually covers the file can still establish the evidence.
         issue = _manual_record()
         existing = {issue["id"]: issue}
         verify_disappeared(
@@ -370,9 +347,6 @@ class TestOutOfScopeEvidence:
         assert is_failure(issue, "verified_strict") is False
 
     def test_legacy_narrowed_scan_stamp_is_repaired(self) -> None:
-        # Older versions stamped `scan_verified` for an absence they never
-        # checked and wrote the scope note as the verification text. Left
-        # alone, the inversion fix would treat that stamp as evidence.
         issue = _manual_record(scan_verified=True)
         issue["resolution_attestation"]["scan_verified_at"] = NOW
         issue["resolution_attestation"]["scan_verification_text"] = (
@@ -424,15 +398,10 @@ def test_reappearance_clears_the_resolution_reason() -> None:
 
     record = state["work_items"][issue["id"]]
     assert record["status"] == "open"
-    # The resolution ended, so its reason ended with it. A stale
-    # `scan_out_of_scope` here would veto a later detector correction.
     assert record.get("resolution_kind") is None
     assert "resolution_attestation" not in record
     assert is_failure(record, "verified_strict") is True
 
-    # A later full scan proves the finding a false positive. The detector's
-    # own evidence resolves it even though the record once carried an
-    # out-of-scope absence reason; the correction replaces the reason.
     correction = {
         "detector": "smells",
         "kind": "complex",
@@ -461,11 +430,6 @@ def test_reappearance_clears_the_resolution_reason() -> None:
     assert is_failure(record, "verified_strict") is False
 
 
-# ---------------------------------------------------------------------------
-# A person's disposition replaces the scan's record
-# ---------------------------------------------------------------------------
-
-
 def test_manual_resolution_clears_the_scan_reason() -> None:
     state = empty_state()
     issue = make_issue(
@@ -489,8 +453,6 @@ def test_manual_resolution_clears_the_scan_reason() -> None:
 
     assert resolved == [issue["id"]]
     assert issue["status"] == "fixed"
-    # The scan's reason for the old resolution must not carry over as if it
-    # described this one.
     assert issue["resolution_kind"] is None
     assert issue["resolution_attestation"]["scan_verified"] is False
     assert is_failure(issue, "verified_strict") is True

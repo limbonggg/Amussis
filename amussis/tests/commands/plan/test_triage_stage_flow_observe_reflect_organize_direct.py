@@ -66,14 +66,11 @@ def test_observe_autostarts_planning_and_requires_report(monkeypatch, capsys) ->
             inject_triage_stages_fn=_inject_started_plan,
         )
 
-    # The missing --report is this command's own argument: a usage refusal
-    # (exit 2) carried on the exception, never as stdout prose.
     assert excinfo.value.exit_code == 2
     assert "--report is required for --stage observe" in str(excinfo.value)
     assert "--report is required" not in capsys.readouterr().out
-    # The requirement renderer is still reached to build that refusal.
     assert called == ["required"]
-    assert saved  # planning mode auto-start save happened
+    assert saved
     assert "workflow::observe" in plan.get("queue_order", [])
 
 
@@ -112,7 +109,6 @@ def test_reflect_exits_when_triage_not_in_queue(monkeypatch, capsys) -> None:
     with pytest.raises(PlanGateBlockedError) as excinfo:
         reflect_mod._cmd_stage_reflect(_args(report="r" * 120), services=services)
     err = capsys.readouterr()
-    # An empty queue is a workflow gate: exit 3, reason on the exception, not stdout.
     assert excinfo.value.exit_code == 3
     assert "No planning stages in the queue" in str(excinfo.value)
     assert "No planning stages in the queue" not in err.out
@@ -144,13 +140,6 @@ def test_reflect_humanized_dimension_name_passes_recurring_gate_hits_accounting(
         )
     err = capsys.readouterr()
 
-    # Accepting the catalog display name is INTENDED: a reflect report
-    # legitimately refers to a dimension by its human name ("Type safety"), and
-    # forcing the internal key ``type_safety`` would be the bug. So the
-    # recurring-pattern gate passes here (paired with the two accept tests
-    # below) and the submission falls through to the accounting gate. That gate
-    # refuses this command's own report — exit 2, on the exception, with nothing
-    # on stdout — because the ledger never accounts for aabbccdd.
     assert excinfo.value.exit_code == 2
     assert "account for every open review issue exactly once" in str(excinfo.value)
     assert "aabbccdd" in str(excinfo.value)
@@ -159,9 +148,6 @@ def test_reflect_humanized_dimension_name_passes_recurring_gate_hits_accounting(
 
 
 def test_organize_exits_when_reflect_requirement_not_met(monkeypatch, capsys) -> None:
-    # observe is recorded, so the real prerequisite walk reaches reflect — and
-    # reflect is the stage that is missing. No double stands in for the gate:
-    # the production helper is what refuses.
     plan = {
         "epic_triage_meta": {
             "triage_stages": {
@@ -179,12 +165,11 @@ def test_organize_exits_when_reflect_requirement_not_met(monkeypatch, capsys) ->
     with pytest.raises(PlanGateBlockedError) as excinfo:
         organize_mod._cmd_stage_organize(_args(report="organized"), services=services)
     err = capsys.readouterr()
-    # A missing predecessor is a workflow gate: exit 3, reason on the exception.
     assert excinfo.value.exit_code == 3
     assert "Cannot organize: reflect stage not complete" in str(excinfo.value)
     assert "plan triage --stage reflect" in str(excinfo.value)
     assert "Cannot organize" not in err.out
-    assert not _saved  # the refusal precedes any plan write
+    assert not _saved
 
 
 def test_organize_records_zero_issue_noop_batch(monkeypatch) -> None:
@@ -233,8 +218,6 @@ def test_public_stage_entrypoints_remain_callable(monkeypatch, capsys) -> None:
     monkeypatch.setattr(observe_mod, "ensure_triage_started", _record_observe_start)
 
     args = _args()
-    # A refused triage auto-start is a workflow gate: the public entrypoint
-    # raises exit 3 now instead of printing prose and returning.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         observe_mod.cmd_stage_observe(args, services=services)
     assert excinfo.value.exit_code == 3
@@ -243,8 +226,6 @@ def test_public_stage_entrypoints_remain_callable(monkeypatch, capsys) -> None:
     reflect_mod.cmd_stage_reflect(args)
     organize_mod.cmd_stage_organize(args)
 
-    # Every public entrypoint must reach its real work: observe delegates to
-    # triage auto-start, reflect/organize to their stage implementations.
     assert called == ["observe", "reflect", "organize"]
 
 
@@ -278,8 +259,6 @@ def test_reflect_rejects_incomplete_issue_accounting(monkeypatch, capsys) -> Non
         )
 
     err = capsys.readouterr()
-    # The report is this command's own argument, so the accounting refusal is a
-    # usage error (exit 2) carried on the exception; stdout keeps nothing.
     assert excinfo.value.exit_code == 2
     assert "account for every open review issue exactly once" in str(excinfo.value)
     assert "Missing: ccccdddd" in str(excinfo.value)
@@ -346,8 +325,6 @@ def test_reflect_preserves_observe_auto_disposition_during_fresh_persist(
 
 
 def test_reflect_recurring_dimension_accepts_catalog_display_label() -> None:
-    # The gate refuses by raising, so acceptance is "returns None and raises
-    # nothing" — the catalog display name counts as mentioning the pattern.
     assert reflect_mod._validate_recurring_dimension_mentions(
         report="The strategy directly addresses the High elegance rework pattern.",
         recurring_dims=["high_level_elegance"],
@@ -364,9 +341,6 @@ def test_reflect_recurring_dimension_accepts_canonical_snake_case() -> None:
 
 
 def test_reflect_recurring_dimension_refuses_an_unaddressed_pattern() -> None:
-    # The accepting pair only proves the gate stays quiet; this proves it fires.
-    # The report is this command's own argument, so the refusal is usage (exit 2)
-    # and it carries the per-pattern counts the caller must address.
     with pytest.raises(TriageValidationError) as excinfo:
         reflect_mod._validate_recurring_dimension_mentions(
             report="The strategy covers everything except the looping patterns.",

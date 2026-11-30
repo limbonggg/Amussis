@@ -26,21 +26,6 @@ class _FakeLangBase:
         return values
 
 
-# ---------------------------------------------------------------------------
-# cmd_detect behaviour
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
-# cmd_detect behaviour
-# ---------------------------------------------------------------------------
-
-
 class TestCmdDetect:
     """Test cmd_detect dispatch and validation."""
 
@@ -204,7 +189,7 @@ class TestCmdDetect:
             detector = "large"
             lang = "typescript"
             path = "."
-            threshold = 200  # user-provided
+            threshold = 200
 
         cmd_detect(FakeArgs())
         assert captured_args[0].threshold == 200
@@ -489,9 +474,6 @@ class TestDetectFixFlag:
         cmd_detect(FakeArgs())
         assert calls == ["logs"]
 
-# ---------------------------------------------------------------------------
-# Findings from external-tool detectors must reach the caller
-# ---------------------------------------------------------------------------
 
 _ESLINT_JSON = json.dumps(
     [
@@ -583,7 +565,6 @@ class TestGenericDetectorOutput:
         assert "eslint_warning findings: 1" in captured.out
         assert "app.js" in captured.out
         assert "'x' is assigned a value but never used" in captured.out
-        # The reminder stays a stderr diagnostic: stdout carries the findings.
         assert "Next command:" in captured.err
 
     def test_findings_reach_json(self, monkeypatch, capsys):
@@ -677,9 +658,6 @@ class TestGenericDetectorOutput:
 
         assert detect_fn(Path(".")) == []
 
-# ---------------------------------------------------------------------------
-# --category / --file are only meaningful for detectors that read them
-# ---------------------------------------------------------------------------
 
 class TestDetectFilterFlags:
     """Both flags were declared for every language and read by one detector each.
@@ -807,9 +785,6 @@ class TestDetectFilterFlags:
         assert "all, imports, vars" in message
         assert seen == []
 
-# ---------------------------------------------------------------------------
-# What the display shows, and which findings it must not show
-# ---------------------------------------------------------------------------
 
 class TestDetectorEntryDisplay:
     @staticmethod
@@ -1021,15 +996,9 @@ def test_python_unused_json_paths_are_project_relative_and_do_not_mutate_entries
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == 1
     assert payload["entries"] == [{**detector_owned, "file": "pkg/mod.py"}]
-    # A rewrite in place would have changed the dict the detector (and scan)
-    # sees; a CWD-anchored rewrite would have answered pkg/sub/pkg/mod.py.
     assert entry == detector_owned
     assert entries == [detector_owned]
 
-
-# ---------------------------------------------------------------------------
-# The real javascript plugin, end to end through cmd_detect
-# ---------------------------------------------------------------------------
 
 class TestRealJavascriptPluginDetect:
     """``--lang javascript detect eslint_warning`` with only the tool faked.
@@ -1082,11 +1051,6 @@ class TestRealJavascriptPluginDetect:
         assert payload["entries"][0]["line"] == 3
 
 
-# ---------------------------------------------------------------------------
-# A --path nothing could read is not a clean tree
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def py_project(tmp_path, monkeypatch):
     """A real python project whose source lives in ``pkg/``, never in ``src/``.
@@ -1121,11 +1085,8 @@ def _detect_args(detector: str, path: str, **overrides) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
-# The four direct detectors reproduced in the report: each printed its own
-# "nothing found" line and exited 0 for a directory that does not exist.
 _UNREADABLE_PATH_DETECTORS = ("unused", "large", "smells", "deps")
 
-# What a real detector prints over a real directory that has nothing to report.
 _CLEAN_REPORT = {
     "unused": "No unused symbols found.",
     "large": "No files over 500 lines.",
@@ -1133,12 +1094,6 @@ _CLEAN_REPORT = {
     "deps": "Python dependency graph: 1 files",
 }
 
-# The three whose python implementations read the tree directly. `unused` is
-# excluded because it shells out to ruff/pyflakes (``detectors/unused.py``
-# ``_try_ruff`` -> ``shutil.which("ruff")``, then ``find_spec("ruff")`` under
-# ``sys.executable``), so a real run of it depends on the interpreter's PATH --
-# a control that goes red when a linter is uninstalled would prove nothing about
-# the path guard. Its control patches the linter seam instead.
 _TOOL_FREE_DETECTORS = ("large", "smells", "deps")
 
 
@@ -1182,9 +1137,7 @@ class TestDetectUnreadablePathRefusal:
         ), "the shape `scan` prints, with this command's name"
         assert f"`detect {detector}`" in message
         assert "NOT a clean result" in message
-        # Named the nearest existing ancestor, not a bare "invalid path".
         assert _anchor_of(message) == str(py_project)
-        # A refusal leaves no report behind -- not even an empty one.
         assert capsys.readouterr().out == ""
 
     @pytest.mark.parametrize("detector", _UNREADABLE_PATH_DETECTORS)
@@ -1263,7 +1216,6 @@ class TestDetectUnreadablePathRefusal:
         assert lines[0] == (
             f"detect --path must point to an existing directory: {missing}"
         )
-        # The closest existing directory, not the immediate (missing) parent.
         assert _anchor_of(excinfo.value.message) == str(py_project / "pkg")
 
     def test_relative_path_names_an_absolute_anchor(self, py_project):
@@ -1271,9 +1223,7 @@ class TestDetectUnreadablePathRefusal:
             cmd_detect(_detect_args("unused", "src"))
 
         lines = excinfo.value.message.splitlines()
-        # The caller's own string is echoed, as `scan` echoes it ...
         assert lines[0] == "detect --path must point to an existing directory: src"
-        # ... while the anchor is usable rather than a bare ".".
         assert _anchor_of(excinfo.value.message) == str(py_project)
 
     def test_existing_but_unreadable_directory_is_refused(
@@ -1323,7 +1273,6 @@ class TestDetectUnreadablePathRefusal:
         reporting True walks straight through to the detector's real output.
         """
         cmd_detect(_detect_args("large", str(py_project / "pkg")))
-        # no exception => the positive-control path is unchanged
 
     def test_existing_directory_without_source_files_stays_clean(
         self, py_project, capsys
@@ -1379,7 +1328,7 @@ class TestDetectUnreadablePathRefusal:
 
         monkeypatch.setattr(cli_mod, "resolve_lang", lambda args: _DefaultSrc())
 
-        args = _detect_args("large", None, lang=None)  # no --path: auto-detected
+        args = _detect_args("large", None, lang=None)
         cli_mod._resolve_default_path(args)
         assert args.path == str(root)
         assert not (root / "src").exists()
@@ -1393,7 +1342,6 @@ class TestDetectUnreadablePathRefusal:
 
         monkeypatch.setattr(detect_mod, "resolve_lang", lambda a: FakeLang())
 
-        # Must not raise: the defaulted path exists, so there is nothing to refuse.
         cmd_detect(args)
 
         assert seen == ["large"], "the defaulted path must reach the detector"
@@ -1479,11 +1427,6 @@ class TestDetectUnreadablePathRefusal:
         assert detect_exc.value.exit_code == scan_exc.value.exit_code == 2
 
 
-# ---------------------------------------------------------------------------
-# --threshold means a different unit per detector
-# ---------------------------------------------------------------------------
-
-
 class TestDetectThresholdDomain:
     """``--threshold`` is validated against the detector that will read it.
 
@@ -1527,7 +1470,6 @@ class TestDetectThresholdDomain:
         assert captured == [], "the refusal must happen before the detector runs"
         return excinfo.value
 
-    # -- the ratio domain ---------------------------------------------------
 
     def test_a_similarity_ratio_above_one_is_refused(
         self, monkeypatch, py_project
@@ -1538,7 +1480,6 @@ class TestDetectThresholdDomain:
         message = exc.message
         assert "`detect dupes --threshold 5000` is out of range" in message
         assert "similarity ratio" in message
-        # The remedy must name the other domain, not just reject this value.
         assert "detect large --threshold 500" in message
 
     def test_a_zero_ratio_is_refused_because_the_reader_would_swallow_it(
@@ -1570,7 +1511,6 @@ class TestDetectThresholdDomain:
 
         assert captured and captured[0].threshold == 1.0
 
-    # -- the count domain ---------------------------------------------------
 
     def test_a_fractional_line_threshold_is_refused(
         self, monkeypatch, py_project
@@ -1622,7 +1562,6 @@ class TestDetectThresholdDomain:
 
         assert captured and captured[0].threshold == 1.0
 
-    # -- a detector that reads no threshold at all --------------------------
 
     def test_a_detector_that_reads_no_threshold_refuses_the_flag(
         self, monkeypatch, py_project
@@ -1633,7 +1572,6 @@ class TestDetectThresholdDomain:
         message = exc.message
         assert "`detect deps --threshold 500` would run unchanged" in message
         assert "does not read --threshold" in message
-        # The remedy names every reader that does, so the caller can reroute.
         assert "`detect complexity`, `detect dupes`, `detect large`" in message
 
     def test_a_non_reader_still_runs_when_the_flag_is_absent(
@@ -1654,7 +1592,6 @@ class TestDetectThresholdDomain:
         assert captured, "the detector must run exactly as before"
         assert captured[0].threshold is None
 
-    # -- the message and the ordering ---------------------------------------
 
     def test_the_refusal_quotes_the_value_as_the_caller_typed_it(
         self, monkeypatch, py_project

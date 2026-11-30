@@ -21,10 +21,6 @@ from amussis.engine._scoring.results.core import (
     get_dimension_for_detector,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _issue(
     detector: str,
@@ -47,11 +43,6 @@ def _issue(
 def _issues_dict(*issues: dict) -> dict:
     """Wrap a list of issue dicts into an id-keyed dict."""
     return {str(i): f for i, f in enumerate(issues)}
-
-
-# ===================================================================
-# merge_potentials
-# ===================================================================
 
 
 class TestMergePotentials:
@@ -89,11 +80,6 @@ class TestMergePotentials:
         assert result == {"unused": 60}
 
 
-# ===================================================================
-# detector_pass_rate
-# ===================================================================
-
-
 class TestDetectorPassRate:
     def test_zero_potential_returns_perfect(self):
         issues = _issues_dict(_issue("unused"))
@@ -129,7 +115,6 @@ class TestDetectorPassRate:
             _issue("unused", status="open", confidence="high"),
             _issue("unused", status="open", confidence="high"),
         )
-        # potential=10, 2 open high-confidence -> weighted_failures=2.0
         rate, issues, weighted = detector_pass_rate("unused", issues, 10)
         assert issues == 2
         assert weighted == 2.0
@@ -139,7 +124,6 @@ class TestDetectorPassRate:
         issues = _issues_dict(
             _issue("unused", status="open", confidence="medium"),
         )
-        # potential=10, 1 open medium -> weighted_failures=0.7
         rate, issues, weighted = detector_pass_rate("unused", issues, 10)
         assert issues == 1
         assert weighted == pytest.approx(0.7)
@@ -149,7 +133,6 @@ class TestDetectorPassRate:
         issues = _issues_dict(
             _issue("unused", status="open", confidence="low"),
         )
-        # potential=10, 1 open low -> weighted_failures=0.3
         rate, issues, weighted = detector_pass_rate("unused", issues, 10)
         assert issues == 1
         assert weighted == pytest.approx(0.3)
@@ -161,7 +144,6 @@ class TestDetectorPassRate:
             _issue("unused", status="open", confidence="medium"),
             _issue("unused", status="open", confidence="low"),
         )
-        # weighted = 1.0 + 0.7 + 0.3 = 2.0
         rate, issues, weighted = detector_pass_rate("unused", issues, 10)
         assert issues == 3
         assert weighted == pytest.approx(2.0)
@@ -184,7 +166,6 @@ class TestDetectorPassRate:
             _issue("unused", status="open", zone="generated"),
             _issue("unused", status="open", zone="vendor"),
         )
-        # Only the production one counts
         rate, issues, weighted = detector_pass_rate("unused", issues, 10)
         assert issues == 1
         assert weighted == 1.0
@@ -198,7 +179,6 @@ class TestDetectorPassRate:
         assert issues == 1
         assert weighted == 1.0
 
-    # -- strict mode --
 
     def test_lenient_mode_ignores_wontfix(self):
         issues = _issues_dict(
@@ -208,7 +188,6 @@ class TestDetectorPassRate:
         rate, issues, weighted = detector_pass_rate(
             "unused", issues, 10, strict=False
         )
-        # Only "open" counts in lenient mode
         assert issues == 1
         assert weighted == 1.0
 
@@ -220,12 +199,10 @@ class TestDetectorPassRate:
         rate, issues, weighted = detector_pass_rate(
             "unused", issues, 10, strict=True
         )
-        # Both "open" and "wontfix" count in strict mode
         assert issues == 2
         assert weighted == 2.0
         assert rate == pytest.approx(8.0 / 10.0)
 
-    # -- file-based detectors --
 
     def test_file_based_detector_uses_tiered_per_file_cap(self):
         """For 'smells', heavy same-file concentration lifts the per-file cap."""
@@ -234,7 +211,6 @@ class TestDetectorPassRate:
             _issue("smells", status="open", confidence="high", file="a.py"),
             _issue("smells", status="open", confidence="high", file="a.py"),
         )
-        # 3 issues in one file => tier cap 1.5
         rate, issues, weighted = detector_pass_rate("smells", issues, 10)
         assert issues == 3
         assert weighted == pytest.approx(1.5)
@@ -247,7 +223,6 @@ class TestDetectorPassRate:
             _issue("smells", status="open", confidence="high", file="a.py"),
             _issue("smells", status="open", confidence="high", file="b.py"),
         )
-        # file a.py: 2 issues => cap 1.0; file b.py: 1 issue => cap 1.0
         rate, issues, weighted = detector_pass_rate("smells", issues, 10)
         assert issues == 3
         assert weighted == 2.0
@@ -259,7 +234,6 @@ class TestDetectorPassRate:
             _issue("smells", status="open", confidence="low", file="a.py"),
             _issue("smells", status="open", confidence="low", file="a.py"),
         )
-        # raw per-file weight = 0.3 + 0.3 = 0.6, below cap
         rate, issues, weighted = detector_pass_rate("smells", issues, 10)
         assert issues == 2
         assert weighted == pytest.approx(0.6)
@@ -286,7 +260,6 @@ class TestDetectorPassRate:
             _issue("smells", status="open", confidence="low", file="a.py"),
             _issue("smells", status="open", confidence="low", file="a.py"),
         )
-        # 3 low-confidence issues => raw 0.9, tier cap 1.5 => 0.9 retained.
         rate, issues, weighted = detector_pass_rate("smells", issues, 10)
         assert issues == 3
         assert weighted == pytest.approx(0.9)
@@ -300,7 +273,7 @@ class TestDetectorPassRate:
         )
         rate, issues, weighted = detector_pass_rate("dict_keys", issues, 10)
         assert issues == 2
-        assert weighted == 1.0  # capped
+        assert weighted == 1.0
 
     def test_test_coverage_is_file_based(self):
         """test_coverage detector uses loc_weight from detail, not confidence."""
@@ -322,7 +295,6 @@ class TestDetectorPassRate:
         issues = _issues_dict(f1, f2, f3)
         rate, issues, weighted = detector_pass_rate("test_coverage", issues, 100)
         assert issues == 3
-        # 3 issues but capped at one file's loc_weight (5.0)
         assert weighted == pytest.approx(5.0)
 
     def test_test_coverage_loc_weight_default(self):
@@ -338,20 +310,15 @@ class TestDetectorPassRate:
         """Large untested files contribute more to score than small ones."""
         import math
 
-        # 500-LOC file: loc_weight = min(sqrt(500), 50) ≈ 22.4
         f_large = _issue("test_coverage", status="open", file="big.py")
         f_large["detail"] = {"loc_weight": min(math.sqrt(500), 50)}
-        # 15-LOC file: loc_weight = min(sqrt(15), 50) ≈ 3.87
         f_small = _issue("test_coverage", status="open", file="small.py")
         f_small["detail"] = {"loc_weight": min(math.sqrt(15), 50)}
 
-        # Only the large file
         large_only = _issues_dict(f_large)
         _, _, w_large = detector_pass_rate("test_coverage", large_only, 100)
-        # Only the small file
         small_only = _issues_dict(f_small)
         _, _, w_small = detector_pass_rate("test_coverage", small_only, 100)
-        # Large file contributes ~5.8x more
         assert w_large / w_small > 5
 
     def test_pass_rate_floor_at_zero(self):
@@ -378,16 +345,10 @@ class TestDetectorPassRate:
         assert weighted == pytest.approx(0.7)
 
 
-# ===================================================================
-# compute_dimension_scores
-# ===================================================================
-
-
 class TestComputeDimensionScores:
     def test_no_issues_all_potentials(self):
         potentials = {"unused": 100, "logs": 50}
         result = compute_dimension_scores({}, potentials)
-        # Both unused and logs are in "Code quality" dimension
         assert "Code quality" in result
         assert result["Code quality"]["score"] == 100.0
         assert result["Code quality"]["tier"] == 3
@@ -421,22 +382,18 @@ class TestComputeDimensionScores:
         issues = _issues_dict(_issue("unused", status="open", confidence="high"))
         result = compute_dimension_scores(issues, {"unused": 1000})
 
-        # (1000 - 1) / 1000 * 100 == 99.9 -- no clamp involved.
         assert result["Code quality"]["score"] == 99.9
 
     def test_skips_dimensions_with_zero_potential(self):
         potentials = {"structural": 100}
         result = compute_dimension_scores({}, potentials)
         assert "File health" in result
-        # Duplication requires "dupes" which has no potential
         assert "Duplication" not in result
 
     def test_no_potentials_unassessed_dims_start_at_zero(self):
         """Unassessed dimensions with no review issues start at 0%."""
         result = compute_dimension_scores({}, {})
-        # No mechanical dimensions
         assert "Code quality" not in result
-        # Subjective placeholders are explicit 0% until assessed.
         assert "Naming quality" in result
         assert result["Naming quality"]["score"] == 0.0
         det = result["Naming quality"]["detectors"]["subjective_assessment"]
@@ -448,7 +405,6 @@ class TestComputeDimensionScores:
         f["detail"] = {"dimension": "naming_quality"}
         issues = _issues_dict(f)
         result = compute_dimension_scores(issues, {})
-        # Review issues are tracked but don't change placeholder score.
         assert "Naming quality" in result
         assert result["Naming quality"]["score"] == 0.0
         assert result["Naming quality"]["failing"] == 1
@@ -464,7 +420,7 @@ class TestComputeDimensionScores:
         result = compute_dimension_scores(issues, potentials)
         assert "Code quality" in result
         dim = result["Code quality"]
-        assert dim["score"] == 80.0  # (10 - 2) / 10 * 100
+        assert dim["score"] == 80.0
         assert dim["failing"] == 2
         assert dim["checks"] == 10
         assert "unused" in dim["detectors"]
@@ -478,9 +434,6 @@ class TestComputeDimensionScores:
         potentials = {"smells": 50, "react": 50}
         result = compute_dimension_scores(issues, potentials)
         dim = result["Code quality"]
-        # smells: 1 file-based issue -> 1.0 weighted failure
-        # react: 1 non-file-based issue -> 1.0 weighted failure
-        # total: (100 - 2.0) / 100 * 100 = 98.0
         assert dim["score"] == 98.0
         assert dim["checks"] == 100
         assert dim["failing"] == 2
@@ -496,13 +449,12 @@ class TestComputeDimensionScores:
         lenient = compute_dimension_scores(issues, potentials, strict=False)
         strict = compute_dimension_scores(issues, potentials, strict=True)
 
-        assert lenient["Code quality"]["score"] == 100.0  # wontfix ignored
-        assert strict["Code quality"]["score"] == 90.0  # wontfix counted
+        assert lenient["Code quality"]["score"] == 100.0
+        assert strict["Code quality"]["score"] == 90.0
 
     def test_dimension_with_partial_detectors(self):
         """Only detectors with nonzero potential contribute."""
-        # Code quality has many detectors; only naming has potential here
-        potentials = {"naming": 20}  # only naming has potential
+        potentials = {"naming": 20}
         issues = _issues_dict(
             _issue("naming", status="open", confidence="high"),
         )
@@ -512,11 +464,6 @@ class TestComputeDimensionScores:
         assert dim["failing"] == 1
         assert "naming" in dim["detectors"]
         assert "orphaned" not in dim["detectors"]
-
-
-# ===================================================================
-# compute_health_score
-# ===================================================================
 
 
 class TestComputeHealthScore:
@@ -538,10 +485,6 @@ class TestComputeHealthScore:
 
 class TestComputeScoreBundle:
     def test_auto_resolved_and_false_positive_have_distinct_evidence_semantics(self):
-        # Absence-inference is not evidence: `auto_resolved` with no verified
-        # kind is charged by verified_strict exactly as strict charges it. A
-        # manual resolution strict never charged is what verified_strict is
-        # for — and it stops being charged once a scan corroborates it.
         auto_resolved = compute_score_bundle(
             _issues_dict(_issue("unused", status="auto_resolved")),
             {"unused": 10},
@@ -581,15 +524,10 @@ class TestComputeScoreBundle:
         )
         bundle = compute_score_bundle(issues, {"unused": 10})
 
-        # By mode for the same detector:
-        # lenient: open only -> 1.0 weighted failure -> 90%
-        # strict: open + wontfix -> 2.0 weighted failures -> 80%
-        # verified_strict: open + wontfix + fixed -> 3.0 weighted failures -> 70%
         assert bundle.dimension_scores["Code quality"]["score"] == 90.0
         assert bundle.strict_dimension_scores["Code quality"]["score"] == 80.0
         assert bundle.verified_strict_dimension_scores["Code quality"]["score"] == 70.0
 
-        # Objective score is mechanical lenient only.
         assert bundle.objective_score == 90.0
 
     def test_bundle_scores_match_health_function(self):
@@ -638,10 +576,6 @@ class TestComputeHealthScoreAdditional:
                 "detectors": {},
             },
         }
-        # Both have checks >= MIN_SAMPLE (200), so full configured weights (1.0 each).
-        # weighted_sum = 100*1 + 50*1 = 150
-        # weight_total = 2
-        # result = 75.0
         assert compute_health_score(scores) == pytest.approx(75.0, abs=0.1)
 
     def test_sample_dampening(self):
@@ -662,11 +596,6 @@ class TestComputeHealthScoreAdditional:
                 "detectors": {},
             },
         }
-        # Code quality: weight = 1.0 * 1.0 = 1.0 (200 >= 200)
-        # Security: weight = 1.0 * (20/200) = 0.1
-        # weighted_sum = 100*1.0 + 0*0.1 = 100.0
-        # weight_total = 1.1
-        # result = 100.0 / 1.1 ~= 90.9
         result = compute_health_score(scores)
         assert result == pytest.approx(90.9, abs=0.1)
 
@@ -731,11 +660,6 @@ class TestComputeHealthBreakdown:
         assert breakdown["overall_score"] == pytest.approx(90.0, abs=0.1)
 
 
-# ===================================================================
-# get_dimension_for_detector
-# ===================================================================
-
-
 class TestGetDimensionForDetector:
     def test_known_detector_unused(self):
         dim = get_dimension_for_detector("unused")
@@ -793,9 +717,6 @@ class TestGetDimensionForDetector:
         assert next(d for d in DIMENSIONS if d.name == "Code quality").tier == 3
         assert next(d for d in DIMENSIONS if d.name == "Test health").tier == 4
 
-        # Ascending tier order puts every dimension's max-tier detector last, so
-        # first-seen would report the *minimum* tier here; max still reports the
-        # same map. Deterministic (no RNG) and independent of registry order.
         items = sorted(DETECTOR_SCORING_POLICIES.items(), key=lambda kv: kv[1].tier or 0)
         saved = dict(DETECTOR_SCORING_POLICIES)
         try:
@@ -806,11 +727,6 @@ class TestGetDimensionForDetector:
             DETECTOR_SCORING_POLICIES.clear()
             DETECTOR_SCORING_POLICIES.update(saved)
         assert rebuilt == expected
-
-
-# ===================================================================
-# compute_score_impact
-# ===================================================================
 
 
 class TestComputeScoreImpact:
@@ -847,7 +763,7 @@ class TestComputeScoreImpact:
 
     def test_detector_not_in_dimension_scores(self):
         """Detector exists in DIMENSIONS but dimension not in scores."""
-        scores = {}  # no dimensions
+        scores = {}
         potentials = {"unused": 200}
         impact = compute_score_impact(scores, potentials, "unused", 10)
         assert impact == 0.0
@@ -861,7 +777,6 @@ class TestComputeScoreImpact:
     def test_fixing_all_issues(self):
         scores = self._make_dimension_scores()
         potentials = {"unused": 200}
-        # Fix all 40 issues -> score should go from 80 to 100
         impact = compute_score_impact(scores, potentials, "unused", 40)
         assert impact == pytest.approx(20.0, abs=0.1)
 
@@ -876,7 +791,6 @@ class TestComputeScoreImpact:
         original_score = scores["Code quality"]["score"]
         potentials = {"unused": 200}
         compute_score_impact(scores, potentials, "unused", 10)
-        # Original scores dict should be unchanged
         assert scores["Code quality"]["score"] == original_score
 
     def test_multi_dimension_impact(self):
@@ -913,15 +827,8 @@ class TestComputeScoreImpact:
         }
         potentials = {"unused": 200, "security": 200}
         impact = compute_score_impact(scores, potentials, "unused", 40)
-        # With tier weighting, fixing Code quality from 80->100 is diluted
-        # by the Security dimension already being at 100
         assert impact > 0
-        assert impact < 20.0  # Less than if it were the only dimension
-
-
-# ===================================================================
-# Module-level constants sanity checks
-# ===================================================================
+        assert impact < 20.0
 
 
 class TestReviewScoringExclusion:
@@ -981,8 +888,4 @@ class TestReviewScoringExclusion:
         assert issues == 0
         assert weighted == 0.0
 
-
-# ===================================================================
-# Subjective dimension scoring
-# ===================================================================
 

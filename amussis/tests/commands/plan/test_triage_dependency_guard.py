@@ -46,9 +46,6 @@ def _args(**overrides) -> argparse.Namespace:
     return argparse.Namespace(**defaults)
 
 
-# ── Unit tests for _blocked_triage_stages ───────────────
-
-
 class TestBlockedTriageStages:
     def test_nothing_confirmed_blocks_all_except_strategize(self):
         plan = _plan_with_triage_stages()
@@ -94,12 +91,9 @@ class TestBlockedTriageStages:
         assert blocked["triage::enrich"] == ["triage::organize"]
 
 
-# ── Integration tests through cmd_plan_resolve ────────────────
-
-
 def test_plan_resolve_rejects_blocked_triage_stage(monkeypatch, capsys):
     """cmd_plan_resolve refuses to resolve triage::reflect when observe is incomplete."""
-    plan = _plan_with_triage_stages()  # nothing confirmed
+    plan = _plan_with_triage_stages()
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
 
@@ -114,13 +108,12 @@ def test_plan_resolve_rejects_blocked_triage_stage(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Cannot resolve" in out
     assert "observe" in out
-    # Plan should NOT have been saved (stage was blocked)
     assert len(saved_plans) == 0
 
 
 def test_plan_resolve_allows_unblocked_triage_stage(monkeypatch, capsys):
     """cmd_plan_resolve resolves triage::reflect when observe is already confirmed."""
-    plan = _plan_with_triage_stages("observe")  # observe confirmed
+    plan = _plan_with_triage_stages("observe")
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
     monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)
@@ -138,7 +131,7 @@ def test_plan_resolve_allows_unblocked_triage_stage(monkeypatch, capsys):
 
 def test_plan_resolve_force_resolve_overrides_block(monkeypatch, capsys):
     """--force-resolve allows resolving a blocked triage stage."""
-    plan = _plan_with_triage_stages()  # nothing confirmed
+    plan = _plan_with_triage_stages()
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
     monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)
@@ -150,14 +143,13 @@ def test_plan_resolve_force_resolve_overrides_block(monkeypatch, capsys):
     override_mod.cmd_plan_resolve(args)
 
     out = capsys.readouterr().out
-    # Warning is still shown but it proceeds
     assert "Resolved" in out
     assert len(saved_plans) == 1
 
 
 def test_plan_resolve_observe_requires_strategize(monkeypatch, capsys):
     """triage::observe is blocked until strategize is complete."""
-    plan = _plan_with_triage_stages()  # nothing confirmed
+    plan = _plan_with_triage_stages()
 
     monkeypatch.setattr(override_workflow_mod, "load_plan", lambda *a, **kw: plan)
     monkeypatch.setattr(override_workflow_mod, "live_planned_queue_empty", lambda _plan: False)

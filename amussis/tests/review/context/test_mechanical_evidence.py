@@ -331,7 +331,7 @@ class TestGatherMechanicalEvidence:
         evidence = gather_mechanical_evidence(state)
         dist = evidence["large_file_distribution"]
         assert dist["count"] == 10
-        assert dist["median_loc"] == 600  # locs[5] when sorted
+        assert dist["median_loc"] == 600
 
     def test_naming_drift(self):
         state = {
@@ -401,18 +401,18 @@ class TestConcernsIntegration:
             "issues": {
                 "f1": _issue(
                     id="f1",
-                    detector="structural",  # judgment detector
+                    detector="structural",
                     file="target.py",
                     detail={"loc": 100},
                 ),
                 "f2": _issue(
                     id="f2",
-                    detector="unused",  # non-judgment
+                    detector="unused",
                     file="target.py",
                 ),
                 "f3": _issue(
                     id="f3",
-                    detector="test_coverage",  # non-judgment
+                    detector="test_coverage",
                     file="target.py",
                 ),
             },
@@ -472,7 +472,6 @@ class TestMechanicalStaleness:
         state["subjective_assessments"] = {
             "initialization_coupling": {"score": 80.0},
         }
-        # 'unused' has no subjective dimension mapping
         new_issues = [
             _issue(id="u1", detector="unused", file="a.py"),
         ]
@@ -489,7 +488,6 @@ class TestMechanicalStaleness:
         state["subjective_assessments"] = {
             "design_coherence": {"score": 75.0},
         }
-        # Empty scan — no new, no resolved
         merge_scan(state, [])
 
         dc = state["subjective_assessments"]["design_coherence"]
@@ -545,7 +543,6 @@ class TestMechanicalStaleness:
         merge_scan(state, new_issues)
 
         dc = state["subjective_assessments"]["design_coherence"]
-        # Should keep original reason, not overwrite
         assert dc["refresh_reason"] == "review_issue_fixed"
 
     def test_global_mutable_config_marks_init_coupling(self):
@@ -576,7 +573,6 @@ class TestMechanicalStaleness:
         state["subjective_assessments"] = {
             "design_coherence": {"score": 75.0},
         }
-        # First scan: populate a structural issue
         structural = _issue(
             id="structural::big.py::large_file",
             detector="structural",
@@ -584,17 +580,12 @@ class TestMechanicalStaleness:
             detail={"loc": 500},
         )
         merge_scan(state, [structural])
-        # Clear the stale flag set by the first scan
         state["subjective_assessments"]["design_coherence"] = {"score": 75.0}
 
-        # Second scan: same structural issue + new unused issue
         unused = _issue(id="unused::a.py::x", detector="unused", file="a.py")
         merge_scan(state, [structural, unused])
 
         dc = state["subjective_assessments"]["design_coherence"]
-        # structural was unchanged (same issue re-emitted) so design_coherence
-        # should NOT be marked stale; only unused changed, and unused has no
-        # subjective dimension mapping.
         assert "needs_review_refresh" not in dc or not dc.get("needs_review_refresh")
 
     def test_auto_resolved_detector_marks_its_dimensions_stale(self):
@@ -606,7 +597,6 @@ class TestMechanicalStaleness:
         state["subjective_assessments"] = {
             "design_coherence": {"score": 75.0},
         }
-        # First scan: structural issue exists
         structural = _issue(
             id="structural::big.py::large_file",
             detector="structural",
@@ -614,14 +604,10 @@ class TestMechanicalStaleness:
             detail={"loc": 500},
         )
         merge_scan(state, [structural], MergeScanOptions(force_resolve=True))
-        # Clear stale flag
         state["subjective_assessments"]["design_coherence"] = {"score": 75.0}
 
-        # Manually resolve the issue so verify_disappeared will process it
-        # (open issues are now user-controlled and skip verification)
         state["work_items"]["structural::big.py::large_file"]["status"] = "fixed"
 
-        # Second scan: structural issue absent → scan-verified, detector changed
         merge_scan(state, [], MergeScanOptions(force_resolve=True, potentials={"structural": 1}))
 
         dc = state["subjective_assessments"]["design_coherence"]

@@ -10,8 +10,6 @@ from amussis.base.signal_patterns import (
     is_server_only_path,
 )
 
-# ── is_server_only_path ──────────────────────────────────────────────
-
 
 def test_server_only_path_empty():
     """Empty string returns False."""
@@ -68,9 +66,6 @@ def test_server_only_path_absolute():
     assert is_server_only_path("/home/user/project/server/app.py") is True
 
 
-# ── DEPRECATION_MARKER_RE ────────────────────────────────────────────
-
-
 def test_deprecation_marker_decorator():
     """Matches @deprecated and @Deprecated annotations."""
     assert DEPRECATION_MARKER_RE.search("@deprecated") is not None
@@ -89,11 +84,7 @@ def test_deprecation_marker_no_match():
 
 def test_deprecation_marker_word_boundary():
     """@deprecated must be at a word boundary (not part of larger word)."""
-    # @deprecatedMethod should not match because it is a larger token.
     assert DEPRECATION_MARKER_RE.search("@deprecatedMethod") is None
-
-
-# ── MIGRATION_TODO_RE ─────────────────────────────────────────────────
 
 
 def test_migration_todo_basic():
@@ -126,9 +117,6 @@ def test_migration_todo_case_insensitive():
     assert MIGRATION_TODO_RE.search("TODO: MIGRATE to new system") is not None
 
 
-# ── SERVICE_ROLE_TOKEN_RE ─────────────────────────────────────────────
-
-
 def test_service_role_camel_case():
     """Matches serviceRole and serviceRoleKey."""
     assert SERVICE_ROLE_TOKEN_RE.search("const serviceRoleKey = '...'") is not None
@@ -152,9 +140,6 @@ def test_service_role_no_match():
 def test_service_role_case_insensitive():
     """Match is case-insensitive."""
     assert SERVICE_ROLE_TOKEN_RE.search("SERVICE_ROLE") is not None
-
-
-# ── SERVER_ONLY_PATH_HINTS ────────────────────────────────────────────
 
 
 def test_server_only_path_hints_are_tuples():

@@ -64,9 +64,6 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-# ── Anchoring ──────────────────────────────────────────────────────────────
-
-
 def test_a_project_relative_key_reads_from_a_foreign_cwd(project: Path) -> None:
     """The population key means "relative to the project", wherever we stand."""
     result = read_coverage_file("pkg/a.py", context="loc_count")
@@ -97,9 +94,6 @@ def test_a_missing_file_reports_the_error_instead_of_returning_empty(
     assert result.error_kind == "FileNotFoundError"
 
 
-# ── Ledger ─────────────────────────────────────────────────────────────────
-
-
 def test_the_ledger_counts_attempted_and_failed_reads(project: Path) -> None:
     (project / "pkg" / "bad.py").write_bytes(b"\xff\xfe\x00 not utf-8\n")
     (project / "pkg" / "fake.py").mkdir()
@@ -108,7 +102,6 @@ def test_the_ledger_counts_attempted_and_failed_reads(project: Path) -> None:
         read_coverage_file("pkg/a.py", context="loc_count")
         read_coverage_file("pkg/bad.py", context="loc_count")
         read_coverage_file("pkg/fake.py", context="loc_count")
-        # Same file, two call sites: the population is a set, not a tally.
         read_coverage_file("pkg/bad.py", context="imports")
 
     assert loss.attempted == {
@@ -116,9 +109,6 @@ def test_the_ledger_counts_attempted_and_failed_reads(project: Path) -> None:
         str(project / "pkg" / "bad.py"),
         str(project / "pkg" / "fake.py"),
     }
-    # Opening a directory raises EISDIR on POSIX; on Windows the same open is
-    # refused as errno 13 (PermissionError). The ledger records the exception
-    # class the read actually raised, so the expectation follows the host.
     directory_error = "PermissionError" if os.name == "nt" else "IsADirectoryError"
     assert loss.failures == {
         str(project / "pkg" / "bad.py"): "UnicodeDecodeError",
@@ -230,9 +220,6 @@ def test_the_scope_is_released_even_when_the_body_raises(project: Path) -> None:
             raise RuntimeError("phase exploded")
 
     assert io_mod._ACTIVE_READ_LOSS.get() is None
-
-
-# ── Ledger arithmetic ──────────────────────────────────────────────────────
 
 
 def test_confidence_rounds_to_two_places_and_never_goes_negative() -> None:

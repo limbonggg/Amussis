@@ -28,11 +28,6 @@ from amussis.tests.ci import skip_manifest as sm
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = REPO_ROOT / "dev" / "expected_skips.toml"
 
-# The guards in ``test_treesitter_degradation`` that skip *because* the
-# tree-sitter pack is installed. On a core host they run, so the gate cannot see
-# them and cannot miss them either -- which is exactly why they need a test that
-# runs here: deleting the entries is green locally and red only in the full CI
-# profile, the slowest possible feedback for the cheapest possible mistake.
 DEGRADATION_POSITIVE_GUARDS = (
     "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[cxx]",
     "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[rust]",
@@ -59,11 +54,6 @@ def _record(test_id: str, message: str = "skipped for a reason") -> sm.SkipRecor
 
 def _always_holds(_entry: sm.SkipEntry) -> bool:
     return True
-
-
-# ---------------------------------------------------------------------------
-# 1. Manifest shape
-# ---------------------------------------------------------------------------
 
 
 def test_manifest_is_wellformed_and_every_entry_has_a_reason() -> None:
@@ -229,17 +219,11 @@ def test_manifest_accepts_an_allowlisted_command_probe(tmp_path: Path) -> None:
     assert len(sm.load_manifest(path)) == 1
 
 
-# ---------------------------------------------------------------------------
-# 2. Both directions
-# ---------------------------------------------------------------------------
-
-
 def test_unexpected_skip_is_reported() -> None:
     report = sm.check([_record("a.b.test_new")], [_entry("a.b.test_old")], holds=_always_holds)
 
     assert not report.ok
     assert [record.test_id for record in report.unexpected] == ["a.b.test_new"]
-    # The entry that covered nothing is reported at the same time, in the other direction.
     assert [entry.key for entry in report.stale] == ["a.b.test_old"]
 
 
@@ -281,7 +265,6 @@ def test_entry_stops_applying_once_its_condition_stops_holding() -> None:
     full_host = sm.check(records, [entry], holds=lambda e: False)
 
     assert core_host.ok, core_host.render()
-    # With the extra installed the same skip is a real problem, not an expectation.
     assert not full_host.ok
     assert [record.test_id for record in full_host.unexpected] == ["a.b.test_treesitter"]
     assert full_host.expected_total == 0
@@ -312,9 +295,6 @@ def test_condition_holds_probes_every_condition_kind() -> None:
     assert sm.condition_holds(windows, platform="win32")
     assert not sm.condition_holds(windows, platform="linux")
 
-    # The table above must exercise every key: a new CONDITION_KEYS member
-    # without a ``condition_holds`` branch would hold vacuously, and this
-    # would be the only place that notices.
     assert set(sm.CONDITION_KEYS) == {
         "missing", "present", "tool", "env", "grammar", "platform", "command",
     }
@@ -324,9 +304,6 @@ def test_command_succeeds_runs_the_real_invocation_not_a_path_lookup() -> None:
     """A proxy binary whose payload is missing must probe False, so ``which``
     cannot answer this: only a non-zero exit, a missing binary, or a hang.
     """
-    # No quotes: non-POSIX shlex keeps quote characters, so a quoted -c payload
-    # arrives as a bare string literal and exits 0 on Windows. exit(0)/exit(1)
-    # carry no spaces or quotes, so both split modes yield the same tokens.
     assert sm.command_succeeds(f"{sys.executable} -c exit(0)")
     assert not sm.command_succeeds(f"{sys.executable} -c exit(1)")
     assert not sm.command_succeeds("definitely-not-a-real-binary-xyz --version")
@@ -365,11 +342,6 @@ def test_every_positive_guard_in_the_degradation_module_is_in_the_manifest() -> 
         if entry.conditions.get("present") == "tree-sitter-language-pack"
     }
     assert covered == set(DEGRADATION_POSITIVE_GUARDS)
-
-
-# ---------------------------------------------------------------------------
-# 3. Live: the gate runs end to end, and every manifest target still exists
-# ---------------------------------------------------------------------------
 
 
 def test_cli_gate_end_to_end(tmp_path: Path) -> None:
@@ -416,10 +388,6 @@ def test_cli_gate_end_to_end(tmp_path: Path) -> None:
     assert [item.test_id for item in record] == ["suite.test_probe.test_skips"]
     assert sm.read_junit_counts(report_path) == (2, 1, 1)
 
-    # Manifest that does not mention the skip -> gate fails on the unexpected skip.
-    # The condition must hold on every host: `missing = "ruff"` would hold here
-    # but not on a CI runner that installs ruff, and a fixture whose verdict
-    # depends on the host is the exact defect this gate exists to prevent.
     blind = tmp_path / "blind.toml"
     blind.write_text(
         '[[skip]]\nnodeid = "suite.test_probe.test_other"\nmissing = "no-such-distribution-anywhere"\n'
@@ -437,7 +405,6 @@ def test_cli_gate_end_to_end(tmp_path: Path) -> None:
     assert "UNEXPECTED suite.test_probe.test_skips" in failing.stdout
     assert "STALE      suite.test_probe.test_other" in failing.stdout
 
-    # Manifest that names the skip and a condition that holds on every host -> gate passes.
     matching = tmp_path / "matching.toml"
     matching.write_text(
         '[[skip]]\nnodeid = "suite.test_probe.test_skips"\nmissing = "no-such-distribution-anywhere"\n'
@@ -607,11 +574,6 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
         base = entry.key[: entry.key.rindex("[")]
         return base in known or any(test_id.startswith(f"{base}[") for test_id in known)
     return False
-
-
-# ---------------------------------------------------------------------------
-# 4. Reporting format (F-G)
-# ---------------------------------------------------------------------------
 
 
 def test_suite_report_carries_three_numbers_and_the_install_profile() -> None:

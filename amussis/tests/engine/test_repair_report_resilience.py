@@ -23,8 +23,6 @@ from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
 
-# ``queue_order`` as a string is a container repair: it is replaced with ``[]``
-# and reported, which is what puts the load on the repair-report path.
 _NEEDS_REPAIR_PLAN = {
     "version": 8,
     "queue_order": "not-a-list",
@@ -49,13 +47,11 @@ def test_plan_repair_survives_a_failing_stderr(tmp_path, monkeypatch) -> None:
 
     status = plan_persistence.resolve_plan_load_status(plan_file)
 
-    # The repaired plan is the product; the warning about it is a courtesy.
     assert status.recovery is None
     assert status.degraded is False
     assert status.plan is not None
     assert status.plan["queue_order"] == []
     assert status.plan["plan_start_scores"] == {"strict": 3.5}
-    # The repair itself still ran, and its forensic copy still exists.
     assert list(tmp_path.glob("plan.json.corrupted*"))
 
 
@@ -63,7 +59,6 @@ def test_state_backup_recovery_survives_a_failing_stderr(tmp_path, monkeypatch) 
     state_path = tmp_path / "state.json"
     backup = tmp_path / "state.json.bak"
     state_path.write_bytes(b"{not json")
-    # Parseable backup that needs a shape repair, so loading it reports.
     backup.write_text(
         json.dumps(
             {
@@ -79,7 +74,6 @@ def test_state_backup_recovery_survives_a_failing_stderr(tmp_path, monkeypatch) 
 
     state = state_persistence.load_state(state_path)
 
-    # The backup's repaired payload survives even though reporting it did not.
     assert state["scan_count"] == 7
     assert state["stats"] == {}
     assert state["version"] == CURRENT_VERSION
@@ -123,7 +117,6 @@ def test_a_real_load_error_still_reaches_recovery_with_a_dead_stderr(
 
     status = plan_persistence.resolve_plan_load_status(plan_file)
 
-    # Only the emission is guarded: the parse failure is still a load failure.
     assert status.recovery == "fresh_start"
     assert status.error_kind == "JSONDecodeError"
     assert status.plan is not None

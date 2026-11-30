@@ -29,8 +29,6 @@ from repo_root import repo_root  # noqa: E402
 
 REPO = repo_root(__file__)
 
-#: Deliberately loose: they catch a regression of the kind that matters
-#: (plugin loading during parser construction), not micro-noise.
 COLD_START_BUDGET_MS = {
     ("-m", "amussis", "--version"): 200.0,
     ("-m", "amussis", "--help"): 250.0,
@@ -66,7 +64,6 @@ def test_import_cli_stays_lean() -> None:
     )
     assert proc.returncode == 0, proc.stderr[:500]
     plugin_modules = int(proc.stdout.strip())
-    # 18 framework modules are the floor; a plugin load would push this >100.
     assert plugin_modules < 40, (
         f"import amussis.cli loaded {plugin_modules} amussis.languages "
         "modules — parser construction is resolving plugins again"

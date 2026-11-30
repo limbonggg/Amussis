@@ -107,9 +107,6 @@ def _persisted_record(project: _Project) -> object:
     assert isinstance(meta, dict)
     return meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY)
 
-# ---------------------------------------------------------------------------
-# AC1/AC3: protect writes the record the strict reader reads back.
-# ---------------------------------------------------------------------------
 
 def test_protect_holds_id_and_strict_reader_agrees(
     tmp_path, capsys: pytest.CaptureFixture[str]
@@ -126,7 +123,6 @@ def test_protect_holds_id_and_strict_reader_agrees(
     assert require_protected_review_issue_ids(plan) == {project.review}
     assert protection_state(plan).corrupt is False
     assert _persisted_record(project) == [project.review]
-    # Protection is an exclusion from triage, not a disposition.
     state = state_mod.load_state(project.state_file)
     assert state["work_items"][project.review]["status"] == "open"
 
@@ -141,9 +137,6 @@ def test_protect_accepts_both_review_prefixes(
     assert _persisted_record(project) == sorted([project.review, project.concern])
     assert protection_state(load_plan(project.plan_file)).corrupt is False
 
-# ---------------------------------------------------------------------------
-# AC1: automation-owned artifacts for the newly held ids are stripped.
-# ---------------------------------------------------------------------------
 
 def test_protect_strips_automated_artifacts_in_the_same_write(tmp_path) -> None:
     project = _seed_project(tmp_path)
@@ -167,14 +160,9 @@ def test_protect_strips_automated_artifacts_in_the_same_write(tmp_path) -> None:
     assert project.objective in stored["queue_order"]
     assert project.review not in stored["epic_triage_meta"]["issue_dispositions"]
     assert project.review not in stored["epic_triage_meta"]["active_triage_issue_ids"]
-    # The automated disposition is undone rather than retained: the item is
-    # excluded from triage, so it must be open again, not triaged_out.
     reloaded = state_mod.load_state(project.state_file)
     assert reloaded["work_items"][project.review]["status"] == "open"
 
-# ---------------------------------------------------------------------------
-# AC4: both commands are idempotent no-ops that exit 0 and say so.
-# ---------------------------------------------------------------------------
 
 def test_protect_of_already_held_id_is_a_noop(
     tmp_path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -197,8 +185,6 @@ def test_protect_of_already_held_id_is_a_noop(
     out = capsys.readouterr().out
     assert "Already protected" in out
     assert "(no change)" in out
-    # A no-op must not open the write door: saving bumps the plan's `updated`
-    # stamp and rewrites the state file for nothing.
     assert writes == []
     assert _persisted_record(project) == [project.review]
 
@@ -212,14 +198,10 @@ def test_unprotect_of_unheld_id_is_a_noop(
     out = capsys.readouterr().out
     assert "Not protected" in out
     assert "(no change)" in out
-    # Nothing was held, so no record is written at all.
     assert PROTECTED_REVIEW_ISSUE_IDS_KEY not in _persisted_plan(project)[
         "epic_triage_meta"
     ]
 
-# ---------------------------------------------------------------------------
-# AC2: unprotect keeps the empty list and clears a stale marker.
-# ---------------------------------------------------------------------------
 
 def test_unprotect_of_last_id_leaves_empty_list_and_clears_marker(
     tmp_path, capsys: pytest.CaptureFixture[str]
@@ -235,7 +217,6 @@ def test_unprotect_of_last_id_leaves_empty_list_and_clears_marker(
 
     assert "Unprotected 1 review item(s)" in capsys.readouterr().out
     persisted = _persisted_plan(project)
-    # The empty list stays present: it is an explicit "protect nothing".
     assert persisted["epic_triage_meta"][PROTECTED_REVIEW_ISSUE_IDS_KEY] == []
     assert EPIC_TRIAGE_META_CORRUPT_KEY not in persisted
     assert protection_state(load_plan(project.plan_file)).corrupt is False
@@ -264,9 +245,6 @@ def test_unprotect_reaches_a_held_id_the_issue_no_longer_backs() -> None:
 
     assert plan["epic_triage_meta"][PROTECTED_REVIEW_ISSUE_IDS_KEY] == []
 
-# ---------------------------------------------------------------------------
-# Non-review patterns are ignored with a clear message (the choice made here).
-# ---------------------------------------------------------------------------
 
 def test_non_review_patterns_are_ignored_with_a_message(
     tmp_path, capsys: pytest.CaptureFixture[str]
@@ -296,9 +274,6 @@ def test_mixed_patterns_protect_only_the_review_ids(
     assert "Protected 1 review item(s)" in out
     assert _persisted_record(project) == [project.review]
 
-# ---------------------------------------------------------------------------
-# The command is the repair path: a corrupt record is rewritten, not refused.
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
     "corruption",
@@ -312,8 +287,6 @@ def test_protect_repairs_a_corrupt_record(
     plan = empty_plan()
     plan["queue_order"] = [project.review]
     if corruption == "non-object-meta":
-        # The loader replaces a non-object meta and records the marker; the
-        # saved file keeps the shape a hand-edited plan.json could hold.
         plan["epic_triage_meta"] = ["not", "an", "object"]
         plan[EPIC_TRIAGE_META_CORRUPT_KEY] = "list"
     elif corruption == "non-list-record":
@@ -412,13 +385,9 @@ def test_protect_repairs_even_when_nothing_review_shaped_is_named(
     assert "Re-established the protection record" in out
     assert "Ignored 1 non-review item(s)" in out
     assert "Nothing was protected." in out
-    # The readable hold survived: a failed pattern must not unprotect anything.
     assert _persisted_record(project) == [project.review]
     assert protection_state(load_plan(project.plan_file)).corrupt is False
 
-# ---------------------------------------------------------------------------
-# A pattern resolving to nothing refuses (exit 2), but still heals a record.
-# ---------------------------------------------------------------------------
 
 def test_pattern_matching_nothing_is_a_usage_refusal(
     tmp_path, capsys: pytest.CaptureFixture[str]
@@ -433,7 +402,6 @@ def test_pattern_matching_nothing_is_a_usage_refusal(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    # No refusal wrote a record.
     assert _persisted_record(project) is None
 
 def test_zero_match_still_repairs_a_corrupt_record(
@@ -456,9 +424,6 @@ def test_zero_match_still_repairs_a_corrupt_record(
     assert _persisted_record(project) == []
     assert protection_state(load_plan(project.plan_file)).corrupt is False
 
-# ---------------------------------------------------------------------------
-# AC3: no sequence of calls can leave a record the reader calls corrupt.
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
     "seed_meta",
@@ -511,7 +476,6 @@ def test_any_protect_unprotect_sequence_keeps_the_record_readable(
                 assert record.corrupt is False
                 meta = plan["epic_triage_meta"]
                 if PROTECTED_REVIEW_ISSUE_IDS_KEY not in meta:
-                    # An absent record and an empty one are the same claim.
                     assert record.ids == frozenset()
                     continue
                 stored = meta[PROTECTED_REVIEW_ISSUE_IDS_KEY]
@@ -523,12 +487,8 @@ def test_any_protect_unprotect_sequence_keeps_the_record_readable(
                 assert stored == sorted(set(stored)), (
                     "the writer must deduplicate and keep a stable order"
                 )
-                # Writer and reader agree about what is held.
                 assert set(stored) == set(record.ids)
 
-# ---------------------------------------------------------------------------
-# AC6: parser and dispatch wiring.
-# ---------------------------------------------------------------------------
 
 def test_parser_and_dispatcher_register_both_subcommands() -> None:
     parser = create_parser()

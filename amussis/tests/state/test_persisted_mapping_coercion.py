@@ -71,7 +71,6 @@ def test_non_dict_optional_key_is_recorded_in_the_repair_report() -> None:
     ensure_state_defaults(state, report=report)
     assert state["dimension_scores"] == {}
     assert state["subjective_assessments"] == {}
-    # A shape repair must be observable, not silent.
     assert set(report.replaced) >= {"dimension_scores", "subjective_assessments"}
 
 

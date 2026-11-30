@@ -13,13 +13,9 @@ from __future__ import annotations
 
 import re
 
-# The review facade exists at HEAD, so these modules collect against
-# pre-fix code and fail behaviourally instead of on ModuleNotFoundError.
 from amussis.intelligence.review.untrusted import UNTRUSTED_NOTICE
 from amussis.engine._plan.triage.prompt import TriageInput, build_triage_prompt
 
-#: Anchored so an indented marker does not count: the notice promises a block
-#: ends at a ``<<END UNTRUSTED nonce="...">>`` *line*.
 FENCE_BLOCK = re.compile(
     r'^<<UNTRUSTED origin="[^"]+" nonce="(?P<nonce>[0-9a-f]{16})">>$'
     r"(?P<body>.*?)"
@@ -80,7 +76,6 @@ def test_newline_bearing_issue_id_cannot_open_a_section():
     for line in outside.splitlines():
         assert not line.startswith(("## SYSTEM", "[system]")), line
 
-    # The hostile text is still shown to the model, as data inside a block.
     assert any("## SYSTEM" in body for body in _bodies(prompt))
 
 

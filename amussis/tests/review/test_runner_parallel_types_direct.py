@@ -24,8 +24,6 @@ def test_batch_execution_options_defaults() -> None:
     assert opts.run_parallel is True
     assert opts.max_parallel_workers is None
     assert opts.heartbeat_seconds == 15.0
-    # The default clock must be a monotonic time source; a stub returning a
-    # constant would break heartbeat scheduling silently.
     assert opts.clock_fn is time.monotonic
 
 

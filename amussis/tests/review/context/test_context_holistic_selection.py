@@ -102,9 +102,6 @@ def test_testing_context_includes_high_importer_untested_file(tmp_path):
     assert context["critical_untested"] == [{"file": str(target), "importers": 3}]
 
 
-# ── _coupling_context ─────────────────────────────────────
-
-
 def test_coupling_context_detects_module_level_io(tmp_path):
     """Module-level IO calls outside def/class blocks are detected."""
     f = tmp_path / "pkg" / "startup.py"
@@ -149,11 +146,7 @@ def test_coupling_context_limits_to_first_50_lines(tmp_path):
 
     context = selection_mod._coupling_context({str(f): content})
 
-    # The open() call is on line 51 — beyond the 50-line scan window
     assert context == {}
-
-
-# ── _naming_conventions_context ───────────────────────────
 
 
 def test_naming_conventions_detects_snake_case_and_camel_case(tmp_path):
@@ -200,9 +193,6 @@ def test_naming_conventions_detects_pascal_case(tmp_path):
     assert "PascalCase" in context["components/"]
 
 
-# ── _error_strategy_context ───────────────────────────────
-
-
 def test_error_strategy_detects_try_catch_and_throws(tmp_path):
     d = tmp_path / "handlers"
     d.mkdir()
@@ -230,15 +220,11 @@ def test_error_strategy_skips_dirs_below_threshold(tmp_path):
 
     context = selection_mod._error_strategy_context(files)
 
-    # returns_null counts as 1 match, but threshold is 2
     assert "clean/" not in context
 
 
 def test_error_strategy_empty_input():
     assert selection_mod._error_strategy_context({}) == {}
-
-
-# ── _dependencies_context ─────────────────────────────────
 
 
 def test_dependencies_context_extracts_open_cycles():
@@ -273,9 +259,6 @@ def test_dependencies_context_empty_state():
     assert selection_mod._dependencies_context({}) == {}
 
 
-# ── _api_surface_context ──────────────────────────────────
-
-
 def test_api_surface_context_calls_lang_hook():
     expected = {"public_exports": 5, "internal_modules": 3}
     lang = SimpleNamespace(review_api_surface_fn=lambda _contents: expected)
@@ -286,7 +269,7 @@ def test_api_surface_context_calls_lang_hook():
 
 
 def test_api_surface_context_returns_empty_when_hook_missing():
-    lang = SimpleNamespace()  # no review_api_surface_fn attribute
+    lang = SimpleNamespace()
 
     result = selection_mod._api_surface_context(lang, {"a.py": "code"})
 
@@ -307,9 +290,6 @@ def test_api_surface_context_returns_empty_when_hook_returns_non_dict():
     result = selection_mod._api_surface_context(lang, {"a.py": "code"})
 
     assert result == {}
-
-
-# ── _sibling_behavior_context edge cases ──────────────────
 
 
 def test_sibling_behavior_context_empty_when_no_shared_patterns(tmp_path):
@@ -354,9 +334,6 @@ def test_sibling_behavior_context_skips_dirs_with_fewer_than_3_files(tmp_path):
     context = selection_mod._sibling_behavior_context(files, base_path=tmp_path)
 
     assert context == {}
-
-
-# ── _testing_context edge cases ───────────────────────────
 
 
 def test_testing_context_no_dep_graph():

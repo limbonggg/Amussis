@@ -29,9 +29,6 @@ REPO = repo_root(__file__)
 PKG = REPO / "amussis"
 EXCLUDE_DIRS = {"tests", "data", "__pycache__", "node_modules"}
 
-# --------------------------------------------------------------------------
-# Layer model v2
-# --------------------------------------------------------------------------
 L0_BASE, L1_CONTRACTS, L2_FRAMEWORK, L3_PLUGIN, L4_ENGINE, L5_INTEL, L6_APP = range(7)
 ROOT = 99
 
@@ -46,26 +43,8 @@ LAYER_NAMES = {
     ROOT: "root",
 }
 
-#: Modules that are the *top* of the graph rather than a layer.
-#:
-#: ``amussis.cli`` is the console script (``[project.scripts] amussis =
-#: "amussis.cli:main"``) and ``amussis.__main__`` is ``python -m
-#: amussis``.  Measured before the promotion: the only edge into either is
-#: ``amussis.__main__ -> amussis.cli``, and both land in L6, so promoting
-#: them adds zero upward violations — and it stops the ratchet treating the
-#: entry point as an unclassified module.
 ENTRY_MODULES = frozenset({"amussis.cli", "amussis.__main__"})
 
-#: Modules that exist but are not placed in the layer model: the 1.x state
-#: compat shims.
-#:
-#: ``ROOT`` is the *unknown* sentinel, not a layer.  Remapping every ROOT module
-#: to L6 would assert a placement these shims do not honour — ``state_io`` is
-#: imported by L0 base, L2 framework, L3 plugins and L5 intelligence, so calling
-#: it "app layer" would turn real layering violations into legal edges.  They
-#: stay unknown, and the edges into them are ratcheted by source layer instead
-#: (``root_edges`` / ``MAX_ROOT_EDGES``), which is the part that used to be
-#: invisible: ``upward_violations`` skips any edge with a ROOT endpoint.
 ROOT_MODULES = {
     "amussis.state_io",
     "amussis.state_scoring",
@@ -74,20 +53,6 @@ ROOT_MODULES = {
     "amussis.state",
 }
 
-#: Pinned edges from each layer into an unplaced (ROOT) module, keyed by scope.
-#:
-#: Only ``runtime`` is budgeted.  That is the scope where an edge means "this
-#: executes", which is the defect F2 describes; ``all`` additionally counts
-#: ``TYPE_CHECKING`` annotations, where the numbers run one higher per layer and
-#: nothing can execute.  A scope with no entry here is reported, not judged, so
-#: the text report can never print a budget that belongs to a different graph.
-#:
-#: L0-L5 are the layering violations: a lower layer reaching into a module the
-#: model does not place.  L6 and root-to-root edges are measured and printed but
-#: deliberately unbudgeted — the app layer wiring state is the designed
-#: direction, and budgeting it would make every new command a policy edit.
-#: Re-measure after a real change with:
-#:     python arch_graph.py --scope runtime --json | jq .root_edges
 MAX_ROOT_EDGES = {
     "runtime": {
         "L0 base": 1,
@@ -127,11 +92,6 @@ def layer_of(module: str) -> int:
     return ROOT
 
 
-# --------------------------------------------------------------------------
-# Module discovery
-# --------------------------------------------------------------------------
-
-
 def iter_source_files(root: Path) -> list[Path]:
     if not root.is_dir():
         raise SystemExit(f"arch_graph: package root {root} is missing")
@@ -156,21 +116,15 @@ def module_name(path: Path) -> str:
     return ".".join(parts)
 
 
-# --------------------------------------------------------------------------
-# Import extraction with scope
-# --------------------------------------------------------------------------
-
-
 class _Visitor(ast.NodeVisitor):
     def __init__(self, known: set[str], me: str, is_package: bool = False) -> None:
         self.known = known
         self.me = me
         self.is_package = is_package
-        self.edges: list[tuple[str, str]] = []  # (target_module, scope)
+        self.edges: list[tuple[str, str]] = []
         self._scope = "module"
         self._type_checking = False
 
-    # -- scope tracking ---------------------------------------------------
     def visit_If(self, node: ast.If) -> None:
         if _is_type_checking(node.test):
             prev = self._type_checking
@@ -220,7 +174,6 @@ class _Visitor(ast.NodeVisitor):
             self.visit(child)
         self._scope = prev_scope
 
-    # -- imports ----------------------------------------------------------
     def _record(self, target: str | None) -> None:
         if target is None or target not in self.known:
             return
@@ -247,8 +200,6 @@ class _Visitor(ast.NodeVisitor):
     def _absolute_base(self, node: ast.ImportFrom) -> str:
         if not node.level:
             return node.module or ""
-        # Relative import: resolve against this module's package.
-        # A package (__init__.py) is itself the base for level=1.
         parts = self.me.split(".")
         pkg_parts = parts if self.is_package else parts[:-1]
         keep = len(pkg_parts) - (node.level - 1)
@@ -302,11 +253,6 @@ def build_graph(root: Path = PKG) -> tuple[dict[str, set[str]], dict[tuple[str, 
     return adjacency, scopes
 
 
-# --------------------------------------------------------------------------
-# Tarjan
-# --------------------------------------------------------------------------
-
-
 def tarjan(adjacency: dict[str, set[str]]) -> list[list[str]]:
     index: dict[str, int] = {}
     low: dict[str, int] = {}
@@ -318,7 +264,6 @@ def tarjan(adjacency: dict[str, set[str]]) -> list[list[str]]:
     for start in adjacency:
         if start in index:
             continue
-        # iterative DFS to avoid recursion limits on deep graphs
         work: list[tuple[str, Iterator[str]]] = [
             (start, iter(sorted(adjacency.get(start, ()))))
         ]
@@ -360,11 +305,6 @@ def tarjan(adjacency: dict[str, set[str]]) -> list[list[str]]:
     return sccs
 
 
-# --------------------------------------------------------------------------
-# Analysis
-# --------------------------------------------------------------------------
-
-
 def cross_layer_sccs(sccs: list[list[str]]) -> list[list[str]]:
     out = []
     for comp in sccs:
@@ -393,11 +333,6 @@ def upward_violations(adjacency: dict[str, set[str]]) -> list[tuple[str, str, in
             a, b = layer_of(src), layer_of(dst)
             if a == b:
                 continue
-            # ``b == ROOT`` is the load-bearing half: an edge into an unplaced
-            # module has no direction to judge, so it is skipped here and
-            # counted by ``root_edges`` instead.  ``a == ROOT`` cannot fire
-            # (ROOT is 99, every layer is < 7) and is kept only so the intent
-            # survives a future layer renumbering.
             if a == ROOT or b == ROOT:
                 continue
             if b > a:
@@ -440,10 +375,6 @@ def report(adjacency: dict[str, set[str]], scopes: dict, *, scope_filter: str) -
             for src, targets in adjacency.items()
         }
     elif scope_filter == "runtime":
-        # module-scope + function-local, i.e. everything that actually executes
-        # at import time.  ``TYPE_CHECKING`` blocks are excluded: PEP 563 keeps
-        # them out of ``sys.modules`` entirely, so they cannot form a runtime
-        # cycle.  This is the metric kept at 0.
         graph = {
             src: {dst for dst in targets if "type_checking" not in scopes.get((src, dst), set())}
             for src, targets in adjacency.items()

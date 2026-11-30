@@ -184,13 +184,10 @@ def test_raw_key_callers_read_content_when_cwd_is_not_project_root(
     runtime = runtime_state.make_runtime_context()
     runtime.project_root = root
     with runtime_state.runtime_scope(runtime):
-        # kotlin/deps.py: a real edge means both files were read and indexed.
         graph = build_kotlin_dep_graph(root, ["src/Foo.kt", "src/Bar.kt"])
         assert graph["src/Foo.kt"]["importers"] == {"src/Bar.kt"}
         assert graph["src/Bar.kt"]["imports"] == {"src/Foo.kt"}
 
-        # python/uncalled.py: ``_orphan_helper`` is a real finding; its file
-        # must stay project-relative, not ``../elsewhere/...``.
         entries, candidates = detect_uncalled_functions(root, py_graph)
         assert candidates == 2
         assert entries == [
@@ -202,8 +199,6 @@ def test_raw_key_callers_read_content_when_cwd_is_not_project_root(
             }
         ]
 
-        # python/private_imports.py: the cross-package import produces one
-        # finding with project-relative paths on both sides.
         entries2, files_checked = detect_private_imports(py_graph)
         assert files_checked == 3
         assert [e["file"] for e in entries2] == ["other/consumer.py"]

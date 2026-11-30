@@ -67,7 +67,6 @@ def test_all_wontfix_dimension_reports_its_strict_item_count(capsys, monkeypatch
     state = _state(*(("wontfix",) * 4), potential=4)
     dim = state["dimension_scores"][DIMENSION]
 
-    # The defect's inputs: the lenient channel sees no failures at all.
     assert dim["strict"] == 0.0
     assert dim["failing"] == 0
 
@@ -86,8 +85,6 @@ def test_focus_line_percentage_count_and_delta_share_the_strict_channel(
 
     out = _render_focus(capsys, monkeypatch, dim_scores, state)
 
-    # The printed line is the regression surface: pre-fix it reported the
-    # lenient count (2) and a lenient delta next to the strict 50.0%.
     assert f"Focus: {DIMENSION} (50.0%)" in out
     assert "fix 5 items (strict view)" in out
 
@@ -136,8 +133,6 @@ def test_unreadable_strict_count_is_rebuilt_not_trusted(
 
     out = _render_focus(capsys, monkeypatch, dim_scores, state)
 
-    # The findings still say five items in the strict view, so the rebuild
-    # recovers the truthful line rather than inventing a zero.
     assert f"Focus: {DIMENSION} (50.0%)" in out
     assert "fix 5 items (strict view)" in out
 
@@ -256,7 +251,6 @@ def test_rebuild_tolerates_a_corrupt_scan_path():
 
     rebuilt = rebuild_strict_dimension_payload(state, legacy)
 
-    # The corrupt scope is read as "all findings", so the rebuild still works.
     assert rebuilt is not None
     assert rebuilt["failing"] == stored["strict_failing"]
 
@@ -301,7 +295,7 @@ def test_rebuild_is_refused_when_it_cannot_reproduce_the_stored_score():
 
     state = _state(potential=10)
     stored = dict(state["dimension_scores"][DIMENSION])
-    stored["strict"] = 12.5  # not reproducible from this state's findings
+    stored["strict"] = 12.5
     legacy = {
         key: value
         for key, value in stored.items()
@@ -401,12 +395,10 @@ def test_strict_view_refuses_lenient_weights_without_strict_payload():
         }
     }
     view = channel_scoring_view(legacy, score_key="strict")
-    # The dimension stays in the view so the health pools are not renormalized.
     assert DIMENSION in view
     impact = compute_score_impact(view, {DETECTOR: 10}, DETECTOR, 5, score_key="strict")
     assert impact == 0.0
 
-    # With the strict payload persisted, the same call reports a real delta.
     full = {
         DIMENSION: {
             **legacy[DIMENSION],
@@ -469,7 +461,6 @@ def test_mechanical_focus_impact_is_order_independent():
 
     assert results[("unused", "smells")] == results[("smells", "unused")]
     impact, detector, count = results[("unused", "smells")]
-    # It equals the best single-detector delta, not the whole-dimension total.
     view = channel_scoring_view(dim_scores, score_key="strict")
     per_detector = {
         det: compute_score_impact(view, {"unused": 5, "smells": 15}, det, cnt, score_key="strict")
@@ -478,8 +469,6 @@ def test_mechanical_focus_impact_is_order_independent():
     winner = max(per_detector, key=per_detector.get)
     assert (impact, detector, count) == (per_detector[winner], winner, {"unused": 2, "smells": 4}[winner])
 
-    # Equal-scoring detectors must still pick a deterministic winner, not
-    # whichever the registry lists first.
     tied = {
         DIMENSION: {
             "score": 80.0,

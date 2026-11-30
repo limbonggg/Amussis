@@ -46,11 +46,6 @@ def _md(state, plan):
     return generate_plan_md(state, plan)
 
 
-# ---------------------------------------------------------------------------
-# Defect (a): every stored open ID must be reachable or disclosed
-# ---------------------------------------------------------------------------
-
-
 class TestEveryStoredOpenIdReachable:
     def test_no_plan_branch_renders_backlog_open_ids(self):
         """Without a living plan the markdown must still reach every stored
@@ -127,11 +122,6 @@ class TestEveryStoredOpenIdReachable:
         )
 
 
-# ---------------------------------------------------------------------------
-# Defect (b): header counts must match rendered bodies
-# ---------------------------------------------------------------------------
-
-
 class TestHeaderMatchesBody:
     def test_user_ordered_header_count_equals_body_rows(self):
         plan = empty_plan()
@@ -150,8 +140,6 @@ class TestHeaderMatchesBody:
         section = md.split("## User-Ordered Queue")[1].split("\n## ")[0]
         body_rows = [ln for ln in section.splitlines() if ln.startswith("- [ ]")]
         claimed = int(header.split("(")[1].split(" ")[0])
-        # Strict: the header count must equal the rendered body rows. The ghost
-        # note excuses absence, never a wrong count.
         assert claimed == len(body_rows), (
             f"header claims {claimed}, body renders {len(body_rows)}:\n{section}"
         )
@@ -172,11 +160,6 @@ class TestHeaderMatchesBody:
         )
 
 
-# ---------------------------------------------------------------------------
-# Defect (c): no false "full" claim
-# ---------------------------------------------------------------------------
-
-
 class TestNoFalseFullClaim:
     @pytest.mark.parametrize("flag_group", ["description", "epilog"])
     def test_plan_help_does_not_claim_full_markdown(self, flag_group):
@@ -195,12 +178,6 @@ class TestNoFalseFullClaim:
             f"{flag_group}: help claims 'full prioritized markdown' but the "
             "render is a selection; wording must disclose the rule"
         )
-
-
-# ---------------------------------------------------------------------------
-# Defect (d): a plan with no live queue work must not print the same row in
-# both Open Items and Backlog
-# ---------------------------------------------------------------------------
 
 
 def _section_ids(md: str, heading_prefix: str) -> list[str]:

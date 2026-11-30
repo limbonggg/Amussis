@@ -36,11 +36,6 @@ class TestTargetScoreHelpers:
         assert target_strict_score_from_config({"target_strict_score": 120}) == 100.0
 
 
-# ===========================================================================
-# write_query
-# ===========================================================================
-
-
 class TestWriteQuery:
     def test_writes_valid_json(self, tmp_path, monkeypatch):
         query_file = tmp_path / ".amussis" / "query.json"
@@ -75,7 +70,6 @@ class TestWriteQuery:
             lambda: query_file,
         )
 
-        # Should not raise
         write_query({"data": 1})
 
     def test_load_query_result_returns_parse_error_contract(self, tmp_path, monkeypatch):
@@ -106,11 +100,6 @@ class TestWriteQuery:
         assert result.ok is True
         assert result.error_kind is None
         assert result.payload == {"command": "review"}
-
-
-# ===========================================================================
-# _apply_persisted_exclusions
-# ===========================================================================
 
 
 class TestApplyPersistedExclusions:
@@ -154,7 +143,6 @@ class TestApplyPersistedExclusions:
         args = SimpleNamespace(exclude=None)
         config = {"exclude": []}
         _apply_persisted_exclusions(args, config)
-        # set_exclusions should not be called if combined is empty
         assert len(called) == 0
 
     def test_missing_config_key_handled(self, monkeypatch):

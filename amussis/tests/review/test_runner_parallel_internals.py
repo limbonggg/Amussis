@@ -21,7 +21,7 @@ class TestResolveParallelRuntime:
             max_parallel_workers=None,
             heartbeat_seconds=10.0,
         )
-        assert workers == 3  # min(3, 8)
+        assert workers == 3
 
     def test_custom_workers(self):
         workers, _ = _resolve_parallel_runtime(
@@ -46,7 +46,7 @@ class TestResolveParallelRuntime:
             max_parallel_workers=-1,
             heartbeat_seconds=None,
         )
-        assert workers == 8  # default capped at task count (10)
+        assert workers == 8
 
     def test_heartbeat_enabled(self):
         _, heartbeat = _resolve_parallel_runtime(
@@ -191,7 +191,7 @@ class TestCompleteParallelFuture:
         future = self._make_future(result=0)
         futures = {future: 9}
         failures: set[int] = set()
-        started_at: dict[int, float] = {}  # no entry for idx=9
+        started_at: dict[int, float] = {}
         lock = threading.Lock()
         clock_calls = []
 
@@ -210,7 +210,6 @@ class TestCompleteParallelFuture:
             lock=lock,
             clock_fn=clock,
         )
-        # Should still succeed without errors
         assert 9 not in failures
 
     def test_progress_fn_called_on_completion(self):
@@ -244,10 +243,9 @@ class TestHeartbeat:
 
     def test_heartbeat_emits_event(self):
         """Heartbeat sends a progress event with active/queued info."""
-        # Set up two pending futures: one started, one not yet
         f1, f2 = Future(), Future()
         futures = {f1: 0, f2: 1}
-        started_at = {0: 100.0}  # only idx=0 started
+        started_at = {0: 100.0}
         lock = threading.Lock()
         events = []
 
@@ -276,7 +274,6 @@ class TestHeartbeat:
         futures = {f1: 0}
         started_at = {0: 100.0}
         lock = threading.Lock()
-        # Should not raise
         _heartbeat(
             {f1}, futures, started_at, lock, [0], None, lambda: 110.0,
             contract_cache={},
@@ -300,7 +297,7 @@ class TestHeartbeat:
             contract_cache={},
         )
         assert len(errors) == 1
-        assert errors[0][0] == -1  # heartbeat uses idx=-1
+        assert errors[0][0] == -1
 
     def test_heartbeat_elapsed_calculation(self):
         """Elapsed time is computed per active batch."""
@@ -313,15 +310,9 @@ class TestHeartbeat:
         _heartbeat(
             {f1}, futures, started_at, lock, [0],
             lambda evt: events.append(evt),
-            lambda: 145.0,  # 45s elapsed
+            lambda: 145.0,
             contract_cache={},
         )
         assert events[0].details["elapsed_seconds"][0] == 45
 
 
-# ── Integration-style test: serial execution ─────────────────────
-# Skipping _execute_serial and _execute_parallel integration tests because
-# they require the full _emit_progress / BatchProgressEvent pipeline and
-# would effectively just be testing the threading machinery with mocks
-# that replicate the internal wiring. The unit tests above cover the
-# individual decision points that matter most.

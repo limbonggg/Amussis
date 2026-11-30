@@ -37,10 +37,6 @@ from amussis.engine._state.schema import (
 )
 from amussis.state_io import load_state, mutate_state, save_state
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _item(item_id: str, **overrides) -> dict:
     base = {
@@ -64,11 +60,6 @@ def _quarantined(tmp_path: Path) -> list[Path]:
     return sorted(tmp_path.glob("state.json.corrupted*"))
 
 
-# ---------------------------------------------------------------------------
-# logging
-# ---------------------------------------------------------------------------
-
-
 class TestLoggingConfigured:
     def test_configure_logging_attaches_one_stderr_handler(self):
         logging_setup.configure_logging()
@@ -81,7 +72,6 @@ class TestLoggingConfigured:
         logging_setup.configure_logging()
         logging_setup.configure_logging()
         logging_setup.configure_logging(verbose=True)
-        # Replace, never append: a second call must not double every line.
         assert len(logging.getLogger("amussis").handlers) == 1
 
     @pytest.mark.parametrize(
@@ -118,11 +108,6 @@ class TestLoggingConfigured:
         assert any("Repaired state" in record.getMessage() for record in records)
 
 
-# ---------------------------------------------------------------------------
-# load path repair
-# ---------------------------------------------------------------------------
-
-
 class TestLoadPathRepair:
     def test_string_tier_is_coerced_and_reported(self, tmp_path, capsys):
         path = tmp_path / "state.json"
@@ -133,11 +118,8 @@ class TestLoadPathRepair:
         assert state["work_items"]["a"]["tier"] == 2
         stderr = capsys.readouterr().err
         assert "tier" in stderr
-        # Forensic copy of the pre-repair bytes, original left in place.
         assert path.exists()
         assert _quarantined(tmp_path)
-        # The preserved copy is the PRE-repair bytes, proving the original was
-        # not destroyed by the repair.
         assert '"tier": "2"' in _quarantined(tmp_path)[0].read_text()
 
     def test_id_mismatch_is_rekeyed_not_dropped(self, tmp_path):
@@ -163,7 +145,7 @@ class TestLoadPathRepair:
                 "version": CURRENT_VERSION,
                 "work_items": {
                     "a": _item("a"),
-                    "b": _item("a"),  # wants to become "a", which already exists
+                    "b": _item("a"),
                 },
             },
         )
@@ -232,7 +214,7 @@ class TestLoadPathRepair:
 
         load_state(path)
 
-        assert not path.exists()  # renamed away, not left for the next save
+        assert not path.exists()
         assert (directory / "state.json.corrupted").read_text() == "{ this is not json"
 
     def test_a_symlinked_state_file_is_copied_not_renamed(self, tmp_path):
@@ -261,7 +243,6 @@ class TestLoadPathRepair:
             "the archive is the pointer, not the bytes it was claimed to preserve"
         )
         assert archive.read_text() == "{ this is not json"
-        # The link stays where the repository put it.
         assert link.is_symlink()
 
     def test_state_shaped_name_elsewhere_keeps_its_path(self, tmp_path):
@@ -309,7 +290,7 @@ class TestLoadPathRepair:
         state = load_state(path)
 
         assert state["version"] == CURRENT_VERSION
-        assert path.exists()  # primary left alone for the user to inspect
+        assert path.exists()
         quarantined = _quarantined(tmp_path)
         assert quarantined
         assert quarantined[0].read_text() == "{ broken"
@@ -433,7 +414,6 @@ class TestVersionLadder:
         assert "newer than supported" in capsys.readouterr().err
         with pytest.raises(ValueError, match="read-only"):
             save_state(state, path)
-        # The newer file is untouched.
         assert json.loads(path.read_text())["version"] == CURRENT_VERSION + 1
 
     def test_newer_version_with_a_resumable_plan_stays_read_only(self, tmp_path, capsys):
@@ -458,16 +438,11 @@ class TestVersionLadder:
         plan = plan_persistence.empty_plan()
         plan["queue_order"] = ["i1"]
         plan_persistence.save_plan(plan, tmp_path / "plan.json")
-        # The rebuild branch only fires for a plan that still looks resumable
-        # after validation.  If plan validation ever drops this shape, the test
-        # stops covering the branch rather than failing on it, so pin the
-        # precondition that makes this test reach it.
         assert json.loads((tmp_path / "plan.json").read_text())["queue_order"] == ["i1"]
 
         state = load_state(path)
 
         assert state.get("_forward_incompatible") is True
-        # The newer payload stays visible instead of becoming an empty state.
         assert state["version"] == CURRENT_VERSION + 1
         assert state["future_field"] == {"kept": True}
         assert "newer than supported" in capsys.readouterr().err
@@ -531,11 +506,6 @@ class TestRepairPrimitives:
         assert work_items_of({}) == {}
 
 
-# ---------------------------------------------------------------------------
-# write path
-# ---------------------------------------------------------------------------
-
-
 class TestDurableWrites:
     def test_safe_write_text_fsyncs_when_durable(self, tmp_path, monkeypatch):
         calls: list[int] = []
@@ -592,11 +562,10 @@ class TestBackupRotation:
 
     def test_backup_is_not_churned_when_content_is_unchanged(self, tmp_path):
         path = tmp_path / "state.json"
-        save_state(empty_state(), path)  # creates the primary
-        save_state(empty_state(), path)  # creates the backup
+        save_state(empty_state(), path)
+        save_state(empty_state(), path)
         first = (tmp_path / "state.json.bak").read_bytes()
 
-        # A further save of identical content must not burn the backup.
         save_state(empty_state(), path)
 
         assert (tmp_path / "state.json.bak").read_bytes() == first
@@ -607,10 +576,8 @@ class TestBackupRotation:
         state["work_items"] = {"a": _item("a")}
         save_state(state, path)
 
-        # First write of the "transaction" rotates the backup...
         state["work_items"]["b"] = _item("b")
         save_state(state, path, rotate_backup=True)
-        # ...later writes must not overwrite it with intermediate state.
         state["work_items"]["c"] = _item("c")
         save_state(state, path, rotate_backup=False)
 
@@ -704,11 +671,6 @@ class TestWriteFailureIsVisible:
         assert any("Failed to write" in r.message for r in caplog.records)
 
 
-# ---------------------------------------------------------------------------
-# scoring semantics
-# ---------------------------------------------------------------------------
-
-
 class TestScoringIntegrity:
     def _state_with(self, potentials: dict, items: dict) -> dict:
         state = empty_state()
@@ -745,8 +707,6 @@ class TestScoringIntegrity:
             },
         )
 
-        # Existing denominators are untouched; the missing one is synthesized
-        # from the finding count, i.e. that detector scores 0%.
         assert merged == {"unused_import": 10, "mystery_detector": 2}
         assert unscored == {"mystery_detector": 2}
 

@@ -16,9 +16,6 @@ from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._state.merge_issues import verify_disappeared
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _issue(
     fid: str,
@@ -46,10 +43,6 @@ def _state_with_issues(*issues: dict) -> dict:
         "scan_count": 5,
     }
 
-
-# ---------------------------------------------------------------------------
-# Fix 1: verify_disappeared preserves manual authority
-# ---------------------------------------------------------------------------
 
 class TestAutoResolveOutOfScope:
     def test_out_of_scope_open_issues_remain_open(self):
@@ -214,10 +207,6 @@ class TestAutoResolveOutOfScope:
         assert "zone policy now skips smells" in existing["generated-smells"]["note"]
 
 
-# ---------------------------------------------------------------------------
-# Fix 2: queue counting functions pass scan_path
-# ---------------------------------------------------------------------------
-
 class TestQueueCountingScanPath:
     def test_queue_count_respects_scan_path_from_state(self):
         """build_work_queue auto-reads scan_path from state and filters issues."""
@@ -242,7 +231,6 @@ class TestQueueCountingScanPath:
             "scan_path": "src",
             "scan_count": 5,
         }
-        # No explicit scan_path — auto-reads "src" from state
         result = build_work_queue(
             state,
             options=QueueBuildOptions(status="open", count=None),
@@ -368,20 +356,15 @@ class TestQueueCountingScanPath:
                     "summary": "b", "detail": {},
                 },
             },
-            "scan_path": "src",  # state says "src"
+            "scan_path": "src",
             "scan_count": 5,
         }
-        # Explicit scan_path=None disables filtering despite state having "src"
         result = build_work_queue(
             state,
             options=QueueBuildOptions(status="open", count=None, scan_path=None),
         )
         assert result["total"] == 2
 
-
-# ---------------------------------------------------------------------------
-# Fix 3: compute_subjective_visibility respects scan_path + plan
-# ---------------------------------------------------------------------------
 
 class TestSubjectivePolicyScanPathAndPlan:
     def test_scan_path_excludes_out_of_scope_issues(self):
@@ -391,11 +374,9 @@ class TestSubjectivePolicyScanPathAndPlan:
             _issue("f2", "unused", file="supabase/fn.ts"),
             _issue("f3", "unused", file="src/lib.ts"),
         )
-        # Without scan_path: all 3 count
         policy_all = compute_subjective_visibility(state)
         assert policy_all.objective_count == 3
 
-        # With scan_path: only 2 in src/ count
         policy_scoped = compute_subjective_visibility(state, scan_path="src")
         assert policy_scoped.objective_count == 2
         assert policy_scoped.has_objective_backlog is True
@@ -420,14 +401,14 @@ class TestSubjectivePolicyScanPathAndPlan:
         )
         plan = {"skipped": {"f1": {"kind": "temporary"}, "f2": {"kind": "permanent"}}}
         policy = compute_subjective_visibility(state, plan=plan)
-        assert policy.objective_count == 1  # only f3
+        assert policy.objective_count == 1
 
     def test_scan_path_and_plan_combined(self):
         """Both filters applied together: scope + skipped."""
         state = _state_with_issues(
-            _issue("f1", "unused", file="src/a.ts"),     # in scope, not skipped → counts
-            _issue("f2", "unused", file="src/b.ts"),     # in scope, skipped → excluded
-            _issue("f3", "unused", file="other/c.ts"),   # out of scope → excluded
+            _issue("f1", "unused", file="src/a.ts"),
+            _issue("f2", "unused", file="src/b.ts"),
+            _issue("f3", "unused", file="other/c.ts"),
         )
         plan = {"skipped": {"f2": {"kind": "temporary"}}}
         policy = compute_subjective_visibility(state, scan_path="src", plan=plan)
@@ -442,10 +423,6 @@ class TestSubjectivePolicyScanPathAndPlan:
         policy = compute_subjective_visibility(state)
         assert policy.objective_count == 1
 
-
-# ---------------------------------------------------------------------------
-# Fix 4a: workflow::run-scan synthetic item
-# ---------------------------------------------------------------------------
 
 class TestWorkflowRunScanItem:
     def test_run_scan_item_injected_when_queue_empty_and_plan_active(self):
@@ -675,12 +652,8 @@ class TestWorkflowRunScanItem:
         breakdown = plan_aware_queue_breakdown(state, plan=plan)
         assert breakdown.queue_total == 1
         assert breakdown.workflow == 1
-        assert breakdown.objective_actionable == 0  # gate passes
+        assert breakdown.objective_actionable == 0
 
-
-# ---------------------------------------------------------------------------
-# Cluster focus must not trigger false-empty queue (workflow::run-scan bug)
-# ---------------------------------------------------------------------------
 
 class TestClusterFocusDoesNotTriggerRunScan:
     """Regression tests: active_cluster must not affect lifecycle decisions.
@@ -795,10 +768,6 @@ class TestClusterFocusDoesNotTriggerRunScan:
         )
 
 
-# ---------------------------------------------------------------------------
-# Stale tracked IDs must not broaden execution to backlog
-# ---------------------------------------------------------------------------
-
 class TestStaleTrackedPlanDoesNotBroadenExecution:
     def test_stale_plan_shows_run_scan_instead_of_backlog_items(self):
         """A stale queue_order should drain into postflight, not generic backlog."""
@@ -842,10 +811,6 @@ class TestStaleTrackedPlanDoesNotBroadenExecution:
         )
 
 
-# ---------------------------------------------------------------------------
-# Fix 4a: render_queue_header for workflow-only items
-# ---------------------------------------------------------------------------
-
 class TestRenderQueueHeaderWorkflow:
     def test_header_shows_queue_count_for_run_scan(self, capsys):
         from amussis.app.commands.next.render_support import (
@@ -873,10 +838,6 @@ class TestRenderQueueHeaderWorkflow:
         assert "5 items" in output
         assert "cleared" not in output
 
-
-# ---------------------------------------------------------------------------
-# Fix 6: queue_guard passes scan_path
-# ---------------------------------------------------------------------------
 
 class TestQueueGuardScanPath:
     def test_queue_guard_respects_scan_path_from_state(self):
@@ -912,8 +873,6 @@ class TestQueueGuardScanPath:
                 return_value=mock_result,
             ) as mock_build,
         ):
-            # Should not raise — f1 is at front of queue
             result = _check_queue_order_guard(state, ["f1"], "fixed", plan_access=plan_access)
             assert result is False
-            # Verify build_work_queue was called (scan_path resolved internally)
             mock_build.assert_called_once()

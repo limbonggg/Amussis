@@ -162,8 +162,6 @@ def test_invalid_state_completion_cannot_partially_resolve_mixed_virtual_work(
     before_state = persisted_strategy.read_bytes()
     before_order = list(plan["queue_order"])
 
-    # A refusal is a usage error, so it raises rather than returning 0 -- but the
-    # invariant under test is the same: nothing was resolved.
     with pytest.raises(CommandError):
         cmd_plan_resolve(arguments(persisted_strategy, [WORKFLOW, STRATEGY], **invalid))
 

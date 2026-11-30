@@ -24,8 +24,6 @@ def _detect(tmp_path, contents: str, libraries: dict[str, str] | None = None):
         (tmp_path / lib_name).write_text(textwrap.dedent(lib_contents).lstrip())
     script = tmp_path / "script.sh"
     script.write_text(textwrap.dedent(contents).lstrip())
-    # The parse cache confines reads to the project root; the fixture tree is
-    # that root here, exactly as it is for a real scan.
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         entries, _ = detect_unused_imports([str(script)], BASH_SPEC)
     return entries
@@ -237,9 +235,6 @@ def test_a_sourced_library_is_read_from_the_project_root_not_the_cwd(
         "#!/bin/bash\nsource ./lib.sh\nrequire_server\n"
     )
 
-    # A different tree the process happens to be standing in.  With a decoy it
-    # has the same relative layout, so CWD-anchored resolution reads its
-    # library instead of the project's.
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     if decoy_in_cwd:
@@ -251,9 +246,6 @@ def test_a_sourced_library_is_read_from_the_project_root_not_the_cwd(
     monkeypatch.setenv("AMUSSIS_ROOT", str(project))
     monkeypatch.chdir(elsewhere)
 
-    # The discovery key is relative to the project root, even when the CWD is
-    # not. ``require_server`` comes from the project's library, so the
-    # ``source`` directive is used and must not be reported.
     findings, _ = detect_unused_imports(["scripts/a.sh"], BASH_SPEC)
 
     assert findings == []
@@ -284,8 +276,6 @@ def test_a_sourced_library_under_the_scan_root_is_resolved(tmp_path, monkeypatch
     )
 
     monkeypatch.setenv("AMUSSIS_ROOT", str(project))
-    # The directive uses the project's library via the scan root, not the
-    # script's own directory, so it is used and must not be reported.
     findings, _ = detect_unused_imports(
         [str(script)], BASH_SPEC, scan_path=str(project)
     )

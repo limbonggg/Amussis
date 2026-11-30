@@ -124,8 +124,6 @@ def _probe(mode: str) -> dict:
         capture_output=True,
         text=True,
         timeout=300,
-        # Keep the parent's path: the probe must measure *this* environment,
-        # including whatever makes the package importable in the first place.
         env={
             **os.environ,
             "PYTHONPATH": os.pathsep.join(
@@ -145,9 +143,6 @@ def _probe(mode: str) -> dict:
     return json.loads(payload[-1][len("__RESULT__") :])
 
 
-# ── L2: a broken pack degrades instead of deleting the languages ──────────
-
-
 def test_broken_extras_keep_every_language_and_say_why():
     """``OSError`` from the native pack must not abort plugin discovery."""
     healthy = _probe("healthy")
@@ -158,10 +153,7 @@ def test_broken_extras_keep_every_language_and_say_why():
         "a broken extra must not change which languages load"
     )
     assert data["load_errors"] == [], "no plugin should have failed to import"
-    # Degraded, not pretending: the phases that need the pack are gone.
     assert data["go_has_ast_smells"] is False
-    # Host-independent control: on an install without the extras the healthy run
-    # also has no tree-sitter phases, so assert the coupling, not the value.
     assert healthy["go_has_ast_smells"] is healthy["is_available"], (
         "the probe cannot detect a change: a working pack must provide the phases"
     )
@@ -172,9 +164,6 @@ def test_broken_extras_keep_every_language_and_say_why():
         "OSError" in reason and "cannot open shared object file" in reason
         for reason in reasons
     ), reasons
-
-
-# ── L3: construction and reporting must give the same answer ──────────────
 
 
 def test_predicate_matches_construction_on_this_host():
@@ -225,7 +214,6 @@ def test_broken_extras_agree_and_do_not_ask_for_a_reinstall_that_is_installed():
     )
     hint = data["missing"][-1] if data["missing"] else ""
     assert hint.startswith("tree-sitter extras"), data["missing"]
-    # The old hint told the user to install something that was already there.
     assert "installed but unusable" in hint, hint
     assert "OSError" in hint, hint
 
@@ -249,9 +237,6 @@ def test_a_broken_install_is_degraded_exactly_like_an_absent_one():
     assert "installed but unusable" not in absent["rust_missing"][-1]
 
 
-# ── Discovery: the level must match the cause ─────────────────────────────
-
-
 def _load_all_with_import_failure(monkeypatch, tmp_path, exc: BaseException) -> None:
     """Run ``load_all`` against a throwaway plugin dir whose one import fails."""
     (tmp_path / "plugin_broken.py").write_text("# placeholder\n")
@@ -261,10 +246,6 @@ def _load_all_with_import_failure(monkeypatch, tmp_path, exc: BaseException) -> 
 
     monkeypatch.setattr(importlib, "import_module", fake_import_module)
     monkeypatch.setattr(discovery_mod, "__file__", str(tmp_path / "discovery.py"))
-    # ``load_all`` also scans the real project's ``.amussis/plugins``; on a
-    # machine that has one, an untrusted-plugin WARNING would land in caplog and
-    # make the "quiet" assertion below fail for a reason unrelated to the import
-    # failure under test.
     monkeypatch.setattr(discovery_mod, "get_project_root", lambda: tmp_path)
 
     saved_registry = dict(registry_state.all_items())

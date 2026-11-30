@@ -91,7 +91,6 @@ class TestDetectorCacheLanguageSalt:
         cache: dict = {"detectors": {"boilerplate": legacy}}
         payload = review_mod._boilerplate_cache(cache, "python")
         assert payload == {}
-        # Legacy keys are gone; the slot map holds only the new lang payload.
         assert cache["detectors"]["boilerplate"] == {"python": {}}
 
     @pytest.mark.parametrize("detector", ["dupes", "boilerplate", "security"])
@@ -149,11 +148,9 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         cold = matcher_calls["count"]
         assert cold > 0
 
-        # Same language again: incremental hit.
         review_mod.phase_dupes(Path("."), _lang("python", review_cache, function_sets=[py_fns]))
         assert matcher_calls["count"] == cold
 
-        # Another language sharing the state file: full pass, but no eviction.
         matcher_calls["count"] = 0
         review_mod.phase_dupes(
             Path("."), _lang("typescript", review_cache, function_sets=[ts_fns])
@@ -165,7 +162,6 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         py_pairs = slots["python"].get("near_pairs")
         assert isinstance(py_pairs, list) and py_pairs, "python payload was evicted"
 
-        # Python's third run still hits its own slot.
         matcher_calls["count"] = 0
         review_mod.phase_dupes(Path("."), _lang("python", review_cache, function_sets=[py_fns]))
         assert matcher_calls["count"] == 0
@@ -178,9 +174,6 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         Before salting, B loaded A's cached near-pair verbatim and skipped the
         matcher; with per-language slots B starts from an empty payload.
         """
-        # Identical bodies at identical identities: B's extractor re-reports A's
-        # two functions verbatim, which is what makes the old unsalted slot
-        # replay A's stored pair into B's result.
         shared_fns = [_fn("helper", "src/a.py", _NEAR_A), _fn("helper2", "src/b.py", _NEAR_B)]
         b_extra = [_fn("gamma", "web/c.ts", "\n".join(f"const q{i} = z{i}" for i in range(20)))]
         review_cache = self._shared_review_cache()
@@ -207,13 +200,10 @@ class TestAlternatingLanguagesUnderOnePinnedState:
             Path("."), _lang("typescript", review_cache, function_sets=[b_functions])
         )
 
-        # Three pairs among three >=15 LOC functions, all within the length
-        # bound: a cold pass constructs the matcher once per pair. Replaying A's
-        # pair would have skipped at least one construction.
         assert matcher_calls["count"] == 3
         slots = review_cache["detectors"]["dupes"]
         assert set(slots) == {"python", "typescript"}
-        assert slots["python"].get("near_pairs")  # A's slot untouched by B
+        assert slots["python"].get("near_pairs")
 
 
 @pytest.mark.parametrize(

@@ -56,7 +56,6 @@ def test_runtime_config_value_helpers() -> None:
     assert normalized == {"enabled": True, "limit": 10}
 
 
-
 def test_shared_phase_helpers_cover_filtering_and_coverage_recording(monkeypatch, tmp_path) -> None:
     zone_map = _ZoneMap({"src/a.py", "src/b.py"})
     entries = [

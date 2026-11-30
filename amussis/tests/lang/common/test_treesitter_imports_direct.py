@@ -70,7 +70,6 @@ def stub_graph_parser(monkeypatch, importers: set[str]) -> None:
     monkeypatch.setattr(graph_mod, "_unwrap_node", lambda node: node)
 
 
-
 def test_graph_helpers_build_internal_edges_and_builder(monkeypatch, tmp_path: Path) -> None:
     source_file = tmp_path / "src" / "main.php"
     dep_file = tmp_path / "src" / "support.php"
@@ -283,7 +282,6 @@ def test_graph_rejects_duplicate_filesystem_identities(
         graph_mod.ts_build_dep_graph(tmp_path, spec, aliases)
 
 
-
 def test_import_normalize_helpers_strip_comments_and_log_lines() -> None:
     cached = normalize_mod._get_log_patterns((r"logger\.",))
     assert cached is normalize_mod._get_log_patterns((r"logger\.",))
@@ -361,8 +359,6 @@ def test_backend_import_resolvers_cover_language_specific_paths(tmp_path: Path) 
     kotlin_file = tmp_path / "src" / "main" / "kotlin" / "com" / "acme" / "Feature.kt"
     kotlin_file.parent.mkdir(parents=True, exist_ok=True)
     kotlin_file.write_text("class Feature\n", encoding="utf-8")
-    # JVM source roots are memoized per scan root; the earlier java resolution
-    # cached roots before this kotlin dir existed.
     resolver_cache_mod.discover_jvm_source_roots.cache_clear()
     assert _resolves_to(
         backend_mod.resolve_kotlin_import("com.acme.Feature", "", str(tmp_path)), kotlin_file
@@ -591,8 +587,6 @@ def test_graph_edges_survive_a_relative_file_list(monkeypatch, tmp_path: Path) -
     spec = SimpleNamespace(
         grammar="javascript",
         import_query="imports",
-        # What resolve_js_import actually does: join onto the source file's
-        # directory, in whatever space the source file was given in.
         resolve_import=lambda text, source, _scan: os.path.normpath(
             os.path.join(os.path.dirname(source), text)
         ),

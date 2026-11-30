@@ -23,7 +23,6 @@ def test_get_lang_hook_lazy_loads_language_hooks() -> None:
 
 
 def test_get_lang_hook_bootstraps_after_test_clear_without_reload(monkeypatch) -> None:
-    # Ensure module is imported at least once.
     importlib.import_module("amussis.languages.python")
 
     clear_lang_hooks_for_tests()
@@ -58,9 +57,7 @@ def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
 
     monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
 
-    # First attempt fails (transient import error), hook returns None.
     assert get_lang_hook("retrylang", "test_coverage") is None
-    # Second attempt succeeds via lazy bootstrap.
     assert get_lang_hook("retrylang", "test_coverage") is sentinel
 
 
@@ -83,7 +80,6 @@ def test_register_lang_hooks_supports_module_register_entrypoint(monkeypatch) ->
 
     monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
 
-    # Lazy bootstrap should call register() which registers the hook.
     assert get_lang_hook("bootstraplang", "test_coverage") is sentinel
 
 
@@ -126,7 +122,6 @@ def test_resolve_lang_hook_reports_unavailable_on_bootstrap_failure(monkeypatch)
     assert resolution.status == "unavailable"
     assert resolution.degraded is True
     assert "boom" in resolution.error
-    # The retry contract is unchanged: get_lang_hook still returns None.
     assert get_lang_hook("brokenlang", "test_coverage") is None
 
 

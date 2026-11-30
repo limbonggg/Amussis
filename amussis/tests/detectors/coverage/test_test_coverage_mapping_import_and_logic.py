@@ -54,9 +54,6 @@ def _reset_read_warning_cache():
     clear_coverage_read_warning_cache_for_tests()
 
 
-# ── _naming_based_mapping ────────────────────────────────
-
-
 class TestNamingBasedMapping:
     def test_python_test_prefix(self):
         test_files = {"src/test_utils.py"}
@@ -112,8 +109,6 @@ class TestNamingBasedMapping:
         test_files = {"completely/different/test_utils.py"}
         production_files = {"src/deep/utils.py"}
         result = naming_based_mapping(test_files, production_files, "python")
-        # _strip_test_markers("test_utils.py") → "utils.py"
-        # prod_by_basename["utils.py"] → "src/deep/utils.py"
         assert result == {"src/deep/utils.py"}
 
     def test_ambiguous_basename_is_not_credited_to_any_owner(self):
@@ -132,9 +127,6 @@ class TestNamingBasedMapping:
         production_files = {"pkg/helpers.go"}
         result = naming_based_mapping(test_files, production_files, "go")
         assert result == set()
-
-
-# ── _resolve_import (TypeScript) ─────────────────────────
 
 
 class TestResolveTsImport:
@@ -156,9 +148,6 @@ class TestResolveTsImport:
             )
             production.add(_write_file(tmp_path, f"apps/{package}/source/utils.ts"))
         if relative_paths:
-            # Relative-path mode: every path is project-relative, so spell them
-            # with "/" on every platform (what ``normalize_path_separators``
-            # yields in production) instead of the native separator.
             production = {
                 Path(p).relative_to(tmp_path).as_posix() for p in production
             }
@@ -290,9 +279,6 @@ class TestResolveTsImport:
         assert result is None
 
 
-# ── _resolve_barrel_reexports ────────────────────────────
-
-
 class TestResolveBarrelReexports:
     def test_package_aliases_expand_through_barrel(self, tmp_path, monkeypatch):
         monkeypatch.setattr(ts_cov, "get_project_root", lambda: tmp_path)
@@ -382,9 +368,6 @@ class TestResolveBarrelReexports:
         assert "util" not in index
 
 
-# ── Comment stripping in assertion counting ──────────────
-
-
 class TestCommentStripping:
     def test_ts_comment_not_counted(self, tmp_path):
         """Assertions in TS // comments should not be counted."""
@@ -428,9 +411,6 @@ class TestCommentStripping:
     def test_py_comment_strips_after_code(self):
         """# after code should be stripped."""
         assert _strip_py_comment("x = 1  # comment").rstrip() == "x = 1"
-
-
-# ── RTL assertion patterns ───────────────────────────────
 
 
 class TestTypeLevelAssertions:
@@ -494,7 +474,6 @@ class TestRTLPatterns:
         )
         tf = _write_file(tmp_path, "dom.test.tsx", content)
         result = analyze_test_quality({tf}, "typescript")
-        # Each line matches at least one pattern; any() per line → 4
         assert result[tf]["assertions"] == 4
 
     def test_no_double_counting(self, tmp_path):
@@ -514,7 +493,6 @@ class TestRTLPatterns:
         )
         tf = _write_file(tmp_path, "destr.test.tsx", content)
         result = analyze_test_quality({tf}, "typescript")
-        # getByText( appears on both lines but 2nd is the assertion
         assert result[tf]["assertions"] >= 1
 
     def test_rtl_quality_adequate(self, tmp_path):
@@ -528,9 +506,6 @@ class TestRTLPatterns:
         tf = _write_file(tmp_path, "rtl.test.tsx", content)
         result = analyze_test_quality({tf}, "typescript")
         assert result[tf]["quality"] in ("adequate", "thorough")
-
-
-# ── Transitive coverage semantics ────────────────────────
 
 
 class TestTransitiveSemantics:
@@ -612,9 +587,6 @@ class TestTransitiveSemantics:
         assert "covered only via imports from tested modules" in trans[0]["summary"]
 
 
-# ── Complexity-weighted tier upgrade ──────────────────────
-
-
 class TestComplexityTierUpgrade:
     def test_untested_complex_file_tier_2(self, tmp_path):
         """Untested file with high complexity score → tier 2 (critical)."""
@@ -624,7 +596,6 @@ class TestComplexityTierUpgrade:
         all_files = [prod]
         zone_map = _make_zone_map(all_files)
         graph = {prod: {"imports": set(), "importer_count": 1}}
-        # Complexity score above threshold (20)
         cmap = {prod: 25}
         entries, _ = detect_test_coverage(
             graph, zone_map, "python", complexity_map=cmap
@@ -642,7 +613,6 @@ class TestComplexityTierUpgrade:
         all_files = [prod]
         zone_map = _make_zone_map(all_files)
         graph = {prod: {"imports": set(), "importer_count": 1}}
-        # Complexity score below threshold
         cmap = {prod: 15}
         entries, _ = detect_test_coverage(
             graph, zone_map, "python", complexity_map=cmap
@@ -709,13 +679,9 @@ class TestComplexityTierUpgrade:
         assert entries[0]["tier"] == 2
 
 
-# ── _has_testable_logic ──────────────────────────────────
-
-
 class TestHasTestableLogic:
     """Test the non-testable file filter."""
 
-    # ── .d.ts files ──
 
     def test_dts_file_excluded(self, tmp_path):
         """TypeScript .d.ts type definition files have no runtime behavior."""
@@ -724,7 +690,6 @@ class TestHasTestableLogic:
         )
         assert _has_testable_logic(f, "typescript") is False
 
-    # ── TypeScript type-only files ──
 
     def test_ts_type_only_file(self, tmp_path):
         """File with only type/interface declarations and imports."""
@@ -765,7 +730,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "aliases.ts", content)
         assert _has_testable_logic(f, "typescript") is False
 
-    # ── TypeScript barrel/re-export files ──
 
     def test_ts_barrel_file(self, tmp_path):
         """Barrel file with only re-exports."""
@@ -795,7 +759,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "index.ts", content)
         assert _has_testable_logic(f, "typescript") is True
 
-    # ── TypeScript files with runtime logic ──
 
     def test_ts_function_file(self, tmp_path):
         """File with a function definition is testable."""
@@ -829,7 +792,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "Badge.tsx", content)
         assert _has_testable_logic(f, "typescript") is True
 
-    # ── TypeScript ambient declarations ──
 
     def test_ts_declare_only(self, tmp_path):
         """File with only ambient declarations (declare module, etc.)."""
@@ -847,7 +809,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "declarations.d.ts", content)
         assert ts_has_testable_logic(str(f), content) is False
 
-    # ── TypeScript multiline imports ──
 
     def test_ts_multiline_import_not_testable(self, tmp_path):
         """Multiline import followed by type declarations."""
@@ -866,7 +827,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "combined.ts", content)
         assert _has_testable_logic(f, "typescript") is False
 
-    # ── TypeScript block comments ──
 
     def test_ts_block_comment_ignored(self, tmp_path):
         """Block comments don't count as testable logic."""
@@ -874,7 +834,6 @@ class TestHasTestableLogic:
         f = _write_file(tmp_path, "types.ts", content)
         assert _has_testable_logic(f, "typescript") is False
 
-    # ── Python files ──
 
     def test_py_file_with_def(self, tmp_path):
         """Python file with function definition is testable."""
@@ -953,7 +912,6 @@ class TestHasTestableLogic:
         """Unreadable file follows the detector's non-testable fallback."""
         assert _has_testable_logic("/no/such/file.py", "python") is False
 
-    # ── Integration: non-testable files excluded from scorable set ──
 
     def test_type_only_ts_excluded_from_issues(self, tmp_path):
         """Type-only TS file produces no test_coverage issues."""
@@ -1032,9 +990,6 @@ class TestHasTestableLogic:
         entries, _ = detect_test_coverage(graph, zone_map, "typescript")
         assert entries[0]["detail"]["kind"] == "runtime_entrypoint_no_direct_tests"
         assert len(entries) == 1
-        # The entrypoint file still occupies real checks in the potential, so
-        # its finding charges that loc weight rather than 0.0 (which let an
-        # open finding read as a free pass).
         assert entries[0]["detail"]["loc_weight"] == pytest.approx(
             _loc_weight(entries[0]["detail"]["loc"])
         )

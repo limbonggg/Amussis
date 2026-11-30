@@ -50,11 +50,6 @@ def _pkg_with_links(tmp_path: Path) -> tuple[Path, Path, Path]:
     return project, pkg, outside_file
 
 
-# ---------------------------------------------------------------------------
-# Collection: where the escape is caught
-# ---------------------------------------------------------------------------
-
-
 def test_an_escaping_symlink_is_refused_not_planned(tmp_path: Path) -> None:
     """A link out of the source directory comes out as a usage refusal.
 
@@ -166,11 +161,6 @@ def test_a_symlinked_directory_is_not_walked_out_of_the_source(
     assert collected == [str(real.resolve())]
 
 
-# ---------------------------------------------------------------------------
-# The move itself: nothing is planned, nothing is applied
-# ---------------------------------------------------------------------------
-
-
 class _FakeLang:
     extensions = [".py"]
     default_src = "."
@@ -222,11 +212,6 @@ def test_run_directory_move_refuses_before_planning(
     assert pkg.is_dir()
     assert (pkg / "util.py").is_symlink()
     assert not (project / "pkg2").exists()
-
-
-# ---------------------------------------------------------------------------
-# End to end: the exit code a wrapper sees
-# ---------------------------------------------------------------------------
 
 
 def _cli_env(root: Path) -> dict[str, str]:
@@ -287,7 +272,6 @@ def test_the_cli_refuses_the_escape_with_exit_two_and_no_traceback(
     assert "Traceback" not in transcript, transcript
     assert "ValueError" not in transcript, transcript
     assert str(outside_file) in transcript, transcript
-    # Nothing moved and nothing outside the directory was rewritten.
     assert pkg.is_dir()
     assert (pkg / "util.py").is_symlink()
     assert outside_file.read_text(encoding="utf-8") == "VALUE = 42\n"

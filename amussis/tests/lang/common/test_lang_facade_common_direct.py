@@ -11,8 +11,6 @@ from amussis.languages._framework.facade_common import (
     detect_reexport_facades_common,
 )
 
-# ── facade_tier_confidence ──────────────────────────────
-
 
 class TestFacadeTierConfidence:
     """Tier and confidence assignment based on importer count."""
@@ -41,10 +39,6 @@ class TestFacadeTierConfidence:
         tier, conf = facade_tier_confidence(21)
         assert tier == 4
         assert conf == "medium"
-
-
-
-# ── detect_reexport_facades_common ───────────────────────
 
 
 class TestDetectReexportFacadesCommon:

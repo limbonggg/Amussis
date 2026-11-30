@@ -66,7 +66,6 @@ def test_imported_modules_reports_absolute_and_relative_imports(sandbox):
 
     assert "os.path" in found
     assert "sandbox_pkg.sub" in found and "sandbox_pkg.sub.dep" in found
-    # `from . import dep` must resolve to the absolute sibling module.
     assert "sandbox_pkg.sub.dep" in found
     assert "sandbox_pkg.sub.dep.VALUE" in found
 
@@ -87,7 +86,6 @@ def test_imports_under_matches_the_prefix_and_below_only(sandbox):
         "sandbox_pkg.alpha",
         "sandbox_pkg.alpha.thing",
     }
-    # `sandbox_pkg.alphaX` shares a string prefix but is a different package.
     assert "sandbox_pkg.alphaX" not in imports_under(module, "sandbox_pkg.alpha")
 
 
@@ -126,7 +124,6 @@ def test_called_names_includes_bare_calls_and_excludes_attribute_calls(sandbox):
 
     assert "helper" in called
     assert "Thing" in called
-    # Attribute calls are not bare-name calls; `method` must not be reported.
     assert "method" not in called
 
 
@@ -150,7 +147,6 @@ def test_called_names_does_not_report_a_merely_imported_builder(sandbox):
     assert hasattr(module, "build_registry") is True
     assert "build_registry" not in called_names(module)
 
-    # ...and the same module *does* report it once the call exists.
     _write(
         sandbox,
         "registry_called.py",

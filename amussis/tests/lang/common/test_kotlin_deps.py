@@ -44,7 +44,6 @@ fun interface Callback { fun call() }
 typealias Grid = Array<IntArray>
 """
     )
-    # `second` is private to its file, so other files cannot use it.
     assert top_level_names(code) == {
         "Screen",
         "belowBar",
@@ -109,8 +108,6 @@ def test_graph_links_imports_same_package_and_wildcards(tmp_path: Path) -> None:
     )
 
     assert _imports(graph, explicit) == {model, helpers}
-    # Wildcard picks only the package files whose names are used, plus
-    # same-package `show` from Screen.kt.
     assert _imports(graph, wildcard) == {model, explicit}
     assert _imports(graph, helpers) == {model}
     assert _imports(graph, same_package_test) == {model, helpers}
@@ -177,7 +174,6 @@ def test_manifest_components_are_entry_points(tmp_path: Path) -> None:
         "app/src/main/java/com/acme/app/Other.kt",
         "package com.acme.app\n\nclass Other\n",
     )
-    # A stale manifest in build output must not count.
     _write(
         tmp_path,
         "app/build/intermediates/AndroidManifest.xml",

@@ -33,10 +33,6 @@ from amussis.engine._state.persistence import (
 )
 from amussis.engine._state.schema import empty_state
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _item(item_id: str) -> dict:
     return {
@@ -61,11 +57,6 @@ def _seed_plan(path: Path) -> None:
     save_plan(empty_plan(), path)
 
 
-# ---------------------------------------------------------------------------
-# D2 — a returned document is the document that persists
-# ---------------------------------------------------------------------------
-
-
 class TestMutateStateAdoptsTheReturnedDocument:
     def test_rebuilt_document_reaches_disk(self, tmp_path: Path) -> None:
         state_path = tmp_path / "state.json"
@@ -79,10 +70,8 @@ class TestMutateStateAdoptsTheReturnedDocument:
 
         result = mutate_state(_rebuild, state_path)
 
-        # The caller still gets its return value back untouched...
         assert isinstance(result, dict)
         assert result["scan_count"] == 42
-        # ...and that document — not the one that was loaded — is on disk.
         on_disk = load_state(state_path)
         assert on_disk["scan_count"] == 42
         assert set(on_disk["work_items"]) == {"rebuilt::1"}
@@ -168,11 +157,6 @@ class TestMutatePlanAdoptsTheReturnedDocument:
         assert plan_path.read_text(encoding="utf-8") == before
 
 
-# ---------------------------------------------------------------------------
-# D4 — no write when nothing changed
-# ---------------------------------------------------------------------------
-
-
 class TestMutateStateSkipsNoOpWrites:
     def test_unchanged_document_is_not_rewritten(self, tmp_path: Path) -> None:
         state_path = tmp_path / "state.json"
@@ -184,8 +168,6 @@ class TestMutateStateSkipsNoOpWrites:
         assert mutate_state(lambda state: None, state_path) is None
 
         assert state_path.read_text(encoding="utf-8") == before
-        # The write would also have rotated the backup off the copy worth
-        # keeping, so "no backup" is the observable proof that nothing wrote.
         assert not backup.exists()
 
     def test_a_real_change_is_still_written(self, tmp_path: Path) -> None:
@@ -196,11 +178,6 @@ class TestMutateStateSkipsNoOpWrites:
 
         assert load_state(state_path)["scan_count"] == 7
         assert (tmp_path / "state.json.bak").exists()
-
-
-# ---------------------------------------------------------------------------
-# D5 — rollback is durable
-# ---------------------------------------------------------------------------
 
 
 class TestTransactionRollbackIsDurable:
@@ -235,7 +212,6 @@ class TestTransactionRollbackIsDurable:
         with pytest.raises(OSError, match="plan write failed"):
             mutate_state_and_plan(_mutate, state_path, plan_path=plan_path)
 
-        # Forward state write, then the rollback of state.json and plan.json.
         assert writes == [
             ("state.json", True),
             ("state.json", True),

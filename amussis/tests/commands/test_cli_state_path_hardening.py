@@ -142,7 +142,6 @@ def test_alias_prefix_state_spelling_cannot_escape_the_scanned_root(
 
     def write_capable_handler(_args) -> None:
         observed_roots.append(get_project_root())
-        # Stands in for the scan write phase this escape actually reached.
         (victim / ".amussis" / "progression.jsonl").write_text(
             "escaped\n", encoding="utf-8"
         )
@@ -1034,13 +1033,6 @@ def test_state_path_predicates_fail_closed_on_a_symlink_loop(tmp_path: Path) -> 
     assert resolve_state_path(loop) is None
     assert state_dir_anchor(loop) is None
     assert is_addressable_state_path(loop) is False
-
-
-# --- Bounded state-containment verification -------------------------------
-#
-# Budgets are module constants, so a test can lower them instead of building
-# 100,000 real entries.  ``raising=False`` keeps the baseline red behavioral
-# (missing budget enforcement) instead of failing on a missing attribute.
 
 
 class _ScandirEntries:

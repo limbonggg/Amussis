@@ -68,8 +68,6 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
 
     (tmp_path / "foo.py").write_text("def f():\n    return 1\n")
 
-    # The scan target is the project being scanned; pin the active root so this
-    # fixture models production (``--path`` may not point outside the root).
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         scan_runtime = prepare_scan_runtime(args)
 
@@ -126,16 +124,11 @@ def test_prepare_scan_runtime_refuses_when_no_language_detects(tmp_path):
     )
 
     try:
-        # ``auto_detect_lang_name`` falls back to the project root when the
-        # scan path yields nothing, so pin the root here too: otherwise this
-        # test would detect the *repo's* python and never reach the refusal.
         with runtime_scope(RuntimeContext(project_root=tmp_path)):
             prepare_scan_runtime(args)
     except ScanStateContractError as exc:
         message = str(exc)
         assert "Could not detect a language" in message
-        # The scan subcommand accepts ``--lang`` itself, so the message must
-        # not send the user back to the pre-subcommand spelling.
         assert "Pass --lang" in message
         assert "before the subcommand" not in message
         assert "Available:" in message
@@ -176,7 +169,6 @@ def test_scan_refuses_a_target_outside_the_project_root(tmp_path):
     message = str(excinfo.value)
     assert str(other.resolve()) in message
     assert str(project.resolve()) in message
-    # Two independent remedies, and the one that keeps the target's own state.
     assert "cd " in message
     assert "AMUSSIS_ROOT=" in message
     assert "--state" in message
@@ -437,7 +429,6 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
     state["lang_capabilities"] = {
         "python": {"fixers": [], "typecheck_cmd": None}
     }
-    # Every detector reported a zero potential: this scan has no denominator.
     state["potentials"] = {"python": {}}
 
     judgment = {
@@ -458,14 +449,12 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
             "assessed_at": "2026-01-01T00:00:00+00:00",
         },
     }
-    # The review import path is what stamps the marker.
     marked = mark_manual_override_assessments_provisional(
         state, assessment_keys={"naming_quality"}
     )
     assert marked == 1
     assert state["subjective_assessments"]["naming_quality"]["provisional_until_scan"] == 5
 
-    # What the previous scan published for those two assessments.
     state["dimension_scores"] = {
         "Naming quality": {
             "score": 97.0,
@@ -509,7 +498,6 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
         potentials={},
         codebase_metrics=None,
     )
-    # The merge owns the expiry; the report reads this to attribute the drop.
     assert runtime.expired_provisional_keys == ["naming_quality"]
 
     loaded = state_mod.load_state(state_path)
@@ -519,16 +507,12 @@ def test_expired_override_stops_counting_when_the_scan_measures_nothing(tmp_path
     assert expired["placeholder"] is True
     assert expired["score"] == 0.0
     assert expired["reset_by"] == "scan_reset_subjective"
-    # Retracting the measurement must not destroy the review content: the
-    # dimension stays in the store, narrative intact, so a later import can
-    # measure it again.
     assert expired["judgment"] == judgment
     assert "subjective::naming_quality" in current_unscored_ids(loaded)
 
     assert "Naming quality" not in loaded["dimension_scores"]
     assert loaded["overall_score"] == 70.0
 
-    # A genuinely measured assessment is untouched by the expiry.
     measured = assessments["design_coherence"]
     assert measured["score"] == 70.0
     assert "placeholder" not in measured
@@ -680,8 +664,6 @@ def test_expired_override_published_alone_does_not_keep_its_headline(tmp_path):
     loaded = state_mod.load_state(state_path)
     assert loaded["dimension_scores"] == {}
     assert "subjective::naming_quality" in current_unscored_ids(loaded)
-    # Not recomputed: 100 would read as a clean measurement of a scan that
-    # measured nothing.
     assert loaded["overall_score"] != 100.0
     assert loaded["overall_score"] == 83.5
 
@@ -774,8 +756,6 @@ def test_a_measured_dimension_is_not_deleted_by_the_objective_carry(tmp_path):
     assert set(dimensions) == {"Code quality", "Design coherence"}
     assert dimensions["Code quality"]["status"] == "carried_forward"
     assert dimensions["Design coherence"]["score"] == 70.0
-    # The mechanical row alone would report 80; the measured dimension pulls the
-    # headline down to a blend of the two, so it is counted in the aggregate.
     assert 70.0 <= loaded["overall_score"] < 80.0
 
 
@@ -801,24 +781,12 @@ def test_expired_override_report_names_the_dimensions(tmp_path, capsys):
     _print_expired_provisional_overrides(runtime)
     out = capsys.readouterr().out
     assert "Provisional override expired" in out
-    # The scorecard's display name, not the raw key.
     assert "Naming quality" in out
     assert "naming_quality" not in out
 
-    # A scan that expired nothing stays quiet.
     runtime.expired_provisional_keys = []
     _print_expired_provisional_overrides(runtime)
     assert capsys.readouterr().out == ""
-
-
-# ---------------------------------------------------------------------------
-# SL-1 split at the workflow: the operator config's ``exclude`` is the
-# attested scope (only ``amussis exclude`` writes it, under an
-# attestation), while the discovery scope is the CLI+config union. The
-# merge stamps the verified ``excluded`` kind only when the file matches
-# the attested subset; a scan-time-only exclusion strands the record as
-# ``scan_excluded``, which keeps failing strict.
-# ---------------------------------------------------------------------------
 
 
 def _stranded_billing_state(tmp_path: Path) -> tuple[Path, dict, str]:
@@ -835,8 +803,6 @@ def _stranded_billing_state(tmp_path: Path) -> tuple[Path, dict, str]:
         detail={"lines": 40},
     )
     state["work_items"][issue["id"]] = issue
-    # The merge reloads the document under the state lock and merges into
-    # the on-disk copy: the stranded record must be persisted to be seen.
     state_mod.save_state(state, state_path)
     return state_path, state, issue["id"]
 
@@ -846,8 +812,6 @@ def test_operator_config_exclude_stamps_the_verified_excluded_kind(tmp_path):
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = ["billing/*"]
 
-    # Production CLI startup merges CLI --exclude with the persisted
-    # config, so the discovery scope carries the pattern too.
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
     ):
@@ -861,7 +825,7 @@ def test_operator_config_exclude_stamps_the_verified_excluded_kind(tmp_path):
 
 def test_scan_time_exclude_strands_the_record_as_scan_excluded(tmp_path):
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
-    runtime = _expiry_runtime(state_path, tmp_path, state)  # no config exclude
+    runtime = _expiry_runtime(state_path, tmp_path, state)
 
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -897,9 +861,6 @@ def test_operator_attestation_later_promotes_the_stranded_record(tmp_path):
     stranded_resolved_at = stranded["resolved_at"]
     assert stranded["status"] == "auto_resolved"
 
-    # The operator now attests the pattern (`amussis exclude` wrote it
-    # into the operator config); the next scan still hides the file from
-    # discovery but carries the attested subset.
     runtime.config["exclude"] = ["billing/*"]
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -907,18 +868,14 @@ def test_operator_attestation_later_promotes_the_stranded_record(tmp_path):
         merge_scan_results(runtime, [], potentials={"smells": 1}, codebase_metrics=None)
 
     rec = state_mod.load_state(state_path)["work_items"][issue_id]
-    assert rec["status"] == "auto_resolved"  # never reopened
+    assert rec["status"] == "auto_resolved"
     assert rec["resolution_kind"] == "excluded"
-    assert rec["resolved_at"] == stranded_resolved_at  # not re-resolved
+    assert rec["resolved_at"] == stranded_resolved_at
     assert rec["note"] == "Auto-resolved: file excluded from scan scope"
     assert is_failure(rec, "strict") is False
 
 
 def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
-    # A legacy operator config may hold ``exclude`` as a bare string. The
-    # normalization must neither raise mid-scan nor iterate the pattern
-    # character by character: it yields no attested pattern at all, so the
-    # record lands in the fail-closed ``scan_excluded`` bucket.
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = "billing/*"

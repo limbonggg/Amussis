@@ -71,9 +71,6 @@ def run_app_merge(monkeypatch, tmp_path):
     monkeypatch.setattr(workflow, "_persist_scan_coverage", lambda *args: None)
     monkeypatch.setattr(workflow, "mark_stale_holistic", lambda *args: None)
     monkeypatch.setattr(workflow, "save_state", lambda *args, **kwargs: None)
-    # The merge runs inside the state lock, which reloads the document from disk.
-    # This fixture has no on-disk document, so hand the mutator the in-memory
-    # state directly: these tests cover merge semantics, not persistence.
     monkeypatch.setattr(workflow, "mutate_state", lambda fn, path, **kwargs: fn(state))
     monkeypatch.setattr(
         workflow,
@@ -182,7 +179,6 @@ def test_absence_after_same_second_reappearance_still_adds_evidence(run_app_merg
         "scan_verification_text": "Absent from detector output in latest scan",
     }
     run([current])
-    # A raw false-positive reopen clears the old attestation as before.
     assert not issue.get("resolution_attestation", {}).get("scan_verified")
     assert not state["subjective_assessments"]["design_coherence"].get(
         "needs_review_refresh"

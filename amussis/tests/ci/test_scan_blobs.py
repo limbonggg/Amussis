@@ -25,7 +25,6 @@ def scanner():
     spec = importlib.util.spec_from_file_location("ci_scan_blobs", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # Dataclasses resolves annotations through sys.modules during exec.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -37,9 +36,6 @@ def _findings(scanner, path: str, data: bytes, mode: str = "100644", allowlist=N
 
 def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-# --- content rules -------------------------------------------------------
 
 
 def test_tracked_tree_is_clean(scanner) -> None:
@@ -147,9 +143,6 @@ def test_invalid_utf8_is_rejected(scanner) -> None:
     assert len(findings) == 1
 
 
-# --- repository / diff rules ---------------------------------------------
-
-
 def _git_env() -> dict[str, str]:
     return {
         **os.environ,
@@ -230,8 +223,6 @@ def test_pull_request_cannot_approve_its_own_binary(scanner, repo: Path) -> None
     )
     head = _commit(repo, "register and add a binary")
 
-    # The gate reads the allowlist from the trusted base ref, so the entry the
-    # pull request added does not count.
     findings = scanner.scan(
         repo,
         rev=head,

@@ -23,7 +23,6 @@ from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
 from amussis.engine._state.schema_types_issues import DimensionScore
 
-# A prior cycle that measured File health at 40% over 400 checks.
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,
     "strict": 40.0,
@@ -39,8 +38,6 @@ def _declared_keys() -> set[str]:
 
 def _measured_and_carried_payloads() -> dict[str, dict]:
     """Return one payload of each kind, produced by the real scoring path."""
-    # This scan measures Code quality (400 unused checks) and nothing else, so
-    # File health comes back through the carry.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
@@ -77,7 +74,6 @@ def test_the_carried_status_token_is_declared_as_a_string():
 
     assert "status" in hints, "DimensionScore does not declare the carried status token"
     assert hints["status"] is str
-    # The pair is written together, so both halves must be declared together.
     assert "carried_forward" in hints
     assert hints["carried_forward"] is bool
 

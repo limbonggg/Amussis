@@ -34,8 +34,6 @@ pytestmark = [
     pytest.mark.skipif(
         not is_available(), reason="tree-sitter-language-pack not installed"
     ),
-    # The parse cache confines reads to the project root; the fixture tree is
-    # that root here, exactly as it is for a real scan.
     pytest.mark.usefixtures("set_project_root"),
 ]
 
@@ -82,9 +80,6 @@ def _luau(tmp_path, contents: str):
     from amussis.languages._framework.treesitter.specs.scripting import LUAU_SPEC
 
     return _detect(tmp_path, LUAU_SPEC, "main.luau", contents)
-
-
-# ── Ruby: the forms the dead query could never reach ──────────────────────
 
 
 def test_ruby_bare_require_is_flagged(tmp_path):
@@ -158,9 +153,6 @@ def test_ruby_one_of_two_requires_is_flagged(tmp_path):
 
         used_mod.go
         """)] == [(2, "dead_mod")]
-
-
-# ── Ruby: the negatives that keep it honest ───────────────────────────────
 
 
 def test_ruby_require_consumed_via_camelized_constant_is_not_flagged(tmp_path):
@@ -278,8 +270,6 @@ def test_ruby_bom_prefixed_file_keeps_the_body_cut_aligned(tmp_path):
     *decoded* text at tree-sitter's byte offsets dropped the two characters
     after the import — `Helper` lost its `He` and the require looked unused."""
     assert _ruby_raw(tmp_path, '\ufeffrequire "helper"\nHelper.go\n'.encode()) == []
-    # The fix must not become "skip BOM files": a genuinely unused require in a
-    # BOM-prefixed file is still reported.
     assert [e["name"] for e in _ruby_raw(tmp_path, (
         '\ufeffrequire "dead_mod"\ndef uses_nothing(x)\n  x\nend\n').encode()
     )] == ["dead_mod"]
@@ -425,9 +415,6 @@ def test_ruby_require_whose_value_an_expression_consumes_is_checked(tmp_path):
         """)] == [("arg",)]
 
 
-# ── Lua: the idiomatic binding form ───────────────────────────────────────
-
-
 def test_lua_local_binding_is_flagged(tmp_path):
     """`local helper = require(...)` — the form lua was blind to."""
     assert [(e["line"], e["name"]) for e in _lua(tmp_path, """
@@ -551,9 +538,6 @@ def test_lua_assert_message_is_not_an_import(tmp_path):
         """) == []
 
 
-# ── Luau: the reference sibling, unchanged ────────────────────────────────
-
-
 def test_luau_binding_form_is_still_caught(tmp_path):
     assert [(e["name"],) for e in _luau(tmp_path, """
         local helper = require("lib.helper")
@@ -568,9 +552,6 @@ def test_luau_string_call_is_not_an_import(tmp_path):
     assert _luau(tmp_path, """
         print("hello")
         """) == []
-
-
-# ── The capture contract defect G broke ───────────────────────────────────
 
 
 def test_every_import_query_captures_the_import_node():

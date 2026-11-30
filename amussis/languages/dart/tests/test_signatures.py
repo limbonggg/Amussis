@@ -16,8 +16,6 @@ from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.dart import DartConfig, signatures
 from amussis.languages.dart.extractors import extract_functions
 
-# The parse cache confines reads to the scanned tree; the fixture tree is that
-# tree here, exactly as it is for a real scan.
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
 

@@ -43,7 +43,6 @@ def test_well_formed_list_is_normalized() -> None:
 
 
 def test_unusable_entry_makes_the_whole_record_corrupt() -> None:
-    # Filtering out bad entries would produce a healthy-looking empty gate set.
     for ids in ([""], [5], ["a", 5], ["a", " "]):
         plan = _plan_with_meta({"protected_review_issue_ids": ids})
         assert protection_state(plan).corrupt is True, ids
@@ -52,7 +51,6 @@ def test_unusable_entry_makes_the_whole_record_corrupt() -> None:
 
 
 def test_empty_list_reestablishes_protection_and_clears_marker() -> None:
-    # A user healing by writing [] must not stay blocked behind a stale marker.
     plan = _plan_with_meta({"protected_review_issue_ids": []})
     plan["epic_triage_meta_corrupt"] = "list"
     state = protection_state(plan)
@@ -65,7 +63,6 @@ def test_non_list_protected_ids_is_corrupt_and_strict_refuses() -> None:
     assert protection_state(plan).corrupt is True
     with pytest.raises(ProtectedIdsCorrupt):
         require_protected_review_issue_ids(plan)
-    # The lenient accessor used by read-only consumers still yields a set.
     assert protected_review_issue_ids(plan) == set()
 
 
@@ -113,7 +110,6 @@ def test_reestablished_protection_clears_marker_at_load(tmp_path) -> None:
 def test_cleanup_on_corrupt_plan_removes_nothing_and_does_not_crash() -> None:
     plan = {"epic_triage_meta_corrupt": "list", "epic_triage_meta": {}}
     clear_protected_triage_artifacts(plan)
-    # Nothing was removed and the marker is left for the gate.
     assert plan["epic_triage_meta_corrupt"] == "list"
 
 
@@ -129,20 +125,16 @@ def test_guarded_over_approximates_only_review_candidates_when_corrupt() -> None
 def test_guarded_returns_the_strict_set_when_the_record_is_readable() -> None:
     plan = _plan_with_meta({"protected_review_issue_ids": ["review::a"]})
     candidates = ["review::a", "review::b", "obj::c"]
-    # No over-approximation on the readable path: only the declared id.
     assert guarded_protected_ids(plan, candidates=candidates) == {"review::a"}
 
 
 def test_guarded_never_raises_and_defaults_to_empty_without_evidence() -> None:
-    # Absent, None, and missing-plan all mean "nothing declared": no ids, and
-    # no over-approximation, because nothing is known to be corrupt.
     assert guarded_protected_ids({}, candidates=["review::a"]) == set()
     assert guarded_protected_ids(None, candidates=["review::a"]) == set()
     assert (
         guarded_protected_ids(_plan_with_meta(None), candidates=["review::a"])
         == set()
     )
-    # A corrupt record over-approximates instead of raising.
     assert guarded_protected_ids(
         _plan_with_meta("x"), candidates=["review::a"]
     ) == {"review::a"}
@@ -150,8 +142,6 @@ def test_guarded_never_raises_and_defaults_to_empty_without_evidence() -> None:
 
 def test_refusal_detail_names_the_key_that_actually_clears_the_marker() -> None:
     detail = protection_refusal_detail("epic_triage_meta is str, not an object")
-    # The recovery instruction must name the list the loader honours, because
-    # repairing the meta into {} alone leaves the marker in place.
     assert PROTECTED_REVIEW_ISSUE_IDS_KEY in detail
     assert "epic_triage_meta" in detail
     assert "empty list is fine" in detail
@@ -171,7 +161,6 @@ def test_refusal_detail_matches_the_recovery_the_loader_accepts(tmp_path) -> Non
     plan = load_plan(path)
     assert protection_state(plan).corrupt is True
 
-    # Do exactly what the message says.
     path.write_text(
         json.dumps(
             {

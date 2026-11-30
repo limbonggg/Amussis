@@ -187,7 +187,6 @@ class TestSmellsActionWithNoReact:
 
     def test_smells_with_no_useeffect_issues_gets_manual_fix(self, empty_state):
         """When smells issues exist but none are dead_useeffect, no auto-fix for it."""
-        # State has a non-useeffect smell but by_detector still shows smells count
         state = dict(empty_state)
         state["work_items"] = {
             "smells::server.ts::debug_tag": {
@@ -208,7 +207,6 @@ class TestSmellsActionWithNoReact:
         )
         smells_actions = [a for a in result if a.get("detector") == "smells"]
         assert smells_actions, "expected a smells action"
-        # Should NOT suggest dead-useeffect since there are no dead_useeffect issues
         assert all("dead-useeffect" not in a.get("command", "") for a in smells_actions)
 
     def test_smells_with_dead_useeffect_issue_gets_auto_fix(self, empty_state):

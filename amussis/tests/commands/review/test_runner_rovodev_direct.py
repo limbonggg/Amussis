@@ -40,8 +40,6 @@ def test_rovodev_batch_command_includes_acli_rovodev_run_invocation(monkeypatch)
         repo_root=Path("/tmp/repo"),
     )
 
-    # The prompt is always the final positional argument so any flags can be
-    # injected before it without colliding with shell-quoting edge cases.
     if _cmd_wrapped(cmd):
         assert cmd[2].endswith('"hello world"')
     else:
@@ -49,8 +47,6 @@ def test_rovodev_batch_command_includes_acli_rovodev_run_invocation(monkeypatch)
     joined = " ".join(cmd).lower()
     assert "rovodev" in joined
     assert "rovodev run" in joined
-    # --yolo is enabled by default so the agent can write the per-batch
-    # output file in non-interactive mode without permission prompts.
     assert "--yolo" in joined
     assert joined.index("rovodev run") < joined.index("--yolo")
 
@@ -69,8 +65,6 @@ def test_rovodev_batch_command_honours_env_overrides(monkeypatch) -> None:
 
     joined = " ".join(cmd)
     assert "--output-schema" in joined
-    # cmd.exe re-parses the collapsed string and escapes embedded double
-    # quotes, so compare the schema value after undoing that escaping.
     assert '{"type":"object"}' in joined.replace('\\"', '"')
     assert "--config-override foo" in joined
     assert joined.index("rovodev run") < joined.index("--output-schema")
@@ -204,8 +198,6 @@ def test_run_rovodev_batch_restores_valid_output_after_retry_failure(tmp_path: P
         )
 
     assert code == 1
-    # The recoverable payload from attempt 1 must survive the fatal retry,
-    # otherwise downstream collect_batch_results cannot recover the result.
     assert json.loads(output_file.read_text()) == first_payload
 
 
@@ -223,7 +215,6 @@ def test_select_batch_runner_dispatches_to_rovodev() -> None:
         orchestrator_mod._select_batch_runner("rovodev")
         is runner_rovodev_mod.run_rovodev_batch
     )
-    # Unknown runner names fall back to codex (already validated upstream).
     assert (
         orchestrator_mod._select_batch_runner("unknown")
         is orchestrator_mod.run_codex_batch
@@ -233,7 +224,6 @@ def test_select_batch_runner_dispatches_to_rovodev() -> None:
 def test_validate_runner_accepts_rovodev() -> None:
     from amussis.intelligence.review.batch.scope import validate_runner
 
-    # Should not raise.
     validate_runner("rovodev", colorize_fn=lambda text, _style: text)
 
 

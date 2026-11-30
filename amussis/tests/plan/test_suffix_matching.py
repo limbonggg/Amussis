@@ -4,17 +4,9 @@ from __future__ import annotations
 
 from amussis.engine._state.filtering import _matches_pattern
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 _SAMPLE_ID = "review::.::holistic::dim::name::f41b3eb7"
 _SAMPLE_ISSUE = {"detector": "review", "file": "test.py"}
-
-
-# ---------------------------------------------------------------------------
-# Suffix match tests
-# ---------------------------------------------------------------------------
 
 
 def test_suffix_match_8char_hex():
@@ -40,11 +32,6 @@ def test_suffix_no_match_non_hex():
 def test_suffix_no_match_uppercase():
     """Uppercase hex is not treated as suffix match (issue IDs use lowercase)."""
     assert _matches_pattern(_SAMPLE_ID, _SAMPLE_ISSUE, "F41B3EB7") is False
-
-
-# ---------------------------------------------------------------------------
-# End-to-end through match_issues
-# ---------------------------------------------------------------------------
 
 
 def test_match_issues_via_suffix():
@@ -94,10 +81,6 @@ def test_match_issues_suffix_no_match():
     assert len(results) == 0
 
 
-# ---------------------------------------------------------------------------
-# Name-segment match tests
-# ---------------------------------------------------------------------------
-
 _NAME_SEG_ID = "review::src/auth/login.py::timing_attack"
 _NAME_SEG_ISSUE = {"detector": "review", "file": "src/auth/login.py"}
 
@@ -122,10 +105,6 @@ def test_name_segment_does_not_shadow_detector():
     assert _matches_pattern(_NAME_SEG_ID, _NAME_SEG_ISSUE, "review") is True
 
 
-# ---------------------------------------------------------------------------
-# Second-to-last segment match for hashed IDs
-# ---------------------------------------------------------------------------
-
 _HASHED_ID = "review::.::holistic::concerns::facade_hub_coupling::7fd735cf"
 _HASHED_ISSUE = {"detector": "review", "file": "."}
 
@@ -144,7 +123,5 @@ def test_second_to_last_only_when_hex_suffix():
     """Second-to-last match is skipped when last segment is NOT 8-char hex."""
     non_hex_id = "review::.::holistic::concerns::facade_hub_coupling::not_hex_"
     issue = {"detector": "review", "file": "."}
-    # "facade_hub_coupling" should NOT match because last segment isn't hex
     assert _matches_pattern(non_hex_id, issue, "facade_hub_coupling") is False
-    # But exact last-segment match still works
     assert _matches_pattern(non_hex_id, issue, "not_hex_") is True

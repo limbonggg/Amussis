@@ -26,8 +26,6 @@ def test_budget_abstractions_scan_reuses_axes_helpers() -> None:
     assert scan_mod._assemble_context is axes_mod._assemble_context
     assert scan_mod._compute_sub_axes is axes_mod._compute_sub_axes
 
-    # A stub would also be callable; an empty codebase must still produce the
-    # full context shape the budget scorer consumes.
     context = scan_mod._abstractions_context({})
     assert set(context) == {"util_files", "summary", "sub_axes"}
     assert set(context["sub_axes"]) == {

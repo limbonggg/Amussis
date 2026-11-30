@@ -94,6 +94,5 @@ def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) 
     assert "100.0/100" not in out
     assert "99.9/100" in out
     assert "Strict 99.9 (target: 100.0)" in out
-    # A silent step between two values that both display 99.9 prints no delta.
     assert "(+0.0)" not in out
     assert "(-0.0)" not in out

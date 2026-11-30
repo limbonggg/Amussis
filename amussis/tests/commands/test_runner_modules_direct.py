@@ -14,21 +14,17 @@ def test_wrap_cmd_c_collapses_arguments_into_single_string() -> None:
     """_wrap_cmd_c should join everything after /c into one quoted string."""
     wrap = codex_batch_mod._wrap_cmd_c
 
-    # cmd /c with a path containing spaces — arguments are collapsed
     cmd = ["cmd", "/c", "C:\\Program Files\\codex.cmd", "exec", "-C", "C:\\my project - Copy"]
     result = wrap(cmd)
     assert result[:2] == ["cmd", "/c"]
-    assert len(result) == 3  # exactly three elements
+    assert len(result) == 3
     inner = result[2]
-    # The inner string should contain the quoted path
     assert '"C:\\my project - Copy"' in inner
     assert "exec" in inner
     assert '"C:\\Program Files\\codex.cmd"' in inner
 
-    # Non-cmd command — returned unchanged
     assert wrap(["codex", "exec", "-C", "path"]) == ["codex", "exec", "-C", "path"]
 
-    # cmd /c with simple paths (no spaces) — still collapses, no quotes needed
     simple = wrap(["cmd", "/c", "codex", "exec", "-C", "repo"])
     assert len(simple) == 3
     assert simple[2] == "codex exec -C repo"
@@ -50,12 +46,10 @@ def test_codex_batch_command_on_windows_collapses_cmd_c(monkeypatch, tmp_path: P
         repo_root=repo,
         output_file=output,
     )
-    # Should be exactly ["cmd", "/c", "<single quoted command string>"]
     assert cmd[0] == "cmd"
     assert cmd[1] == "/c"
     assert len(cmd) == 3
     inner = cmd[2]
-    # The repo path with spaces must be quoted
     assert f'"{repo}"' in inner or f'"{str(repo)}"' in inner
     assert "exec" in inner
     assert "--ephemeral" in inner
@@ -70,28 +64,23 @@ def test_resolve_executable_skips_cmd_c_for_exe_on_windows(monkeypatch) -> None:
     """On Windows, .exe binaries should be invoked directly without cmd /c wrapping."""
     resolve = codex_batch_mod._resolve_executable
 
-    # .exe resolved — no cmd /c
     monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr("shutil.which", lambda _name: "C:\\Users\\me\\codex.exe")
     result = resolve("codex")
     assert result == ["C:\\Users\\me\\codex.exe"]
 
-    # .cmd resolved — gets cmd /c
     monkeypatch.setattr("shutil.which", lambda _name: "C:\\npm\\codex.CMD")
     result = resolve("codex")
     assert result == ["cmd", "/c", "C:\\npm\\codex.CMD"]
 
-    # .bat resolved — gets cmd /c
     monkeypatch.setattr("shutil.which", lambda _name: "C:\\npm\\codex.bat")
     result = resolve("codex")
     assert result == ["cmd", "/c", "C:\\npm\\codex.bat"]
 
-    # not found — fallback through cmd /c with bare name
     monkeypatch.setattr("shutil.which", lambda _name: None)
     result = resolve("codex")
     assert result == ["cmd", "/c", "codex"]
 
-    # non-Windows — direct invocation always
     monkeypatch.setattr("sys.platform", "darwin")
     monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/codex")
     result = resolve("codex")
@@ -108,10 +97,8 @@ def test_codex_batch_command_exe_on_windows_no_cmd_c(monkeypatch, tmp_path: Path
         repo_root=tmp_path,
         output_file=tmp_path / "out.json",
     )
-    # Should NOT go through cmd /c
     assert cmd[0] == "C:\\Users\\me\\codex.exe"
     assert "cmd" not in cmd
-    # Windows prompts are sent through stdin to avoid command-line length limits.
     assert "You are hello" not in cmd
     assert cmd[-1] == "-"
 
@@ -174,9 +161,6 @@ def test_codex_batch_command_uses_sanitized_reasoning_effort(monkeypatch, tmp_pa
         output_file=tmp_path / "out.json",
     )
 
-    # On Windows with .cmd wrappers, the runner collapses the command into
-    # ["cmd", "/c", "<one joined string>"], so assert on the rendered command
-    # rather than on flat argv membership.
     rendered = " ".join(command)
     assert any(c.endswith("codex") or "codex" in c for c in command[:3])
     assert "exec" in rendered

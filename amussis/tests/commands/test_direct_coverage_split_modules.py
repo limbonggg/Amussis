@@ -48,9 +48,7 @@ def test_detector_pass_rate_counts_failures_against_potential():
         "b": {"detector": "smells", "status": "open"},
     }
 
-    # 2 failures over a potential of 4 leaves a 75% pass rate.
     assert scoring_detection.detector_pass_rate("smells", issues, 4) == (0.75, 2, 1.0)
-    # Zero potential is a full pass, not a division error.
     assert scoring_detection.detector_pass_rate("smells", {}, 0) == (1.0, 0, 0.0)
 
 
@@ -59,7 +57,6 @@ def test_compute_score_bundle_reports_zero_when_nothing_was_assessed():
 
     assert bundle.overall_score == 0.0
     assert bundle.strict_score == 0.0
-    # No objective detectors means nothing failed, so the objective score is full.
     assert bundle.objective_score == 100.0
 
 
@@ -100,7 +97,6 @@ def test_upsert_issues_records_new_issues_and_returns_counts():
     assert by_detector == {"unused": 1}
     assert ignored == 0
     assert detectors == {"unused"}
-    # The issue is persisted into the state map, not just counted.
     assert existing["unused::a.py::os:1"]["status"] == "open"
 
 
@@ -121,7 +117,6 @@ def test_verify_disappeared_leaves_unsuspected_detectors_alone():
         existing, set(), set(), "T", lang="python", scan_path="/tmp"
     )
 
-    # `smells` was not in the suspect set, so the issue must stay open.
     assert (resolved, reopened, ignored, affected) == (0, 0, 0, set())
     assert existing["a"]["status"] == "open"
 
@@ -181,11 +176,6 @@ def test_subjective_dimension_aliases_cover_snake_and_spaced_forms():
     }
 
 
-# ---------------------------------------------------------------------------
-# Behavioral tests for key split-module functions
-# ---------------------------------------------------------------------------
-
-
 def test_merge_potentials_sums_across_langs():
     """merge_potentials sums detector counts across language partitions."""
     potentials = {
@@ -222,7 +212,6 @@ def test_item_sort_key_review_uses_confidence():
         "id": "r1",
     }
     mech = {"tier": 1, "confidence": "high", "id": "a"}
-    # High confidence sorts before low confidence
     assert work_queue_ranking.item_sort_key(mech) < work_queue_ranking.item_sort_key(
         review
     )
@@ -267,5 +256,4 @@ def test_scorecard_theme_fmt_score_uses_display_rounding():
     assert scorecard_theme.fmt_score(100.0) == "100"
     assert scorecard_theme.fmt_score(0.0) == "0"
     assert scorecard_theme.fmt_score(None) == "n/a"
-    # A whole number keeps its compact form; only the near-100 case changed.
     assert scorecard_theme.fmt_score(85.0) == "85"

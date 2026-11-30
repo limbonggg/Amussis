@@ -26,10 +26,6 @@ from amussis.app.output.scorecard_parts.meta import (
 )
 from amussis.base.discovery.paths import get_project_root
 
-# ===========================================================================
-# score_color
-# ===========================================================================
-
 
 class TestScoreColor:
     def test_high_score_returns_deep_sage(self):
@@ -75,9 +71,7 @@ class TestScoreColor:
         """Muted color should be a lighter/warmer variant of the base."""
         base = score_color(50, muted=False)
         muted = score_color(50, muted=True)
-        # Muted should be distinctly different (pastel orange family)
         assert base != muted
-        # Muted should be lighter overall (higher average channel value)
         assert sum(muted) > sum(base)
 
     def test_boundary_at_69_is_yellow_green(self):
@@ -87,11 +81,6 @@ class TestScoreColor:
     def test_boundary_at_89_is_olive_green(self):
         color = score_color(89.9)
         assert color == (120, 140, 72)
-
-
-# ===========================================================================
-# scale (scaling helper)
-# ===========================================================================
 
 
 class TestScaleHelper:
@@ -110,10 +99,6 @@ class TestScaleHelper:
         assert SCALE == 2
 
 
-# ===========================================================================
-# _scorecard_ignore_warning
-# ===========================================================================
-
 class TestIgnoreWarning:
     def test_none_when_no_ignored_issues(self):
         assert _scorecard_ignore_warning({"ignore_integrity": {"ignored": 0, "suppressed_pct": 80.0}}) is None
@@ -127,11 +112,6 @@ class TestIgnoreWarning:
         msg = _scorecard_ignore_warning({"ignore_integrity": {"ignored": 10, "suppressed_pct": 60.0}})
         assert msg is not None
         assert "high" in msg.lower()
-
-
-# ===========================================================================
-# get_badge_config
-# ===========================================================================
 
 
 class TestGetBadgeConfig:
@@ -242,11 +222,6 @@ class TestGetBadgeConfig:
         assert path == Path("/cli/path.png")
 
 
-# ===========================================================================
-# _get_project_name (tested via mocking subprocess)
-# ===========================================================================
-
-
 class TestGetProjectName:
     def test_gh_cli_success(self, monkeypatch):
         import amussis.app.output.scorecard_parts.meta as meta
@@ -307,11 +282,6 @@ class TestGetProjectName:
 
         monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
         assert resolve_project_name(get_project_root()) == "owner/repo"
-
-
-# ===========================================================================
-# _get_package_version
-# ===========================================================================
 
 
 class TestGetPackageVersion:
@@ -427,9 +397,6 @@ class TestScorecardDimensionDisplay:
         )
         assert "[3 components]" in elegance_line
 
-        # Components is structural, [unassessed] is state: an aggregate with an
-        # unassessed component discloses both, so the re-review target stays
-        # named even though the aggregate score is not a real measurement.
         low = _mk_dim(0, strict=0, failing=0, checks=0)
         low["detectors"]["subjective_assessment"]["placeholder"] = True
         state = {
@@ -447,7 +414,6 @@ class TestScorecardDimensionDisplay:
         )
         assert "[3 components] [unassessed]" in elegance_line
 
-        # A non-aggregate row carries no components and keeps the plain suffix.
         state = {"dimension_scores": {"Naming quality": _mk_dim(80)}}
         show_scorecard_subjective_measures(state)
         naming_line = next(
@@ -480,8 +446,6 @@ class TestScorecardDimensionDisplay:
         )
         names = {name for name, _ in limited}
         assert len(limited) == 12
-        # Contracts has the highest score among non-preferred extras, so it's
-        # dropped first when budget is exhausted.
         assert "Contracts" not in names
         assert "Type safety" in names
 
@@ -535,7 +499,6 @@ class TestScorecardDimensionDisplay:
 
         rows = prepare_scorecard_dimensions(state)
         names = [name for name, _ in rows]
-        # 5 mechanical + 7 non-elegance subjective + 1 collapsed Elegance = 13
         assert len(rows) == 13
         assert "Elegance" in names
         assert "High elegance" not in names
@@ -558,20 +521,14 @@ class TestScorecardDimensionDisplay:
                 "Abstraction fit": _mk_dim(82),
                 "Logic clarity": _mk_dim(83),
                 "AI generated debt": _mk_dim(84),
-                # Missing: Type safety + all elegance component rows
             },
         }
 
         rows = prepare_scorecard_dimensions(state)
         values = dict(rows)
-        # 5 mechanical + 5 subjective = 10 (no fabricated placeholders)
         assert len(rows) == 10
         assert "Type safety" not in values
         assert "Elegance" not in values
-
-# ===========================================================================
-# Badge symlink refusal
-# ===========================================================================
 
 
 class TestBadgeSymlinkRefusal:

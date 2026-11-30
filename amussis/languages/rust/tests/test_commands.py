@@ -22,10 +22,6 @@ def test_get_detect_commands_includes_base_and_rust_specific_commands():
         "cargo_error",
     ):
         assert name in commands
-        # The registry must map each key to a real implementation, not a stub:
-        # `cmd_cycles` is the module's own function and must come back by
-        # identity. A placeholder would still be `callable`, so this is the
-        # check that actually pins the wiring.
         assert commands[name].__module__.startswith("amussis.languages.rust"), name
 
     assert commands["cycles"] is cmd_cycles

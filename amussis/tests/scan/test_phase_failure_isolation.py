@@ -62,7 +62,6 @@ def _raising_phase(label: str = FAILING_LABEL) -> DetectorPhase:
 def _lang_run(phases: list[DetectorPhase]):
     config = PythonConfig()
     config.phases = phases
-    # Zone policy is irrelevant here; skipping it keeps the fixture to phases.
     config.zone_rules = []
     return make_lang_run(config)
 
@@ -108,7 +107,6 @@ def test_a_crashing_phase_does_not_discard_other_phases_findings(tmp_path, capsy
         for entry in run.coverage_warnings
     )
 
-    # Default output path (stderr, always printed), not --log-level debug.
     stderr = capsys.readouterr().err
     assert f"{FAILING_LABEL} FAILED" in stderr
     assert f"RuntimeError: {FAILING_MESSAGE}" in stderr
@@ -190,12 +188,10 @@ def test_degraded_scan_persists_findings_and_exits_failure(
     assert f"RuntimeError: {FAILING_MESSAGE}" in str(error)
     assert "partial scan was persisted" in str(error)
 
-    # The scan completed: the other phases' findings are on disk.
     persisted = state_mod.load_state(tmp_path / "state.json")
     assert "structural::sample.py::first_finding" in persisted["issues"]
     assert "smells::sample.py::third_finding" in persisted["issues"]
 
-    # ...and the gap rode the existing coverage channel into state.
     coverage = persisted["scan_coverage"]["python"]
     assert coverage["status"] == "reduced"
     assert coverage["detectors"][FAILING_LABEL]["reason"] == PHASE_FAILURE_REASON

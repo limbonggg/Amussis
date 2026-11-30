@@ -318,19 +318,16 @@ from internal import _real_implementation as real_implementation
 
 def test_self_scan_no_false_positives():
     """Run detector on the amussis codebase — known-used functions must not appear."""
-    scan_root = Path(__file__).resolve().parents[3]  # amussis/
+    scan_root = Path(__file__).resolve().parents[3]
     graph = build_dep_graph(scan_root)
     entries, _ = detect_uncalled_functions(scan_root, graph)
 
     flagged_names = {e["name"] for e in entries}
 
-    # Known-used private functions that must NOT be flagged
     known_used = {
-        # Called within file_discovery.py
         "_safe_relpath",
         "_is_excluded_dir",
         "_find_source_files_cached",
-        # Re-exported via smells_ast/__init__.py alias
         "collect_module_constants",
         "detect_star_import_no_all",
     }

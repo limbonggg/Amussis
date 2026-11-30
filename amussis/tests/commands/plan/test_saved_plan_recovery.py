@@ -373,7 +373,6 @@ def test_cmd_plan_repair_state_without_a_plan_refuses_nonzero(tmp_path: Path, mo
 
     assert excinfo.value.exit_code == EXIT_BLOCKED
     assert excinfo.value.code == "blocked"
-    # The remedy names the commands that would create a repair source.
     assert "amussis scan" in excinfo.value.message
     assert "amussis plan" in excinfo.value.message
     assert excinfo.value.details["plan_exists"] is False
@@ -385,8 +384,6 @@ def test_cmd_plan_repair_state_with_an_intact_scan_refuses_nonzero(
     """A state that was never damaged says so, instead of echoing a vague note."""
     (tmp_path / "plan.json").write_text(json.dumps({"queue_order": [], "skipped": {}}))
     state = empty_state()
-    # `scan_source` reports "scan" from a real scan timestamp, not from the
-    # metadata field alone, so the fixture has to look like a finished scan.
     state["last_scan"] = "2026-01-01T00:00:00Z"
     state["scan_metadata"] = {"source": "scan"}
     _repair_runtime(monkeypatch, tmp_path, state)

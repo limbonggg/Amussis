@@ -79,11 +79,6 @@ def _skip_help_text(parser: argparse.ArgumentParser) -> str:
     return "\n".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# the printed help vs the gate behind it
-# ---------------------------------------------------------------------------
-
-
 def test_plan_skip_epilog_examples_parse_as_printed() -> None:
     """Every printed ``plan skip`` example must survive the real parser."""
     parser = create_parser()
@@ -96,7 +91,7 @@ def test_plan_skip_epilog_examples_parse_as_printed() -> None:
         args = parser.parse_args(shlex.split(example)[1:])
         assert args.command == "plan"
         assert args.plan_action == "skip"
-        assert args.reason or args.note  # every documented form explains itself
+        assert args.reason or args.note
 
 
 def test_plan_skip_confirm_epilog_example_satisfies_enforcement() -> None:
@@ -111,7 +106,6 @@ def test_plan_skip_confirm_epilog_example_satisfies_enforcement() -> None:
     )
     args = parser.parse_args(shlex.split(confirm_example)[1:])
 
-    # Raises on refusal; returns None when the deferral is properly confirmed.
     assert skip_mod._validate_temporary_skip_confirmation(
         confirm=args.confirm,
         kind="temporary",
@@ -160,11 +154,6 @@ def test_plan_skip_confirm_without_reason_refuses_once_naming_both() -> None:
     assert "--reason" in error.message
     assert "--attest" in error.message
     assert error.details["required_flags"] == ["--reason", "--attest"]
-
-
-# ---------------------------------------------------------------------------
-# --review-after has a floor
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("raw", [0, -1, -3])

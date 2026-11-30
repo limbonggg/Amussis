@@ -28,9 +28,6 @@ from amussis.intelligence.review.runtime.paths import runtime_project_root
 from amussis.intelligence.review.state_payloads import subjective_assessment_store
 from amussis.intelligence.review.issue_merge import merge_list_fields
 
-# ---------------------------------------------------------------------------
-# merge_list_fields
-# ---------------------------------------------------------------------------
 
 def test_merge_list_fields_deduplicates_and_preserves_target_order() -> None:
     target = {"patterns": ["a"]}
@@ -50,17 +47,9 @@ def test_merge_list_fields_leaves_unlisted_fields_alone() -> None:
     assert target["notes"] == ["kept"]
 
 
-# ---------------------------------------------------------------------------
-# runtime_project_root
-# ---------------------------------------------------------------------------
-
 def test_runtime_project_root_honours_the_explicit_override(tmp_path: Path) -> None:
     assert runtime_project_root(project_root_override=tmp_path) == tmp_path
 
-
-# ---------------------------------------------------------------------------
-# subjective_assessment_store
-# ---------------------------------------------------------------------------
 
 def test_subjective_assessment_store_returns_empty_mapping_for_empty_state() -> None:
     assert subjective_assessment_store({}) == {}
@@ -73,10 +62,6 @@ def test_subjective_assessment_store_normalizes_the_recorded_assessment() -> Non
 
     assert store == {"naming_quality": {"score": 90, "source": "holistic"}}
 
-
-# ---------------------------------------------------------------------------
-# print_failures
-# ---------------------------------------------------------------------------
 
 def test_print_failures_renders_a_one_based_retry_command_on_stderr(tmp_path: Path) -> None:
     stderr = io.StringIO()
@@ -109,10 +94,6 @@ def test_print_failures_does_not_write_to_stdout(tmp_path: Path) -> None:
 
     assert stderr.getvalue().strip() == "Failed batches: []"
 
-
-# ---------------------------------------------------------------------------
-# build_batch_tasks
-# ---------------------------------------------------------------------------
 
 def test_build_batch_tasks_returns_one_callable_per_selected_index(tmp_path: Path) -> None:
     for index in (1, 2):
@@ -171,10 +152,6 @@ def test_build_batch_task_raises_when_the_prompt_is_unreadable(tmp_path: Path) -
         tasks[1]()
 
 
-# ---------------------------------------------------------------------------
-# merge_batch_results
-# ---------------------------------------------------------------------------
-
 def test_merge_batch_results_of_nothing_reports_zero_batches() -> None:
     merged = merge_batch_results(
         [], abstraction_sub_axes=(), abstraction_component_names={}
@@ -185,18 +162,10 @@ def test_merge_batch_results_of_nothing_reports_zero_batches() -> None:
     assert merged["review_quality"]["batch_count"] == 0
 
 
-# ---------------------------------------------------------------------------
-# validate_runner
-# ---------------------------------------------------------------------------
-
 def test_validate_runner_rejects_an_unsupported_runner() -> None:
     with pytest.raises(CommandError, match="unsupported runner 'bogus'"):
         validate_runner("bogus", colorize_fn=lambda text, _color: text)
 
-
-# ---------------------------------------------------------------------------
-# review session baseline
-# ---------------------------------------------------------------------------
 
 def test_review_session_baseline_records_the_scan_count_and_hashes(tmp_path: Path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
@@ -241,10 +210,6 @@ def test_review_session_baseline_drift_names_the_changed_scan_count(tmp_path: Pa
 
     assert any("scan_count changed" in reason for reason in drift)
 
-
-# ---------------------------------------------------------------------------
-# print_triage_guardrail_info
-# ---------------------------------------------------------------------------
 
 def test_triage_guardrail_info_reports_nothing_without_a_plan() -> None:
     assert print_triage_guardrail_info() is False

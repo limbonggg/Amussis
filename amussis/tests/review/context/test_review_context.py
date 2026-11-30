@@ -27,9 +27,6 @@ _gather_migration_signals = functools.partial(gather_migration_signals, rel_fn=_
 _classify_error_strategy = classify_error_strategy
 
 
-# ── Fixtures ──────────────────────────────────────────────────────
-
-
 @pytest.fixture(autouse=True)
 def mock_rel():
     """Mock rel() to return filename only."""
@@ -40,15 +37,11 @@ def mock_rel():
         yield
 
 
-# ── AI Debt Signals ──────────────────────────────────────────────
-
-
 class TestGatherAiDebtSignals:
     """Tests for _gather_ai_debt_signals."""
 
     def test_high_comment_ratio_detected(self):
         """Files with >30% comment lines should be flagged."""
-        # 4 comment lines out of 5 total = 80%
         content = textwrap.dedent("""\
             # comment 1
             # comment 2
@@ -77,7 +70,6 @@ class TestGatherAiDebtSignals:
 
     def test_log_density_detected(self):
         """Files with >3 logs per function should be flagged."""
-        # 1 function, 4 log calls => density 4.0
         content = textwrap.dedent("""\
             def process():
                 console.log("start")
@@ -123,7 +115,6 @@ class TestGatherAiDebtSignals:
 
     def test_guard_density_detected(self):
         """Files with >2 guard clauses per function should be flagged."""
-        # 1 function, 3 null checks => density 3.0
         content = textwrap.dedent("""\
             function validate(a, b, c) {
                 if (a === null) return;
@@ -140,7 +131,6 @@ class TestGatherAiDebtSignals:
 
     def test_guard_density_multiple_null_checks(self):
         """Multiple null/undefined checks per function trigger guard_density."""
-        # 1 function, 3 null-check guards => density 3.0
         content = textwrap.dedent("""\
             function validate(a, b, c) {
                 if (a === null) return;
@@ -169,7 +159,6 @@ class TestGatherAiDebtSignals:
         """Only top 20 files by signal count are returned."""
         files = {}
         for i in range(30):
-            # Each file has high comment ratio
             files[f"/src/file{i}.py"] = "# comment\n" * 8 + "x = 1\n" * 2
         result = _gather_ai_debt_signals(files)
         assert len(result["file_signals"]) <= 20
@@ -183,12 +172,12 @@ class TestGatherAiDebtSignals:
     def test_codebase_avg_comment_ratio(self):
         """Average comment ratio is computed across all files."""
         files = {
-            "/src/a.py": "# comment\nx = 1\n",  # 50%
-            "/src/b.py": "x = 1\ny = 2\nz = 3\nw = 4\n",  # 0%
+            "/src/a.py": "# comment\nx = 1\n",
+            "/src/b.py": "x = 1\ny = 2\nz = 3\nw = 4\n",
         }
         result = _gather_ai_debt_signals(files)
         avg = result["codebase_avg_comment_ratio"]
-        assert 0.2 <= avg <= 0.3  # (0.5 + 0.0) / 2 = 0.25
+        assert 0.2 <= avg <= 0.3
 
     def test_empty_content_file_skipped(self):
         """A file with empty string content should be skipped (no lines)."""
@@ -197,7 +186,6 @@ class TestGatherAiDebtSignals:
 
     def test_multiple_signals_on_same_file(self):
         """A file can have multiple signals simultaneously."""
-        # High comments + high log density + high guard density
         content = textwrap.dedent("""\
             # comment 1
             # comment 2
@@ -223,7 +211,6 @@ class TestGatherAiDebtSignals:
         """// and /* style comments should be counted."""
         content = "// comment\n/* comment */\nvar x = 1;\n"
         result = _gather_ai_debt_signals({"/src/js.ts": content})
-        # 2/3 comment lines = 0.67
         assert "js.ts" in result["file_signals"]
         assert result["file_signals"]["js.ts"]["comment_ratio"] > 0.3
 
@@ -238,11 +225,7 @@ class TestGatherAiDebtSignals:
             function foo() {}
         """)
         result = _gather_ai_debt_signals({"/src/jsdoc.ts": content})
-        # 5 out of 6 lines are comment-ish
         assert "jsdoc.ts" in result["file_signals"]
-
-
-# ── Auth Context ─────────────────────────────────────────────────
 
 
 class TestGatherAuthContext:
@@ -452,9 +435,6 @@ class TestGatherAuthContext:
         assert result["route_auth_coverage"]["items.py"]["handlers"] == 2
 
 
-# ── Migration Signals ────────────────────────────────────────────
-
-
 class TestGatherMigrationSignals:
     """Tests for _gather_migration_signals."""
 
@@ -552,7 +532,6 @@ class TestGatherMigrationSignals:
         """Pattern pairs should NOT be detected when only old pattern exists."""
         content = "var x = 1;\nvar y = 2;\n"
         result = _gather_migration_signals({"/src/old.ts": content}, "typescript")
-        # var->let/const should not appear since there are no let/const
         pairs = result.get("pattern_pairs", [])
         pair_names = [p["name"] for p in pairs]
         assert "var\u2192let/const" not in pair_names
@@ -600,7 +579,6 @@ class TestGatherMigrationSignals:
             "/src/utils.ts": "const x = 1;",
         }
         result = _gather_migration_signals(files, "typescript")
-        # .py is not in the tracked set, so utils should not be flagged
         assert "mixed_extensions" not in result
 
     def test_mixed_extensions_capped_at_20(self):
@@ -637,9 +615,6 @@ class TestGatherMigrationSignals:
     def test_invalid_lang_config_raises(self):
         with pytest.raises(TypeError):
             _gather_migration_signals({"/src/a.py": "x = 1"}, object())
-
-
-# ── Error Strategy Classification ────────────────────────────────
 
 
 class TestClassifyErrorStrategy:
@@ -729,7 +704,6 @@ class TestClassifyErrorStrategy:
                     pass
         """)
         result = _classify_error_strategy(content)
-        # Each strategy has roughly 1/3, so none > 60%
         assert result == "mixed"
 
     def test_none_for_empty_content(self):
@@ -769,7 +743,6 @@ class TestClassifyErrorStrategy:
 
     def test_dominant_threshold_boundary(self):
         """At exactly 60%, strategy IS dominant (check uses strict < 0.6)."""
-        # 3 throws + 2 return nulls = 5 total, throw is 60% = 0.6 -> NOT < 0.6 -> dominant
         content = textwrap.dedent("""\
             def a(): raise ValueError("a")
             def b(): raise ValueError("b")
@@ -778,12 +751,10 @@ class TestClassifyErrorStrategy:
             def e(): return None
         """)
         result = _classify_error_strategy(content)
-        # 3/5 = 0.6, which is NOT < 0.6, so it counts as dominant
         assert result == "throw"
 
     def test_mixed_below_60_percent(self):
         """Below 60%, no strategy is dominant so result should be 'mixed'."""
-        # 2 throws + 2 return nulls + 1 try = 5 total, max is 2/5 = 40% < 60%
         content = textwrap.dedent("""\
             def a(): raise ValueError("a")
             def b(): raise ValueError("b")

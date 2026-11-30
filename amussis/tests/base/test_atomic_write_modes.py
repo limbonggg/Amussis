@@ -37,7 +37,6 @@ WRITERS = [
     pytest.param(lambda p, text: atomic_write_bytes(p, text.encode()), id="atomic_write_bytes"),
 ]
 
-# Windows has no permission bits: st_mode is always 0o100666.
 posix_only = pytest.mark.skipif(
     sys.platform == "win32", reason="Windows has no POSIX permission bits"
 )

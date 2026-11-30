@@ -32,5 +32,4 @@ def test_scan_root_from_files_handles_common_missing_and_invalid_sets(tmp_path) 
     ])
     assert root == tmp_path
 
-    # Mixed absolute + relative file paths make commonpath invalid.
     assert python_helpers_mod.scan_root_from_files(["src/a.py", "/tmp/project/src/b.py"]) is None

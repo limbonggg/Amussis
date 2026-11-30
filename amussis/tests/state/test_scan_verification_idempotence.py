@@ -48,8 +48,6 @@ def _fresh_review(state):
             "source": "holistic",
         },
     }
-    # The audit can legitimately be written a second after assessment storage.
-    # Idempotence must not depend on the timestamp reconciliation escape hatch.
     state["assessment_import_audit"] = [
         {"mode": "trusted_internal", "timestamp": AUDIT}
     ]
@@ -90,10 +88,6 @@ def test_repeated_absence_preserves_review_and_has_no_resolution_delta(
             if status != "wontfix":
                 assert issue["resolution_kind"] == "scan_corroborated"
         else:
-            # A narrowed scan never covered the file: repeating it is still not
-            # new evidence, but it is not verification either. The record keeps
-            # the timestamp of the observation and stays charged by the
-            # verification channel.
             assert issue["resolution_attestation"]["scan_verified"] is False
             assert "scan_verified_at" not in issue["resolution_attestation"]
             assert issue["resolution_attestation"]["out_of_scope_at"] == timestamp
@@ -131,7 +125,6 @@ def test_new_issue_still_invalidates_after_prior_absence_verification(monkeypatc
         merge_mod.MergeScanOptions(force_resolve=True, potentials={"structural": 1}),
     )
     _fresh_review(state)
-    # Complete one reconciliation scan so a later genuine change must stale it.
     monkeypatch.setattr(merge_mod, "utc_now", lambda: NEXT_SCAN)
     merge_mod.merge_scan(
         state,

@@ -19,9 +19,6 @@ import pytest
 
 from amussis.languages.python.detectors.unused import _parse_pyflakes_lines
 
-# Verbatim pyflakes 4.1.0 output. The undefined name and the ``__init__.py``
-# re-export stay in the fixture because the parser must not turn them into
-# entries.
 PYFLAKES_4_1_OUTPUT = [
     "src/relmod.py:1:1: '.sibling' imported but unused",
     "src/undef.py:2:12: undefined name 'missing_name'",

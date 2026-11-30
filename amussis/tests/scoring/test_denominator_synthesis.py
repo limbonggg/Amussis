@@ -92,9 +92,6 @@ def _subjective_keys(state: dict) -> set[str]:
         key for key, meta in _subjective_meta(state).items() if not meta["placeholder"]
     }
 
-# ---------------------------------------------------------------------------
-# M10 — the gate must be the set that can contribute
-# ---------------------------------------------------------------------------
 
 def test_excluded_potential_cannot_flip_the_score_branch():
     """Only-excluded vs. excluded+real potentials must not move the score.
@@ -181,7 +178,6 @@ def test_assessed_dimensions_are_the_whole_subjective_pool():
     )
 
     assert _subjective_keys(state) == {"naming_quality"}
-    # 25% mechanical (100) + 75% subjective (80).
     assert state["overall_score"] == 85.0
 
 def test_assessed_at_zero_still_counts():
@@ -216,9 +212,6 @@ def test_assessment_key_outside_the_scorecard_is_not_scored():
     assert _subjective_keys(state) == {"naming_quality"}
     assert state["overall_score"] == 85.0
 
-# ---------------------------------------------------------------------------
-# M11 — a finding that fails a mode always has a denominator in that mode
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("status", ["wontfix", "auto_resolved"])
 def test_strict_failure_statuses_get_a_synthesized_denominator(status):
@@ -277,9 +270,6 @@ def test_suppressed_findings_do_not_synthesize():
 
     assert state["scoring_integrity"]["degraded"] is False
 
-# ---------------------------------------------------------------------------
-# M12 — numerator and denominator share one zone policy
-# ---------------------------------------------------------------------------
 
 def test_excluded_zone_findings_do_not_synthesize_a_denominator():
     """A detector with only test-zone findings contributes no checks.
@@ -335,9 +325,6 @@ def test_active_findings_by_detector_skips_excluded_zones():
 
     assert findings == {"smells": (1, 1), "unused": (1, 1)}
 
-# ---------------------------------------------------------------------------
-# Crash hazards in the weight computation (same module family as M12)
-# ---------------------------------------------------------------------------
 
 def test_null_detail_does_not_crash_scoring():
     """``"detail": null`` survives schema repair and used to raise AttributeError."""

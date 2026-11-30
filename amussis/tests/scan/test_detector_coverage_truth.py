@@ -71,10 +71,6 @@ from amussis.languages.python.detectors.import_linter_adapter import (
 from amussis.languages.python.phases_quality import phase_layer_violation
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _lang():
     """A real LangRun, so accessor/list semantics are the shipped ones."""
@@ -166,11 +162,6 @@ def _raising_phase(detector_ids: tuple[str, ...]) -> DetectorPhase:
         raise RuntimeError("kaboom")
 
     return DetectorPhase("Code smells", _run, detector_ids=detector_ids)
-
-
-# ---------------------------------------------------------------------------
-# Shared recorder: one runtime writer for both channels
-# ---------------------------------------------------------------------------
 
 
 def test_recorder_publishes_one_warning_for_reduced_and_none_for_full() -> None:
@@ -271,11 +262,6 @@ def test_recorder_accepts_a_mapping_record() -> None:
     assert lang.detector_coverage["dupes"] == mapping
     assert lang.coverage_warnings == [mapping]
     _assert_runtime_parity(lang)
-
-
-# ---------------------------------------------------------------------------
-# Review-style, tree-sitter, generic-tool, framework, and language recorders
-# ---------------------------------------------------------------------------
 
 
 def test_review_signature_reduction_reaches_runtime_and_persisted_warnings(
@@ -419,11 +405,6 @@ def test_repeated_import_linter_losses_keep_one_merged_warning(
     _assert_persisted_parity(persisted)
 
 
-# ---------------------------------------------------------------------------
-# Persistence projection and preflight seeding
-# ---------------------------------------------------------------------------
-
-
 def test_persistence_derives_warnings_from_canonical_detectors_only() -> None:
     """Kills: trusting a stale/duplicate/orphan runtime warning list."""
     lang = _lang()
@@ -513,7 +494,6 @@ def test_preflight_seeding_uses_recorder_parity_and_keeps_one_list() -> None:
     assert {warning["detector"] for warning in seeded} == {"security", "smells"}
     _assert_runtime_parity(lang)
 
-    # The seeded list is the recorder-owned list that later phases mutate.
     _record_detector_coverage(lang, _record("unused", confidence=0.0, summary="new gap"))
     assert seeded is lang.coverage_warnings
     assert {warning["detector"] for warning in seeded} == {
@@ -523,11 +503,6 @@ def test_preflight_seeding_uses_recorder_parity_and_keeps_one_list() -> None:
     }
     persisted = _persist(lang)
     _assert_persisted_parity(persisted)
-
-
-# ---------------------------------------------------------------------------
-# Phase failure: canonical coverage ids plus one human ledger entry
-# ---------------------------------------------------------------------------
 
 
 def test_multi_detector_phase_failure_records_ids_and_one_human_entry(
@@ -617,11 +592,6 @@ def test_phase_failures_falls_back_to_coverage_for_legacy_runtime() -> None:
     assert failures[0]["detector"] == "Code smells"
 
 
-# ---------------------------------------------------------------------------
-# Unavailable jscpd is reduced coverage, not a clean result
-# ---------------------------------------------------------------------------
-
-
 def test_unavailable_jscpd_records_reduced_boilerplate_coverage(
     tmp_path, monkeypatch
 ) -> None:
@@ -667,11 +637,6 @@ def test_completed_empty_jscpd_report_stays_full(tmp_path, monkeypatch) -> None:
     persisted = _persist(lang)
     assert persisted["status"] == "full"
     assert persisted["warnings"] == []
-
-
-# ---------------------------------------------------------------------------
-# Status evidence: terminal query payload and both JSON envelopes
-# ---------------------------------------------------------------------------
 
 
 def _status_state(**fields) -> dict:
@@ -794,14 +759,8 @@ def test_by_language_status_json_carries_rows_and_envelope_keys(
     assert rows["python"]["score_confidence"] == python_state["score_confidence"]
     assert rows["rust"]["scan_coverage"] == rust_state["scan_coverage"]
     assert rows["rust"]["score_confidence"] == rust_state["score_confidence"]
-    # The shared envelope keeps both keys with empty defaults (no shape branch).
     assert payload["scan_coverage"] == {}
     assert payload["score_confidence"] == {}
-
-
-# ---------------------------------------------------------------------------
-# Terminal status: persist the evidence, then disclose it to a human
-# ---------------------------------------------------------------------------
 
 
 def test_terminal_status_discloses_reduced_coverage_and_stays_quiet_when_full(
@@ -842,10 +801,6 @@ def test_terminal_status_discloses_reduced_coverage_and_stays_quiet_when_full(
     print_scan_completeness(empty_state())
     assert capsys.readouterr().out == ""
 
-
-# ---------------------------------------------------------------------------
-# First-scan headline: count issue-bearing canonical dimensions
-# ---------------------------------------------------------------------------
 
 _PLACEHOLDER_DIMENSIONS = {
     "lowest_dimensions": [
@@ -924,14 +879,8 @@ def test_first_scan_zero_issues_omits_the_dimension_clause() -> None:
 @pytest.mark.parametrize(
     ("open_count", "dimension_count", "expected"),
     [
-        # One issue-bearing dimension is singular even though the placeholder
-        # list holds three, and the issue count stays independent of it.
         (2, 1, "2 open issues; 1 dimension affected"),
-        # Two dimensions is still distinct from the three placeholder rows, so
-        # a fallback to ``lowest_dimensions`` cannot satisfy this case either.
         (5, 2, "5 open issues; 2 dimensions affected"),
-        # Open issues but no mapped dimension: the dimension clause is omitted
-        # for the same reason it is omitted at zero, not inferred from stats.
         (2, 0, "2 open issues"),
     ],
 )

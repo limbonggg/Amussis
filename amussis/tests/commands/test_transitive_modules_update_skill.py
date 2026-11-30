@@ -173,8 +173,6 @@ class TestCmdUpdateSkill:
     @patch("amussis.app.commands.update_skill.resolve_interface", return_value=None)
     def test_no_interface_found(self, _mock_resolve, _mock_colorize, capsys):
         args = argparse.Namespace(interface=None)
-        # Nothing was installed, so exiting 0 would tell an agent the install
-        # succeeded. The message still prints; the code must not claim success.
         with pytest.raises(CommandError) as excinfo:
             cmd_update_skill(args)
         assert excinfo.value.exit_code == EXIT_USAGE
@@ -279,7 +277,6 @@ class TestUpdateInstalledSkill:
             "WINDSURF.md": "windsurf overlay",
         }[f]
 
-        # Pre-create the target file with some existing content
         agents_file = tmp_path / "AGENTS.md"
         agents_file.write_text("# My Project\nExisting content.\n")
 

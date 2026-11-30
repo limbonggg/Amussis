@@ -43,11 +43,6 @@ _PROTECTED_ID = "review::a"
 _OBSERVE_ISSUE_ID = "review::design::aabbccdd"
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
 def _recorded_observe_stage(*, issue_count: int = 0) -> dict:
     return {
         "stage": "observe",
@@ -115,11 +110,6 @@ def _confirm_observe(plan: dict, saved: list[dict]) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# AC2 — confirm observe refuses on a corrupt record
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "corrupt",
     [_corrupt_meta, _corrupt_marker],
@@ -134,10 +124,8 @@ def test_confirm_observe_refuses_on_corrupt_protection_record(corrupt) -> None:
         _confirm_observe(plan, saved)
 
     message = str(excinfo.value)
-    # One shared recovery instruction, and it names the exact repair step.
     assert "protected_review_issue_ids" in message
     assert "plan.json" in message
-    # Nothing was written and nothing was persisted.
     assert plan["skipped"] == skipped_before
     assert saved == []
 
@@ -170,16 +158,9 @@ def test_confirm_observe_leaves_a_readable_protected_item_alone() -> None:
 
     _confirm_observe(plan, saved)
 
-    # Readable behaviour is unchanged: no auto-skip entry, and the protection
-    # sanitation drops the item from automation-owned containers.
     assert _PROTECTED_ID not in plan["skipped"]
     assert _PROTECTED_ID not in plan["epic_triage_meta"]["issue_dispositions"]
     assert _PROTECTED_ID not in plan["queue_order"]
-
-
-# ---------------------------------------------------------------------------
-# The auto-skip helpers are themselves write paths: they refuse too
-# ---------------------------------------------------------------------------
 
 
 def test_apply_auto_skips_refuses_on_corrupt_record() -> None:
@@ -210,10 +191,6 @@ def test_undo_auto_skips_refuses_on_corrupt_record() -> None:
 
     assert _PROTECTED_ID in plan["skipped"]
 
-
-# ---------------------------------------------------------------------------
-# AC2 (same class) — observe stage refuses before undoing auto-skips
-# ---------------------------------------------------------------------------
 
 _OBSERVE_REPORT = (
     "- hash: aabbccdd\n"
@@ -284,7 +261,6 @@ def test_observe_stage_refuses_and_keeps_existing_auto_skip(corrupt) -> None:
     with pytest.raises(PlanGateBlockedError):
         _run_observe(plan, saved)
 
-    # The protected auto-skip was not undone and the stage did not persist.
     assert plan["skipped"] == skipped_before
     assert saved == []
 
@@ -296,14 +272,8 @@ def test_observe_stage_still_undoes_auto_skips_on_a_readable_record() -> None:
 
     _run_observe(plan, saved)
 
-    # A fresh observe run replaces the disposition map, so the auto-skip is undone.
     assert _OBSERVE_ISSUE_ID not in plan["skipped"]
     assert saved
-
-
-# ---------------------------------------------------------------------------
-# AC2 (same class) — reflect stage refuses before persisting dispositions
-# ---------------------------------------------------------------------------
 
 
 def _reflect_plan() -> dict:

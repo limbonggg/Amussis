@@ -123,8 +123,6 @@ def test_plan_state_transaction_rolls_back_on_plan_write_failure(
     def _boom(*_args, **_kwargs):
         raise OSError("simulated plan write failure")
 
-    # The plan is written second, so the state write already landed and has to be
-    # rolled back from the snapshot.
     monkeypatch.setattr(state_persistence, "save_plan_state", _boom)
     with pytest.raises(CommandError) as excinfo:
         override_io.plan_state_transaction(
@@ -217,9 +215,6 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
         state=copy.deepcopy(state),
         state_path=state_file,
     )
-    # The queue-order guard now raises instead of returning, because a bare
-    # return exited 0 -- a caller cannot tell "refused" from "resolved". The
-    # invariant under test is unchanged: nothing was written.
     with pytest.raises(CommandError) as excinfo:
         override_resolve.cmd_plan_resolve(
             argparse.Namespace(

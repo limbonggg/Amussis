@@ -8,8 +8,6 @@ from amussis.languages.python.detectors.deps import (
     find_python_dynamic_imports,
 )
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _make_pkg(tmp_path: Path, files: dict[str, str]) -> Path:
     """Create a Python package directory structure.
@@ -29,9 +27,6 @@ def _make_pkg(tmp_path: Path, files: dict[str, str]) -> Path:
     return pkg
 
 
-# ── Basic graph construction ──────────────────────────────
-
-
 class TestBasicGraph:
     def test_single_file_no_imports(self, tmp_path):
         pkg = _make_pkg(
@@ -43,7 +38,6 @@ class TestBasicGraph:
         )
         graph = build_dep_graph(pkg)
         assert len(graph) >= 1
-        # Every entry should have the expected keys
         for _filepath, entry in graph.items():
             assert "imports" in entry or "import_count" in entry
 
@@ -57,7 +51,6 @@ class TestBasicGraph:
             },
         )
         graph = build_dep_graph(pkg)
-        # Find main.py in graph
         main_key = None
         utils_key = None
         for k in graph:
@@ -67,7 +60,6 @@ class TestBasicGraph:
                 utils_key = k
         assert main_key is not None, "main.py should be in graph"
         assert utils_key is not None, "utils.py should be in graph"
-        # main.py imports utils.py
         assert graph[main_key]["import_count"] >= 1
 
     def test_absolute_import_within_project(self, tmp_path):
@@ -92,8 +84,6 @@ class TestBasicGraph:
             if k.endswith("cli.py"):
                 cli_key = k
         assert cli_key is not None
-        # The import may or may not resolve depending on filesystem layout,
-        # but cli.py should exist in the graph
         assert "imports" in graph[cli_key]
 
     def test_absolute_import_resolves_from_service_root(self, tmp_path):
@@ -129,11 +119,7 @@ class TestBasicGraph:
             },
         )
         graph = build_dep_graph(pkg)
-        # At least a, b, c, __init__ should be in the graph
         assert len(graph) >= 3
-
-
-# ── Graph structure (finalized) ───────────────────────────
 
 
 class TestGraphStructure:
@@ -172,9 +158,6 @@ class TestGraphStructure:
         assert graph[shared_key]["importer_count"] >= 2
 
 
-# ── src/ layout (PyPA recommended) ────────────────────────
-
-
 class TestSrcLayout:
     """Absolute imports must resolve when the package lives under ``src/``.
 
@@ -202,9 +185,6 @@ class TestSrcLayout:
         )
 
 
-# ── Deferred imports ──────────────────────────────────────
-
-
 class TestDeferredImports:
     def test_function_level_import_marked_deferred(self, tmp_path):
         pkg = _make_pkg(
@@ -225,11 +205,7 @@ class TestDeferredImports:
             if k.endswith("lazy.py"):
                 lazy_key = k
         assert lazy_key is not None
-        # The import should be recorded even if deferred
         assert graph[lazy_key]["import_count"] >= 1
-
-
-# ── TYPE_CHECKING guard ──────────────────────────────────
 
 
 class TestTypeCheckingGuard:
@@ -256,9 +232,7 @@ class TestTypeCheckingGuard:
         graph = build_dep_graph(pkg)
         svc_key = next(k for k in graph if k.endswith("service.py"))
         models_key = next(k for k in graph if k.endswith("models.py"))
-        # Import is recorded in imports (for general analysis)
         assert models_key in graph[svc_key]["imports"]
-        # But also flagged as deferred (excluded from cycle detection)
         assert models_key in graph[svc_key]["deferred_imports"]
 
     def test_qualified_typing_type_checking(self, tmp_path):
@@ -319,14 +293,8 @@ class TestTypeCheckingGuard:
             },
         )
         graph = build_dep_graph(pkg)
-        # b.py -> a.py is only via TYPE_CHECKING, so with skip_deferred the
-        # cycle (a imports b at runtime, b imports a only under TYPE_CHECKING)
-        # should not be flagged.
         cycles, _ = detect_cycles(graph, skip_deferred=True)
         assert cycles == [], f"Expected no cycles but got: {cycles}"
-
-
-# ── Edge cases ────────────────────────────────────────────
 
 
 class TestEdgeCases:
@@ -340,7 +308,6 @@ class TestEdgeCases:
             },
         )
         graph = build_dep_graph(pkg)
-        # broken.py should be skipped, good.py should be in graph
         good_found = any(k.endswith("good.py") for k in graph)
         assert good_found
 
@@ -370,12 +337,6 @@ class TestEdgeCases:
         assert graph[main_key]["import_count"] >= 1
 
 
-# ── Dots-only relative imports ────────────────────────────
-
-
-# ── Dynamic import finder ─────────────────────────────────
-
-
 class TestDynamicImportFinder:
     def test_finds_importlib_import_module(self, tmp_path):
         """importlib.import_module('foo.bar') should be found."""
@@ -392,10 +353,7 @@ class TestDynamicImportFinder:
             },
         )
         targets = find_python_dynamic_imports(pkg, [".py"])
-        # Should contain the resolved path or the raw specifier
         assert len(targets) >= 1
-        # The raw specifier should match if resolution fails,
-        # or a resolved path ending in auth.py if it succeeds
         found = any("auth" in t for t in targets)
         assert found, f"Expected 'auth' in targets, got {targets}"
 

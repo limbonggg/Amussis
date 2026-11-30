@@ -16,10 +16,6 @@ from amussis.engine._plan.triage.core import collect_triage_input
 from amussis.engine._work_queue.synthetic import build_triage_stage_items
 from amussis.engine.plan_triage import build_triage_snapshot
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _state_with_review_issues(*ids: str) -> dict:
     """Build minimal state with open review issues."""
@@ -50,11 +46,6 @@ def _state_empty() -> dict:
         "scan_count": 1,
         "dimension_scores": {},
     }
-
-
-# ---------------------------------------------------------------------------
-# Schema tests
-# ---------------------------------------------------------------------------
 
 
 class TestSchemaDefaults:
@@ -88,11 +79,6 @@ class TestSchemaDefaults:
         assert len(VALID_EPIC_DIRECTIONS) == 8
 
 
-# ---------------------------------------------------------------------------
-# Snapshot hash tests
-# ---------------------------------------------------------------------------
-
-
 class TestSnapshotHash:
     def test_empty_state_returns_empty_hash(self):
         assert review_issue_snapshot_hash(_state_empty()) == ""
@@ -119,7 +105,6 @@ class TestSnapshotHash:
         }
         h = review_issue_snapshot_hash(state)
         assert h != ""
-        # Should only include review::b
         state2 = _state_with_review_issues("review::b")
         assert review_issue_snapshot_hash(state2) == h
 
@@ -130,11 +115,6 @@ class TestSnapshotHash:
             }
         }
         assert review_issue_snapshot_hash(state) == ""
-
-
-# ---------------------------------------------------------------------------
-# Sync triage needed tests
-# ---------------------------------------------------------------------------
 
 
 class TestSyncTriageNeeded:
@@ -170,7 +150,6 @@ class TestSyncTriageNeeded:
         state = _state_with_review_issues("r1", "r2")
         result = sync_triage_needed(plan, state)
         assert result.injected
-        # All 4 stage IDs injected
         assert all(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
 
     def test_no_injection_when_hash_up_to_date(self):
@@ -182,7 +161,6 @@ class TestSyncTriageNeeded:
         plan["epic_triage_meta"] = {"issue_snapshot_hash": h}
         result = sync_triage_needed(plan, state)
         assert not result.pruned
-        # Stage IDs remain untouched
         assert all(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
 
     def test_stages_preserved_when_no_review_issues(self):
@@ -192,7 +170,6 @@ class TestSyncTriageNeeded:
         state = _state_empty()
         result = sync_triage_needed(plan, state)
         assert not result.pruned
-        # Never auto-prunes — stages stay
         assert all(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
 
     def test_no_changes_when_already_injected(self):
@@ -200,7 +177,7 @@ class TestSyncTriageNeeded:
         plan["queue_order"] = list(TRIAGE_STAGE_IDS)
         state = _state_with_review_issues("r1")
         result = sync_triage_needed(plan, state)
-        assert not result.injected  # Already present
+        assert not result.injected
         assert not result.pruned
 
     def test_re_triggers_on_resolved_issue(self):
@@ -208,7 +185,6 @@ class TestSyncTriageNeeded:
         h = review_issue_snapshot_hash(state)
         plan = empty_plan()
         plan["epic_triage_meta"] = {"issue_snapshot_hash": h}
-        # Resolve r2
         state["work_items"]["r2"]["status"] = "fixed"
         result = sync_triage_needed(plan, state)
         assert result.injected
@@ -277,7 +253,6 @@ class TestSyncTriageNeeded:
         state = _state_empty()
         result = sync_triage_needed(plan, state)
         assert not result.pruned
-        # All IDs remain (sync never prunes)
         assert all(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
 
     def test_no_auto_prune_when_new_issues_remain(self):
@@ -288,7 +263,7 @@ class TestSyncTriageNeeded:
         plan["queue_order"] = list(TRIAGE_STAGE_IDS)
         plan["epic_triage_meta"] = {
             "issue_snapshot_hash": h,
-            "triaged_ids": [],  # r1 not triaged
+            "triaged_ids": [],
             "triage_stages": {},
         }
         result = sync_triage_needed(plan, state)
@@ -298,26 +273,23 @@ class TestSyncTriageNeeded:
     def test_auto_prune_when_new_issues_resolved(self):
         """Stages auto-pruned when all new issues that triggered injection
         have been resolved and triage was completed before (hash exists)."""
-        # Start: r1 was triaged, then r2 appeared (triggering injection),
-        # then r2 was resolved. Stages should be pruned.
         state = _state_with_review_issues("r1")
         plan = empty_plan()
         plan["queue_order"] = list(TRIAGE_STAGE_IDS) + ["item1"]
         plan["epic_triage_meta"] = {
             "issue_snapshot_hash": "stale_hash",
-            "triaged_ids": ["r1"],  # r1 was triaged, r2 was new
-            "triage_stages": {},  # no in-progress triage work
+            "triaged_ids": ["r1"],
+            "triage_stages": {},
         }
         result = sync_triage_needed(plan, state)
         assert result.pruned
         assert not any(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
-        assert "item1" in plan["queue_order"]  # other items preserved
+        assert "item1" in plan["queue_order"]
 
     def test_no_prune_during_initial_triage(self):
         """Stages NOT pruned during initial triage (no prior hash)."""
         plan = empty_plan()
         plan["queue_order"] = list(TRIAGE_STAGE_IDS)
-        # No issue_snapshot_hash — this is the initial triage
         state = _state_empty()
         result = sync_triage_needed(plan, state)
         assert not result.pruned
@@ -329,7 +301,6 @@ class TestSyncTriageNeeded:
         re-trigger triage on the next cycle."""
         state = _state_with_review_issues("r1", "r2")
         plan = empty_plan()
-        # Simulate: observe+reflect confirmed, rest skipped, no stages in queue
         plan["queue_order"] = ["some-objective-item"]
         plan["epic_triage_meta"] = {
             "triage_stages": {
@@ -342,14 +313,11 @@ class TestSyncTriageNeeded:
                     "confirmed_at": "2026-01-01T00:01:00Z",
                 },
             },
-            # triaged_ids and issue_snapshot_hash NOT set (never completed)
         }
         result = sync_triage_needed(plan, state)
         meta = plan["epic_triage_meta"]
-        # triaged_ids should be backfilled with current open review IDs
         assert sorted(meta["triaged_ids"]) == ["r1", "r2"]
         assert meta["issue_snapshot_hash"]
-        # Should not inject or defer — backfill handles it
         assert not result.injected
         assert not result.deferred
 
@@ -437,11 +405,6 @@ class TestSyncTriageNeeded:
         assert "unused::obj" in plan["queue_order"]
 
 
-# ---------------------------------------------------------------------------
-# triage staleness (triage snapshot) tests
-# ---------------------------------------------------------------------------
-
-
 class TestTriageSnapshotStaleness:
     """Staleness belongs to the triage snapshot; there is no second rule."""
 
@@ -499,18 +462,12 @@ class TestTriageSnapshotStaleness:
     def test_not_stale_when_only_resolutions(self):
         """Resolving triaged issues should not trigger staleness."""
         state = _state_with_review_issues("r1")
-        # Add r2 to triaged_ids but r2 has been resolved (not in current state)
         plan = empty_plan()
         plan["epic_triage_meta"] = {
             "issue_snapshot_hash": "different_hash",
             "triaged_ids": ["r1", "r2"],
         }
         assert not build_triage_snapshot(plan, state).is_triage_stale
-
-
-# ---------------------------------------------------------------------------
-# Build triage item tests
-# ---------------------------------------------------------------------------
 
 
 class TestBuildTriageStageItems:
@@ -545,10 +502,8 @@ class TestBuildTriageStageItems:
         plan["queue_order"] = list(TRIAGE_STAGE_IDS)
         state = _state_with_review_issues("r1")
         items = build_triage_stage_items(plan, state)
-        # strategize has no dependencies
         assert items[0]["blocked_by"] == []
         assert not items[0]["is_blocked"]
-        # observe depends on strategize
         assert "triage::strategize" in items[1]["blocked_by"]
         assert items[1]["is_blocked"]
 
@@ -603,11 +558,6 @@ class TestBuildTriageStageItems:
         ]
         enrich = next(it for it in items if it["id"] == "triage::enrich")
         assert enrich["blocked_by"] == ["triage::organize"]
-
-
-# ---------------------------------------------------------------------------
-# Collect triage input tests
-# ---------------------------------------------------------------------------
 
 
 class TestCollectTriageInput:

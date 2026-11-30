@@ -67,7 +67,6 @@ def invoke(project: Path, capsys):
     def _run(*argv: str) -> tuple[int, str, str]:
         sys.argv = ["amussis", *argv]
         try:
-            # A refusal leaves through ``sys.exit``; a success returns.
             try:
                 cli_mod.main()
                 code = 0
@@ -81,9 +80,6 @@ def invoke(project: Path, capsys):
     return _run
 
 
-# ── The refusal is a document ──────────────────────────────────────────────
-
-
 def test_an_unreadable_path_answers_with_the_error_document(invoke) -> None:
     missing = Path("/definitely/not/here")
 
@@ -95,7 +91,6 @@ def test_an_unreadable_path_answers_with_the_error_document(invoke) -> None:
     assert document["error"]["exit_code"] == EXIT_USAGE
     assert str(missing) in document["error"]["message"]
     assert document["error"]["details"] == {}
-    # The prose remedy is still on stderr, where diagnostics belong.
     assert "must point to an existing directory" in err
 
 
@@ -108,7 +103,6 @@ def test_an_unknown_detector_answers_with_the_error_document(invoke) -> None:
     document = json.loads(out)
     assert document["error"]["code"] == "usage"
     assert "nonexistent_detector" in document["error"]["message"]
-    # The available names ride inside the message, so a consumer can offer them.
     assert "Available:" in document["error"]["message"]
     assert "Unknown detector" in err
 
@@ -118,7 +112,7 @@ def test_the_whole_stdout_is_one_document(invoke) -> None:
     reason the emit goes through ``emit_document`` and not ``print``."""
     _code, out, _err = invoke("detect", "large", "--json", "--path", "/nope")
 
-    json.loads(out)  # raises if anything but one document was written
+    json.loads(out)
     assert out.endswith("\n")
 
 
@@ -131,9 +125,6 @@ def test_the_human_form_is_unchanged(invoke) -> None:
     assert "must point to an existing directory" in err
 
 
-# ── Success must not gain a second document ────────────────────────────────
-
-
 def test_a_successful_json_detect_still_answers_with_its_report(invoke, project) -> None:
     code, out, _err = invoke("detect", "large", "--json", "--path", str(project / "pkg"))
 
@@ -142,9 +133,6 @@ def test_a_successful_json_detect_still_answers_with_its_report(invoke, project)
     assert "error" not in document
     assert document["count"] == 0
     assert document["entries"] == []
-
-
-# ── The shape is the one ``status`` publishes ──────────────────────────────
 
 
 def test_the_document_has_the_status_shape() -> None:
@@ -191,7 +179,6 @@ def test_the_gate_owns_the_commands_that_do_not_self_emit() -> None:
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="json")) is True
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="terminal")) is False
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog", format="md")) is False
-    # ``backlog`` defaults to terminal when ``--format`` is omitted.
     assert cli_mod._wants_error_document(SimpleNamespace(command="backlog")) is False
 
 
@@ -233,9 +220,6 @@ def test_status_json_refusal_prints_exactly_one_document(invoke) -> None:
     assert "No scans yet" in err
 
 
-# ── ``next``/``status``: the funnel fills only the pre-dispatch gap ────────
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -261,7 +245,6 @@ def test_self_emitting_json_commands_answer_a_predispatch_refusal_with_one_docum
     assert document["error"]["details"] == {}
     assert "--state must name a file" in document["error"]["message"]
     assert out.endswith("\n")
-    # Prose still reaches stderr through the same funnel.
     assert "--state must name a file" in err
 
 
@@ -304,9 +287,6 @@ def test_predispatch_refusal_in_prose_forms_gains_no_document(invoke, argv) -> N
     assert "--state must name a file" in err
 
 
-# ── backlog joins the funnel, pre-dispatch refusals included ───────────────
-
-
 def test_backlog_json_refusal_is_the_canonical_document(invoke) -> None:
     """The refusal is one document in the shape ``status`` publishes.
 
@@ -324,7 +304,6 @@ def test_backlog_json_refusal_is_the_canonical_document(invoke) -> None:
             "details": {},
         }
     }
-    # Prose still reaches stderr through the same funnel.
     assert "No scans yet. Run: amussis scan" in err
 
 
@@ -354,5 +333,4 @@ def test_a_predispatch_refusal_in_json_mode_is_the_same_document(invoke) -> None
     assert document["error"]["exit_code"] == EXIT_USAGE
     assert "--state must name a file" in document["error"]["message"]
     assert document["error"]["details"] == {}
-    # The remedy is still prose on stderr.
     assert "--state must name a file" in err

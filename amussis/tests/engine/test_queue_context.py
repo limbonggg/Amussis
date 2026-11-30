@@ -11,9 +11,6 @@ from amussis.engine._work_queue.context import (
     queue_context,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _minimal_state(**overrides) -> dict:
     state: dict = {"issues": {}, "scan_count": 5}
@@ -40,10 +37,6 @@ def _issue(fid: str, detector: str = "unused", file: str = "src/a.ts") -> dict:
         "detail": {},
     }
 
-
-# ---------------------------------------------------------------------------
-# Factory: plan resolution
-# ---------------------------------------------------------------------------
 
 class TestQueueContextPlanResolution:
     def test_explicit_plan_used_as_is(self):
@@ -109,10 +102,6 @@ class TestQueueContextPlanResolution:
         assert ctx.plan_load_status.error_kind is None
 
 
-# ---------------------------------------------------------------------------
-# Factory: target_strict resolution
-# ---------------------------------------------------------------------------
-
 class TestQueueContextTargetStrict:
     def test_explicit_target_strict(self):
         """Explicit target_strict wins over config."""
@@ -144,10 +133,6 @@ class TestQueueContextTargetStrict:
         assert ctx.target_strict == 85.0
 
 
-# ---------------------------------------------------------------------------
-# Factory: policy resolution
-# ---------------------------------------------------------------------------
-
 class TestQueueContextPolicy:
     def test_snapshot_respects_resolved_plan(self):
         """Snapshot uses the resolved plan and target_strict."""
@@ -177,10 +162,6 @@ class TestQueueContextPolicy:
         assert ctx.snapshot.objective_in_scope_count == 1
 
 
-# ---------------------------------------------------------------------------
-# Immutability
-# ---------------------------------------------------------------------------
-
 class TestQueueContextImmutability:
     def test_frozen(self):
         """QueueContext is frozen — attributes cannot be changed."""
@@ -190,10 +171,6 @@ class TestQueueContextImmutability:
         with pytest.raises(AttributeError):
             ctx.target_strict = 99.0  # type: ignore[misc]
 
-
-# ---------------------------------------------------------------------------
-# Integration: context flows through build_work_queue
-# ---------------------------------------------------------------------------
 
 class TestQueueContextIntegration:
     def test_build_work_queue_uses_context_plan(self):
@@ -210,7 +187,6 @@ class TestQueueContextIntegration:
         }
         ctx = queue_context(state, plan=plan)
 
-        # Pass context with plan, but don't set plan on options
         result = build_work_queue(
             state,
             options=QueueBuildOptions(
@@ -218,10 +194,8 @@ class TestQueueContextIntegration:
                 context=ctx,
             ),
         )
-        # f1 should have plan metadata since context.plan was used
         items = result["items"]
         assert len(items) >= 1
-        # The item should exist (plan was applied)
         ids = {item["id"] for item in items}
         assert "f1" in ids
 
@@ -235,7 +209,6 @@ class TestQueueContextIntegration:
         state = _minimal_state()
         ctx = queue_context(state, plan=None)
 
-        # Should succeed without needing to compute policy
         result = build_work_queue(
             state,
             options=QueueBuildOptions(context=ctx),

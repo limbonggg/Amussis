@@ -567,8 +567,6 @@ def test_empty_execution_view_respects_filter_context(
     plan = empty_plan()
     plan["plan_start_scores"] = {"strict": 75.0}
     plan["queue_order"] = [issue["id"] for issue in issues]
-    # Keep the real global queue at the completed post-flight boundary so the
-    # scoped view reaches the empty renderer instead of adding a scan action.
     plan["refresh_state"]["postflight_scan_completed_at_scan_count"] = 5
     if cluster:
         plan["clusters"] = {cluster: {"issue_ids": [issues[0]["id"]]}}

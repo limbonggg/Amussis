@@ -170,8 +170,6 @@ def test_scorecard_projection_survives_a_null_detector_payload() -> None:
     everything = all_subjective_entries(state, dim_scores=state["dimension_scores"])
 
     assert DIMENSION in {name for name, _ in rows}
-    # Null detectors cannot prove a dimension is subjective, so it is not
-    # reported as one.
     assert all(entry["name"] != DIMENSION for entry in entries)
     assert all(entry["name"] != DIMENSION for entry in everything)
 
@@ -180,7 +178,6 @@ def test_subjective_placeholder_is_not_asserted_from_a_malformed_payload() -> No
     payload = {"score": 0, "failing": 0, "checks": 0, "detectors": None}
 
     assert is_unassessed_subjective_placeholder(payload) is False
-    # ... so a malformed entry is treated as mechanical rather than hidden.
     rows = limit_scorecard_dimensions(
         [("Unscored", payload), ("Other", {"checks": 1, "detectors": {}})],
         lang_key="python",
@@ -237,8 +234,6 @@ def test_show_resolution_survives_a_null_detector_payload() -> None:
     resolved = resolve_entity("abstraction_fit", state)
 
     assert resolved.kind == "dimension"
-    # A null map cannot prove the dimension is subjective, so it is not
-    # reported as one.
     assert resolved.is_subjective is False
 
 def test_narrative_analysis_survives_a_null_detector_payload() -> None:
@@ -250,11 +245,8 @@ def test_narrative_analysis_survives_a_null_detector_payload() -> None:
 
     assert len(lowest) == 1
     assert lowest[0]["name"] == DIMENSION
-    # No detector payload means no estimate; it must not be reported as
-    # subjective either, since a null map cannot prove that.
     assert lowest[0]["impact"] == 0.0
     assert "subjective" not in lowest[0]
-    # The full analysis still completes.
     assert _analyze_dimensions(dims, [], state)["lowest_dimensions"]
 
 def test_scan_reporting_survives_a_null_detector_payload() -> None:
@@ -279,7 +271,6 @@ def test_focus_line_survives_a_null_detector_payload(capsys, monkeypatch) -> Non
     out = capsys.readouterr().out
     assert f"Focus: {DIMENSION}" in out
     assert "fix 2 items" in out
-    # A payload that cannot be scored yields no point estimate, not a zero.
     assert "pts" not in out
 
 def test_focus_line_survives_a_null_strict_detector_payload(
@@ -301,8 +292,6 @@ def test_status_cli_renders_with_a_null_detector_payload(tmp_path) -> None:
     """End to end: ``status`` on a state file with ``detectors: null``."""
     state = _null_detectors(_state("open", "open", "wontfix", "wontfix"))
     state_path = tmp_path / "state.json"
-    # Written as raw JSON on purpose: the normal writer would recompute the
-    # dimension, and the point is that a loadable file with a null map renders.
     state_path.write_text(json.dumps(state))
     assert json.loads(state_path.read_text())["dimension_scores"][DIMENSION][
         "detectors"
@@ -328,18 +317,7 @@ def test_status_cli_renders_with_a_null_detector_payload(tmp_path) -> None:
     assert f"Focus: {DIMENSION}" in result.stdout
     assert "Traceback" not in result.stderr
 
-# ---------------------------------------------------------------------------
-# Numeric fields: a value that is not a number must not be reported as one.
-# Before these guards one dimension had three answers — the focus line read a
-# corrupt score as 100.0 ("perfect"), the aggregate raised ``TypeError`` on
-# ``None``, and the dimension table raised on a missing key. A *numeric string*
-# is not corrupt: legacy/hand-edited state stores ``"85"`` and that is a
-# measurement, so it must keep reading as 85.0.
-# ---------------------------------------------------------------------------
 
-
-#: Values that are not numbers at all. Each must read as the site's documented
-#: default, and no command may raise.
 NOT_A_NUMBER: tuple[object, ...] = (
     None,
     True,
@@ -370,8 +348,6 @@ def test_score_reader_has_no_perfect_default() -> None:
     """``_score`` returns *None* for a non-number — never a fabricated 100.0."""
     for malformed in NOT_A_NUMBER:
         assert status_render._score(malformed) is None
-    # A real zero is a measurement, not a missing value; a numeric string is a
-    # measurement a legacy state legitimately stores.
     assert status_render._score(0.0) == 0.0
     assert status_render._score(40) == 40.0
     assert status_render._score("85") == 85.0
@@ -393,7 +369,6 @@ def test_health_score_reads_a_non_number_score_as_absent() -> None:
             == strict_absent
         )
 
-    # A numeric string is a measurement, so it scores as the number it spells.
     assert compute_health_score(_corrupt(DIMENSION, score="85")) == 85.0
 
 
@@ -438,11 +413,9 @@ def test_lowest_dimension_ranking_skips_an_unreadable_score() -> None:
         dims = {"Security": {"score": malformed, "strict": malformed}, **readable}
         assert find_lowest_dimension(dims, []) == "Code quality"
 
-    # An entry with neither score key used to raise KeyError.
     assert find_lowest_dimension({"Security": {"detectors": {}}}, []) is None
     assert find_lowest_dimension({}, []) is None
 
-    # A numeric string ranks as the number it spells.
     assert (
         find_lowest_dimension({"Security": {"score": "40", "strict": "40"}}, [])
         == "Security"
@@ -472,7 +445,6 @@ def test_elegance_collapse_refuses_to_average_an_unreadable_score() -> None:
             "Low elegance",
         ]
 
-    # A numeric string averages like the number it spells.
     spelled = [("High elegance", {"score": "80", "strict": "70"}), *clean[1:]]
     assert [name for name, _ in collapse_elegance_dimensions(spelled, lang_key="python")] == [
         "Elegance"
@@ -531,7 +503,6 @@ def test_prepare_scorecard_dimensions_keeps_a_row_with_an_unreadable_check_count
     )
     assert [name for name, _ in kept] == [DIMENSION]
 
-    # An *absent* count is still no evidence — the historical filter is kept.
     absent = _corrupt(DIMENSION)
     del absent[DIMENSION]["checks"]
     assert prepare_scorecard_dimensions({"dimension_scores": absent}) == []
@@ -551,9 +522,6 @@ def test_truncation_keeps_a_row_with_an_unreadable_score() -> None:
 
     assert [name for name, _ in limited] == ["Code quality", "Zeta"]
 
-    # A numeric string ranks as the number it spells. Read as "unreadable",
-    # Zeta would sort ahead of every readable row and be kept; read as 99.0 it
-    # is the healthiest extra and the cap drops it, keeping Omega (95.0).
     spelled = [
         ("Zeta", {**subjective, "score": "99", "strict": "99"}),
         *active[1:],
@@ -676,7 +644,6 @@ def test_narrative_analysis_survives_unreadable_dimension_numbers() -> None:
 
         analysis = _analyze_dimensions(dims, history, empty_state())
 
-        # Only the readable dimension is reported, and nothing raised.
         assert [entry["name"] for entry in analysis["lowest_dimensions"]] == [
             "Security"
         ]
@@ -715,8 +682,6 @@ def test_plan_dimension_table_renders_unreadable_numbers_as_na() -> None:
         table = "\n".join(_plan_dimension_table(state))
 
         row = next(line for line in table.splitlines() if line.startswith("| Code quality"))
-        # Score, strict, checks and issues all say "unknown" — never a
-        # fabricated 100.0% score or a "0 checks / 0 issues" clean bill.
         assert row.count("n/a") == 4
         assert "100.0%" not in row
 
@@ -747,7 +712,6 @@ def test_merge_potentials_ignores_an_unreadable_count() -> None:
         merged = merge_potentials(
             {"python": {"unused": malformed, "orphaned": 3}, "rust": {"unused": 2}}
         )
-        # The unreadable count contributes nothing; the readable ones still sum.
         assert merged["unused"] == 2
         assert merged["orphaned"] == 3
 
@@ -783,8 +747,6 @@ def test_scan_history_snapshot_survives_a_partial_dimension_payload() -> None:
 
     state["dimension_scores"] = {DIMENSION: {"score": 40.0, "strict": "x"}}
     row = _scan_score_snapshot(state)["dimension_scores"][DIMENSION]
-    # Absent strict takes the stored convention; a corrupt one stays unknown
-    # instead of borrowing the lenient score (strict is at most lenient).
     assert row == {"score": 40.0, "strict": None}
 
     state["stats"] = {}
@@ -845,7 +807,6 @@ def test_next_dimension_context_renders_corrupt_numbers_as_na(capsys) -> None:
     out = capsys.readouterr().out
     assert "40.0%" in out
     assert "30.0%" in out
-    # A float count is a whole count: ``{checks:,}`` printed "400.0".
     assert "2 of 400 checks failing" in out
 
 
@@ -906,9 +867,6 @@ def test_scan_scorecard_entries_survive_unreadable_dimension_numbers() -> None:
             item for item in scorecard_dimension_entries(state) if item["name"] == DIMENSION
         )
 
-        # Unknown, not zero, for every number in the entry: this dict is what a
-        # renderer *and* a JSON consumer read, and a fabricated 0.0 claims the
-        # dimension was measured and came back terrible.
         assert entry["score"] is None
         assert entry["strict"] is None
         assert entry["failing"] is None
@@ -961,7 +919,6 @@ def test_plan_header_and_summary_survive_unreadable_stats() -> None:
         header = "\n".join(_plan_header(state, state["stats"]))
         summary = summary_lines(state["stats"])[0]
 
-        # Every count degraded to 0 instead of printing JSON or raising.
         assert "0 open | 0 fixed | 0 wontfix | 0 auto-resolved" in header
         assert "deferred" not in header
         assert summary == "- **0 open** / 0 total (100% addressed)"
@@ -975,7 +932,6 @@ def test_plan_header_and_summary_read_numeric_string_counts() -> None:
     summary = summary_lines(stats)[0]
 
     assert "3 open | 1 fixed | 2 wontfix | 0 auto-resolved | 1 deferred" in header
-    # 3 open / 7 total, 1 deferred -> 3 addressed of 7.
     assert summary == "- **3 open** / 7 total (43% addressed · 1 deferred)"
 
 
@@ -1109,7 +1065,6 @@ def test_scorecard_entries_and_payload_reject_an_out_of_range_score() -> None:
     assert [row["score"] for row in payload] == [0.0]
     assert [row["strict"] for row in payload] == [0.0]
 
-    # Absent strict keeps the stored convention in both projections.
     del data[DIMENSION]["strict"]
     absent_state = {**empty_state(), "dimension_scores": data}
     assert [e["strict"] for e in all_subjective_entries(absent_state, dim_scores=data)] == [0.0]
@@ -1134,14 +1089,9 @@ def test_dimension_checks_reads_potentials_like_the_carried_helper() -> None:
     payload = {"score": 40.0, "detectors": {"structural": {"potential": "400"}}}
     assert _dimension_checks(payload) == _carried_forward_checks(payload) == 400.0
 
-    # A readable zero is a measured zero: the dimension really did sample
-    # nothing, so it carries no weight.
     payload = {"score": 40.0, "detectors": {"structural": {"potential": 0}}}
     assert _dimension_checks(payload) == _carried_forward_checks(payload) == 0.0
 
-    # A corrupt potential records no sample at all.  A negative one is corrupt
-    # for the same reason a negative ``checks`` is — clamping it to zero put the
-    # dimension back on the weightless path this distinction exists to close.
     for corrupt in ("x", -5, True, None, {}):
         payload = {"score": 40.0, "detectors": {"structural": {"potential": corrupt}}}
         assert _carried_forward_checks(payload) == 0.0
@@ -1175,27 +1125,22 @@ def test_an_unknown_sample_size_never_reads_as_a_perfect_dimension() -> None:
         )
         return state["overall_score"], entry["checks"]
 
-    # Sparse prior: a score, no count, no potentials.  Unknown sample.
     unknown_score, unknown_checks = headline({"score": 40.0, "detectors": {}})
     assert unknown_checks is None
     assert unknown_score == 40.0
     assert unknown_score != 100.0
 
-    # Same dimension with a recovered sample size must land on the same number:
-    # the fix is "unknown is not zero", not "unknown is special-cased".
     recovered_score, recovered_checks = headline(
         {"score": 40.0, "checks": 400, "detectors": {}}
     )
     assert recovered_checks == 400.0
     assert recovered_score == unknown_score == 40.0
 
-    # A corrupt count is unknown, not a measurement of zero.
     for corrupt in ("x", -5, True, None):
         score, checks = headline({"score": 40.0, "checks": corrupt, "detectors": {}})
         assert checks is None, corrupt
         assert score == 40.0, corrupt
 
-    # The documented first-scan result survives: nothing measured at all.
     empty = empty_state()
     empty["potentials"] = {"python": {"unused": 0}}
     _update_objective_health(empty, {})
@@ -1230,13 +1175,9 @@ def test_unknown_failing_count_yields_no_impact_estimate() -> None:
     assert impact(recorded, 1) == pytest.approx(0.2, abs=0.05)
     assert impact(recorded, 240) == pytest.approx(60.0, abs=0.1)
 
-    # The legacy ``count`` key is the same measurement under its old name, so it
-    # still estimates.
     legacy = {"potential": 400, "weighted_failures": 240.0, "count": 240}
     assert impact(legacy, 1) == pytest.approx(impact(recorded, 1), abs=0.05)
 
-    # Absent, null, unreadable and a contradictory zero all mean "the average
-    # weight per issue is unknown" — no estimate, rather than the full headroom.
     for corrupt in (None, "x", 0, -5, True):
         payload = {"potential": 400, "weighted_failures": 240.0, "failing": corrupt}
         assert impact(payload, 1) == 0.0, corrupt
@@ -1253,9 +1194,6 @@ def test_percent_cell_says_na_outside_the_documented_domain() -> None:
     assert format_percent_cell(100.0001).strip() == "n/a"
     assert format_percent_cell(0.0).strip() == "0.0%"
     assert format_percent_cell(100).strip() == "100.0%"
-    # An incomplete row must not round up to a perfect one. The tier table
-    # computes ``resolved / total * 100`` at display time, so 9997 of 10000
-    # reached the formatter as a raw float and printed ``100.0%``.
     assert format_percent_cell(99.96).strip() == "99.9%"
     assert format_percent_cell(99.95).strip() == "99.9%"
 
@@ -1287,7 +1225,6 @@ def test_health_score_treats_an_out_of_domain_score_as_absent() -> None:
         dims[DIMENSION]["score"] = corrupt
         assert compute_health_score(dims) == 0.0
 
-    # In-domain values are untouched, including the real boundaries.
     for value in (0.0, 40.0, 100.0):
         dims[DIMENSION]["score"] = value
         assert compute_health_score(dims) == value
@@ -1319,8 +1256,6 @@ def test_negative_check_count_recovers_its_sample_from_potentials() -> None:
             "detectors": {"structural": {"potential": 400}},
         }
     }
-    # A real zero is a real zero: no sample means no weight, so the dimension
-    # contributes nothing and the pool is empty.
     assert compute_health_score(zero) == 100.0
 
 
@@ -1461,8 +1396,6 @@ def test_state_door_normalizes_a_non_finite_scan_count() -> None:
         assert state["scan_count"] == 0, malformed
         assert state["work_items"][next(iter(state["work_items"]))]["reopen_count"] == 0
 
-    # A numeric string is a measurement, not corruption, and a negative count
-    # is corrupt — it must not become a negative number either.
     state = _state("wontfix")
     state["scan_count"] = "7"
     ensure_state_defaults(state)
@@ -1471,8 +1404,6 @@ def test_state_door_normalizes_a_non_finite_scan_count() -> None:
     ensure_state_defaults(state)
     assert state["scan_count"] == 0
 
-    # A count past 2**53 must survive exactly: reading it through float would
-    # silently change the number.
     exact = 2**60 + 1
     state["scan_count"] = exact
     ensure_state_defaults(state)
@@ -1483,7 +1414,6 @@ def test_status_cli_survives_a_non_finite_scan_count(tmp_path) -> None:
     """End to end: the exact crash was ``status`` exiting 1 with OverflowError."""
     state = _state("open", "open", "wontfix", "wontfix")
     state_path = tmp_path / "state.json"
-    # ``json.dumps`` writes ``Infinity`` bare, which ``json.loads`` accepts.
     state_path.write_text(json.dumps({**state, "scan_count": float("inf")}))
 
     environment = dict(os.environ)
@@ -1506,13 +1436,6 @@ def test_status_cli_survives_a_non_finite_scan_count(tmp_path) -> None:
     assert "OverflowError" not in result.stderr
     assert f"Focus: {DIMENSION}" in result.stdout
 
-
-# ---------------------------------------------------------------------------
-# One count rule, six readers. Each of these used to reimplement
-# "finite, non-negative, int()" by hand; four went through ``coerce_number``
-# and silently truncated past 2**53, and two had grown their own variant.
-# Agreement is enforced here rather than asserted in prose.
-# ---------------------------------------------------------------------------
 
 _COUNT_VALUES: tuple[object, ...] = (
     2**53 + 1,
@@ -1543,7 +1466,6 @@ def _count_site_readings(value: object) -> dict[str, object]:
         colorize_fn=lambda text, _tone=None: captured.append(text) or text,
         get_dimension_for_detector_fn=lambda _det: SimpleNamespace(name=DIMENSION),
     )
-    # The `next` line renders the cell inside "... ) (<count> of 10 checks failing)".
     next_cell = captured[0].split(") (")[-1].split(" of ")[0]
 
     return {
@@ -1571,8 +1493,6 @@ def test_every_count_reader_agrees_on_one_value(value: object) -> None:
     assert readings["coerce_count"] == expected
     assert readings["status._count"] == expected
     assert readings["dimensions._count_or_none"] == expected
-    # The schema door defaults instead of returning None, and clamps negatives
-    # to 0; it must agree with the others whenever they have an answer.
     if expected is not None:
         assert readings["schema._as_non_negative_int"] == expected
 
@@ -1629,7 +1549,6 @@ def test_render_item_explain_survives_an_unreadable_dimension_payload(capsys) ->
         assert "abc open" not in out, payload
         assert "-3 open" not in out, payload
 
-    # The carried payload: the count was dropped, so the line must not invent 0.
     render_scoring_mod.render_item_explain(
         item={"id": "unused::a.py::x", "detector": "unused", "explain": {}},
         detail={"count": 1},
@@ -1650,7 +1569,6 @@ def test_render_item_explain_survives_an_unreadable_dimension_payload(capsys) ->
     assert f"Dimension: {DIMENSION} at 40.0% (n/a open issues)" in out
     assert "(0 open issues)" not in out
 
-    # The subjective branch printed "at None%"/"at abc%"/"at 500.0%".
     for payload in ({"score": None}, {}, {"score": "abc"}, {"score": 500}, "not-a-dict"):
         render_scoring_mod.render_item_explain(
             item={
@@ -1738,7 +1656,6 @@ def test_unreadable_subjective_count_routes_to_the_review_queue() -> None:
         assert entries[0]["failing"] is None, malformed
         assert subjective_rerun_command(entries) == "`amussis show review --status open`"
 
-    # A readable count keeps its meaning in both directions.
     for count, expected in (
         (0, "`amussis review --prepare --force-review-rerun --dimensions naming_quality`"),
         (2, "`amussis show review --status open`"),
@@ -1756,13 +1673,11 @@ def test_unreadable_subjective_count_is_unknown_in_the_queue_and_helper() -> Non
     low = _low_subjective_dimensions(state, state["dimension_scores"], threshold=85.0)
     assert low and low[0][2] is None
 
-    # A stale dimension is queued; its count must stay unknown, not become 0.
     state["dimension_scores"][_SUBJECTIVE]["stale"] = True
     items = build_subjective_items(state, {}, threshold=85.0)
     assert items
     assert items[0]["detail"]["failing"] is None
 
-    # A readable zero still reads as zero.
     state = _subjective_state(0)
     state["dimension_scores"][_SUBJECTIVE]["stale"] = True
     items = build_subjective_items(state, {}, threshold=85.0)
@@ -1791,8 +1706,6 @@ def test_corrupt_subjective_strict_is_skipped_or_na_never_a_number() -> None:
         assert items, corrupt
         assert items[0]["detail"]["strict_score"] is None, corrupt
         assert "(n/a%)" in items[0]["summary"], corrupt
-        # The corrupt strict must not be classified as under-target: the old
-        # ``strict_val is None or strict_val < threshold`` rule tagged it so.
         assert "below target" not in items[0]["summary"], corrupt
 
 
@@ -1875,7 +1788,6 @@ def test_leverage_headline_never_claims_zero_items_it_did_not_measure() -> None:
         assert lowest[0]["failing"] is None, malformed
         assert headline == "File health is your biggest lever: +60.0 pts"
 
-    # A readable count is still reported, and a large one keeps every digit.
     for count in (0, 6, 2**53 + 1):
         lowest, headline = _leverage_headline(_leverage_dimension(failing=count))
         assert lowest[0]["failing"] == count
@@ -1958,22 +1870,17 @@ def test_an_out_of_domain_dimension_score_never_becomes_a_percentage_claim() -> 
             == "3 issues open. Run `amussis next` for the highest-priority item."
         ), strict
 
-    # The lenient side is a percentage too.
     analysis, debt = _dimension_analysis(40.0, 500)
     assert analysis["biggest_gap_dimensions"] == []
     assert debt["worst_dimension"] is None
     assert [entry["strict"] for entry in analysis["lowest_dimensions"]] == [40.0]
 
-    # In-domain values still rank, including the real boundaries.
     for strict in (0.0, 40.0, 99.9):
         analysis, debt = _dimension_analysis(strict, 40.0)
         assert [entry["strict"] for entry in analysis["lowest_dimensions"]] == [strict]
-        # The debt gap is lenient - strict, and only a positive gap names a
-        # worst dimension: 40 - 0 is the only one here.
         assert debt["worst_gap"] == (round(40.0 - strict, 1) if strict < 40.0 else 0.0)
         assert debt["worst_dimension"] == ("Code quality" if strict < 40.0 else None)
 
-    # Exactly 100 is not "lowest": a perfect dimension is not a problem.
     analysis, _ = _dimension_analysis(100.0, 40.0)
     assert analysis["lowest_dimensions"] == []
 
@@ -2003,17 +1910,13 @@ def test_a_corrupt_queue_count_cannot_take_down_the_work_queue() -> None:
     """
     for malformed in (None, "abc", float("nan"), float("inf"), -3, True, {}, []):
         item = _queue_item(malformed)
-        # Ordering still works, and an unreadable count sorts as "no count".
         assert item_sort_key(item) == item_sort_key(_queue_item(...)), malformed
 
         explain = item_explain(item)
         assert explain["count"] is None, malformed
 
-    # A readable count is still reported, and a large one keeps every digit.
     for count in (0, 1, 2**53 + 1):
         assert item_explain(_queue_item(count))["count"] == count
-        # The sort key is ``(group, _RANK_ISSUE, -impact, confidence, -review_weight,
-        # -count, id)``; the count tiebreak is the sixth element.
         assert item_sort_key(_queue_item(count))[5] == -count
 
 
@@ -2053,11 +1956,6 @@ def test_explain_renders_an_unknown_count_as_na(capsys) -> None:
     assert "count=9007199254740993" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------------------
-# Model-authored and persisted counts that reached bare ``int()``/``float()``
-# ---------------------------------------------------------------------------
-
-
 def test_an_unreadable_assessment_score_cannot_kill_rescoring() -> None:
     """``scan`` rescored a persisted assessment with ``float(assessment["score"])``.
 
@@ -2074,7 +1972,6 @@ def test_an_unreadable_assessment_score_cannot_kill_rescoring() -> None:
     assert _compute_dimension_score({"score": "85"}, True) == (85.0, 0.85, 85.0)
     assert _compute_dimension_score({"score": 0}, True) == (0.0, 0.0, 0.0)
     assert _compute_dimension_score(None, True) == (0.0, 0.0, 0.0)
-
 
 
 def test_a_corrupt_import_policy_count_does_not_break_the_policy() -> None:
@@ -2224,7 +2121,6 @@ def test_a_corrupt_triage_stage_count_cannot_block_a_confirmation() -> None:
         }
         assert _validate_reflect_stage(reflect) == (True, None), malformed
 
-    # The gates still bite on a real count.
     assert _validate_observe_stage(
         stages={
             "observe": {"issue_count": 30, "cited_ids": ["a"], "report": "x" * 200}
@@ -2285,7 +2181,6 @@ def test_a_missing_live_score_cannot_crash_the_maintenance_headline() -> None:
         {"lang": "python", "strict_score": 95.0, "overall_score": 95.0},
         {"lang": "python", "strict_score": 95.0, "overall_score": 95.0},
     ]
-    # The reachability precondition: the phase needs no live score to say this.
     assert detect_phase(history, None) == "maintenance"
 
     unreadable = [None, 500, "x", float("nan"), float("inf"), -1, True, {}, []]
@@ -2309,7 +2204,6 @@ def test_a_missing_live_score_cannot_crash_the_maintenance_headline() -> None:
             is None
         ), stored
 
-    # An absent key is the same answer, and the key really is absent.
     state = empty_state()
     state.pop("strict_score")
     assert get_strict_score(state) is None
@@ -2328,7 +2222,6 @@ def test_a_missing_live_score_cannot_crash_the_maintenance_headline() -> None:
         is None
     )
 
-    # A readable score still produces the maintenance line, unchanged.
     assert compute_headline(
         "maintenance",
         {},
@@ -2403,14 +2296,12 @@ def test_a_workflow_score_item_never_claims_a_score_no_scan_measured() -> None:
             assert item["detail"]["strict"] is None, label
             assert item["detail"]["delta"] is None, label
 
-    # A real scan that measured zero is information, not an absence.
     real_zero = build_score_checkpoint_item(_PLAN, _score_claim_state(strict=0))
     assert real_zero is not None
     assert real_zero["summary"] == "Score checkpoint: strict 0.0/100 (-40.0)"
     assert real_zero["detail"]["strict"] == 0.0
     assert real_zero["detail"]["delta"] == -40.0
 
-    # And a healthy score is unchanged.
     healthy = build_communicate_score_item(_PLAN, _score_claim_state(strict=72.0))
     assert healthy is not None
     assert healthy["summary"] == (
@@ -2452,7 +2343,6 @@ def test_a_corrupt_plan_start_block_cannot_crash_the_score_items() -> None:
         assert checkpoint["summary"] == "Score checkpoint: strict 72.0/100", value
         assert checkpoint["detail"]["plan_start_strict"] is None, value
 
-    # A readable plan start still yields a real delta, sign included.
     for start, expected in ((40.0, " (+32.0)"), (100.0, " (-28.0)"), (72.0, "")):
         plan = {
             "queue_order": ["workflow::score-checkpoint"],
@@ -2477,7 +2367,6 @@ def test_display_delta_is_measured_between_the_displayed_values():
     assert display_delta(99.99, 99.96) == 0.0
     assert display_delta(99.5, 99.9) == -0.4
     assert display_delta(70.0, None) == 0.0
-    # The 100 floor still applies on both sides of the subtraction.
     assert display_delta(100.0, 99.96) == 0.1
 
 

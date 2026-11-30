@@ -36,8 +36,6 @@ from amussis.app.commands.helpers.by_language import language_score_row
 from amussis.base.exception_sets import EXIT_BLOCKED, ScanRequiredError
 from amussis.state_io import empty_state
 
-#: The score keys of the one envelope. Both JSON forms carry all of them, so
-#: ``overall_score`` is read the same way whichever form a consumer asked for.
 SCORE_KEYS = (
     "overall_score",
     "objective_score",
@@ -45,13 +43,8 @@ SCORE_KEYS = (
     "verified_strict_score",
 )
 
-#: The coverage evidence keys. Both JSON forms publish them; the plain form and
-#: each by-language row carry the persisted mappings, the by-language envelope
-#: keeps the shared empty defaults.
 COVERAGE_KEYS = ("scan_coverage", "score_confidence")
 
-#: The single-state detail keys of the plain form. They are part of the
-#: published contract; a rename or a removal would break a consumer silently.
 PLAIN_DETAIL_KEYS = (
     "dimension_scores",
     "score_breakdown",
@@ -67,11 +60,6 @@ PLAIN_DETAIL_KEYS = (
     "scan_metadata",
     *COVERAGE_KEYS,
 )
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 def _runtime(*, state: dict | None = None) -> SimpleNamespace:
@@ -174,11 +162,6 @@ def _run_cli(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-# ---------------------------------------------------------------------------
-# Finding 1 -- the JSON form bypassed the no-scan gate
-# ---------------------------------------------------------------------------
-
-
 def test_json_form_refuses_an_unscanned_project_with_exit_3(monkeypatch, capsys) -> None:
     """``status --json`` must refuse a never-scanned project, not answer it.
 
@@ -246,7 +229,6 @@ def test_cli_json_form_exits_3_and_prints_a_machine_readable_error(tmp_path: Pat
     assert document["error"]["exit_code"] == EXIT_BLOCKED
     assert document["error"]["code"] == "blocked"
     assert "amussis scan" in document["error"]["message"]
-    # The human remedy still reaches stderr, where diagnostics belong.
     assert "No scans yet" in result.stderr
 
 
@@ -257,11 +239,6 @@ def test_cli_plain_form_exits_3_on_an_unscanned_project(tmp_path: Path) -> None:
     assert result.returncode == EXIT_BLOCKED, result.stderr
     assert result.stdout == ""
     assert "No scans yet" in result.stderr
-
-
-# ---------------------------------------------------------------------------
-# Finding 2 -- two JSON schemas from one command
-# ---------------------------------------------------------------------------
 
 
 def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) -> None:
@@ -279,8 +256,6 @@ def test_both_json_forms_carry_the_same_envelope(monkeypatch, capsys, tmp_path) 
     for key in SCORE_KEYS + COVERAGE_KEYS:
         assert key in plain
         assert key in by_language
-    # The evidence belongs to the state/row, so the shared envelope keeps the
-    # empty defaults in the by-language form without dropping the keys.
     assert plain["scan_coverage"] == state["scan_coverage"]
     assert plain["score_confidence"] == state["score_confidence"]
     assert by_language["scan_coverage"] == {}
@@ -313,13 +288,10 @@ def test_plain_json_payload_keeps_its_published_keys(monkeypatch, capsys) -> Non
 
     for key in SCORE_KEYS + PLAIN_DETAIL_KEYS:
         assert key in plain, key
-    # The values keep their meaning: the scores are the state's, not the
-    # empty-state placeholders.
     assert plain["overall_score"] == 80.0
     assert plain["scan_count"] == 3
     assert plain["last_scan"] == "2026-01-01T00:00:00+00:00"
     assert plain["stats"]["open"] == 4
-    # The coverage mappings are the persisted ones, not recomputed or dropped.
     assert plain["scan_coverage"] == state["scan_coverage"]
     assert plain["score_confidence"] == state["score_confidence"]
     assert plain["scan_coverage"]["python"]["detectors"]["smells"]["reason"] == (
@@ -340,8 +312,6 @@ def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp
     ]
     assert payload["languages"] == expected_rows
     assert [row["language"] for row in payload["languages"]] == ["python", "rust"]
-    # Each row carries that language's exact evidence; the shared envelope keeps
-    # the empty default rather than copying one language's coverage project-wide.
     python_row, rust_row = payload["languages"]
     assert python_row["scan_coverage"] == states["python"]["scan_coverage"]
     assert python_row["score_confidence"] == states["python"]["score_confidence"]
@@ -354,8 +324,6 @@ def test_by_language_payload_carries_every_language_row(monkeypatch, capsys, tmp
     assert payload["aggregate"]["overall_score"] == 70.0
     assert payload["aggregate"]["strict_score"] == 60.0
     assert payload["aggregate"]["open"] == 4
-    # The envelope's score keys are the aggregate, so a consumer that reads
-    # ``overall_score`` sees the same number either way.
     assert payload["overall_score"] == payload["aggregate"]["overall_score"]
     assert payload["stats"]["open"] == payload["aggregate"]["open"]
 
@@ -380,7 +348,6 @@ def test_cli_both_json_forms_expose_overall_score_after_a_scan(tmp_path: Path) -
     assert by_language_document["overall_score"] == 80.0
     assert set(plain_document) == set(by_language_document)
     assert by_language_document["languages"][0]["language"] == "python"
-    # End to end, both forms preserve the same persisted coverage evidence.
     coverage, confidence = _reduced_coverage()
     for document in (plain_document, by_language_document["languages"][0]):
         assert document["scan_coverage"] == coverage

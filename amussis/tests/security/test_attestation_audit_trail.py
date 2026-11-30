@@ -38,8 +38,6 @@ from amussis.engine._state.filtering import make_issue
 from amussis.engine._state.persistence import save_state
 from amussis.engine._state.schema import empty_state
 
-#: A valid judgment attestation: ``not gaming`` plus the "i have actually"
-#: alternative (same spelling the CLI's ``ATTEST_EXAMPLE`` offers).
 ATTEST = "I have actually reviewed the zone change and I am not gaming the score"
 
 _LEVER_MODULES = pytest.mark.parametrize(
@@ -65,9 +63,6 @@ def _project(
         "a project no language detector claims\n", encoding="utf-8"
     )
     monkeypatch.setenv("AMUSSIS_ROOT", str(root))
-    # `zone set`/`suppress` now write their lever to operator scope; the file
-    # lives outside the scanned root (here, the tmp_path parent of it), so a
-    # command can never touch the developer's real operator config.
     monkeypatch.setenv(
         "AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "operator.json")
     )
@@ -90,7 +85,6 @@ def _zone_args(**overrides) -> SimpleNamespace:
         "path": ".",
         "state": None,
         "command": "zone",
-        # No injected runtime: state-path resolution is what is under test.
         "runtime": None,
     }
     args.update(overrides)
@@ -223,9 +217,6 @@ def test_every_lever_records_one_entry_when_state_path_is_ambiguous(
         "exclude",
         "config set exclude",
     ]
-    # The inverse direction must be impossible by construction: a scope change
-    # can never persist with an empty attestation_log, because the record is
-    # written before the lever.
     for entry in entries:
         assert set(entry) == {
             "timestamp",
@@ -236,9 +227,6 @@ def test_every_lever_records_one_entry_when_state_path_is_ambiguous(
             "affected",
         }
         assert entry["attestation"] == ATTEST
-        # ``timestamp`` is the wall-clock time the row was written;
-        # ``scan_at`` carries the repository-controlled ``last_scan`` the
-        # attestation pertains to. The two must not be conflated.
         assert entry["scan_at"] == "2026-01-01T00:00:00+00:00"
         assert entry["timestamp"] != entry["scan_at"]
         datetime.fromisoformat(entry["timestamp"])
@@ -314,8 +302,6 @@ def test_failed_config_write_leaves_audit_but_no_lever_and_no_marker(
     entries = _audit_log(root / ".amussis" / "state.json")
     assert [entry["command"] for entry in entries] == ["zone set"]
     assert entries[0]["pattern"] == "src/notes.txt"
-    # The config path is still the directory the fixture made: the failed
-    # save replaced nothing, so no override and no needs_rescan reached disk.
     assert blocker.is_dir(), "the failed save still replaced the config"
     assert not (tmp_path / "operator.json").exists(), (
         "the operator lever was written before the marker landed"
@@ -479,9 +465,6 @@ def test_zone_adopt_failed_lever_still_leaves_audit_and_marker(
     assert json.loads(operator.read_text(encoding="utf-8"))["zone_overrides"] == {
         "src/notes.txt": "vendor"
     }, "the global entry moved before the failed write"
-
-
-# ── suppress: the same rule from the other direction ─────────────────────────
 
 
 def test_suppress_never_manufactures_a_state_document_for_the_audit(

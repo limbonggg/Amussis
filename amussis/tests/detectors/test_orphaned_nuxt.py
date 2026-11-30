@@ -16,10 +16,6 @@ from amussis.engine.detectors.orphaned import (
     detect_orphaned_files,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _graph_entry(*, importer_count: int = 0) -> dict:
     """Build a minimal graph node dict."""
@@ -38,11 +34,6 @@ def _nuxt_root(root: Path) -> Path:
     """Make *root* look like a Nuxt project."""
     (root / "nuxt.config.ts").write_text("export default defineNuxtConfig({})")
     return root
-
-
-# ===================================================================
-# detect_nuxt_project
-# ===================================================================
 
 
 class TestDetectNuxtProject:
@@ -71,11 +62,6 @@ class TestDetectNuxtProject:
     def test_unreadable_manifest_not_detected(self, tmp_path):
         (tmp_path / "package.json").write_text("not json at all")
         assert detect_nuxt_project(tmp_path) is False
-
-
-# ===================================================================
-# is_nuxt_convention_entry
-# ===================================================================
 
 
 class TestNuxtConventionEntry:
@@ -126,11 +112,6 @@ class TestNuxtConventionEntry:
     def test_components_are_not_convention_entries(self):
         """Components are resolved by usage, not exempted by location."""
         assert is_nuxt_convention_entry("app/components/game/GameOutcome.vue") is False
-
-
-# ===================================================================
-# Auto-import naming
-# ===================================================================
 
 
 class TestComponentNames:
@@ -203,11 +184,6 @@ class TestAutoImportSurface:
         assert nuxt_auto_import_names("server/lib/entitlement.ts", str(path)) is None
 
 
-# ===================================================================
-# Usage index
-# ===================================================================
-
-
 class TestUsageIndex:
     """Template tags and bare identifiers both count as references."""
 
@@ -237,11 +213,6 @@ class TestUsageIndex:
         _write(root / "app/pages/index.vue", body="<template><div /></template>")
         index = build_nuxt_usage_index(root)
         assert index.is_used_outside({"NeverMentioned"}, "/elsewhere/x.vue") is False
-
-
-# ===================================================================
-# detect_orphaned_files integration
-# ===================================================================
 
 
 class TestNuxtIntegration:

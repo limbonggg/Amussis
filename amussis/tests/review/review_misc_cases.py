@@ -71,9 +71,6 @@ class TestStaleness:
         assert count_stale(state, 30) == 1
 
 
-# ── Narrative integration tests ───────────────────────────────────
-
-
 class TestNarrativeIntegration:
     def test_review_staleness_reminder(self):
         old = (datetime.now(UTC) - timedelta(days=60)).isoformat(
@@ -250,6 +247,5 @@ class TestNarrativeIntegration:
             [],
             open_by_detector={"review": 2},
         )
-        # review suffix only in maintenance/stagnation
         if headline:
             assert "design review" not in headline.lower()

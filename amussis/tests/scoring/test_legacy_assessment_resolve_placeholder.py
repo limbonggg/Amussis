@@ -40,8 +40,6 @@ def _resolve_with_assessment(payload: object, *, status: str = "fixed") -> dict:
         confidence="high",
         summary="unused helper",
     )
-    # A measured mechanical check makes ``recompute_stats`` materialize
-    # ``dimension_scores`` — the surface ``amussis status`` renders.
     state["work_items"] = {issue["id"]: issue, unused["id"]: unused}
     state["potentials"] = {"python": {"unused": 400}}
     resolve_issues(
@@ -96,13 +94,10 @@ def test_unreadable_legacy_payload_is_marked_not_measured(payload):
     assessment = state["subjective_assessments"]["naming_quality"]
     assert assessment["placeholder"] is True
     assert assessment["score"] == 0.0
-    # The stale markers still apply — this is still a resolved review issue.
     assert assessment["needs_review_refresh"] is True
     assert assessment["refresh_reason"] == "review_issue_fixed"
     assert assessment["stale_since"] is not None
-    # Downstream it is "unmeasured", not a live zero verdict.
     assert _dimension_meta(state)["placeholder"] is True
-    # The rendered row agrees: marked, and neutralized out of the pool.
     recomputed = _recomputed_meta(state)
     assert recomputed["placeholder"] is True
     assert recomputed["configured_weight"] == 0.0
@@ -143,15 +138,11 @@ def test_readable_legacy_payload_stays_a_measurement(payload, expected):
     assert meta["assessment_score"] == expected
     assert meta["dimension_score"] == expected
 
-    # On the rendered row it keeps its full weight; a placeholder would
-    # have been neutralized to 0.0.
     recomputed = _recomputed_meta(state)
     assert recomputed["placeholder"] is False
     assert recomputed["configured_weight"] > 0.0
     assert recomputed["score"] == expected
 
-    # And it stays distinguishable from the corrupt case the old code made
-    # byte-identical to it.
     corrupt = _resolve_with_assessment("n/a")
     assert (
         "placeholder" in corrupt["subjective_assessments"]["naming_quality"]

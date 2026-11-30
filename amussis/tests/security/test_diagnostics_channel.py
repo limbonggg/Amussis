@@ -150,8 +150,6 @@ class TestEmitFunnel:
         monkeypatch.setattr(cli_mod, "create_parser", lambda: _FakeParser())
         monkeypatch.setattr(cli_mod, "runtime_scope", _fake_runtime_scope)
         monkeypatch.setattr(cli_mod, "configure_logging", lambda **_kwargs: None)
-        # The state-directory guard reads the checkout, whose layout is not
-        # what this test is about; stub it like the runtime loader.
         monkeypatch.setattr(
             cli_mod, "_refuse_untrusted_state_dir", lambda *_args, **_kwargs: None
         )

@@ -16,8 +16,6 @@ from amussis.base.search.grep import (
 )
 from amussis.base.tooling import check_tool_staleness, compute_tool_hash
 
-# ── Fixtures ──────────────────────────────────────────────────
-
 
 @pytest.fixture
 def fake_read(monkeypatch):
@@ -27,10 +25,6 @@ def fake_read(monkeypatch):
     """
 
     def _setup(file_contents: dict[str, str | None]):
-        # ``grep_files`` resolves every input before reading it. On a host
-        # where ``/a.py`` is not absolute (Windows) the resolved spelling
-        # differs from the fixture's key, so key the fake by the same
-        # resolver the product uses.
         resolved = {
             search_mod.resolve_path(filepath): content
             for filepath, content in file_contents.items()
@@ -42,9 +36,6 @@ def fake_read(monkeypatch):
         monkeypatch.setattr(search_mod, "_read_file_text", _read)
 
     return _setup
-
-
-# ── grep_files ────────────────────────────────────────────────
 
 
 def test_grep_files_returns_matching_lines(fake_read):
@@ -67,12 +58,10 @@ def test_grep_files_respects_regex_flags(fake_read):
     import re
 
     fake_read({"/a.py": "Hello World\nhello world"})
-    # Without IGNORECASE, only lowercase matches
     results_case = grep_files("hello", ["/a.py"], flags=0)
     assert len(results_case) == 1
     assert results_case[0][1] == 2
 
-    # With IGNORECASE, both lines match
     results_nocase = grep_files("hello", ["/a.py"], flags=re.IGNORECASE)
     assert len(results_nocase) == 2
 
@@ -82,9 +71,6 @@ def test_grep_files_empty_file_list(fake_read):
     fake_read({})
     results = grep_files("anything", [])
     assert results == []
-
-
-# ── grep_files_containing ────────────────────────────────────
 
 
 def test_grep_files_containing_finds_names_in_files(fake_read):
@@ -111,7 +97,6 @@ def test_grep_files_containing_word_boundary(fake_read):
     result = grep_files_containing({"foo"}, ["/a.py"], word_boundary=True)
     assert "/a.py" in result["foo"]
 
-    # "foobar" should NOT match the name "foo" with word boundaries
     fake_read({"/b.py": "foobar"})
     result2 = grep_files_containing({"foo"}, ["/b.py"], word_boundary=True)
     assert "foo" not in result2
@@ -122,9 +107,6 @@ def test_grep_files_containing_no_word_boundary(fake_read):
     fake_read({"/a.py": "foobar"})
     result = grep_files_containing({"foo"}, ["/a.py"], word_boundary=False)
     assert "/a.py" in result["foo"]
-
-
-# ── grep_count_files ─────────────────────────────────────────
 
 
 def test_grep_count_files_returns_matching_filepaths(fake_read):
@@ -158,8 +140,6 @@ def test_grep_count_files_skips_unreadable(fake_read):
 def test_grep_count_files_collects_unreadable_diagnostics(fake_read, monkeypatch):
     """Unreadable files are surfaced via optional diagnostics output."""
     fake_read({"/a.py": None, "/b.py": "target"})
-    # The product reads and reports by the resolved spelling, so the stub
-    # must key on it too: ``/a.py`` resolves to ``D:\\a.py`` on Windows.
     abs_a = search_mod.resolve_path("/a.py")
     fake_runtime = SimpleNamespace(
         file_text_cache=SimpleNamespace(
@@ -178,9 +158,6 @@ def test_grep_count_files_collects_unreadable_diagnostics(fake_read, monkeypatch
             "error_kind": "PermissionError",
         }
     ]
-
-
-# ── compute_tool_hash ────────────────────────────────────────
 
 
 def test_compute_tool_hash_returns_12_char_hex():
@@ -209,7 +186,6 @@ def test_compute_tool_hash_excludes_test_files(tmp_path):
     with patch.object(versioning_mod, "TOOL_DIR", pkg):
         hash_with_test = compute_tool_hash()
 
-    # Change only the test file
     (tests / "test_core.py").write_text("assert False")
 
     with patch.object(versioning_mod, "TOOL_DIR", pkg):
@@ -272,8 +248,6 @@ def test_compute_tool_hash_handles_unreadable_file(tmp_path, monkeypatch):
     assert unreadable_count == 1
     assert len(h) == 12
     assert compute_tool_hash(tool_dir=pkg) == h
-    # The fallback marker replaces the unreadable content, so the digest both
-    # differs from the readable run and matches the exact fallback payload.
     assert h != readable_digest
     expected = hashlib.sha256()
     for name, payload in (
@@ -283,12 +257,6 @@ def test_compute_tool_hash_handles_unreadable_file(tmp_path, monkeypatch):
         expected.update(name.encode())
         expected.update(payload)
     assert h == expected.hexdigest()[:12]
-
-
-# ── check_tool_staleness ─────────────────────────────────────
-#
-# The hash path is opt-in via ``deep=True`` (used by ``scan``); the default is a
-# cheap version comparison so ``status``/``next`` never rehash the package.
 
 
 def test_check_tool_staleness_returns_none_when_no_stored_hash():

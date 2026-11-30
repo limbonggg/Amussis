@@ -62,12 +62,8 @@ def test_pyproject_collects_every_colocated_lang_test_dir():
 def test_pyproject_excludes_tests_from_packages():
     data = _load_pyproject()
     excludes = data["tool"]["setuptools"]["packages"]["find"].get("exclude", [])
-    # Only the top-level test suite should be excluded — language plugin
-    # tests/ dirs must be included in the wheel for structure_validation.py.
     assert "amussis.tests" in excludes
     assert "amussis.tests.*" in excludes
-    # The old wildcard pattern must NOT be present — it excluded language
-    # plugin tests/ dirs from the wheel, breaking plugin discovery.
     assert "*.tests" not in excludes
     assert "*.tests.*" not in excludes
 
@@ -149,7 +145,6 @@ def test_validate_lang_structure_against_importlib_resolved_path():
         search_locs = list(spec.submodule_search_locations)
         assert search_locs, f"No search locations for {lang_pkg}"
         lang_dir = Path(search_locs[0])
-        # Raises ValueError if tests/ is absent, lacks __init__.py, or has no test_*.py.
         validate_lang_structure(lang_dir, lang)
 
 
@@ -165,12 +160,10 @@ def test_compute_tool_hash_ignores_colocated_tests(tmp_path):
     with patch("amussis.base.tooling.TOOL_DIR", tmp_path):
         base = compute_tool_hash()
 
-        # Test-only changes should not affect runtime tool hash.
         test_file.write_text("def test_x():\n    assert 1 == 1\n")
         after_test_edit = compute_tool_hash()
         assert after_test_edit == base
 
-        # Runtime code changes must affect tool hash.
         runtime_file.write_text("x = 2\n")
         after_runtime_edit = compute_tool_hash()
         assert after_runtime_edit != base

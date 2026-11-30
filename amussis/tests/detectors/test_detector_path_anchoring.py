@@ -72,24 +72,19 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Project:
     names.mkdir()
     elsewhere.mkdir()
 
-    # Naming: 15 kebab-case vs 6 PascalCase in one directory.
     for index in range(15):
         (names / f"comp-{index}.py").write_text("x = 1\n", encoding="utf-8")
     for index in range(6):
         (names / f"Comp{index}.py").write_text("x = 1\n", encoding="utf-8")
 
-    # Unused enum: defined but never imported elsewhere.
     (app / "enums.py").write_text(_ENUM_SOURCE, encoding="utf-8")
     (app / "consumer.py").write_text("y = 2\n", encoding="utf-8")
 
-    # Security: one hardcoded secret.
     (app / "sec.py").write_text(_SECRET_SOURCE, encoding="utf-8")
 
-    # Dupes: the same function body in two files.
     (app / "dup_a.py").write_text(_DUPE_BODY, encoding="utf-8")
     (app / "dup_b.py").write_text(_DUPE_BODY, encoding="utf-8")
 
-    # A relative input is resolved against the project root, never the CWD.
     monkeypatch.setenv("AMUSSIS_ROOT", str(root))
     return _Project(root, elsewhere)
 
@@ -210,7 +205,6 @@ def test_boilerplate_summary_is_project_relative(project, monkeypatch):
             }
         ]
     }
-    # Real jscpd report parsing; only the external jscpd process is replaced.
     parsed = _parse_jscpd_report(report, project.root)
     monkeypatch.setattr(shared_review, "detect_with_jscpd", lambda path: parsed)
 

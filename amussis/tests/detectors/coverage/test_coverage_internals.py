@@ -15,8 +15,6 @@ from amussis.engine.detectors.test_coverage.metrics import (
     _quality_threshold,
 )
 
-# ── _loc_weight ───────────────────────────────────────────
-
 
 def test_loc_weight_small_file():
     assert _loc_weight(25) == math.sqrt(25)
@@ -27,15 +25,11 @@ def test_loc_weight_caps_at_50():
 
 
 def test_loc_weight_boundary_at_2500():
-    # sqrt(2500) = 50, exactly at the cap
     assert _loc_weight(2500) == 50
 
 
 def test_loc_weight_zero():
     assert _loc_weight(0) == 0.0
-
-
-# ── _quality_risk_level ───────────────────────────────────
 
 
 def test_quality_risk_high_importers():
@@ -74,9 +68,6 @@ def test_quality_risk_boundary_just_below_medium():
     assert _quality_risk_level(loc=199, importer_count=3, complexity=11) == "low"
 
 
-# ── _quality_threshold ────────────────────────────────────
-
-
 def test_quality_threshold_high():
     assert _quality_threshold("high") == 0.60
 
@@ -91,9 +82,6 @@ def test_quality_threshold_low():
 
 def test_quality_threshold_unknown_returns_low_default():
     assert _quality_threshold("unknown") == 0.35
-
-
-# ── _normalize_graph_paths ────────────────────────────────
 
 
 def test_normalize_graph_paths_converts_absolute_to_relative():
@@ -127,7 +115,6 @@ def test_normalize_graph_paths_skips_already_relative():
 
     result = discovery_mod._normalize_graph_paths(graph)
 
-    # Should return the original graph (or identical copy)
     assert "src/module.py" in result
     assert "src/other.py" in result["src/module.py"]["imports"]
 
@@ -154,9 +141,6 @@ def test_normalize_graph_paths_preserves_non_path_fields():
     norm_key = "mod.py"
     assert result[norm_key]["importer_count"] == 5
     assert result[norm_key]["extra_data"] == "preserved"
-
-
-# ── _no_tests_issues ────────────────────────────────────
 
 
 def test_no_tests_issues_basic_untested_module(tmp_path):
@@ -293,10 +277,6 @@ def test_no_tests_issues_capped_at_max_entries(tmp_path):
     ):
         issues = discovery_mod._no_tests_issues(files, graph, "python")
 
-    # Every file has the same LOC, so the cap's tie-break alone decides which
-    # 50 survive. Asserting the exact selection is what makes this test red
-    # against a ``-loc``-only sort, where the subset followed hash-seed set
-    # iteration. A bare ``<= 50`` passes either way.
     per_file = [
         issue
         for issue in issues
@@ -309,9 +289,6 @@ def test_no_tests_issues_capped_at_max_entries(tmp_path):
     ]
     assert len(per_file) == discovery_mod._MAX_NO_TESTS_ENTRIES
     assert {issue["file"] for issue in per_file} == set(sorted(files)[:50])
-    # The 10-file tail still occupies ``potential`` weight, so it is charged
-    # once through an aggregate entry rather than dropped (free pass) or
-    # emitted per file (list flood).
     assert len(rollups) == 1
     rollup = rollups[0]
     assert rollup["file"] == "."

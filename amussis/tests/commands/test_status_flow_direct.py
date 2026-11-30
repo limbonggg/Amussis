@@ -163,7 +163,6 @@ def test_tier_progress_table_renders_na_for_unmeasured_tiers(capsys) -> None:
     assert "100%" not in out
     unmeasured = next(line for line in out.splitlines() if line.startswith("Tier 1"))
     measured = next(line for line in out.splitlines() if line.startswith("Tier 2"))
-    # Percent, open, fixed and debt are all unreadable for a tier nobody scanned.
     assert unmeasured.count("n/a") == 4
     assert "█" not in unmeasured
     assert "75.0%" in measured

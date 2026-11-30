@@ -126,10 +126,6 @@ def test_bad_entries_do_not_hide_valid_commands(tmp_path):
                 {},
                 {"file": 10},
                 {"file": ""},
-                # An unterminated quote is no longer fatal: on Windows the
-                # splitter retries with `'` demoted to an ordinary character, so
-                # a malformed command no longer discards a real source file.
-                # Losing one entry silently is the worse failure.
                 {"file": "bad.c", "command": "cc 'unterminated"},
                 {"file": "bad.c", "arguments": ["cc", None]},
                 {"file": "bad.c", "arguments": ["cc", "bad\u0000.c"]},
@@ -165,9 +161,7 @@ def test_unterminated_quote_keeps_the_entry_under_posix_splitting():
     from amussis.languages.cxx.compile_commands import _split_command
 
     assert _split_command("cc 'unterminated", windows=False) == ["cc", "'unterminated"]
-    # A command that quotes with ' legitimately is balanced and never retries.
     assert _split_command("cc 'balanced' arg", windows=False) == ["cc", "balanced", "arg"]
-    # Backslash escapes still apply in the retry (POSIX semantics preserved).
     assert _split_command('cc "C:\\path\\f"', windows=False) == ["cc", "C:\\path\\f"]
 
 

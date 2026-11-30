@@ -228,7 +228,6 @@ def test_unscored_selected_dimension_is_not_demanded(tmp_path, monkeypatch, caps
         packet_dimensions=["naming_quality", "comment_quality"],
     )
     imported.assert_called_once()
-    # No warning (comment_quality was never scored) and no coverage error.
     assert capsys.readouterr().err == ""
 
 

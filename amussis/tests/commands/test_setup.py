@@ -88,7 +88,6 @@ def test_global_setup_skips_missing_tool_dirs_with_warning(
 
     out = capsys.readouterr().out
     assert (tmp_path / ".claude" / "skills" / "amussis" / "SKILL.md").is_file()
-    # At least some tools should be reported as skipped
     assert "Skipping" in out
 
 
@@ -151,7 +150,6 @@ def test_global_setup_skips_current_version(
 
     out = capsys.readouterr().out
     assert "up to date" in out.lower()
-    # Content should NOT have been overwritten
     assert "current content" in skill_path.read_text(encoding="utf-8")
 
 

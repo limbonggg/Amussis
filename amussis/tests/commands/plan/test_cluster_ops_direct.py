@@ -245,8 +245,6 @@ def test_cluster_manage_yaml_dependency_hint(monkeypatch, tmp_path, capsys):
         }
     }
     monkeypatch.setattr(cluster_manage_mod, "load_plan", lambda: plan)
-    # The module imports PyYAML inside the function, so hiding the module from
-    # the import system is how the dependency is actually absent.
     monkeypatch.setitem(sys.modules, "yaml", None)
 
     with pytest.raises(UsageError) as excinfo:
@@ -306,12 +304,8 @@ def test_cluster_reorder_item_position_and_whole_cluster_paths(monkeypatch, caps
         state={},
         plan={},
     )
-    # Within-cluster up/down is anchored on the member slice, not the global
-    # queue: offset 3 clamps to the last member (i2), so i1 moves after it.
     assert valid_offset == ("after", "i2", None)
 
-    # Moving down past every member is a documented no-op, same shape as the
-    # top/bottom edge resolution.
     at_bottom = cluster_reorder_mod._resolve_item_position(
         "down",
         "1",
@@ -325,8 +319,6 @@ def test_cluster_reorder_item_position_and_whole_cluster_paths(monkeypatch, caps
     assert at_bottom is None
     assert "Already at the bottom" in capsys.readouterr().out
 
-    # A non-member between members must not be used as the relative target:
-    # member slice [i1, i2] interleaved in the queue as [a, i1, b, i2].
     interleaved = cluster_reorder_mod._resolve_item_position(
         "up",
         "1",
@@ -339,8 +331,6 @@ def test_cluster_reorder_item_position_and_whole_cluster_paths(monkeypatch, caps
     )
     assert interleaved == ("before", "i1", None)
 
-    # Multi-item block: {X,Y} down by one on [X,Y,B] lands after B (clean
-    # coordinates), which raw-index arithmetic cannot express.
     block = cluster_reorder_mod._resolve_item_position(
         "down",
         "1",
@@ -365,8 +355,6 @@ def test_cluster_reorder_item_position_and_whole_cluster_paths(monkeypatch, caps
             plan={},
         )
 
-    # --item matching every queued member leaves nothing to move relative
-    # to: a documented no-op, not bad input.
     all_matched = cluster_reorder_mod._resolve_item_position(
         "up",
         "1",
@@ -437,7 +425,6 @@ def test_cluster_dispatch_suggest_close_matches_supports_hash_and_slug(monkeypat
         ["f41b3eb7", "review::src/a.py::timing_attack"],
     )
     captured = capsys.readouterr()
-    # Refusal diagnostics belong on stderr: stdout must stay data-only.
     assert captured.out == ""
     assert "match by hash suffix alone: f41b3eb7" in captured.err
     assert "review::src/a.py::timing_attack::f41b3eb7" in captured.err
@@ -563,7 +550,6 @@ def test_cluster_update_depends_on_appends_across_calls(capsys) -> None:
     )
     assert plan["clusters"]["mine"]["depends_on_clusters"] == ["cluster-a", "cluster-b"]
 
-    # Re-adding an existing edge is a no-op, not a duplicate.
     cluster_update_mod.cmd_cluster_update(
         args,
         services=_services(),
@@ -786,14 +772,12 @@ def test_cluster_update_step_indices_checked_against_mutation_chain(capsys) -> N
     grows the list first, --remove-step shrinks it before done/undone."""
     plan = {"clusters": {"alpha": {"issue_ids": [], "action_steps": [{"title": "one"}]}}}
 
-    # --add-step grows the list to 2; removing step 3 is still out of range.
     with pytest.raises(UsageError, match=r"out of range \(1-2\)"):
         cluster_update_mod.cmd_cluster_update(
             _update_args(add_step="x", remove_step=3),
             services=_update_services(plan),
             plan_lock_fn=lambda: nullcontext(),
         )
-    # --remove-step empties the list: marking step 1 done is out of range.
     with pytest.raises(UsageError, match=r"out of range \(1-0\)"):
         cluster_update_mod.cmd_cluster_update(
             _update_args(remove_step=1, done_step=1),
@@ -853,8 +837,6 @@ def test_cluster_reorder_before_after_requires_valid_target(monkeypatch, capsys)
             )
         )
     assert excinfo.value.exit_code == EXIT_USAGE
-    # Self-target: move_items strips the moving ids first, so targeting an
-    # item with itself would hit the same index fallback.
     with pytest.raises(UsageError, match="among the items being moved"):
         cluster_reorder_mod._resolve_item_position(
             "before",

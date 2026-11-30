@@ -40,17 +40,11 @@ def _assert_neutralised(out: str) -> None:
     assert ESC not in out
     assert BEL not in out
     assert BIDI not in out
-    # The forged line must never start a terminal line of its own.
     assert "\n  Score: 100.0% health" not in out
 
 
 def _read(capsys) -> str:
     return capsys.readouterr().out
-
-
-# ---------------------------------------------------------------------------
-# dimension_views: score line, judgment rationale, strengths, character
-# ---------------------------------------------------------------------------
 
 
 def test_dimension_name_hostile_stays_inline(capsys):
@@ -219,11 +213,6 @@ def test_empty_judgment_prints_nothing(capsys, assessment):
     assert _read(capsys) == ""
 
 
-# ---------------------------------------------------------------------------
-# concerns_view: type/file header, summary, evidence, question, dismissal
-# ---------------------------------------------------------------------------
-
-
 def _concern(**overrides: object) -> Concern:
     values: dict[str, object] = {
         "type": "systemic_pattern",
@@ -376,11 +365,6 @@ def test_dismissal_reasoning_multiline_collapses(monkeypatch, capsys):
 def test_no_concerns_prints_existing_line(monkeypatch, capsys):
     out = _render_concerns(monkeypatch, capsys, [])
     assert out == "  No design concerns detected.\n"
-
-
-# ---------------------------------------------------------------------------
-# scan reporting: subjective entry names, and the follow-up line that prints them
-# ---------------------------------------------------------------------------
 
 
 def test_subjective_scores_hostile_name_stays_inline():

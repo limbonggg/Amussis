@@ -76,7 +76,6 @@ def test_specs_without_source_extensions_contribute_nothing(restore_registry):
             label="Scanners-only fixture",
             ecosystem="node",
             detection=DetectionConfig(dependencies=("scanners-only-fixture",)),
-            # source_extensions left at default ()
         )
     )
 
@@ -106,8 +105,6 @@ def test_repeated_calls_return_cached_tuple(restore_registry):
     """Per-ecosystem results are memoized and ``register_framework_spec`` invalidates."""
     first = framework_source_extensions(ecosystem="node")
     second = framework_source_extensions(ecosystem="node")
-    # Same tuple identity proves we returned the cached value rather than
-    # re-aggregating the registry on every call.
     assert first is second
 
     register_framework_spec(

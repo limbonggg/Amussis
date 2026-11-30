@@ -31,9 +31,6 @@ from amussis.engine._work_queue.policy import (
 )
 
 
-# ── auto_queue registry tests ──────────────────────────────────────
-
-
 def test_unused_has_auto_queue() -> None:
     assert DETECTORS["unused"].auto_queue is True
 
@@ -66,9 +63,6 @@ def test_auto_queue_flows_through_execution_policy() -> None:
     assert infer_cluster_execution_policy(auto_cluster, detector="rust_import_hygiene") == EXECUTION_POLICY_PLANNED_ONLY
 
 
-# ── Cluster execution policy with auto_queue ───────────────────────
-
-
 def test_unused_cluster_gets_ephemeral_autopromote() -> None:
     cluster = {"auto": True, "action": "amussis autofix unused --dry-run"}
     policy = infer_cluster_execution_policy(cluster, detector="unused")
@@ -85,7 +79,6 @@ def test_rust_cluster_gets_planned_only_via_registry() -> None:
 def test_unknown_detector_falls_through_to_string_sniffing() -> None:
     """Old clusters without detector context should still use string sniffing."""
     cluster = {"auto": True, "action": "amussis autofix something --dry-run"}
-    # No detector → falls through to string sniffing
     policy = infer_cluster_execution_policy(cluster, detector="")
     assert policy == EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
 
@@ -102,9 +95,6 @@ def test_manual_planned_only_not_reclassified() -> None:
     assert policy == EXECUTION_POLICY_PLANNED_ONLY
 
 
-# ── Cluster execution status ──────────────────────────────────────
-
-
 def test_auto_cluster_status_unused_is_active() -> None:
     cluster = {"auto": True, "action": "amussis autofix unused --dry-run"}
     status = _auto_cluster_execution_status(cluster, detector="unused")
@@ -116,9 +106,6 @@ def test_auto_cluster_status_rust_is_review() -> None:
     cluster = {"auto": True, "action": "amussis autofix crate-imports --dry-run"}
     status = _auto_cluster_execution_status(cluster, detector="rust_import_hygiene")
     assert status == EXECUTION_STATUS_REVIEW
-
-
-# ── Deferred execution status ─────────────────────────────────────
 
 
 def test_deferred_is_valid_execution_status() -> None:
@@ -135,9 +122,6 @@ def test_infer_deferred_status() -> None:
     assert infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DEFERRED
 
 
-# ── Queue eviction ────────────────────────────────────────────────
-
-
 def test_demoted_cluster_evicted_from_queue_order() -> None:
     """Issue IDs from a demoted auto-cluster should be evicted even after
     sync rewrites the cluster to planned_only/review (the realistic case)."""
@@ -145,8 +129,6 @@ def test_demoted_cluster_evicted_from_queue_order() -> None:
         _evictable_auto_cluster_issue_ids,
     )
 
-    # Realistic post-sync state: Rust cluster was rewritten to review/planned_only
-    # by _sync_auto_clusters BEFORE eviction runs.
     plan = {
         "clusters": {
             "auto/rust-imports": {
@@ -225,7 +207,6 @@ def test_cross_cluster_move_not_evicted() -> None:
         },
     }
     evicted = _evictable_auto_cluster_issue_ids(plan)
-    # shared_id is in an active cluster, so only old_only gets evicted.
     assert evicted == {"old_only"}
 
 
@@ -251,9 +232,6 @@ def test_manual_cluster_member_not_evicted_from_inactive_auto_cluster() -> None:
     }
     evicted = _evictable_auto_cluster_issue_ids(plan)
     assert evicted == {"u2"}
-
-
-# ── explain_queue ──────────────────────────────────────────────────
 
 
 def _make_snapshot(**overrides):
@@ -309,11 +287,9 @@ def test_explain_queue_execute_phase() -> None:
     text = explain_queue(snapshot, plan)
     assert "Mode: execute" in text
     assert "Auto-queued: 1" in text
-    # Should show the persisted cluster name, not the registry detector name.
     assert "auto/unused" in text
     assert "Triage-promoted: 1" in text
     assert "Backlog: 1 objective" in text
-    # Cluster counts are plan-wide, labeled explicitly.
     assert "all scopes" in text
 
 
@@ -377,9 +353,6 @@ def test_explain_queue_scan_phase() -> None:
     assert "amussis scan" in text
 
 
-# ── Stale persisted phase uses item-driven inference ───────────────
-
-
 def test_markdown_output_includes_explanation() -> None:
     """--format md should include the queue_explanation when present."""
     from amussis.app.commands.next.output import render_markdown_for_command
@@ -410,11 +383,7 @@ def test_stale_persisted_phase_falls_back() -> None:
         "plan_start_scores": {"strict": 50.0},
     }
     snapshot = build_queue_snapshot(state, plan=plan)
-    # No execution items means the snapshot should not stay in execute mode.
     assert snapshot.phase != "execute"
-
-
-# ── backlog and next share preamble ────────────────────────────────
 
 
 def test_explain_with_plan_none_still_works() -> None:
@@ -428,7 +397,6 @@ def test_explain_with_plan_none_still_works() -> None:
     text = explain_queue(snapshot, None)
     assert "Mode: execute" in text
     assert "Visible items: 1" in text
-    # No auto/triage lines when plan is None.
     assert "Auto-queued" not in text
     assert "Triage-promoted" not in text
 
@@ -452,9 +420,7 @@ def test_backlog_explain_gets_real_plan() -> None:
             },
         },
     }
-    # Simulate backlog: plan_data=None but explain_plan=real plan.
     text = explain_queue(snapshot, plan)
     assert "Auto-queued: 1" in text
-    # Contrast: plan_data=None loses cluster info.
     text_no_plan = explain_queue(snapshot, None)
     assert "Auto-queued" not in text_no_plan

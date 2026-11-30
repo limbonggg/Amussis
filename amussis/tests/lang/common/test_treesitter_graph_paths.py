@@ -7,8 +7,6 @@ import pytest
 from amussis.languages._framework.treesitter import JS_SPEC, is_available
 from amussis.languages._framework.treesitter.imports.graph import ts_build_dep_graph
 
-# A module-scope ``importorskip`` hid these tests behind a collection skip; a
-# per-test skip keeps them counted and names the missing package.
 pytestmark = pytest.mark.skipif(
     not is_available(),
     reason="tree_sitter_language_pack not installed (grammars come from the pack, not tree_sitter)",

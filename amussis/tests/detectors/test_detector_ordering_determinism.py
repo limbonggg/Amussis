@@ -88,11 +88,6 @@ def _identity_rel(path) -> str:
     return str(path)
 
 
-# ---------------------------------------------------------------------------
-# D1: detect_cross_tool_imports
-# ---------------------------------------------------------------------------
-
-
 def test_cross_tool_entries_tie_on_source_tool_and_file_order_by_target(
     monkeypatch,
 ) -> None:
@@ -198,14 +193,13 @@ def test_cross_tool_detected_set_unchanged_and_order_total(monkeypatch) -> None:
     editor_file = f"{TOOLS_PREFIX}editor/main.ts"
     viewer_file = f"{TOOLS_PREFIX}viewer/main.ts"
     graph = {
-        # Insertion order is deliberately not the output order.
         viewer_file: _graph_entry(imports={f"{TOOLS_PREFIX}editor/helpers.ts"}),
         editor_file: _graph_entry(
             imports=_DescendingSet(
                 {
                     f"{TOOLS_PREFIX}viewer/a.ts",
                     f"{TOOLS_PREFIX}dashboard/b.ts",
-                    f"{TOOLS_PREFIX}editor/self.ts",  # same tool: no violation
+                    f"{TOOLS_PREFIX}editor/self.ts",
                 }
             )
         ),
@@ -213,7 +207,7 @@ def test_cross_tool_detected_set_unchanged_and_order_total(monkeypatch) -> None:
             imports={f"{TOOLS_PREFIX}viewer/aux.ts"}
         ),
         "src/shared/utils.ts": _graph_entry(
-            imports={f"{TOOLS_PREFIX}editor/x.ts"}  # outside tools: ignored
+            imports={f"{TOOLS_PREFIX}editor/x.ts"}
         ),
     }
 
@@ -231,16 +225,14 @@ def test_cross_tool_detected_set_unchanged_and_order_total(monkeypatch) -> None:
     }
     assert len(entries) == len(detected)
     assert counts.violating_edges == 4
-    assert counts.eligible_edges == 5  # the same-tool edge is eligible, not violating
+    assert counts.eligible_edges == 5
     assert [entry["source_tool"] for entry in entries] == [
         "editor",
         "editor",
         "editor",
         "viewer",
     ]
-    # Ordered by file within the tool: aux.ts precedes main.ts.
     assert entries[0]["file"] == f"{TOOLS_PREFIX}editor/aux.ts"
-    # Within main.ts the two tied entries are ordered by target.
     main_entries = [entry for entry in entries if entry["file"] == editor_file]
     assert [entry["target"] for entry in main_entries] == [
         f"{TOOLS_PREFIX}dashboard/b.ts",
@@ -300,18 +292,12 @@ def test_cross_tool_order_is_stable_across_hash_seeds() -> None:
     ]
 
 
-# ---------------------------------------------------------------------------
-# D3: -loc sorts that need a path tie-break
-# ---------------------------------------------------------------------------
-
-
 def test_single_use_equal_loc_orders_by_file(tmp_path) -> None:
     """Two equal-sized single-use files are ordered by path, not insertion."""
     later = _write_lines(tmp_path / "b_util.py")
     earlier = _write_lines(tmp_path / "a_util.py")
     importer = str(tmp_path / "consumer.py")
     graph = {
-        # Reverse alphabetical insertion: pre-fix this is the output order.
         str(later): _graph_entry(importers={importer}, importer_count=1),
         str(earlier): _graph_entry(importers={importer}, importer_count=1),
     }

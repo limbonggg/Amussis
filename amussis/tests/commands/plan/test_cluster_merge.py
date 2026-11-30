@@ -7,9 +7,6 @@ import pytest
 from amussis.engine._plan.operations.cluster import merge_clusters
 from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_clusters():
     """Build a plan with two clusters."""
@@ -41,10 +38,6 @@ def _plan_with_clusters():
     }
     return plan
 
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 class TestMergeClusters:
     def test_merge_moves_issues(self):
@@ -79,7 +72,6 @@ class TestMergeClusters:
     def test_merge_fills_missing_target_metadata(self):
         """When target is missing metadata, source values are copied."""
         plan = _plan_with_clusters()
-        # Remove target metadata
         plan["clusters"]["target-cluster"]["description"] = ""
         plan["clusters"]["target-cluster"]["action_steps"] = []
         plan["clusters"]["target-cluster"]["action"] = None
@@ -106,15 +98,12 @@ class TestMergeClusters:
     def test_merge_deduplicates(self):
         """Issues already in target are not duplicated."""
         plan = _plan_with_clusters()
-        # Add f4 to source too (already in target)
         plan["clusters"]["source-cluster"]["issue_ids"].append("f4")
 
         added, source_ids = merge_clusters(plan, "source-cluster", "target-cluster")
 
         target = plan["clusters"]["target-cluster"]
-        # f4 should appear only once
         assert target["issue_ids"].count("f4") == 1
-        # 3 new (f1, f2, f3) — f4 already existed
         assert added == 3
         assert "f4" in source_ids
 

@@ -96,8 +96,6 @@ def test_update_installed_skill_handles_bundled_content_and_shared_file_write(
     written = target.read_text(encoding="utf-8")
     assert written.startswith("---\nname: amussis\n---\n")
     assert "overlay text" in written
-    # The prose is stderr: `update-skill` has no machine-output channel, so a
-    # wrapper can capture stdout without the status lines landing in it.
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "Updated .agents/skills/amussis/SKILL.md" in captured.err
@@ -178,8 +176,6 @@ def test_update_skill_allows_an_overlay_link_inside_the_project(
 def test_cmd_update_skill_handles_missing_and_unknown_interfaces(monkeypatch, capsys) -> None:
     monkeypatch.setattr(update_skill_cmd_mod, "resolve_interface", lambda _explicit=None: None)
     monkeypatch.setattr(update_skill_cmd_mod, "colorize", lambda text, _style, **_kw: text)
-    # Nothing installed and nothing written: exit 0 would report a successful
-    # install to an agent that ran the first command the README tells it to run.
     with pytest.raises(CommandError) as excinfo:
         update_skill_cmd_mod.cmd_update_skill(argparse.Namespace(interface=None))
     assert excinfo.value.exit_code == EXIT_USAGE

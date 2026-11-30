@@ -18,8 +18,6 @@ from amussis.languages._framework.registry.discovery import load_all
 from amussis.languages._framework.registry import registration as registration_mod
 from amussis.languages._framework.registry import state as registry_state
 
-# ── register_lang ────────────────────────────────────────────
-
 
 def test_languages_module_does_not_re_export_framework_runtime_modules():
     """The public languages module should stay focused on registration APIs."""
@@ -35,10 +33,8 @@ def test_languages_module_does_not_re_export_framework_runtime_modules():
 
 def test_register_lang_adds_to_registry():
     """register_lang decorator registers a class under the given name."""
-    # Use a unique name so we don't collide with real registrations
     test_name = "_test_register_dummy"
     try:
-        # Patch validation since the test module isn't a real lang plugin dir
         with patch.object(lang_mod, "validate_lang_structure"):
 
             @register_lang(test_name)
@@ -59,8 +55,6 @@ def test_register_lang_returns_class_unchanged():
         class OriginalClass:
             pass
 
-        # The decorator validates module structure, which will fail for a
-        # plain class not inside a lang package directory. Patch validation.
         with patch.object(lang_mod, "validate_lang_structure"):
             result = register_lang(test_name)(OriginalClass)
         assert result is OriginalClass
@@ -116,9 +110,6 @@ def test_register_lang_class_accepts_the_structure_validation_seam():
         registry_state.remove(test_name)
 
 
-# ── get_lang ─────────────────────────────────────────────────
-
-
 def test_get_lang_python():
     """get_lang('python') returns a LangConfig for Python."""
     cfg = get_lang("python")
@@ -148,9 +139,6 @@ def test_get_lang_returns_same_instance():
     assert cfg1 is cfg2
 
 
-# ── available_langs ──────────────────────────────────────────
-
-
 def test_available_langs_includes_python_and_typescript():
     """available_langs includes python, typescript, csharp, dart, and gdscript."""
     langs = available_langs()
@@ -167,18 +155,13 @@ def test_available_langs_returns_sorted():
     assert langs == sorted(langs)
 
 
-# ── auto_detect_lang ─────────────────────────────────────────
-
-
 def test_auto_detect_python_project(tmp_path):
     """Project with pyproject.toml auto-detects as python."""
     (tmp_path / "pyproject.toml").write_text("[tool.pytest]\n")
-    # Create at least one .py file so the file count is > 0
     src = tmp_path / "src"
     src.mkdir()
     (src / "main.py").write_text("print('hello')")
 
-    # Patch PROJECT_ROOT to tmp_path for file_finder
     result = auto_detect_lang(tmp_path)
     assert result == "python"
 
@@ -246,9 +229,6 @@ def test_auto_detect_rust_project(tmp_path):
     assert result == "rust"
 
 
-# ── LangConfig basics ───────────────────────────────────────
-
-
 def test_python_config_has_phases():
     """Python config has at least one detector phase."""
     cfg = get_lang("python")
@@ -304,7 +284,6 @@ def test_typescript_config_has_file_finder(tmp_path):
 def test_all_languages_have_valid_default_scan_profile():
     """Each language plugin declares a valid default scan profile."""
     langs = available_langs()
-    # Without this the loop asserts nothing if the registry fails to populate.
     assert langs, "no language plugins registered"
     for lang_name in langs:
         cfg = get_lang(lang_name)
@@ -322,8 +301,6 @@ def test_all_languages_have_shared_core_phase_shape():
     """Every full language keeps shared review/security phases canonical and ordered."""
     langs = available_langs()
     full = [name for name in langs if get_lang(name).integration_depth == "full"]
-    # The loop skips non-full plugins, so an empty or all-generic registry would
-    # make it assert nothing.
     assert full, f"no full-depth language plugins among {langs}"
     for lang_name in full:
         cfg = get_lang(lang_name)
@@ -343,9 +320,6 @@ def test_languages_do_not_expose_legacy_setting_keys():
     for lang_name in langs:
         cfg = get_lang(lang_name)
         assert not hasattr(cfg, "legacy_setting_keys")
-
-
-# ── structural validation ────────────────────────────────────
 
 
 def _write_lang_layout(
@@ -433,11 +407,11 @@ def test_get_lang_rejects_invalid_contract():
                 build_dep_graph=lambda _p: {},
                 entry_patterns=[],
                 barrel_names=set(),
-                phases=[],  # invalid: empty
+                phases=[],
                 fixers={},
-                detect_commands={},  # invalid: empty
-                extract_functions=None,  # invalid: not callable
-                file_finder=None,  # invalid: not callable
+                detect_commands={},
+                extract_functions=None,
+                file_finder=None,
                 detect_markers=["bad.toml"],
                 zone_rules=[],
             )

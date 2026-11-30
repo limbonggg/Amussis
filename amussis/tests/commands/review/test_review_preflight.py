@@ -80,9 +80,6 @@ def _objective_issue(
     }
 
 
-# -- review_rerun_preflight (gate logic) --------------------------------------
-
-
 _QUEUE_CONTEXT = "amussis.app.commands.review.preflight.queue_context"
 
 
@@ -248,7 +245,6 @@ def test_targeted_dimension_does_not_block_own_preparation():
     }
     args = _make_args(dimensions="mid_level_elegance")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        # Should NOT raise — the targeted dimension is the work, not backlog
         review_rerun_preflight(state, args)
 
 
@@ -267,20 +263,16 @@ def test_allowed_when_queue_empty():
     """Preflight passes silently when no open objective items remain."""
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        # Should not raise
         review_rerun_preflight(state, _make_args())
 
 
 def test_phase_parked_objective_items_do_not_block(capsys):
     """Objective items parked behind a phase gate should not block review reruns."""
     state = _state_with_prior_review()
-    # 12 planned objective items, but 0 in current execution phase
     ctx = _mock_queue_context(objective_count=12, execution_count=0)
     with patch(_QUEUE_CONTEXT, return_value=ctx):
-        # Should NOT raise — items are not actionable right now
         review_rerun_preflight(state, _make_args())
 
-    # No error output about blocking
     err = capsys.readouterr().err
     assert "Blocked" not in err
 
@@ -288,13 +280,11 @@ def test_phase_parked_objective_items_do_not_block(capsys):
 def test_force_review_rerun_bypasses_check(capsys):
     """--force-review-rerun skips the queue check entirely."""
     args = _make_args(force_review_rerun=True)
-    # No mock needed — build_work_queue should never be called
     review_rerun_preflight({}, args)
 
     captured = capsys.readouterr()
     assert "--force-review-rerun" in captured.err
     assert "bypassing" in captured.err
-    # Advisory is prose, not payload: stdout stays a clean machine channel.
     assert captured.out == ""
 
 
@@ -413,9 +403,6 @@ def test_blocked_message_no_tip_when_all_targeted_are_scored(capsys):
     assert "Resolve open items" in err
 
 
-# -- per-dimension targeting via --dimensions ----------------------------------
-
-
 def test_targeting_only_unscored_dims_skips_gate():
     """--dimensions targeting only unscored dimensions bypasses the gate."""
     state = {
@@ -425,7 +412,6 @@ def test_targeting_only_unscored_dims_skips_gate():
         }
     }
     args = _make_args(dimensions="logic_clarity")
-    # Gate skipped — no scored dims targeted
     review_rerun_preflight(state, args)
 
 
@@ -488,7 +474,6 @@ def test_targeting_mix_of_scored_and_unscored_blocks_and_suggests(capsys):
     err = capsys.readouterr().err
     assert "naming_quality" in err
     assert "design_coherence" in err
-    # Should suggest targeting only the unscored dimension
     assert "--dimensions logic_clarity" in err
 
 
@@ -516,9 +501,6 @@ def test_no_dimensions_flag_blocks_on_any_scored(capsys):
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=1)):
         with pytest.raises(CommandError):
             review_rerun_preflight(state, _make_args())
-
-
-# -- parse_dimensions ----------------------------------------------------------
 
 
 def test_parse_dimensions_comma_separated():
@@ -555,12 +537,6 @@ def test_parse_dimensions_missing_attr():
     args = SimpleNamespace()
     assert parse_dimensions(args) is None
 
-# -- parse_dimension_list -----------------------------------------------------
-#
-# The packet's ``dimensions``, the prompt section order and the echoed
-# ``--dimensions`` value all derive from this list. Parsing into a ``set`` made
-# them vary between processes for the same command line, so the contract is an
-# ordered list with first-occurrence dedupe.
 
 def test_parse_dimension_list_preserves_cli_order():
     args = SimpleNamespace(dimensions="logic_clarity,naming_quality")
@@ -612,13 +588,6 @@ def test_parse_dimension_list_is_stable_across_processes():
     assert outputs == {"naming_quality,logic_clarity,design_coherence"}
 
 
-# -- validate_requested_dimensions ---------------------------------------------
-#
-# Acceptance must imply resolution: the packet keys its prompt lookup on the
-# requested spelling, so a non-canonical name the door let through would build
-# a batch with no rubric. The CLI path normalises at parse time; these tests
-# pin the direct-caller contract the door implements for itself.
-
 def test_validate_requested_dimensions_refuses_noncanonical_spelling():
     from amussis.intelligence.review.dimensions.parse import validate_requested_dimensions
     from amussis.base.exception_sets import UsageError
@@ -626,7 +595,6 @@ def test_validate_requested_dimensions_refuses_noncanonical_spelling():
     with pytest.raises(UsageError, match="naming_quality"):
         validate_requested_dimensions(["Naming Quality"], lang_name="python")
 
-    # The canonical spelling is accepted.
     validate_requested_dimensions(["naming_quality"], lang_name="python")
 
 
@@ -636,9 +604,6 @@ def test_validate_requested_dimensions_refuses_unscored_canonical_name():
 
     with pytest.raises(UsageError, match="custom_house_style"):
         validate_requested_dimensions(["custom_house_style"], lang_name="python")
-
-
-# -- _scored_dimensions --------------------------------------------------------
 
 
 def test_scored_dimensions_empty_state():
@@ -674,9 +639,6 @@ def test_scored_dimensions_multiple():
     assert _scored_dimensions(state) == ["lc", "nq"]
 
 
-# -- clear_stale_subjective_entries --------------------------------------------
-
-
 def test_clears_stale_entries():
     """Stale markers are removed; dimension keys returned."""
     state = {
@@ -699,10 +661,8 @@ def test_clears_stale_entries():
     assert "needs_review_refresh" not in nq
     assert "stale_since" not in nq
     assert "refresh_reason" not in nq
-    # Score is preserved
     assert nq["score"] == 82.0
 
-    # Non-stale dimension untouched
     lc = state["subjective_assessments"]["logic_clarity"]
     assert lc == {"score": 90.0}
 
@@ -752,7 +712,6 @@ def test_non_dict_assessment_skipped():
     }
     cleared = clear_stale_subjective_entries(state)
     assert cleared == []
-    # Value unchanged
     assert state["subjective_assessments"]["naming_quality"] == 95.0
 
 
@@ -777,11 +736,9 @@ def test_clears_only_targeted_dimensions():
     cleared = clear_stale_subjective_entries(state, dimensions={"naming_quality"})
     assert cleared == ["naming_quality"]
 
-    # naming_quality was cleared
     nq = state["subjective_assessments"]["naming_quality"]
     assert "needs_review_refresh" not in nq
 
-    # logic_clarity was NOT cleared
     lc = state["subjective_assessments"]["logic_clarity"]
     assert lc["needs_review_refresh"] is True
     assert lc["stale_since"] == "2025-02-01T00:00:00+00:00"
@@ -807,12 +764,6 @@ def test_clears_all_when_dimensions_is_none():
     }
     cleared = clear_stale_subjective_entries(state, dimensions=None)
     assert sorted(cleared) == ["logic_clarity", "naming_quality"]
-
-
-# -- Mode gating via mock-based dispatch (entrypoint) --------------------------
-#
-# These tests call cmd_review with patched dependencies and verify that
-# review_rerun_preflight is (or is not) invoked depending on the mode.
 
 
 _PREFLIGHT = "amussis.app.commands.review.cmd.review_rerun_preflight"

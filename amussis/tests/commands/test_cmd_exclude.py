@@ -17,7 +17,6 @@ from amussis.engine._state.schema import empty_state
 from amussis.languages.framework import make_lang_run
 from amussis.languages.python import PythonConfig
 
-# A valid attestation: "not gaming" plus one of "i have actually"/"reviewed".
 ATTEST = "I have actually reviewed the scope and I am not gaming the score"
 
 
@@ -103,8 +102,6 @@ def test_cmd_exclude_marks_config_stale_without_state_changes(
 
     exclude_mod.cmd_exclude(_args(".claude", runtime))
 
-    # The pattern is operator-scoped: `save_config` drops operator-scoped keys,
-    # so the project config never carries it.
     assert "exclude" not in config
     assert config["needs_rescan"] is True
     assert save_state_calls == []
@@ -136,7 +133,6 @@ def test_cmd_exclude_requires_an_attestation(monkeypatch, tmp_path, capsys):
     assert "exclude" not in config
     assert "requires --attest" in captured.err
     assert "not gaming" in captured.err
-    # Nothing was written anywhere: not the project config, not the operator one.
     assert not (tmp_path / "operator.json").exists()
 
 
@@ -173,10 +169,6 @@ def test_cmd_exclude_keeps_the_records_and_the_plan(monkeypatch, tmp_path, capsy
     before = json.loads(state_file.read_text())
     issue_id = next(iter(before["work_items"]))
 
-    # A living plan that still points at the finding. The old code purged it in
-    # the same breath as deleting the record; the plan is the queue the operator
-    # works from, and a scope change no scan has confirmed yet has no business
-    # rewriting it.
     plan_file = state_file.parent / "plan.json"
     plan_file.write_text(
         json.dumps({"queue_order": [issue_id]}, indent=2), encoding="utf-8"
@@ -196,8 +188,6 @@ def test_cmd_exclude_keeps_the_records_and_the_plan(monkeypatch, tmp_path, capsy
     assert plan_file.read_bytes() == plan_before
 
     out = capsys.readouterr().out
-    # The operator is told how many records the pattern covers, not how many
-    # were destroyed.
     assert "1 matching open issue(s) drop out of scope on the next scan" in out
     assert "their records stay in the state until then" in out
     assert "Removed" not in out
@@ -207,7 +197,6 @@ def test_cmd_exclude_does_not_move_the_published_score(monkeypatch, tmp_path):
     """The score may only move when a scan re-measures it."""
     root, state_file = _scanned_state(tmp_path)
     before = json.loads(state_file.read_text())
-    # A fixture that cannot move would make this assertion vacuous.
     assert before["overall_score"] < 100.0
 
     config: dict = {}

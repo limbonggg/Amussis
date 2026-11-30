@@ -130,11 +130,9 @@ def test_load_all_is_idempotent_and_keeps_spec_only_languages():
     assert "typescript" in registered
     assert "luau" in registered
 
-    # `raise_load_errors` is the error surface; with a clean load it must not raise.
     discovery_mod.raise_load_errors()
     assert registry_state.get_load_errors() == {}
 
-    # Loading again is a no-op, not a wipe.
     discovery_mod.load_all()
     assert "luau" in registry_state.all_keys()
 
@@ -201,7 +199,6 @@ def test_user_plugin_discovery_is_direct_child_only(monkeypatch, tmp_path):
     assert not marker.exists(), "a nested plugin must never be executed"
     assert discovery_mod.user_plugins_present(tmp_path) is False
 
-    # Same body, direct child: the loader must execute it and report presence.
     (plugins_dir / "direct_plugin.py").write_text(body, encoding="utf-8")
 
     discovery_mod._load_user_plugins(plugins_dir, failures)
@@ -218,12 +215,6 @@ def test_reset_runtime_state_clears_registry_and_hooks():
     saved_hooks = {
         name: dict(hooks) for name, hooks in registry_state._STATE.hooks.items()
     }
-    # A real reset marks every shipped plugin stale for the next load.  Restore
-    # that set too: leaving 31 real module names marked would make any later
-    # ``clear()`` + ``load_all()`` reload the real packages instead of the
-    # module the test injected, and would sidestep a faked ImportError.
-    # ``getattr`` so a tree without the marker still fails on an assertion
-    # rather than on an AttributeError here.
     stale_modules = getattr(discovery_mod, "_STALE_PLUGIN_MODULES", None)
     saved_stale = set(stale_modules) if stale_modules is not None else set()
 
@@ -235,9 +226,8 @@ def test_reset_runtime_state_clears_registry_and_hooks():
     assert registry_state.all_keys() == []
     assert registry_state.get_hook("python", "test_coverage") is None
     if stale_modules is not None:
-        assert stale_modules  # the reset invalidated the cached plugin bodies
+        assert stale_modules
 
-    # Restore original state so subsequent tests find all languages registered.
     for name, cfg in saved_registry.items():
         registry_state.register(name, cfg)
     registry_state.set_load_attempted(saved_attempted)
@@ -355,7 +345,6 @@ def test_abort_rolls_back_attempted_and_preserves_failures(monkeypatch, tmp_path
         assert registry_state.was_load_attempted() is False
         assert registry_state.is_registered("pkg_good_lang")
 
-        # The next call retries instead of trusting the partial attempt.
         monkeypatch.setattr(discovery_mod, "get_project_root", lambda: tmp_path)
         imported.clear()
         load_all()
@@ -451,37 +440,21 @@ def test_reset_runtime_state_restores_import_time_registrations():
     ``sys.modules`` made the next ``load_all`` re-run only the eight packages
     that expose ``register()``: 23 of 31 languages never came back.
     """
-    # Establish the full catalogue whatever an earlier test left behind: a
-    # reset marks every cached body stale, so the load that follows re-executes
-    # them even in a process where those packages were imported long ago.  A
-    # plain ``load_all()`` here would instead inherit whatever registry state
-    # the previous test restored, and short-circuit.
     discovery_mod.reset_runtime_state()
     discovery_mod.load_all()
     before = set(registry_state.all_keys())
-    # Precondition, and the fail-loud direction: these register only through
-    # their package body, so they are exactly what a stale cache loses.
     assert {"luau", "lua", "ruby"} <= before
     python_module = sys.modules["amussis.languages.python"]
 
     discovery_mod.reset_runtime_state()
     assert registry_state.all_keys() == []
-    # A reset clears; it must not import.  Executing plugin bodies here would
-    # mean running them on a path that is not `load_all`.
     assert sys.modules["amussis.languages.python"] is python_module
 
     discovery_mod.load_all()
     assert set(registry_state.all_keys()) == before
     assert registry_state.get_load_errors() == {}
-    # Hooks come from the same package bodies, so they must return too -- for
-    # both shapes: an explicit ``register()`` (python) and an import-time
-    # ``generic_tool_lang(...)`` (javascript).  A fix that restores the key set
-    # but strands the hooks would pass a keys-only assertion.
     assert registry_state.get_hook("python", "test_coverage") is not None
     assert registry_state.get_hook("javascript", "test_coverage") is not None
-    # The re-execution keeps the module object: dotted resolution goes through
-    # attributes (`languages.python.detectors`), which a replaced object would
-    # lose, and callers hold references across the reset.
     assert sys.modules["amussis.languages.python"] is python_module
     assert python_module.detectors is sys.modules["amussis.languages.python.detectors"]
 
@@ -551,19 +524,15 @@ def test_reset_runtime_state_reloads_plugin_bodies_for_the_next_load(
 
         discovery_mod.reset_runtime_state()
         assert registry_state.all_keys() == []
-        # Clearing is not loading: no body may execute until load_all runs.
         assert len(bodies_run) == 2
 
         load_all()
         assert registry_state.is_registered("pkg_sideeffect_lang")
         assert registry_state.is_registered("pkg_entrypoint_lang")
-        # Both bodies re-ran, so the reset did not leave them cached-but-stale.
         assert bodies_run[2:] == [
             "amussis.languages.pkg_entrypoint",
             "amussis.languages.pkg_sideeffect",
         ]
-        # The marker is spent: a third load short-circuits on the populated
-        # registry instead of re-executing plugin bodies on every call.
         load_all()
         assert len(bodies_run) == 4
     finally:
@@ -634,7 +603,6 @@ def test_plugin_failing_on_unloaded_dependency_gets_one_second_chance(
 
         assert registry_state.is_registered("zzz_lang")
         assert registry_state.is_registered("aaa_lang")
-        # The recovered plugin is not reported as failed: the language works.
         assert set(registry_state.get_load_errors()) == {".mmm_broken"}
         assert attempts == [
             ".aaa_dependent",
@@ -649,8 +617,6 @@ def test_plugin_failing_on_unloaded_dependency_gets_one_second_chance(
         assert any(".mmm_broken" in message for message in warnings)
         assert not any(".aaa_dependent" in message for message in warnings)
 
-        # A completed sweep is still idempotent: no further attempts, so a
-        # broken plugin cannot make every load re-execute it.
         load_all()
         assert len(attempts) == 5
     finally:
@@ -674,9 +640,6 @@ def test_single_plugin_load_after_reset_keeps_the_rest_loadable():
     discovery_mod.reset_runtime_state()
     discovery_mod.load_all()
     before = set(registry_state.all_keys())
-    # Precondition, and the fail-loud direction: these register only through
-    # their package body, so a reset that strands cached bodies loses exactly
-    # them -- and then the marker set under test was never populated either.
     assert {"luau", "lua", "ruby"} <= before
 
     try:
@@ -685,9 +648,6 @@ def test_single_plugin_load_after_reset_keeps_the_rest_loadable():
 
         assert discovery_mod.load_single_plugin("python") is True
         assert registry_state.is_registered("python")
-        # Exactly one marker spent; the sweep still has the rest to re-execute.
-        # ``getattr`` so a tree without the marker fails on the behaviour
-        # asserted below instead of on an AttributeError.
         stale = getattr(discovery_mod, "_STALE_PLUGIN_MODULES", None)
         if stale is not None:
             assert ".python" not in stale
@@ -698,7 +658,6 @@ def test_single_plugin_load_after_reset_keeps_the_rest_loadable():
         assert registry_state.get_load_errors() == {}
         assert not stale
     finally:
-        # Leave a complete catalogue even if an assertion above failed.
         discovery_mod.reset_runtime_state()
         discovery_mod.load_all()
 
@@ -713,7 +672,6 @@ def test_load_all_restores_full_catalogue_after_state_clear():
     relational, not a literal list: every language registered before the
     clear must be registered after it.
     """
-    # Establish the full catalogue whatever an earlier test left behind.
     discovery_mod.reset_runtime_state()
     discovery_mod.load_all()
     before = set(registry_state.all_keys())
@@ -725,6 +683,5 @@ def test_load_all_restores_full_catalogue_after_state_clear():
         discovery_mod.load_all()
         assert set(registry_state.all_keys()) == before
     finally:
-        # Leave a complete catalogue even if an assertion above failed.
         discovery_mod.reset_runtime_state()
         discovery_mod.load_all()

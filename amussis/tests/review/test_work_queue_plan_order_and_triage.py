@@ -65,7 +65,6 @@ def test_queue_build_survives_a_persisted_null_first_seen():
 
     ids = {entry["id"] for entry in queue["items"]}
     assert "smells::src/a.py::x" in ids
-    # A corrupt timestamp is not "new": it must not be ranked as freshly added.
     assert "smells::src/a.py::x" not in new_item_ids(state)
 
 
@@ -85,9 +84,6 @@ def test_triage_stage_count_includes_only_open_review_work_items():
 
     assert [item["id"] for item in items] == ["triage::observe"]
     assert items[0]["detail"]["total_review_issues"] == 2
-
-
-# ── Cluster collapse ─────────────────────────────────────
 
 
 @pytest.mark.parametrize("auto", [True, False])
@@ -112,7 +108,6 @@ def test_collapse_clusters_preserves_order(auto):
         "user_modified": False,
     }
 
-    # Place a non-cluster item first, then the two cluster members
     items = [
         {"id": "other", "kind": "issue", "detector": "structural",
          "confidence": "medium", "detail": {}},
@@ -123,12 +118,10 @@ def test_collapse_clusters_preserves_order(auto):
     ]
 
     result = collapse_clusters(items, plan)
-    # Non-cluster item stays at position 0
     assert result[0]["id"] == "other"
-    # Cluster meta-item appears at position 1 (where first member was)
     assert result[1]["kind"] == "cluster"
     assert result[1]["id"] == "auto/unused"
-    assert len(result) == 2  # other + cluster
+    assert len(result) == 2
 
 
 def test_collapse_manual_clusters_respects_explicit_queue_order():
@@ -138,8 +131,6 @@ def test_collapse_manual_clusters_respects_explicit_queue_order():
     plan = {
         "queue_order": ["first-1", "first-2", "later-1", "later-2"],
         "clusters": {
-            # Deliberately inserted first even though it was reordered behind
-            # ``first`` in the execution queue.
             "later": {
                 "auto": False,
                 "issue_ids": ["later-1", "later-2"],
@@ -163,9 +154,6 @@ def test_collapse_manual_clusters_respects_explicit_queue_order():
     result = collapse_clusters(items, plan)
 
     assert [item["id"] for item in result] == ["first", "later", "other"]
-
-
-# -- Plan-ordered subjective items surface despite objective backlog --------
 
 
 def test_plan_ordered_stale_subjective_gated_with_objective_backlog():
@@ -199,15 +187,12 @@ def test_plan_ordered_stale_subjective_gated_with_objective_backlog():
         }
     }
 
-    # Without an explicit queue, pre-triage objective work still blocks stale
-    # subjective review items from surfacing.
     queue_no_plan = build_work_queue(state, count=None, include_subjective=True)
     subj_no_plan = [
         i["id"] for i in queue_no_plan["items"] if i["id"].startswith("subjective::")
     ]
     assert subj_no_plan == []
 
-    # With plan that includes the stale dim in queue_order: still gated
     plan = empty_plan()
     plan["queue_order"] = [
         "subjective::naming_quality",
@@ -227,7 +212,6 @@ def test_plan_ordered_stale_subjective_gated_with_objective_backlog():
     subj_with_plan = [
         i["id"] for i in queue_with_plan["items"] if i["id"].startswith("subjective::")
     ]
-    # Stale subjective items gated by lifecycle filter even with plan ordering
     assert len(subj_with_plan) == 0
 
 
@@ -427,12 +411,6 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
     }
 
     plan = empty_plan()
-    # Reconcile queues stale dimensions (non-deferrable), so the postflight
-    # plan carries the dimension alongside the workflow gates. Phases are
-    # queue-backed: an unqueued partition must not drive the phase. The
-    # queued gates are phase transitions (served only in their own phases),
-    # so assessment serves the queued dimension alone; implicit execute
-    # stays off — the unqueued smells remain backlog.
     plan["queue_order"] = [
         "workflow::communicate-score",
         "workflow::create-plan",
@@ -732,7 +710,6 @@ def test_unplanned_objective_items_dont_block_postflight():
         }
     }
 
-    # Plan has one tracked objective — simulates post-triage state
     plan = empty_plan()
     plan["plan_start_scores"] = {"strict": 75.0}
     plan["queue_order"] = ["smells::src/a.py::planned"]
@@ -750,12 +727,8 @@ def test_unplanned_objective_items_dont_block_postflight():
         ),
     )
     ids = [item["id"] for item in queue["items"]]
-    # Only planned item appears — unplanned item does NOT block
     assert ids == ["smells::src/a.py::planned"]
     assert "smells::src/b.py::unplanned" not in ids
-
-
-# ── Lifecycle filter runs after plan_presort ───────────
 
 
 def test_skipped_objective_items_dont_block_subjective():
@@ -789,7 +762,6 @@ def test_skipped_objective_items_dont_block_subjective():
         }
     }
 
-    # Skip ALL objective issues in the plan
     plan = empty_plan()
     plan["queue_order"] = [
         "subjective::naming_quality",
@@ -812,15 +784,9 @@ def test_skipped_objective_items_dont_block_subjective():
         state, count=None, include_subjective=True, plan=plan,
     )
     ids = [i["id"] for i in queue["items"]]
-    # All objective items skipped → lifecycle filter sees no objective work
-    # → but deferred disposition precedes subjective in lifecycle
     assert "workflow::deferred-disposition" in ids
-    # Subjective items are gated behind deferred disposition
     subj_ids = [i for i in ids if i.startswith("subjective::")]
     assert len(subj_ids) == 0
-
-
-# ── Wontfix / resolved issues excluded (#193) ──────────
 
 
 def test_wontfixed_issues_excluded_from_queue():
@@ -849,8 +815,8 @@ def test_wontfixed_issues_excluded_from_queue():
     ids = {item["id"] for item in queue["items"]}
     assert "a" in ids
     assert "d" in ids
-    assert "b" not in ids  # wontfix excluded
-    assert "c" not in ids  # fixed excluded
+    assert "b" not in ids
+    assert "c" not in ids
 
 
 def test_wontfixed_issues_excluded_with_plan():
@@ -875,9 +841,6 @@ def test_wontfixed_issues_excluded_with_plan():
     assert "d" in ids
     assert "b" not in ids
     assert "c" not in ids
-
-
-# ── Triage lifecycle ordering ────────────────────────────────
 
 
 def test_triage_stages_hidden_during_initial_reviews():
@@ -906,8 +869,6 @@ def test_triage_stages_hidden_during_initial_reviews():
         "naming_quality": {"score": 0.0, "placeholder": True}
     }
 
-    # Inject a triage stage and a workflow action into queue_order so they
-    # would appear if the lifecycle filter didn't hide them.
     plan = {
         "queue_order": [
             "triage::observe",
@@ -919,7 +880,6 @@ def test_triage_stages_hidden_during_initial_reviews():
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
     ids = [item["id"] for item in queue["items"]]
 
-    # Only initial review visible — triage and workflow hidden
     assert ids == ["subjective::naming_quality"]
 
 
@@ -1017,9 +977,6 @@ def test_fresh_under_target_postflight_review_preempts_persisted_workflow() -> N
             "placeholder": False,
         }
     }
-    # Reconcile queues the fresh postflight review (the boundary queues
-    # under-target dimensions), so the plan tracks it next to the workflow
-    # gates; execution serves exactly the live queue.
     plan = {
         "queue_order": [
             "workflow::communicate-score",

@@ -80,10 +80,6 @@ def test_ensure_parser_handles_init_failure(monkeypatch) -> None:
         "_get_parser",
         lambda _grammar: (_ for _ in ()).throw(RuntimeError("boom")),
     )
-    # A missing grammar must escape as ``GrammarUnavailable`` rather than
-    # returning False: ``False`` read as "nothing to compute", so the structural
-    # phase scored files it never parsed as clean. The payload names the grammar
-    # and keeps the original cause, so the coverage warning is actionable.
     with pytest.raises(GrammarUnavailable) as excinfo:
         shared_mod._ensure_parser(cache, spec)
     assert excinfo.value.grammar == "go"

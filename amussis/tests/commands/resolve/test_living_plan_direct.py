@@ -102,7 +102,7 @@ def test_update_living_plan_after_resolve_fixed_flow(monkeypatch, capsys) -> Non
     assert ctx.cluster_completed is True
     assert "step complete" in out
     assert "Plan updated: 1 item(s)" in out
-    assert calls.count("log") == 2  # resolve + cluster_done
+    assert calls.count("log") == 2
     assert "add" in calls and "clear" in calls and "save" in calls
 
 

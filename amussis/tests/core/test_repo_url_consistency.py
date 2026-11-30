@@ -29,11 +29,6 @@ UPDATE_SKILL_CMD = PACKAGE_ROOT / "app" / "commands" / "update_skill" / "cmd.py"
 NARRATIVE_CONSTANTS = PACKAGE_ROOT / "intelligence" / "narrative" / "_constants.py"
 RELEASE_NOTES_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
-# A link to *this* project on GitHub, in the web form or the raw form.  The
-# repository name has to be this project's own name, so links to third-party
-# projects (``github.com/kucherenko/jscpd``) never match.  GitHub paths are
-# case-insensitive, so the canonical spelling (``Amussis``) and a lowercase
-# spelling must both be checked rather than only the spelling used today.
 _SELF_REFERENCE = re.compile(
     r"https://(?:github\.com|raw\.githubusercontent\.com)/"
     r"(?P<owner>[A-Za-z0-9._-]+)/(?i:amussis)(?=/|\b)"
@@ -159,8 +154,6 @@ def test_update_skill_installs_bundled_overlays_and_downloads_nothing() -> None:
             "out of the installed package, never fetched"
         )
 
-    # The bundled directory is what `make sync-docs` repopulates, so the
-    # resource package the constant names must actually hold the documents.
     bundled = PACKAGE_ROOT / "data" / "global"
     assert (bundled / "SKILL.md").is_file(), "the base skill document must ship"
     for overlay in ("AMP.md", "CLAUDE.md", "CODEX.md", "COPILOT.md", "CURSOR.md",

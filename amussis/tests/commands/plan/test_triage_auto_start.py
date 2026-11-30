@@ -15,9 +15,6 @@ from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_IDS, TRIAGE_STAGE_IDS
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
     issues = {}
@@ -92,15 +89,10 @@ def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
     monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
-
 class TestAutoStartTriage:
     def test_observe_auto_starts_triage(self, monkeypatch, capsys):
         """When no triage stages in queue, --stage observe auto-starts then blocks on strategize."""
         plan = empty_plan()
-        # No triage stage IDs in queue_order
         assert not any(sid in plan.get("queue_order", []) for sid in TRIAGE_IDS)
 
         state = _state_with_issues("r1", "r2", "r3", "r4", "r5")
@@ -112,8 +104,6 @@ class TestAutoStartTriage:
             "and some architectural coupling between components."
         )
         args = _fake_args(stage="observe", report=long_report)
-        # Auto-start succeeded, then the strategize predecessor gate refused: a
-        # raised exit-3 blocker whose reason travels on the exception.
         with pytest.raises(PlanGateBlockedError) as excinfo:
             triage_mod.cmd_plan_triage(args)
 
@@ -121,13 +111,10 @@ class TestAutoStartTriage:
         assert "Cannot observe: strategize stage not complete." in str(excinfo.value)
         assert "amussis plan triage --stage strategize" in str(excinfo.value)
 
-        # All triage stage IDs should now be in queue
         assert all(sid in plan.get("queue_order", []) for sid in TRIAGE_STAGE_IDS)
-        # Observe remains blocked until strategize runs
         stages = plan.get("epic_triage_meta", {}).get("triage_stages", {})
         assert "observe" not in stages
         out = capsys.readouterr().out
-        # The refusal is NOT stdout prose any more.
         assert "cannot observe" not in out.lower()
         assert "strategize stage not complete" not in out
 
@@ -148,7 +135,6 @@ class TestAutoStartTriage:
 
         assert excinfo.value.exit_code == 3
         out = capsys.readouterr().out
-        # The start notice stays on stdout; only the refusal moved to stderr.
         assert "auto-started" in out.lower()
         assert "Planning mode auto-started (7 stages queued)." in out
         assert "Cannot observe" not in out
@@ -208,10 +194,8 @@ class TestAutoStartTriage:
 
         out = capsys.readouterr().out
         assert "auto-started" not in out.lower()
-        # No duplicate stage IDs
         for sid in TRIAGE_STAGE_IDS:
             assert plan["queue_order"].count(sid) == 1
-        # Stage should be recorded
         stages = plan.get("epic_triage_meta", {}).get("triage_stages", {})
         assert "observe" in stages
 

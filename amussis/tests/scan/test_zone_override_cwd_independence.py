@@ -44,8 +44,6 @@ from amussis.languages.python import PythonConfig
 
 OVERRIDES = {"src/real.py": "vendor"}
 
-# A valid attestation: "not gaming" plus one of "i have actually"/"reviewed".
-# `zone set ... test` is gated because TEST is excluded from scoring.
 ATTEST = "I have actually reviewed the file and I am not gaming the score"
 
 @pytest.fixture
@@ -68,20 +66,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def _python_run():
     return make_lang_run(PythonConfig())
 
-# ---------------------------------------------------------------------------
-# engine/planning/scan.py — the scan-time zone map
-# ---------------------------------------------------------------------------
 
 def test_zone_override_wins_when_scan_runs_from_foreign_cwd(project, monkeypatch):
     monkeypatch.chdir(project.outside)
-    # Same construction as _generate_issues_from_lang: discovery keys in,
-    # zone map out.
     run = _python_run()
     _build_zone_map(project.root, run, OVERRIDES)
 
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    # Files the override does not name keep their rule-derived zone.
     assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
 
 def test_zone_override_wins_when_scan_runs_from_project_subdirectory(project, monkeypatch):
@@ -106,8 +98,6 @@ def test_scan_drops_findings_in_overridden_vendor_file_from_foreign_cwd(
     project, monkeypatch
 ):
     monkeypatch.chdir(project.outside)
-    # End to end: a real generate_issues pass from a foreign CWD must classify
-    # the overridden file as vendor and therefore skip its findings.
     def _phase(_path: Path, _lang: object):
         issue = state_mod.make_issue(
             "unused",
@@ -133,9 +123,6 @@ def test_scan_drops_findings_in_overridden_vendor_file_from_foreign_cwd(
     assert issues == []
     assert potentials == {"unused": 1}
 
-# ---------------------------------------------------------------------------
-# app/commands/zone.py — the show path
-# ---------------------------------------------------------------------------
 
 def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     project, monkeypatch, capsys
@@ -165,14 +152,8 @@ def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     assert "vendor (2 files)" in out
     assert "../" not in out
 
-# ---------------------------------------------------------------------------
-# app/commands/zone.py — user-supplied paths keep CWD semantics
-# ---------------------------------------------------------------------------
 
 def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
-    # The user stands in ``root/sub`` and names the file next to them. The
-    # stored key must be that file's project-relative path (sub/helper.py),
-    # not a project-root-anchored spelling (helper.py, a different file).
     monkeypatch.chdir(project.sub)
     saved: list[dict] = []
     monkeypatch.setattr(
@@ -199,8 +180,6 @@ def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
     assert envelope["projects"][project_key] == {"sub/helper.py": "test"}
     assert envelope["global"] == {}
 
-    # And the stored key is exactly what discovery yields for that file, so the
-    # override applies on the next scan regardless of the scan CWD.
     stored = read_zone_overrides(envelope, project_root=project.root).effective
     run = _python_run()
     _build_zone_map(project.root, run, stored)

@@ -53,14 +53,7 @@ from amussis.engine._plan.persistence import plan_path_for_state, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child imports this
-#: checkout rather than whatever ``amussis`` happens to be installed.
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-# ---------------------------------------------------------------------------
-# Direct calls: the boundary where the exit code is decided.
-# ---------------------------------------------------------------------------
 
 
 def _packet_request(dimensions: str) -> LoadOrPreparePacketRequest:
@@ -200,8 +193,6 @@ def test_blocked_scan_gate_is_a_gate_refusal(monkeypatch, capsys) -> None:
     assert excinfo.value.exit_code == EXIT_BLOCKED
     message = excinfo.value.message
     assert "Scan gate: BLOCKED" in message
-    # The remedy has to survive the move to stderr, or the refusal is a dead
-    # end for the operator.
     assert "amussis scan" in message
     assert capsys.readouterr().out == ""
 
@@ -286,11 +277,6 @@ def test_preflight_docstring_names_the_exit_code_it_emits() -> None:
     assert {int(code) for code in re.findall(r"code (\d+)", doc)} == {EXIT_BLOCKED}
 
 
-# ---------------------------------------------------------------------------
-# The CLI as a wrapper sees it: real process, real exit code, real streams.
-# ---------------------------------------------------------------------------
-
-
 def _scanned_project(tmp_path: Path) -> Path:
     """A Python project with a scan recorded and a plan cycle with no new scan.
 
@@ -312,8 +298,6 @@ def _scanned_project(tmp_path: Path) -> Path:
     (state_dir / "state-python.json").write_text(json.dumps(state), encoding="utf-8")
 
     plan = empty_plan()
-    # The cycle started at scan 0 and no scan has run since, so the scan gate
-    # is closed -- the state the refusal cases need.
     plan["scan_count_at_plan_start"] = 0
     save_plan(plan, plan_path_for_state(state_dir / "state-python.json"))
     return root
@@ -424,5 +408,4 @@ def test_plan_triage_unknown_only_stage_exits_2(tmp_path: Path) -> None:
 
     assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
     assert "Unknown stage" in result.stderr
-    # The refusal belongs on stderr; stdout must not carry the prose.
     assert "Unknown stage" not in result.stdout

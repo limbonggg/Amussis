@@ -88,18 +88,15 @@ def test_holistic_cache_update_and_resolution_helpers(monkeypatch) -> None:
     assert state["review_cache"]["holistic"]["issue_count"] == 1
     assert holistic_cache_mod._resolve_total_files(state, "python") == 2
 
-    # resolve_holistic_coverage_issues marks dimension-level issues fixed for assessed dims
     diff = {"auto_resolved": 0}
     holistic_cache_mod.resolve_holistic_coverage_issues(
         state,
         diff,
         utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
     )
-    # naming_quality is assessed, so its issue should be resolved
     assert diff["auto_resolved"] == 1
     assert state["work_items"]["subjective_review::.::naming_quality"]["status"] == "fixed"
 
-    # resolve_reviewed_file_coverage_issues is now a no-op
     diff = {"auto_resolved": 0}
     holistic_cache_mod.resolve_reviewed_file_coverage_issues(
         state,
@@ -636,7 +633,6 @@ def test_dimension_contexts_are_capped_at_packet_and_prompt_level() -> None:
     assert len(packet_ctx["insights"]) == cap
     assert packet_ctx["insights_omitted"] == 8
     assert packet_ctx["insight_count"] == cap + 8
-    # Full descriptions stay packet-level; only the count is trimmed.
     assert packet_ctx["insights"][0]["description"] == "detail 8"
 
     batch_ctx = payload["investigation_batches"][0]["dimension_contexts"][
@@ -646,5 +642,4 @@ def test_dimension_contexts_are_capped_at_packet_and_prompt_level() -> None:
     assert batch_ctx["insights_omitted"] == 8
     assert batch_ctx["insight_count"] == cap + 8
 
-    # The live state is never mutated: import and strength backfill still see it.
     assert len(state["dimension_contexts"]["naming_quality"]["insights"]) == cap + 8

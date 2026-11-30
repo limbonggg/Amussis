@@ -18,9 +18,6 @@ from amussis.engine._plan.triage.validation.enrich_checks import (
 )
 
 
-# ---------- Path validation ----------
-
-
 def _plan_with_steps(steps: list[dict], cluster_name: str = "test-cluster") -> dict:
     return {
         "clusters": {
@@ -537,9 +534,6 @@ def test_steps_with_bad_paths_tries_alternate_after_candidate_failure(
         assert _steps_with_bad_paths(plan, tmp_path) == []
 
 
-# ---------- Effort tags ----------
-
-
 def test_steps_without_effort_all_tagged() -> None:
     """Steps with effort tags should not be flagged."""
     plan = _plan_with_steps([
@@ -570,9 +564,6 @@ def test_steps_without_effort_invalid_tag() -> None:
     plan = _plan_with_steps([{"title": "step 1", "effort": "huge"}])
     result = _steps_without_effort(plan)
     assert len(result) == 1
-
-
-# ---------- Cross-cluster file overlap ----------
 
 
 def test_cluster_file_overlaps_detected() -> None:
@@ -632,9 +623,6 @@ def test_cluster_file_overlaps_auto_excluded() -> None:
     assert result == []
 
 
-# ---------- Dependency field ----------
-
-
 def test_depends_on_persisted(monkeypatch, capsys, tmp_path: Path) -> None:
     """--depends-on should persist on cluster dict."""
     from amussis.app.commands.plan.cluster import dispatch as cluster_handlers
@@ -689,9 +677,6 @@ def test_depends_on_invalid_cluster(monkeypatch, capsys) -> None:
         cluster_handlers._cmd_cluster_update(args)
     captured = capsys.readouterr()
     assert captured.out == ""
-
-
-# ---------- Effort on steps ----------
 
 
 def test_effort_persisted_add_step(monkeypatch, capsys) -> None:
@@ -757,9 +742,6 @@ def test_effort_persisted_update_step(monkeypatch, capsys) -> None:
     assert steps[0]["detail"] == "New detail"
 
 
-# ---------- Step title length cap ----------
-
-
 def test_long_title_warning(monkeypatch, capsys) -> None:
     """Long step title should trigger warning."""
     from amussis.app.commands.plan.cluster import dispatch as cluster_handlers
@@ -820,9 +802,6 @@ def test_short_title_no_warning(monkeypatch, capsys) -> None:
     assert "Warning" not in captured.out
 
 
-# ---------- Issue refs on steps ----------
-
-
 def test_issue_refs_persisted_add_step(monkeypatch, capsys) -> None:
     """--issue-refs should persist on new step."""
     from amussis.app.commands.plan.cluster import dispatch as cluster_handlers
@@ -850,9 +829,6 @@ def test_issue_refs_persisted_add_step(monkeypatch, capsys) -> None:
     cluster_handlers._cmd_cluster_update(args)
     steps = test_plan["clusters"]["cluster-a"]["action_steps"]
     assert steps[0]["issue_refs"] == ["review::a::b", "review::c::d"]
-
-
-# ---------- New validation functions ----------
 
 
 def test_steps_missing_issue_refs() -> None:
@@ -938,9 +914,6 @@ def test_steps_referencing_skipped_issues_clean() -> None:
     assert result == []
 
 
-# ---------- Directory scatter detection ----------
-
-
 def test_directory_scatter_detected() -> None:
     """Cluster with steps spanning 5+ directories should be flagged."""
     from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_directory_scatter
@@ -971,9 +944,6 @@ def test_directory_scatter_not_flagged_few_dirs() -> None:
     ])
     result = _clusters_with_directory_scatter(plan)
     assert result == []
-
-
-# ---------- High step-to-issue ratio ----------
 
 
 def test_high_step_ratio_detected() -> None:
@@ -1035,9 +1005,6 @@ def test_high_step_ratio_skips_small_clusters() -> None:
     assert result == []
 
 
-# ---------- Auto-start preserves stage data ----------
-
-
 def test_auto_start_preserves_existing_stages(monkeypatch, capsys) -> None:
     """Auto-start in stage commands should NOT clear existing triage_stages."""
     import amussis.app.commands.plan.triage.stages.observe as observe_flow
@@ -1047,7 +1014,7 @@ def test_auto_start_preserves_existing_stages(monkeypatch, capsys) -> None:
         "reflect": {"report": "strategy", "confirmed_at": "2026-01-01"},
     }
     test_plan = {
-        "queue_order": [],  # empty = has_triage_in_queue returns False
+        "queue_order": [],
         "epic_triage_meta": {"triage_stages": dict(existing_stages)},
         "clusters": {},
         "execution_log": [],
@@ -1081,26 +1048,17 @@ def test_auto_start_preserves_existing_stages(monkeypatch, capsys) -> None:
             pass
 
     args = argparse.Namespace(report="x" * 200, stage="observe")
-    # Auto-start runs first, then the strategize predecessor gate refuses by
-    # raising; nothing about the refusal may have rewritten the stage records.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         observe_flow._cmd_stage_observe(args, services=FakeServices())
 
     assert excinfo.value.exit_code == 3
     assert "Cannot observe: strategize stage not complete." in str(excinfo.value)
-    # The refusal went on the exception, not to stdout.
     assert "Cannot observe" not in capsys.readouterr().out
 
-    # The key assertion: existing stages should be preserved
     meta = test_plan["epic_triage_meta"]
     assert "observe" in meta["triage_stages"]
     assert "reflect" in meta["triage_stages"]
-    # The OLD confirmed observe should still be there (or overwritten by new observe,
-    # but NOT wiped to empty dict)
     assert meta["triage_stages"] != {}
-
-
-# ---------- Orphaned cluster detection ----------
 
 
 def test_orphaned_cluster_detected() -> None:
@@ -1136,7 +1094,7 @@ def test_orphaned_cluster_detected() -> None:
     }
     state = {"issues": {"review::a::b": {"status": "open", "detector": "review"}}}
     ok, msg = validate_stage("organize", plan, state, Path("/tmp"))
-    assert ok  # advisory, not blocking
+    assert ok
     assert "orphaned-cluster" in msg.lower()
 
 

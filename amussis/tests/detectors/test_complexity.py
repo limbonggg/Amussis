@@ -24,12 +24,8 @@ def _file_finder_for(*paths):
     return finder
 
 
-# ── Basic pattern matching ───────────────────────────────────
-
-
 def test_single_pattern_above_threshold(tmp_path):
     """File with many pattern matches scores above threshold."""
-    # Create a file with 60 lines, 20 of which match the pattern
     lines = ["if True:\n"] * 20 + ["x = 1\n"] * 40
     content = "".join(lines)
     fp = _write_file(tmp_path, "big.py", content)
@@ -45,7 +41,7 @@ def test_single_pattern_above_threshold(tmp_path):
     assert total == 1
     assert len(entries) == 1
     assert entries[0]["file"] == fp
-    assert entries[0]["score"] == 15  # (20 - 5) * 1
+    assert entries[0]["score"] == 15
     assert "20 conditionals" in entries[0]["signals"][0]
 
 
@@ -83,9 +79,6 @@ def test_min_loc_filter(tmp_path):
     )
     assert total == 1
     assert len(entries) == 0
-
-
-# ── Compute-based signals ───────────────────────────────────
 
 
 def test_compute_signal(tmp_path):
@@ -127,7 +120,6 @@ def test_compute_signal_with_threshold(tmp_path):
 
     entries, _ = detect_complexity(tmp_path, signals, finder, threshold=15, min_loc=10)
     assert len(entries) == 1
-    # excess = max(0, 20 - 10) = 10; score = 10 * 2 = 20
     assert entries[0]["score"] == 20
 
 
@@ -181,9 +173,6 @@ def test_unexpected_signal_exceptions_propagate(tmp_path):
         detect_complexity(tmp_path, signals, finder, threshold=1, min_loc=10)
 
 
-# ── Multiple signals ─────────────────────────────────────────
-
-
 def test_multiple_signals_combine_scores(tmp_path):
     """Multiple signals combine into a single score per file."""
     lines = ["if True:\n", "for x in y:\n"] * 20 + ["x = 1\n"] * 20
@@ -197,20 +186,13 @@ def test_multiple_signals_combine_scores(tmp_path):
 
     entries, _ = detect_complexity(tmp_path, signals, finder, threshold=1, min_loc=10)
     assert len(entries) == 1
-    # ifs: (20 - 5) * 1 = 15
-    # loops: (20 - 5) * 2 = 30
     assert entries[0]["score"] == 45
     assert len(entries[0]["signals"]) == 2
 
 
-# ── Sorting ──────────────────────────────────────────────────
-
-
 def test_entries_sorted_by_score_descending(tmp_path):
     """Returned entries are sorted highest score first."""
-    # File A: high score
     fa = _write_file(tmp_path, "a.py", "".join(["if True:\n"] * 30 + ["x = 1\n"] * 30))
-    # File B: moderate score
     fb = _write_file(tmp_path, "b.py", "".join(["if True:\n"] * 20 + ["x = 1\n"] * 40))
 
     signals = [ComplexitySignal(name="ifs", pattern=r"^if\b", weight=1, threshold=5)]
@@ -223,9 +205,6 @@ def test_entries_sorted_by_score_descending(tmp_path):
     assert len(entries) == 2
     assert entries[0]["score"] >= entries[1]["score"]
     assert entries[0]["file"] == fa
-
-
-# ── Edge cases ───────────────────────────────────────────────
 
 
 def test_unreadable_file_is_skipped(tmp_path):

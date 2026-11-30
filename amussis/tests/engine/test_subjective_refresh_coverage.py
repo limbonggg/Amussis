@@ -103,7 +103,6 @@ def test_real_postflight_scan_expires_all_previous_partial_imports(
 
 def test_current_trusted_import_does_not_cover_an_unimported_dimension() -> None:
     state, plan = _partial_imports()
-    # Identical timestamps are not evidence that an unrelated dimension was covered.
     state["subjective_assessments"]["naming_quality"]["assessed_at"] = SECOND
 
     assert _queued_dimensions(state, plan) == {"naming_quality"}
@@ -134,7 +133,6 @@ def test_other_staleness_still_requires_review(reason: str) -> None:
 
 def test_review_import_can_cross_a_clock_second() -> None:
     state, plan = _partial_imports()
-    # Storing the assessment and appending the audit are separate clock reads.
     state["assessment_import_audit"][0]["timestamp"] = "2026-03-13T04:10:01+00:00"
 
     assert _queued_dimensions(state, plan) == set()
@@ -218,7 +216,6 @@ def test_import_audit_records_only_payload_dimensions_and_exact_revisions(
     state, plan = _partial_imports()
     state["assessment_import_audit"] = []
     state["scan_history"] = []
-    # A later clock read must not lose the actual assessment revision.
     monkeypatch.setattr(
         "amussis.app.commands.review.importing.cmd.utc_now",
         lambda: "2026-03-13T04:12:01+00:00",
@@ -244,5 +241,4 @@ def test_import_audit_records_only_payload_dimensions_and_exact_revisions(
         }
         assert state["assessment_import_audit"][-1]["scan_timestamp"] == timestamp
 
-    # These imports do not share timestamps with the legacy log entries.
     assert _queued_dimensions(state, plan) == set()

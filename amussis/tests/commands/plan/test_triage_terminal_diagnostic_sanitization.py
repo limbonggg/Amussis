@@ -100,9 +100,6 @@ def test_confirm_observe_sanitizes_persisted_dimension_name(capsys) -> None:
     }
     services = SimpleNamespace(append_log_entry=_noop, save_plan=_noop)
 
-    # The summary is printed first; the missing attestation then refuses on the
-    # exception channel, so the sanitized row must still reach stdout and the
-    # refusal text must not.
     with pytest.raises(TriageValidationError) as excinfo:
         confirmations_basic.confirm_observe(
             argparse.Namespace(),
@@ -113,7 +110,6 @@ def test_confirm_observe_sanitizes_persisted_dimension_name(capsys) -> None:
         )
 
     assert excinfo.value.exit_code == 2
-    # The refusal is the missing-attestation one, not an unrelated gate.
     assert '--confirm observe --attestation "I have thoroughly reviewed..."' in str(excinfo.value)
     output = capsys.readouterr().out
     _assert_inline_stdout_safe(output)
@@ -213,7 +209,6 @@ def test_finalize_confirmation_sanitizes_plan_derived_validation_error(capsys) -
         )
 
     assert excinfo.value.exit_code == 2
-    # The refusal carries the same sanitized text stdout used to carry.
     _assert_inline_stdout_safe(str(excinfo.value))
     assert HOSTILE not in str(excinfo.value)
     assert capsys.readouterr().out == ""
@@ -514,8 +509,6 @@ def test_observe_evidence_diagnostics_preserve_canonical_multiline(
         )
 
     if blocking:
-        # A blocking evidence failure is a refusal now: the canonical bytes
-        # ride the exception (exit 2) and nothing reaches stdout.
         with pytest.raises(TriageValidationError) as excinfo:
             _record_observe()
 
@@ -527,7 +520,6 @@ def test_observe_evidence_diagnostics_preserve_canonical_multiline(
         assert saved == []
         assert "observe" not in plan["epic_triage_meta"]["triage_stages"]
     else:
-        # An advisory warning is not a refusal: it stays on stdout, exit 0.
         _record_observe()
 
         output = capsys.readouterr().out
@@ -773,8 +765,6 @@ def test_reflect_attestation_error_keeps_canonical_multiline(capsys) -> None:
         )
 
     assert excinfo.value.exit_code == 2
-    # The refusal keeps the canonical multiline layout byte-for-byte, and it
-    # no longer reaches stdout with the "\n  " print prefix.
     assert str(excinfo.value) == expected
     assert capsys.readouterr().out == ""
     assert dimensions == ["dim_one", "dim_two"]
@@ -836,8 +826,6 @@ def test_confirm_stage_keeps_canonical_multiline_attestation_error(capsys) -> No
         )
 
     assert excinfo.value.exit_code == 2
-    # The canonical multiline layout survives the channel change byte-for-byte;
-    # only the stdout "  " print prefix does not.
     assert str(excinfo.value) == expected
     assert capsys.readouterr().out == ""
 
@@ -1109,23 +1097,11 @@ def test_completion_cycle_message_sanitizes_cluster_name_and_keeps_plan_raw(
     ) == (False, "Cluster canonical depends on itself.")
 
 
-# ---------------------------------------------------------------------------
-# The refusal channel carries the whole control-sequence class, not one form
-# ---------------------------------------------------------------------------
-
-#: Every escape class the delta's CSI-only stripper missed, in one captured
-#: block: OSC (``\x1b]…\x07``), Fe (``\x1bM``), the save/restore cursor pair
-#: (``\x1b7``/``\x1b8``), charset selection (``\x1b(B``), a lone ESC, DEL, C1, a
-#: bidi override and a bare CR. A CSI-only regex leaves all of them, and
-#: ``str.splitlines()`` then treats the surviving C1 as a line break -- so the
-#: refusal gained a line the gate never printed, on top of the sequences a log
-#: file was never supposed to collect.
 _HOSTILE_BLOCK = (
     "  Guidance line\x1b]0;forged title\x07\x1bM\x1b7\x1b8\x1b(B\x1b\x7f\x85\u202e\r\n"
     "  second line\x1b[2J tail"
 )
 
-#: The bytes a refusal must never carry, whichever escape form hid them.
 _CONTROL_BYTES = ("\x1b", "\x07", "\x7f", "\x85", "\u202e", "\r")
 
 
@@ -1213,7 +1189,6 @@ def test_completion_refusals_strip_every_escape_class_not_just_csi(
             )
 
     _assert_hostile_block_refusal_safe(str(excinfo.value))
-    # The refusal never also reached stdout: the capture is not a print.
     assert "Guidance line" not in capsys.readouterr().out
 
 
@@ -1233,10 +1208,6 @@ def test_triage_completion_has_no_second_escape_sanitizer() -> None:
     assert not hasattr(completion_stage, "_strip_ansi")
     assert not hasattr(completion_stage, "_ANSI_ESCAPE_RE")
 
-
-# ---------------------------------------------------------------------------
-# REFLECT accounting: the token resolver is not a sanitizer
-# ---------------------------------------------------------------------------
 
 def _reflect_flow_services(plan: dict, open_issues: dict) -> tuple[SimpleNamespace, list[dict]]:
     saved: list[dict] = []
@@ -1296,7 +1267,7 @@ def test_reflect_accounting_refusal_sanitizes_hostile_issue_id(
     assert "Missing: " in refusal
     assert HOSTILE not in refusal
     assert hostile_id not in refusal
-    assert canonical_id in refusal  # a canonical token passes through byte-identical
+    assert canonical_id in refusal
     assert saved == []
     assert "Missing:" not in capsys.readouterr().out
 
@@ -1318,10 +1289,6 @@ def test_reflect_accounting_renderer_canonical_tokens_are_byte_identical(capsys)
         "  Use the exact required ledger token for each issue.\n"
     )
 
-
-# ---------------------------------------------------------------------------
-# OBSERVE evidence: the three presence kinds must declare a display copy
-# ---------------------------------------------------------------------------
 
 _OBSERVE_PRESENCE_CODES = {
     "missing_verdict_reasoning",
@@ -1345,10 +1312,8 @@ def test_observe_presence_failures_declare_sanitized_display_copy() -> None:
 
     assert {failure.code for failure in failures} == _OBSERVE_PRESENCE_CODES
     for failure in failures:
-        # The machine-readable copy keeps the report's own bytes.
         assert HOSTILE in failure.message
         assert failure.display_message is not None
-        # The display copy carries the same guidance, minus the control bytes.
         _assert_inline_stdout_safe(failure.display_message)
         _assert_control_free(failure.display_message)
         assert HOSTILE not in failure.display_message
@@ -1503,10 +1468,6 @@ def test_evidence_display_formatter_rewrites_a_leaky_declared_copy() -> None:
     assert canonical == "  REJECTED: Static lead-in\n    [2J [31mFAKE FORGED xTAIL"
 
 
-# ---------------------------------------------------------------------------
-# The refusal boundary is one mechanism, not four call-site wrappers
-# ---------------------------------------------------------------------------
-
 @pytest.mark.parametrize("stage_module", ["observe", "reflect", "organize", "sense_check"])
 def test_every_evidence_refusal_routes_through_the_single_choke_point(
     stage_module,
@@ -1656,7 +1617,7 @@ def test_reflect_skip_evidence_channel_needs_no_call_site_wrapper() -> None:
         assert evidence_parsing.validate_reflect_skip_evidence(report) == [], repr(report)
 
     failures = evidence_parsing.validate_reflect_skip_evidence("Skip: [abc123] (   )\n")
-    assert failures and failures[0].display_message is None  # the raw fallback branch
+    assert failures and failures[0].display_message is None
 
     formatted = evidence_parsing.format_evidence_failures_for_display(
         failures, stage_label="reflect"
@@ -1690,10 +1651,6 @@ def test_sense_check_advisory_print_is_control_free_even_when_a_producer_forgets
     assert "TAIL" in out
 
 
-# ---------------------------------------------------------------------------
-# The success-path replay: colour survives, hostile fragments do not
-# ---------------------------------------------------------------------------
-
 class _TtyStdout(io.StringIO):
     """A stdout that reports itself as a terminal, so ``colorize`` colours."""
 
@@ -1711,7 +1668,7 @@ def test_completion_replay_keeps_colour_but_never_replays_hostile_fragments(monk
     :func:`_print_new_issues_since_last` safe-displays the issue id and the
     summary. This drives that real printer through the real replay wrapper.
     """
-    hostile_id = HOSTILE  # an id with no ``::`` separator is echoed whole by short_issue_id
+    hostile_id = HOSTILE
     si = SimpleNamespace(
         new_since_last=[hostile_id],
         review_issues={hostile_id: {"summary": "A \x1b[2J naming issue\x07\u202e"}},
@@ -1728,10 +1685,8 @@ def test_completion_replay_keeps_colour_but_never_replays_hostile_fragments(monk
 
     assert passed is True
     replayed = tty.getvalue()
-    # The gate's own colour and margin survive the capture untouched.
     assert "\033[36m  1 new issue(s) since last triage:" in replayed
     assert "\033[0m" in replayed
-    # Nothing the repository wrote rides along.
     assert HOSTILE not in replayed
     _assert_control_free(replayed.replace("\033[36m", "").replace("\033[0m", ""))
     assert "\x1b[2J naming" not in replayed

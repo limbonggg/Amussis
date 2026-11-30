@@ -12,9 +12,6 @@ from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
 from amussis.engine._state.merge_issues import upsert_issues
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_queue(*ids: str) -> dict:
     plan = empty_plan()
@@ -37,29 +34,21 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
     return {"issues": issues, "scan_count": 5}
 
 
-# ---------------------------------------------------------------------------
-# _supersede_id clears override cluster ref
-# ---------------------------------------------------------------------------
-
 def test_supersede_clears_override_cluster_ref():
     """When a issue is superseded, its override cluster ref should be cleared."""
     plan = _plan_with_queue("a", "b")
     ensure_plan_defaults(plan)
 
-    # Create a cluster and add issue "a" to it
     create_cluster(plan, "my-cluster")
     add_to_cluster(plan, "my-cluster", ["a"])
 
-    # Verify override has cluster ref
     assert plan["overrides"]["a"]["cluster"] == "my-cluster"
 
-    # State where "a" is gone (not present = not alive)
     state = _state_with_issues("b")
 
     result = reconcile_plan_after_scan(plan, state)
     assert "a" in result.superseded
 
-    # Override cluster ref should be cleared
     override = plan["overrides"].get("a")
     assert override is not None
     assert override.get("cluster") is None
@@ -70,7 +59,6 @@ def test_supersede_preserves_note_in_override():
     plan = _plan_with_queue("a")
     ensure_plan_defaults(plan)
 
-    # Add an override with a note
     plan["overrides"]["a"] = {
         "issue_id": "a",
         "note": "important context",
@@ -78,10 +66,9 @@ def test_supersede_preserves_note_in_override():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    state = _state_with_issues()  # "a" is gone
+    state = _state_with_issues()
     reconcile_plan_after_scan(plan, state)
 
-    # Superseded entry should have the note
     assert plan["superseded"]["a"]["note"] == "important context"
 
 
@@ -93,7 +80,6 @@ def test_supersede_removes_from_cluster_issue_ids():
     create_cluster(plan, "my-cluster")
     add_to_cluster(plan, "my-cluster", ["a", "b"])
 
-    # "a" disappears
     state = _state_with_issues("b")
     reconcile_plan_after_scan(plan, state)
 
@@ -109,17 +95,13 @@ def test_reconcile_clears_focus_when_focused_cluster_becomes_empty():
     add_to_cluster(plan, "my-cluster", ["a"])
     plan["active_cluster"] = "my-cluster"
 
-    state = _state_with_issues()  # "a" disappeared
+    state = _state_with_issues()
     result = reconcile_plan_after_scan(plan, state)
 
     assert "a" in result.superseded
     assert plan["clusters"]["my-cluster"]["issue_ids"] == []
     assert plan["active_cluster"] is None
 
-
-# ---------------------------------------------------------------------------
-# Reconcile logs execution
-# ---------------------------------------------------------------------------
 
 def test_reconcile_logs_execution_entry():
     """Reconciliation should append a log entry when changes are made."""
@@ -142,7 +124,7 @@ def test_reconcile_no_log_when_no_changes():
     """No log entry when reconciliation makes no changes."""
     plan = _plan_with_queue("a")
     ensure_plan_defaults(plan)
-    state = _state_with_issues("a")  # "a" still alive
+    state = _state_with_issues("a")
 
     result = reconcile_plan_after_scan(plan, state)
     assert result.changes == 0
@@ -239,10 +221,6 @@ def test_reconcile_supersedes_system_false_positive_without_skip():
     assert "schema-drift" not in plan["uncommitted_issues"]
 
 
-# ---------------------------------------------------------------------------
-# Active clusters completed when all items resolved
-# ---------------------------------------------------------------------------
-
 def test_reconcile_marks_active_cluster_done_when_all_items_resolved():
     """An active cluster whose items are all fixed/wontfix should become done."""
     plan = _plan_with_queue("a", "b")
@@ -251,7 +229,6 @@ def test_reconcile_marks_active_cluster_done_when_all_items_resolved():
     add_to_cluster(plan, "my-cluster", ["a", "b"])
     plan["clusters"]["my-cluster"]["execution_status"] = "active"
 
-    # Both items are resolved in state
     state = _state_with_issues("a", "b", status="fixed")
 
     result = reconcile_plan_after_scan(plan, state)
@@ -268,7 +245,6 @@ def test_reconcile_leaves_active_cluster_when_items_still_open():
     add_to_cluster(plan, "my-cluster", ["a", "b"])
     plan["clusters"]["my-cluster"]["execution_status"] = "active"
 
-    # "a" is fixed but "b" is still open
     state = _state_with_issues("b")
     state["issues"]["a"] = {
         "id": "a", "status": "fixed", "detector": "test",

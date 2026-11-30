@@ -36,10 +36,6 @@ from amussis.engine.plan_state import (
     save_plan,
 )
 
-# ---------------------------------------------------------------------------
-# A concurrent cluster create is not lost
-# ---------------------------------------------------------------------------
-
 
 def _cluster_args(name: str) -> argparse.Namespace:
     return argparse.Namespace(
@@ -67,9 +63,6 @@ def test_concurrent_cluster_create_is_not_lost(set_project_root) -> None:
     failures: list[BaseException] = []
 
     def assert_isolated() -> None:
-        # The runtime scope is a context variable, so a thread only sees the
-        # temporary project root if it runs inside a copy of this context.
-        # Without this guard the command would rewrite the developer's plan.
         assert str(get_plan_file()).startswith(str(set_project_root)), get_plan_file()
 
     def other_writer() -> None:
@@ -79,7 +72,6 @@ def test_concurrent_cluster_create_is_not_lost(set_project_root) -> None:
                 plan = load_plan()
                 create_cluster(plan, "concurrent-b", "from the other writer")
                 other_loaded.set()
-                # Hold the lock across the window in which the command runs.
                 release_other.wait(10)
                 save_plan(plan)
         except BaseException as exc:  # noqa: BLE001 - surfaced below
@@ -102,8 +94,6 @@ def test_concurrent_cluster_create_is_not_lost(set_project_root) -> None:
         target=contextvars.copy_context().run, args=(run_command,), name="cluster-create"
     )
     command.start()
-    # A locked command blocks here until the writer releases; an unlocked one
-    # loads, mutates and saves its stale copy inside this window.
     command.join(1.0)
     release_other.set()
     writer.join(10)
@@ -117,11 +107,6 @@ def test_concurrent_cluster_create_is_not_lost(set_project_root) -> None:
         "a concurrent writer's cluster was lost: "
         f"{sorted(final['clusters'])}"
     )
-
-
-# ---------------------------------------------------------------------------
-# Triage entry points take the lock exactly once
-# ---------------------------------------------------------------------------
 
 
 class _RecordingLock:
@@ -150,7 +135,6 @@ def _recording_services(plan: dict, events: list[str]):
 
 
 def _run_observe(args, services):
-    # Pretend the queue is populated so the stage does not try to auto-start.
     observe_mod.cmd_stage_observe(
         args, services=services, has_triage_in_queue_fn=lambda _plan: True
     )
@@ -200,9 +184,6 @@ def test_stage_entry_point_holds_the_plan_lock_once(stage, run) -> None:
         f"{events.count('exit')} time(s): {events}"
     )
 
-# ---------------------------------------------------------------------------
-# The commit-log dispatcher locks the record action and nothing else
-# ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
     ("recorded", "expected"),

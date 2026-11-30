@@ -268,7 +268,7 @@ class TestTrim:
 
         result = load_progression(progression_file)
         assert len(result) == 2000
-        assert result[0]["n"] == 1  # first line (n=0) was trimmed
+        assert result[0]["n"] == 1
 
     def test_no_trim_when_under_limit(self, progression_file: Path) -> None:
         lines = [
@@ -389,7 +389,6 @@ class TestTrim:
                 {"event_type": "e", "scan_count": 50}, path=progression_file
             )
 
-        # The event itself was appended before the trim failed.
         assert len(progression_mod.load_progression(progression_file)) == 2002
 
     def test_trim_waits_for_a_concurrent_lock_holder(
@@ -433,7 +432,6 @@ class TestTrim:
         assert not thread.is_alive()
         assert len(outcome) == 1
         assert isinstance(outcome[0], TimeoutError)
-        # The log was left untouched while the other writer held the lock.
         assert len(progression_mod.load_progression(progression_file)) == 2001
 
 
@@ -478,7 +476,6 @@ class TestBuilders:
         assert payload["dimension_scores"]["naming"]["score"] == 80.0
         assert payload["lang"] == "python"
         assert payload["execution_summary"]["resolve"] == 2
-        # Dimension deltas: naming strict went 70→75, complexity 85→88
         assert payload["dimension_deltas"]["naming"] == 5.0
         assert payload["dimension_deltas"]["complexity"] == 3.0
         assert payload["prev_dimension_scores"] == prev_dim_scores

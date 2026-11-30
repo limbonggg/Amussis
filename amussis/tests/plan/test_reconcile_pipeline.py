@@ -87,11 +87,6 @@ def _review_issue_state(*issue_ids: str) -> dict:
     return {"issues": issues, "work_items": dict(issues), "scan_count": 5}
 
 
-# ---------------------------------------------------------------------------
-# Boundary detection
-# ---------------------------------------------------------------------------
-
-
 def test_live_planned_queue_empty_uses_queue_order_only() -> None:
     """Overrides/clusters in plan do NOT expand the live queue."""
     plan = empty_plan()
@@ -141,9 +136,6 @@ def test_executable_objective_ids_gated_by_synthetic_only_queue(
     plan["queue_order"] = [synthetic_id]
     objective_ids = {"smells::src/a.py::complexity", "unused::src/b.py::symbol"}
 
-    # Any queue entry — including synthetic review/workflow/triage items —
-    # makes execution queue-driven: objectives stay in backlog until they
-    # are explicitly queued.
     assert executable_objective_ids(objective_ids, plan) == set()
 
 
@@ -272,7 +264,6 @@ def test_persisted_execute_board_survives_stale_queue_residue() -> None:
     assert result.phase_cleanup_pruned == []
     assert plan["queue_order"] == ["review::a"]
     assert plan["promoted_ids"] == []
-    # Queue cleanup intentionally preserves cluster history.
     assert plan["clusters"]["historic-review"]["issue_ids"] == [
         "subjective::naming_quality",
         "strategy::legacy-narrative",
@@ -323,10 +314,7 @@ def test_reconcile_plan_second_call_is_noop() -> None:
     result2 = reconcile_plan(plan, state, target_strict=95.0)
 
     assert plan.get("queue_order", []) == queue_after_first
-    # Log may have lifecycle entries but should not grow on second call
     assert len(plan.get("log", [])) == len(log_after_first)
-    # Second result should show no new dirty changes beyond lifecycle
-    # (lifecycle is always computed but should match, so not changed)
     assert result2.auto_cluster_changes == 0
     assert result2.workflow_injected_ids == []
 
@@ -392,8 +380,6 @@ def test_stale_subjective_phase_beats_queued_workflow() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert WORKFLOW_COMMUNICATE_SCORE_ID in plan["queue_order"]
-    # The queued workflow gate is a phase transition, not work: it is served
-    # only in its own phase, so assessment serves the queued dimension alone.
     assert [item["id"] for item in snapshot.execution_items] == [
         "subjective::naming_quality",
     ]
@@ -410,8 +396,6 @@ def test_stale_subjective_phase_beats_queued_triage() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert "triage::observe" in plan["queue_order"]
-    # The queued triage gate is a phase transition, not work: it is served
-    # only in its own phase, so assessment serves the queued dimension alone.
     assert [item["id"] for item in snapshot.execution_items] == [
         "subjective::naming_quality",
     ]
@@ -563,11 +547,6 @@ def test_phase_derivation_equivalence_matrix(build_case, expected_phase) -> None
     assert snapshot.phase == expected_phase
 
 
-# ---------------------------------------------------------------------------
-# Mid-cycle auto-clustering guard
-# ---------------------------------------------------------------------------
-
-
 def test_auto_cluster_issues_is_noop_mid_cycle() -> None:
     state = {
         "issues": {
@@ -583,11 +562,6 @@ def test_auto_cluster_issues_is_noop_mid_cycle() -> None:
 
     assert changes == 0
     assert plan["clusters"] == {}
-
-
-# ---------------------------------------------------------------------------
-# Phase isolation: promoted vs unpromoted clusters
-# ---------------------------------------------------------------------------
 
 
 def test_queue_snapshot_executes_review_items_promoted_into_active_cluster() -> None:
@@ -828,15 +802,10 @@ def test_postflight_phase_stays_exclusive_when_new_execute_items_exist() -> None
     snapshot = build_queue_snapshot(state, plan=plan)
 
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
-    # Postflight owns the phase until its signals drain, but execution is the
-    # one live queue: the queued objective and assessment unit are served.
-    # The queued workflow/triage gates are phase transitions served only in
-    # their own phases, so they stay out of execution here.
     assert [item["id"] for item in snapshot.execution_items] == [
         "unused::obj",
         "subjective::naming_quality",
     ]
-
 
 
 def test_postflight_execute_items_reappear_after_postflight_drains() -> None:
@@ -882,16 +851,11 @@ def test_sticky_postflight_advances_through_remaining_subphases() -> None:
     assert triage_snapshot.phase == LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT
 
 
-# ---------------------------------------------------------------------------
-# Phantom resurrection guard
-# ---------------------------------------------------------------------------
-
-
 def test_phantom_resurrection_guard_overrides_not_in_queue() -> None:
     """Items in overrides/clusters but NOT in queue_order must NOT be treated
     as live queue work."""
     plan = empty_plan()
-    plan["queue_order"] = []  # explicitly empty
+    plan["queue_order"] = []
     plan["overrides"] = {
         "unused::ghost": {
             "issue_id": "unused::ghost",
@@ -911,17 +875,11 @@ def test_phantom_resurrection_guard_overrides_not_in_queue() -> None:
     state = {"issues": {"unused::ghost": _issue("unused::ghost")}}
     snapshot = build_queue_snapshot(state, plan=plan)
 
-    # Phase should NOT be EXECUTE — queue is empty
     assert snapshot.phase != LIFECYCLE_PHASE_EXECUTE or not any(
         item["id"] == "unused::ghost"
         for item in snapshot.execution_items
         if not item.get("kind") == "cluster"
     )
-
-
-# ---------------------------------------------------------------------------
-# Stuck queue guard
-# ---------------------------------------------------------------------------
 
 
 def test_stuck_queue_guard_removed_item_stays_gone() -> None:
@@ -955,13 +913,7 @@ def test_stuck_queue_guard_removed_item_stays_gone() -> None:
 
     execution_ids = {item["id"] for item in snapshot.execution_items}
     assert "unused::kept" in execution_ids
-    # The removed item should not reappear in execution
     assert "unused::removed" not in execution_ids
-
-
-# ---------------------------------------------------------------------------
-# Sentinel helper
-# ---------------------------------------------------------------------------
 
 
 def test_clear_score_communicated_sentinel() -> None:
@@ -972,7 +924,6 @@ def test_clear_score_communicated_sentinel() -> None:
     clear_score_communicated_sentinel(plan)
     assert "previous_plan_start_scores" not in plan
 
-    # Second call is a no-op (no KeyError)
     clear_score_communicated_sentinel(plan)
     assert "previous_plan_start_scores" not in plan
 
@@ -988,14 +939,8 @@ def test_sentinel_blocks_communicate_score_reinjection() -> None:
     result = sync_communicate_score_needed(plan, state)
     assert not result.changes
 
-    # After clearing sentinel, gate may fire
     clear_score_communicated_sentinel(plan)
     assert "previous_plan_start_scores" not in plan
-
-
-# ---------------------------------------------------------------------------
-# workflow_injected_ids aggregation
-# ---------------------------------------------------------------------------
 
 
 def test_workflow_injected_ids_aggregates_both_gates() -> None:
@@ -1024,30 +969,18 @@ def test_workflow_injected_ids_empty_when_no_gates_fire() -> None:
     assert result.workflow_injected_ids == []
 
 
-# ---------------------------------------------------------------------------
-# Lifecycle does not persist when phase unchanged
-# ---------------------------------------------------------------------------
-
-
 def test_lifecycle_does_not_persist_when_unchanged() -> None:
     """If the resolved phase matches the current lifecycle_phase value,
     lifecycle_phase_changed should be False."""
     state = {"issues": {}}
     plan = empty_plan()
 
-    # First call sets lifecycle
     result1 = reconcile_plan(plan, state, target_strict=95.0)
     assert result1.lifecycle_phase_changed is True
 
-    # Second call at same boundary — phase unchanged
     result2 = reconcile_plan(plan, state, target_strict=95.0)
     assert result2.lifecycle_phase == result1.lifecycle_phase
     assert result2.lifecycle_phase_changed is False
-
-
-# ---------------------------------------------------------------------------
-# Pipeline does not touch scan-specific state
-# ---------------------------------------------------------------------------
 
 
 def test_pipeline_does_not_seed_plan_start_scores() -> None:
@@ -1058,7 +991,6 @@ def test_pipeline_does_not_seed_plan_start_scores() -> None:
 
     reconcile_plan(plan, state, target_strict=95.0)
 
-    # Should still be empty/falsy — pipeline doesn't seed it
     assert not plan.get("plan_start_scores")
 
 
@@ -1096,11 +1028,6 @@ def test_pipeline_does_not_mark_postflight_scan_complete() -> None:
 
     refresh = plan.get("refresh_state", {})
     assert "postflight_scan_completed_at_scan_count" not in refresh
-
-
-# ---------------------------------------------------------------------------
-# Fresh boundary behavior
-# ---------------------------------------------------------------------------
 
 
 def test_fresh_boundary_empty_state_resolves_scan_phase() -> None:
@@ -1165,11 +1092,6 @@ def test_promoted_execution_survives_unscored_review_resurfacing() -> None:
     assert result.subjective.resurfaced == [subjective_id]
     assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
     assert snapshot.phase == LIFECYCLE_PHASE_EXECUTE
-    # A persisted execute phase keeps the historical gate for synthetic
-    # subjective items: reconcile strips synthetic entries before serving
-    # execute work (``_prune_execute_synthetic_queue_entries``), so execute
-    # serves state-backed items only — the resurfaced review returns at the
-    # next non-execute phase instead of resurrecting here.
     assert [item["id"] for item in snapshot.execution_items] == [objective_id]
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
     assert subjective_id in backlog_ids

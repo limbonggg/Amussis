@@ -28,9 +28,6 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
     return p
 
 
-# ── detect_state_sync ────────────────────────────────────────
-
-
 class TestDetectStateSync:
     def test_detects_useeffect_only_calling_setters(self, tmp_path):
         """useEffect whose only statements are useState setters is flagged."""
@@ -122,9 +119,6 @@ class TestDetectStateSync:
         entries, total = detect_state_sync(tmp_path)
         assert entries == []
         assert total == 0
-
-
-# ── detect_context_nesting ───────────────────────────────────
 
 
 class TestDetectContextNesting:
@@ -221,7 +215,6 @@ class TestDetectContextNesting:
             "B8Provider",
         ]
 
-        # File with 6 providers
         open6 = "\n".join(f"  <{p}>" for p in providers_6)
         close6 = "\n".join(f"  </{p}>" for p in reversed(providers_6))
         _write(
@@ -230,7 +223,6 @@ class TestDetectContextNesting:
             f"function Small() {{\n  return (\n{open6}\n    <X />\n{close6}\n  );\n}}\n",
         )
 
-        # File with 8 providers
         open8 = "\n".join(f"  <{p}>" for p in providers_8)
         close8 = "\n".join(f"  </{p}>" for p in reversed(providers_8))
         _write(
@@ -242,9 +234,6 @@ class TestDetectContextNesting:
         entries, _ = detect_context_nesting(tmp_path)
         assert len(entries) == 2
         assert entries[0]["depth"] >= entries[1]["depth"]
-
-
-# ── detect_hook_return_bloat ─────────────────────────────────
 
 
 class TestDetectHookReturnBloat:
@@ -340,9 +329,6 @@ class TestDetectHookReturnBloat:
         assert entries[0]["field_count"] >= entries[1]["field_count"]
 
 
-# ── _count_return_fields (helper) ────────────────────────────
-
-
 class TestCountReturnFields:
     def test_counts_comma_separated_fields(self):
         body = "function x() {\n  return { a, b, c };\n}"
@@ -367,5 +353,4 @@ class TestCountReturnFields:
     def test_nested_objects_not_counted(self):
         body = "function x() {\n  return { a, nested: { x, y }, b };\n}"
         count = _count_return_fields(body)
-        # Top-level fields: a, nested: {...}, b = 3 (commas at depth 1)
         assert count == 3

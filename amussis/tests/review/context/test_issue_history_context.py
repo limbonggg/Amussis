@@ -96,7 +96,6 @@ def test_issue_history_returns_flat_recent_issues():
 
     issues = history["recent_issues"]
     assert len(issues) == 3
-    # Each issue has the expected fields
     for issue in issues:
         assert "dimension" in issue
         assert "status" in issue
@@ -105,7 +104,6 @@ def test_issue_history_returns_flat_recent_issues():
         assert "related_files" in issue
         assert "note" in issue
 
-    # The wontfix one should have a real note
     wontfix_issues = [i for i in issues if i["status"] == "wontfix"]
     assert len(wontfix_issues) == 1
     assert wontfix_issues[0]["note"] == "blocked by migration dependency"

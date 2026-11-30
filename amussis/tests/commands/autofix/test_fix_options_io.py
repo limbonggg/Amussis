@@ -14,8 +14,6 @@ from amussis.app.commands.autofix.fixer_selection import (
 from amussis.base.exception_sets import CommandError
 from amussis.languages._framework.base.types import FixerConfig, LangConfig
 
-# ── Helpers ───────────────────────────────────────────────────
-
 
 def _make_fixer(name: str = "test_fixer", post_fix=None) -> FixerConfig:
     return FixerConfig(
@@ -48,9 +46,6 @@ class _FakeArgs:
         self.path = "/tmp/test"
 
 
-# ── _resolve_fixer_config: success paths ──────────────────────
-
-
 def test_load_fixer_returns_lang_and_fixer_config():
     """Successful fixer resolution returns (LangConfig, FixerConfig) tuple."""
     fc = _make_fixer("unused")
@@ -66,7 +61,7 @@ def test_load_fixer_returns_lang_and_fixer_config():
 
 def test_load_fixer_attaches_command_post_fix():
     """When _COMMAND_POST_FIX has an entry and fixer has no post_fix, it's attached."""
-    fc = _make_fixer("logs")  # no post_fix
+    fc = _make_fixer("logs")
     lang = _make_lang(fixers={"logs": fc})
     args = _FakeArgs()
 
@@ -77,7 +72,6 @@ def test_load_fixer_attaches_command_post_fix():
         with patch("amussis.app.commands.autofix.fixer_selection.resolve_lang", return_value=lang):
             _, result_fc = resolve_fixer_config(args, "logs")
         assert result_fc.post_fix is sentinel
-        # Original should be unchanged (dataclasses.replace creates a copy)
         assert fc.post_fix is None
     finally:
         _COMMAND_POST_FIX.clear()
@@ -100,9 +94,6 @@ def test_load_fixer_does_not_override_existing_post_fix():
     finally:
         _COMMAND_POST_FIX.clear()
         _COMMAND_POST_FIX.update(original)
-
-
-# ── _resolve_fixer_config: exit paths ────────────────────────
 
 
 def test_load_fixer_exits_when_no_lang():

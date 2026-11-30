@@ -24,9 +24,6 @@ def _detect(path: Path) -> tuple[list[dict], int]:
     return result.entries, result.population_size
 
 
-# ── detect_logs ──────────────────────────────────────────────
-
-
 class TestDetectLogs:
     def test_detects_tagged_console_log(self, tmp_path):
         """Finds console.log with [Tag] prefix."""
@@ -84,7 +81,6 @@ class TestDetectLogs:
     def test_deduplicates_same_line(self, tmp_path):
         """Same file+line is deduplicated (from pattern overlap)."""
 
-        # A line that could match both patterns should still produce only 1 entry
         _write(tmp_path, "one.ts", "console.log('[Tag] message');\n")
         entries, _ = _detect(tmp_path)
         assert len(entries) == 1
@@ -107,7 +103,6 @@ class TestDetectLogs:
     def test_emoji_prefixed_tag(self, tmp_path):
         """Detects tags with emoji prefix like console.log('emoji [Tag] ...')."""
 
-        # The pattern allows up to 4 characters before the [
         _write(tmp_path, "emoji.ts", "console.log('>> [Tag] message');\n")
         entries, _ = _detect(tmp_path)
         assert len(entries) == 1
@@ -119,9 +114,6 @@ class TestDetectLogs:
         entries, total = _detect(tmp_path)
         assert len(entries) == 1
         assert total >= 1
-
-
-# ── TAG_EXTRACT_RE ───────────────────────────────────────────
 
 
 class TestTagExtractRe:

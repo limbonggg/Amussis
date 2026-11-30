@@ -21,10 +21,6 @@ import amussis.languages._framework.commands.base as framework_base_mod
 import amussis.languages.csharp.detectors.deps_support_render as csharp_render_mod
 import amussis.languages.typescript.detectors.deps as ts_deps_mod
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _ts_graph(root: Path, count: int) -> dict[str, dict]:
     """``count`` TS files, each over the >5 coupling threshold, distinct totals."""
@@ -90,11 +86,6 @@ def _payload(capsys) -> dict:
     return json.loads(capsys.readouterr().out)
 
 
-# ---------------------------------------------------------------------------
-# TypeScript deps
-# ---------------------------------------------------------------------------
-
-
 def test_ts_deps_json_payload_uses_canonical_envelope(
     monkeypatch, capsys, tmp_path, set_project_root
 ) -> None:
@@ -110,7 +101,6 @@ def test_ts_deps_json_payload_uses_canonical_envelope(
         set(entry) == {"file", "fan_in", "fan_out", "total"}
         for entry in payload["entries"]
     )
-    # Highest coupling first (the detector's ordering, unchanged).
     assert payload["entries"][0]["total"] == max(
         entry["total"] for entry in payload["entries"]
     )
@@ -126,7 +116,7 @@ def test_ts_deps_json_payload_is_not_truncated_by_top(
     ts_deps_mod.cmd_deps(SimpleNamespace(path=str(tmp_path), json=True, top=3))
 
     payload = _payload(capsys)
-    assert len(payload["entries"]) == 7  # top=3 did not shorten the payload
+    assert len(payload["entries"]) == 7
 
 
 def test_ts_deps_human_table_rows_follow_top(
@@ -147,11 +137,6 @@ def test_ts_deps_human_table_rows_follow_top(
     assert len(captured[-1]) == 3
 
 
-# ---------------------------------------------------------------------------
-# TypeScript cycles
-# ---------------------------------------------------------------------------
-
-
 def test_ts_cycles_json_payload_uses_canonical_envelope(
     monkeypatch, capsys, tmp_path, set_project_root
 ) -> None:
@@ -164,7 +149,6 @@ def test_ts_cycles_json_payload_uses_canonical_envelope(
 
     payload = _payload(capsys)
     assert payload["count"] == len(payload["entries"]) == 10
-    # Legacy alias of "entries": the payload used to carry the cycles here.
     assert payload["cycles"] == payload["entries"]
     assert all(set(entry) == {"length", "files"} for entry in payload["entries"])
 
@@ -184,11 +168,6 @@ def test_ts_cycles_human_rows_follow_top(
     assert out.count("Cycle ") == 3
 
 
-# ---------------------------------------------------------------------------
-# C# deps
-# ---------------------------------------------------------------------------
-
-
 def test_csharp_deps_json_payload_uses_canonical_envelope(monkeypatch, capsys) -> None:
     """C# ``detect deps --json`` emits ``count`` + ``entries``; ``files`` stays an alias."""
     monkeypatch.setattr(csharp_render_mod, "rel", lambda p: p.split("/")[-1])
@@ -200,12 +179,10 @@ def test_csharp_deps_json_payload_uses_canonical_envelope(monkeypatch, capsys) -
 
     payload = _payload(capsys)
     assert payload["count"] == len(payload["entries"]) == 10
-    # Legacy alias of "count": the payload used to carry the file count only.
     assert payload["files"] == payload["count"] == 10
     assert all(
         set(entry) == {"file", "importers", "imports"} for entry in payload["entries"]
     )
-    # Most-imported first (the renderer's ordering, unchanged).
     assert payload["entries"][0]["file"] == "mod0.cs"
     assert payload["entries"][0]["importers"] == 10
 
@@ -220,7 +197,7 @@ def test_csharp_deps_json_payload_is_not_truncated_by_top(monkeypatch, capsys) -
     )
 
     payload = _payload(capsys)
-    assert len(payload["entries"]) == 10  # top=3 did not shorten the payload
+    assert len(payload["entries"]) == 10
 
 
 def test_csharp_deps_human_table_rows_follow_top(monkeypatch, capsys) -> None:
@@ -243,11 +220,6 @@ def test_csharp_deps_human_table_rows_follow_top(monkeypatch, capsys) -> None:
     assert len(captured[-1]) == 3
 
 
-# ---------------------------------------------------------------------------
-# C# cycles
-# ---------------------------------------------------------------------------
-
-
 def test_csharp_cycles_json_payload_uses_canonical_envelope(monkeypatch, capsys) -> None:
     """C# ``detect cycles --json`` adds ``entries``; ``cycles`` stays an alias."""
     monkeypatch.setattr(csharp_render_mod, "rel", lambda p: p.split("/")[-1])
@@ -262,7 +234,6 @@ def test_csharp_cycles_json_payload_uses_canonical_envelope(monkeypatch, capsys)
 
     payload = _payload(capsys)
     assert payload["count"] == len(payload["entries"]) == 10
-    # Legacy alias of "entries": the payload used to carry the cycles here.
     assert payload["cycles"] == payload["entries"]
     assert all(set(entry) == {"length", "files"} for entry in payload["entries"])
 
@@ -284,11 +255,6 @@ def test_csharp_cycles_human_rows_follow_top(monkeypatch, capsys) -> None:
     assert out.count("[2 files]") == 3
 
 
-# ---------------------------------------------------------------------------
-# Framework smells factory
-# ---------------------------------------------------------------------------
-
-
 def test_framework_smells_json_payload_uses_canonical_envelope(capsys) -> None:
     """The framework ``smells`` factory adds ``count`` to its entries payload."""
     entries = _smells(5)
@@ -300,7 +266,7 @@ def test_framework_smells_json_payload_uses_canonical_envelope(capsys) -> None:
 
     payload = _payload(capsys)
     assert payload["count"] == len(payload["entries"]) == 5
-    assert payload["entries"] == entries  # complete, passed through unchanged
+    assert payload["entries"] == entries
 
 
 def test_framework_smells_human_table_rows_follow_top(monkeypatch, capsys) -> None:

@@ -44,85 +44,39 @@ from typing import Any
 
 from amussis.base.discovery import paths
 
-#: The checkout that owns this file.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: The checkout's state directory, with *every* component resolved.
-#:
-#: ``.resolve()`` on the final component is load-bearing: ``.amussis`` may
-#: itself be a symlink to another location, and an unresolved constant makes
-#: every ``is_relative_to`` comparison fail -- silently disabling both the
-#: resolver redirect and the write guard at once, while writes still land in
-#: the real target.  Non-strict, so a checkout without the directory is fine.
 REPO_STATE_DIR = (REPO_ROOT / ".amussis").resolve()
 
-#: The unresolved spelling, kept only as a cheap lexical fast path in the guard.
 REPO_STATE_DIR_LINK = REPO_ROOT / ".amussis"
 
-#: Path resolvers that return a path inside the state directory.
-#:
-#: Each entry is ``(module, attribute)``; the attribute is a callable returning
-#: a :class:`~pathlib.Path` (or ``None``).  Rebinding by identity covers every
-#: module that did ``from ... import <attribute>``.
-#:
-#: ``amussis/tests/test_hermetic_state.py`` keeps this list honest: it fails
-#: when production grows a new ``.amussis`` path construction that is
-#: neither listed here nor exempted there.
 STATE_PATH_RESOLVERS: tuple[tuple[str, str], ...] = (
-    # plan.json, progression.jsonl, state*.json
     ("amussis.engine._state.schema", "get_state_dir"),
-    # query.json (the saved review/scan payload)
     ("amussis.base.search.query_paths", "query_file_path"),
-    # config.json -- ``load_config`` also *migrates* legacy ``state-*.json``
-    # files into it on first run, so this is a write path, not just a read.
     ("amussis.base.config", "_default_config_file"),
-    # project_policy.json (triage/review rules)
     ("amussis.engine._plan.policy.project", "_default_policy_path"),
-    # review_packets/, review_packet_blind*.json, subagents/runs, external sessions
     ("amussis.intelligence.review.runtime.paths", "review_packet_dir"),
     ("amussis.intelligence.review.runtime.paths", "blind_packet_path"),
     ("amussis.intelligence.review.runtime.paths", "subagent_runs_dir"),
     ("amussis.intelligence.review.runtime.paths", "external_session_root"),
 )
 
-#: Modules whose ``get_project_root`` use is *only* state-directory
-#: construction, and which therefore need the root itself sandboxed.
-#:
-#: ``helpers/state.py`` scans the directory (``glob("state-*.json")``) before it
-#: returns a path, so relocating the result would leave the scan -- and the
-#: developer's real state file it can find -- in place.  ``by_language.py``
-#: builds ``state-<lang>.json`` the same way.
 STATE_ROOT_MODULES: tuple[str, ...] = (
     "amussis.app.commands.helpers.state",
     "amussis.app.commands.helpers.by_language",
-    # Discovers ``<root>/.amussis/plugins/*.py`` and, when the operator
-    # trusts plugins, *executes* them.  A test run must never import code out of
-    # the developer's real plugin directory.
     "amussis.languages._framework.registry.discovery",
 )
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
-#: Sandbox state directory for the test currently running, else ``None``.
-#:
-#: Module-level rather than a ``ContextVar``: the wrappers are bound once per
-#: process (see :func:`_rebind_everywhere`), so they must read the sandbox at
-#: *call* time, and audit hooks also fire on worker threads that tests start.
 _SANDBOX_STATE_DIR: Path | None = None
 
-#: Process-wide sandbox for collection and the gaps between tests.
-#:
-#: Collection runs before any fixture body, so ``_SANDBOX_STATE_DIR`` has to be
-#: pre-armed rather than starting at ``None``; see
-#: :func:`activate_session_sandbox`.
 _SESSION_STATE_DIR: Path | None = None
 
 _GUARD_INSTALLED = False
 _GUARD_ACTIVE = False
 _CURRENT_TEST = "<collection>"
 
-#: What :func:`install_state_sandbox` has already rebound, so it is idempotent
-#: without marking the wrapper functions themselves.
 _SANDBOXED_RESOLVERS: set[tuple[str, str]] = set()
 _SANDBOXED_ROOT_MODULES: set[str] = set()
 
@@ -149,9 +103,6 @@ def _relocating(original: Any) -> Any:
                 return sandbox / absolute.relative_to(state_dir)
         return resolved
 
-    # ``wraps`` keeps ``__name__``/``__doc__``/``__wrapped__``, so a test that
-    # introspects a resolver (``inspect.signature``, a docstring) still sees the
-    # real function rather than ``(*args, **kwargs)``.
     return functools.wraps(original)(relocated)
 
 def _rebind_everywhere(original: Any, replacement: Any) -> int:
@@ -226,8 +177,6 @@ def install_state_sandbox() -> None:
         _SANDBOXED_ROOT_MODULES.add(module_name)
 
 def _relocating_root(original_root: Any) -> Any:
-    # ``REPO_ROOT``, not ``REPO_STATE_DIR.parent``: with a symlinked
-    # ``.amussis`` the resolved state dir lives somewhere else entirely.
     repo_root = REPO_ROOT
 
     def sandboxed_root() -> Path:
@@ -239,9 +188,6 @@ def _relocating_root(original_root: Any) -> Any:
             absolute = Path(resolved).resolve()
         except (OSError, RuntimeError):
             return resolved
-        # Same tight criterion as :func:`_state_dirs`: any root *inside* the
-        # checkout is the developer's tree, so its state directory must not be
-        # read from or written to.  A test's own root stays untouched.
         if absolute == repo_root or absolute.is_relative_to(repo_root):
             return sandbox.parent
         return resolved
@@ -297,9 +243,6 @@ def _describe_caller() -> str:
     _audit_hook`` -- a location that tells the reader nothing and is not where
     they wrote the code.
     """
-    # Compare on forward slashes: ``co_filename`` is ``C:\...\amussis\...``
-    # on Windows, where a literal "/amussis/" test matches nothing and every
-    # violation would fall through to the bare fallback frame.
     own_file = __file__.replace("\\", "/")
     frames = [
         frame
@@ -317,8 +260,6 @@ def _describe_caller() -> str:
             f"  {frame.filename}:{frame.lineno}:{frame.name}"
             for frame in production[-5:]
         )
-    # No production frame means the write was issued from test code directly.
-    # Name it anyway: "the writer is test code" sends the reader bisecting.
     test_frames = [
         frame
         for frame in frames
@@ -350,8 +291,6 @@ def _state_dirs() -> tuple[Path, ...]:
         dynamic_root = paths.get_project_root()
     except Exception:  # pragma: no cover - resolution must never break the guard
         return (REPO_STATE_DIR,)
-    # ``get_project_root`` already resolves on every branch (``paths.py``), so
-    # this is not a second ``resolve()`` on the hot path.
     try:
         inside_checkout = Path(dynamic_root).is_relative_to(REPO_ROOT)
     except (OSError, TypeError, ValueError):
@@ -359,23 +298,13 @@ def _state_dirs() -> tuple[Path, ...]:
     if not inside_checkout or Path(dynamic_root) == REPO_ROOT:
         return (REPO_STATE_DIR,)
     link = Path(dynamic_root) / ".amussis"
-    # Resolve the final component too: ``<cwd>/.amussis`` can itself be a
-    # symlink, which is exactly the hole ``REPO_STATE_DIR`` was fixed for.  An
-    # unresolved dynamic anchor would re-open it at the cwd-derived root.
     try:
         real = link.resolve()
     except (OSError, RuntimeError):
-        # Fail closed: an anchor we cannot resolve is still an anchor we must
-        # guard, so keep the lexical path rather than dropping it.
         return (REPO_STATE_DIR, link)
-    # Keep both spellings.  A caller may hand back a path written *through* the
-    # link (``<cwd>/.amussis/plan.json``); comparing only against the target
-    # would miss it when the link dangles, exactly the asymmetry
-    # ``REPO_STATE_DIR``/``REPO_STATE_DIR_LINK`` exists to avoid.
     return tuple(dict.fromkeys((REPO_STATE_DIR, link, real)))
 
 
-#: Where the kernel exposes an open descriptor as a path, by platform.
 _FD_LINK_ROOTS = ("/proc/self/fd", "/dev/fd")
 
 
@@ -398,9 +327,6 @@ def _dir_fd_base(dir_fd: Any) -> Path | None:
             target = Path(os.readlink(f"{root}/{dir_fd}"))
         except (OSError, ValueError):
             continue
-        # macOS's ``/dev/fd/N`` readlinks to the bare fd ("3"), not a path.
-        # A relative result would silently become ``cwd/3/...``, so treat it as
-        # unresolvable and let the fail-closed branch handle relative operands.
         if target.is_absolute():
             return target
     return None
@@ -428,9 +354,6 @@ def _guard_target(path: Any, dir_fd: Any = None) -> str | None:
         return None
     base = _dir_fd_base(dir_fd)
     if base is None and isinstance(dir_fd, int) and dir_fd >= 0:
-        # A relative operand with an unresolvable fd cannot be proven safe.
-        # Failing closed is the only honest option: silently allowing it is the
-        # hole this branch exists to close.
         if not os.path.isabs(text):
             return f"<unresolvable dir_fd={dir_fd}> {text}"
     try:
@@ -442,15 +365,11 @@ def _guard_target(path: Any, dir_fd: Any = None) -> str | None:
     except (OSError, ValueError):
         return None
     state_dirs = _state_dirs()
-    # Lexical fast path: no syscalls past ``getcwd``, and it settles both the
-    # direct spelling and the through-the-symlink spelling.
     if any(
         absolute.is_relative_to(state_dir)
         for state_dir in (*state_dirs, REPO_STATE_DIR_LINK)
     ):
         return str(absolute)
-    # Anything else can still reach the directory through a symlinked ancestor
-    # or through a relative name after a ``chdir``, so resolve before deciding.
     try:
         resolved = absolute.resolve()
     except (OSError, RuntimeError):
@@ -503,36 +422,26 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
         if not writing and isinstance(flags, int):
             writing = bool(flags & _WRITE_FLAGS)
         if not writing:
-            # A read cannot corrupt state, so it never pays for a resolve().
             return
         _check("write", path)
         return
     if event in {"os.rename", "os.replace"}:
-        # Both directions are destructive: writing ``dst`` clobbers a real
-        # artifact, and moving ``src`` out of the directory destroys it just as
-        # effectively (``Path.rename`` raises this event with args=(src, dst)).
-        # Each side has its own fd: (src, dst, src_dir_fd, dst_dir_fd).
         _check(event, args[0], args[2] if len(args) > 2 else None)
         _check(event, args[1], args[3] if len(args) > 3 else None)
         return
     if event == "os.link":
-        # (src, dst, src_dir_fd, dst_dir_fd); ``dst`` is the new entry.
         _check(event, args[1], args[3] if len(args) > 3 else None)
         return
     if event == "os.symlink":
-        # (src, dst, dir_fd); ``dst`` is the new entry.
         _check(event, args[1], args[2] if len(args) > 2 else None)
         return
     if event == "os.mkdir":
-        # (path, mode, dir_fd)
         _check(event, args[0], args[2] if len(args) > 2 else None)
         return
     if event in {"os.rmdir", "os.remove", "os.unlink"}:
-        # (path, dir_fd)
         _check(event, args[0], args[1] if len(args) > 1 else None)
         return
     if event == "os.truncate":
-        # (path, length) -- the second argument is a size, not a dir_fd.
         _check(event, args[0])
 
 def install_state_write_guard() -> None:

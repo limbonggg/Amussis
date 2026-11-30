@@ -77,8 +77,6 @@ def test_cmd_status_terminal_mode_stops_when_scan_incomplete(monkeypatch) -> Non
 
     monkeypatch.setattr(status_cmd_mod, "render_terminal_status", _render)
 
-    # The gate raises now, so the refusal propagates instead of the command
-    # returning normally and the process exiting 0.
     with pytest.raises(ScanRequiredError):
         status_cmd_mod.cmd_status(SimpleNamespace(json=False))
     assert called["rendered"] is False
@@ -131,8 +129,6 @@ def test_cmd_status_by_language_json_reports_rows_and_aggregate(
     states = {}
     for lang, overall, strict in [("python", 80.0, 70.0), ("rust", 60.0, 50.0)]:
         state = empty_state()
-        # A completed scan stamps ``last_scan`` alongside ``scan_count``; the
-        # row reads scores through ``measured_score_snapshot``, which needs it.
         state["last_scan"] = "2026-01-01T00:00:00+00:00"
         state["scan_count"] = 1
         state["overall_score"] = overall
@@ -188,19 +184,12 @@ def test_cmd_status_by_language_never_fabricates_a_score(
     scored["verified_strict_score"] = 70.0
     scored["stats"] = {"open": 1}
 
-    # A persisted ``null`` score survives ``load_state`` unchanged, so it is a
-    # real document, not a fixture artefact: ``{"overall_score": null}``
-    # round-trips through save/load and reaches the renderer as ``None``.
     unscored = empty_state()
     unscored["scan_count"] = 1
     unscored["overall_score"] = None
     unscored["strict_score"] = None
     unscored["stats"] = {"open": 0}
 
-    # A language state that exists but has never been scanned keeps the
-    # empty-state ``0.0`` defaults and no ``last_scan``. This row is the one
-    # that discriminates the two snapshots: ``score_snapshot`` answers ``0.0``
-    # for it, ``measured_score_snapshot`` answers ``None``.
     never_scanned = empty_state()
     never_scanned["scan_count"] = 1
     never_scanned["stats"] = {"open": 0}
@@ -231,8 +220,6 @@ def test_cmd_status_by_language_never_fabricates_a_score(
     assert "go: overall n/a, strict n/a" in out
     assert "go: overall 0.0" not in out
 
-    # The aggregate must average the measured language only, not count the
-    # unscored one as a zero.
     status_cmd_mod.cmd_status(SimpleNamespace(json=True, by_language=True))
     payload = json.loads(capsys.readouterr().out)
     assert payload["aggregate"]["overall_score"] == 80.0
@@ -252,7 +239,6 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
     """
     measured = empty_state()
     measured["last_scan"] = "2026-01-01T00:00:00+00:00"
-    # An unreadable scan_count cannot veto a language that carries a score.
     measured["scan_count"] = "abc"
     measured["overall_score"] = 80.0
     measured["objective_score"] = 80.0
@@ -287,7 +273,5 @@ def test_cmd_status_by_language_reads_unreadable_counts_as_na(
     row = payload["languages"][0]
     assert row["open"] is None
     assert row["scan_count"] is None
-    # A sum with an unknown addend is unknown, not smaller.
     assert payload["aggregate"]["open"] is None
-    # The measured score still counts: the language was scanned.
     assert payload["aggregate"]["overall_score"] == 80.0

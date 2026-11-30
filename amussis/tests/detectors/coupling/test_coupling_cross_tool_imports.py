@@ -9,7 +9,6 @@ import pytest
 
 from amussis.engine.detectors.coupling import detect_cross_tool_imports
 
-# Fixed prefixes for all tests — simulate a /project/src layout.
 SHARED_PREFIX = "/project/src/shared/"
 TOOLS_PREFIX = "/project/src/tools/"
 
@@ -77,15 +76,15 @@ class TestDetectCrossToolImports:
             )
 
         assert entries == []
-        assert total_edges.eligible_edges == 1  # edge counted, but not a violation
+        assert total_edges.eligible_edges == 1
 
     def test_returns_entries_and_total_edges(self):
         """Return tuple is (violation_entries, total_cross_tool_edges)."""
         graph = {
             f"{TOOLS_PREFIX}editor/a.ts": _graph_entry(
                 imports={
-                    f"{TOOLS_PREFIX}viewer/b.ts",  # cross-tool
-                    f"{TOOLS_PREFIX}editor/c.ts",  # same-tool
+                    f"{TOOLS_PREFIX}viewer/b.ts",
+                    f"{TOOLS_PREFIX}editor/c.ts",
                 },
             ),
         }
@@ -98,8 +97,8 @@ class TestDetectCrossToolImports:
                 Path("/project"), graph, TOOLS_PREFIX
             )
 
-        assert len(entries) == 1  # only the cross-tool import
-        assert total_edges.eligible_edges == 2  # both edges counted
+        assert len(entries) == 1
+        assert total_edges.eligible_edges == 2
 
     def test_non_tools_files_ignored(self):
         """Files outside tools/ prefix are not checked."""
@@ -187,11 +186,9 @@ class TestDetectCrossToolImports:
             )
 
         assert len(entries) == 3
-        # alpha files first (sorted by source_tool), then z-tool
         assert entries[0]["source_tool"] == "alpha"
         assert entries[1]["source_tool"] == "alpha"
         assert entries[2]["source_tool"] == "z-tool"
-        # Within alpha, sorted by file path
         assert entries[0]["file"] < entries[1]["file"]
 
     def test_empty_graph(self):

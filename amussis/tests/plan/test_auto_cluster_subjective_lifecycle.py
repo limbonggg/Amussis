@@ -56,10 +56,6 @@ def test_narrative_actions_no_clusters_unchanged():
     assert actions[0]["description"] == "original desc"
 
 
-# ---------------------------------------------------------------------------
-# Initial review (unscored) cluster
-# ---------------------------------------------------------------------------
-
 def _unscored_state(*dim_keys: str) -> dict:
     """Build a state with unscored (placeholder) subjective dimensions."""
     dim_scores: dict = {}
@@ -162,11 +158,10 @@ def test_stale_and_unscored_separate_clusters():
     """Unscored and stale dims create two disjoint clusters."""
     plan = empty_plan()
     plan["queue_order"] = [
-        "subjective::design_coherence",   # unscored
-        "subjective::error_consistency",   # stale
-        "subjective::convention_drift",    # stale
+        "subjective::design_coherence",
+        "subjective::error_consistency",
+        "subjective::convention_drift",
     ]
-    # Mixed state: design_coherence is unscored, the other two are stale
     state = _unscored_state("design_coherence")
     stale = _stale_state("error_consistency", "convention_drift")
     state["dimension_scores"].update(stale["dimension_scores"])
@@ -175,12 +170,10 @@ def test_stale_and_unscored_separate_clusters():
     changes = auto_cluster_issues(plan, state)
     assert changes >= 2
 
-    # Initial review cluster
     assert "auto/initial-review" in plan["clusters"]
     initial = plan["clusters"]["auto/initial-review"]
     assert initial["issue_ids"] == ["subjective::design_coherence"]
 
-    # Stale review cluster
     assert "auto/stale-review" in plan["clusters"]
     stale_cluster = plan["clusters"]["auto/stale-review"]
     assert set(stale_cluster["issue_ids"]) == {
@@ -188,28 +181,21 @@ def test_stale_and_unscored_separate_clusters():
         "subjective::convention_drift",
     }
 
-    # Disjoint
     initial_set = set(initial["issue_ids"])
     stale_set = set(stale_cluster["issue_ids"])
     assert initial_set.isdisjoint(stale_set)
 
-
-# ---------------------------------------------------------------------------
-# _repair_ghost_cluster_refs
-# ---------------------------------------------------------------------------
 
 def test_repair_ghost_cluster_refs():
     """Overrides pointing to non-existent clusters should be cleared."""
     plan = empty_plan()
     ensure_plan_defaults(plan)
 
-    # Create an override pointing to a cluster that doesn't exist
     plan["overrides"]["a"] = {
         "issue_id": "a",
         "cluster": "deleted-cluster",
         "created_at": "2025-01-01T00:00:00+00:00",
     }
-    # Create an override pointing to an existing cluster
     plan["clusters"]["real-cluster"] = {
         "name": "real-cluster",
         "issue_ids": ["b"],
@@ -261,24 +247,18 @@ def test_auto_cluster_runs_repair():
     plan = empty_plan()
     ensure_plan_defaults(plan)
 
-    # Add a ghost override
     plan["overrides"]["ghost"] = {
         "issue_id": "ghost",
         "cluster": "nonexistent",
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    state = _state_with()  # empty state
+    state = _state_with()
     changes = auto_cluster_issues(plan, state)
 
-    # The ghost ref should have been repaired
     assert plan["overrides"]["ghost"]["cluster"] is None
     assert changes >= 1
 
-
-# ---------------------------------------------------------------------------
-# Under-target regression tests (#186)
-# ---------------------------------------------------------------------------
 
 def _under_target_state(*dim_keys: str, score: float = 70.0) -> dict:
     """Build a state with scored, current (NOT stale), below-target dimensions.
@@ -303,7 +283,6 @@ def _under_target_state(*dim_keys: str, score: float = 70.0) -> dict:
         }
         assessments[dim_key] = {
             "score": score,
-            # No placeholder, no needs_review_refresh → current but below target
         }
     return {
         "issues": {},
@@ -317,13 +296,12 @@ def test_stale_cluster_uses_actual_stale_ids():
     """Under-target (not stale) IDs must NOT appear in auto/stale-review."""
     plan = empty_plan()
     plan["queue_order"] = [
-        "subjective::design_coherence",    # under-target (current, below target)
-        "subjective::error_consistency",   # under-target
-        "subjective::convention_drift",    # actually stale
-        "subjective::naming_quality",      # actually stale
+        "subjective::design_coherence",
+        "subjective::error_consistency",
+        "subjective::convention_drift",
+        "subjective::naming_quality",
     ]
 
-    # Build mixed state: two under-target + two stale
     ut = _under_target_state("design_coherence", "error_consistency", score=70.0)
     stale = _stale_state("convention_drift", "naming_quality", score=50.0)
     state = {
@@ -341,7 +319,6 @@ def test_stale_cluster_uses_actual_stale_ids():
 
     auto_cluster_issues(plan, state)
 
-    # Stale cluster should only contain the actually-stale dimensions
     assert "auto/stale-review" in plan["clusters"]
     stale_cluster = plan["clusters"]["auto/stale-review"]
     stale_members = set(stale_cluster["issue_ids"])
@@ -349,7 +326,6 @@ def test_stale_cluster_uses_actual_stale_ids():
         "subjective::convention_drift",
         "subjective::naming_quality",
     }
-    # Under-target IDs must NOT be in the stale cluster
     assert "subjective::design_coherence" not in stale_members
     assert "subjective::error_consistency" not in stale_members
 
@@ -361,7 +337,6 @@ def test_under_target_not_evicted_by_auto_cluster():
     plan = empty_plan()
     ut = _under_target_state("design_coherence", "error_consistency", score=70.0)
 
-    # Step 1: sync_stale injects when no objective backlog
     state_no_obj = {**ut, "issues": {}}
     sync_subjective_dimensions(plan, state_no_obj)
 
@@ -369,7 +344,6 @@ def test_under_target_not_evicted_by_auto_cluster():
     assert "subjective::design_coherence" in order
     assert "subjective::error_consistency" in order
 
-    # Step 2: objective issues reappear — auto_cluster should NOT evict
     state_with_obj = {
         **ut,
         "issues": {
@@ -380,7 +354,6 @@ def test_under_target_not_evicted_by_auto_cluster():
     auto_cluster_issues(plan, state_with_obj)
 
     order = plan["queue_order"]
-    # Under-target IDs remain — sync_stale is the authority on eviction
     assert "subjective::design_coherence" in order
     assert "subjective::error_consistency" in order
 
@@ -396,14 +369,12 @@ def test_stale_ids_not_evicted_by_auto_cluster():
         "subjective::error_consistency",
     ]
 
-    # Step 1: no objective items -> stale IDs remain present
     state_no_obj = {**stale_state, "issues": {}}
     auto_cluster_issues(plan, state_no_obj)
     order = plan["queue_order"]
     assert "subjective::design_coherence" in order
     assert "subjective::error_consistency" in order
 
-    # Step 2: objective issues reappear -> auto_cluster should NOT evict
     state_with_obj = {
         **stale_state,
         "issues": {
@@ -413,11 +384,9 @@ def test_stale_ids_not_evicted_by_auto_cluster():
     }
     auto_cluster_issues(plan, state_with_obj)
     order = plan["queue_order"]
-    # IDs remain after auto_cluster — it no longer evicts
     assert "subjective::design_coherence" in order
     assert "subjective::error_consistency" in order
 
-    # sync_stale also preserves them and keeps them ahead of objective work
     result = sync_subjective_dimensions(plan, state_with_obj)
     order = plan["queue_order"]
     assert order[:2] == [
@@ -436,7 +405,6 @@ def test_under_target_lifecycle_with_sync_stale():
     plan = empty_plan()
     ut = _under_target_state("design_coherence", "error_consistency", score=70.0)
 
-    # Phase 1: sync_stale injects, auto_cluster creates cluster
     state_empty = {**ut, "issues": {}}
     sync_subjective_dimensions(plan, state_empty)
 
@@ -447,7 +415,6 @@ def test_under_target_lifecycle_with_sync_stale():
     auto_cluster_issues(plan, state_empty)
     assert "auto/under-target-review" in plan["clusters"]
 
-    # Phase 2: objective issues appear mid-cycle — sync_stale evicts them
     plan["plan_start_scores"] = {"strict": 70.0}
     state_obj = {
         **ut,
@@ -461,7 +428,6 @@ def test_under_target_lifecycle_with_sync_stale():
     assert "subjective::design_coherence" not in order
     assert "subjective::error_consistency" not in order
 
-    # Phase 3: objective resolved again — sync_stale re-injects
     state_empty2 = {**ut, "issues": {}}
     sync_subjective_dimensions(plan, state_empty2)
     order = plan["queue_order"]

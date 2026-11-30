@@ -23,9 +23,6 @@ def _placeholder_state() -> dict:
     display = DISPLAY_NAMES["naming_quality"]
     return {
         "issues": {},
-        # Reconcile only runs inside a scan merge, so this state's
-        # provenance is "scan"; without it measured_score_snapshot (and any
-        # baseline writer built on it) correctly abstains.
         "last_scan": "2026-03-08T00:00:00Z",
         "work_items": {},
         "dimension_scores": {
@@ -128,7 +125,6 @@ def test_first_scan_exposes_initial_review_after_freezing_scores(
     plan_path = set_project_root / ".amussis" / "plan.json"
     plan = empty_plan()
     if frozen_baseline:
-        # An existing first-scan plan must recover without editing its markers.
         plan["queue_order"] = ["subjective::naming_quality"]
         plan["plan_start_scores"] = {"strict": 20.0}
         plan["refresh_state"] = {"lifecycle_phase": "plan"}

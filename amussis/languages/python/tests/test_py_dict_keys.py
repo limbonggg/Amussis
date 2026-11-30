@@ -14,8 +14,6 @@ from amussis.languages.python.detectors.dict_keys.schema import (
     detect_schema_drift_with_semantic_corrections,
 )
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     """Write a Python file and return the directory containing it."""
@@ -34,9 +32,6 @@ def _find_kind(issues: list[dict], kind: str) -> list[dict]:
     return [f for f in issues if f["kind"] == kind]
 
 
-# ── Levenshtein / singular-plural helpers ─────────────────
-
-
 class TestLevenshtein:
     def test_identical(self):
         assert dict_keys_mod._levenshtein("hello", "hello") == 0
@@ -48,7 +43,7 @@ class TestLevenshtein:
         assert dict_keys_mod._levenshtein("", "abc") == 3
 
     def test_swap(self):
-        assert dict_keys_mod._levenshtein("abc", "acb") == 2  # two single-char edits
+        assert dict_keys_mod._levenshtein("abc", "acb") == 2
 
 
 class TestIsSingularPlural:
@@ -64,9 +59,6 @@ class TestIsSingularPlural:
 
     def test_unrelated(self):
         assert not dict_keys_mod._is_singular_plural("foo", "bar")
-
-
-# ── Phantom reads (read key never written) ────────────────
 
 
 class TestPhantomRead:
@@ -222,9 +214,6 @@ class TestPhantomRead:
         assert [issue["variable"] for issue in near_miss] == ["closed_payload"]
 
 
-# ── Dead writes (written key never read) ──────────────────
-
-
 class TestDeadWrite:
     def test_dead_write_detected(self, tmp_path):
         """Dict with 3+ writes, not returned, one key never read -> dead write."""
@@ -349,9 +338,6 @@ class TestDeadWrite:
         assert "dead_write" not in _kinds(entries)
 
 
-# ── Overwritten keys ──────────────────────────────────────
-
-
 class TestOverwrittenKey:
     def test_overwritten_key_detected(self, tmp_path):
         path = _write_py(
@@ -383,9 +369,6 @@ class TestOverwrittenKey:
         assert "overwritten_key" not in _kinds(entries)
 
 
-# ── Near-miss (typo) detection ────────────────────────────
-
-
 class TestNearMiss:
     def test_typo_detected(self, tmp_path):
         """Write 'colour', read 'color' -> near miss."""
@@ -405,9 +388,6 @@ class TestNearMiss:
         assert "near_miss" in _kinds(entries)
 
 
-# ── Dynamic keys suppress analysis ───────────────────────
-
-
 class TestDynamicKeys:
     def test_dynamic_subscript_suppresses(self, tmp_path):
         """d[var] marks dict as having dynamic keys."""
@@ -423,11 +403,7 @@ class TestDynamicKeys:
         """,
         )
         entries, _ = detect_dict_key_flow(path)
-        # dynamic key access should suppress dead write warnings
         assert "dead_write" not in _kinds(entries)
-
-
-# ── Dict methods (get, pop, update, etc.) ─────────────────
 
 
 class TestDictMethods:
@@ -457,9 +433,6 @@ class TestDictMethods:
         assert "phantom_read" not in _kinds(entries)
 
 
-# ── Clean code ────────────────────────────────────────────
-
-
 class TestCleanDictUsage:
     def test_no_issues_for_clean_code(self, tmp_path):
         path = _write_py(
@@ -477,9 +450,6 @@ class TestCleanDictUsage:
         assert count == 1
 
 
-# ── Schema drift ──────────────────────────────────────────
-
-
 class TestSchemaDrift:
     def test_drift_detected(self, tmp_path):
         """3+ similar dict literals with outlier key -> flagged."""
@@ -490,9 +460,7 @@ class TestSchemaDrift:
         """)
         path = _write_py(tmp_path, code)
         entries, count = detect_schema_drift(path)
-        # The function needs at least 3 literals to produce issues
         assert count >= 3
-        # "town" is the outlier — only in 1 of 3 dicts while "city" is in 2
         if entries:
             assert any(f["key"] == "town" for f in entries)
 
@@ -660,7 +628,6 @@ class TestSchemaDrift:
         """)
         path = _write_py(tmp_path, code)
         entries, count = detect_schema_drift(path)
-        # Fewer than 3 literals -> no issues
         assert len(entries) == 0
 
     def test_phase_records_proven_semantic_correction(self, monkeypatch, tmp_path):
@@ -695,9 +662,6 @@ class TestSchemaDrift:
         assert correction["kind"] == "schema_drift"
         assert correction["rule"] == correction_entry["rule"]
         assert "schema-constructor:ValidationSchema" in correction["evidence"]
-
-
-# ── Output structure ──────────────────────────────────────
 
 
 class TestOutputStructure:

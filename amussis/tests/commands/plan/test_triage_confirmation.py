@@ -12,9 +12,6 @@ from amussis.base.exception_sets import PlanGateBlockedError, TriageValidationEr
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_review_issues(*ids: str) -> dict:
     """Build minimal state with open review issues."""
@@ -112,10 +109,6 @@ def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
     monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
-# ---------------------------------------------------------------------------
-# Confirm observe
-# ---------------------------------------------------------------------------
-
 class TestConfirmObserve:
     def test_confirm_observe_shows_summary_without_attestation(self, monkeypatch, capsys):
         """Without --attestation, confirm observe shows the summary and refuses.
@@ -143,13 +136,10 @@ class TestConfirmObserve:
         assert "If not, continue reviewing issues before reflecting." in message
 
         out = capsys.readouterr().out
-        # the advisory summary the same call still prints
         assert "OBSERVE" in out
         assert "You cited 3 issue IDs in your report." in out
-        # the guidance moved off stdout and onto the refusal
         assert "If satisfied, confirm" not in out
         assert "attestation" not in out.lower()
-        # Should NOT have confirmed
         assert "confirmed_at" not in plan["epic_triage_meta"]["triage_stages"]["observe"]
         assert saved == []
 
@@ -174,9 +164,7 @@ class TestConfirmObserve:
         assert "If not, continue reviewing issues before reflecting." in message
 
         out = capsys.readouterr().out
-        # the advisory summary still prints
         assert "OBSERVE" in out
-        # the rejection does not
         assert "too short" not in out.lower()
         assert "confirmed_at" not in plan["epic_triage_meta"]["triage_stages"]["observe"]
         assert saved == []
@@ -201,7 +189,7 @@ class TestConfirmObserve:
 
     def test_confirm_observe_requires_stage_recorded(self, monkeypatch, capsys):
         """Cannot confirm observe if stage not yet recorded (exit 3 refusal)."""
-        plan = _plan_with_stages()  # no stages
+        plan = _plan_with_stages()
         state = _state_with_review_issues("r1")
         saved: list[bool] = []
 
@@ -222,10 +210,6 @@ class TestConfirmObserve:
         assert saved == []
 
 
-# ---------------------------------------------------------------------------
-# Reflect blocked without confirmed observe
-# ---------------------------------------------------------------------------
-
 class TestReflectGate:
     def test_reflect_blocked_without_confirmed_observe(self, monkeypatch, capsys):
         """Reflect stage is blocked if observe exists but is not confirmed.
@@ -234,7 +218,7 @@ class TestReflectGate:
         while its predecessor is unconfirmed, and re-running reflect is not a
         way out of it, so it raises instead of printing prose.
         """
-        plan = _plan_with_stages("observe")  # observe recorded but NOT confirmed
+        plan = _plan_with_stages("observe")
         state = _state_with_review_issues("r1", "r2")
         saved: list[bool] = []
 
@@ -270,10 +254,6 @@ class TestReflectGate:
         assert "reflect stage recorded" in out.lower()
 
 
-# ---------------------------------------------------------------------------
-# Confirm reflect
-# ---------------------------------------------------------------------------
-
 class TestConfirmReflect:
     def test_confirm_reflect_shows_strategy(self, monkeypatch, capsys):
         """Confirm reflect shows strategy briefing excerpt, then refuses.
@@ -282,7 +262,6 @@ class TestConfirmReflect:
         argument is a usage refusal (exit 2) on the exception.
         """
         plan = _plan_with_stages("observe", "reflect", confirmed=True)
-        # Un-confirm reflect so we can test the summary
         plan["epic_triage_meta"]["triage_stages"]["reflect"].pop("confirmed_at", None)
         plan["epic_triage_meta"]["triage_stages"]["reflect"].pop("confirmed_text", None)
         state = _state_with_review_issues("r1", "r2")
@@ -303,10 +282,8 @@ class TestConfirmReflect:
         assert "If not, refine your strategy before organizing." in message
 
         out = capsys.readouterr().out
-        # the advisory briefing the same call still prints
         assert "REFLECT" in out
         assert "strategy" in out.lower()
-        # the guidance moved off stdout and onto the refusal
         assert "If satisfied, confirm" not in out
         assert "confirmed_at" not in plan["epic_triage_meta"]["triage_stages"]["reflect"]
         assert saved == []
@@ -331,15 +308,10 @@ class TestConfirmReflect:
         assert len(saved_plans) == 1
 
 
-# ---------------------------------------------------------------------------
-# Organize gate
-# ---------------------------------------------------------------------------
-
 class TestOrganizeGate:
     def test_organize_blocked_without_confirmed_reflect(self, monkeypatch, capsys):
         """Organize is blocked if reflect exists but is not confirmed (exit 3)."""
         plan = _plan_with_stages("observe", "reflect")
-        # Confirm observe but not reflect
         plan["epic_triage_meta"]["triage_stages"]["observe"]["confirmed_at"] = "2025-06-01T00:01:00Z"
         state = _state_with_review_issues("r1", "r2")
         saved: list[bool] = []
@@ -362,10 +334,6 @@ class TestOrganizeGate:
         assert "not confirmed" not in out.lower()
         assert saved == []
 
-
-# ---------------------------------------------------------------------------
-# Confirm organize shows plan
-# ---------------------------------------------------------------------------
 
 class TestConfirmOrganize:
     def test_confirm_organize_shows_plan(self, monkeypatch, capsys):
@@ -397,18 +365,12 @@ class TestConfirmOrganize:
         assert "If not, adjust clusters, priorities, or queue order before completing." in message
 
         out = capsys.readouterr().out
-        # the advisory plan summary the same call still prints
         assert "ORGANIZE" in out
         assert "Coverage" in out
-        # the guidance moved off stdout and onto the refusal
         assert "If satisfied, confirm" not in out
         assert "confirmed_at" not in plan["epic_triage_meta"]["triage_stages"]["organize"]
         assert saved == []
 
-
-# ---------------------------------------------------------------------------
-# Complete blocked without confirmed organize
-# ---------------------------------------------------------------------------
 
 class TestCompleteGate:
     def test_complete_blocked_without_confirmed_organize(self, monkeypatch, capsys):
@@ -443,10 +405,6 @@ class TestCompleteGate:
         assert "not confirmed" not in out.lower()
         assert saved == []
 
-
-# ---------------------------------------------------------------------------
-# Confirm-existing requires --confirmed
-# ---------------------------------------------------------------------------
 
 class TestConfirmExistingRequiresConfirmed:
     def test_confirm_existing_requires_confirmed(self, monkeypatch, capsys):
@@ -491,14 +449,9 @@ class TestConfirmExistingRequiresConfirmed:
         out = capsys.readouterr().out
         assert "--confirmed" not in out
         assert "Coverage" not in out
-        # A refusal that wrote nothing: the fast-track never finalized.
         assert saved == []
         assert "last_triage" not in plan["epic_triage_meta"]
 
-
-# ---------------------------------------------------------------------------
-# --start manual trigger
-# ---------------------------------------------------------------------------
 
 class TestTriageStart:
     def test_start_injects_triage_stages(self, monkeypatch, capsys):

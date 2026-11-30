@@ -34,7 +34,6 @@ def test_godot_suites_are_test_zone(rel_path: str) -> None:
 @pytest.mark.parametrize(
     "rel_path",
     [
-        # Builds an in-game scene; `test_` is not a Godot test convention.
         "Game/Scripts/test_scene_builder.gd",
         "Game/Scripts/Audio/spatial_audio_emitter.gd",
     ],

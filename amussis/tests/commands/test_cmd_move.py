@@ -19,10 +19,6 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.file_paths import safe_write_text as safe_write
 
-# ---------------------------------------------------------------------------
-# dedup_replacements
-# ---------------------------------------------------------------------------
-
 
 class TestDedup:
     """dedup_replacements removes duplicate replacement tuples while preserving order."""
@@ -45,11 +41,6 @@ class TestDedup:
     def test_different_values_not_deduped(self):
         pairs = [("a", "b"), ("a", "c")]
         assert dedup_replacements(pairs) == [("a", "b"), ("a", "c")]
-
-
-# ---------------------------------------------------------------------------
-# detect_lang_from_ext
-# ---------------------------------------------------------------------------
 
 
 class TestDetectLangFromExt:
@@ -95,11 +86,6 @@ class TestDetectLangFromExt:
         move_lang_mod._ext_to_lang_map.cache_clear()
 
 
-# ---------------------------------------------------------------------------
-# detect_lang_from_dir
-# ---------------------------------------------------------------------------
-
-
 class TestDetectLangFromDir:
     """detect_lang_from_dir inspects directory contents."""
 
@@ -130,11 +116,6 @@ class TestDetectLangFromDir:
         assert detect_lang_from_dir(str(tmp_path)) == "typescript"
 
 
-# ---------------------------------------------------------------------------
-# resolve_move_verify_hint
-# ---------------------------------------------------------------------------
-
-
 class TestResolveMoveVerifyHint:
     """resolve_move_verify_hint supports modern move module APIs."""
 
@@ -152,11 +133,6 @@ class TestResolveMoveVerifyHint:
     def test_returns_empty_when_no_hint_available(self):
         move_mod_api = SimpleNamespace(get_verify_hint=lambda: None)
         assert resolve_move_verify_hint(move_mod_api) == ""
-
-
-# ---------------------------------------------------------------------------
-# resolve_dest
-# ---------------------------------------------------------------------------
 
 
 class TestResolveDest:
@@ -180,11 +156,6 @@ class TestResolveDest:
         source = "src/foo.ts"
         result = resolve_dest(source, str(tmp_path) + "/", resolve_path)
         assert result.endswith("foo.ts")
-
-
-# ---------------------------------------------------------------------------
-# Language resolution precedence
-# ---------------------------------------------------------------------------
 
 
 class TestResolveLangPrecedence:
@@ -296,11 +267,6 @@ class TestLoadLangMoveModule:
             load_lang_move_module("python")
         assert "Failed to import language move module" in str(exc.value)
         assert target_module in str(exc.value)
-
-
-# ---------------------------------------------------------------------------
-# safe_write
-# ---------------------------------------------------------------------------
 
 
 class TestSafeWrite:

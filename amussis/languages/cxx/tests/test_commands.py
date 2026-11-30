@@ -17,8 +17,6 @@ def test_cxx_detect_commands_include_graph_and_tool_surfaces():
         "clang_tidy",
     ):
         assert name in commands
-        # A stub would still be callable; the implementation must live in the
-        # cxx plugin (base commands come from the shared command package).
         assert commands[name].__module__.startswith(
             ("amussis.languages.cxx", "amussis.languages._framework")
         ), name

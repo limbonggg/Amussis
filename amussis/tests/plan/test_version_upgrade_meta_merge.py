@@ -142,22 +142,17 @@ def test_both_meta_containers_merge_without_losing_either_side() -> None:
 
     assert "epic_synthesis_meta" not in plan
     meta = plan["epic_triage_meta"]
-    # Union: canonical entries first, then legacy-only entries in legacy
-    # order, de-duplicated — nothing from either side is lost.
     assert meta["triaged_ids"] == ["r1", "r4", "r2", "r5"]
     assert meta["triage_stages"] == {
         "observe": {},
         "reflect": {},
         "organize": {},
     }
-    # Canonical snapshot fields win over the legacy era.
     assert meta["last_run"] == "2026-02-01T09:00:00+00:00"
     assert meta["issue_snapshot_hash"] == "canonical-hash"
-    # Legacy-only fields survive the fold.
     assert meta["strategy_summary"] == "focus on error handling"
     assert meta["trigger"] == "manual"
     assert meta["dismissed_ids"] == ["r3"]
-    # No alias survives the merge.
     for alias in ("synthesized_ids", "synthesis_stages", "finding_snapshot_hash"):
         assert alias not in meta
 
@@ -249,18 +244,6 @@ def test_bare_synthesis_migration_folds_both_eras_including_the_hash_alias() -> 
         assert alias not in meta
 
 
-# ---------------------------------------------------------------------------
-# A corrupt legacy container must not reach the canonical record
-#
-# The fold runs AFTER the normalizer's last pass, so a legacy value the
-# normalizer would have rejected used to land in the canonical container
-# unchecked: ``dismissed_ids: "garbage"`` reached ``triage/prompt.py``,
-# which iterates the container raw (one entry per character), and
-# ``active_triage_issue_ids: 42`` reached the readers that hash it
-# (``set(42)`` raises ``TypeError``).
-# ---------------------------------------------------------------------------
-
-
 def _load_payload(tmp_path, payload: dict[str, Any]) -> dict[str, Any]:
     """Write a plan payload and load it through the real load path."""
     path = tmp_path / "plan.json"
@@ -303,11 +286,7 @@ def test_a_corrupt_legacy_dismissed_ids_never_reaches_the_canonical_record(
 
     meta = plan["epic_triage_meta"]
     assert meta["dismissed_ids"] == []
-    # The corrupt value is gone from the payload, not merely shadowed.
     assert "garbage" not in json.dumps(plan)
-    # Nothing corrupt survived the ladder: the repair authority has nothing
-    # left to repair, so no ``epic_triage_meta[dismissed_ids]`` repair was
-    # needed here.
     report = ensure_container_types(plan)
     assert not report.changed()
     assert "epic_triage_meta[dismissed_ids]" not in report.replaced
@@ -332,7 +311,6 @@ def test_a_corrupt_legacy_active_scope_never_breaks_the_set_readers(
     assert set(meta.get("active_triage_issue_ids", [])) == set()
     assert set(meta.get("triaged_ids", [])) == set()
     assert list(meta.get("dismissed_ids", [])) == []
-    # A real reader survives the upgraded plan.
     assert compute_new_issue_ids(plan, _state()) == set()
 
 

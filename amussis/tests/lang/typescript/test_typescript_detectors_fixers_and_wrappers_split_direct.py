@@ -25,21 +25,17 @@ def test_typescript_config_uses_direct_imports_for_wiring() -> None:
 
 def test_typescript_top_level_surface_removes_legacy_tools_and_compat_layers() -> None:
     package_root = Path(__file__).resolve().parents[3]
-    # Legacy compat layers are fully removed.
     assert not (package_root / "languages/typescript/compat").exists()
     assert not (package_root / "languages/typescript/tools/__init__.py").exists()
     assert not (package_root / "languages/typescript/tools/logs.py").exists()
     assert not (package_root / "languages/typescript/tools/patterns.py").exists()
     assert not (package_root / "languages/typescript/tools/react.py").exists()
-    # commands.py is now the canonical detect-command surface.
     assert (package_root / "languages/typescript/commands.py").exists()
     assert not (package_root / "languages/typescript/phases.py").exists()
 
 
 def test_typescript_detector_surface_splits_cli_and_analysis_roles() -> None:
     """`commands` owns the registry; the detector implementations stay in `detectors`."""
-    # Call sites, not `hasattr`: both builders are imported here, so `hasattr`
-    # would stay green if the composition call were deleted.
     called = called_names(ts_detector_cli_api_mod)
     assert "build_standard_detect_registry" in called
     assert "compose_detect_registry" in called
@@ -50,7 +46,6 @@ def test_typescript_detector_surface_splits_cli_and_analysis_roles() -> None:
     assert ts_detector_cli_api_mod.build_dep_graph.__module__ == (
         "amussis.languages.typescript.detectors.deps"
     )
-
 
 
 def test_ts_fixer_helpers_and_registry(monkeypatch) -> None:

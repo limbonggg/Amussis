@@ -162,9 +162,6 @@ def test_override_resolve_cmd_confirm_requires_note(capsys) -> None:
         path=".",
         exclude=None,
     )
-    # A refusal to act must not exit 0: SKILL.md tells agents to loop on
-    # `next`/`resolve`, so a 0 here reads as "the finding closed". The message
-    # travels on the exception; printing it is the CLI's job.
     with pytest.raises(CommandError) as excinfo:
         override_resolve_cmd_mod.cmd_plan_resolve(args)
     assert excinfo.value.exit_code == EXIT_USAGE
@@ -783,8 +780,6 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     )
 
     assert outcome.status == "handled"
-    # The EXPANDED ids — not the glob — are what purge and the Resolved: lines
-    # carry, deduplicated with first-seen order preserved.
     assert ("purge", ["subjective::design_coherence", "subjective::error_consistency"]) in calls
     out = capsys.readouterr().out
     assert "Resolved: subjective::design_coherence" in out
@@ -1311,9 +1306,7 @@ def test_plan_note_records_investigation_on_open_review_items(monkeypatch, capsy
 
     assert review_item["detail"]["investigation"] == "I read the fixture"
     assert "investigated_at" in review_item["detail"]
-    # A closed item is not "uninvestigated"; it must not be resurrected.
     assert "detail" not in closed_item
-    # A non-review item has no investigation concept; the plan note covers it.
     assert "detail" not in plain_item
     assert "Set note on 3 issue(s)." in capsys.readouterr().out
 
@@ -1342,10 +1335,6 @@ def test_plan_note_reports_no_match_without_writing(monkeypatch, capsys) -> None
             argparse.Namespace(patterns=["nope"], text="x")
         )
 
-    # A pattern that matched nothing is a bad invocation, not a success: a
-    # script that only checks the exit code must see the difference. It must
-    # also refuse before the transaction, or the unconditional save stamps the
-    # plan timestamp and rotates the backup on a no-op.
     assert excinfo.value.exit_code == EXIT_USAGE
     assert "Nothing was annotated" in excinfo.value.message
     assert transactions == []
@@ -1419,8 +1408,6 @@ def test_plan_note_race_zero_match_refuses_without_writing(
     runtime = SimpleNamespace(state=copy.deepcopy(state), state_path=state_file)
     monkeypatch.setattr(override_misc_mod, "command_runtime", lambda _args: runtime)
     monkeypatch.setattr(override_misc_mod, "require_issue_inventory", lambda _s: None)
-    # First call (unlocked pre-check) sees the item; the call inside the
-    # transaction (locked read) sees it gone.
     resolved = iter([["review::a"], []])
     monkeypatch.setattr(
         override_misc_mod,
@@ -1494,8 +1481,6 @@ def test_cmd_plan_reopen_race_zero_match_refuses_inside_transaction(
     monkeypatch.setattr(
         override_misc_mod, "_plan_file_for_state", lambda _path: "plan.json"
     )
-    # First call (unlocked pre-check) sees the resolved issue; the call inside
-    # the transaction (locked read) sees it gone.
     resolved = iter([["review::a"], []])
     monkeypatch.setattr(
         override_misc_mod,
@@ -1571,15 +1556,12 @@ def test_override_misc_focus_and_scan_gate_paths(monkeypatch, capsys) -> None:
         override_misc_mod, "load_state", lambda _path: {"scan_count": 3}
     )
 
-    # A blocked gate is a refusal (exit 3), not an answer: the reason travels
-    # on the error so stdout stays empty for a script that reads the code.
     with pytest.raises(PlanGateBlockedError) as blocked:
         override_misc_mod.cmd_plan_scan_gate(argparse.Namespace(skip=False, note=None))
     assert blocked.value.exit_code == 3
     assert "Scan gate: BLOCKED" in blocked.value.message
     assert capsys.readouterr().out == ""
 
-    # A --note that is too short is bad input (exit 2).
     with pytest.raises(UsageError) as short_note:
         override_misc_mod.cmd_plan_scan_gate(
             argparse.Namespace(skip=True, note="too short")
@@ -1685,7 +1667,6 @@ def test_plan_promote_refuses_when_cluster_has_no_actionable_members(monkeypatch
             argparse.Namespace(patterns=["cluster-a"], position="top", target=None)
         )
 
-    # Promoting nothing is not a successful promote.
     assert excinfo.value.exit_code == EXIT_USAGE
     assert "Nothing was promoted" in excinfo.value.message
     assert plan["queue_order"] == []

@@ -14,8 +14,6 @@ from amussis.engine.detectors.security.detector import detect_security_issues
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages.typescript.detectors.security.detector import detect_ts_security
 
-# ── Helpers ──────────────────────────────────────────────────
-
 
 def _write_temp_file(content: str, suffix: str = ".py", dir_prefix: str = "") -> str:
     """Write content to a temp file and return its path."""
@@ -39,11 +37,6 @@ def _detect_ts_security(
 ) -> tuple[list[dict], int]:
     result = detect_ts_security(files, zone_map)
     return result.entries, result.population_size
-
-
-# ═══════════════════════════════════════════════════════════
-# Cross-Language Detector Tests
-# ═══════════════════════════════════════════════════════════
 
 
 class TestCrossLangSecretFormats:
@@ -234,10 +227,6 @@ class TestCrossLangInsecureRandom:
         try:
             entries, _ = detect_security_issues([path], None, "typescript")
             insecure = [e for e in entries if e["detail"]["kind"] == "insecure_random"]
-            # "session" is on the same line, so this WILL flag
-            # But it should NOT flag if the context is just an ID:
-            # Actually session IS a security context word, so this legitimately flags.
-            # The key distinction is: random near "session" on the same line is flagged.
             assert len(insecure) >= 1
         finally:
             os.unlink(path)
@@ -381,15 +370,6 @@ class TestCrossLangZoneFiltering:
             assert scanned == 0
         finally:
             os.unlink(path)
-
-
-# Python-specific security checks removed — now handled by bandit_adapter.py.
-# See tests/detectors/test_external_adapters.py :: TestBanditAdapter.
-
-
-# ═══════════════════════════════════════════════════════════
-# TypeScript-Specific Detector Tests
-# ═══════════════════════════════════════════════════════════
 
 
 class TestTsReadFailures:

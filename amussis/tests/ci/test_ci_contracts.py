@@ -25,7 +25,6 @@ def _load_yaml(path: Path) -> dict:
 
 
 def _on_block(data: dict) -> dict:
-    # PyYAML parses "on" as True under YAML 1.1 rules.
     return data.get("on", data.get(True, {}))
 
 
@@ -199,10 +198,8 @@ def _bare_packages(args: list[str]) -> list[str]:
             skip_next = True
             continue
         if token.startswith("-") or token.startswith("."):
-            # Flags, and project-local targets (`.`, `.[full]`, `./pkg`).
             continue
         if upgrading and token in {"pip", "setuptools", "wheel"}:
-            # `pip install --upgrade pip` bootstraps the installer itself.
             continue
         bare.append(token)
     return bare
