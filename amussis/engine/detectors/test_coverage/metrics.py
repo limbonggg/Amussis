@@ -6,11 +6,8 @@ import math
 
 from .io import read_coverage_file
 
-# Minimum LOC threshold — tiny files don't need dedicated tests
 _MIN_LOC = 10
 
-# Complexity score threshold for upgrading test coverage tier.
-# Files above this are risky enough without tests to warrant tier 2.
 _COMPLEXITY_TIER_UPGRADE = 20
 
 

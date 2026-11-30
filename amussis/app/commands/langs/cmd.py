@@ -70,11 +70,9 @@ def cmd_langs(args: argparse.Namespace) -> None:
                 logger.debug("Skipping unresolvable lang config %s: %s", name, exc)
                 continue
 
-    # Sort: full first, then standard, shallow, minimal; alphabetical within
     depth_order = {"full": 0, "standard": 1, "shallow": 2, "minimal": 3}
     configs.sort(key=lambda x: (depth_order.get(x[1].integration_depth, 9), x[0]))
 
-    # Column widths
     name_width = max(len(name) for name, _ in configs) + 2 if configs else 14
     name_width = max(name_width, 14)
 

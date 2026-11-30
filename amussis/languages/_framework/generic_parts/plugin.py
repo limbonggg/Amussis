@@ -26,9 +26,6 @@ if TYPE_CHECKING:
     from amussis.languages._framework.base.types import LangConfig
     from amussis.languages._framework.treesitter.types import TreeSitterLangSpec
 
-#: Sentinel for "resolve the spec from the registry by plugin name".  An
-#: explicit ``treesitter_spec=None`` opt-out must stay distinguishable from
-#: "not passed", so ``None`` cannot be the default here.
 
 _AUTO = object()
 
@@ -73,12 +70,6 @@ def generic_tool_lang(
         )
 
     if treesitter_spec is _AUTO:
-        # Function-local, like the rest of the generic framework: the plugin
-        # body runs after the framework packages are fully imported, and
-        # deferring the import avoids load-order coupling.  ``TREESITTER_SPECS``
-        # is read directly rather than through ``get_spec`` so this lookup
-        # cannot trigger ``_ensure_phases_published`` as a side effect — the
-        # registry is the same one ``get_spec`` returns, minus that publish.
         from amussis.languages._framework.treesitter import TREESITTER_SPECS
 
         treesitter_spec = TREESITTER_SPECS.get(str(name or "").strip().lower())

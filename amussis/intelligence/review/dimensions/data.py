@@ -17,7 +17,6 @@ _LANG_DIR = Path(__file__).resolve().parents[3] / "languages"
 _LANG_DATA_SUBDIR = "review_data"
 _DATA_DIR = _LANG_DIR / "_framework" / _LANG_DATA_SUBDIR
 
-# Canonical filename for the unified dimensions payload.
 _DIMENSIONS_FILE = "dimensions.json"
 
 
@@ -187,11 +186,6 @@ def _load_payload_for_lang(
         context = f"{context} + {lang_override_path}"
 
     return base_payload, context
-
-
-# ---------------------------------------------------------------------------
-# Canonical loaders — use these for new code.
-# ---------------------------------------------------------------------------
 
 
 @lru_cache(maxsize=1)

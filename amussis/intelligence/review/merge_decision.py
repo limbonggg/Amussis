@@ -22,9 +22,6 @@ class ResolutionAttestationPayload(TypedDict, total=False):
     text: str
     attested_at: str
     scan_verified: bool
-    # issue_merge resolutions only: the id of the primary the duplicate was
-    # folded into, so a later re-report can honor the merge after the
-    # primary's ``detail.merged_from`` may itself have been rewritten.
     merged_into: str
 
 class ReviewIssueDetailPayload(TypedDict, total=False):
@@ -63,20 +60,9 @@ _HEX8_RE = re.compile(r"^[0-9a-f]{8}$")
 
 def _parse_holistic_identifier(issue_id: str) -> str:
     parts = [part for part in str(issue_id).split("::") if part]
-    # Only the explicit holistic pipeline id
-    # ``review::.::holistic::<dimension>::<identifier>[::<hash>]`` names a
-    # concept. Any other shape (e.g. ordinary ``review::<file>::<name>`` ids)
-    # yields nothing: falling back to ``parts[-2]`` made the *file segment*
-    # the identity for plain per-file ids, so unrelated findings in one file
-    # looked identifier-equal, and dimension-only ids inferred identity from
-    # the dimension alone.
     if len(parts) < 5 or parts[0] != "review" or parts[2] != "holistic":
         return ""
     tail = parts[4:]
-    # A trailing 8-char lowercase hex is a dedup hash suffix (same
-    # convention as the state filter's name-segment matching), not part
-    # of the concept identity. It is optional: a bare id is valid too, and
-    # an identifier that is itself 8-hex keeps its single-segment tail.
     if len(tail) > 1 and _HEX8_RE.match(tail[-1]):
         tail = tail[:-1]
     candidate = "::".join(tail).strip()
@@ -112,7 +98,6 @@ def _same_issue_concept(
     left_identifier = _parse_holistic_identifier(left.get("id", ""))
     right_identifier = _parse_holistic_identifier(right.get("id", ""))
     if left_identifier and right_identifier and left_identifier == right_identifier:
-        # Identifier match still requires at least one corroborating signal
         return similarity >= 0.3 or files_overlap
 
     return similarity >= similarity_threshold and files_overlap
@@ -162,10 +147,6 @@ def _similarity_threshold(args: argparse.Namespace) -> float:
     except (TypeError, ValueError):
         similarity = 0.8
     if not 0.0 <= similarity <= 1.0:
-        # The help advertises a 0-1 threshold. Clamping an out-of-range value
-        # silently answered a question the user did not ask ("merge
-        # everything" for 5, "merge nothing" for -3), so the range is refused
-        # as the usage error it is.
         raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
     return similarity
 

@@ -95,11 +95,6 @@ def _validate_observe_stage(
             length=len(report),
         )
     cited = coerce_mapping(stages["observe"]).get("cited_ids", [])
-    # ``triage_stages`` is persisted plan data. The count is compared and
-    # divided before this line, so a string/dict/``null`` raised ``TypeError``
-    # and ``NaN``/``inf`` silently waived every check. An unreadable count is
-    # "no count recorded" — the same contract as ``<= 0`` below — so the
-    # threshold is skipped rather than the confirmation crashing.
     issue_count = coerce_count(coerce_mapping(stages["observe"]).get("issue_count"))
     if issue_count is None:
         issue_count = 0
@@ -165,8 +160,6 @@ def _validate_reflect_stage(stages: dict) -> tuple[bool, Diagnostic | None]:
                 label=label,
                 count=len(ids),
             )
-    # Persisted plan data: ``int()`` raised ``ValueError`` on ``"abc"``/``NaN``
-    # and ``OverflowError`` on ``inf`` out of the reflect confirmation.
     reflect_count = coerce_count(coerce_mapping(stages["reflect"]).get("issue_count"))
     issue_count = 0 if reflect_count is None else reflect_count
     cited = coerce_mapping(stages["reflect"]).get("cited_ids", [])
@@ -341,7 +334,6 @@ def _validate_sense_check_stage(
     blocking_cf = [failure for failure in cluster_failures if failure.blocking]
     if blocking_cf:
         return False, Diagnostic.from_pair(blocking_cf[0].message, blocking_cf[0].display_message)
-    # Decision Ledger validation (value subagent output)
     frozen_targets = None
     if isinstance(stages.get("sense-check"), dict):
         recorded_targets = coerce_mapping(stages["sense-check"]).get("value_targets")

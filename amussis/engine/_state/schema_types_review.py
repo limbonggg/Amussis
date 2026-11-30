@@ -8,7 +8,7 @@ from typing import Any, TypedDict
 class SubjectiveIntegrity(TypedDict, total=False):
     """Anti-gaming metadata for subjective assessment scores."""
 
-    status: str  # "disabled" | "pass" | "warn" | "penalized"
+    status: str
     target_score: float | None
     matched_count: int
     matched_dimensions: list[str]

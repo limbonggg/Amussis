@@ -102,7 +102,6 @@ def import_holistic_issues(
             dimension_judgment=dimension_judgment,
         )
 
-    # Store accumulated dimension context updates
     if isinstance(context_updates, dict):
         store_context_updates(
             state,
@@ -110,7 +109,6 @@ def import_holistic_issues(
             valid_dimensions=valid_dimensions,
             utc_now_fn=utc_now_fn,
         )
-        # Derive judgment.strengths from positive context insights
         backfill_judgment_strengths(state, context_updates)
 
     review_issues, skipped, dismissed_concerns = _validate_and_build_issues(
@@ -137,11 +135,6 @@ def import_holistic_issues(
         }
         for dismissal in dismissed_concerns:
             fingerprint = dismissal["fingerprint"]
-            # Referential integrity: a dismissal is only honoured
-            # when the fingerprint names a concern this engine actually
-            # generates. Without this check any string suppresses a concern
-            # permanently -- including a fingerprint the model was never shown,
-            # which is what an injected instruction would try to produce.
             if fingerprint not in concern_sources:
                 rejected_dismissals.append(
                     {
@@ -189,8 +182,6 @@ def import_holistic_issues(
             scan_path=state.get("scan_path"),
             potentials=merge_potentials_dict,
             merge_potentials=True,
-            # An import upserts findings but is not a scan: it must leave
-            # ``scan_count``/``last_scan``/``scan_history`` to the real scan.
             record_scan=False,
         ),
     )
@@ -211,10 +202,6 @@ def import_holistic_issues(
         diff["skipped_details"] = skipped
 
     if rejected_dismissals:
-        # Surfaced in the diff, not just the log: a rejection means the payload
-        # asked to suppress something it was never shown. `ScanDiff` is a
-        # TypedDict owned by the state lane, so this is the one place we widen it
-        # locally rather than editing another lane's contract.
         cast(dict[str, Any], diff)["rejected_dismissals"] = rejected_dismissals
 
     update_reviewed_file_cache(

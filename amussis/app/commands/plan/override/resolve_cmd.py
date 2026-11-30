@@ -51,7 +51,6 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
         strategy_state = command_runtime(args).state
     synthetic_ids, real_patterns = split_synthetic_patterns(patterns, state=strategy_state)
 
-    # Validate state-backed work before resolving any virtual item in a mixed batch.
     if real_patterns or not synthetic_ids:
         if not validate_note_length(note):
             show_note_length_requirement(note)

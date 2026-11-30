@@ -36,9 +36,6 @@ def prune_stale_clusters(
             if "issue_ids_corrupt" in cluster or (
                 "issue_ids" in cluster and not isinstance(raw_issue_ids, list)
             ):
-                # The user edited this cluster and its membership record was
-                # corrupt. Deleting it would destroy the only record of what
-                # they grouped, so preserve it instead of pruning.
                 logger.warning(
                     "Preserving user-modified cluster %r: issue_ids is "
                     "corrupt (%s), cannot verify live membership",

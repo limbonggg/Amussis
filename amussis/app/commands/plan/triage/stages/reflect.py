@@ -156,7 +156,6 @@ def _validate_reflect_submission(
 
     valid_ids = set(review_issues.keys())
 
-    # Exclude issues already auto-skipped by observe from reflect accounting
     dispositions = coerce_mapping(epic_meta.get("issue_dispositions"))
     auto_skipped_ids = {
         issue_id for issue_id, disp in dispositions.items()
@@ -190,10 +189,8 @@ def _validate_reflect_submission(
             format_evidence_failures_for_display(blocking_skips, stage_label="reflect").strip()
         )
 
-    # Parse structured disposition ledger from Coverage Ledger section
     disposition_ledger = parse_reflect_dispositions(report, accounting_ids)
 
-    # Validate backlog decisions for auto-clusters (warn, don't block)
     auto_clusters = getattr(triage_input, "auto_clusters", None) or {}
     auto_cluster_names = sorted(auto_clusters.keys())
     _, backlog_warnings = validate_backlog_decisions(
@@ -241,7 +238,6 @@ def _persist_reflect_stage(
     clear_protected_triage_artifacts(plan)
     protected_ids = protected_review_issue_ids(plan)
 
-    # On fresh reflect run, cascade-clear reflect decisions from dispositions
     if not is_reuse:
         cascade_clear_dispositions(meta, "reflect")
 
@@ -262,7 +258,6 @@ def _persist_reflect_stage(
     ]
     if scoped_ledger:
         reflect_stage["disposition_ledger"] = [d.to_dict() for d in scoped_ledger]
-        # Write reflect decisions to the disposition map
         dispositions = coerce_mapping(meta.get("issue_dispositions"))
         meta["issue_dispositions"] = dispositions
         for d in scoped_ledger:
@@ -306,10 +301,6 @@ def _cmd_stage_reflect(
     runtime = resolved_services.command_runtime(args)
     state = runtime.state
     plan = resolved_services.load_plan()
-    # Reflect persists a disposition for every ledger entry it accepts, filtered
-    # by the protection record. An unreadable record filters nothing, so the
-    # stage would record decisions for user-protected items: refuse before the
-    # submission is even validated, and before any save.
     require_readable_protection(plan)
 
     if not has_triage_in_queue(plan):
@@ -373,8 +364,6 @@ def cmd_stage_reflect(
 ) -> bool:
     """Public entrypoint for reflect stage recording."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         return _cmd_stage_reflect(args, services=resolved_services)
 

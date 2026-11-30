@@ -145,9 +145,6 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
     scores = measured_score_snapshot(state)
     if scores.strict is None:
         return False
-    # Preserve current plan_start_scores as previous_plan_start_scores
-    # (only if previous doesn't already have a value — don't overwrite
-    # a good baseline with a post-regression one)
     if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
         plan["previous_plan_start_scores"] = dict(existing)
     preserve_score_sentinel = "previous_plan_start_scores" in plan
@@ -182,9 +179,6 @@ def _refresh_plan_start_baseline(
     scores = measured_score_snapshot(state)
     if scores.strict is None:
         return False
-    # Preserve current plan_start_scores as previous_plan_start_scores
-    # (only if previous doesn't already have a value — don't overwrite
-    # a good baseline with a post-regression one)
     if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
         plan["previous_plan_start_scores"] = dict(existing)
     plan["plan_start_scores"] = {
@@ -332,9 +326,6 @@ def _display_reconcile_results(
     mid_cycle: bool,
 ) -> None:
     if result.communicate_score and result.communicate_score.auto_resolved:
-        # The snapshot, not the live plan: post-reconcile clearing can wipe
-        # ``plan_start_scores`` after the checkpoint recorded it, and the value
-        # the user is told about must be the one the checkpoint persisted.
         strict = coerce_mapping(result.checkpoint_plan_start).get("strict")
         if isinstance(strict, (int, float)):
             message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
@@ -397,7 +388,6 @@ def _display_reconcile_results(
         )
 
 
-#: How long the post-scan plan reconcile waits for a concurrent plan writer.
 _PLAN_LOCK_TIMEOUT = 30.0
 
 
@@ -499,9 +489,6 @@ def reconcile_plan_post_scan(
                 persist_state=persist_state,
             )
     except TimeoutError as exc:
-        # Lock contention is a failed command, not a traceback: cli.main catches
-        # only CommandError/KeyboardInterrupt, and the state write has already
-        # happened by this point.
         raise CommandError(
             "Could not reconcile the plan: another amussis command holds its "
             f"lock ({exc}). Retry once that command finishes.",
@@ -565,8 +552,6 @@ def _reconcile_plan_post_scan_locked(
         ).items()
     }
     if statuses_after != statuses_before:
-        # Score restored dispositions before freezing cycle baselines,
-        # evaluating checkpoints, or recording progression events.
         recompute_stats(
             runtime.state,
             scan_path=runtime.state.get("scan_path"),
@@ -574,8 +559,6 @@ def _reconcile_plan_post_scan_locked(
         )
         refresh_scan_history_scores(runtime.state)
 
-    # Commit the reconciled scan before writing plan baselines or completion
-    # events. A failed state write must not announce a completed scan.
     if persist_state is not None:
         persist_state()
 
@@ -599,9 +582,6 @@ def _reconcile_plan_post_scan_locked(
             dirty = True
     elif _sync_plan_start_scores_and_log(plan, runtime.state):
         dirty = True
-    # The completion marker mutates the plan, so it must run before the save;
-    # its progression event is appended after the save succeeds (below), so a
-    # failed write cannot record a transition the plan never received.
     postflight_changed = _sync_postflight_scan_completion_and_log(plan, runtime.state)
     if postflight_changed:
         dirty = True
@@ -612,19 +592,10 @@ def _reconcile_plan_post_scan_locked(
             save_plan(plan, plan_path)
             save_succeeded = True
         except (*PLAN_LOAD_EXCEPTIONS, TypeError) as exc:
-            # Surface the failure loudly, but do not raise: the scan's own state
-            # was already persisted and its report must still print.
-            # ``save_plan`` prints its own stderr warning for OSError;
-            # ``validate_plan``'s ValueError and ``json.dumps``' TypeError run
-            # outside ``save_plan``'s try and would otherwise be invisible.
             logger.warning("Plan reconciliation save failed: %s", exc)
             if not isinstance(exc, OSError):
                 emit_warning(f"Plan reconciliation could not be saved: {exc}")
 
-    # Every claim below describes the plan document just persisted.  Gate them
-    # on the save (or on there being nothing to save) so a failed write cannot
-    # announce a checkpoint, a lifecycle transition, or a completed scan the
-    # file never received -- the standard ``_emit_checkpoint`` already applied.
     if save_succeeded or not dirty:
         if resurfaced_count:
             print(
@@ -681,7 +652,6 @@ def _reconcile_plan_post_scan_locked(
             except Exception:
                 logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
 
-        # --- Progression: scan_complete ---
         try:
             prev_last_scan = getattr(runtime, "prev_last_scan", None)
             execution_summary = count_log_activity_since(plan, prev_last_scan)
@@ -702,7 +672,6 @@ def _reconcile_plan_post_scan_locked(
         except Exception:
             logger.warning("Failed to append scan_complete progression event", exc_info=True)
 
-        # --- Progression: entered_planning_mode ---
         try:
             maybe_append_entered_planning(
                 runtime.state,

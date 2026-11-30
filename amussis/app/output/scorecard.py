@@ -47,12 +47,10 @@ logger = logging.getLogger(__name__)
 def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     """Render a landscape scorecard PNG from scan state. Returns the output path."""
     output_path = Path(output_path)
-    # Fail fast before the render (and before the optional PIL import): a
-    # shipped link is refused the same way with or without Pillow installed.
     _refuse_symlinked_badge_path(output_path)
-    image_mod = importlib.import_module("PIL.Image")  # deferred: optional dependency
-    image_draw_mod = importlib.import_module("PIL.ImageDraw")  # deferred: optional dependency
-    scorecard_draw_mod = importlib.import_module("amussis.app.output.scorecard_parts.draw")  # deferred: depends on PIL
+    image_mod = importlib.import_module("PIL.Image")
+    image_draw_mod = importlib.import_module("PIL.ImageDraw")
+    scorecard_draw_mod = importlib.import_module("amussis.app.output.scorecard_parts.draw")
 
     scores = score_snapshot(state)
     main_score = scores.overall or 0
@@ -65,7 +63,6 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         package_not_found_error=importlib_metadata.PackageNotFoundError,
     )
 
-    # Layout — landscape (wide), File health first
     active_dims = prepare_scorecard_dimensions(state)
     row_count = len(active_dims)
     row_h = scale(20)
@@ -82,7 +79,6 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     img = image_mod.new("RGB", (width, height), BG)
     draw = image_draw_mod.Draw(img)
 
-    # Double frame
     draw.rectangle((0, 0, width - 1, height - 1), outline=FRAME, width=scale(2))
     draw.rectangle(
         (frame_inset, frame_inset, width - frame_inset - 1, height - frame_inset - 1),
@@ -94,7 +90,6 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     content_bot = height - frame_inset - scale(1)
     content_mid_y = (content_top + content_bot) // 2
 
-    # Left panel: title + score + project name
     scorecard_draw_mod.draw_left_panel(
         draw,
         main_score,
@@ -107,7 +102,6 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         lp_bot=content_bot - scale(4),
     )
 
-    # Vertical divider with ornament
     scorecard_draw_mod.draw_vert_rule_with_ornament(
         draw,
         divider_x,
@@ -118,7 +112,6 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         ACCENT,
     )
 
-    # Right panel: dimension table
     scorecard_draw_mod.draw_right_panel(
         draw,
         active_dims,
@@ -128,12 +121,8 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         table_top=content_top + scale(4),
         table_bot=content_bot - scale(4),
     )
-    # Re-check after the render: cheap, and closes a link planted mid-render.
     _refuse_symlinked_badge_path(output_path)
     buffer = io.BytesIO()
-    # Same encoder, same arguments as the old direct save, so the bytes for a
-    # given state are unchanged; only the delivery path differs (memory first,
-    # then an atomic rename that can never write through a symlink).
     img.save(buffer, "PNG", optimize=True)
     atomic_write_bytes(output_path, buffer.getvalue(), durable=True)
     return output_path
@@ -158,9 +147,6 @@ def _find_symlinked_badge_component(output_path: Path, project_root: Path) -> Pa
     except OSError:
         return None
     if stop != dest and stop not in dest.parents:
-        # An explicit absolute path outside the project: only the final
-        # component is judged. Parents out there are the operator's
-        # filesystem, not the scanned tree.
         return None
     node = dest.parent
     while node != stop and stop in node.parents:
@@ -229,8 +215,6 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
         or default_badge_path
     )
     path = Path(path_str)
-    # On Windows, "/tmp/foo.png" is root-anchored but drive-relative.
-    # Treat any rooted path as user-intended absolute-like input.
     is_root_anchored = bool(path.root)
     if not path.is_absolute() and not is_root_anchored:
         path = get_project_root() / path

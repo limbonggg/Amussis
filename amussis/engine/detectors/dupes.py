@@ -108,8 +108,6 @@ def _overlapping_source_spans(fn_a: FunctionInfo, fn_b: FunctionInfo) -> bool:
         return False
     if a_start < 1 or b_start < 1 or a_end < a_start or b_end < b_start:
         return False
-    # FunctionInfo has no column offsets, so a single shared physical line
-    # cannot distinguish adjacent declarations from genuine overlap.
     return max(a_start, b_start) < min(a_end, b_end)
 
 
@@ -294,10 +292,6 @@ def _collect_near_duplicate_pairs(
     if active_indices is not None and not active_indices:
         return []
     large_idx = [(idx, fn) for idx, fn in enumerate(functions) if fn.loc >= 15]
-    # ``loc`` alone is not total: equal-sized functions tie and the tie followed
-    # the order ``functions`` arrived in, which decided both the pair
-    # orientation (``fn_a`` vs ``fn_b``) and, on tied similarity, which pair is
-    # reported as the cluster's representative. Order by identity instead.
     large_idx.sort(
         key=lambda item: (
             item[1].loc,
@@ -339,7 +333,6 @@ def _collect_near_duplicate_pairs(
                 if idx_a not in active_indices and idx_b not in active_indices:
                     continue
 
-            # ratio = 2*M/(len_a+len_b), with M <= min(len_a, len_b)
             len_a = normalized_line_counts[idx_a]
             len_b = normalized_line_counts[idx_b]
             if not len_a or not len_b:
@@ -419,10 +412,6 @@ def _build_duplicate_entries(
             for right, (similarity, kind) in pair_lookup.get(left, {}).items():
                 if right not in cluster:
                     continue
-                # Ties on similarity used to be decided by whichever pair the
-                # iteration reached first, i.e. by discovery order. Choose the
-                # lexicographically smallest identity pair instead so the
-                # reported representative is the same on every run.
                 pair_key = tuple(
                     sorted(
                         (
@@ -538,9 +527,6 @@ def detect_duplicates(
             function_meta=function_meta,
             pairs=pairs,
         )
-    # ``(-similarity, -cluster_size)`` alone is not total: equally similar,
-    # equally sized clusters tie and the tie followed cluster discovery order.
-    # The representative pair completes the order.
     return sorted(
         entries,
         key=lambda e: (

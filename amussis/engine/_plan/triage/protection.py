@@ -13,19 +13,9 @@ from amussis.engine._plan.skip_policy import SYSTEM_SKIP_KINDS
 
 PROTECTED_REVIEW_ISSUE_IDS_KEY = "protected_review_issue_ids"
 
-#: Issue-ID prefixes that automated review triage owns. Protection only
-#: ever names these, so they are also the candidates an over-approximation
-#: may draw from when the record is unreadable.
 REVIEW_PROTECTION_PREFIXES = ("review::", "concerns::")
 
 
-
-#: Marker key the plan loader writes at TOP level when a persisted
-#: ``epic_triage_meta`` was present but not an object: the whole section was
-#: unrecoverable, so protection state is unknown. Top level because
-#: ``epic_triage_meta`` itself is rebuilt wholesale by triage flows — a marker
-#: inside it would be erased on the next stage and the gate would reopen.
-#: Clears itself once a real ``protected_review_issue_ids`` list exists.
 EPIC_TRIAGE_META_CORRUPT_KEY = "epic_triage_meta_corrupt"
 
 
@@ -77,12 +67,6 @@ def protection_state_from_meta(meta: object) -> ProtectionState:
             f"{PROTECTED_REVIEW_ISSUE_IDS_KEY} is "
             f"{type(raw_ids).__name__}, not a list",
         )
-    # A list is only readable when every entry is usable. Filtering unusable
-    # entries out would classify ``[123]`` as a correct empty set — a gate set
-    # that protects nothing while reporting itself healthy, which is the exact
-    # failure this classifier exists to catch. Mixed lists are rejected whole
-    # rather than partially trusted: a half-reshaped list is evidence of the
-    # partial write that the marker is meant to survive.
     usable: list[str] = []
     for entry in raw_ids:
         if not isinstance(entry, str) or not entry.strip():
@@ -112,9 +96,6 @@ def protection_state(plan: Mapping[str, object] | None) -> ProtectionState:
     state = protection_state_from_meta(plan.get("epic_triage_meta"))
     if state.corrupt:
         return state
-    # A present, well-formed list — even an empty one — is a deliberate
-    # re-establishment of protection: it heals a stale corruption marker.
-    # Keying off ``state.ids`` would leave an explicit ``[]`` corrupt forever.
     meta = plan.get("epic_triage_meta")
     if isinstance(meta, Mapping) and isinstance(
         meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY), list

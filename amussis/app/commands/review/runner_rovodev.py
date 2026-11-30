@@ -73,7 +73,7 @@ def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
     surrounding ``run_batch_attempt`` infrastructure (Rovo Dev operates
     on the current working directory).
     """
-    del repo_root  # cwd is set by the caller via the deps subprocess machinery
+    del repo_root
     executable = os.environ.get("AMUSSIS_ROVODEV_EXECUTABLE", "").strip() or "acli"
     prefix = _resolve_executable(executable)
     cmd: list[str] = [*prefix, "rovodev", "run"]

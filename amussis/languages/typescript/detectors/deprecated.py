@@ -35,7 +35,7 @@ def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
     hits = grep_files(DEPRECATION_MARKER_RE.pattern, ts_files, flags=re.IGNORECASE)
 
     entries = []
-    seen_symbols = set()  # Deduplicate by file+symbol
+    seen_symbols = set()
     for filepath, lineno, content in hits:
         symbol, kind = _extract_deprecated_symbol(
             filepath,
@@ -45,7 +45,6 @@ def detect_deprecated_result(path: Path) -> DetectorResult[dict[str, Any]]:
         )
         if not symbol:
             continue
-        # Deduplicate (same symbol in same file, e.g., multiple @deprecated on interface props)
         key = (filepath, symbol)
         if key in seen_symbols:
             continue
@@ -193,7 +192,6 @@ def cmd_deprecated(args: Any) -> None:
         print(colorize("No @deprecated annotations found.", "green"))
         return
 
-    # Separate top-level and property deprecations
     top_level = [e for e in entries if e["kind"] == "top-level"]
     properties = [e for e in entries if e["kind"] == "property"]
 

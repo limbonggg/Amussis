@@ -69,7 +69,6 @@ _REGISTRY = _DetectorRegistryState(
     judgment_detectors=set(_BASE_JUDGMENT_DETECTORS),
 )
 
-# Backwards-compatible read-only views for legacy imports.
 DETECTORS = MappingProxyType(_REGISTRY.detectors)
 _DISPLAY_ORDER: Sequence[str] = _DisplayOrderView()
 JUDGMENT_DETECTORS: Set[str] = _JudgmentDetectorsView()

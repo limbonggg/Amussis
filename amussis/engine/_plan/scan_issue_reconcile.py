@@ -117,7 +117,6 @@ def _supersede_id(
         summary = issue.get("summary", "")
 
     candidates = _find_candidates(state, detector, file) if detector else []
-    # Don't include the original in candidates
     candidates = [c for c in candidates if c != issue_id]
 
     entry: SupersededEntry = {
@@ -131,7 +130,6 @@ def _supersede_id(
         "candidates": candidates[:5],
     }
 
-    # Preserve any existing override note
     override_note = get_issue_note(plan, issue_id)
     if override_note:
         entry["note"] = override_note
@@ -163,7 +161,6 @@ def _prune_old_superseded(plan: PlanModel, now_dt: datetime) -> list[str]:
 
     for fid in to_prune:
         superseded.pop(fid, None)
-        # Also clean up stale overrides
         coerce_mapping(plan.get("overrides")).pop(fid, None)
 
     return to_prune
@@ -191,12 +188,6 @@ def _prune_existing_superseded_references(
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
 ) -> None:
-    # An ordinary re-skip can restore a disposition lost by an earlier scan.
-    # Its old tombstone must not delete that deliberate skip before status sync.
-    # The same holds when this scan is not the owner language: a durable skip
-    # whose issue is alive in a sibling state (or whose ownership is uncertain
-    # because a sibling is unreadable) pops the tombstone too, so the skip
-    # survives below and the owner language can re-enter the queue later.
     superseded = coerce_mapping(plan.get("superseded"))
     for fid in list(superseded):
         if not _has_durable_skip(plan, fid):
@@ -307,9 +298,6 @@ def _supersede_nonactionable_action_references(
     for fid in sorted(_action_referenced_plan_issue_ids(plan)):
         issue = issues.get(fid)
         if issue is None:
-            # An id absent from this state is never deleted here: another
-            # language's state file may own it (the dead-reference gate above
-            # honors the cross-language id union for exactly that case).
             continue
         if issue.get("status") in _ALIVE_STATUSES:
             continue
@@ -506,8 +494,6 @@ def reconcile_plan_after_scan(
     """
     ensure_plan_defaults(plan)
     ensure_state_defaults(state)
-    # A protected ID is a hold, not a skip.  Sanitize before skipped entries
-    # are synchronized into non-open state on this scan boundary.
     clear_protected_triage_artifacts(plan, state)
     result = ReconcileResult()
     now = utc_now()
@@ -522,8 +508,6 @@ def reconcile_plan_after_scan(
     )
     referenced_ids = _referenced_plan_issue_ids(plan)
 
-    # Snapshot non-epic cluster sizes before superseding so we can detect
-    # clusters that become empty after state reconciliation.
     clusters = coerce_mapping(plan.get("clusters"))
     pre_sizes: dict[str, int] = {
         name: len(coerce_sequence(cluster.get("issue_ids")))
@@ -531,8 +515,6 @@ def reconcile_plan_after_scan(
         if not name.startswith(EPIC_PREFIX)
     }
 
-    # Sync state status for issues in plan.skipped that are still "open" in state.
-    # This migrates existing data: temporary skips → deferred, triaged_out skips → triaged_out.
     _sync_skipped_issue_statuses(plan, state)
     _purge_semantic_correction_uncommitted(plan, state, result=result)
 
@@ -563,26 +545,22 @@ def reconcile_plan_after_scan(
 
     clear_focus_if_cluster_empty(plan)
 
-    # Resurface stale temporary skips
     scan_count = state.get("scan_count", 0)
 
     resurfaced = resurface_stale_skips(plan, scan_count)
     if resurfaced:
         result.resurfaced = resurfaced
         result.changes += len(resurfaced)
-        # Reopen resurfaced issues in state (they were deferred)
         issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
         for fid in resurfaced:
             issue = issues.get(fid)
             if issue and issue.get("status") == "deferred":
                 issue["status"] = "open"
 
-    # Prune old superseded entries
     pruned = _prune_old_superseded(plan, now_dt)
     result.pruned = pruned
     result.changes += len(pruned)
 
-    # Log reconciliation if any changes were made
     if result.changes > 0:
         append_log_entry(
             plan,

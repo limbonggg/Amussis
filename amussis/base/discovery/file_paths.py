@@ -80,8 +80,6 @@ def matches_exclusion(rel_path: str, exclusion: str) -> bool:
     if "*" in pattern:
         if any(fnmatch.fnmatch(part, pattern) for part in parts):
             return True
-        # Full-path glob match for patterns with directory separators
-        # (e.g. "Wan2GP/**" should match "Wan2GP/models/rf.py").
         if "/" in pattern:
             normalized_path = rel_path.removeprefix("./")
             if fnmatch.fnmatch(normalized_path, pattern):
@@ -246,8 +244,6 @@ def _destination_mode(p: Path) -> int:
     except FileNotFoundError:
         return 0o666 & ~_PROCESS_UMASK
     except OSError:
-        # Cannot stat the destination (exotic filesystem, permissions). Keep
-        # mkstemp's private default rather than guess.
         return 0o600
 
 
@@ -277,8 +273,6 @@ def atomic_write_bytes(filepath: str | Path, content: bytes, *, durable: bool = 
         os.chmod(tmp, _destination_mode(p))
         os.replace(tmp, str(p))
     except BaseException:
-        # Not ``OSError``: an interrupt mid-write strands the temp just as
-        # surely, and the surrounding command may be long.
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
@@ -311,10 +305,6 @@ def safe_write_text(filepath: str | Path, content: str, *, durable: bool = False
         os.chmod(tmp, _destination_mode(p))
         os.replace(tmp, str(p))
     except BaseException:
-        # Not ``OSError``: an interrupt mid-write strands the temp just as
-        # surely (see ``atomic_write_bytes``), and every state/plan write
-        # goes through here — a Ctrl-C would leave ``.tmp`` litter beside
-        # the file it was replacing.
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
@@ -322,9 +312,6 @@ def safe_write_text(filepath: str | Path, content: str, *, durable: bool = False
         fsync_dir(p.parent)
 
 
-#: The quarantine label shared by every artifact family.  Corrupt bytes are
-#: archived as ``<name>.corrupted``, and a repeat corruption adds ``.1``, ``.2``
-#: … -- one spelling, so one glob finds every archive the tool has kept.
 QUARANTINE_SUFFIX = "corrupted"
 
 

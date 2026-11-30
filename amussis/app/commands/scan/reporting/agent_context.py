@@ -9,8 +9,6 @@ from typing import Any
 
 from amussis import state as state_mod
 import amussis.engine._scoring.results.core as scoring_mod
-# Module-level name kept deliberately: ``_print_drag_summary`` reads this
-# global so tests can monkeypatch ``agent_context.compute_health_breakdown``.
 from amussis.engine._scoring.results.core import compute_health_breakdown
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
 from amussis.base.output.user_message import print_user_message
@@ -64,10 +62,6 @@ def _print_score_lines(
     state: StateModel | None = None,
     dim_scores: dict[str, Any] | None = None,
 ) -> None:
-    # The four aggregates are display-rounded where the engine writes them, but
-    # a carried-forward or legacy state stores the raw float, and this block is
-    # the agent's only copy of the headline. Rounding here is idempotent and
-    # keeps "Overall score: 100.0/100" out of an imperfect scan.
     lines: list[str] = []
     if overall_score is not None:
         lines.append(f"Overall score:   {display_score(overall_score):.1f}/100")
@@ -81,11 +75,6 @@ def _print_score_lines(
         )
     if lines:
         print("\n".join(lines))
-    # Score legend — always shown in LLM block so agents understand the scoring
-    # model. The split is the one this run used, derived from the same
-    # breakdown the live ``Score recipe`` line prints: a guide that claimed a
-    # fixed "25% mechanical + 75% subjective" told the agent about a model the
-    # engine does not implement.
     print("Score guide:")
     for line in presentation_mod.score_guide_lines(
         state,
@@ -100,7 +89,6 @@ def _split_dimension_scores(
     state: StateModel,
     dim_scores: dict[str, Any],
 ) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[str, dict[str, Any]]]]:
-    # Build dimension table from canonical scorecard projection.
     rows = scorecard_projection_mod.scorecard_dimension_rows(
         state, dim_scores=dim_scores
     )
@@ -139,10 +127,6 @@ def _dimension_table_row(name: str, data: dict[str, Any], *, action: str) -> str
     strict = coerce_number(data.get("strict", score))
     issues = format_count_cell(data.get("failing"))
     tier = data.get("tier", "")
-    # ``name`` and ``tier`` are persisted ``dimension_scores`` fields: a
-    # newline or escape in either forges a row inside the LLM instruction
-    # block this table prints under, so both are sanitised like every other
-    # repo-controlled string in the channel.
     return (
         f"| {safe_display(name, limit=0)} | {format_percent_cell(score)} | "
         f"{format_percent_cell(strict)} | {issues} | "
@@ -181,10 +165,6 @@ def _print_drag_summary(dim_scores: dict[str, Any]) -> None:
         if drags:
             print("Biggest score drags (fixing these dimensions has the most impact):")
             for entry in drags[:5]:
-                # ``overall_drag`` and ``pool_share`` are point estimates of a
-                # predicted gain, not a measurement; ``display_score`` would put
-                # a meaningless 99.9 floor on them. The score is the persisted
-                # dimension score and displays like every other copy of it.
                 score = display_score(float(entry["score"]))
                 print(
                     f"  - {safe_display(entry['name'], limit=0)}: "
@@ -216,10 +196,6 @@ def _print_stats_summary(
     wontfix = stats.get("wontfix", 0)
     ignored = diff.get("ignored", 0) if diff else 0
     ignore_pats = diff.get("ignore_patterns", 0) if diff else 0
-    # The gap must be reproducible from the two scores the agent was just shown,
-    # so it is derived from the displayed pair. The guard also has to distinguish
-    # a *measured* 0.0 from an absent score: ``overall_score and strict_score``
-    # treated a genuine zero as no measurement and printed a flat "0 pts" gap.
     strict_gap = (
         display_delta(overall_score, strict_score)
         if overall_score is not None and strict_score is not None
@@ -240,18 +216,11 @@ def _print_stats_summary(
 
 
 def _print_workflow_guide(state: StateModel, dim_scores: dict[str, Any]) -> None:
-    # Workflow guide — teach agents the full cycle. The score split it quotes
-    # is the one this run used, so the guide cannot teach a scoring model the
-    # engine does not implement.
     split, mode = presentation_mod.score_split_for_state(
         state,
         scoring_mod=scoring_mod,
         dim_scores=dim_scores,
     )
-    # An unmeasured split is the configured budget, not a measurement: the
-    # score guide captions it as such, but the workflow guide has no caption
-    # channel — pass None so it falls back to its adaptive-disclosure text
-    # instead of teaching a split this run never measured.
     print(
         build_workflow_guide(
             ATTEST_EXAMPLE,
@@ -278,11 +247,6 @@ def _print_narrative_status(
     if hint:
         print(f"Strategy: {hint}")
     if actions:
-        # The narrative ranks actions by score impact, which is not the
-        # execution queue's serving order.  On a fresh boundary the queue
-        # serves the initial subjective review first, so a top action naming
-        # an objective fix would direct the agent at work `next` does not
-        # serve yet.  Describe the served head instead when it is review work.
         review_head = (
             subjective_review_head(state, plan)
             if state is not None and plan
@@ -459,8 +423,6 @@ def auto_update_skill() -> None:
         print(warning)
         return
 
-    # check_skill_version returned None — either a current install exists,
-    # or no install at all.  Distinguish the two cases.
     if not skill_docs_mod.find_installed_skill() and not skill_docs_mod.find_any_global_install():
         print(
             "No skill document found. Install globally for better workflow guidance: "

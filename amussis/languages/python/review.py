@@ -51,7 +51,6 @@ MIGRATION_PATTERN_PAIRS = [
     ("print→logging", re.compile(r"\bprint\("), re.compile(r"\blogging\.\w+\(")),
 ]
 
-# Python has no mixed JS/TS migration extensions to track.
 MIGRATION_MIXED_EXTENSIONS: set[str] = set()
 
 

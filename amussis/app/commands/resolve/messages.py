@@ -38,12 +38,10 @@ def _hermes_reset_and_instruct(
     if not _hermes_available():
         return
     try:
-        # Reset conversation to clear stale context from the previous task
         result = _hermes_send_message("/reset", mode="interrupt")
         if not result.get("success"):
             return
 
-        # Build context-aware instructions
         if cluster_name and cluster_remaining > 0:
             instructions = (
                 f"A amussis task was just marked complete. You're working through "
@@ -116,7 +114,6 @@ def print_fixed_next_user_message(
             " to commit and push. Otherwise just keep going."
         )
 
-    # Also inject via Hermes control API for a clean context switch
     _hermes_reset_and_instruct(
         cluster_name=cluster_ctx.cluster_name if mid_cluster else None,
         cluster_remaining=cluster_ctx.cluster_remaining if mid_cluster else 0,

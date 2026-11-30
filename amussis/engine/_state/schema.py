@@ -148,14 +148,11 @@ def _as_non_negative_int(value: Any, default: int = 0) -> int:
     numeric-string tolerance the schema has always had.
     """
     if isinstance(value, int) and not isinstance(value, bool):
-        # Keep the exact value: routing a large int through float would change
-        # it once it exceeds 2**53.
         return value if value >= 0 else 0
     number = coerce_number(value)
     if number is None:
         return default
     return int(number) if number >= 0 else 0
-
 
 
 def work_items_of(state: StateModel | dict[str, Any]) -> dict[str, WorkItem]:
@@ -202,9 +199,6 @@ def migrate_state_keys(state: StateModel | dict[str, Any]) -> None:
     - ``dimension_scores[dim]["issues"]`` → ``"failing"``
     """
     state_dict = cast(dict[str, Any], state)
-    # ``work_items`` is a container: an empty ``{}`` carries no data, so the
-    # legacy map is the only copy and must win. The ``failing``/``raw_issues``
-    # counts keep the default mode, where a real ``0`` is data.
     rename_key(state_dict, "findings", "work_items", promote_falsy=True)
     rename_key(state_dict, "issues", "work_items", promote_falsy=True)
 
@@ -214,9 +208,6 @@ def migrate_state_keys(state: StateModel | dict[str, Any]) -> None:
             if isinstance(ds, dict):
                 rename_key(ds, "issues", "failing")
 
-    # A non-list ``scan_history`` is repaired by ``ensure_state_defaults``.
-    # Iterating it here used to raise (``for entry in 7``), which turned a
-    # repairable shape error into a quarantine and lost the rest of the file.
     history = state_dict.get("scan_history")
     if isinstance(history, list):
         for entry in history:
@@ -230,17 +221,6 @@ def migrate_state_keys(state: StateModel | dict[str, Any]) -> None:
                         rename_key(ds, "issues", "failing")
 
 
-# Ordered ladder. Each ``apply`` MUST be idempotent. v1 and v2 both need only the
-# unconditional key renames that ``migrate_state_keys`` performs, so the ladder
-# is seeded with one real step. The first structural change after this plan
-# appends ``StateMigration(3, 4, _migrate_v3_to_v4)`` and bumps CURRENT_VERSION.
-#
-# v0 has no distinct shape on record: ``_coerce_version`` already reads an
-# unversioned payload as v1, so a file that *declares* 0 is simply older than
-# the ladder. Leaving it without a rung made it a dead end — the ladder raised
-# "no state migration path from v0", the load path quarantined the file and the
-# user lost their history. It takes the same idempotent v1 renames; the repair
-# and validation steps that run right after the ladder still guard the shape.
 STATE_MIGRATIONS: tuple[StateMigration, ...] = (
     StateMigration(0, CURRENT_VERSION, migrate_state_keys),
     StateMigration(1, CURRENT_VERSION, migrate_state_keys),
@@ -267,7 +247,6 @@ def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport
         applied.append(f"v{step.from_version}->v{step.to_version}")
     final = _coerce_version(state)
     if final < CURRENT_VERSION:
-        # No registered step covers this version: refuse to silently relabel.
         raise ValueError(f"no state migration path from v{final} to v{CURRENT_VERSION}")
     return MigrationReport(start=start, final=final, applied=applied)
 
@@ -286,9 +265,6 @@ def _normalize_ignore_integrity(
     here means every reader downstream sees a number.
     """
     raw = state.get("ignore_integrity")
-    # An absent (or explicitly null) block is a default, not a loss: reporting
-    # it would quarantine a perfectly clean state file on every load. Same rule
-    # ``scan_history`` uses above.
     source = raw if isinstance(raw, dict) else {}
     if raw is not None and not isinstance(raw, dict) and report is not None:
         report.replaced["ignore_integrity"] = discarded_shape(raw)
@@ -345,9 +321,6 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
         mutable_state.setdefault(key, value)
     version = mutable_state.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
-        # Unversioned payloads are treated as v1 and handed to the ladder.
-        # ``ensure_state_defaults`` must NOT stamp CURRENT_VERSION over an
-        # older number: that is what made the version field meaningless.
         mutable_state["version"] = 1
 
     if not isinstance(state.get("work_items"), dict):
@@ -356,16 +329,12 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
             report.replaced["work_items"] = discarded_shape(raw_work_items)
         legacy_items = state.get("issues")
         state["work_items"] = legacy_items if isinstance(legacy_items, dict) else {}
-    # Keep the legacy alias available in-memory while internal call sites
-    # migrate, but make ``work_items`` the canonical storage.
     state["issues"] = state["work_items"]
     if not isinstance(state.get("stats"), dict):
         if report is not None:
             report.replaced["stats"] = discarded_shape(state.get("stats"))
         state["stats"] = {}
     if not isinstance(state.get("scan_history"), list):
-        # Absent history is a default, not a loss; only a present-but-wrong
-        # shape discarded data.
         if report is not None and "scan_history" in state:
             report.replaced["scan_history"] = discarded_shape(
                 state.get("scan_history")
@@ -378,16 +347,9 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
         "subjective_integrity",
     ):
         if not isinstance(state.get(key), dict):
-            # Present-but-wrong shape is a loss, not a default: record it so
-            # the repair report quarantines and warns (see the module
-            # invariant at RepairReport.replaced).
             if report is not None:
                 report.replaced[key] = discarded_shape(state.get(key))
             state[key] = {}
-    # Optional mapping-typed keys ``empty_state`` does not declare are only
-    # ``setdefault``'d when they are absent — a persisted ``null``/``5``/``[]``
-    # survives defaulting and the first ``.items()``/``.get()`` reader raises
-    # ``AttributeError`` on a repairable shape error. Coerce like ``stats``.
     for optional_mapping_key in (
         "subjective_assessments",
         "dimension_scores",
@@ -414,13 +376,6 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
         if report is not None:
             report.replaced["assessment_import_audit"] = discarded_shape(audit_log)
         state["assessment_import_audit"] = []
-    # ``attestation_log`` is declared by ``StateModel`` but by neither
-    # ``empty_state()`` nor the optional-mapping loop above, so a persisted
-    # ``{}``/``"x"`` survived defaulting and the first
-    # ``setdefault(..., []).append(...)`` in ``suppress`` raised
-    # ``AttributeError`` — after the config had already been saved. A present
-    # ``null`` is the same shape error and is coerced too; an absent key stays
-    # absent (it is optional), matching ``assessment_import_audit``.
     if "attestation_log" in state and not isinstance(state["attestation_log"], list):
         if report is not None:
             report.replaced["attestation_log"] = discarded_shape(
@@ -457,10 +412,6 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
         issue.setdefault("summary", "")
         issue.setdefault("detail", {})
         if not isinstance(issue["detail"], dict):
-            # ``detail`` is a persisted mapping read via ``.get()`` all over the
-            # app; a non-dict value crashes every one of those readers. A string
-            # is the legacy suggestion form ``_normalize_issue_detail`` already
-            # understands — preserve its text instead of discarding it.
             raw_detail = issue["detail"]
             if isinstance(raw_detail, str):
                 issue["detail"] = {"suggestion": raw_detail}
@@ -603,8 +554,6 @@ def repair_state_document(state: StateModel | dict[str, Any]) -> RepairReport:
     for key in list(items):
         issue = items[key]
         if not isinstance(issue, dict):
-            # ``ensure_state_defaults`` already dropped these, but a caller may
-            # invoke repair directly on a raw document.
             report.dropped[str(key)] = ["not an object"]
             items.pop(key, None)
             continue
@@ -617,7 +566,6 @@ def repair_state_document(state: StateModel | dict[str, Any]) -> RepairReport:
                 report.rekeyed[str(key)] = real_id
                 key = real_id
             else:
-                # Target already exists: keep the entry under its map key.
                 issue["id"] = key
                 report.fields_fixed.append((str(key), "id"))
 

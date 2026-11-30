@@ -49,18 +49,16 @@ _SEVERITY_TO_TIER = {"HIGH": 4, "MEDIUM": 3, "LOW": 3}
 _SEVERITY_TO_CONFIDENCE = {"HIGH": "high", "MEDIUM": "medium", "LOW": "low"}
 _TARGET_BYTES_PER_BATCH = 32768
 
-# Bandit test IDs that overlap with the cross-language security detector
-# (secret names, hardcoded passwords). Skip these to avoid duplicate issues.
 _CROSS_LANG_OVERLAP = frozenset(
     {
-        "B105",  # hardcoded_password_string
-        "B106",  # hardcoded_password_funcarg
-        "B107",  # hardcoded_password_default
-        "B501",  # request_with_no_cert_validation  (covered by weak_crypto_tls)
-        "B502",  # ssl_with_bad_version
-        "B503",  # ssl_with_bad_defaults
-        "B504",  # ssl_with_no_version
-        "B505",  # weak_cryptographic_key
+        "B105",
+        "B106",
+        "B107",
+        "B501",
+        "B502",
+        "B503",
+        "B504",
+        "B505",
     }
 )
 
@@ -79,9 +77,6 @@ class BanditRunStatus:
     state: BanditRunState
     detail: str = ""
     tool: str = "bandit"
-    #: True when bandit produced usable results but did not scan everything
-    #: (per-file errors, omitted targets, or a fatal exit after a report).
-    #: ``coverage()`` must not claim checks were skipped for these runs.
     partial: bool = False
 
     def coverage(self) -> DetectorCoverageStatus | None:
@@ -102,11 +97,6 @@ class BanditRunStatus:
             )
 
         if self.partial:
-            # Bandit produced a report but did not cover every target: the
-            # checks were not skipped, they are incomplete. This must precede
-            # the per-state texts (timeout included): a batched timeout keeps
-            # the batches already scanned, and saying "checks were skipped"
-            # beside retained findings under-reports the coverage that ran.
             detail = f" ({self.detail})" if self.detail else ""
             return DetectorCoverageStatus(
                 detector="security",
@@ -171,10 +161,6 @@ class BanditScanResult:
     status: BanditRunStatus
 
 
-# Ruff's flake8-bandit (`S`) codes map one-to-one onto Bandit's `B` tests:
-# the numeric part is identical (`S608` ⇄ `B608`, `S310` ⇄ `B310`). A line that a
-# ruff-based project has already reviewed and suppressed with `noqa: S608`
-# expresses the same accepted-risk decision as Bandit's `nosec`.
 _NOQA_RE = re.compile(
     r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+(?:[,\s]+[A-Z]+[0-9]+)*))?",
     re.IGNORECASE,
@@ -212,8 +198,8 @@ def _line_suppressed_by_ruff_noqa(
         return False
     codes = match.group("codes")
     if codes is None:
-        return True  # bare ``noqa`` suppresses every check on the line
-    ruff_code = f"S{test_id[1:]}"  # ``B608`` -> ``S608``
+        return True
+    ruff_code = f"S{test_id[1:]}"
     return ruff_code.casefold() in {
         token.casefold() for token in re.split(r"[,\s]+", codes.strip()) if token
     }
@@ -230,7 +216,6 @@ def _to_security_entry(
 
     rel_path = rel(filepath)
 
-    # Apply zone filtering — only GENERATED and VENDOR are excluded for security.
     if zone_map is not None:
         zone = zone_map.get(rel_path)
         if zone in (Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR):
@@ -247,9 +232,6 @@ def _to_security_entry(
     raw_severity = result.get("issue_severity", "MEDIUM").upper()
     raw_confidence = result.get("issue_confidence", "MEDIUM").upper()
 
-    # Suppress noisy low-signal combinations:
-    # - LOW severity + LOW confidence (very noisy, low signal)
-    # - MEDIUM severity + LOW confidence (e.g. "tokenizer_name" flagged as hardcoded secret)
     if raw_confidence == "LOW" and raw_severity in ("LOW", "MEDIUM"):
         return None
 
@@ -413,10 +395,6 @@ def _run_bandit(
     stdout = result.stdout.strip()
     if not stdout:
         if fatal_returncode or returncode != 0:
-            # ``python -m bandit`` with the module absent exits 1 with nothing
-            # on stdout; a non-zero exit with no report is a failed run, never
-            # "nothing to scan" (that case exits 0). Reading it as ok would let
-            # an uninstalled tool report a clean tree.
             status = BanditRunStatus(
                 state="error",
                 detail=f"bandit exited with status {returncode}",
@@ -427,8 +405,6 @@ def _run_bandit(
                 detail=f"bandit produced no output for {len(targets)} target(s)",
             )
         else:
-            # Bandit exits 0 with no output when a legacy recursive call has
-            # nothing to scan.
             status = BanditRunStatus(state="ok")
         return BanditScanResult(
             entries=[],
@@ -454,7 +430,6 @@ def _run_bandit(
     if not isinstance(metrics, dict):
         metrics = {}
 
-    # Count scanned files from metrics (bandit reports per-file stats).
     files_scanned = sum(
         1
         for key in metrics
@@ -602,8 +577,6 @@ def _detect_discovered_targets(
                 BanditRunStatus(
                     state="timeout",
                     detail=f"total timeout={timeout}s before batch {batch_number}/{len(batches)}",
-                    # Earlier batches were scanned; calling this a total skip
-                    # would hide results that were actually produced.
                     partial=bool(entries_by_name or files_scanned),
                 ),
             )
@@ -626,9 +599,6 @@ def _detect_discovered_targets(
                 BanditRunStatus(
                     state=result.status.state,
                     detail=f"batch {batch_number}/{len(batches)}: {detail}",
-                    # Earlier batches were scanned and retained; a mid-run
-                    # timeout/failure is partial coverage, never "checks were
-                    # skipped".
                     partial=result.status.partial
                     or bool(entries_by_name or files_scanned),
                 ),

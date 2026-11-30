@@ -273,8 +273,6 @@ def build_communicate_score_item(plan: dict, state: dict) -> WorkflowActionItem 
     if WORKFLOW_COMMUNICATE_SCORE_ID not in coerce_sequence(plan.get("queue_order")):
         return None
 
-    # Use previous_plan_start_scores (stashed at rebaseline) for the delta
-    # so the user sees old-baseline → current, not current → current.
     prev_start = _plan_start_strict(plan, "previous_plan_start_scores")
     if prev_start is None:
         prev_start = _plan_start_strict(plan, "plan_start_scores")
@@ -324,9 +322,6 @@ def _temporary_skipped_ids(plan: dict) -> list[str]:
             continue
         if str(entry.get("kind", "temporary")) == "temporary":
             candidate = str(issue_id)
-            # Synthetic queue IDs (workflow/triage/subjective) are not real
-            # deferred issue work and can create phantom deferred loops.
-            # Fix by @ryexLLC in PR #485.
             if is_synthetic_id(candidate):
                 continue
             deferred.append(candidate)

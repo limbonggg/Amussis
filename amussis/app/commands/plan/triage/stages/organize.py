@@ -124,7 +124,6 @@ def _validate_organize_submission(
     _unclustered_review_issues_or_error(plan, state)
     _validate_organize_against_ledger_or_error(plan=plan, stages=stages)
 
-    # Warn (non-blocking) when reflect requested backlog promotions that weren't executed
     backlog_warnings = validate_backlog_promotions_executed(plan=plan, stages=stages)
     for warning in backlog_warnings:
         print(colorize(f"  Warning: {safe_display(warning, limit=0)}", "yellow"))
@@ -253,8 +252,6 @@ def cmd_stage_organize(
 ) -> None:
     """Public entrypoint for organize stage recording."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         _cmd_stage_organize(args, services=resolved_services)
 

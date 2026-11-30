@@ -92,10 +92,6 @@ def draw_right_panel(
                     (grid_x1 + 1, band_top, grid_x2 - 1, band_bottom), fill=BG_ROW_ALT
                 )
             text_y = band_top + (row_h - row_text_height) // 2 - row_text_offset + scale(1)
-            # Persisted input: a dimension can carry a null/NaN/string score, or
-            # none at all. Reading it raw printed a perfect 100% for an absent
-            # score and raised TypeError/ValueError for the rest -- after the
-            # scan had already merged and saved its state.
             score = coerce_percent(data.get("score"))
             strict = coerce_percent(data.get("strict", data.get("score")))
             health_text = _score_cell(score)

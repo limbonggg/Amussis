@@ -34,9 +34,6 @@ from amussis.base.coercions import coerce_mapping
 
 ColorizeFn = Callable[[str, str], str]
 
-#: The enrich gate that refuses when organize ran but was never confirmed.
-#: Shared by the no-attestation branch and the failed inline auto-confirm so
-#: both halves of the gate read identically on stderr.
 _ORGANIZE_UNCONFIRMED = (
     "Cannot enrich: organize stage not confirmed.\n"
     "  Run: amussis plan triage --confirm organize\n"
@@ -327,8 +324,6 @@ def cmd_stage_enrich(
 ) -> None:
     """Public entrypoint for enrich stage recording."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         run_stage_enrich(args, services=resolved_services)
 

@@ -109,25 +109,13 @@ KOTLIN_SPEC = TreeSitterLangSpec(
             (identifier) @path) @import
     """,
     resolve_import=resolve_kotlin_import,
-    # Kotlin convention (operator) functions are invoked implicitly by the
-    # compiler, so an import of one can be live even when its name never
-    # appears in the file text — e.g. `import androidx.compose.runtime.getValue`
-    # is required for `val x by someState` property delegation. Names listed
-    # here are skipped by unused-import detection.
     implicit_import_names=frozenset({
-        # unary
         "unaryPlus", "unaryMinus", "not", "inc", "dec",
-        # arithmetic / ranges
         "plus", "minus", "times", "div", "rem", "mod", "rangeTo", "rangeUntil",
-        # augmented assignments
         "plusAssign", "minusAssign", "timesAssign", "divAssign", "remAssign",
-        # containment, indexing, invocation, comparison
         "contains", "get", "set", "invoke", "compareTo", "equals",
-        # iteration (for loops)
         "iterator", "next", "hasNext",
-        # property delegation
         "provideDelegate", "getValue", "setValue",
-        # infix bitwise conventions
         "and", "or", "xor", "shl", "shr", "ushr",
     }),
     class_query="""
@@ -139,11 +127,7 @@ KOTLIN_SPEC = TreeSitterLangSpec(
             (class_body) @body) @class
     """,
     implicit_import_uses=(
-        # Property delegation (`var x by remember { mutableStateOf(0) }`) resolves the
-        # getValue/setValue/provideDelegate operators through imported extensions that
-        # are never spelled out in the body. Pervasive in Compose Multiplatform.
         (r"^(?:getValue|setValue|provideDelegate)$", r"(?<![\w.])by\s"),
-        # Destructuring declarations (`val (a, b) = pair`) call componentN() implicitly.
         (r"^component\d+$", r"(?m)^\s*(?:val|var)\s*\("),
     ),
     log_patterns=(

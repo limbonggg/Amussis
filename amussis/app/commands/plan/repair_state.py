@@ -117,14 +117,6 @@ def cmd_plan_repair_state(args: argparse.Namespace) -> None:
 
     state = runtime.state
     if not _has_repairable_metadata(state, plan):
-        # A repair that rebuilt nothing is not a success. It used to print a
-        # yellow note and ``return``, so exit 0 told every wrapper — a CI step,
-        # an agent loop — that state had been recovered, and nothing downstream
-        # could tell the difference between "repaired" and "nothing to repair".
-        # It is a gate refusal on a well-formed invocation (there is no repair
-        # source yet), so it takes the taxonomy's ``blocked`` code: retrying it
-        # unchanged is exactly as pointless as it sounds, and the prose now
-        # names the command that changes the situation.
         raise PlanGateBlockedError(
             _no_repair_reason(state, state_file, plan, plan_path),
             details={

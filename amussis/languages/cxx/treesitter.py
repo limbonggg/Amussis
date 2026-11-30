@@ -124,7 +124,6 @@ def _command_language(command: CompileCommand) -> str:
 def _compilation_specs(path: Path) -> tuple[dict[str, TreeSitterLangSpec], set[str]]:
     languages: dict[str, set[str]] = {}
     for command in load_compile_commands(path):
-        # Header language is intentionally unchanged, even for explicit entries.
         if Path(command.source).suffix not in CXX_SOURCE_EXTENSIONS:
             continue
         languages.setdefault(os.path.normcase(command.source), set()).add(
@@ -144,8 +143,6 @@ def _compilation_aware_phase(factory: Callable[..., DetectorPhase]) -> DetectorP
     def run(
         path: Path, lang: LangRuntimeContract
     ) -> tuple[list[Issue], dict[str, int]]:
-        # Prepare per invocation: no per-file DB reads or configuration shared
-        # between scans, even when one CxxConfig is used for different roots.
         specs, conflicts = _compilation_specs(path)
 
         def select(filepath: str) -> TreeSitterLangSpec:

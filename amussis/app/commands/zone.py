@@ -72,9 +72,6 @@ from amussis.engine.contracts.zones import (
     normalize_zone,
 )
 
-#: Every exact value ``Zone`` accepts. The config parser only requires a
-#: string, so a hand-edited override can hold ``"bogus"``; anything that
-#: describes or moves a stored value must check this set, not truthiness.
 _VALID_ZONE_VALUES = frozenset(zone.value for zone in Zone)
 
 
@@ -205,7 +202,6 @@ def _mutate_zone_overrides(transform: Callable[[Any], dict]) -> None:
             "then rerun; rewriting it would discard operator data."
         ) from exc
     except config_mod.OperatorConfigInTreeError as exc:
-        # Same split as the pre-flight check: operator-fixable -> usage (2).
         raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
@@ -260,10 +256,6 @@ def _remove_zone_override(
 def _zone_show(args: argparse.Namespace):
     """Show zone classifications for all scanned files."""
     state_file = state_path(args)
-    # ``state_path`` returns ``None`` when no ``--state``, no detectable
-    # language and no single language state file exist. ``.exists()`` on that
-    # used to raise ``AttributeError`` -- a traceback, exit 1, for exactly the
-    # "you have not scanned yet" case this branch is meant to explain.
     if state_file is None or not state_file.exists():
         raise ScanRequiredError("No state file found — run a scan first.")
     lang = resolve_lang(args)
@@ -272,19 +264,9 @@ def _zone_show(args: argparse.Namespace):
 
     path = Path(args.path)
     config = command_runtime(args).config
-    # The flat map is the classification input: load_config has already
-    # applied global-then-project precedence, and scan/review receive the same
-    # map. The raw view below labels where each entry came from, and it is the
-    # only source for entries the filtered map has already dropped.
     effective = _zone_overrides(config)
     overrides = effective
     view = _operator_zone_view()
-    # A hand-edited value that is not a zone name is ignored by FileZoneMap
-    # (it must never authorize an unknown classification), so labelling it as
-    # an active override would contradict the zone printed next to it. Drop it
-    # from the display map and say why. Discover ignored entries from the raw
-    # scopes too: a global value shadowed by a valid project entry never
-    # reaches the effective map, but it is still stored and must be disclosed.
     ignored_values = _ignored_zone_entries(view, effective)
     if ignored_values:
         overrides = {
@@ -329,10 +311,6 @@ def _zone_show(args: argparse.Namespace):
                     "yellow",
                 )
             )
-    # The effective map follows scan precedence: an invalid project value
-    # shadows a valid global one, then the invalid value is dropped. Name the
-    # global and the one command that brings it back rather than leaving the
-    # user with a stored global that appears unusable.
     for key in sorted(view.project):
         project_value = view.project[key]
         if _is_valid_zone_value(project_value):
@@ -354,14 +332,10 @@ def _zone_show(args: argparse.Namespace):
         )
 
     files = lang.file_finder(path)
-    # Discovery keys are project-root-relative (as are the stored override
-    # keys); anchoring them at the CWD would escape the project and hide both
-    # the classification and the override marker when run from a subdirectory.
     zone_map = FileZoneMap(
         files, lang.zone_rules, rel_fn=rel_to_project, overrides=overrides or None
     )
 
-    # Group files by zone
     by_zone: dict[str, list[str]] = {}
     for f in sorted(files, key=rel_to_project):
         zone = zone_map.get(f)
@@ -383,8 +357,6 @@ def _zone_show(args: argparse.Namespace):
             elif rp in overrides and (rp in view.global_ or rp in view.legacy):
                 suffix = colorize(" (override: global)", "cyan")
             elif rp in overrides:
-                # The flat map knows there is an override but not which scope
-                # it came from; say only what is known.
                 suffix = colorize(" (override)", "cyan")
             else:
                 suffix = ""
@@ -395,10 +367,6 @@ def _zone_show(args: argparse.Namespace):
     stored_project_keys = set(view.project)
     stored_global_keys = set(view.global_) | set(view.legacy)
     legacy_count = len(view.legacy)
-    # Only a valid global can be shadowed: an invalid one was already ignored
-    # before precedence mattered. An invalid project value still shadows a
-    # valid global (load_config applies it, then FileZoneMap drops it), which
-    # is why this does not require the project value to be valid too.
     shadowed_count = sum(
         1
         for key in stored_project_keys & stored_global_keys
@@ -412,10 +380,6 @@ def _zone_show(args: argparse.Namespace):
     else:
         print(colorize("  No zone overrides active here.", "dim"))
 
-    # Stored counts come from the raw view, not the filtered active map: an
-    # entry scans ignore is still stored and must not vanish from the report.
-    # Active and stored stay separate facts -- a project entry shadowing a
-    # global one is stored twice but applied once.
     if stored_project_keys or stored_global_keys:
         stored = (
             f"  Stored scopes: {len(stored_project_keys)} in this project, "
@@ -534,8 +498,6 @@ def _zone_effect_summary(zone_value: str) -> str:
     zone = normalize_zone(zone_value)
     policy = ZONE_POLICIES.get(zone) if zone is not None else None
     if policy is None:
-        # Only reachable for a zone value the validation above accepts but the
-        # table does not describe; the gate fired, so the premise holds.
         return "removes findings from a scoring channel"
     count = len(policy.skip_detectors)
     removal = (
@@ -548,7 +510,6 @@ def _zone_effect_summary(zone_value: str) -> str:
         return f"{removal} while the file stays in the score denominator"
     if policy.exclude_from_score:
         return "excludes the file from the score denominator"
-    # No scoring channel loses anything: this is why `production` is ungated.
     return "removes no findings from scoring"
 
 
@@ -707,7 +668,6 @@ def _zone_set(args: argparse.Namespace):
     filepath = args.zone_path
     zone_value = args.zone_value
 
-    # Validate zone value
     if zone_value not in _VALID_ZONE_VALUES:
         raise CommandError(
             f"Invalid zone: {zone_value}. Valid: "
@@ -720,26 +680,16 @@ def _zone_set(args: argparse.Namespace):
 
     runtime = command_runtime(args)
     config = runtime.config
-    # The write destination is checked before anything is marked, recorded or
-    # written: a refusal after the audit entry and marker would leave a project
-    # claiming staleness for a lever that never moved.
     _require_operator_scope_target()
     view = _operator_zone_view()
     _refuse_malformed_zone_overrides(view)
 
     root = get_project_root()
     project_key = canonical_project_key(project_root=root)
-    # A global entry for the same relative path stays in place: the project
-    # entry shadows it, and removing the project entry reveals it again. Say
-    # so now so a later `zone clear` is not a surprise.
     shadow_zone = _global_zone_value(view, key)
     previous_project = view.project.get(key)
 
     affected = _open_issue_count(runtime.state, key, resolved)
-    # The audit entry lands before the lever: if the config save below fails,
-    # this is a truthful record of an attested attempt, where the old
-    # audit-last order could persist a moved lever with no record of who
-    # authorised it.
     if attestation is not None:
         record_attested_lever(
             runtime.state_path,
@@ -749,10 +699,6 @@ def _zone_set(args: argparse.Namespace):
             affected=affected,
         )
 
-    # The score is not re-measured here: the zone map and the detectors'
-    # denominators are rebuilt by the next scan, and until then the published
-    # score stays the one the scan produced. ``save_config`` strips
-    # operator-scoped keys, so only the marker reaches the project file.
     config["needs_rescan"] = True
     save_config_or_exit(config)
     _mutate_zone_overrides(
@@ -819,9 +765,6 @@ def _zone_clear(args: argparse.Namespace):
 
     candidates = _zone_target_candidates(filepath)
     view = _operator_zone_view()
-    # A strict write must not rewrite data the reader could not parse, even
-    # when the obvious answer would be "nothing to clear": the operator needs
-    # to repair the envelope, not get a misleading no-op.
     _refuse_malformed_zone_overrides(view)
     if global_scope:
         _clear_global_override(filepath, config, candidates, view)
@@ -829,9 +772,6 @@ def _zone_clear(args: argparse.Namespace):
 
     override_key = next((key for _, key in candidates if key in view.project), None)
     if override_key is None:
-        # No project entry to remove: say so, but refuse a path that does not
-        # exist. "No override found" for a typo is a wrong answer, and it hides
-        # the one thing the user can act on.
         existing = next((c for c, _ in candidates if c.exists()), None)
         if existing is None:
             raise UsageError(
@@ -1048,10 +988,6 @@ def _zone_adopt(args: argparse.Namespace):
         )
 
     preflight_gated = zone_value in FINDING_REMOVING_ZONE_VALUES
-    # An ungated pre-flight value does not require an attestation, but a
-    # supplied one must still be valid: the locked value can differ, and a
-    # valid statement is what lets the re-gate accept a late finding-removing
-    # value (and what the audit records when one is supplied).
     attestation = _zone_attestation(
         args,
         zone_value,
@@ -1063,12 +999,6 @@ def _zone_adopt(args: argparse.Namespace):
     project_key = canonical_project_key(project_root=root)
     affected = _open_issue_count(runtime.state, key, resolved)
 
-    # Audit and marker land outside the lock whenever the pre-flight value is
-    # gated or an attestation was supplied, preserving the established
-    # audit -> marker -> lever order (and the records a failed lock leaves).
-    # The one path that cannot decide yet is an ungated pre-flight with no
-    # attestation: the locked value may have become finding-removing, so defer
-    # only that marker until the transform has gated the actual value.
     if attestation is not None:
         record_attested_lever(
             runtime.state_path,
@@ -1082,11 +1012,6 @@ def _zone_adopt(args: argparse.Namespace):
         config["needs_rescan"] = True
         save_config_or_exit(config)
 
-    # The adopted value is read inside the locked transform, not taken from
-    # the pre-flight view: another process can change the global entry between
-    # the two reads. The gate is re-applied to that actual value, so a change
-    # from an ungated to a finding-removing zone cannot move the lever without
-    # the attestation and audit the pre-flight never demanded.
     adopted: list[str | None] = [None]
 
     def _transform(raw: Any) -> dict:

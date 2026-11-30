@@ -65,9 +65,6 @@ if TYPE_CHECKING:
     from amussis.engine.contracts.zones import FileZoneMap
 
 
-# Python has no tree-sitter surface — its "Responsibility cohesion" phase is a
-# native detector, not a shared tree-sitter factory — so there is nothing to
-# report as lost. Declared explicitly to keep the per-language accounting total.
 declare_treesitter("python", phases=())
 
 

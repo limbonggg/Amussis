@@ -40,8 +40,6 @@ class ReviewPacketContext:
 
 def resolve_review_packet_context(args: Any) -> ReviewPacketContext:
     """Parse shared packet options from CLI args."""
-    # CLI order, not set order: the packet, its prompts and the echoed
-    # ``--dimensions`` value must be reproducible across processes.
     dimensions = parse_dimension_list(args)
     retrospective = bool(getattr(args, "retrospective", True))
     retrospective_max_issues = coerce_positive_int(
@@ -80,10 +78,6 @@ def build_holistic_packet(
     """Build the canonical holistic review packet payload and lang name."""
     lang_run, found_files = setup_lang_fn(lang, context.path, config)
     lang_name = lang_run.name
-    # The language is known here and nowhere earlier, so this is the door
-    # every prepare caller shares. A dimension the language does not score
-    # has no rubric in the packet and no score to count, so the invocation is
-    # refused instead of prepared.
     validate_requested_dimensions(context.dimensions, lang_name=lang_name)
     narrative = narrative_mod.compute_narrative(
         state,

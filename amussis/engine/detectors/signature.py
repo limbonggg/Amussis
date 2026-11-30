@@ -6,7 +6,6 @@ from collections import defaultdict
 
 from amussis.engine.detectors.base import FunctionInfo
 
-# Names that are legitimately polymorphic — skip them
 _ALLOWLIST = {
     "__init__",
     "__repr__",
@@ -43,8 +42,7 @@ _ALLOWLIST = {
     "post",
     "put",
     "delete",
-    "patch",  # HTTP methods
-    # PHP magic + framework-polymorphic methods
+    "patch",
     "__construct",
     "__destruct",
     "__get",
@@ -91,28 +89,25 @@ def detect_signature_variance(
         "variants": list[dict] # [{file, line, params, param_count}]
     }
     """
-    # Group by exact function name and select naming-pattern groups.
     by_group: dict[tuple[str, str], list[FunctionInfo]] = defaultdict(list)
     for fn in functions:
         normalized_name = fn.name.lstrip("_")
         is_phase_pattern = normalized_name.startswith("phase_")
         if fn.name.startswith("_") and not fn.name.startswith("__") and not is_phase_pattern:
-            continue  # Skip private functions — expected to be independent
+            continue
         if fn.name in _ALLOWLIST:
             continue
         if fn.name.startswith("test_"):
-            continue  # Skip test functions
+            continue
         for key in _signature_group_keys(fn.name):
             by_group[key].append(fn)
 
     entries = []
     for (group_type, group_name), fns in by_group.items():
-        # Need at least min_occurrences across different files
         distinct_files = set(getattr(f, "file", "") for f in fns)
         if len(distinct_files) < min_occurrences:
             continue
 
-        # Compare parameter and return signatures (ignore self/cls params).
         variants = []
         for fn in fns:
             params = [p for p in fn.params if p not in ("self", "cls")]
@@ -137,7 +132,6 @@ def detect_signature_variance(
         has_param_variance = len(param_signatures) >= 2
         has_return_variance = len(return_signatures) >= 2
 
-        # All identical or not enough annotated return variants.
         if not has_param_variance and not has_return_variance:
             continue
 

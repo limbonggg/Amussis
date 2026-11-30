@@ -21,7 +21,6 @@ def _is_docstring(stmt: ast.AST) -> bool:
     )
 
 
-# Variable names that strongly suggest filesystem paths (not module specifiers)
 _PATH_VAR_NAMES = {
     "filepath",
     "file_path",
@@ -42,7 +41,6 @@ _PATH_VAR_NAMES = {
     "scan_path",
 }
 
-# Substrings that suggest a variable holds a path
 _PATH_NAME_PARTS = {"filepath", "dirpath", "file_path", "dir_path"}
 
 
@@ -51,7 +49,6 @@ def _looks_like_path_var(name: str) -> bool:
     lower = name.lower()
     if lower in _PATH_VAR_NAMES:
         return True
-    # Check for path-related substrings: e.g., old_filepath, scan_path
     return any(part in lower for part in _PATH_NAME_PARTS)
 
 

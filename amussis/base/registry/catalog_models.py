@@ -56,21 +56,19 @@ DISPLAY_ORDER = [
 @dataclass(frozen=True)
 class DetectorMeta:
     name: str
-    display: str  # Human-readable for terminal display
-    dimension: str  # Scoring dimension name
-    action_type: str  # "auto_fix" | "refactor" | "reorganize" | "manual_fix"
-    guidance: str  # Narrative coaching text
+    display: str
+    dimension: str
+    action_type: str
+    guidance: str
     fixers: tuple[str, ...] = ()
-    tool: str = ""  # "move" or empty
-    structural: bool = False  # Merges under "structural" in display
-    needs_judgment: bool = False  # Issues need LLM design judgment (vs clear-cut fixes)
-    auto_queue: bool = False  # Auto-inject into execution queue without triage
-    standalone_threshold: str | None = None  # Min confidence for standalone queue item
-    tier: int = 2  # T1-T4 scoring weight
-    marks_dims_stale: bool = False  # Mechanical changes should stale subjective dimensions
-    subjective_dimensions: tuple[str, ...] = ()  # Review dimensions this detector provides evidence for
-    # Optional (fixer, issue-detail-key, expected-value) rules for detectors
-    # that emit several issue subtypes with different applicable fixers.
+    tool: str = ""
+    structural: bool = False
+    needs_judgment: bool = False
+    auto_queue: bool = False
+    standalone_threshold: str | None = None
+    tier: int = 2
+    marks_dims_stale: bool = False
+    subjective_dimensions: tuple[str, ...] = ()
     fixer_detail_matches: tuple[tuple[str, str, str], ...] = ()
 
 

@@ -8,22 +8,6 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.languages.python.source_roots import declared_source_roots
 
 
-# --- Scan-scoped filesystem-resolution cache ---------------------------------
-# Import resolution issues thousands of ``Path.resolve()`` / ``get_project_root()``
-# calls per scan against a filesystem that does not change while a dependency
-# graph is built. Caching those results for the duration of one build removes the
-# dominant per-import syscall cost. The cache is enabled only around
-# ``build_dep_graph`` so direct callers (unit tests, other detectors) always
-# observe fresh filesystem state; it is cleared on both entry and exit.
-#
-# ``_target_cache`` memoizes ``try_resolve_path`` itself, not just ``.resolve()``.
-# Resolution retries the same candidate bases once per importing file (the scan
-# root, its ``src`` sibling, every ancestor up to the root, the declared source
-# roots), so a real corpus asks the filesystem the same question thousands of
-# times: on the bench corpus ``build_dep_graph`` made ~24.7k ``is_file`` calls
-# for 562 distinct candidate bases. Memoizing them took the build from 359 ms to
-# 208 ms (-42%). The value is ``str | None`` and a cached ``None`` (unresolvable)
-# is as meaningful as a hit, so lookups use ``in`` rather than a ``None`` check.
 _resolve_cache: dict[str, Path] = {}
 _project_root_cache: list[Path] = []
 _target_cache: dict[str, str | None] = {}
@@ -150,8 +134,6 @@ def resolve_python_import(
     resolved = resolve_absolute_import(module_path, scan_root_path)
     if resolved:
         return resolved
-    # Executing a flat script adds its directory to sys.path, so its sibling
-    # imports resolve. Regular packages require an explicit leading dot.
     if not (source_dir / "__init__.py").is_file():
         sibling = try_resolve_path(source_dir.joinpath(*module_path.split(".")))
         if sibling:

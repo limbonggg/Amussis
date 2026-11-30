@@ -24,8 +24,6 @@ class DetectionConfig:
     marker_dirs: tuple[str, ...] = ()
     script_pattern: str | None = None
 
-    # Markers are valuable for routing context, but default to "context only"
-    # so frameworks don't light up purely from directory shape.
     marker_dirs_imply_presence: bool = False
 
 
@@ -44,7 +42,7 @@ class ScannerRule:
 class ToolIntegration:
     """Framework tool integration (ToolSpec-like + phase semantics)."""
 
-    id: str  # detector id (e.g. "next_lint")
+    id: str
     label: str
     cmd: str
     fmt: str
@@ -66,12 +64,6 @@ class FrameworkSpec:
     excludes: tuple[str, ...] = ()
     scanners: tuple[ScannerRule, ...] = ()
     tools: tuple[ToolIntegration, ...] = ()
-    # Non-host-language source files that should still be scanned as importers
-    # of the host language's modules (e.g. `.astro` files importing `.js`).
-    # The dep-graph builder reads these files via a regex pass and records
-    # importer edges into ``file_set``; framework files themselves are not
-    # added as graph nodes. Default empty for specs whose source files are
-    # already covered by the host language's extensions (e.g. Next.js).
     source_extensions: tuple[str, ...] = ()
 
 

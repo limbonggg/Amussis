@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Parameter list node types across languages.
 _PARAM_NODE_TYPES = frozenset({
     "parameters",
     "parameter_list",
@@ -32,7 +31,6 @@ _PARAM_NODE_TYPES = frozenset({
     "params",
 })
 
-# Identifier-like node types for parameter names.
 _IDENT_NODE_TYPES = frozenset({
     "identifier",
     "name",
@@ -42,7 +40,6 @@ _IDENT_NODE_TYPES = frozenset({
     "shorthand_field_identifier",
 })
 
-# Node types to skip when walking parameter lists (type annotations, etc.).
 _PARAM_SKIP_TYPES = frozenset({
     "type", "type_identifier", "type_annotation", "return_type",
     "default_value", "generic_type", "scoped_type_identifier",
@@ -50,7 +47,6 @@ _PARAM_SKIP_TYPES = frozenset({
     ":", "=", ",", "(", ")", "[", "]",
 })
 
-# Node types whose parent indicates the identifier is a type, not a param name.
 _TYPE_PARENT_TYPES = frozenset({
     "type", "type_identifier", "type_annotation", "return_type",
     "generic_type", "scoped_type_identifier", "constrained_type_parameter",
@@ -107,13 +103,6 @@ def _get_parser(grammar: str):
     language = get_language(grammar)
     return parser, language
 
-# A grammar that exists in the pack but whose binding fails to load raises one of
-# ``PARSE_INIT_ERRORS``; a grammar *name* the pack does not ship raises
-# ``LookupError`` ("Could not find language library for X"), which is in none of
-# them. Both mean the same thing to a detector -- this grammar could not be
-# initialised -- so both are mapped onto :class:`GrammarUnavailable` here rather
-# than widening the shared tuple, which other callers (dart signatures, rust
-# extractors) handle under their own contracts.
 GRAMMAR_INIT_ERRORS: tuple[type[Exception], ...] = (*PARSE_INIT_ERRORS, LookupError)
 
 def _require_parser(grammar: str, get_parser=_get_parser):
@@ -130,8 +119,6 @@ def _require_parser(grammar: str, get_parser=_get_parser):
     try:
         return get_parser(grammar)
     except GrammarUnavailable:
-        # ``GrammarUnavailable`` is deliberately not a ``RuntimeError``; this
-        # clause keeps a future base-class change from swallowing it.
         raise
     except GRAMMAR_INIT_ERRORS as exc:
         raise GrammarUnavailable(grammar, exc) from exc
@@ -177,7 +164,7 @@ def ts_extract_functions(
 
             name_text = _node_text(name_node) if name_node else "<anonymous>"
 
-            line = func_node.start_point[0] + 1  # 1-indexed
+            line = func_node.start_point[0] + 1
             end_line = func_node.end_point[0] + 1
             loc = end_line - line + 1
 
@@ -186,7 +173,6 @@ def ts_extract_functions(
 
             normalized = normalize_body(source, func_node, spec)
 
-            # Skip tiny functions (< 3 meaningful lines).
             if len(normalized.splitlines()) < 3:
                 continue
 

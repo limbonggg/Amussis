@@ -241,8 +241,6 @@ def _validate_holistic_issues_schema(
 
     errors: list[str] = []
     for idx, entry in enumerate(issues):
-        # ``_normalize_import_payload_shape`` already rewrote every issue's
-        # dimension to its canonical key, so this compares like with like.
         _normalized: ReviewIssuePayload | None
         _normalized, entry_errors = validate_review_issue_payload(
             entry,
@@ -509,8 +507,6 @@ def _validate_feedback_requirements(
             if not isinstance(override_attest, str) or not override_attest.strip():
                 return ["--manual-override requires --attest"]
             return []
-        # Entries are already "<sanitized name> (<score>)"; only the list
-        # count is capped here, never the score suffix.
         return [
             f"assessments below {LOW_SCORE_ISSUE_THRESHOLD:.1f} must include at "
             "least one issue for that same dimension with a concrete suggestion. "
@@ -522,7 +518,6 @@ def _validate_feedback_requirements(
         if not isinstance(override_attest, str) or not override_attest.strip():
             return ["--manual-override requires --attest"]
         return []
-    # Same as above: the entries are pre-sanitized, so do not cap them again.
     return [
         f"assessments below {ASSESSMENT_FEEDBACK_THRESHOLD:.1f} must include explicit feedback "
         "(issue with same dimension and non-empty suggestion, or "
@@ -606,10 +601,6 @@ def _parse_and_validate_import(
     if issues_data is None:
         return None, ["assessment import policy returned no payload"]
 
-    # Post-policy, so issues-only imports still import their issues: that mode
-    # discards assessments by contract, and refusing a payload whose scores are
-    # already being dropped would lose the findings for no benefit. Every mode
-    # that actually persists scores reaches this check with its keys intact.
     assessment_key_errors = _validate_assessment_dimension_keys(
         issues_data,
         lang_name=resolved_options.lang_name,

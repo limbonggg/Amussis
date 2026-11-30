@@ -83,7 +83,6 @@ EXTERNAL_ATTEST_TEXT = (
 _EXTERNAL_SUPPORTED_RUNNERS = {"claude"}
 
 
-
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -105,9 +104,6 @@ def _parse_iso(raw: object) -> datetime | None:
 
 
 def _session_id() -> str:
-    # ``ext_`` prefix plus the per-run identity: the same token names this
-    # session's blind packet, so it has to be unique per session and not merely
-    # per second.
     return f"ext_{run_identity()}"
 
 
@@ -148,9 +144,6 @@ def _load_json_object(path: Path, *, label: str) -> dict[str, Any]:
 
 
 def _session_payload(session_id: str) -> tuple[Path, dict[str, Any]]:
-    # Canonical form, not the raw argument: ``_session_file`` below and the
-    # ``payload_id`` comparison both have to use the same string the packet
-    # was named with, or a padded id reads as a missing session.
     session_id = _validate_session_id(session_id)
     path = _session_file(session_id)
     payload = _load_json_object(path, label="session")
@@ -202,10 +195,6 @@ def _prepare_packet_snapshot(
         blind_path_override=blind_target,
         safe_write_text_fn=safe_write_text,
     )
-    # Published after the write, and never inside the snapshot: the packet
-    # artifacts describe the review, the location belongs to ``query.json``.
-    # The session record has carried it since ``944063e77c``; query.json now
-    # carries it too, so nothing downstream has to guess the filename.
     packet["blind_packet_path"] = str(blind_path)
     write_query(packet)
     return packet, packet_path, blind_path
@@ -240,10 +229,6 @@ def _build_claude_launch_prompt(
     packet: dict[str, Any],
 ) -> str:
     """Build a copy/paste-ready prompt for a Claude blind reviewer subagent."""
-    # The three paths derive from the project root, which a POSIX filesystem
-    # may name with U+2028 or any other ``str.splitlines`` boundary. This
-    # header sits above every fence and is copied verbatim into a subagent, so
-    # each path is rendered as one line rather than interpolated raw.
     header = (
         "# Claude Blind Reviewer Launch Prompt\n\n"
         "You are an isolated blind reviewer. Do not use prior chat context, "
@@ -396,9 +381,6 @@ def do_external_start(args, state, lang, *, config: dict[str, Any] | None = None
     if ttl_hours <= 0:
         raise UsageError("Error: --session-ttl-hours must be > 0.")
 
-    # The session id is created first so the packet artifacts it owns can be
-    # scoped to it; two sessions in the same second must not share a blind
-    # packet (its hash is the submission's provenance).
     now = _utc_now()
     expires = now + timedelta(hours=ttl_hours)
     session_id = _session_id()
@@ -570,9 +552,6 @@ def _session_packet_dimensions(session: dict[str, Any]) -> list[str]:
             continue
         dimensions = normalize_dimension_list(payload.get("dimensions"))
         if dimensions:
-            # Compare against the same canonical keys the importer stores, so a
-            # ``naming-quality`` packet entry is not reported missing when the
-            # reviewer answered ``naming_quality``.
             return normalize_dimension_list(
                 [
                     normalize_dimension_name(dimension)
@@ -590,8 +569,6 @@ def _imported_assessment_dimensions(payload: dict[str, Any]) -> set[str]:
     for raw_dimension, value in assessments.items():
         if not isinstance(raw_dimension, str) or not raw_dimension.strip():
             continue
-        # Same coercion the importer uses, so the gate counts exactly the
-        # dimensions ``store_assessments`` will be able to score.
         if coerce_assessment_score(value) is None:
             continue
         dimensions.add(normalize_dimension_name(raw_dimension))
@@ -626,22 +603,12 @@ def _enforce_external_coverage_gate(
 
     imported_dimensions = _imported_assessment_dimensions(payload)
     lang_name = str(getattr(lang, "name", "") or "")
-    # The warning whitelist and the demand set must both match the scoring
-    # whitelist the importer applies (``scored_dimensions_for_lang`` =
-    # ``load_dimensions_for_lang``'s dimension list, not the prompt map). A
-    # payload scoring a name the language does not score — one an override
-    # gives a rubric but the scored list omits — is warned about here;
-    # otherwise it is refused only later, at import, after the operator spent
-    # the external review.
     scored_dimensions = [
         normalize_dimension_name(dimension)
         for dimension in scored_dimensions_for_lang(lang_name)
         if isinstance(dimension, str)
     ]
     scored_set = set(scored_dimensions)
-    # An unresolved language leaves the scored set empty; fall back to the
-    # session packet's declared scope so every reviewed name stays known
-    # instead of flooding the warning with false positives.
     known_dimensions = scored_set or set(selected_dimensions)
     unknown_dimensions = sorted(
         dimension
@@ -658,12 +625,6 @@ def _enforce_external_coverage_gate(
             file=sys.stderr,
         )
 
-    # The gate may only demand dimensions the current language data scores:
-    # a packet's metadata can outlive that data (override edited or removed
-    # between session start and submit), and demanding an assessment the import
-    # validator refuses would make the submit unwinnable after the review work.
-    # With an unresolved language (empty scored set) keep the original demand
-    # rather than dropping the coverage guarantee vacuously.
     demanded_dimensions = (
         [dimension for dimension in selected_dimensions if dimension in scored_set]
         if scored_set
@@ -743,8 +704,6 @@ def do_external_submit(
         allow_partial=allow_partial,
         attested_external=True,
         manual_attest=str(session.get("attest", EXTERNAL_ATTEST_TEXT)),
-        # This attestation is ours, not the operator's: the flag-conflict
-        # rules must not refuse --allow-partial for a flag nobody typed.
         external_submit=True,
     )
 
@@ -756,9 +715,6 @@ def do_external_submit(
         )
         return
 
-    # The trusted-import path refuses partial coverage before it writes state;
-    # the external path must apply the same contract, otherwise a reviewer that
-    # scored nothing exits 0 and the score silently does not move.
     _enforce_external_coverage_gate(
         payload=canonical_payload,
         session=session,
@@ -797,16 +753,12 @@ def do_external_submit(
             ),
         )
         if code != 0:
-            # A child's status must never become ours: it can be any value,
-            # including one this CLI uses for a different meaning.
             raise CommandError(
                 f"External review exited with code {code}",
                 exit_code=EXIT_FAILURE,
                 details={"child_exit_code": code},
             )
 
-    # The import's own side effects are done (session marked submitted, follow-up
-    # scan run); only now can a failed badge refresh fail the command.
     if isinstance(pending_error, CommandError):
         raise pending_error
 

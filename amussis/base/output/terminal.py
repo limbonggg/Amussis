@@ -12,7 +12,7 @@ from typing import Any
 from amussis.base.coercions import coerce_count, coerce_percent
 from amussis.base.rounding import display_delta, display_score
 
-LOC_COMPACT_THRESHOLD = 10000  # Switch from "1,234" to "1K" format
+LOC_COMPACT_THRESHOLD = 10000
 
 COLORS = {
     "reset": "\033[0m",
@@ -104,11 +104,6 @@ def safe_block(text: str) -> str:
     return "".join(ch if ch.isprintable() or ch in "\n\t" else " " for ch in text)
 
 
-#: One terminal control, matched so a sequence is consumed as a unit. The
-#: alternatives are ordered: ``\x1b[`` and ``\x1b]`` must be claimed by CSI/OSC
-#: before the generic ``ESC + final`` arm can eat the introducer, and every
-#: sequence arm must precede the bare ESC arm. Deleting only the introducer
-#: would leave its printable parameters (``[31m``) behind as debris.
 _TERMINAL_CONTROL_RE = re.compile(
     r"""
       \x1b\][^\x07\x1b]*(?:\x07|\x1b\\)       # OSC: BEL- or ST-terminated

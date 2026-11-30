@@ -50,9 +50,7 @@ def _resolve_executable(name: str) -> list[str]:
         if resolved is not None:
             if resolved.lower().endswith((".cmd", ".bat")):
                 return ["cmd", "/c", resolved]
-            # .exe or extensionless — invoke directly, no cmd /c wrapper
             return [resolved]
-        # shutil.which missed it — let cmd.exe resolve .cmd/.bat wrappers
         return ["cmd", "/c", name]
     return [resolved or name]
 
@@ -101,7 +99,6 @@ def codex_batch_command(*, prompt: str, repo_root: Path, output_file: Path) -> l
         *prefix,
         "exec",
         "--ephemeral",
-        # Scans also support source archives and directories without Git metadata.
         "--skip-git-repo-check",
         "-C",
         str(repo_root),
@@ -176,8 +173,7 @@ def run_codex_batch(
         )
         if timeout_or_stall is not None:
             if timeout_or_stall == 0:
-                return 0  # recovered from timeout/stall
-            # Non-recovered timeout/stall: retry if attempts remain
+                return 0
             if attempt < config.max_attempts:
                 delay = config.retry_backoff_seconds * (2 ** (attempt - 1))
                 log_sections.append(

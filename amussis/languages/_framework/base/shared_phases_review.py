@@ -48,37 +48,16 @@ from .shared_phases_helpers import (
 
 logger = logging.getLogger(__name__)
 
-# Compatibility export for language phase modules that still import the raw
-# security detector symbol from this module.
 detect_security_issues = _detect_security_issues_default
 
-# v4: a jscpd run that produced no report is no longer stored as "zero
-# duplicates" — it returns ``None`` (unmeasured). Bumping the version discards
-# the empty entry lists v3 cached on that path, which would otherwise replay
-# "clean" for an unchanged tree forever.
-# v3: the fingerprint salts in tool identity (compute_tool_hash + external tool
-# versions) and hashes file content — v2 used mtime+size, which replayed stale
-# results after an mtime-preserving edit — and reduced-coverage security
-# results are no longer cached.
 _DETECTOR_CACHE_VERSION = 4
 _PREFETCH_ATTR = "_shared_review_prefetch_futures"
 _FUNCTION_CACHE_ATTR = "_shared_review_function_cache"
 _PREFETCH_BOILERPLATE_KEY = "boilerplate"
 _PREFETCH_SECURITY_KEY = "security_lang"
-# Returned by ``_consume_prefetch_result`` when there was nothing to consume (no
-# future was submitted, or the future raised). It is deliberately distinct from
-# a future that *resolved* to ``None``: the boilerplate detector uses ``None``
-# to mean "nothing measured", so collapsing the two made the phase re-run a
-# 120s external tool whose answer it had already received.
 _NO_PREFETCH = object()
-# Per-scan detector inputs the prewarm already derived (discovered file list +
-# content fingerprint). The phase runners consume the stash instead of
-# re-walking ``file_finder``/``zone_map`` and re-hashing every file — one
-# content read per detector per scan instead of two. Keyed by detector.
 _PREFETCH_INPUTS_ATTR = "_shared_review_detector_inputs"
 _PREFETCH_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-# One reusable read buffer per fingerprint pass; sized so a typical source tree
-# hashes in one read per file without a per-file allocation.
 _FINGERPRINT_CHUNK_SIZE = 1 << 20
 
 
@@ -88,13 +67,6 @@ def _submit_with_context(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> c
     return _PREFETCH_EXECUTOR.submit(ctx.run, fn, *args, **kwargs)
 
 
-# The pre-salt layout stored one flat payload directly at
-# ``detectors[detector]`` (version/threshold/fingerprint/functions/...).
-# The salted layout only ever maps a language name to a mapping, so any
-# non-mapping value marks the node as legacy-or-corrupt and the whole node is
-# dropped: the unsalted payload cannot be attributed to a language, and a
-# partial wipe would leave dict-valued stragglers (``functions``, ``coverage``)
-# behind as inert fake slots forever.
 def _detector_cache(
     review_cache: object,
     detector: str,
@@ -153,7 +125,6 @@ def _get_prefetch_futures(
     """Read/write in-memory review prefetch futures attached to LangRun."""
     payload = getattr(lang, _PREFETCH_ATTR, None)
     if isinstance(payload, dict):
-        # Filter to only valid str->Future entries; rebuild only when needed.
         bad_keys = [
             k for k, v in payload.items()
             if not isinstance(k, str) or not isinstance(v, concurrent.futures.Future)
@@ -200,8 +171,6 @@ def _stash_detector_inputs(
     if not isinstance(stash, dict):
         stash = {}
         setattr(lang, _PREFETCH_INPUTS_ATTR, stash)
-    # Copy: the prefetch future holds the same list object, and a plugin-facing
-    # ``detect_lang_security_detailed`` may mutate it while the phase iterates.
     stash[detector] = (
         str(Path(scan_root).resolve()),
         zone_map,
@@ -325,13 +294,7 @@ def _resolve_detector_file_path(scan_root: Path, filepath: str) -> Path:
     return resolve_scan_file(filepath, scan_root=scan_root)
 
 
-# External executables that back a language's security phase. Their versions
-# are folded into the cache key so an upgrade on unchanged inputs does not
-# replay the previous run's findings. Languages absent here run in-process
-# detectors, whose identity compute_tool_hash() already captures.
 _SECURITY_EXTERNAL_TOOLS: dict[str, tuple[str, ...]] = {
-    # Python runs `sys.executable -m bandit`; the distribution version probe
-    # also covers venv-local installs that never place a script on PATH.
     "python": ("bandit",),
     "cxx": ("clang-tidy", "cppcheck"),
 }
@@ -526,7 +489,6 @@ def _load_cached_security_result(
     raw_coverage = cache.get("coverage")
     coverage = _coverage_from_record(raw_coverage) if raw_coverage is not None else None
     if raw_coverage is not None and coverage is None:
-        # A coverage record we cannot decode cannot prove the analysis finished.
         return None
     if coverage is not None and coverage.status != "full":
         return None
@@ -725,9 +687,6 @@ def phase_boilerplate_duplication(
         if prefetched is _NO_PREFETCH:
             entries = detect_with_jscpd(path)
         else:
-            # A consumed prefetch is the answer, including ``None`` ("jscpd
-            # produced no report"). Re-running the external tool here would
-            # double a 120s invocation and re-print its warning.
             entries = prefetched if isinstance(prefetched, list) else None
         if isinstance(cache, dict) and entries is not None:
             _store_cached_boilerplate_entries(
@@ -736,11 +695,6 @@ def phase_boilerplate_duplication(
                 entries=entries,
             )
     if entries is None:
-        # ``None`` is the adapter's "nothing measured" answer (no command,
-        # non-zero exit, timeout, missing/unparsable report). Publishing a
-        # reduced record here keeps the phase's own output from being
-        # recomputed as ``full / 1.0`` by persistence; it does not claim a
-        # specific cause. A completed empty report is a list and stays clean.
         _record_detector_coverage(
             lang,
             DetectorCoverageStatus(
@@ -779,10 +733,6 @@ def phase_boilerplate_duplication(
     for entry in entries:
         locations = entry["locations"]
         first = locations[0]
-        # jscpd reports locations relative to the scan root it was handed, so
-        # compose them with ``path`` before normalizing against the project
-        # root. ``rel()`` would anchor them at the process CWD instead and
-        # print "../elsewhere/app/x.py" for a scan started outside the project.
         loc_preview = ", ".join(
             f"{rel_to_project(Path(path) / item['file'])}:{item['line']}"
             for item in locations[:4]
@@ -837,9 +787,6 @@ def phase_security(
 ) -> tuple[list[Issue], dict[str, int]]:
     """Shared phase: detect security issues (cross-language + lang-specific)."""
     zone_map = lang.zone_map
-    # The prewarm already walked ``file_finder`` and hashed every file for the
-    # cache-key fingerprint; reuse that pass instead of re-hashing the whole
-    # tree a second time inside the phase.
     stashed = _consume_detector_inputs(
         lang,
         detector=_PREFETCH_SECURITY_KEY,
@@ -863,9 +810,6 @@ def phase_security(
         lang.name,
         scan_root=path,
     )
-    # Read the skip count before ``max()`` below can collapse the counting
-    # result into a plain int: a lang detector that scanned more files would
-    # otherwise hide the files the cross-language detector could not open.
     skipped_files = _unreadable_file_count(cross_lang_scanned)
     lang_scanned = 0
 
@@ -882,10 +826,6 @@ def phase_security(
     )
     if lang_result is None:
         prefetched = _consume_prefetch_result(lang, _PREFETCH_SECURITY_KEY)
-        # ``_NO_PREFETCH`` (nothing submitted, or the future raised) and any
-        # non-result payload both fall through to the synchronous detector; a
-        # language detector always returns a result, so there is no legitimate
-        # "ran and measured nothing" value to confuse this with.
         lang_result = prefetched if isinstance(prefetched, LangSecurityResult) else None
         if lang_result is None:
             lang_result = lang.detect_lang_security_detailed(files, zone_map)
@@ -910,9 +850,6 @@ def phase_security(
         zone_map=zone_map,
     )
     if skipped_files:
-        # Never print the "clean (N files scanned)" line: the files that could
-        # not be opened were not verified, so there is no clean result to
-        # report. One honest line replaces it.
         if results:
             log(
                 f"         security: {len(results)} issues "
@@ -945,11 +882,6 @@ def phase_security(
     else:
         _log_phase_summary("security", results, potential, "files scanned")
 
-    # The full fallback goes through the canonical recorder (the only runtime
-    # writer), but only when no security record exists: merging it into a
-    # reduced record (unreadable files, a missing-bandit prerequisite, TS SQL
-    # security) would keep the reduced status but append a contradictory
-    # "complete" summary.
     coverage_map = getattr(lang, "detector_coverage", None)
     if not isinstance(coverage_map, dict) or "security" not in coverage_map:
         _record_detector_coverage(
@@ -1070,9 +1002,6 @@ def phase_test_coverage(
             f"{external_test_file_count} external test {noun} "
             "outside the scan path considered"
         )
-    # ``potential`` is the LOC-weighted scoring denominator, not a file count.
-    # Label it accordingly so large projects do not appear to contain thousands
-    # more production files than discovery actually found.
     _log_phase_summary(
         "test coverage",
         results,
@@ -1131,7 +1060,7 @@ def phase_subjective_review(
                 or assessment.get("reset_by") == "scan_reset_subjective"
             )
             if not is_placeholder:
-                continue  # assessed and not stale — skip
+                continue
             reason = "stale"
             summary = (
                 f"{dimension_display_name(dim_key, lang_name=lang.name)} — "

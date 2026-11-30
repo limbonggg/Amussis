@@ -75,13 +75,6 @@ RUST_ZONE_RULES = [
 ] + COMMON_ZONE_RULES
 
 
-# Rust's spec can resolve imports, but the plugin leaves unused-import detection
-# to clippy. Declare the cherry-pick so a host without the extras still names
-# exactly the phases that went missing.
-#
-# ``extraction_fallback`` covers the second, quieter loss: rust/extractors.py
-# drops to its regex extractor when the pack is missing, so "Structural
-# analysis" keeps running and looks healthy while seeing less.
 declare_treesitter(
     "rust",
     phases=treesitter_phase_labels("rust", exclude=(UNUSED_IMPORTS_LABEL,)),

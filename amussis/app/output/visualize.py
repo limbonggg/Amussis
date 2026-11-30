@@ -53,10 +53,8 @@ def generate_visualization(
         dep_graph = _build_dep_graph_for_path(path, lang)
         issues_by_file = _issues_by_file(state)
         tree = _build_tree(files, dep_graph, issues_by_file)
-        # Escape </ to prevent </script> in filenames from breaking HTML
         tree_json = json.dumps(tree).replace("</", r"<\/")
 
-        # Stats for header
         total_files = len(files)
         total_loc = sum(f["loc"] for f in files)
         total_issues = sum(len(v) for v in issues_by_file.values())
@@ -72,8 +70,6 @@ def generate_visualization(
             overall_score = objective_score = strict_score = None
 
         def _fmt_viz_score(value):
-            # The HTML shows the same snapshot `status` does; 99.96 here must
-            # read 99.9, not a perfect score on a page that outlives the run.
             if isinstance(value, int | float) and not isinstance(value, bool):
                 return f"{display_score(float(value)):.1f}"
             return "N/A"
@@ -150,10 +146,6 @@ def generate_tree_text(
                     found = child
                     break
             if found is None:
-                # A focus naming a directory that is not in the tree is a bad
-                # argument, not tree text. Returning the sentence made
-                # ``amussis tree --focus nope`` print it to stdout and exit
-                # 0, so a wrapper could not tell a refusal from a tree.
                 raise UsageError(
                     f"Directory not found: {resolved_options.focus} "
                     f"(use a path relative to {path})"

@@ -15,9 +15,6 @@ from amussis.engine._scoring.results.impact import get_dimension_for_detector
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
-# Statuses meaning "issue was addressed by fixing code" (not dismissals like
-# wontfix/false_positive).  Includes the legacy "resolved" and "done" aliases
-# that can appear in older state files.
 _ACTIVELY_RESOLVED_STATUSES = frozenset({"fixed", "resolved", "done", "auto_resolved"})
 
 
@@ -28,8 +25,8 @@ class ScoreTrajectory:
     trend: str
     best_scan_delta: float
     worst_scan_delta: float
-    cycle_start_score: float | None = None  # from plan_start_scores or previous
-    all_time_high: float | None = None  # highest strict_score across full scan_history
+    cycle_start_score: float | None = None
+    all_time_high: float | None = None
 
 
 @dataclass(frozen=True)
@@ -211,7 +208,6 @@ def score_trajectory(
 ) -> ScoreTrajectory:
     all_entries = [entry for entry in scan_history if isinstance(entry, dict)]
 
-    # Compute all_time_high from the FULL history
     all_strict = [
         strict
         for entry in all_entries
@@ -219,7 +215,6 @@ def score_trajectory(
     ]
     all_time_high = round(max(all_strict), 2) if all_strict else None
 
-    # Windowed scores for recent momentum
     recent = all_entries[-window:]
     strict_scores = [
         strict
@@ -234,11 +229,8 @@ def score_trajectory(
     ]
     strict_delta = round(strict_scores[-1] - strict_scores[0], 2)
 
-    # Determine trend from windowed delta
     trend = _trend_from_delta(strict_delta)
 
-    # Override to "recovering" when windowed trend says improving but current
-    # score is still more than 2 points below the all-time high
     if (
         trend == "improving"
         and all_time_high is not None
@@ -246,7 +238,6 @@ def score_trajectory(
     ):
         trend = "recovering"
 
-    # Also override to "recovering" when improving but still below cycle start
     if (
         trend == "improving"
         and cycle_start_score is not None
@@ -280,10 +271,6 @@ def dimension_trajectories(
         for name, score_data in dimension_scores.items():
             if not isinstance(score_data, dict):
                 continue
-            # An *absent* ``strict`` takes the stored convention (the health
-            # score), but a present-yet-unreadable one is unknown: strict is at
-            # most lenient, so borrowing the lenient number would record a
-            # better-than-real point and make the trend read as flat.
             if "strict" in score_data:
                 strict = _as_float(score_data.get("strict"))
             else:
@@ -309,10 +296,6 @@ def dimension_trajectories(
         current = current_dim_scores.get(name, {})
         strict = None
         if isinstance(current, dict):
-            # Same rule as the history loop above: an absent ``strict`` takes
-            # the stored convention, an unreadable one is unknown. The live row
-            # is the same persisted payload, so a corrupt ``strict`` here used
-            # to re-enter the series through the lenient score.
             if "strict" in current:
                 strict = _as_float(current.get("strict"))
             else:
@@ -392,9 +375,6 @@ def rework_loop_detection(work_items: dict[str, dict[str, Any]]) -> list[ReworkL
         file_path = str(issue.get("file", "")).strip()
         if file_path:
             bucket["files"].add(file_path)
-        # ``reopen_count`` is persisted per issue. ``int()`` raised ``ValueError``
-        # on ``"abc"``/``NaN`` and ``OverflowError`` on ``inf``, out of
-        # ``collect_strategist_input`` — killing the whole ``plan triage`` stage.
         reopen_count = coerce_count(issue.get("reopen_count"))
         bucket["reopen"] += 0 if reopen_count is None else reopen_count
         status = str(issue.get("status", ""))
@@ -676,10 +656,8 @@ def collect_strategist_input(
 
     inventory = lifecycle_inventory(state, plan)
 
-    # Extract cycle start score from plan for cross-cycle regression detection
     _plan_start = coerce_mapping(plan.get("plan_start_scores"))
     _prev_start = coerce_mapping(plan.get("previous_plan_start_scores"))
-    # Use the higher of plan_start or previous_plan_start as the cycle baseline
     _start_strict = _as_float(_plan_start.get("strict")) if _plan_start else None
     _prev_strict = _as_float(_prev_start.get("strict")) if _prev_start else None
     _cycle_start = max(filter(None, [_start_strict, _prev_strict]), default=None)

@@ -42,8 +42,6 @@ def build_kotlin_graph(file_list: list[str], parser) -> dict[str, dict[str, Any]
     for file, facts in files.items():
         edges = graph[file]["imports"]
         for path, _alias in facts.imports:
-            # A nested type, object member or enum entry belongs to its outer
-            # declaration's file. Never turn a package prefix into a candidate.
             owner = unique_owner(path)
             prefix = path
             while owner is None and "." in prefix:

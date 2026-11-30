@@ -38,11 +38,8 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     run. Only a report that exists contributes ruff entries.
     """
     entries, total_files = smells_detector_mod.detect_smells(path)
-    # One ruff run produces both the supplemental entries and the typed
-    # outcome, so the coverage record can never disagree with what was merged.
     ruff_run = detect_with_ruff_smells_status(path)
     _record_detector_coverage(lang, ruff_run.coverage())
-    # Supplement with ruff B/E/W rules not covered by the regex smells above.
     if ruff_run.report.diagnostics is not None:
         entries = entries + (ruff_run.entries or [])
     results = make_smell_issues(entries, log)
@@ -125,10 +122,6 @@ def phase_layer_violation(path: Path, lang: LangRuntimeContract) -> tuple[list[I
         )
     if results:
         log(f"         layer violations: {len(results)} issues")
-    # Same denominator rule as every sibling phase: the pool is the files the
-    # score covers. Returning the raw count here made one violation cost a
-    # share of test/vendor/config files too, so it was cheaper than a violation
-    # of any other detector in the same dimension.
     return results, {"layer_violation": adjust_potential(lang.zone_map, total_files)}
 
 

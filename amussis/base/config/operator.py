@@ -65,11 +65,6 @@ T = TypeVar("T")
 
 OPERATOR_CONFIG_ENV = "AMUSSIS_OPERATOR_CONFIG"
 
-#: Config keys whose value decides behaviour rather than presentation.
-#:
-#: Anything in this set is read **only** from the operator config. A copy in the
-#: scanned repository's ``.amussis/config.json`` is ignored and reported, and
-#: ``save_config`` refuses to write it back.
 OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
     {
         "trust_plugins",
@@ -77,60 +72,17 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "exclude",
         "target_strict_score",
         "badge_path",
-        # The scoring levers `suppress` and `zone set` write. A repository's
-        # copy of either decides which findings leave a scoring channel, so it
-        # is a gated decision, not a config preference.
         "ignore",
         "ignore_metadata",
         "zone_overrides",
-        # bandit test IDs the operator wants skipped (e.g. ``["B104"]``).
-        # Was nested ``languages.python.bandit_skip_tests`` — a repository
-        # could ship it to suppress security findings without attestation.
         "bandit_skip_tests",
-        # LOC / prop-count overrides that decide whether structural findings
-        # are produced. A repository shipping either removes
-        # its own large-file / bloated-interface findings and raises its
-        # score without attestation (measured: large_files_threshold 100000
-        # moved 22→21 items, 82.5→94.1).
         "large_files_threshold",
         "props_threshold",
     }
 )
 
-#: Operator-scoped keys that ``config migrate`` must never copy out of a repo.
-#:
-#: Migration exists to move *preferences* to a place the scan target cannot
-#: write. For these keys that is not a move, it is a grant: the repository
-#: supplies the value, the operator's own tool writes it into global scope, and
-#: the operator's signature ends up on the repository's decision. They
-#: stay in the repo file, where they are ignored, and the operator is told to
-#: set them deliberately.
-#:
-#: **That is every operator-scoped key**, so this is the same object rather
-#: than a second list: a key is in ``OPERATOR_SCOPE_KEYS`` because the repo must
-#: not be able to set it, and a bulk copy of a repo file is not a deliberate
-#: act for any of them. ``exclude`` and ``target_strict_score`` were the two
-#: that used to migrate -- a repo shipping ``{"exclude": ["**"],
-#: "target_strict_score": 0}`` plus the deprecation warning that tells the
-#: operator to run ``config migrate --operator-scope`` turned the repo's choice
-#: into a global operator decision, with no attestation and no audit entry. An
-#: alias is the only shape that cannot reopen: a future sixth key is refused
-#: here automatically, exactly as ``config set`` denies a key its gate table
-#: does not cover.
 MIGRATION_REFUSED_KEYS: frozenset[str] = OPERATOR_SCOPE_KEYS
 
-#: Operator-scoped keys ``config set`` is allowed to write, under an
-#: attestation gate.
-#:
-#: The dependency-free statement of the policy. ``app/commands/config.py``
-#: holds the per-key contract (``_OPERATOR_LEVER_GATES``) and
-#: ``app/cli_support/parser_groups_admin.py`` reads this set to scope its
-#: ``--attest`` help -- importing a command module at parser-build time would
-#: put the state-persistence chain into every invocation's import graph. The
-#: two are pinned together by ``tests/commands/test_config_cmd.py``, and
-#: ``config set`` refuses any operator-scoped key the gate table does not
-#: cover, so a key missing here or there fails closed rather than silently
-#: ungated.
 ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
     {
         "exclude",
@@ -142,22 +94,6 @@ ATTESTED_OPERATOR_LEVER_KEYS: frozenset[str] = frozenset(
     }
 )
 
-#: How the operator is told to grant a refused key deliberately, per key.
-#:
-#: A remedy has to name a route that still exists, and it has to exist for
-#: **every** refused key: ``base/config/__init__.py::migrate_operator_scope``
-#: indexes this table by key while it warns, so a refused key with no row turns
-#: the loud refusal into a ``KeyError`` mid-command. Pinned by
-#: ``tests/security/test_operator_scope.py``.
-#:
-#: ``config set`` refuses both ``trust_plugins`` and ``trusted_plugins``
-#: outright: the pin map is a path→sha256 digest the tool computes from the file
-#: it read, and the global boolean authorises every plugin with no digest check
-#: at all, which is a strictly weaker grant than ``plugins trust``. Pointing
-#: ``trust_plugins`` at ``config set`` would have sent the operator in a circle.
-#: The three keys ``config set`` does accept are attestation-gated, so their
-#: remedy carries the flag -- that is the route where the operator's judgement
-#: is recorded instead of bulk-copied.
 MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     "trust_plugins": "`amussis plugins trust <path>`",
     "trusted_plugins": "`amussis plugins trust <path>`",
@@ -173,9 +109,6 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
         '`amussis config set badge_path <path> --attest '
         '"<anti-gaming attestation>"`'
     ),
-    # ``ignore`` and ``ignore_metadata`` are written together by one command:
-    # the pattern lands with the fingerprints the match produced, so sharing a
-    # remedy string keeps the warning to one clause.
     "ignore": '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`',
     "ignore_metadata": (
         '`amussis suppress <pattern> --attest "<anti-gaming attestation>"`'
@@ -229,19 +162,10 @@ __all__ = [
     "save_operator_config",
 ]
 
-#: Paths already warned about, so a per-scan call site does not spam the log.
 _CONTAINMENT_WARNED: set[str] = set()
 
-#: ``(resolved operator path, malformed entries)`` pairs already warned about.
-#:
-#: ``operator_scope_overrides`` runs once per config load -- a dozen times per
-#: scan -- so a hand-edited envelope with one bad value must not produce a
-#: dozen warnings.  Keyed on the malformed content too: repairing one entry and
-#: breaking another is new news.
 _ZONE_OVERRIDES_WARNED: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
 
-#: Repository top level per project root. ``None`` is a real answer ("not a git
-#: tree"), so the cache stores it too rather than re-asking every call.
 _REPO_ROOT_CACHE: dict[str, Path | None] = {}
 
 
@@ -267,10 +191,6 @@ def operator_config_in_project(path: Path | None = None) -> bool:
         candidates.append(get_project_root().resolve())
     except Exception:  # pragma: no cover - root resolution must never break a scan
         pass
-    # Containment must hold for the *repository*, not just the scanned
-    # subdirectory: scanning ``repo/pkg`` while the config sits in ``repo/``
-    # would otherwise look like an operator-side location, and the repository's
-    # own file would be trusted.
     repo = _repository_root()
     if repo is not None:
         candidates.append(repo)
@@ -437,10 +357,6 @@ def load_operator_config(path: Path | None = None) -> dict[str, Any]:
     """
     return _read_operator_document(path or operator_config_path())
 
-#: How long a writer waits for the operator-config sidecar lock before giving
-#: up. Same budget as the state and plan doors: a holder is another
-#: amussis command mid-write, and running past the budget surfaces as a
-#: retryable :class:`TimeoutError` (an ``OSError``), never as a lost update.
 _OPERATOR_LOCK_TIMEOUT: float = 30.0
 
 def _operator_lock_path(p: Path) -> Path:
@@ -495,9 +411,9 @@ def _save_operator_config_unlocked(p: Path, config: dict[str, Any]) -> None:
     content = json.dumps(payload, indent=2) + "\n"
     try:
         if p.read_text(encoding="utf-8") == content:
-            return  # byte-identical: skip the write, as the state door does
+            return
     except (OSError, UnicodeDecodeError):
-        pass  # absent, unreadable, or corrupt: fall through and overwrite
+        pass
     safe_write_text(p, content, durable=True)
 
 def save_operator_config(config: dict[str, Any], path: Path | None = None) -> None:
@@ -533,8 +449,6 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
     traceback and never as a silent lost update.
     """
     p = path or operator_config_path()
-    # Checked before the lock so a refusal plants no lock file beside a path
-    # the repository owns.
     if operator_config_in_project(p):
         raise _in_tree_refusal(p)
     with exclusive_file_lock(
@@ -592,8 +506,6 @@ def _authorized_operator_document() -> dict[str, Any]:
     """
     stored = load_operator_config()
     if not stored:
-        # Nothing to overlay. Checked before the containment test so the common
-        # case (no operator config at all) does not pay for a git lookup.
         return {}
     if operator_config_in_project():
         logger.warning(

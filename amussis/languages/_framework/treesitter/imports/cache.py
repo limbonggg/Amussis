@@ -15,10 +15,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: ``read_failures()`` kind recorded when a resolved path lies outside the
-#: tree being scanned. It is not an exception name like the other kinds; it
-#: names the refusal so ``_record_parse_read_failures`` publishes the escape
-#: attempt as a coverage gap instead of dropping it.
 CONTAINMENT_REFUSAL_KIND = "outside_scan_root"
 
 
@@ -149,9 +145,6 @@ class ParseTreeCache:
         the refusal must surface as a coverage gap rather than as a clean file.
         """
         resolved = self.resolve(filepath)
-        # Key on the resolved path: callers spell the same file both ways
-        # (``graph.py`` absolute, ``smells.py`` relative), and two spellings
-        # must not mean two parses.
         key = (resolved, grammar)
         if self._enabled and key in self._trees:
             return self._trees[key]

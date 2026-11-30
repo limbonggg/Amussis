@@ -96,7 +96,7 @@ def has_testable_logic(filepath: str, content: str) -> bool:
         return False
 
     in_block_comment = False
-    brace_context = False  # True when inside type/interface/import/export braces
+    brace_context = False
     brace_depth = 0
 
     for line in content.splitlines():
@@ -185,7 +185,6 @@ def resolve_import_spec(
         ):
             base = resolve_alias(spec, load_tsconfig_paths(config_root), config_root)
         elif spec.startswith(("@/", "~/")):
-            # Preserve the legacy source-root convention for projects without config.
             base = get_src_path() / spec[2:]
         else:
             base = None
@@ -280,10 +279,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if dir_basename == "__tests__" and parent:
         candidates.append(os.path.join(parent, basename))
 
-    # Exact-path candidates win; they derive from the test's own directory and
-    # so do not depend on set iteration order. Scanning ``production_set`` by
-    # basename first let hash order choose a same-named file from an unrelated
-    # package.
     for c in candidates:
         if c in production_set:
             return c

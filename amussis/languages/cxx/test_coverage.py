@@ -161,8 +161,6 @@ def _declared_header_symbols(
     read_text_fn: Callable[[str], str | None] | None = None,
 ) -> frozenset[str]:
     if read_text_fn is None:
-        # No reader, no pass to scope a cache to: parse fresh every time,
-        # like the direct reads this replaced.
         return _build_declared_header_symbols(header_path, None)
     return _scoped_declared_header_symbols(read_text_fn, header_path)
 
@@ -352,10 +350,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
         if matched:
             return matched
 
-    # Last resort: a same-named file outside any test directory. Iterating
-    # ``production_set`` directly returned whichever match hash order yielded
-    # first, so the reported untested set changed between runs. The shared
-    # helper abstains when the basename has no unique owner.
     non_test_candidates = {
         production
         for production in production_set

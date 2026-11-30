@@ -23,7 +23,6 @@ from pathlib import Path
 
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 
-#: Errnos that mean "another process holds it": retry until the deadline.
 LOCK_RETRY_ERRNOS = frozenset(
     {
         errno.EACCES,
@@ -32,9 +31,6 @@ LOCK_RETRY_ERRNOS = frozenset(
     }
 )
 
-#: Errnos that say the lock *path* has the wrong shape, so removing it fixes it.
-#: EISDIR/ENOTDIR on POSIX; Windows reports a directory to ``_wopen`` as EACCES,
-#: which is why the check below also asks the filesystem.
 LOCK_PATH_ERRNOS = frozenset(
     {
         errno.EISDIR,
@@ -42,12 +38,6 @@ LOCK_PATH_ERRNOS = frozenset(
     }
 )
 
-#: The symlinked-final-component case. ``O_NOFOLLOW`` reports ELOOP on
-#: Linux/macOS but FreeBSD documents EMLINK for the same condition, so both are
-#: treated as the symlink refusal. The ``lstat`` fallback used where
-#: ``O_NOFOLLOW`` does not exist synthesizes ELOOP so both branches share one
-#: message. Empty only on a build defining neither code; the refusal still
-#: happens there, only the message loses its bespoke remedy.
 _LOCK_SYMLINK_ERRNO: int | None = getattr(errno, "ELOOP", None)
 _LOCK_SYMLINK_ERRNOS: frozenset[int] = frozenset(
     code
@@ -55,8 +45,6 @@ _LOCK_SYMLINK_ERRNOS: frozenset[int] = frozenset(
     if code is not None
 )
 
-#: Read once so a test can pin the fallback branch on a platform that *does*
-#: expose ``O_NOFOLLOW``. 0 means "open without it and check ``lstat`` first".
 _NOFOLLOW_FLAG: int = getattr(os, "O_NOFOLLOW", 0)
 
 
@@ -79,13 +67,7 @@ def _open_lock_file(lock_path: Path) -> int:
     """
     flags = os.O_CREAT | os.O_RDWR
     if _NOFOLLOW_FLAG:
-        # The kernel refuses a symlinked final component without following it
-        # (ELOOP), so the target is neither created nor truncated.
         return os.open(str(lock_path), flags | _NOFOLLOW_FLAG)
-    # Windows has no ``O_NOFOLLOW``. Check the final component first; the
-    # lstat/open window is a race only another local process can win, and that
-    # process could replace the sidecar outright anyway. It does close the
-    # shipped-link case, which is the one a repository controls.
     try:
         existing = os.lstat(str(lock_path))
     except FileNotFoundError:
@@ -137,12 +119,6 @@ def lock_error(lock_path: Path, exc: OSError, *, label: str) -> CommandError:
     lock in the message so two locks in one command are distinguishable.
     """
     if exc.errno in _LOCK_SYMLINK_ERRNOS:
-        # Bespoke, not the generic permission/directory remedy below: the open
-        # failed because the derived lock path is a link, and telling the user
-        # to fix "permissions or disk" (or to treat it as a stale file) would
-        # send them after a problem that does not exist. Refused rather than
-        # followed because a repository can ship the link and the target can be
-        # outside the scanned tree.
         remedy = (
             "The lock path is (or resolves through) a symbolic link, which is "
             "refused. A lock file is a sidecar amussis creates beside the "
@@ -150,12 +126,6 @@ def lock_error(lock_path: Path, exc: OSError, *, label: str) -> CommandError:
             "file outside the project. Remove the link and retry."
         )
     else:
-        # Deleting the lock is the remedy only when the *path* is wrong. For
-        # EACCES/ENOSPC/EMFILE the file may be a live lock another process
-        # holds; unlinking it on POSIX lets the next process create a fresh
-        # inode and lock that, which is two holders and silent lost updates.
-        # ``is_dir`` covers the Windows directory case without depending on its
-        # errno.
         removable = exc.errno in LOCK_PATH_ERRNOS or lock_path.is_dir()
         remedy = (
             f"If {lock_path} is a stale file or directory left by an interrupted "
@@ -212,16 +182,9 @@ def exclusive_file_lock(
                 acquire(lock_fd)
                 break
             except OSError as exc:
-                # ``TimeoutError`` subclasses ``OSError``, so a seam or platform
-                # that reports contention this way must pass through untouched:
-                # it is the contract degrade-capable callers catch, and turning
-                # it into "could not open the lock" would tell the user to fix a
-                # permission problem that does not exist.
                 if isinstance(exc, TimeoutError):
                     raise
                 if exc.errno not in LOCK_RETRY_ERRNOS:
-                    # e.g. EISDIR, ENOLCK, EPERM: retrying cannot succeed, and
-                    # a bare OSError here reaches cli.main as a traceback.
                     raise lock_error(lock_path, exc, label=label) from exc
                 if time.monotonic() >= deadline:
                     raise TimeoutError(

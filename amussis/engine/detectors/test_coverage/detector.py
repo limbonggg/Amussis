@@ -33,8 +33,6 @@ def detect_test_coverage(
     extra_test_files: set[str] | None = None,
     complexity_map: dict[str, float] | None = None,
 ) -> tuple[list[dict], int]:
-    # One pass reads each physical file at most once: every heuristic ask in
-    # this body is served from this pass's store (success and failure alike).
     with coverage_read_scope():
         graph = _normalize_graph_paths(graph)
 

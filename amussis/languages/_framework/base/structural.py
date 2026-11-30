@@ -47,7 +47,6 @@ def merge_structural_signals(
             except (OSError, UnicodeDecodeError):
                 data["detail"]["loc"] = 0
 
-        # Suppress complexity-only issues below the elevated threshold.
         signals = data["signals"]
         is_complexity_only = all(s.startswith("complexity") for s in signals)
         if is_complexity_only:

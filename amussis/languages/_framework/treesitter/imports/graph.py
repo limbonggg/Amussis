@@ -117,7 +117,6 @@ def ts_build_dep_graph(
     graph: dict[str, dict[str, Any]] = {}
     php_symbols: dict[str, PhpClassSymbols] = {}
 
-    # Initialize all files in the graph.
     for f in file_list:
         graph[f] = {"imports": set(), "importers": set()}
 
@@ -129,7 +128,6 @@ def ts_build_dep_graph(
         _source, tree = cached
         if spec.grammar == "php":
             php_symbols[filepath] = collect_php_class_symbols(tree.root_node)
-            # PHP names require namespace/alias binding, not basename guesses.
             continue
         matches = _run_query(query, tree.root_node)
 
@@ -145,10 +143,8 @@ def ts_build_dep_graph(
                 else str(raw_text)
             )
 
-            # Strip surrounding quotes if present.
             import_text = import_text.strip("\"'`")
 
-            # Prepend group-use prefix when present (PHP ``use A\B\{C, D}``).
             prefix_node = _unwrap_node(captures.get("prefix"))
             if prefix_node is not None:
                 prefix_raw = prefix_node.text
@@ -165,14 +161,12 @@ def ts_build_dep_graph(
             if resolved is None:
                 continue
 
-            # Match by filesystem identity, then store the caller's original key.
             resolved_key = file_keys_by_path.get(
                 _path_identity(_import_path(resolved, scan_path))
             )
             if resolved_key is None:
                 continue
 
-            # Only track edges within the scanned file set.
             target = resolved_key
 
             graph[filepath]["imports"].add(target)
@@ -193,7 +187,6 @@ def ts_build_dep_graph(
             path=path,
         )
 
-    # Finalize: add counts.
     for data in graph.values():
         data["import_count"] = len(data["imports"])
         data["importer_count"] = len(data["importers"])
@@ -239,8 +232,6 @@ def _add_framework_importers(
         content = read_file_text(str(importer_path))
         if content is None:
             continue
-        # Prefer the host key when the finder returned a file that is also a
-        # graph node, so importer sets never hold two spellings of one file.
         importer = file_keys_by_path.get(_path_identity(importer_path)) or str(
             importer_path
         )
@@ -249,7 +240,7 @@ def _add_framework_importers(
                 resolved = spec.resolve_import(
                     match.group(1), str(importer_path), str(scan_path)
                 )
-            except Exception:  # a resolver must never abort the scan
+            except Exception:
                 continue
             if resolved is None:
                 continue

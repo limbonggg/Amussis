@@ -55,7 +55,6 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
             i += 1
             continue
 
-        # Extract params from multi-line signature
         sig_text = "\n".join(lines[start_line : j + 1])
         if "(" not in sig_text or ")" not in sig_text:
             i += 1
@@ -65,7 +64,6 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
         param_str = sig_text[open_paren + 1 : close_paren]
         params = extract_py_params(param_str)
 
-        # Find body extent: all lines indented past fn_indent, trim trailing blanks
         block_end = find_block_end(lines, j + 1, fn_indent)
         end_line = block_end
         while end_line > j + 1 and not lines[end_line - 1].strip():

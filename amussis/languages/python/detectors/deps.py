@@ -36,10 +36,8 @@ logger = logging.getLogger(__name__)
 def _is_type_checking_guard(node: ast.If) -> bool:
     """Return True if an ``if`` node tests ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``."""
     test = node.test
-    # Plain: if TYPE_CHECKING:
     if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
         return True
-    # Qualified: if typing.TYPE_CHECKING:
     if (
         isinstance(test, ast.Attribute)
         and test.attr == "TYPE_CHECKING"
@@ -100,10 +98,8 @@ def _collect_graph_edges(
             continue
 
         source_resolved = resolve_path(filepath)
-        graph[source_resolved]  # ensure entry
+        graph[source_resolved]
 
-        # Collect top-level function/class line ranges to detect deferred imports,
-        # plus `if TYPE_CHECKING:` blocks whose imports never run at runtime.
         top_level_scopes: list[tuple[int, int]] = []
         for node in ast.iter_child_nodes(tree):
             if isinstance(node, FUNCTION_OR_CLASS_NODES):
@@ -122,7 +118,6 @@ def _collect_graph_edges(
             )
 
             if isinstance(node, ast.ImportFrom):
-                # Build module_path from level (dots) + module name
                 dots = "." * (node.level or 0)
                 module = node.module or ""
                 module_path = dots + module

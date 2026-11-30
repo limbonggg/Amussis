@@ -36,14 +36,11 @@ def audit_excluded_dirs(
         for ex_dir in exclusions
         if ex_dir not in DEFAULT_EXCLUSIONS and (project_root / ex_dir).is_dir()
     ]
-    # A git-ignored directory (IDE settings, tool state, local data, nested
-    # worktrees) is not project code, so excluding it can never be stale.
     ignored = git_ignored_paths(candidate_dirs, str(project_root))
     candidate_dirs = [ex_dir for ex_dir in candidate_dirs if ex_dir not in ignored]
     if not candidate_dirs:
         return []
 
-    # Read each scanned file once and mark any exclusions observed in content.
     unresolved = set(candidate_dirs)
     for filepath in scanned_files:
         if not unresolved:
@@ -179,7 +176,6 @@ def warn_explicit_lang_with_no_files(
             "yellow",
         )
     )
-
 
 
 __all__ = [

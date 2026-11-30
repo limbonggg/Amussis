@@ -10,12 +10,6 @@ from __future__ import annotations
 
 import re
 
-#: Tokens that void a keyword match when they sit within a few words of it.
-#: Bare substring matching reads ``unreviewed`` as ``reviewed`` and "not
-#: reviewed" as ``reviewed``, so an attestation that denies the act it is
-#: meant to grant used to pass the gate. Negation-aware matching is not
-#: unbypassable -- a phrase gate never is -- but a statement that says the
-#: opposite of the grant no longer satisfies it.
 _PRECEDING_NEGATORS = frozenset(
     {
         "not", "never", "no", "without", "cannot", "cant", "can't",
@@ -25,8 +19,6 @@ _PRECEDING_NEGATORS = frozenset(
 )
 _FOLLOWING_NEGATORS = frozenset({"nothing", "none", "never"})
 
-#: Punctuation a negator can carry while keeping its meaning ("not," still
-#: voids). Apostrophes are stripped too, so ``can't`` and ``cant`` agree.
 _NEGATOR_STRIP = ".,;:!?\"'`()—–-"
 
 

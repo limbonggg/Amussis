@@ -175,8 +175,6 @@ def _refuse_protected_targets(
         & protected
     )
     if protected_targets:
-        # The message travels on the exception: stdout carries nothing for a
-        # plain refusal, and `plan resolve` already prints its own red line.
         raise PlanGateBlockedError(
             "Protected review item(s) cannot be resolved: "
             + ", ".join(protected_targets)
@@ -205,11 +203,6 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         state_file,
     )
     if not outcome.all_resolved:
-        # Fail loudly, like `plan skip` (#674): a zero-match resolve used to
-        # print a warning and exit 0, so a script driving a fix loop could not
-        # tell "resolved it" from "your pattern matched nothing" and would keep
-        # the finding open while reporting success. An unknown pattern is exit 2
-        # (reference/cli.md#exit-codes) -- fix the pattern and retry.
         raise UsageError(no_match_message(args))
 
     state = outcome.state

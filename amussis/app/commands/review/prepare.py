@@ -55,7 +55,6 @@ def do_prepare(
     context = resolve_review_packet_context(args)
     next_command = build_run_batches_next_command(context)
 
-    # Keep prepare and external-start on one packet-construction contract.
     try:
         data = build_review_packet_payload(
             state=state,
@@ -82,10 +81,6 @@ def do_prepare(
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
     _write_blind_packet_snapshot(data, blind_path=blind_path, stamp=stamp)
-    # Publish the path rather than let anything guess a filename: the name is
-    # per-run, and a guess is exactly how two concurrent runs overwrite each
-    # other.  Set it after the snapshot write so the blind copy stays a pure
-    # packet — the location lives in ``query.json`` and on the printed line.
     data["blind_packet_path"] = str(blind_path)
     write_query(data)
     _print_prepare_summary(

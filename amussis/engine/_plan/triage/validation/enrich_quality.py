@@ -91,8 +91,6 @@ def _scoped_plan(plan: dict, triage_issue_ids: set[str] | None) -> dict:
     if triage_issue_ids is None:
         return plan
     if not triage_issue_ids:
-        # A workflow-only cycle still validates its explicitly active work
-        # without retroactively rewriting completed or historical history.
         return {
             **plan,
             "clusters": {

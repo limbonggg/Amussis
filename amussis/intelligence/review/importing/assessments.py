@@ -119,7 +119,6 @@ def store_assessments(
                     continue
                 cleaned_scores[key.strip()] = round(max(0.0, min(100.0, float(raw))), 1)
 
-        # Clean and attach judgment if available
         judgment_raw = judgments.get(dimension_name) or judgments.get(dimension_key)
         cleaned_judgment: dict[str, Any] | None = None
         if isinstance(judgment_raw, dict):
@@ -179,13 +178,11 @@ def store_context_updates(
         insights: list[ContextInsight] = list(ctx.get("insights", []))
         changed = False
 
-        # Build header lookup (case-insensitive)
         header_index = {
             str(ins.get("header", "")).strip().lower(): i
             for i, ins in enumerate(insights)
         }
 
-        # Remove
         for header in updates.get("remove", []):
             if not isinstance(header, str):
                 continue
@@ -193,14 +190,12 @@ def store_context_updates(
             if key in header_index:
                 idx = header_index[key]
                 insights.pop(idx)
-                # Rebuild index after removal
                 header_index = {
                     str(ins.get("header", "")).strip().lower(): i
                     for i, ins in enumerate(insights)
                 }
                 changed = True
 
-        # Add (dedup by header)
         for item in updates.get("add", []):
             if not isinstance(item, dict):
                 continue
@@ -209,7 +204,6 @@ def store_context_updates(
                 continue
             key = header.lower()
             if key in header_index:
-                # Update existing insight's description
                 idx = header_index[key]
                 desc = str(item.get("description", "")).strip()
                 if desc and desc != str(insights[idx].get("description", "")).strip():
@@ -234,7 +228,6 @@ def store_context_updates(
             header_index[key] = len(insights) - 1
             changed = True
 
-        # Settle
         for header in updates.get("settle", []):
             if not isinstance(header, str):
                 continue
@@ -245,7 +238,6 @@ def store_context_updates(
                     insights[idx]["settled"] = True
                     changed = True
 
-        # Unsettle
         for header in updates.get("unsettle", []):
             if not isinstance(header, str):
                 continue

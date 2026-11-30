@@ -53,10 +53,6 @@ class CompletionReadiness:
     manual_clusters: tuple[str, ...] = ()
     organized: int = 0
     total: int = 0
-    #: True when the six-stage confirmation gate is what refused. That gate
-    #: reports only through ``message`` — it emits no rendered guidance — so a
-    #: caller that must turn the refusal into a non-zero exit can raise with
-    #: ``message`` without double-printing what the cluster gates already emit.
     stage_gate_failed: bool = False
 
 

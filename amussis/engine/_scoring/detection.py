@@ -18,13 +18,11 @@ from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine._state.schema import Issue
 from amussis.engine.detectors.test_coverage.metrics import _loc_weight
 
-# Tiered file-count cap thresholds for non-LOC file-based detectors.
-# Controls how many issues per file contribute to the weighted failure sum.
-_FILE_CAP_HIGH_THRESHOLD = 6     # issues in file for high cap
-_FILE_CAP_MID_THRESHOLD = 3      # issues in file for mid cap
-_FILE_CAP_HIGH = 2.0             # cap value at high concentration
-_FILE_CAP_MID = 1.5              # cap value at mid concentration
-_FILE_CAP_LOW = 1.0              # cap value at low concentration (1-2 issues)
+_FILE_CAP_HIGH_THRESHOLD = 6
+_FILE_CAP_MID_THRESHOLD = 3
+_FILE_CAP_HIGH = 2.0
+_FILE_CAP_MID = 1.5
+_FILE_CAP_LOW = 1.0
 
 
 def merge_potentials(potentials_by_lang: dict[str, dict[str, int]]) -> dict[str, int]:
@@ -200,15 +198,6 @@ def _file_based_failures_by_mode(
             a = accum[mode]
             a.by_file[file_key] = a.by_file.get(file_key, 0.0) + weight
             if policy.use_loc_weight:
-                # Max, not first-wins: a file occupies one check whose weight is
-                # its loc weight, and findings can disagree (a legacy
-                # ``loc_weight: 0.0`` entrypoint beside a fresh ``loc``-bearing
-                # one). First-wins made the charge depend on state insertion
-                # order and could cap a real finding at 0 — a free pass. Max
-                # matches the synthesized denominator (``_loc_file_weight``).
-                # An aggregate finding (``_charges_many_files``) already *is*
-                # the sum over its files: capping rollups sharing the "." key
-                # at max() would drop the smaller language's tail.
                 if _charges_many_files(issue):
                     a.file_cap[file_key] = (
                         a.file_cap.get(file_key, 0.0) + weight
@@ -246,8 +235,6 @@ def detector_stats_by_mode(
     if potential <= 0:
         return {mode: (1.0, 0, 0.0) for mode in SCORING_MODES}
 
-    # Some detectors remain queue-visible but are intentionally excluded from
-    # detector-side scoring.
     if is_scoring_excluded_detector(detector):
         return {mode: (1.0, 0, 0.0) for mode in SCORING_MODES}
 

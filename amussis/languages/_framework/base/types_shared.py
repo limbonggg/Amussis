@@ -10,8 +10,6 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 CoverageStatus = Literal["full", "reduced"]
 
-#: ``reason`` marker on coverage records written when a detector phase raised.
-#: Persisted legacy records carry this exact literal, so it must not drift.
 PHASE_FAILURE_REASON = "phase_error"
 
 
@@ -110,12 +108,10 @@ class FixerConfig:
     label: str
     detect: Callable[[Path], list[dict]]
     fix: Callable[..., FixResult]
-    detector: str  # issue detector name (for state resolution)
+    detector: str
     verb: str = "Fixed"
     dry_verb: str = "Would fix"
-    # Signature: (path, state, prev_score, dry_run, *, lang=None) -> None
     post_fix: Callable[..., None] | None = None
-    # True when fix() runs an external tool and needs the scan path as `path=`.
     takes_scan_path: bool = False
 
 
@@ -123,9 +119,9 @@ class FixerConfig:
 class BoundaryRule:
     """A coupling boundary: `protected` dir should not be imported from `forbidden_from`."""
 
-    protected: str  # e.g. "shared/"
-    forbidden_from: str  # e.g. "tools/"
-    label: str  # e.g. "shared→tools"
+    protected: str
+    forbidden_from: str
+    label: str
 
 
 @dataclass(frozen=True)

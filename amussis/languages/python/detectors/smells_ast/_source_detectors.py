@@ -101,7 +101,7 @@ def collect_module_constants(
                         )
                         continue
                     if len(value_repr) > 500:
-                        continue  # Skip very large constants
+                        continue
                     key = (target.id, value_repr)
                     constants_by_key.setdefault(key, []).append((filepath, node.lineno))
 
@@ -114,7 +114,6 @@ def detect_duplicate_constants(
     for (name, _value_repr), locations in constants_by_key.items():
         if len(locations) < 2:
             continue
-        # Check that locations are in distinct files
         files = set(fp for fp, _ in locations)
         if len(files) < 2:
             continue
@@ -157,19 +156,16 @@ def detect_star_import_no_all(
     for node in walk_nodes(tree):
         if not isinstance(node, ast.ImportFrom):
             continue
-        # Only care about star imports
         if not any(alias.name == "*" for alias in node.names):
             continue
 
         module = node.module or ""
-        level = node.level  # 0 = absolute, 1+ = relative
+        level = node.level
 
-        # Resolve to a file path
         target = _resolve_import_target(module, level, file_dir, scan_root)
         if target is None:
             continue
 
-        # Check if target defines __all__
         try:
             target_content = target.read_text()
         except (OSError, UnicodeDecodeError) as exc:
@@ -182,7 +178,7 @@ def detect_star_import_no_all(
             continue
 
         if re.search(r"^__all__\s*=", target_content, re.MULTILINE):
-            continue  # Has __all__, controlled export — skip
+            continue
 
         smell_counts["star_import_no_all"].append(
             {
@@ -202,27 +198,21 @@ def _resolve_import_target(
     """
     scan_root = scan_root.resolve()
     if level > 0:
-        # Relative import — go up (level - 1) directories from file_dir
         base = file_dir
         for _ in range(level - 1):
             base = base.parent
 
-        # Relative imports should not resolve outside the current scan root.
         if not _is_within(scan_root, base):
             return None
         bases = (base,)
     else:
-        # Absolute imports may be rooted at the scanned directory (repo/src scan)
-        # or its parent (single-package scan).
         bases = tuple(dict.fromkeys((scan_root, scan_root.parent)))
 
-    # Convert module dotted path to filesystem path
     parts = module.split(".") if module else []
 
     for base in bases:
         target_dir = base / Path(*parts) if parts else base
 
-        # Check for package (__init__.py) or module (.py)
         init_path = target_dir / "__init__.py"
         if init_path.is_file() and _is_within(scan_root, init_path):
             return init_path
@@ -264,14 +254,12 @@ def detect_vestigial_parameter(
     for node in walk_nodes(tree):
         if not isinstance(node, FUNCTION_NODES):
             continue
-        # Determine the line range of the signature (def line through first body line)
-        sig_start = node.lineno - 1  # 0-indexed
+        sig_start = node.lineno - 1
         if node.body:
-            sig_end = node.body[0].lineno - 1  # exclusive
+            sig_end = node.body[0].lineno - 1
         else:
             sig_end = sig_start + 1
 
-        # Scan comments in the signature range
         for i in range(sig_start, min(sig_end, len(lines))):
             line = lines[i]
             comment_idx = line.find("#")
@@ -286,4 +274,4 @@ def detect_vestigial_parameter(
                         "content": f"{node.name}(): {comment.strip()[:80]}",
                     }
                 )
-                break  # One issue per function
+                break

@@ -77,30 +77,26 @@ def _gather_migration_signals(
 ) -> dict[str, object]:
     deprecated_files: dict[str, int] = {}
     migration_todos: list[dict] = []
-    stems_by_ext: dict[str, set[str]] = {}  # stem -> set of extensions
+    stems_by_ext: dict[str, set[str]] = {}
 
     mixed_exts = set(lang_cfg.migration_mixed_extensions or set())
 
     for filepath, content in file_contents.items():
         rpath = rel_fn(filepath)
 
-        # Deprecated markers
         dep_count = len(DEPRECATION_MARKER_RE.findall(content))
         if dep_count > 0:
             deprecated_files[rpath] = dep_count
 
-        # Migration TODOs
         for match in MIGRATION_TODO_RE.finditer(content):
             migration_todos.append({"file": rpath, "text": match.group(0)[:120]})
 
-        # Track stems for mixed extension detection
         path = Path(rpath)
         stem = path.stem
         ext = path.suffix
         if ext in mixed_exts:
             stems_by_ext.setdefault(stem, set()).add(ext)
 
-    # Pattern pair detection
     pairs = list(lang_cfg.migration_pattern_pairs or [])
 
     pattern_results: list[dict] = []
@@ -120,7 +116,6 @@ def _gather_migration_signals(
                 }
             )
 
-    # Mixed extensions
     mixed_stems = sorted(stem for stem, exts in stems_by_ext.items() if len(exts) >= 2)
 
     result: dict[str, object] = {}
@@ -155,7 +150,6 @@ def classify_error_strategy(content: str) -> str | None:
     if total == 0:
         return None
     dominant = max(counts.items(), key=lambda item: item[1])[0]
-    # "mixed" if no strategy accounts for >60% of occurrences
     if counts[dominant] / total < 0.6:
         return "mixed"
     return dominant

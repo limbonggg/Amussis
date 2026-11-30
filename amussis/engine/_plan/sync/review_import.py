@@ -19,9 +19,6 @@ from amussis.engine._plan.triage.protection import (
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
-# Generated cluster descriptions carry a count that a prune invalidates.
-# Only these two engine-authored templates are ever rewritten; a user-authored
-# description ("Fix 5 hotspots in the parser module") must keep its numbers.
 _REVIEW_DESCRIPTION_TEMPLATES = (
     ("Initial review of ", " unscored subjective dimensions"),
     ("Re-review ", " stale subjective dimensions"),
@@ -193,10 +190,6 @@ def _prune_stale_review_ids_from_plan(
         cluster["issue_ids"] = [
             issue_id for issue_id in issue_ids if issue_id not in stale_set
         ]
-        # Keep the rendered description consistent with the shrunken cluster
-        # — but only for the *generated* templates ("Initial review of N …",
-        # "Re-review N …"). A user-authored description ("Fix 5 hotspots…")
-        # must never have its numbers rewritten by a prune.
         description = cluster.get("description")
         if isinstance(description, str):
             cluster["description"] = refresh_generated_description(
@@ -233,9 +226,6 @@ def sync_plan_after_review_import(
         state,
         open_review_ids=open_review_ids,
     )
-    # Display-only set: findings that appeared since the last triage. Queueing
-    # is wider (every open, non-skipped finding) so reopened previously-triaged
-    # work cannot be served by the surface while absent from the queue.
     new_ids = (
         compute_new_issue_ids(plan, state)
         if _has_triage_baseline(plan)
@@ -244,9 +234,6 @@ def sync_plan_after_review_import(
     if not queue_ids and not stale_pruned_from_queue:
         return None
 
-    # Add missing issue IDs to end of queue_order so they have position. A
-    # skipped ID is a user-owned hold; ``validate_plan`` refuses any overlap,
-    # so never append one even if a caller supplied a pre-overlap plan.
     order: list[str] = plan["queue_order"]
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     existing = set(order)

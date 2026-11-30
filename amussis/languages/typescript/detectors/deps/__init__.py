@@ -137,8 +137,6 @@ def build_dep_graph(
 
     @cache
     def config_for_directory(directory: Path) -> tuple[Path, dict[str, str]]:
-        # A root scan can include packages with different meanings for the same
-        # alias. Resolve each import against its source's nearest config.
         root = _find_tsconfig_root(directory, project_root)
         return root, _load_tsconfig_paths(root)
 
@@ -148,7 +146,7 @@ def build_dep_graph(
     for filepath, content in hits:
         source_resolved = resolve_path(filepath)
         tsconfig_root, tsconfig_paths = config_for_directory(Path(source_resolved).parent)
-        graph[source_resolved]  # ensure entry exists
+        graph[source_resolved]
         for module_path in _extract_module_specifiers(content):
             if module_path.startswith(_DENO_EXTERNAL_PREFIXES):
                 graph[source_resolved]["external_imports"].add(module_path)
@@ -169,7 +167,7 @@ def build_dep_graph(
         for filepath, _lineno, content in fw_hits:
             source_resolved = resolve_path(filepath)
             tsconfig_root, tsconfig_paths = config_for_directory(Path(source_resolved).parent)
-            graph[source_resolved]  # ensure entry exists
+            graph[source_resolved]
             for module_path in _extract_module_specifiers(content):
                 if module_path.startswith(_DENO_EXTERNAL_PREFIXES):
                     graph[source_resolved]["external_imports"].add(module_path)
@@ -199,7 +197,6 @@ def cmd_deps(args: Any) -> None:
     graph = build_dep_graph(Path(args.path))
 
     if hasattr(args, "file") and args.file:
-        # Single file mode
         coupling = get_coupling_score(args.file, graph)
         if args.json:
             print(json.dumps({"file": rel(args.file), **coupling}, indent=2))
@@ -218,7 +215,6 @@ def cmd_deps(args: Any) -> None:
                 print(f"    {p}")
         return
 
-    # Top coupled files mode
     scored = []
     for filepath, entry in graph.items():
         total = entry["import_count"] + entry["importer_count"]
@@ -276,8 +272,6 @@ def cmd_cycles(args: Any) -> None:
                 {
                     "count": len(entries),
                     "entries": entries,
-                    # Legacy alias of "entries": the payload used to carry the
-                    # cycles under this key only.
                     "cycles": entries,
                 },
                 indent=2,

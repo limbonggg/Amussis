@@ -23,10 +23,8 @@ from amussis.languages.gdscript.patterns import (
     STRING_RE,
 )
 
-# Scenes and resources that can attach a script to a node.
 _SCENE_EXTENSIONS = (".tscn", ".tres", ".scn", ".res")
 
-# Directories never worth walking when hunting for scenes or a project file.
 _SCENE_SCAN_SKIP_DIRS = {".godot", ".git", ".import", ".mono", "node_modules"}
 _PROJECT_SCAN_SKIP_DIRS = _SCENE_SCAN_SKIP_DIRS | {".claude", "node_modules"}
 
@@ -154,7 +152,6 @@ def find_gdscript_dynamic_imports(path: Path, extensions: list[str]) -> set[str]
         | _autoload_script_paths(project_root)
         | _literal_script_paths(find_gdscript_files(path))
     )
-    # The orphan matcher compares against extension-less repo-relative paths.
     return {target[len("res://") : -len(".gd")] for target in targets}
 
 
@@ -185,7 +182,6 @@ def build_dep_graph(
         contents[filepath] = content
         class_match = CLASS_NAME_RE.search(content)
         if class_match:
-            # A duplicate class_name is a Godot error; first declaration wins.
             declared_classes.setdefault(class_match.group("name"), filepath)
 
     def _add_edge(importer: str, imported: str, *, deferred: bool = False) -> None:
@@ -224,10 +220,6 @@ def build_dep_graph(
             for name in set(class_usage_re.findall(_strip_noise(content))):
                 declaring_file = declared_classes.get(name)
                 if declaring_file:
-                    # A class_name reference cannot form a load-time cycle:
-                    # Godot resolves the registry globally and lazily, so two
-                    # scripts naming each other (a plug and its port, say) is
-                    # ordinary. Only preload/extends can cycle at parse time.
                     _add_edge(filepath, declaring_file, deferred=True)
 
     return finalize_graph(graph)

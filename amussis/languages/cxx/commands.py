@@ -73,16 +73,9 @@ def _tool_refusal_message(label: str, result: ToolRunResult) -> str:
         detail = f"`{label}` is not installed (nothing named `{label}` is on PATH)"
         advice = f"install {label}, then re-run"
     elif kind == "tool_configuration":
-        # The caller already wrote the diagnosis (which file is missing, which
-        # sources are uncovered); adding "install or configure" on top would
-        # tell a user to install a tool that is present and ran.
         detail = result.message or "the tool was not given what it needs"
         advice = "the tool was not given what it needs to check this tree"
     else:
-        # run_tool_result embeds a bounded excerpt of the tool's own output in
-        # `message`, so the reader learns what the tool said without a dump.
-        # The advice must stay generic: the failure may be a missing tool, a
-        # wrong path, or a crash, and only the tool's own words say which.
         detail = result.message or "the tool produced no detail"
         advice = f"see the message above; {label} did not finish"
     message = (
@@ -160,7 +153,6 @@ def _emit_tool_entries(args, *, label: str, result: ToolRunResult) -> None:
         raise CommandError(_tool_refusal_message(label, result))
 
 
-#: The two files clang's `autoDetectFromDirectory` accepts, in its own order.
 _COMPILATION_DATABASE_NAMES = ("compile_commands.json", "compile_flags.txt")
 
 def _find_compilation_database(scan_root: Path) -> Path | None:
@@ -221,9 +213,6 @@ def _unconfigured_reason(scan_root: Path, files: list[str]) -> str | None:
     uncovered = _uncovered_sources(database, files)
     if not uncovered:
         return None
-    # A partial database is the same false clean as a missing one for the files
-    # it omits: clang-tidy silently skipped them and still exited 0, so the
-    # report would call an unanalysed file clean.
     if len(uncovered) == len(files):
         return (
             f"{rel(str(database))} lists no compile command for any scanned "
@@ -271,8 +260,6 @@ def cmd_clang_tidy(args) -> None:
         scan_root,
         PARSERS["gnu"],
     )
-    # An unconfigured run is reported as "ok" whenever its parse errors parse
-    # as diagnostics, so it cannot be told apart from a real run by status.
     if result.status != "error":
         reason = _unconfigured_reason(scan_root, files)
         if reason is not None:

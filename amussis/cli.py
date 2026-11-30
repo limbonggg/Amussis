@@ -45,7 +45,6 @@ from amussis.state_io import load_state
 logger = logging.getLogger(__name__)
 
 
-
 @lru_cache(maxsize=1)
 def _get_detector_names_cached() -> tuple[str, ...]:
     """Compute detector names once until cache invalidation."""
@@ -195,7 +194,7 @@ def _resolve_state_link(link: Path, *, root: Path) -> Path:
             target=None,
             reason="it is a symlink loop or cannot be resolved",
         )
-        raise AssertionError(  # unreachable; the refusal always raises
+        raise AssertionError(
             "state-refusal helper returned instead of raising"
         )
     return resolved
@@ -308,9 +307,6 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
                 reason="it leads outside the project",
             )
     elif state_dir.exists() and not state_dir.is_dir():
-        # A regular file named ``.amussis`` (the shape a Windows checkout
-        # with ``core.symlinks=false`` produces from a repo-shipped link) used
-        # to reach ``mkdir`` and die with a bare ``FileExistsError`` traceback.
         _refuse_state_entry(
             root=root,
             link=state_dir,
@@ -321,9 +317,6 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
         return
 
     try:
-        # Stream the direct children: a repository can ship a directory with
-        # millions of names, so the gate bounds what it inspects instead of
-        # materialising the list first.
         with os.scandir(state_dir) as scanned:
             inspected = 0
             for item in scanned:
@@ -357,47 +350,22 @@ def _refuse_untrusted_state_top_level(project_root: Path | None = None) -> None:
             target=None,
             reason="it cannot be read",
         )
-        return  # unreachable
+        return
 
 
-#: Bounded state-verification budgets, per gate walk. A repository can ship a
-#: tree large enough that verifying it becomes the denial of service, so the
-#: nested walk stops at this depth (edge count from ``.amussis``), at this many
-#: unique scanned directories (the start counts), and after this many inspected
-#: entries. An over-budget tree is refused with the existing blocked error,
-#: which names the exceeded budget.
 _STATE_WALK_MAX_DEPTH = 32
 _STATE_WALK_MAX_DIRS = 4096
 _STATE_WALK_MAX_ENTRIES = 100_000
 
 
-#: Closing instruction for a budget refusal: no symlink is the problem, so the
-#: default "remove the offending symlink" remedy would be false.
 _STATE_WALK_BUDGET_REMEDY = (
     "Reduce the state tree's depth, directory count, or entry count, then rerun."
 )
 
 
-#: Directory under ``.amussis`` whose direct entries are read-only plugin
-#: files. An individual ``*.py`` link may leave the project (the operator pins
-#: the file's digest); the directory entry itself is checked like any other.
-#: The direct ``start/plugins`` child is the plugin-only scope: its ordinary
-#: subdirectories are pruned (a vendor tree is never written through), but a
-#: ``__pycache__`` is walked because the import system writes predictable
-#: bytecode names there -- matched case-insensitively, real or in-project link.
-#: The root is identified canonically and the start directory never receives
-#: the exemption, so a ``plugins`` link to ``.amussis`` or to an artifact root
-#: cannot prune a write path.
 _PLUGIN_DIR_NAME = "plugins"
 
 
-#: Lock sidecars opened by :func:`amussis.base.file_lock.exclusive_file_lock`
-#: with ``O_NOFOLLOW``: the state lock (``<state>.json.lock``) and the plan lock
-#: (``plan.lock``). A link at one of those names is refused at that door with
-#: the lock-specific error, so the walk leaves them alone. Every other
-#: ``*.lock`` name is *not* exempt -- notably the progression log's
-#: ``<log>.jsonl.lock``, which :mod:`amussis.engine._state.progression`
-#: opens with a plain ``os.open`` that follows a link.
 def _is_nofollow_lock_sidecar(name: str) -> bool:
     """Whether *name* is a lock the ``O_NOFOLLOW`` helper refuses itself."""
     return name == "plan.lock" or name.endswith(".json.lock")
@@ -481,24 +449,15 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
     if state_dir.is_symlink():
         resolved = _resolve_state_link(state_dir, root=root)
         if not resolved.is_dir() or not is_within(resolved, root):
-            return  # layer one already refused this layout
+            return
         start = resolved
     elif not state_dir.is_dir():
-        return  # absent, or a file layer one already refused
+        return
     else:
         start = state_dir
 
-    # Canonical plugin root: resolve it once so the direct ``plugins`` child
-    # and any case variant on a case-insensitive filesystem compare by the
-    # same path. The strict resolver preserves a missing path and turns a
-    # loop or unreadable tree into the existing refusal.
     plugin_root = _resolve_state_link(start / _PLUGIN_DIR_NAME, root=root)
 
-    # ``plugin_only`` marks the direct ``start/plugins`` branch, the documented
-    # read-only layout that earns subdirectory pruning. Every other arrival is
-    # artifact scope and traverses normally, so an alias cannot hide a write
-    # path. The visited key carries the branch, and a directory can therefore
-    # be scanned once per scope; the directory budget counts unique paths.
     pending: list[tuple[Path, int, Path | None, bool]] = [(start, 0, None, False)]
     visited: set[tuple[Path, bool]] = set()
     scanned_paths: set[Path] = set()
@@ -507,9 +466,6 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
         directory, depth, via, plugin_only = pending.pop()
         if (directory, plugin_only) in visited:
             continue
-        # The start directory never receives the plugin ``*.py`` exemption: a
-        # ``plugins -> .`` link must not turn the whole state tree into the
-        # read-only layout.
         plugin_scope = directory == plugin_root and directory != start
         if depth > _STATE_WALK_MAX_DEPTH:
             _refuse_state_entry(
@@ -541,9 +497,6 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
         visited.add((directory, plugin_only))
         scanned_paths.add(directory)
         try:
-            # Stream each directory: a repository can ship one too large to
-            # list, and the entry budget is global to the walk so two medium
-            # directories cannot each pass at half the budget.
             with os.scandir(directory) as scanned:
                 for item in scanned:
                     inspected += 1
@@ -569,16 +522,10 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
                         target = _resolve_state_link(entry, root=root)
                         if not is_within(target, root):
                             if plugin_scope and entry.name.endswith(".py"):
-                                continue  # the documented read-only plugin layout
+                                continue
                             if not plugin_scope and _is_nofollow_lock_sidecar(
                                 entry.name
                             ):
-                                # The lock helper refuses a symlinked state or
-                                # plan sidecar with ``O_NOFOLLOW`` and reports
-                                # the lock-specific error; skipping those names
-                                # keeps one door and one message. A progression
-                                # ``.jsonl.lock`` is plain-opened, so it is
-                                # judged below.
                                 continue
                             _refuse_state_entry(
                                 root=root,
@@ -590,8 +537,6 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
                         if not target.is_dir():
                             continue
                         if child_plugin_only and target == plugin_root:
-                            # The direct plugin child is queued by canonical
-                            # path so a case variant still compares equal.
                             pending.append((plugin_root, depth + 1, entry, True))
                             continue
                         if (
@@ -599,14 +544,7 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
                             and plugin_only
                             and item.name.lower() != "__pycache__"
                         ):
-                            # Plugin discovery reads direct ``*.py`` entries
-                            # only, so a linked subdirectory is pruned; the
-                            # bytecode cache is the one predictable write path
-                            # and is queued in artifact scope.
                             continue
-                        # A writer follows this link, so its contents are
-                        # judged in the tree the link names. The link becomes
-                        # the provenance carried through its real descendants.
                         pending.append((target, depth + 1, entry, False))
                     elif item.is_dir(follow_symlinks=False):
                         if (
@@ -614,14 +552,9 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
                             and plugin_only
                             and item.name.lower() != "__pycache__"
                         ):
-                            # A vendor tree is read-only; only the bytecode
-                            # cache holds predictable write names.
                             continue
                         entry = Path(item.path)
                         if child_plugin_only and entry.resolve() == plugin_root:
-                            # Queue the canonical path, not the dirent spelling,
-                            # so a case-insensitive ``Plugins`` still matches
-                            # ``plugin_root`` by identity.
                             pending.append((plugin_root, depth + 1, via, True))
                             continue
                         pending.append((entry, depth + 1, via, False))
@@ -633,7 +566,7 @@ def _refuse_nested_state_entries(project_root: Path | None = None) -> None:
                 via=via,
                 reason="it cannot be read",
             )
-            return  # unreachable: the refusal raises
+            return
 
 
 def _resolve_default_path(args: argparse.Namespace) -> None:
@@ -651,7 +584,6 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     """
     refuse_empty_target_args(args)
     if getattr(args, "path", None) is not None:
-        # An explicit --path is honoured as-is; "" was refused above.
         return
     if not hasattr(args, "path"):
         return
@@ -807,7 +739,6 @@ def _resolve_handler(command: str) -> CommandHandler:
 
 
 def main() -> None:
-    # Ensure Unicode output works on Windows terminals (cp1252 etc.)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -818,47 +749,27 @@ def main() -> None:
                     getattr(stream, "name", "<stream>"),
                 )
 
-    # Answer --version before building the parser.  Parser construction is the
-    # most expensive part of cold start, and the version string needs nothing
-    # from it.  Mirrors argparse's ``action="version"``: print to
-    # stdout and exit 0.
     if len(sys.argv) == 2 and sys.argv[1] in {"--version", "-V"}:
         print(cli_version_string())
         return
 
     parser = create_parser()
     args = parser.parse_args()
-    # Configure the package logger before any command runs so that warnings
-    # emitted by the state/plan write path are actually visible.  The global
-    # --log-level flag (or AMUSSIS_LOG_LEVEL) decides the level; getattr
-    # keeps this working if a future parser drops the flag.
     configure_logging(level=getattr(args, "log_level", None))
-    # An operator asking for plugin execution on this invocation.  This is
-    # deliberately a flag/env decision and never a value read out of the
-    # scanned repository's config file.
     if bool(getattr(args, "trust_plugins", False)):
         set_runtime_trust_all(True)
     if not args.command:
         parser.print_help()
         return
 
-    # False until the resolved handler is about to run.  It is the funnel's
-    # seam for telling a pre-dispatch refusal (nothing emitted a document) from
-    # a handler-time one (the command owns its document and re-raised).
     handler_started = False
     try:
-        # Refuse an empty --path/--state before anything is written or read:
-        # Path("") is Path("."), so the value would silently become "the whole
-        # project" / "the inferred state file" instead of the caller's intent.
         refuse_empty_target_args(args)
         with runtime_scope() as runtime:
             explicit_state = getattr(args, "state", None)
             pre_anchor_root = get_project_root()
             uses_shared_runtime = args.command not in {"setup", "update-skill"}
             if uses_shared_runtime:
-                # Layer one runs before the --state gate below, so a link at a
-                # default artifact location is named as the entry that is
-                # wrong. Layer two (the nested artifact roots) runs after it.
                 _refuse_untrusted_state_top_level(pre_anchor_root)
             explicit_state_file: Path | None = None
             if explicit_state:
@@ -888,24 +799,14 @@ def main() -> None:
                                 "through .amussis"
                             ),
                         )
-                    # Containment is judged on the resolved target, but the plan
-                    # belongs beside the state location the operator selected:
-                    # an in-project symlinked state file must keep queue and plan
-                    # together at that spelling.  Escapes never reach this line.
                     runtime.plan_file = plan_path_for_state(selected_state_file)
             if uses_shared_runtime:
-                # Layer two runs after the --state gate: a nested link that is
-                # the state file the operator selected is reported as the
-                # --state escape above, and every other nested artifact path is
-                # judged here, before _load_shared_runtime can repair a state
-                # file or any handler can create a run directory.
                 _refuse_nested_state_entries(pre_anchor_root)
             inferred = _project_root_from_state_path(explicit_state_file)
             if inferred is not None:
                 runtime.project_root = inferred
             _warn_if_running_installed_package_from_checkout()
 
-            # Lightweight commands that don't need state/config/exclusions.
             if not uses_shared_runtime:
                 handler = _resolve_handler(args.command)
                 handler_started = True
@@ -918,25 +819,16 @@ def main() -> None:
                 handler = _resolve_handler(args.command)
                 handler_started = True
                 if args.command == "scan":
-                    # One CLI scan is one process over static package sources:
-                    # --by-language merges once per language and each merge used
-                    # to rehash ~1600 files. Memoize for this invocation only.
                     with tool_hash_memo_scope():
                         handler(args)
                 else:
                     handler(args)
     except CommandError as exc:
-        # A command that asked for a JSON payload answers a refusal in the same
-        # channel it answered success with: stdout carries the document, stderr
-        # carries the prose remedy. The exit code says it a third way.
         if _wants_error_document(args, handler_started=handler_started):
             emit_document(_command_error_document(exc))
         emit_error(exc.message)
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
-        # stderr, and the conventional SIGINT code: a Ctrl-C during a machine
-        # payload used to print "Interrupted." onto stdout and exit 1, which
-        # looks like an ordinary failure to every wrapper script.
         emit_interrupted()
         sys.exit(EXIT_INTERRUPTED)
 

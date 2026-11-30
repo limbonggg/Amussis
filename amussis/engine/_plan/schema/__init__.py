@@ -23,13 +23,13 @@ VALID_EPIC_DIRECTIONS = {
 
 class SkipEntry(TypedDict, total=False):
     issue_id: Required[str]
-    kind: Required[str]  # "temporary" | "permanent" | "false_positive"
+    kind: Required[str]
     reason: str | None
-    note: str | None  # required for permanent (wontfix note)
-    attestation: str | None  # required for permanent/false_positive
+    note: str | None
+    attestation: str | None
     created_at: str
-    review_after: int | None  # re-surface after N scans (temporary only)
-    skipped_at_scan: int  # state.scan_count when skipped
+    review_after: int | None
+    skipped_at_scan: int
 
 
 class ItemOverride(TypedDict, total=False):
@@ -42,11 +42,11 @@ class ItemOverride(TypedDict, total=False):
 
 
 class ActionStep(TypedDict, total=False):
-    title: Required[str]        # Short summary, 1 line
-    detail: str                 # Long description, paragraphs OK
-    issue_refs: list[str]       # Issue ID suffixes this step addresses
-    effort: str                 # "trivial" | "small" | "medium" | "large"
-    done: bool                  # Completion tracking (default False)
+    title: Required[str]
+    detail: str
+    issue_refs: list[str]
+    effort: str
+    done: bool
 
 
 class Cluster(TypedDict, total=False):
@@ -55,13 +55,13 @@ class Cluster(TypedDict, total=False):
     issue_ids: list[str]
     created_at: str
     updated_at: str
-    auto: bool  # True for auto-generated clusters
-    cluster_key: str  # Deterministic grouping key (for regeneration)
-    action: str | None  # Primary resolution command/guidance text
+    auto: bool
+    cluster_key: str
+    action: str | None
     action_type: str
     execution_policy: str
     execution_status: str
-    user_modified: bool  # True when user manually edits membership
+    user_modified: bool
     optional: bool
     thesis: str
     direction: str
@@ -79,22 +79,22 @@ class Cluster(TypedDict, total=False):
 
 
 class CommitRecord(TypedDict, total=False):
-    sha: Required[str]           # git commit SHA
-    branch: str | None           # branch name
-    issue_ids: list[str]       # issues included
-    recorded_at: str             # ISO timestamp
-    note: str | None             # user-provided rationale
-    cluster_name: str | None     # cluster context
+    sha: Required[str]
+    branch: str | None
+    issue_ids: list[str]
+    recorded_at: str
+    note: str | None
+    cluster_name: str | None
 
 
 class ExecutionLogEntry(TypedDict, total=False):
     timestamp: Required[str]
-    action: Required[str]  # "done", "skip", "unskip", "resolve", "reconcile", "cluster_done", "focus", "reset"
+    action: Required[str]
     issue_ids: list[str]
     cluster_name: str | None
-    actor: str  # "user" | "system" | "agent"
+    actor: str
     note: str | None
-    detail: dict[str, Any]  # action-specific extra data
+    detail: dict[str, Any]
 
 
 class SupersededEntry(TypedDict, total=False):
@@ -102,7 +102,7 @@ class SupersededEntry(TypedDict, total=False):
     original_detector: str
     original_file: str
     original_summary: str
-    status: str  # "superseded" | "remapped" | "dismissed"
+    status: str
     superseded_at: str
     remapped_to: str | None
     candidates: list[str]
@@ -127,24 +127,22 @@ class IssueDisposition(TypedDict, total=False):
     authoritative for "what is actually true now."
     """
 
-    # Observe writes (what did we find?):
-    verdict: str  # "genuine" | "false positive" | "exaggerated" | "over engineering" | "not worth it"
+    verdict: str
     verdict_reasoning: str
     files_read: list[str]
     recommendation: str
 
-    # Reflect writes (what should we do about it?):
-    decision: str  # "cluster" | "skip"
-    target: str  # cluster name or skip reason
-    decision_source: str  # "observe_auto" (false-positive auto-skip) | "reflect" (strategy)
+    decision: str
+    target: str
+    decision_source: str
 
 
 class ReflectDisposition(TypedDict, total=False):
     """One issue's disposition as declared by the reflect stage."""
 
     issue_id: Required[str]
-    decision: Required[str]  # "cluster" | "permanent_skip"
-    target: Required[str]  # cluster name or skip reason tag
+    decision: Required[str]
+    target: Required[str]
 
 
 class ReflectClusterBlueprint(TypedDict, total=False):
@@ -170,7 +168,6 @@ class TriageStagePayload(TypedDict, total=False):
     confirmed_at: str
     confirmed_text: str
     assessments: list[dict[str, Any]]
-    # Structured reflect contract (populated only for reflect stage)
     disposition_ledger: list[ReflectDisposition]
     cluster_blueprint: list[ReflectClusterBlueprint]
 
@@ -242,13 +239,13 @@ class PlanModel(TypedDict, total=False):
     created: Required[str]
     updated: Required[str]
     queue_order: list[str]
-    deferred: list[str]  # kept empty for migration compat
+    deferred: list[str]
     skipped: dict[str, SkipEntry]
     active_cluster: str | None
     overrides: dict[str, ItemOverride]
     clusters: dict[str, Cluster]
     superseded: dict[str, SupersededEntry]
-    promoted_ids: list[str]  # IDs explicitly promoted from backlog into the queue
+    promoted_ids: list[str]
     plan_start_scores: PlanStartScores
     previous_plan_start_scores: PlanStartScores
     refresh_state: RefreshState
@@ -258,7 +255,7 @@ class PlanModel(TypedDict, total=False):
     commit_log: list[CommitRecord]
     uncommitted_issues: list[str]
     commit_tracking_branch: str | None
-    completed_clusters: NotRequired[list[dict[str, Any]]]  # legacy snapshot key
+    completed_clusters: NotRequired[list[dict[str, Any]]]
 
 
 def empty_plan() -> PlanModel:
@@ -367,16 +364,9 @@ def validate_plan(plan: dict[str, Any]) -> None:
         raise ValueError("plan.version must be an int")
     if not isinstance(plan.get("queue_order"), list):
         raise ValueError("plan.queue_order must be a list")
-    # Ids are strings. ``set(queue_order)`` below raises ``TypeError`` on an
-    # unhashable entry, and ``TypeError`` is NOT in ``PLAN_LOAD_EXCEPTIONS``:
-    # a corrupt-but-parseable plan then killed ``status``/``next``/``scan``
-    # with a raw traceback instead of taking the documented degraded load.
-    # ``ensure_container_types`` already drops non-string entries before this
-    # check; this keeps the invariant total for any other caller.
     if any(not isinstance(entry, str) for entry in plan["queue_order"]):
         raise ValueError("plan.queue_order entries must be strings")
 
-    # No ID should appear in both queue_order and skipped
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     overlap = set(plan["queue_order"]) & skipped_ids
     if overlap:
@@ -384,7 +374,6 @@ def validate_plan(plan: dict[str, Any]) -> None:
             f"IDs cannot appear in both queue_order and skipped: {sorted(overlap)}"
         )
 
-    # Validate skip entry kinds
     for fid, entry in coerce_mapping(plan.get("skipped")).items():
         if not isinstance(entry, dict):
             raise ValueError(f"plan.skipped[{fid!r}] must be an object")

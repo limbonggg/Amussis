@@ -69,10 +69,6 @@ def plan_ordered_in_queue(items, plan: dict) -> int:
     return count
 
 
-# ---------------------------------------------------------------------------
-# QueueBreakdown — single source of truth for queue numbers
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class QueueBreakdown:
     """All numbers needed to render the standardized queue display."""
@@ -83,25 +79,11 @@ class QueueBreakdown:
     skipped: int = 0
     subjective: int = 0
     workflow: int = 0
-    #: Open, in-scope defect work that still needs action, independent of the
-    #: current phase (see :func:`~amussis.engine._state.scope.objective_backlog_count`).
-    #: This is the same population the status screen counts as "open
-    #: (in-scope)", restricted to defect work and excluding ids the user
-    #: attested out via ``plan.skipped``, so a sentence claiming the objective
-    #: queue is complete can be checked against it.  ``objective_actionable``
-    #: cannot serve that purpose: it is deliberately zero outside the execute
-    #: phase, and ``snapshot.objective_in_scope_count`` cannot either: it drops
-    #: low-confidence and zone-downgraded findings.
     objective_backlog: int = 0
     lifecycle_phase: str | None = None
     focus_cluster: str | None = None
     focus_cluster_count: int = 0
     focus_cluster_total: int = 0
-    #: Queue size ``next`` actually renders while *focus_cluster* is active.
-    #: ``queue_total`` stays the canonical (whole-queue) count so lifecycle
-    #: gating still sees work outside the focused cluster; the headline uses
-    #: this instead, because a focused view listing five items must not claim
-    #: "Queue: 25 items".
     focus_queue_total: int | None = None
     focus_plan_ordered: int = 0
 
@@ -138,10 +120,6 @@ class QueueBreakdown:
         return max(0, self.queue_total - self.subjective - self.workflow)
 
 
-# ---------------------------------------------------------------------------
-# ScoreDisplayMode — single decision point for frozen vs live score display
-# ---------------------------------------------------------------------------
-
 class ScoreDisplayMode(enum.Enum):
     """How to display the score given the current plan cycle and queue state.
 
@@ -173,31 +151,17 @@ def score_display_mode(
     if breakdown is None:
         return ScoreDisplayMode.LIVE
     if breakdown.queue_total == 0:
-        return ScoreDisplayMode.LIVE  # Queue fully drained — always live (#441)
+        return ScoreDisplayMode.LIVE
     phase = breakdown.lifecycle_phase
     if phase == "scan":
         return ScoreDisplayMode.LIVE
     if phase == "execute":
         return ScoreDisplayMode.FROZEN
     if phase == "review_initial":
-        # The initial review runs BEFORE objective execution.  With objective
-        # work still open nothing has drained, so there is no transition to
-        # announce -- reporting PHASE_TRANSITION here printed "Objective queue
-        # complete" on a first-run screen listing eleven open issues.
-        #
-        # It must NOT be LIVE either.  LIVE also means "the queue is clear, a
-        # scan is allowed", and `scan/preflight.py` takes its early return on
-        # it: a mid-cycle scan in this phase regenerates issue IDs, re-clusters
-        # the queue, clears plan_start_scores and prints "Queue cycle
-        # complete!" with the whole backlog still open.  FROZEN is the honest
-        # answer -- a seeded baseline, objective work outstanding, no scan.
         if breakdown.objective_backlog > 0:
             return ScoreDisplayMode.FROZEN
         return ScoreDisplayMode.PHASE_TRANSITION
     if breakdown.objective_backlog > 0:
-        # A post-execution phase can still hold open objective work: the queue
-        # has not drained, so keep the score frozen instead of announcing a
-        # completion that has not happened.
         return ScoreDisplayMode.FROZEN
     if phase in {"review", "assessment", "workflow", "triage"}:
         return ScoreDisplayMode.PHASE_TRANSITION
@@ -244,28 +208,19 @@ def plan_aware_queue_breakdown(
         ),
     )
 
-    # Collapse clusters for display-level counting
     items = result.get("items", [])
     snapshot = (
         context.snapshot
         if context is not None
         else queue_context(state, plan=effective_plan).snapshot
     )
-    # Always use the snapshot-derived display phase (short names: review,
-    # assessment, workflow, triage, execute, scan).  Persisted mode is now
-    # only "plan"/"execute" and is not useful for display gating.
     lifecycle_phase = snapshot.phase
-    # ``queue_total`` counts display units: a cluster is one entry, never its
-    # member count. The uncollapsed list is kept because the focused view
-    # (below) filters members, and a cluster meta-item has no members to match.
     canonical_items = items
     if effective_plan and not effective_plan.get("active_cluster"):
         items = collapse_clusters(items, effective_plan)
 
     queue_total = len(items)
 
-    # Count subjective and workflow items in the queue.
-    # Collapsed clusters whose members are all subjective count as subjective.
     subjective = sum(
         1 for item in items
         if is_subjective_queue_item(item)
@@ -275,15 +230,12 @@ def plan_aware_queue_breakdown(
         if item.get("kind") in ("workflow_stage", "workflow_action")
     )
 
-    # Plan-derived counts
     plan_ordered = 0
     stale_plan_ordered = 0
     skipped = 0
     if effective_plan:
         skipped = len(coerce_mapping(effective_plan.get("skipped")))
         plan_ordered = plan_ordered_in_queue(items, effective_plan)
-        # stale_plan_ordered captures dead queue_order entries so the summary
-        # does not imply they are still blocking the live queue.
         queue_order = coerce_sequence(effective_plan.get("queue_order"))
         skipped_ids = set(coerce_mapping(effective_plan.get("skipped")).keys())
         current_item_ids = _snapshot_item_ids(snapshot)
@@ -293,9 +245,6 @@ def plan_aware_queue_breakdown(
                 if fid not in skipped_ids and fid not in current_item_ids
             )
 
-    # Display view: the population ``next`` renders for the focused cluster.
-    # A focus the plan does not carry is stale persisted input (status passes
-    # ``active_cluster`` raw); it must not shrink the headline to zero.
     focus_queue_total: int | None = None
     focus_plan_ordered = 0
     if effective_plan and focus and cluster_exists(effective_plan, focus):
@@ -303,12 +252,6 @@ def plan_aware_queue_breakdown(
         focus_queue_total = len(focused)
         focus_plan_ordered = plan_ordered_in_queue(focused, effective_plan)
 
-    # Objective work still in scope, independent of the phase.  Counted from
-    # state with the same scope/suppression predicate the status screen uses for
-    # "open (in-scope)", NOT from ``snapshot.objective_in_scope_count``: the
-    # snapshot drops low-confidence and zone-downgraded findings, so eleven open
-    # low-confidence smell findings in a test file read as a drained objective
-    # queue and the completion banner printed above "open (in-scope): 11".
     all_issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     objective_backlog = objective_backlog_count(
         all_issues,
@@ -316,11 +259,6 @@ def plan_aware_queue_breakdown(
         skipped_ids=set(coerce_mapping((effective_plan or {}).get("skipped")).keys()),
     )
 
-    # Focus cluster info.  ``active_cluster`` is persisted input: a plan can name
-    # a cluster it no longer carries (the cluster was deleted, or the plan was
-    # hand-edited).  That used to render ``Focus: `c0` — 0/0 items remaining``,
-    # a claim about a cluster that does not exist, so the focus is only honoured
-    # when the cluster actually has members.
     focus_cluster = None
     focus_cluster_count = 0
     focus_cluster_total = 0
@@ -406,9 +344,6 @@ def get_plan_start_strict(plan: dict | None) -> float | None:
     if not isinstance(raw, dict):
         return None
     if raw.get("reset"):
-        # ``{"reset": True}`` means "seed real scores on the next scan"
-        # (``engine/_plan/operations/lifecycle.py``); it is not a baseline.
-        # ``is_mid_cycle`` and the sync pipeline already read it that way.
         return None
     return coerce_percent(raw.get("strict"))
 
@@ -430,10 +365,6 @@ def print_frozen_score_with_queue_context(
         print(colorize(text, style))
     moved = live_score is not None and format_plan_delta(live_score, frozen_strict)
     if moved:
-        # The block above already printed the live score and its delta; the
-        # plain "score will not update" line contradicted that number. State
-        # what actually freezes: the final measurement happens at the scan
-        # after the queue clears.
         print(colorize(
             "  Live score above reflects changes since plan start; the final"
             " verified score is measured when the queue is clear and you run"
@@ -500,7 +431,6 @@ def print_execution_or_reveal(
         )
         return
 
-    # LIVE or PHASE_TRANSITION: show current scores
     score_update_mod = load_score_update_module()
     score_update_mod.print_score_update(state, prev)
 

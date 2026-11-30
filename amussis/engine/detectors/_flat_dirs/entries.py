@@ -153,9 +153,6 @@ def sort_entries(entries: list[dict]) -> list[dict]:
             -int(entry.get("sparse_child_count", 0)),
             -int(entry["child_dir_count"]),
             -int(entry["file_count"]),
-            # The integer components are not total: two directories can score
-            # identically. Each tracked directory emits at most one entry, so
-            # the path completes the order.
             entry["directory"],
         ),
     )

@@ -14,7 +14,6 @@ def compute_max_params(content: str, lines: list[str]) -> tuple[int, str] | None
     def_re = re.compile(r"def\s+\w+\s*\(", re.MULTILINE)
     max_params = 0
     for m in def_re.finditer(content):
-        # Track paren depth to find matching close-paren (handles nested parens)
         depth = 1
         start = m.end()
         i = start

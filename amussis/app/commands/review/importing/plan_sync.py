@@ -379,10 +379,6 @@ def _prune_covered_subjective_ids_from_plan(
         cluster["issue_ids"] = [
             issue_id for issue_id in issue_ids if issue_id not in pruned_set
         ]
-        # Keep the rendered description consistent with the shrunken cluster
-        # — but only for the *generated* templates ("Initial review of N …",
-        # "Re-review N …"). A user-authored description ("Fix 5 hotspots…")
-        # must never have its numbers rewritten by a prune.
         description = cluster.get("description")
         if isinstance(description, str):
             cluster["description"] = refresh_generated_description(
@@ -466,20 +462,9 @@ def sync_plan_after_import(
         target_strict = target_strict_score_from_config(config)
         if state_file is not None:
             plan_path = plan_path_for_state(Path(state_file))
-        # Cheap pre-lock gate: an import with nothing to sync must not take the
-        # lock at all -- acquiring it creates ``plan.json.lock`` (and its parent
-        # directory) where the plan-less path used to create nothing.
         if not has_living_plan(plan_path):
             return PlanImportSyncOutcome(status="skipped")
 
-        # Load, mutate and save are one read-modify-write: a concurrent writer
-        # that lands between ``load_plan`` and ``save_plan`` would have its
-        # update silently dropped. The liveness check is repeated inside the
-        # lock: a plan deleted between the cheap gate and the acquisition would
-        # otherwise be resurrected empty and saved. ``plan_lock`` is a
-        # non-reentrant ``flock``, and no frame above this one holds it -- the
-        # import commits state through ``mutate_state``, which releases its own
-        # lock before this runs -- so it is taken exactly once, here.
         with plan_lock(plan_path):
             if not has_living_plan(plan_path):
                 return PlanImportSyncOutcome(status="skipped")
@@ -548,7 +533,6 @@ def sync_plan_after_import(
             except Exception:
                 _logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
 
-        # --- Progression: subjective_review_completed ---
         if transition.subjective_review_marked:
             try:
                 new_review_ids = sorted(import_result.new_ids) if import_result is not None else []
@@ -572,7 +556,6 @@ def sync_plan_after_import(
             except Exception:
                 _logger.warning("Failed to append subjective_review_completed progression event", exc_info=True)
 
-        # --- Progression: entered_planning_mode ---
         try:
             maybe_append_entered_planning(
                 state,

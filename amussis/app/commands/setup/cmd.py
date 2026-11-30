@@ -53,7 +53,6 @@ def _installed_version(path: Path) -> int | None:
     return int(match.group(1)) if match is not None else None
 
 
-
 def _warn_skip(interface: str, tool_dir: str) -> None:
     print(
         colorize(

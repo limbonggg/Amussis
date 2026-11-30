@@ -116,10 +116,6 @@ def _tool_refusal_message(label: str, result: ToolRunResult) -> str:
     detail = result.message or "no detail"
     count = len(result.entries)
     if count:
-        # Cargo exits nonzero *because* it found something (a compile error, a
-        # denied rustdoc lint), so these findings are printed before this
-        # refusal. What the nonzero exit adds is that the run did not cover
-        # everything.
         noun = "finding" if count == 1 else "findings"
         return (
             f"{label} reported {count} {noun} but did not finish ({kind}): {detail}\n"
@@ -182,9 +178,6 @@ def _make_tool_detect_command(
         ]
         failed = result.status == "error"
         if failed and not entries:
-            # Nothing ran, so there is nothing to display. `display_entries`
-            # would print the green "No <label> findings." line, which is the
-            # exact false clean this command must never emit.
             raise CommandError(_tool_refusal_message(label, result))
         skip_reason = _skip_reason(result)
         if skip_reason is not None:
@@ -216,10 +209,6 @@ def _make_tool_detect_command(
         )
         if not failed:
             return
-        # An error status used to return here, so the process exited 0 and a
-        # caller branching on the exit status read an unmeasured check as a
-        # pass. `scan` runs the tool phases in `phases.py`, not this registry,
-        # so refusing here leaves the bulk scan path tolerant.
         raise CommandError(_tool_refusal_message(label, result))
 
     command.__module__ = __name__

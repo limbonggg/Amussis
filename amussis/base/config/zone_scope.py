@@ -50,7 +50,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-#: Envelope version this build writes and understands.
 _VERSION = 2
 
 _ENVELOPE_KEYS = frozenset({"version", "projects", "global"})
@@ -152,11 +151,6 @@ def _canonical_stored_project_key(value: str) -> str:
     try:
         return os.path.normcase(str(path.resolve()))
     except (OSError, RuntimeError, ValueError):
-        # ``resolve`` reports a symlink loop as ``RuntimeError`` on some
-        # supported Pythons (>=3.11) and as ``OSError`` on others; an
-        # unresolvable key is kept verbatim so it can never be mistaken for
-        # the current root, and a hand-edited bucket still cannot crash a
-        # config load.
         return value
 
 
@@ -301,8 +295,6 @@ def read_zone_overrides(
     elif _is_envelope_candidate(raw):
         explicit_global, buckets = _read_envelope(raw, malformed)
     elif _looks_like_envelope(raw):
-        # Envelope-shaped without a version: interpreting the reserved keys as
-        # legacy path entries would silently turn a future shape into zones.
         malformed["version"] = (
             "envelope keys are present but version is missing; expected a "
             "legacy flat {path: zone} map or the version-2 envelope"
@@ -322,12 +314,8 @@ def read_zone_overrides(
             if bucket_key == root_key:
                 exact_bucket = bucket
         else:
-            # Two spellings of one other checkout are one identity; later
-            # entries win, exactly as they would inside a single bucket.
             other_projects.setdefault(canonical, {}).update(bucket)
     if exact_bucket is not None:
-        # The canonical bucket is the one this build writes; if a hand-edited
-        # alias also names the root, the canonical spelling wins.
         project.update(exact_bucket)
 
     effective = {**legacy, **explicit_global, **project}
@@ -528,9 +516,6 @@ def remove_zone_override(
     projects: dict[str, dict[str, str]] = document["projects"]
     global_map: dict[str, str] = document["global"]
 
-    # Every mutation folds alias spellings of the current root first, so the
-    # document this write returns has one bucket per identity (see
-    # ``_take_current_project_bucket``).
     bucket = _take_current_project_bucket(projects, root_key)
 
     removed_project: str | None = None
@@ -554,8 +539,6 @@ def remove_zone_override(
             )
         removed_project = bucket.pop(key)
     if bucket:
-        # An empty bucket is not a decision; dropping it keeps an envelope
-        # from accumulating dead roots as checkouts move.
         projects[root_key] = bucket
 
     return ZoneOverrideRemoval(

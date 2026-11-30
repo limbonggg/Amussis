@@ -49,9 +49,6 @@ def cmd_autofix(args: argparse.Namespace) -> None:
 
     dry_run = getattr(args, "dry_run", False)
     path = Path(args.path)
-    # The fixer rewrites files under `path` and records the outcome in the
-    # *cwd*-rooted state. Even a dry run writes query.json into this project's
-    # .amussis, so an external target pollutes either way.
     refuse_target_outside_state_root(args, path, command="autofix")
 
     lang, fixer = resolve_fixer_config(args, fixer_name)

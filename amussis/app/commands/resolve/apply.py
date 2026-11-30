@@ -72,7 +72,6 @@ def _pattern_matches_nothing(
         for issue in match_issues(state, pattern, status_filter=status_filter)
     }
     if not matched_ids and _try_expand_cluster(pattern, plan_access=plan_access):
-        # A cluster name is a real match target, not a typo.
         matched_ids = {pattern}
     return not matched_ids
 
@@ -157,13 +156,6 @@ def _resolve_all_patterns(
             "Protected review holds are unreadable; nothing was resolved. "
             f"{protection_refusal_detail(exc.detail)}"
         )
-    # Precompute each pattern's match set against the pre-mutation state.
-    # Deriving zero-match from what ``resolve_issues`` returns inside the loop
-    # is wrong twice over: it mutates state pattern by pattern, so an
-    # overlapping batch (``resolve "smells::*" "smells::src/a.py::x"``) reports
-    # the literal as unmatched after the glob already fixed it, and a cluster
-    # name never appears in ``match_issues`` at all even though expansion
-    # resolves its members.
     status_filter = (
         "all"
         if args.status == "open"
@@ -180,7 +172,6 @@ def _resolve_all_patterns(
         ):
             zero_match.append(pattern)
 
-        # Check if pattern is a cluster name — expand to member IDs
         cluster_ids = _try_expand_cluster(pattern, plan_access=resolved_plan_access)
         if cluster_ids:
             for fid in cluster_ids:
@@ -212,11 +203,6 @@ def _resolve_all_patterns(
         all_resolved.extend(resolved)
 
     if zero_match and all_resolved:
-        # Union semantics are deliberate: one bad pattern must not discard the
-        # patterns that did match. Report the ones that matched nothing so a
-        # script driving a batch can tell a typo from a completed fix. When the
-        # whole batch matched nothing, ``cmd_resolve`` raises the same sentence
-        # as a usage error; printing here too would duplicate it.
         status_label = "resolved" if args.status == "open" else "open"
         print(
             f"Warning: no {status_label} issues matching: "

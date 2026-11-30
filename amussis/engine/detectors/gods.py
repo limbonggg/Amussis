@@ -27,9 +27,6 @@ def detect_gods(classes, rules, min_reasons: int = 2) -> tuple[list[dict], int]:
                     },
                 )
             )
-    # ``-loc`` alone is not total: equal-sized classes tie and the tie follows
-    # class discovery order. ``(file, name)`` still ties for a legal same-name
-    # redefinition in one file, so the declaration line completes the identity.
     keyed.sort(key=lambda item: item[0])
     return [entry for _key, entry in keyed], len(classes)
 

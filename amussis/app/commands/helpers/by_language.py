@@ -37,11 +37,6 @@ def language_state_path(lang_name: str) -> Path:
 
 
 def language_score_row(lang_name: str, state: dict) -> dict[str, object]:
-    # ``measured_score_snapshot``, not ``score_snapshot``: a language state that
-    # has never completed a scan carries the empty-state defaults of ``0.0``,
-    # which read as "scanned and scored zero". The single-language dashboard
-    # already answers ``null`` for that state; the per-language view said
-    # ``0.0`` for the same document.
     scores = measured_score_snapshot(state)
     stats = coerce_mapping(state.get("stats")) if isinstance(state.get("stats"), dict) else {}
     return {
@@ -50,16 +45,9 @@ def language_score_row(lang_name: str, state: dict) -> dict[str, object]:
         "objective_score": scores.objective,
         "strict_score": scores.strict,
         "verified_strict_score": scores.verified,
-        # ``coerce_count``: a persisted ``"abc"``/``null`` count is unreadable,
-        # not zero, and ``int(... or 0)`` raised ValueError out of the renderer
-        # for it. ``None`` prints as ``n/a``.
         "open": coerce_count(stats.get("open")),
         "scan_count": coerce_count(state.get("scan_count")),
         "last_scan": state.get("last_scan"),
-        # The scan's coverage proof travels with the language row: a consumer
-        # reading the score can tell a full-coverage result from a reduced one
-        # without joining back to ``state-<lang>.json``. ``coerce_optional_mapping``
-        # keeps absent (``null``) distinct from measured-empty (``{}``).
         "scan_coverage": coerce_optional_mapping(state.get("scan_coverage")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "state_file": str(language_state_path(lang_name)),

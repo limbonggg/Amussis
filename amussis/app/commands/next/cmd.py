@@ -22,7 +22,6 @@ from .output import next_error_payload
 from .queue_flow import EXECUTION_QUEUE_VIEW, QueueRenderDeps, build_and_render_queue
 from .subjective import _low_subjective_dimensions
 
-# Backward-compatible test seam: `next` now uses the execution queue wrapper.
 build_work_queue = build_execution_queue
 
 
@@ -59,9 +58,6 @@ def _render_next(args: argparse.Namespace) -> None:
     if config_warning:
         emit_warning(config_warning)
 
-    # Validate an explicit ``--cluster`` before any stdout: a refused name is
-    # bad input (exit 2) and must leave stdout empty, so it cannot come after
-    # the triage banner.  The loaded plan is reused for the banner and the view.
     plan = load_plan()
     resolve_cluster_focus(
         plan,

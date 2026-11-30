@@ -17,8 +17,6 @@ from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_fi
 
 RAZOR_EXTENSIONS = (".razor", ".cshtml")
 
-# Ambient using files: their directives apply to every view in the directory
-# subtree below them, which is how Razor itself resolves them.
 _AMBIENT_IMPORT_NAMES = ("_Imports.razor", "_ViewImports.cshtml")
 
 _RAZOR_USING_RE = re.compile(
@@ -30,24 +28,16 @@ _RAZOR_USING_ALIAS_RE = re.compile(
 _RAZOR_NAMESPACE_RE = re.compile(
     r"(?m)^\s*@namespace\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*$"
 )
-# @inherits/@implements/@model/@attribute carry fully-qualified type names often
-# enough to be worth treating as namespace hints.
 _RAZOR_TYPE_DIRECTIVE_RE = re.compile(
     r"(?m)^\s*@(?:inherits|implements|model|typeparam)\s+"
     r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)"
 )
 _RAZOR_PAGE_RE = re.compile(r"(?m)^\s*@page\b")
 
-# Component usage: <Widget />, <Widget>, </Widget>, <Layout.Header />.
-# Razor components are PascalCase; plain HTML elements are lowercase.
 _COMPONENT_TAG_RE = re.compile(r"</?([A-Z]\w*(?:\.[A-Z]\w*)*)\b")
 
-# Razor comments (@* ... *@) must not contribute directives or component tags.
 _RAZOR_COMMENT_RE = re.compile(r"@\*.*?\*@", re.DOTALL)
 
-# Any PascalCase token in a view is a candidate type reference. Views resolve
-# types by name, so linking on the name is closer to what Razor actually does
-# than linking on the whole namespace a `@using` names.
 _IDENTIFIER_RE = re.compile(r"\b([A-Z]\w*)\b")
 
 _TYPE_DECL_RE = re.compile(
@@ -56,17 +46,12 @@ _TYPE_DECL_RE = re.compile(
     r"(?:class|record|struct|interface|enum)\s+([A-Za-z_]\w*)"
 )
 
-# Extension methods are called as `value.Method()`, so the declaring class name
-# never appears in the view. They have to be indexed by method name instead.
 _EXTENSION_METHOD_RE = re.compile(
     r"(?m)\bstatic\s+[\w<>\[\],\.\?]+\s+(\w+)\s*(?:<[^>(]*>)?\s*\(\s*(?:\[[^\]]*\]\s*)*this\s+"
 )
 
-# Member invocations in a view: `@total.ToBadge()`, `@Model.Items.Format()`.
 _INVOKED_MEMBER_RE = re.compile(r"\.(\w+)\s*\(")
 
-# MVC and Razor Pages reference other views by string name, never by type:
-# <partial name="_Card" />, Html.PartialAsync("_Card"), Layout = "_Layout".
 _VIEW_BY_NAME_RE = re.compile(
     r"""(?:<partial\b[^>]*?\bname\s*=\s*["']([^"']+)["']"""
     r"""|\b(?:Partial|PartialAsync|RenderPartial|RenderPartialAsync)\s*\(\s*["']([^"']+)["']"""
@@ -74,12 +59,10 @@ _VIEW_BY_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
-# View components resolve by convention: InvokeAsync("Basket") -> BasketViewComponent.
 _VIEW_COMPONENT_RE = re.compile(
     r"""\bComponent\.InvokeAsync\s*(?:<\s*(\w+)\s*>\s*)?\(\s*(?:["']([^"']+)["'])?"""
 )
 
-# Tag helpers resolve by convention: <price-tag /> -> PriceTagTagHelper.
 _CUSTOM_ELEMENT_RE = re.compile(r"</?([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b")
 
 
@@ -151,7 +134,6 @@ def parse_razor_metadata(filepath: str) -> RazorView:
     usings: set[str] = set()
     usings.update(_RAZOR_USING_RE.findall(body))
     usings.update(_RAZOR_USING_ALIAS_RE.findall(body))
-    # A qualified type in @inherits/@model implies a dependency on its namespace.
     for qualified in _RAZOR_TYPE_DIRECTIVE_RE.findall(body):
         namespace_part = qualified.rsplit(".", 1)[0]
         if namespace_part:
@@ -169,7 +151,6 @@ def parse_razor_metadata(filepath: str) -> RazorView:
         if name
     }
 
-    # Types reachable only through a naming convention, never named literally.
     convention_types: set[str] = set()
     for generic_arg, quoted_name in _VIEW_COMPONENT_RE.findall(body):
         if generic_arg:

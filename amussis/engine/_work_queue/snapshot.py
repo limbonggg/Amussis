@@ -88,11 +88,6 @@ class QueueSnapshot:
     plan_tracks_work: bool = False
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers — option resolution, item classification
-# ---------------------------------------------------------------------------
-
-
 def _option_value(options: object | None, name: str, default: Any) -> Any:
     if options is None:
         return default
@@ -223,11 +218,6 @@ def _merge_execution_candidates(
     triaged_ids = set(
         (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
     )
-    # Defect-2 widened the executable review set to queued review ids even
-    # while a NEW triage is pending. Keying the board on that widened set
-    # alone would hide the queued objective item behind a stale board — a new
-    # queued-but-not-served gap. The board owns execution only when triage is
-    # current: it has run, is not stale, and is not queued again.
     board_triage = (
         build_triage_snapshot(plan, state)
         if isinstance(plan, dict) and isinstance(state, dict)
@@ -260,9 +250,6 @@ def _merge_execution_candidates(
         )
     ]
 
-    # A completed triage handoff owns execution: queued objective work that
-    # triage has not classified stays in backlog so mechanical defects don't
-    # leak into the review queue.
     if review_board_active:
         explicit_objective_items = [
             item
@@ -367,11 +354,6 @@ def _workflow_partitions(
     return scan_items, postflight_workflow, triage_items
 
 
-# ---------------------------------------------------------------------------
-# Phase resolution — persisted mode + item-derived display phase
-# ---------------------------------------------------------------------------
-
-
 def _phase_for_snapshot(
     plan: dict | None,
     *,
@@ -396,11 +378,6 @@ def _phase_for_snapshot(
     persisted_phase = None
     if isinstance(plan, dict) and isinstance(plan.get("refresh_state"), dict):
         persisted_phase = plan["refresh_state"].get("lifecycle_phase")
-    # Suppress postflight signals (assessment/workflow/triage/review) when
-    # execution work exists and the persisted lifecycle is explicitly in
-    # execute mode, or when we have no plan context. Objective work discovered
-    # during postflight remains backlog-only until postflight ends; queued
-    # review findings still belong to the review postflight phase.
     suppress_postflight_signals = has_execution and (
         persisted_phase == "execute" or raw_phase == "execute" or raw_phase is None
     )
@@ -467,11 +444,6 @@ def _derive_display_phase(
     )
 
 
-# ---------------------------------------------------------------------------
-# Execution item selection
-# ---------------------------------------------------------------------------
-
-
 def _execution_items_for_phase(
     phase: str,
     *,
@@ -526,11 +498,6 @@ def _execution_items_for_phase(
     if phase == LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT:
         return triage_items
     return []
-
-
-# ---------------------------------------------------------------------------
-# Item partition building
-# ---------------------------------------------------------------------------
 
 
 class _Partitions(NamedTuple):
@@ -635,8 +602,6 @@ def _build_item_partitions(
         },
     )
 
-    # Suppress subjective dimension items when review issues already cover
-    # the same dimension — the review issues are more actionable.
     postflight_assessment_items = [
         item
         for item in subjective_postflight_items
@@ -663,11 +628,6 @@ def _build_item_partitions(
         state,
     )
 
-    # Reassessment blockers only exist once triage has actually completed its
-    # handoff for this packet; a partially triaged plan must keep assessing.
-    # The condition mirrors ``_resolve_reconcile_display_phase``: a triage
-    # stage still queued, or a triage that has not run or went stale, is not a
-    # completed handoff, so it must not gate the display phase here either.
     triage_meta = coerce_mapping((effective_plan or {}).get("epic_triage_meta"))
     blocker_triage_snapshot = (
         build_triage_snapshot(effective_plan, state)
@@ -728,11 +688,6 @@ def _build_backlog(
     return backlog
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
 def build_queue_snapshot(
     state: StateModel,
     *,
@@ -766,16 +721,10 @@ def build_queue_snapshot(
             for issue_id in queue_order
             if isinstance(issue_id, str) and issue_id not in skipped_ids
         }
-        # The first scan seeds plan_start_scores after reconciliation. Keep
-        # initial reviews actionable when that same scan also queued them;
-        # the newly seeded baseline must not hide the work just created.
         fresh_boundary = fresh_boundary or any(
             item.get("id", "") in queued_ids for item in p.initial_review_items
         )
 
-    # Phase signals and work-phase execution are queue-backed: a partition may
-    # only drive the lifecycle or appear in execution when the plan queued it.
-    # Unqueued postflight items stay in the backlog/display partitions.
     queued_work_ids = _queued_work_ids(effective_plan)
     queue_backed_items: list[WorkQueueItem] | None = None
     phase_initial_review_items = p.initial_review_items
@@ -790,12 +739,6 @@ def build_queue_snapshot(
             for item in p.postflight_assessment_items
             if _assessment_item_queue_id(item) in queued_work_ids
         ]
-        # Queued review findings are execution, not review-postflight gating:
-        # they appear in the phase views above only through execution. The
-        # review-postflight signal is the review work still waiting behind
-        # triage. This mirrors ``_resolve_reconcile_display_phase``, which sets
-        # ``has_review_postflight`` only when no queued real work exists or
-        # triage is gated.
         phase_postflight_review_items = [
             item
             for item in p.postflight_review_items
@@ -810,11 +753,6 @@ def build_queue_snapshot(
             if item_id and item_id not in seen_backed_ids:
                 seen_backed_ids.add(item_id)
                 queue_backed_items.append(item)
-        # Queued workflow::/triage:: gates are deliberately NOT served here:
-        # gates are phase transitions, and each is served only in its own
-        # phase (workflow in the workflow phase, triage in the triage phase).
-        # Serving them inside assessment/initial phases would break the
-        # documented lifecycle sequencing contract.
 
     phase = _phase_for_snapshot(
         effective_plan,

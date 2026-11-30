@@ -32,7 +32,6 @@ def _load_lang_test_coverage_module(lang_name: str | None) -> object | None:
     return resolution.hook
 
 
-
 def _infer_lang_name(test_files: set[str], production_files: set[str]) -> str | None:
     """Infer language from known file extensions when explicit lang is unavailable."""
     paths = list(test_files) + list(production_files)
@@ -62,7 +61,6 @@ def _infer_lang_name(test_files: set[str], production_files: set[str]) -> str | 
     return None
 
 
-
 def _discover_additional_test_mapping_files(
     test_files: set[str],
     production_files: set[str],
@@ -88,7 +86,6 @@ def _discover_additional_test_mapping_files(
     return result
 
 
-
 def _resolve_import(
     spec: str,
     test_path: str,
@@ -106,7 +103,6 @@ def _resolve_import(
             )
         return resolver(spec, test_path, production_files)
     return None
-
 
 
 def _resolve_barrel_reexports(
@@ -130,7 +126,6 @@ def _resolve_barrel_reexports(
     return set()
 
 
-
 def _parse_test_imports(
     test_path: str,
     production_files: set[str],
@@ -152,8 +147,6 @@ def _parse_test_imports(
     if not callable(parse_specs):
         return tested
 
-    # One reader for the whole parse: every language-hook read below funnels
-    # through the pass store under this context instead of re-reading files.
     reader = pass_reader("coverage_import_mapping_resolve")
     for spec in parse_specs(content):
         if not spec:
@@ -172,7 +165,6 @@ def _parse_test_imports(
         if not getattr(mod, "ALLOW_MODULE_NAME_FALLBACK", True):
             continue
 
-        # Fallback: module-name lookup with progressively shorter prefixes.
         cleaned = spec.lstrip("./").replace("/", ".")
         parts = cleaned.split(".")
         for i in range(len(parts), 0, -1):

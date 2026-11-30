@@ -24,8 +24,6 @@ from amussis.languages.python._ast_cache import (
     walk_nodes,
 )
 
-# Entry-point files where unused private functions are expected.
-# Subset of PY_ENTRY_PATTERNS from phases.py (can't import — circular).
 _ENTRY_PATTERNS = [
     "__main__.py",
     "conftest.py",
@@ -81,7 +79,6 @@ def detect_uncalled_functions(
         return [], 0
 
     refs: set[str] = set()
-    # (rel_path, name, lineno, loc) for each candidate
     candidates: list[tuple[str, str, int, int]] = []
 
     for filepath in project_files:
@@ -94,7 +91,6 @@ def detect_uncalled_functions(
             _ = exc
             continue
 
-        # Collect all references from this file
         for node in walk_nodes(tree):
             if isinstance(node, ast.Name):
                 refs.add(node.id)
@@ -104,7 +100,6 @@ def detect_uncalled_functions(
                 for alias in node.names or []:
                     refs.add(alias.name)
 
-        # Collect candidates (only from non-test, non-entry files)
         if _is_test_file(filepath) or _is_entry_file(filepath):
             continue
         for node in ast.iter_child_nodes(tree):
@@ -112,7 +107,6 @@ def detect_uncalled_functions(
                 loc = (node.end_lineno or node.lineno) - node.lineno + 1
                 candidates.append((rel_to_project(filepath), node.name, node.lineno, loc))
 
-    # Filter candidates against reference index
     entries = [
         {"file": rfile, "name": name, "line": line, "loc": loc}
         for rfile, name, line, loc in candidates

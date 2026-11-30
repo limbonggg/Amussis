@@ -90,7 +90,6 @@ def build_dep_graph(
         try:
             content = Path(filepath).read_text(errors="replace")
         except OSError as exc:
-            # Preserve context for troubleshooting while skipping unreadable files.
             _ = (filepath, exc)
             continue
         source_file = Path(filepath)

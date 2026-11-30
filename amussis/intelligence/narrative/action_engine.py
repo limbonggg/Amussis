@@ -48,10 +48,6 @@ def _impact_calculator(
     if not merged_potentials or not dimension_scores:
         return lambda _detector, _count: 0.0
 
-    # ``dimension_scores`` is persisted input: a row without a ``score`` key
-    # raised ``KeyError`` here, and a non-dict row raised ``AttributeError``.
-    # The estimate itself reads the score through the scoring helpers, so an
-    # absent or unreadable value simply contributes the documented default.
     scoring_view = {
         name: {
             "score": values.get("score"),

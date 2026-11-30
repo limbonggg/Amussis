@@ -109,8 +109,6 @@ def _apply_and_report(
             post_fix(path, cast(dict, state), prev.overall or 0, False, lang=lang)
             return state
 
-        # ``post_fix`` resolves further issues in memory, so its write needs the
-        # same lock as the first one.
         state = state_mod.mutate_state(_apply_post_fix, state_file)
 
     if skip_reasons is None:

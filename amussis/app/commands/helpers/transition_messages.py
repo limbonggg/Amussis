@@ -14,7 +14,6 @@ from amussis.base.output.user_message import print_user_message
 from amussis.engine._plan.refresh_lifecycle import user_facing_mode
 logger = logging.getLogger(__name__)
 
-# Phases that are NOT postflight — everything else counts as postflight.
 _NON_POSTFLIGHT = frozenset({"execute", "scan"})
 
 _HERMES_PORT_FILE = _os.path.expanduser("~/.hermes/control_api.port")
@@ -154,10 +153,8 @@ def emit_transition_message(new_phase: str) -> bool:
 
     Returns True if a message was emitted.
     """
-    # Ensure autoreply is enabled so the agent keeps working autonomously
     _ensure_hermes_autoreply()
 
-    # Switch Hermes model for this phase (best-effort, non-blocking)
     _switch_hermes_model(new_phase)
 
     try:
@@ -170,7 +167,6 @@ def emit_transition_message(new_phase: str) -> bool:
     if not isinstance(messages, dict) or not messages:
         return False
 
-    # Try exact phase first, then postflight fallback.
     text = messages.get(new_phase)
     if text is None and new_phase not in _NON_POSTFLIGHT:
         text = messages.get("postflight")

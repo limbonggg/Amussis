@@ -8,10 +8,6 @@ from amussis.base.output.terminal import safe_block, safe_display
 from amussis.engine._plan.triage.parsing import build_short_id_maps
 
 
-# ---------------------------------------------------------------------------
-# Shared constants
-# ---------------------------------------------------------------------------
-
 VERDICT_KEYWORDS = frozenset({
     "genuine",
     "false positive",
@@ -23,13 +19,8 @@ VERDICT_KEYWORDS = frozenset({
     "not worth it",
 })
 
-# Permissive path regex — detects whether *any* file path was mentioned.
-# NOT used to validate existence (that's enrich-only in validation.enrich_checks).
 _EVIDENCE_PATH_RE = re.compile(r"[\w.@-]+/[\w./@-]+\.\w+")
 
-# ---------------------------------------------------------------------------
-# Data classes
-# ---------------------------------------------------------------------------
 
 @dataclass
 class EvidenceFailure:
@@ -46,7 +37,7 @@ class ObserveAssessment:
     """A parsed per-issue assessment from an observe report (template format)."""
 
     issue_hash: str
-    verdict: str  # normalised keyword
+    verdict: str
     verdict_reasoning: str = ""
     files_read: list[str] = field(default_factory=list)
     recommendation: str = ""
@@ -57,8 +48,8 @@ class ObserveEvidence:
     """Parsed observe-report evidence."""
 
     entries: list[ObserveAssessment] = field(default_factory=list)
-    unparsed_citation_count: int = 0  # hashes cited without a verdict
-    has_parseable_ids: bool = True  # False if valid_ids had no parseable short IDs
+    unparsed_citation_count: int = 0
+    has_parseable_ids: bool = True
 
 
 @dataclass
@@ -66,10 +57,10 @@ class ClusterVerdict:
     """A cluster-level verdict from observe-stage sampling."""
 
     cluster_name: str
-    verdict: str  # "actionable", "mostly-false-positives", "mixed", "low-value"
+    verdict: str
     sample_count: int = 0
     false_positive_rate: float = 0.0
-    recommendation: str = ""  # "promote", "skip", "break_up"
+    recommendation: str = ""
 
 
 @dataclass
@@ -80,21 +71,14 @@ class DecisionLedger:
     duplicates: list[str] = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# OBSERVE evidence parsing — structured template format
-# ---------------------------------------------------------------------------
-
 def _normalise_verdict(raw: str) -> str | None:
     """Return a normalised verdict keyword, or None if not recognised."""
     lower = raw.lower().strip()
     for kw in VERDICT_KEYWORDS:
         if kw in lower:
-            # Normalise to canonical form
             canonical = kw.replace("-", " ")
             return canonical
     return None
-
-
 
 
 def _full_id_ci_index(valid_ids: set[str]) -> dict[str, str]:
@@ -160,26 +144,17 @@ def _canonical_issue_token(
     return full_id_map.get(lowered)
 
 
-# --- YAML-like template parser ---
-
-# Matches lines like:  - hash: abc12345  or  hash: task_param_bag
 _YAML_HASH_RE = re.compile(r"^\s*-?\s*hash\s*:\s*(\S+)", re.IGNORECASE)
-# Matches lines like:  verdict: genuine  or  verdict: false-positive
 _YAML_VERDICT_RE = re.compile(r"^\s*verdict\s*:\s*(.+)", re.IGNORECASE)
-# Matches lines like:  verdict_reasoning: some reason
 _YAML_REASONING_RE = re.compile(r"^\s*verdict_reasoning\s*:\s*(.+)", re.IGNORECASE)
-# Matches lines like:  files_read: [src/foo.ts, src/bar.ts]  or  files_read: src/foo.ts
 _YAML_FILES_RE = re.compile(r"^\s*files_read\s*:\s*(.+)", re.IGNORECASE)
-# Matches lines like:  recommendation: do something
 _YAML_RECOMMENDATION_RE = re.compile(r"^\s*recommendation\s*:\s*(.+)", re.IGNORECASE)
 
 def _parse_yaml_files_field(raw: str) -> list[str]:
     """Parse the files_read field — supports [a, b] list or single path."""
     raw = raw.strip()
-    # Strip surrounding brackets
     if raw.startswith("[") and raw.endswith("]"):
         raw = raw[1:-1]
-    # Split on commas
     paths = [p.strip().strip("'\"") for p in raw.split(",")]
     return [p for p in paths if p]
 
@@ -223,16 +198,10 @@ def _parse_yaml_template(
     for line in report.splitlines():
         m_hash = _YAML_HASH_RE.match(line)
         if m_hash:
-            # Flush previous entry
             if current is not None:
                 entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
                 if entry:
                     entries.append(entry)
-            # Captured verbatim on purpose. Lowercasing here -- as an earlier
-            # revision did -- destroyed the spelling before
-            # ``_canonical_issue_token`` could apply its exact-match step, so a
-            # citation of ``src/Http.py`` resolved to the case-variant twin
-            # ``src/http.py`` and the verdict was misattributed.
             current = {"hash": m_hash.group(1).strip()}
             continue
 
@@ -259,7 +228,6 @@ def _parse_yaml_template(
             current["recommendation"] = m_rec.group(1).strip()
             continue
 
-    # Flush final entry
     if current is not None:
         entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
         if entry:
@@ -282,7 +250,6 @@ def parse_observe_evidence(report: str, valid_ids: set[str]) -> ObserveEvidence:
     }
     entries = _parse_yaml_template(report, short_map, valid_ids, _full_id_ci_index(valid_ids))
 
-    # Count short IDs that appear in report but weren't parsed as entries.
     valid_short_hashes = set(short_map.keys())
     all_hashes_in_report = {
         match.group(1).lower()
@@ -299,10 +266,6 @@ def parse_observe_evidence(report: str, valid_ids: set[str]) -> ObserveEvidence:
         has_parseable_ids=bool(short_map),
     )
 
-
-# ---------------------------------------------------------------------------
-# OBSERVE evidence validation — field presence only
-# ---------------------------------------------------------------------------
 
 _OBSERVE_TEMPLATE_HINT = (
     "  Required template per issue:\n"
@@ -322,7 +285,6 @@ def validate_observe_evidence(
     if issue_count == 0:
         return []
 
-    # If valid_ids contained no parseable short IDs, verdict parsing is impossible — skip.
     if not evidence.has_parseable_ids:
         return []
 
@@ -346,7 +308,6 @@ def validate_observe_evidence(
         ))
         return failures
 
-    # Check field presence — no quality thresholds
     missing_reasoning: list[ObserveAssessment] = []
     missing_files: list[ObserveAssessment] = []
     missing_recommendation: list[ObserveAssessment] = []
@@ -421,10 +382,6 @@ def validate_observe_evidence(
     return failures
 
 
-# ---------------------------------------------------------------------------
-# REFLECT skip-reason validation
-# ---------------------------------------------------------------------------
-
 _SKIP_LINE_RE = re.compile(
     r"(?:skip|dismiss|defer|drop|remove)\s*:\s*\[?([0-9a-f]{6,})\]?\s*[(\-—–:]*\s*(.+)",
     re.IGNORECASE,
@@ -443,7 +400,6 @@ def validate_reflect_skip_evidence(report: str) -> list[EvidenceFailure]:
         issue_hash = m.group(1)
         reason = m.group(2).strip().rstrip(")")
 
-        # Just check non-empty reason
         if not reason.strip():
             bad_skips.append((issue_hash, reason))
 
@@ -465,10 +421,6 @@ def validate_reflect_skip_evidence(report: str) -> list[EvidenceFailure]:
 
     return failures
 
-
-# ---------------------------------------------------------------------------
-# Cluster-name mention check (organize + sense-check)
-# ---------------------------------------------------------------------------
 
 def validate_report_references_clusters(
     report: str,
@@ -511,10 +463,6 @@ def validate_report_references_clusters(
     return failures
 
 
-# ---------------------------------------------------------------------------
-# File path mention check (sense-check)
-# ---------------------------------------------------------------------------
-
 def validate_report_has_file_paths(report: str) -> list[EvidenceFailure]:
     """Check that at least one file path appears in the report."""
     if _EVIDENCE_PATH_RE.search(report):
@@ -534,16 +482,11 @@ def validate_report_has_file_paths(report: str) -> list[EvidenceFailure]:
     )]
 
 
-# ---------------------------------------------------------------------------
-# Cluster-level verdict parsing (observe stage)
-# ---------------------------------------------------------------------------
-
 _CLUSTER_VERDICT_KEYWORDS = frozenset({
     "actionable", "mostly-false-positives", "mostly false positives",
     "mixed", "low-value", "low value",
 })
 
-# Matches:  - cluster: auto/security-B602
 _YAML_CLUSTER_RE = re.compile(r"^\s*-?\s*cluster\s*:\s*(\S+)", re.IGNORECASE)
 _YAML_SAMPLE_COUNT_RE = re.compile(r"^\s*sample_count\s*:\s*(\d+)", re.IGNORECASE)
 _YAML_FP_RATE_RE = re.compile(r"^\s*false_positive_rate\s*:\s*([\d.]+)", re.IGNORECASE)
@@ -612,7 +555,6 @@ def _flush_cluster_verdict(current: dict) -> ClusterVerdict | None:
     if not cluster_name:
         return None
     raw_verdict = current.get("verdict", "")
-    # Accept any verdict text (don't enforce keywords — let the LLM express itself)
     if not raw_verdict:
         return None
     return ClusterVerdict(
@@ -646,10 +588,6 @@ def parse_value_check_decision_ledger(report: str) -> DecisionLedger:
         entries[target] = decision
     return DecisionLedger(entries=entries, duplicates=duplicates)
 
-
-# ---------------------------------------------------------------------------
-# Shared output helpers
-# ---------------------------------------------------------------------------
 
 def format_evidence_failures(
     failures: list[EvidenceFailure],
@@ -721,14 +659,12 @@ def resolve_short_hash_to_full_id(short_hash: str, valid_ids: set[str]) -> str |
     """
 
     maps = build_short_id_maps(valid_ids)
-    # Try direct match first
     if short_hash in valid_ids:
         return short_hash
     short_hash = short_hash.lower()
     bucket = maps.normalized_buckets.get(short_hash)
     if bucket and len(bucket) == 1:
         return bucket[0]
-    # Try collision-aware short hex map
     resolved = maps.short_hex_map.get(short_hash)
     if resolved:
         return resolved

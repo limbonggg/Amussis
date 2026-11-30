@@ -33,7 +33,6 @@ def has_tree_sitter_language_pack() -> bool:
     return bool(state[0]) if state is not None else False
 
 
-# Shared phase labels — used by capability_report and langs command.
 SHARED_PHASE_LABELS = frozenset(
     {
         "Security",
@@ -87,10 +86,6 @@ def generic_zone_rules(extensions: list[str]) -> list[ZoneRule]:
     ] + COMMON_ZONE_RULES
 
 
-# Phase labels the shared tree-sitter phase factories produce. A plugin that
-# registers any of these only does so because the extras imported, so on a host
-# without them the phase simply never reaches ``cfg.phases`` and no other signal
-# records that it was expected.
 AST_SMELLS_LABEL = "AST smells"
 COHESION_LABEL = "Responsibility cohesion"
 UNUSED_IMPORTS_LABEL = "Unused imports"
@@ -114,18 +109,8 @@ class TreesitterDeclaration:
     extraction_fallback: bool = False
 
 
-# Spec objects a plugin actually borrows, recorded at construction by
-# ``generic_lang`` -- keyed on the plugin name (it is the plugin's own key
-# space) but *valued* on identity, so a plugin that reuses another language's
-# spec still resolves to that spec. Name-keyed lookups into the spec registry
-# cannot answer for borrowed specs: nothing registers the borrowed spec under
-# the borrower's name.
 _SPEC_OWNERS: dict[str, tuple[Any, ...]] = {}
 
-#: External-tool phase labels a plugin declared in its ``tools`` table. The
-#: only honest source: phase labels alone cannot tell a ``make_tool_phase``
-#: wrapper from a custom ``DetectorPhase``, so both used to be reported as
-#: "linting".
 _TOOL_LABELS: dict[str, tuple[str, ...]] = {}
 
 
@@ -322,8 +307,6 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
     if name in _SPEC_OWNERS:
         owned = _SPEC_OWNERS[name]
         if not owned:
-            # Explicit opt-out: no tree-sitter surface, and no complexity
-            # signals either -- the structural phase was built without a spec.
             return TreesitterDeclaration()
         labels: list[str] = []
         for spec in owned:
@@ -332,8 +315,6 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
                     labels.append(label)
         return TreesitterDeclaration(
             phases=tuple(labels),
-            # Generic plugins add the tree-sitter complexity signals to their
-            # own structural phase; full plugins ship a signal set of their own.
             complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
         )
 
@@ -342,8 +323,6 @@ def _expected_treesitter_capability(cfg: Any) -> TreesitterDeclaration:
         return TreesitterDeclaration()
     return TreesitterDeclaration(
         phases=phases,
-        # Generic plugins add the tree-sitter complexity signals to their own
-        # structural phase; full plugins ship a signal set of their own.
         complexity_signals=getattr(cfg, "integration_depth", "full") != "full",
     )
 
@@ -396,9 +375,6 @@ def capability_report(cfg: LangConfig) -> tuple[list[str], list[str]] | None:
     """
     optional_missing = _missing_optional_phases(cfg)
     if not optional_missing:
-        # The registry may be empty because nothing has imported the tree-sitter
-        # package yet (the degraded host). Ask it to publish, then re-check:
-        # reporting nothing here is the failure mode this function exists to fix.
         try:
             from amussis.languages._framework import treesitter as _ts
 
@@ -419,8 +395,6 @@ def capability_report(cfg: LangConfig) -> tuple[list[str], list[str]] | None:
 
     tool_labels = tool_phase_labels(cfg)
     if tool_labels is None:
-        # No recorded tool table (a full plugin or a hand-built config): fall
-        # back to the non-shared-phase heuristic so nothing silently vanishes.
         tool_labels = tuple(
             p.label for p in cfg.phases if p.label not in SHARED_PHASE_LABELS
         )
@@ -428,9 +402,6 @@ def capability_report(cfg: LangConfig) -> tuple[list[str], list[str]] | None:
         bool(tool_labels),
         f"linting ({', '.join(tool_labels)})" if tool_labels else "linting",
     )
-    # First-party detectors a plugin hand-declares (R's smells, framework
-    # phases) are not external linters: reporting them under "linting" called
-    # a detector an installed tool.
     custom_labels = [
         p.label
         for p in cfg.phases

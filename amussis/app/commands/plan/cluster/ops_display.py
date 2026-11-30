@@ -91,12 +91,9 @@ def _print_cluster_members(args: argparse.Namespace, issue_ids: list[str], *, ha
         print(colorize("  Members: (none)", "dim"))
         return
 
-    # When steps exist, members are audit trail — show compact list only.
-    # When no steps, members ARE the work — show full detail.
     if has_steps:
         short_ids = [_short_member_id(fid) for fid in issue_ids]
         label = f"  Members ({len(issue_ids)}): "
-        # Wrap IDs to fit ~100 char lines
         lines: list[str] = []
         current = label
         for i, sid in enumerate(short_ids):
@@ -163,7 +160,6 @@ def _print_cluster_list_verbose(
     active: str | None,
 ) -> None:
     """Print the verbose table view of the cluster list."""
-    # Filter out empty auto-clusters — they're noise
     visible = [
         (name, cluster) for name, cluster in sorted_clusters
         if len(cluster_issue_ids(cluster)) > 0 or not cluster.get("auto")
@@ -213,7 +209,6 @@ def _effort_summary(steps: list[dict]) -> str:
                 counts[effort] += 1
     if not counts:
         return "—"
-    # Order: trivial < small < medium < large
     order = {"trivial": 0, "small": 1, "medium": 2, "large": 3}
     abbrev = {"trivial": "T", "small": "S", "medium": "M", "large": "L"}
     parts = []

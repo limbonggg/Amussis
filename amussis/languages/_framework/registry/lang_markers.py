@@ -27,13 +27,6 @@ Accuracy is enforced by ``test_lang_markers_matches_registry`` in
 
 from __future__ import annotations
 
-#: Language name -> ``tuple(LangConfig.detect_markers)``, exactly as registered.
-#:
-#: Must equal
-#: ``{name: tuple(get_lang(name).detect_markers) for name in available_langs()}``.
-#: Order within a tuple is significant: ``auto_detect_lang`` only uses the
-#: presence/absence of a match, but the drift test pins the table verbatim so a
-#: plugin edit is a visible diff here rather than a silent divergence.
 LANG_MARKERS: dict[str, tuple[str, ...]] = {
     "bash": (),
     "clojure": ("deps.edn", "project.clj"),

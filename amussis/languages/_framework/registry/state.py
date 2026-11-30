@@ -29,12 +29,7 @@ __all__ = [
     "register_clear_listener",
 ]
 
-# ── Clear listeners ─────────────────────────────────────
 
-
-#: Callbacks fired at the end of :func:`clear`, once the state containers are
-#: already empty.  Discovery registers one to invalidate the import-time
-#: registrations a bare clear cannot un-import (see ``clear``).
 _CLEAR_LISTENERS: list[Callable[[], None]] = []
 
 
@@ -61,9 +56,6 @@ class _RegistryState:
 
 
 _STATE = _RegistryState()
-
-
-# ── Public API ────────────────────────────────────────────
 
 
 def register(name: str, cfg: LangConfig) -> None:

@@ -50,7 +50,6 @@ def _detect_unreachable_code(
         for i, stmt in enumerate(stmts):
             if isinstance(stmt, _TERMINAL) and i < len(stmts) - 1:
                 next_stmt = stmts[i + 1]
-                # Skip flagging string constants (often used as section markers)
                 if isinstance(next_stmt, ast.Expr) and isinstance(
                     next_stmt.value, ast.Constant
                 ):
@@ -62,14 +61,12 @@ def _detect_unreachable_code(
                         "content": f"unreachable after {type(stmt).__name__.lower()} on line {stmt.lineno}",
                     }
                 )
-            # Recurse into compound statements
             for attr in ("body", "orelse", "finalbody", "handlers"):
                 block = getattr(stmt, attr, None)
                 if isinstance(block, list):
                     child_stmts = [s for s in block if isinstance(s, ast.stmt)]
                     if child_stmts:
                         _check_block(child_stmts)
-            # ExceptHandler has a body too
             if isinstance(stmt, ast.ExceptHandler):
                 _check_block(stmt.body)
 
@@ -149,13 +146,11 @@ def _detect_constant_return(
     for node in _iter_nodes(tree, all_nodes, (ast.FunctionDef, ast.AsyncFunctionDef)):
         if node is cli_main:
             continue
-        # Skip tiny functions (stubs/pass-only already caught by dead_function)
         if not hasattr(node, "end_lineno") or not node.end_lineno:
             continue
         loc = node.end_lineno - node.lineno + 1
         if loc < 4:
             continue
-        # Skip decorated functions (properties, abstractmethods, etc.)
         if node.decorator_list:
             continue
 
@@ -170,11 +165,9 @@ def _detect_constant_return(
             ):
                 has_conditional = True
 
-        # Need at least 2 returns and some conditional logic to be interesting
         if len(returns) < 2 or not has_conditional:
             continue
 
-        # Extract constant values from all returns
         values = set()
         all_constant = True
         for ret in returns:
@@ -188,7 +181,6 @@ def _detect_constant_return(
 
         if all_constant and len(values) == 1:
             val = next(iter(values))
-            # Skip functions that always return None — they're just procedures
             if val == "None":
                 continue
             results.append(
@@ -240,18 +232,14 @@ def _detect_noop_function(
             and node.name.startswith(_DISPLAY_HELPER_PREFIXES)
         ):
             continue
-        # Skip decorated functions (abstract methods, properties, etc.)
         if node.decorator_list:
             continue
-        # Skip short functions — dead_function already catches 1-2 statement bodies
         body = node.body
-        # Strip leading docstring
         if body and _is_docstring(body[0]):
             body = body[1:]
         if len(body) < 3:
             continue
 
-        # Check if every statement is trivial
         all_trivial = True
         for stmt in body:
             if isinstance(stmt, ast.Pass):
@@ -295,12 +283,10 @@ def _detect_del_param(
         if not param_names:
             continue
 
-        # Strip leading docstring before checking first 3 body statements.
         body = node.body
         if body and _is_docstring(body[0]):
             body = body[1:]
 
-        # Only check first 3 body statements (del is typically early cleanup).
         for stmt in body[:3]:
             if not isinstance(stmt, ast.Delete):
                 continue

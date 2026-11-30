@@ -29,12 +29,6 @@ RUBY_SPEC = TreeSitterLangSpec(
             name: (identifier) @name) @func
     """,
     comment_node_types=frozenset({"comment"}),
-    # @import is the whole call node, not the method identifier: the analyzer
-    # cuts the import node's text out of the file before searching for the
-    # module name, so a capture that covers only `require` would leave the path
-    # literal in the searched text and the import would match itself.
-    # Constrained to require/require_relative: an unqualified "any call with a
-    # string argument" query would treat every `puts "..."` as an import.
     import_query="""
         (call
             method: (identifier) @_method
@@ -46,9 +40,6 @@ RUBY_SPEC = TreeSitterLangSpec(
     resolve_import=resolve_ruby_import,
     import_binding=ruby_import_binding,
     import_name_variants=ruby_import_name_variants,
-    # `require "json"` defines the constant JSON — the string "json" never
-    # appears again in a file that uses it, so a plain name search reports the
-    # load as unused. Each pair names the constant that require installs.
     implicit_import_uses=(
         (r"^json$", r"\bJSON\b"),
         (r"^yaml$", r"\bYAML\b"),
@@ -115,8 +106,6 @@ LUA_SPEC = TreeSitterLangSpec(
             body: (block) @body) @func
     """,
     comment_node_types=frozenset({"comment"}),
-    # Constrained to require(): an unqualified "any call with a string
-    # argument" query treats every print/assert message as an import.
     import_query="""
         (function_call
             name: (identifier) @_fn
@@ -144,8 +133,6 @@ LUAU_SPEC = TreeSitterLangSpec(
     """,
     comment_node_types=frozenset({"comment"}),
     string_node_types=frozenset({"string"}),
-    # Constrained to require(): an unqualified "any call with a string
-    # argument" query would treat every print/warn/assert message as an import.
     import_query="""
         (function_call
             name: (identifier) @_fn

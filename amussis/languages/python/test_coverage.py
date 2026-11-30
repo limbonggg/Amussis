@@ -12,14 +12,8 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
 
-# Python: does the file contain any function definition?
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
 
-# Import parsing helpers
-# Match both single-line and parenthesized multi-line imports:
-#   from megaplan.evaluation import build_evaluation
-#   from megaplan.evaluation import (build_evaluation, ...)
-#   import megaplan.evaluation
 PY_IMPORT_RE = re.compile(
     r"^\s*(?:from\s+([\w.]+)\s+import\s+\(?\s*(\w+)|import\s+([\w.]+))",
     re.MULTILINE,
@@ -57,7 +51,6 @@ MOCK_PATTERNS = [
 SNAPSHOT_PATTERNS: list[re.Pattern[str]] = []
 TEST_FUNCTION_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)\s*\(", re.MULTILINE)
 
-# Python package __init__ files can explicitly re-export concrete submodules.
 BARREL_BASENAMES: set[str] = {"__init__.py"}
 
 PY_IMPORT_MODULE_RE = re.compile(
@@ -73,7 +66,6 @@ PY_LOCAL_IMPORT_RE = re.compile(
     re.MULTILINE,
 )
 
-# Common source layout prefixes for src-layout projects (PEP 621).
 _SRC_PREFIXES = ("src/",)
 
 
@@ -158,7 +150,6 @@ def resolve_import_spec(
         matched = _match_production_candidate(candidate, production_files)
         if matched:
             return matched
-        # Try src/-prefixed variants for src-layout projects
         for prefix in _SRC_PREFIXES:
             prefixed = f"{prefix}{candidate}"
             matched = _match_production_candidate(prefixed, production_files)
@@ -169,9 +160,6 @@ def resolve_import_spec(
             if sibling in production_files:
                 return sibling
 
-    # Repository layouts often place an import root below an operational
-    # directory, for example backend/app with tests importing app.*. Resolve
-    # that shape only when the suffix identifies one production module.
     normalized_candidates = tuple(f"/{candidate}" for candidate in candidates)
     suffix_matches = {
         source
@@ -286,7 +274,6 @@ def parse_test_import_specs(content: str) -> list[str]:
     specs: list[str] = []
     for m in PY_IMPORT_RE.finditer(content):
         if m.group(3):
-            # Plain ``import X.Y.Z``
             specs.append(m.group(3))
         elif m.group(1):
             package = m.group(1)
@@ -343,35 +330,22 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
 
     candidates: list[str] = []
 
-    # test_X.py -> X.py
     if basename.startswith("test_"):
         src = basename[5:]
         candidates.append(f"{dirname}/{src}" if dirname else src)
         if parent:
             candidates.append(f"{parent}/{src}")
 
-    # X_test.py -> X.py
     if basename.endswith("_test.py"):
         src = basename[:-8] + ".py"
         candidates.append(f"{dirname}/{src}" if dirname else src)
         if parent:
             candidates.append(f"{parent}/{src}")
 
-    # Exact-path candidates win. They are derived from the test's own
-    # directory, so they are both the correct answer and independent of set
-    # iteration order. Scanning ``production_set`` by basename first (as this
-    # function used to) let hash order pick a same-named file from an
-    # unrelated package: ``languages/cxx/tests/test_commands.py`` resolved to
-    # ``languages/rust/commands.py`` on one seed and to
-    # ``app/commands/plan/triage/stages/commands.py`` on another, so the
-    # reported set of untested files changed between runs.
     for c in candidates:
         if c in production_set:
             return c
 
-    # Fuzzy fallback for layouts where the source lives in a different
-    # directory tree than its test. Shared across backends so every language
-    # resolves (or refuses to resolve) a basename tie the same way.
     return match_production_by_basename(
         test_path,
         production_set,

@@ -49,9 +49,6 @@ def cmd_status(args: argparse.Namespace) -> None:
     config = runtime.config
 
     json_mode = bool(getattr(args, "json", False))
-    # The gate runs before anything is rendered, and it runs for the JSON form
-    # too: a request for machine output has to learn the same "no scan yet"
-    # condition a human does, with the same exit code.
     _require_scan_inventory(state, json_mode=json_mode)
 
     stats = coerce_mapping(state.get("stats"))
@@ -160,19 +157,10 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
         rows.append(language_score_row(lang_name, state))
 
     if not rows:
-        # Same refusal as plain ``status`` on a never-scanned project, and the
-        # same remedy. It used to print the remedy to stdout and exit 0, so an
-        # agent polling ``status --by-language`` could not tell "nothing has
-        # been scanned" from "nothing is wrong". An empty ``{"languages": []}``
-        # payload is the same confusion in JSON clothing: unlike ``status
-        # --json``, which returns a real state payload, there is nothing here
-        # to return.
         refusal = ScanRequiredError(
             "No per-language scans yet. Run: amussis scan --by-language"
         )
         if getattr(args, "json", False):
-            # The JSON form owes its caller a document, not prose: the same
-            # refusal, readable by a script.
             emit_document(_status_error_payload(refusal))
         raise refusal
 
@@ -189,9 +177,6 @@ def _cmd_status_by_language(args: argparse.Namespace) -> None:
             f"Strict {_fmt(aggregate['strict_score'])} | "
             f"Open {_fmt_count(aggregate['open'])}"
         )
-    # The terminal view is the human-readable counterpart of the JSON rows:
-    # printing a reduced language's score without naming the affected
-    # detectors would present an incomplete scan as a measured one.
     coverage: dict[str, object] = {}
     for row in rows:
         coverage.update(coerce_mapping(row.get("scan_coverage")))
@@ -233,9 +218,6 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "scan_count": None,
         "last_scan": None,
         "scan_metadata": None,
-        # The coverage evidence keeps empty defaults in the shared envelope:
-        # per-language rows own the exact mappings, and the plain form fills
-        # these two in from its state. Both JSON forms publish one key set.
         "scan_coverage": {},
         "score_confidence": {},
         "languages": [],
@@ -279,8 +261,6 @@ def _status_json_payload(
         scan_metadata=coerce_mapping(state.get("scan_metadata")),
         scan_coverage=coerce_optional_mapping(state.get("scan_coverage")),
         score_confidence=coerce_optional_mapping(state.get("score_confidence")),
-        # The plain form is one project's state, not a per-language breakdown:
-        # both keys are present and empty so a consumer can read one envelope.
         languages=[],
         aggregate=None,
     )

@@ -32,10 +32,6 @@ _MAX_LINES = 2000
 _LOCK_TIMEOUT = 2.0
 
 
-# ---------------------------------------------------------------------------
-# Persistence
-# ---------------------------------------------------------------------------
-
 def progression_path() -> Path:
     """Return the canonical progression log path."""
     return get_state_dir() / "progression.jsonl"
@@ -52,9 +48,6 @@ def load_progression(path: Path | None = None) -> list[dict[str, Any]]:
         return []
     events: list[dict[str, Any]] = []
     try:
-        # ``errors="replace"``: a process killed mid-append can leave a torn
-        # multi-byte sequence, and a strict decode would raise out of the
-        # iteration, losing every event in the file rather than the last one.
         with open(target, encoding="utf-8", errors="replace") as fh:
             for lineno, raw_line in enumerate(fh, 1):
                 line = raw_line.strip()
@@ -115,14 +108,6 @@ def append_progression_event(
         )
 
     try:
-        # Binary append: the write position is always the end, so the tail
-        # probe below cannot race with a concurrent append past the lock.
-        # A process killed mid-append leaves a partial line with no newline;
-        # appending straight after it would glue the next event to the torn
-        # one and lose both, so terminate the torn tail first.
-        # ``a+b``, not ``ab``: the probe below must read, and ``a`` guarantees
-        # every write lands at the current end of file regardless of the
-        # position the read leaves behind.
         with open(target, "a+b") as fh:
             fh.seek(0, os.SEEK_END)
             if fh.tell() > 0:
@@ -137,8 +122,6 @@ def append_progression_event(
             _release_lock(lock_fd)
             _safe_close(lock_fd)
 
-    # Periodic trim.  The trim takes the same advisory lock itself and rewrites
-    # atomically, so it cannot drop a concurrent append or truncate the log.
     scan_count = event.get("scan_count")
     if isinstance(scan_count, int) and scan_count > 0 and scan_count % 50 == 0:
         _trim_if_needed(target)
@@ -168,10 +151,6 @@ def _trim_if_needed(path: Path, max_lines: int = _MAX_LINES) -> None:
         _release_lock(lock_fd)
         _safe_close(lock_fd)
 
-
-# ---------------------------------------------------------------------------
-# Lock helpers (advisory, best-effort)
-# ---------------------------------------------------------------------------
 
 _LOCK_RETRY_ERRNOS = frozenset({
     getattr(__import__("errno"), "EACCES", 13),
@@ -220,10 +199,6 @@ def _safe_close(fd: int) -> None:
         pass
 
 
-# ---------------------------------------------------------------------------
-# Snapshot helpers (pure)
-# ---------------------------------------------------------------------------
-
 def _scores_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     """Extract ProgressionScores from state."""
     from amussis.state_score_snapshot import score_snapshot
@@ -246,11 +221,6 @@ def _dimensions_snapshot(state: dict[str, Any]) -> dict[str, Any]:
     for key, value in dim_scores.items():
         if not isinstance(value, dict):
             continue
-        # Persisted scores are re-read as percentages, not copied verbatim: a
-        # ``"x"`` or an out-of-domain ``500`` used to be written into the
-        # progression log exactly as it appeared in the file. An unreadable
-        # value is omitted — the same shape an absent key already produced —
-        # so the event never states a score the domain does not allow.
         entry: dict[str, Any] = {}
         score = coerce_percent(value.get("score"))
         if score is not None:
@@ -283,8 +253,6 @@ def _execution_log_ids_since(
         elif action == "skip" and ids:
             skipped.extend(ids)
     return resolved, skipped
-
-
 
 
 def _extract_review_payload_detail(
@@ -358,10 +326,6 @@ def _queue_summary(plan: dict[str, Any] | None) -> dict[str, int]:
     return summary
 
 
-# ---------------------------------------------------------------------------
-# Envelope builder
-# ---------------------------------------------------------------------------
-
 def _make_envelope(
     event_type: str,
     state: dict[str, Any] | None,
@@ -391,10 +355,6 @@ def _make_envelope(
         envelope["scan_count"] = scan_count
     return envelope
 
-
-# ---------------------------------------------------------------------------
-# Event builders (one per event type)
-# ---------------------------------------------------------------------------
 
 def build_scan_preflight_event(
     plan: dict[str, Any] | None,
@@ -448,16 +408,11 @@ def build_scan_complete_event(
     }
     if prev_dimension_scores:
         payload["prev_dimension_scores"] = prev_dimension_scores
-    # Include dimension-level deltas for quick progression reads
     if prev_dimension_scores:
         current_dims = payload["dimension_scores"]
         deltas: dict[str, float] = {}
         for dim_key, cur in current_dims.items():
             prev_dim = prev_dimension_scores.get(dim_key, {})
-            # Both sides are persisted scores, so either can be a string,
-            # null, or a container. A non-number has no delta; subtracting it
-            # raised ``TypeError`` and aborted the scan *after* it had already
-            # persisted its results.
             cur_strict = coerce_number(cur.get("strict"))
             prev_strict = coerce_number(prev_dim.get("strict"))
             if cur_strict is not None and prev_strict is not None:
@@ -545,7 +500,6 @@ def build_triage_complete_event(
     clusters: dict[str, Any],
     phase_before: str | None,
 ) -> dict[str, Any]:
-    # Extract verdict counts from dispositions
     dispositions = (
         coerce_mapping(coerce_mapping(plan.get("epic_triage_meta")).get("issue_dispositions"))
     )
@@ -558,7 +512,6 @@ def build_triage_complete_event(
 
     skip_count = len(coerce_mapping(plan.get("skipped")))
 
-    # Capture cluster summaries for CEO agent context
     cluster_summaries: list[dict[str, Any]] = []
     for name, cluster in clusters.items():
         if not isinstance(cluster, dict):
@@ -689,10 +642,6 @@ def build_plan_checkpoint_event(
         payload=payload,
     )
 
-
-# ---------------------------------------------------------------------------
-# Conditional helpers for hook sites
-# ---------------------------------------------------------------------------
 
 _PLANNING_PHASES = frozenset({
     "plan",

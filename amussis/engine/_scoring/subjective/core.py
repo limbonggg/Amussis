@@ -72,13 +72,6 @@ def _compute_dimension_score(
     the reviewer weighed when writing that score, so charging them here would
     count one judgment twice (see ``append_subjective_dimensions``).
     """
-    # ``assessment`` is persisted input and, for a review import, model-authored.
-    # ``float(assessment.get("score", 0))`` raised ``TypeError`` on ``null`` and
-    # ``ValueError`` on ``"abc"`` — inside ``scan``'s rescoring, so the command
-    # died. ``NaN``/``inf`` were worse than a crash: ``min(100.0, ...)`` turned
-    # them into a **perfect 100.0**, the one score nobody investigates. An
-    # unreadable assessment reads 0.0, the same direction every other degraded
-    # score takes, so it over-flags instead of silently awarding full marks.
     assessment_value = (
         coerce_percent(assessment.get("score")) if isinstance(assessment, dict) else None
     )

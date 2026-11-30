@@ -84,15 +84,6 @@ def _ts_treesitter_phases() -> list[DetectorPhase]:
     return [make_cohesion_phase(spec)]
 
 
-# TypeScript takes cohesion only — AST smells and unused imports would duplicate
-# its own detectors. Declared without consulting availability so a host that
-# lacks the extras still reports the phase it lost.
-# TypeScript ships a cohesion detector of its own and picks its tree-sitter
-# phases explicitly, so it declares them rather than inheriting the registry's.
-# The old form asked the registry at import time, which is empty until the
-# tree-sitter package has been imported -- so on a degraded host the plugin
-# declared nothing and capability_report went silent. Declaring the label
-# unconditionally is what makes the loss reportable.
 declare_treesitter("typescript", phases=(COHESION_LABEL,))
 
 
@@ -179,11 +170,6 @@ def phase_sql_security(
     sql_files = find_sql_files(path)
     if not sql_files:
         return [], {}
-    # A dedicated map, not ``lang.zone_map``: that one is built from the TS
-    # feed, so every SQL key is absent from it and ``FileZoneMap.get`` answers
-    # PRODUCTION for an unknown path. ``tests/fixtures/rls_seed.sql`` would
-    # then be scanned *and* stamped production, charging a failure against a
-    # population that never contained it.
     sql_zone_map = FileZoneMap(
         sql_files,
         _sql_zone_rules(list(getattr(lang, "zone_rules", None) or [])),
@@ -222,12 +208,6 @@ class TypeScriptConfig(LangConfig):
             phases=[
                 DetectorPhase("Logs", phase_logs, detector_ids=("logs",)),
                 DetectorPhase("Unused (tsc)", phase_unused, detector_ids=("unused",)),
-                # knip is an npx-launched external tool with a hard 120 s
-                # subprocess ceiling (`knip_adapter._run_knip`), so it belongs
-                # with the other tool phases that a fast scan may skip
-                # (Duplicates, Boilerplate duplication, next lint). Declared
-                # unskippable, `--skip-slow`/`--profile ci` paid that ceiling
-                # while stdout reported "Fast scan — slow phases ... skipped".
                 DetectorPhase(
                     "Dead exports",
                     phase_exports,
@@ -265,9 +245,6 @@ class TypeScriptConfig(LangConfig):
                 ),
                 *framework_phases("typescript"),
                 detector_phase_security(),
-                # After the shared Security phase on purpose: it contributes no
-                # potential, so it must never be the phase that lands last and
-                # overwrites the "security" denominator with dict.update.
                 DetectorPhase(
                     "SQL security", phase_sql_security, detector_ids=("security",)
                 ),

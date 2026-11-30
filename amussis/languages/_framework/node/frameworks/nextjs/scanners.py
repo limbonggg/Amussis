@@ -21,8 +21,6 @@ from .info import NextjsFrameworkInfo
 
 logger = logging.getLogger(__name__)
 
-# Test/story/mock files live beside App Router modules but are never bundled
-# by Next.js, so directive rules ('use client' etc.) don't apply to them.
 _NON_MODULE_MARKERS = (".test.", ".spec.", ".stories.", "/__tests__/", "/__mocks__/")
 
 
@@ -59,7 +57,6 @@ _NEXTJS_SERVER_ONLY_IMPORTS: set[str] = {
     "server-only",
 }
 
-# Heuristic list (not exhaustive). These are commonly invalid in client bundles.
 _NODE_BUILTIN_MODULES: set[str] = {
     "assert",
     "buffer",
@@ -114,9 +111,6 @@ _INVALID_REACTY_MODULES_IN_ROUTE_CONTEXT: set[str] = {
     "next/script",
 }
 
-# NOTE: `redirect()` and `permanentRedirect()` can be called from Client
-# Components during the render phase (not event handlers). We intentionally do
-# not flag those patterns here.
 _NEXT_NAV_SERVER_API_CALL_RE = re.compile(r"""\b(?P<api>notFound)\s*\(""")
 _ROUTE_HANDLER_HTTP_EXPORT_RE = re.compile(
     r"""\bexport\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b"""
@@ -130,7 +124,6 @@ _RUNTIME_EDGE_RE = re.compile(r"""\bexport\s+const\s+runtime\s*=\s*['"]edge['"]"
 def _has_use_server_directive_at_top(content: str) -> bool:
     first = _first_meaningful_line(content.splitlines())
     return bool(first and _USE_SERVER_LINE_RE.match(first))
-
 
 
 def _first_meaningful_line(lines: list[str]) -> str | None:
@@ -222,7 +215,6 @@ def _find_misplaced_module_use_server_directive(content: str) -> int | None:
                 continue
             in_prologue = False
 
-        # Top-level misplaced directive after code starts.
         if line == line.lstrip() and is_use_server:
             return idx
 
@@ -584,8 +576,6 @@ def scan_nextjs_use_server_in_client(
         if not _has_use_client_directive(content):
             continue
 
-        # Only module-level 'use server' directives are invalid in 'use client' modules.
-        # Inline server actions (e.g. inside a function body) are valid and should not be flagged.
         line_no = _find_misplaced_module_use_server_directive(content)
         if line_no is None:
             continue

@@ -25,11 +25,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Internal iteration helper
-# ---------------------------------------------------------------------------
-
-
 def _iter_issues(
     issues: Mapping[str, dict] | Iterable[dict],
 ) -> Iterable[tuple[str, dict]]:
@@ -45,11 +40,6 @@ def _iter_issues(
             yield str(index), issue
 
 
-# ---------------------------------------------------------------------------
-# Public helpers (formerly in integrity/review.py)
-# ---------------------------------------------------------------------------
-
-
 def is_subjective_review_open(issue: dict) -> bool:
     """Return True when a issue is an open subjective-review signal."""
     return issue.get("status") == "open" and is_assessment_request(issue)
@@ -62,7 +52,6 @@ def is_holistic_subjective_issue(issue: dict, *, issue_id: str = "") -> bool:
     holistic markers (backward compat) and the new dimension-level format.
     """
     candidate_id = str(issue.get("id") or issue_id or "")
-    # Legacy holistic markers
     if "::holistic_unreviewed" in candidate_id or "::holistic_stale" in candidate_id:
         return True
 
@@ -74,7 +63,6 @@ def is_holistic_subjective_issue(issue: dict, *, issue_id: str = "") -> bool:
     if detail.get("holistic"):
         return True
 
-    # Dimension-level issues are codebase-wide by nature
     if is_assessment_request(issue) and detail.get("dimension"):
         return True
 
@@ -114,8 +102,6 @@ def unassessed_subjective_dimensions(dim_scores: dict | None) -> list[str]:
     for name, info in dim_scores.items():
         data = coerce_mapping(info)
         detectors = coerce_mapping(data.get("detectors"))
-        # A malformed detector map cannot prove the dimension is subjective, so
-        # it is not reported as an unassessed placeholder.
         if "subjective_assessment" not in detectors:
             continue
         assessment_meta = coerce_mapping(detectors.get("subjective_assessment"))

@@ -37,17 +37,15 @@ from amussis.engine.contracts.zones import should_skip_detector_in_zone
 
 logger = logging.getLogger(__name__)
 
-# Plan-aware sort tiers (item_sort_key)
-_TIER_PLANNED = 0   # Items with explicit plan position
-_TIER_EXISTING = 1  # Known items, natural ranking
-_TIER_NEW = 2       # Newly discovered items
+_TIER_PLANNED = 0
+_TIER_EXISTING = 1
+_TIER_NEW = 2
 
-# Natural ranking groups (_natural_sort_key)
-_RANK_INITIAL_REVIEW = -3  # Unassessed subjective dimensions
-_RANK_WORKFLOW = -2         # Score checkpoints, create-plan
-_RANK_TRIAGE_STAGE = -1     # Epic triage workflow stages
-_RANK_CLUSTER = 0           # Auto-clustered issues
-_RANK_ISSUE = 1           # Individual issues + assessed subjective
+_RANK_INITIAL_REVIEW = -3
+_RANK_WORKFLOW = -2
+_RANK_TRIAGE_STAGE = -1
+_RANK_CLUSTER = 0
+_RANK_ISSUE = 1
 
 def _workflow_stage_index(item: WorkQueueItem) -> int:
     raw_index = item.get("stage_index")
@@ -78,7 +76,6 @@ def enrich_with_impact(
     breakdown = compute_health_breakdown(dimension_scores, score_key="strict")
     entries = breakdown.get("entries", [])
 
-    # Build lookup: normalized dimension name -> {per_point, headroom}
     dim_impact: dict[str, dict[str, float]] = {}
     for entry in entries:
         name = str(entry.get("name", "")).strip()
@@ -102,8 +99,6 @@ def _compute_item_impact(
     """Compute impact value for a single queue item."""
     kind = item.get("kind", "issue")
 
-    # Subjective items (synthetic dimensions or subjective issues):
-    # look up by detail.dimension_name
     if kind == "subjective_dimension" or item.get("is_subjective"):
         dim_name = detail_dict(item).get("dimension_name", "")
         entry = dim_impact.get(dim_name.lower())
@@ -111,7 +106,6 @@ def _compute_item_impact(
             return entry["per_point"] * entry["headroom"]
         return 0.0
 
-    # Mechanical issues: use detector -> dimension mapping
     detector = item.get("detector", "")
     if detector:
         dimension = get_dimension_for_detector(detector)
@@ -149,7 +143,6 @@ def build_issue_items(
         ):
             continue
 
-        # Evidence-only: skip issues below standalone confidence threshold
         detector = issue.get("detector", "")
         meta = DETECTORS.get(detector)
         if issue_id not in forced_ids and meta and meta.standalone_threshold:
@@ -198,22 +191,18 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
     """Compute natural (non-plan-aware) ranking for queue items."""
     kind = item.get("kind", "issue")
 
-    # Initial-review subjective items: highest priority
     if kind == "subjective_dimension" and item.get("initial_review"):
         return (_RANK_INITIAL_REVIEW, 0, subjective_score_value(item), item.get("id", ""))
 
-    # Triage stage items: stage order, blocked after unblocked
     if kind == "workflow_stage":
         blocked_penalty = 1 if item.get("is_blocked") else 0
         stage_index = _workflow_stage_index(item)
         return (_RANK_TRIAGE_STAGE, blocked_penalty, stage_index, item.get("id", ""))
 
-    # Workflow action items (e.g. create-plan)
     if kind == "workflow_action":
         return (_RANK_WORKFLOW, 0, 0, item.get("id", ""))
 
     if kind == "cluster":
-        # Clusters sort before individual issues, ordered by action type
         action_pri = ACTION_TYPE_PRIORITY.get(
             item.get("action_type", "manual_fix"), 3
         )
@@ -243,10 +232,6 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
         -impact,
         CONFIDENCE_ORDER.get(item.get("confidence", "low"), 9),
         -review_weight,
-        # ``detail`` is persisted input. A string or ``NaN`` raised
-        # ``ValueError``/``OverflowError`` here and took down every queue build,
-        # and a negative count ranked as if it were that many items. An
-        # unreadable count sorts as "no count" — a tiebreak, not a claim.
         -(coerce_count(detail.get("count")) or 0),
         item.get("id", ""),
     )
@@ -265,8 +250,6 @@ def item_sort_key(item: WorkQueueItem) -> tuple[Any, ...]:
 
     if plan_pos is not None:
         kind = item.get("kind", "issue")
-        # Triage stages: even when explicitly planned, maintain the
-        # blocked-before-unblocked invariant for correctness.
         if kind == "workflow_stage":
             blocked = 1 if item.get("is_blocked") else 0
             stage_idx = _workflow_stage_index(item)

@@ -252,8 +252,6 @@ def cmd_stage_sense_check(
 ) -> None:
     """Public entrypoint for sense-check stage recording."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         run_stage_sense_check(args, services=resolved_services)
 

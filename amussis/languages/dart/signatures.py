@@ -64,8 +64,6 @@ def _parameter_name(parameter) -> str | None:
         return name.text.decode()
     for child in parameter.named_children:
         if child.type == "identifier":
-            # Legacy function-typed parameters name the callback before its
-            # nested formal_parameter_list; inner argument names are not ours.
             return child.text.decode()
         if child.type in {"constructor_param", "super_formal_parameter"}:
             identifiers = [
@@ -108,8 +106,6 @@ def _declarations(root):
     pending = [root]
     while pending:
         node = pending.pop()
-        # A recovered ERROR subtree is not evidence of a declaration. Valid
-        # siblings remain useful even when unsupported syntax appears elsewhere.
         if node.type == "ERROR":
             continue
         if node.type in _SIGNATURE_TYPES and not node.has_error:

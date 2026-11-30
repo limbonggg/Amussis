@@ -43,8 +43,6 @@ def classify_params(
     for name in params:
         total = len(re.findall(rf"\b{re.escape(name)}\b", body))
         if total == 0:
-            # Unused param — not passthrough, not direct-use either.
-            # Count as direct (it's destructured, just unused).
             direct.append(name)
             continue
         pt_matches = len(re.findall(make_pattern(name), body))

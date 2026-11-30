@@ -88,9 +88,6 @@ from amussis.state_scoring import ScoreSnapshot, score_snapshot
 
 _WONTFIX_DECAY_SCANS_DEFAULT = 20
 
-# State keys the merge owns. Everything else in the document may be accumulated
-# in memory by the scan before the merge (review cache, language capabilities,
-# subjective reset) and has to be re-applied when the merge reloads from disk.
 _ISSUE_STATE_KEYS = frozenset({"work_items", "issues"})
 
 
@@ -179,8 +176,6 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
             runtime.state,
             runtime.state_path,
             subjective_integrity_target=target_strict_score_from_config(runtime.config),
-            # Second write of the scan transaction: the merge already rotated the
-            # backup to the pre-scan document, which is the copy worth keeping.
             rotate_backup=False,
         ),
     )
@@ -258,17 +253,12 @@ class ScanRuntime:
     effective_include_slow: bool
     zone_overrides: dict[str, object] | None
     reset_subjective_count: int = 0
-    # Subjective dimensions whose manual-override score expired during this
-    # scan's merge. Populated by merge_scan_results, reported by the scan
-    # output so the promised reset is visible where the score drops back.
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
     force_rescan: bool = False
     scan_diff: dict[str, object] | None = None
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
-    # Non-issue state as loaded, before this scan touched it. Empty for runtimes
-    # built by tests; then every non-issue key counts as accumulated.
     state_baseline: dict[str, Any] = field(default_factory=dict)
 
 
@@ -414,8 +404,6 @@ def _reset_subjective_assessments_for_scan_reset(
     return len(reset_keys)
 
 
-
-
 def _refuse_when_target_has_no_source_files(
     lang_config: Any, path: Path
 ) -> None:
@@ -466,21 +454,12 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     runtime = command_runtime(args)
     state_file = runtime.state_path
     state = runtime.state if isinstance(runtime.state, dict) else {}
-    # Snapshot before anything mutates it: the merge reloads state under the lock
-    # and re-applies whatever differs from this baseline.
     state_baseline = _scan_state_baseline(state)
     ensure_state_defaults(state)
     reset_script_import_caches(str(path))
     config = runtime.config if isinstance(runtime.config, dict) else {}
     lang_config = resolve_lang(args)
     if lang_config is None:
-        # Refuse here rather than downstream: with no language, every later
-        # stage invents one.  ``engine.planning.scan._resolve_lang`` used to
-        # fall back to ``available_langs()[0]`` — alphabetically ``bash`` — so a
-        # directory holding only a ``package.json`` was scanned as a bash
-        # project, found no files, and reported 0.0/100 from 20 subjective
-        # placeholders.  Naming no language is honest; naming the wrong one
-        # scores code that was never read.
         raise ScanTargetUnscannableError(
             f"Could not detect a language under {path}: no source files of any "
             "supported language were found.\n"
@@ -489,9 +468,6 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
             "project root.\n"
             f"Available: {', '.join(available_langs())}"
         )
-    # A marker names a language; it does not prove the language has files here.
-    # Checked before the subjective reset so a refused target cannot mutate
-    # state on its way out.
     _refuse_when_target_has_no_source_files(lang_config, path)
     reset_subjective_count = 0
     if getattr(args, "reset_subjective", False):
@@ -549,7 +525,6 @@ def _augment_with_stale_exclusion_issues(
     augmented = list(issues)
     augmented.extend(stale)
     for stale_issue in stale:
-        # The summary embeds the excluded directory name, which is a repo path.
         print(colorize(f"  ℹ {safe_display(stale_issue['summary'], limit=0)}", "dim"))
     return augmented
 
@@ -590,9 +565,6 @@ def run_scan_generation(
 ) -> tuple[list[dict[str, Any]], dict[str, object], dict[str, object] | None]:
     """Run detector pipeline and return issues, potentials, and codebase metrics."""
     enable_file_cache()
-    # Bind the tree this scan actually reads. Containment in the parse cache
-    # is enforced against it, so a scan of a tmp-dir fixture run from a
-    # different CWD cannot refuse every file as "outside the project root".
     enable_parse_cache(root=runtime.path)
     try:
         issues, potentials = generate_plan_issues(
@@ -651,8 +623,6 @@ def merge_scan_results(
 
     def _merge(state: StateModel) -> ScanMergeResult:
         _carry_scan_accumulated_state(runtime, state)
-        # Adopt the authoritative document: everything downstream (post-scan plan
-        # reconciliation, reporting, narrative) reads ``runtime.state``.
         runtime.state = state
 
         scan_path_rel = rel(str(runtime.path))
@@ -674,8 +644,6 @@ def merge_scan_results(
 
         runtime.prev_last_scan = str(runtime.state.get("last_scan", "") or "") or None
 
-        # Expire manual-override scores before merge_scan scores the document:
-        # the importer promised they reset on the next scan.
         runtime.expired_provisional_keys = _expire_provisional_overrides(
             runtime.state,
             now=utc_now(),
@@ -714,9 +682,6 @@ def merge_scan_results(
         )
         runtime.scan_diff = diff
         runtime.prev_dim_scores = prev_dim_scores
-        # Persist the raw merge before plan reconciliation so reopens and
-        # resolution evidence survive even if reconciliation rewrites the state.
-        # This is the transaction's first write, so it owns the backup rotation.
         save_state(
             runtime.state,
             runtime.state_path,

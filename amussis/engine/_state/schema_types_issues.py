@@ -19,56 +19,12 @@ class WorkItem(TypedDict):
     tier: int
     confidence: str
     summary: str
-    # Known detail shapes per detector/work item (non-exhaustive, for reference):
-    #
-    # structural:      {loc, complexity_score?, complexity_signals?: list[str],
-    #                   name? (god class), ...god_class_metrics}
-    # smells:          {smell_id, severity, count, lines: list[int]}
-    # dupes:           {fn_a: dict, fn_b: dict, similarity, kind, cluster_size,
-    #                   cluster: list}
-    # coupling:        {target, tool?, direction, sole_tool?, importer_count?,
-    #                   loc?, source_tool?, target_tool?}
-    # single_use:      {loc, sole_importer}
-    # orphaned:        {loc}
-    # facade:          {loc, importers, imports_from: list[str], kind}
-    # review:          {holistic?: bool, dimension?, related_files?: list[str],
-    #                   suggestion?, evidence?: list[str], investigation?,
-    #                   merged_at?}
-    # review_coverage: {reason, loc?, age_days?, old_files?, new_files?}
-    # security:        {kind, severity, line, content, remediation}
-    # test_coverage:   {kind, loc?, importer_count?, loc_weight?,
-    #                   test_file?, test_functions?, assertions?, mocks?,
-    #                   snapshots?}
-    # props:           {passthrough entry fields minus "file"}
-    # subjective_assessment (synthetic): {dimension_name, dimension, failing,
-    #                   strict_score, open_review_issues?}
-    # workflow (synthetic): {stage?, strict?, plan_start_strict?, delta?,
-    #                   total_review_issues?, explanation?}
     detail: dict[str, Any]
     status: Status
     note: str | None
     first_seen: str
     last_seen: str
     resolved_at: str | None
-    # Why a resolved issue resolved. For `auto_resolved`, when the tool
-    # established it directly: "file_deleted", "zone_policy" or "excluded" (the
-    # three members of
-    # ``_scoring.policy.core.VERIFIED_RESOLUTION_KINDS``, which is what exempts a
-    # record from strict).  A file dropped by a scan-time-only exclusion is
-    # stamped "scan_excluded" instead: the merge still establishes the scope
-    # fact, but nothing attested the finding's resolution, so strict keeps
-    # charging it.  That stamp is not final: a later merge promotes a stranded
-    # record to "excluded" once the operator attests a pattern covering its
-    # file.  Absent or None means the finding merely stopped appearing,
-    # which strict still counts.
-    #
-    # For a finding a person resolved by hand (`fixed`/`false_positive`) the
-    # field records what the scan observed about that disposition:
-    # "scan_corroborated" when a confirmed detector covered the file and did
-    # not re-report the finding (paired with
-    # ``resolution_attestation.scan_verified``), "scan_out_of_scope" when a
-    # narrowed scan never looked at the file. Only the first is evidence:
-    # `verified_strict` charges the disposition until it gets that kind.
     resolution_kind: NotRequired[str | None]
     reopen_count: int
     suppressed: NotRequired[bool]
@@ -79,8 +35,6 @@ class WorkItem(TypedDict):
     zone: NotRequired[str]
 
 
-# Legacy type alias retained while the codebase finishes moving to
-# work-item-first naming.
 Issue = WorkItem
 
 
@@ -124,16 +78,8 @@ class DimensionScore(TypedDict, total=False):
     failing: int
     tier: int
     carried_forward: bool
-    # The machine-readable counterpart to ``carried_forward``: a stable token
-    # (``"carried_forward"``) that a reader can compare against instead of
-    # trusting a boolean's truthiness. Both are written together by
-    # ``engine._scoring.state_integration._carried_forward_dimension`` and
-    # neither is present on a dimension this scan measured.
     status: str
     detectors: dict[str, Any]
-    # The strict channel's own count/payload: strict failures count wontfix and
-    # auto_resolved findings that ``failing``/``detectors`` do not, so the two
-    # cannot be derived from each other.
     strict_failing: int
     strict_detectors: dict[str, Any]
     coverage_status: str

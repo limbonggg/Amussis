@@ -23,7 +23,6 @@ _LIBRARY_IN_FN_CHECK_ID = "library_in_function"
 _LOWERCASE_EXT_CHECK_ID = "lowercase_r_extension"
 _UNNECESSARY_RETURN_CHECK_ID = "unnecessary_return"
 
-# Tree-sitter availability check
 _TS_AVAILABLE = False
 try:
     from amussis.languages._framework.treesitter import R_SPEC, is_available
@@ -153,13 +152,11 @@ def _detect_library_in_function(
             return
         source, tree = cached
 
-        # R function query captures function body as @body
         from tree_sitter import Query, QueryCursor
         fn_query = Query(language, R_SPEC.function_query)
         cursor = QueryCursor(fn_query)
         fn_matches = cursor.matches(tree.root_node)
 
-        # Track seen lines to avoid duplicates in nested functions
         seen_lines: set[int] = set()
 
         for _pattern_idx, captures in fn_matches:
@@ -168,7 +165,6 @@ def _detect_library_in_function(
                 continue
             body_node = body_node[0] if isinstance(body_node, list) else body_node
 
-            # Walk the function body looking for library/require calls
             _find_library_calls_in_node(body_node, source, filepath, raw_content, smell_counts, seen_lines)
 
     except Exception as exc:
@@ -182,7 +178,6 @@ def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content:
     while stack:
         current = stack.pop()
         
-        # Check if this is a call to library() or require()
         if current.type == "call":
             fn_child = current.child_by_field_name("function")
             if fn_child and fn_child.type == "identifier":
@@ -191,7 +186,6 @@ def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content:
                     fn_name = fn_name.decode("utf-8", errors="replace")
                 if fn_name in ("library", "require"):
                     line = current.start_point[0] + 1
-                    # Deduplicate by line number (nested functions can cause duplicates)
                     if line not in seen_lines:
                         seen_lines.add(line)
                         smell_counts[_LIBRARY_IN_FN_CHECK_ID].append(
@@ -202,7 +196,6 @@ def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content:
                             }
                         )
         
-        # Recurse into children
         for child in current.children:
             stack.append(child)
 
@@ -219,20 +212,16 @@ def _detect_library_in_function_fallback(
     Only braces that appear after 'function(' on the same line or shortly after
     are considered function body braces.
     """
-    # Join content to handle multi-line function definitions
     content = stripped_content
     
-    # Find all function definitions and their brace scopes
-    fn_ranges: list[tuple[int, int]] = []  # (start_pos, end_pos) in content
+    fn_ranges: list[tuple[int, int]] = []
     
     for match in _FUNCTION_DEF_RE.finditer(content):
         start = match.start()
-        # Find the opening brace of the function body
         brace_start = content.find("{", start)
         if brace_start == -1:
             continue
         
-        # Find matching closing brace
         depth = 1
         pos = brace_start + 1
         while pos < len(content) and depth > 0:
@@ -244,7 +233,6 @@ def _detect_library_in_function_fallback(
         
         fn_ranges.append((brace_start, pos))
     
-    # Check each library/require call to see if it's inside a function
     for match in _LIBRARY_IN_FN_RE.finditer(content):
         pos = match.start()
         for start, end in fn_ranges:
@@ -291,9 +279,8 @@ def _detect_unnecessary_return(
         return
 
     lines = stripped_content.splitlines()
-    # Track function depth and last non-empty line of each function
     fn_depth = 0
-    last_non_empty: dict[int, int] = {}  # depth -> line number
+    last_non_empty: dict[int, int] = {}
 
     for i, line in enumerate(lines):
         stripped = line.strip()
@@ -306,7 +293,6 @@ def _detect_unnecessary_return(
         elif opens < 0:
             for _ in range(-opens):
                 if fn_depth > 0:
-                    # Check if last non-empty line was return()
                     last_line = last_non_empty.get(fn_depth, -1)
                     if last_line >= 0:
                         last_stripped = lines[last_line].strip()

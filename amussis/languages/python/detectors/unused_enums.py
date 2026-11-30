@@ -22,10 +22,9 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
     Returns ``(entries, total_files_checked)``.
     Each entry has: file, name, line, member_count.
     """
-    # Phase 1: collect enum definitions per file.
     files = find_py_files(path)
-    enum_defs: dict[str, list[dict]] = {}  # filepath → [{name, line, member_count}]
-    imports_by_file: dict[str, set[str]] = {}  # filepath → {imported names}
+    enum_defs: dict[str, list[dict]] = {}
+    imports_by_file: dict[str, set[str]] = {}
 
     for filepath in files:
         try:
@@ -40,7 +39,6 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
             logger.debug("Skipping unparsable python source %s: %s", filepath, exc)
             continue
 
-        # Collect enum definitions in this file.
         file_enums: list[dict] = []
         for node in walk_nodes(tree):
             if not isinstance(node, ast.ClassDef):
@@ -67,7 +65,6 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
         if file_enums:
             enum_defs[filepath] = file_enums
 
-        # Collect all imported names from this file.
         imported: set[str] = set()
         for node in walk_nodes(tree):
             if isinstance(node, ast.ImportFrom):
@@ -81,8 +78,7 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
     if not enum_defs:
         return [], len(files)
 
-    # Phase 2: check which enums are imported by at least one *other* file.
-    all_enum_names: dict[str, list[str]] = {}  # enum_name → [defining_files]
+    all_enum_names: dict[str, list[str]] = {}
     for filepath, defs in enum_defs.items():
         for d in defs:
             all_enum_names.setdefault(d["name"], []).append(filepath)
@@ -93,12 +89,8 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
             if name in all_enum_names and filepath not in all_enum_names[name]:
                 externally_imported.add(name)
 
-    # Phase 3: report enums with zero external imports.
     entries: list[dict] = []
     for filepath, defs in enum_defs.items():
-        # ``filepath`` is a discovery key from find_py_files(), already stated
-        # relative to the project root — anchoring it at the CWD would escape
-        # the project whenever the scan is started from another directory.
         rpath = rel_to_project(filepath)
         for d in defs:
             if d["name"] not in externally_imported:

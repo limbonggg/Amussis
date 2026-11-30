@@ -102,10 +102,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if os.path.basename(dirname).lower() in ("tests", "test") and parent:
         candidates.append(os.path.join(parent, basename))
 
-    # Exact-path candidates win; they derive from the test's own directory and
-    # so do not depend on set iteration order. Scanning ``production_set`` by
-    # basename first let hash order choose a same-named file from an unrelated
-    # project directory.
     for c in candidates:
         if c in production_set:
             return c

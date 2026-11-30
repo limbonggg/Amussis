@@ -87,7 +87,6 @@ def _is_param_context(lines: list[str], line_idx: int) -> bool:
             elif ch == "(":
                 paren_depth -= 1
         if paren_depth < 0:
-            # Found unmatched ( — check if it belongs to a function/catch
             for check_idx in range(max(0, idx - 1), idx + 1):
                 prev = lines[check_idx].strip()
                 if re.search(
@@ -98,7 +97,7 @@ def _is_param_context(lines: list[str], line_idx: int) -> bool:
                     return True
                 if prev.endswith("("):
                     return True
-            return False  # Unmatched ( but not a function/catch context
+            return False
         if line.strip().endswith((";", "{")):
             break
     return False

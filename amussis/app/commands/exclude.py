@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import argparse
 
-# ``tests/commands/test_cmd_exclude.py`` monkeypatches ``state_mod.save_state``
-# through this module's namespace, so the import stays as its seam.
 from amussis import state as state_mod  # noqa: F401
 from amussis.app.commands.helpers.attestation import (
     JUDGMENT_ATTESTATION_ALTERNATIVES,
@@ -78,14 +76,6 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     runtime = command_runtime(args)
     config = runtime.config
 
-    # The write destination is checked before anything is marked, recorded or
-    # written: ``save_operator_config`` refuses an in-tree target
-    # itself, but by then the ``needs_rescan`` flag and the audit entry below
-    # are already on disk -- an operator who followed the
-    # ``AMUSSIS_OPERATOR_CONFIG`` advice would get a refusal *and* a
-    # project file claiming its scores are stale for a lever that never
-    # moved (reference/trust.md). Refusing here costs nothing the late check
-    # does not also catch: same predicate, same exception class, one policy.
     if operator_config_in_project():
         raise UsageError(
             f"could not write operator config: it resolves inside the tree being "
@@ -96,9 +86,6 @@ def cmd_exclude(args: argparse.Namespace) -> None:
 
     affected = _matching_open_issue_count(runtime.state, args.pattern)
 
-    # Audit first (see ``record_attested_lever``): a failed write below leaves
-    # a truthful record of an attested attempt, never a moved lever with no
-    # record of who authorised it.
     record_attested_lever(
         runtime.state_path,
         command="exclude",
@@ -107,19 +94,10 @@ def cmd_exclude(args: argparse.Namespace) -> None:
         affected=affected,
     )
 
-    # `exclude` is operator-scoped: it decides what the tool looks at, so it is
-    # persisted outside the scanned repository. `save_config` deliberately drops
-    # operator-scoped keys, so the pattern never reaches the project config --
-    # it is written here and nowhere else. The marker lands
-    # before the lever: a failed lever write then discloses staleness rather
-    # than hiding it, and a failed marker write leaves the lever unmoved.
     config["needs_rescan"] = True
     save_config_or_exit(config)
 
     def _add_pattern(current: dict) -> None:
-        # Runs against the authoritative document read under the
-        # operator-config lock: a concurrent ``config set`` between the
-        # staleness marker above and this write must survive.
         patterns = current.get("exclude")
         if not isinstance(patterns, list):
             patterns = []
@@ -130,7 +108,6 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     try:
         config_mod.mutate_operator_config(_add_pattern)
     except OperatorConfigInTreeError as exc:
-        # Operator-fixable by repointing the env var: usage (2), not failure (1).
         raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc

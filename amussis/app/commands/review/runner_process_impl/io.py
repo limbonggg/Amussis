@@ -19,14 +19,11 @@ from .types import _AttemptContext, _RunnerState
 
 logger = logging.getLogger(__name__)
 
-#: How long one terminate/kill escalation waits for the runner to disappear.
 _TERMINATE_GRACE_SECONDS = 3.0
 
-#: Runners started by any worker thread, so an interrupted run can stop them.
 _ACTIVE_RUNNER_PROCESSES: dict[int, subprocess.Popen[str]] = {}
 _ACTIVE_RUNNER_PROCESSES_LOCK = threading.Lock()
 
-# Windows has no SIGKILL, and process-group signalling is POSIX-only anyway.
 _SIG_TERM = getattr(signal, "SIGTERM", None)
 _SIG_KILL = getattr(signal, "SIGKILL", None)
 
@@ -54,7 +51,6 @@ def _output_file_has_json_payload(output_file: Path) -> bool:
     except (OSError, json.JSONDecodeError):
         return False
     return isinstance(payload, dict)
-
 
 
 def _live_stdout_text(log_text: str) -> str:
@@ -123,14 +119,8 @@ def extract_payload_from_log(
         payload = extract_fn(stdout_text)
         if payload is not None:
             return payload
-        # If the batch log has a concrete STDOUT section but it contains no parseable
-        # payload, do not fallback to parsing the whole log. Full logs include the
-        # prompt template (often with JSON examples), which can hide true STDERR failures.
         return None
 
-    # A live-only log interleaves status blocks between stdout chunks.  Rebuild the
-    # stdout stream before the parse so a payload split across ticks is still
-    # recoverable; otherwise the raw text would carry status lines inside the JSON.
     live_stdout = _live_stdout_text(log_text)
     if live_stdout:
         live_payload = extract_fn(live_stdout)
@@ -173,7 +163,7 @@ def _runner_process_group(process: subprocess.Popen[str]) -> int | None:
     which is this process and its shell job.
     """
     getpgid = getattr(os, "getpgid", None)
-    if getpgid is None:  # Windows
+    if getpgid is None:
         return None
     try:
         pgid = int(getpgid(process.pid))
@@ -269,7 +259,6 @@ def terminate_active_runner_processes(
         if process.poll() is None:
             processes.append(process)
         else:
-            # Exited on its own between spawn and sweep; drop the stale slot.
             _unregister_runner_process(process)
     if not processes:
         return 0
@@ -356,10 +345,6 @@ def _drain_stream(
             stream.close()
         except (OSError, ValueError) as exc:
             log_best_effort_failure(logger, "close review batch stream", exc)
-        # Exactly one EOF chunk per drain, whether or not any bytes arrived.
-        # ``cursor`` is advanced in lockstep with ``state.stdout_observer_cursor``
-        # inside the loop, so it can never prove "the stream ended" -- the end of
-        # the loop is the signal, not a cursor comparison.
         if stdout_text_observer is not None:
             try:
                 stdout_text_observer("")
@@ -439,7 +424,6 @@ def _ensure_live_log_file(ctx: _AttemptContext) -> None:
         pass
 
 
-
 def _truncate_live_log(log_file: Path) -> None:
     """Empty *log_file* in place, ignoring a file that does not exist yet."""
     try:
@@ -462,10 +446,6 @@ def _write_live_snapshot(state: _RunnerState, ctx: _AttemptContext) -> None:
     salvage the retry's payload.  A status block is written on *every* tick so
     ELAPSED keeps advancing while the runner is quiet, as it did before.
     """
-    # One lock covers cursor read -> append -> cursor commit, so the writer
-    # thread and the synchronous final snapshot cannot append chunks out of
-    # order.  Cursors advance only after a successful append, so a failed write
-    # does not permanently drop that tick's bytes.
     with state.lock:
         stdout_new = "".join(state.stdout_chunks[state.live_stdout_cursor :])
         stderr_new = "".join(state.stderr_chunks[state.live_stderr_cursor :])
@@ -530,9 +510,6 @@ def _check_stall(
     except OSError:
         current_signature = None
     if current_signature is None:
-        # No output file yet — the batch hasn't started writing.  Never
-        # declare a stall in this state; just carry forward the baseline
-        # timestamp so that once the file *does* appear, we start fresh.
         baseline = prev_stable if isinstance(prev_stable, int | float) else now
         return False, None, baseline
     if current_signature != prev_sig:
@@ -764,7 +741,6 @@ class RovodevJsonObjectScanner:
                     self._escape = False
                     return True
             index += 1
-        # Chunk ended mid-object; keep the cursor and the string state.
         self._in_string = in_string
         self._escape = escape
         return False

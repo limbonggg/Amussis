@@ -35,15 +35,6 @@ from ..runner_process_impl.io import (
 
 logger = logging.getLogger(__name__)
 
-#: How long an interrupted parallel run waits for its in-flight workers.
-#:
-#: Ctrl-C escalates before it waits: queued batches are cancelled so they never
-#: spawn a runner, and the runners already running are sent SIGTERM (to their
-#: process group), so a healthy worker returns in milliseconds.  The grace
-#: period only covers teardown slack (stream drains, log writes).  It exists so
-#: that a wedged worker can never pin the terminal for ``batch_timeout_seconds``
-#: (2 h by default) -- and it is a hard ceiling, because the workers are daemon
-#: threads and are abandoned once it expires.
 INTERRUPTED_SHUTDOWN_GRACE_SECONDS = 2.0
 
 
@@ -173,8 +164,6 @@ def _execute_parallel(
     pool = _DaemonBatchPool(max_workers)
     futures: dict = {}
     try:
-        # _queue_parallel_tasks only needs ``submit``; the pool is a drop-in
-        # replacement for the executor it is annotated with.
         futures = _queue_parallel_tasks(
             executor=cast(ThreadPoolExecutor, pool),
             indexes=indexes,

@@ -14,10 +14,6 @@ from amussis.engine._scoring.policy.core import (
 )
 from amussis.engine._state.schema import StateModel, work_items_of
 
-# ---------------------------------------------------------------------------
-# Protocol stubs for dependency-injected modules
-# ---------------------------------------------------------------------------
-
 
 class _StateMod(Protocol):
     def path_scoped_issues(
@@ -33,11 +29,6 @@ class _RegistryMod(Protocol):
     DETECTORS: dict[str, Any]
 
     def display_order(self) -> list[str]: ...
-
-
-# ---------------------------------------------------------------------------
-# Breakdown helpers (from scan_reporting_breakdown)
-# ---------------------------------------------------------------------------
 
 
 def dimension_bar(score: float, *, colorize_fn, bar_len: int = 15) -> str:
@@ -145,10 +136,6 @@ def _score_recipe_lines(
     mech_avg: float | None,
     subj_avg: float | None,
 ) -> list[str]:
-    # A pool average is a weighted mean of dimension scores, not a persisted
-    # score, so it arrives unrounded: a mechanical pool averaging
-    # 99.958333 printed "100.0%" for a pool with findings still open. One
-    # display rounding here covers every branch below.
     mech_disp = None if mech_avg is None else display_score(mech_avg)
     subj_disp = None if subj_avg is None else display_score(subj_avg)
     split, mode = _score_split_text(
@@ -158,7 +145,6 @@ def _score_recipe_lines(
     )
     if mode == "objective-only":
         lines = [f"overall = {split}"]
-        # An unreadable average is omitted, not printed as 0.0% or 100.0%.
         if mech_disp is not None:
             lines.append(f"Mechanical pool average: {mech_disp:.1f}%")
         return lines
@@ -167,8 +153,6 @@ def _score_recipe_lines(
             f"overall = {split}",
             f"Subjective pool average: {subj_disp:.1f}%",
         ]
-    # An unreadable mechanical average says so instead of raising: the split
-    # is the claim this line makes, and the average is only a caption.
     mech_text = "n/a" if mech_disp is None else f"{mech_disp:.1f}%"
     return [
         f"overall = {split}",
@@ -368,8 +352,6 @@ def show_score_model_breakdown(
     breakdown = scoring_mod.compute_health_breakdown(dim_scores)
     mech_frac = float(breakdown.get("mechanical_fraction", 1.0) or 0.0)
     subj_frac = float(breakdown.get("subjective_fraction", 0.0) or 0.0)
-    # ``0.0 or 100.0`` printed a perfect mechanical pool for a pool that
-    # averaged 0.0 — the "zero that scores clean" this module exists to avoid.
     mech_avg = coerce_number(breakdown.get("mechanical_avg"))
     subj_avg_raw = breakdown.get("subjective_avg")
     subj_avg = float(subj_avg_raw) if isinstance(subj_avg_raw, int | float) else None
@@ -391,10 +373,6 @@ def show_score_model_breakdown(
         print(colorize_fn("    Biggest weighted drags:", "dim"))
         for entry in drags[:5]:
             name = str(entry.get("name", "unknown"))
-            # The drag and the pool share are point estimates of what fixing the
-            # dimension would gain, not a persisted score, so they keep their
-            # own precision. The score beside them IS the persisted score, and
-            # must display like every other copy of it.
             score = display_score(float(entry.get("score", 0.0) or 0.0))
             drag = float(entry.get("overall_drag", 0.0) or 0.0)
             pool = str(entry.get("pool", "unknown"))
@@ -435,9 +413,6 @@ def show_dimension_deltas(
     for name, old, new, _delta, old_s, new_s, _s_delta in sorted(
         moved, key=lambda item: item[3]
     ):
-        # One formatter for both channels: the delta string and its colour come
-        # from the same two endpoints the row prints. A row whose health channel
-        # did not move shows no health delta — it is here because strict moved.
         delta_str, color = format_score_delta(new, old)
         strict_str = _format_strict_delta(
             old_strict=old_s,
@@ -481,15 +456,9 @@ def show_low_dimension_hints(
 
     low = []
     for name, data in dim_scores.items():
-        # A persisted ``"x"`` raised TypeError on the comparison; an
-        # out-of-domain value cannot be ranked either. Both mean "no ranking",
-        # which is what an absent row already meant (nothing to flag).
         strict_raw = coerce_percent(data.get("strict", data.get("score")))
         if strict_raw is None:
             continue
-        # The ranking is on the score the reader sees, not the stored float:
-        # a 49.96 that displays as 50.0 is not below the bar, and listing it
-        # made the section contradict its own threshold.
         strict = display_score(strict_raw)
         if strict >= 50:
             continue
@@ -509,21 +478,12 @@ def show_low_dimension_hints(
     low.sort(key=lambda item: item[1])
     print(colorize_fn("  Needs attention:", "yellow"))
     for name, score, hint in low:
-        # Whole percent, truncated: ``:.0f`` turned a displayed 49.9 into "50%",
-        # a number that reads as passing the bar the row was listed for failing.
-        # Truncation can only understate the score, never mint the 100 the
-        # display layer exists to prevent.
         print(
             colorize_fn(
                 f"    {safe_display(name, limit=0)} ({int(score)}%) — {hint}", "yellow"
             )
         )
     print()
-
-
-# ---------------------------------------------------------------------------
-# Detector progress (from scan_reporting_progress)
-# ---------------------------------------------------------------------------
 
 
 def _collect_detector_progress(issues: dict[str, dict[str, Any]], *, narrative_mod) -> dict[str, dict[str, int]]:
@@ -566,10 +526,6 @@ def _render_detector_progress_row(
     total = data["total"]
     open_count = data["open"]
     addressed = total - open_count
-    # A display-time ratio, not a persisted score — which is exactly the case
-    # ``base.rounding`` was moved into ``base`` for: 9997 of 10000 addressed is
-    # ``round(...)`` 100, so the row read "100% ... 3 open". One decimal, so the
-    # percentage and the open count beside it tell the same story.
     pct = display_score(addressed / total * 100) if total else 100.0
     bar = _detector_progress_bar(
         pct=pct,

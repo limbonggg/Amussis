@@ -27,7 +27,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-# Per hook, how many failing files the report names before summarizing the rest.
 MAX_REPORTED_FILES = 5
 
 
@@ -35,13 +34,9 @@ MAX_REPORTED_FILES = 5
 class HookDegradationTracker:
     """Accumulated hook failures for one detector phase."""
 
-    #: lang name -> first bootstrap error message seen.
     load_failures: dict[str, str] = field(default_factory=dict)
-    #: lang name -> number of hook lookups that failed to load.
     load_failure_counts: dict[str, int] = field(default_factory=dict)
-    #: hook name -> first failing files (capped at ``MAX_REPORTED_FILES``).
     execution_failures: dict[str, list[str]] = field(default_factory=dict)
-    #: hook name -> total number of files whose hook call raised.
     execution_failure_counts: dict[str, int] = field(default_factory=dict)
 
     def note_load_failure(self, lang_name: str | None, error: str) -> None:

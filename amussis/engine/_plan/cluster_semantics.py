@@ -68,9 +68,6 @@ def infer_cluster_action_type(
 
     meta = DETECTORS.get(detector)
     if meta is not None:
-        # Legacy safeguard: a detector may be auto-fixable in principle, but
-        # if the stored action is not an autofix command, keep cluster handling
-        # conservative and render it as refactor work.
         if meta.action_type == ACTION_TYPE_AUTO_FIX and action and (
             not action.startswith("amussis autofix ")
             or "--dry-run" not in action
@@ -91,15 +88,12 @@ def infer_cluster_execution_policy(
     explicit = str(cluster.get("execution_policy") or "").strip()
     if explicit in VALID_EXECUTION_POLICIES:
         return explicit
-    # Registry auto_queue tag — primary path for new clusters.
-    # When the detector is known, the registry is authoritative.
     if cluster.get("auto") and detector:
         meta = DETECTORS.get(detector)
         if meta is not None:
             if meta.auto_queue:
                 return EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
             return EXECUTION_POLICY_PLANNED_ONLY
-    # String-sniffing fallback — handles old clusters without detector context.
     if (
         cluster.get("auto")
         and infer_cluster_action_type(cluster, detector=detector) == ACTION_TYPE_AUTO_FIX

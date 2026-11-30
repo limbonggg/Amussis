@@ -209,11 +209,9 @@ def merge_batch_results(
             coverage_values=coverage_values,
             evidence_density_values=evidence_density_values,
         )
-        # Collect dimension_judgment — each batch covers one dimension, no conflicts
         for dim_key, judgment in coerce_mapping(result.get("dimension_judgment")).items():
             if isinstance(judgment, dict) and dim_key not in merged_dimension_judgment:
                 merged_dimension_judgment[dim_key] = cast(BatchDimensionJudgmentPayload, judgment)
-        # Collect context_updates — each batch covers different dimensions, accumulate
         batch_ctx = result.get("context_updates")
         if isinstance(batch_ctx, dict):
             for dim_key, updates in batch_ctx.items():

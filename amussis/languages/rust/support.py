@@ -193,7 +193,6 @@ def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
     return "".join(result)
 
 
-
 def normalize_rust_body(body: str) -> str:
     """Normalize a Rust function body for duplicate detection."""
     stripped = strip_rust_comments(body)

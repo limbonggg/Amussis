@@ -9,7 +9,6 @@ from amussis.base.rounding import display_delta, display_score
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 
-
 def print_score_update(
     state: dict,
     prev: ScoreSnapshot,
@@ -33,8 +32,6 @@ def print_score_update(
     strict_s, strict_c = format_score_delta(new.strict, prev.strict)
     verified_s, verified_c = format_score_delta(new.verified, prev.verified)
 
-    # Displayed values, so the printed number is the one the delta was measured
-    # against: 99.96 never reads as a perfect 100.0 next to a small delta.
     overall_shown = display_score(new.overall)
     objective_shown = display_score(new.objective)
     strict_shown = display_score(new.strict)
@@ -47,9 +44,6 @@ def print_score_update(
         + colorize(f"  verified {verified_shown:.1f}/100{verified_s}", verified_c)
     )
 
-    # Score-drop reassurance after structural fixes. The test is on the
-    # *displayed* change: two values that both print 99.9 did not drop, and
-    # reassuring about an invisible drop reads as a bug in the tool.
     if display_delta(new.strict, prev.strict) < 0:
         print(colorize(
             "  Score dropped — this is normal after structural fixes. "
@@ -57,7 +51,6 @@ def print_score_update(
             "yellow",
         ))
 
-    # Always show strict target + next-command nudge
     if config is None:
         config = config_mod.load_config()
 
@@ -69,8 +62,6 @@ def print_strict_target_nudge(
     strict: float, target: float, *, show_next: bool = True,
 ) -> None:
     """Print a one-liner with strict→target and optional next-command nudge."""
-    # Gap derived from the displayed strict score, so the three numbers on the
-    # line agree: "Strict 99.9 (target: 100.0)" cannot also claim "reached!".
     strict_shown = display_score(strict)
     gap = round(target - strict_shown, 1)
     if gap > 0:

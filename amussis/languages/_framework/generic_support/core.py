@@ -108,10 +108,6 @@ def generic_lang(
         frameworks=frameworks,
     )
 
-    # Record the spec this plugin actually borrows, keyed on the plugin's own
-    # name. Identity matters here: a plugin reusing a foreign spec is invisible
-    # to a spec-name lookup. Tool labels are recorded after the framework
-    # phases are inserted, because those phases include external tools too.
     record_spec_ownership(name, ts_spec)
     phases = _build_generic_phases(
         tool_specs=tool_specs,
@@ -166,9 +162,6 @@ def generic_lang(
 
     tool_labels = [tool["label"] for tool in tool_specs]
     if frameworks:
-        # Framework specs contribute external-tool phases (e.g. "Next.js
-        # lint"); without these labels the report would call them custom
-        # detectors, and `langs` would list them as first-party.
         from amussis.languages._framework.frameworks.registry import (
             ensure_builtin_specs_loaded,
             list_framework_specs,
@@ -182,11 +175,6 @@ def generic_lang(
         )
     record_tool_labels(name, tool_labels)
 
-    # Set integration depth from what the plugin actually declares, not from a
-    # spec alone: a borrowed spec, a whole-graph dep builder, a hand-written
-    # detector, or a framework phase family are all deeper than "shallow". The
-    # upgrade never crosses into "full" -- that depth means hand-written phase
-    # families, which generic plugins do not ship.
     declares_deep_surface = (
         has_treesitter
         or dep_graph_fn is not empty_dep_graph
@@ -198,7 +186,6 @@ def generic_lang(
     else:
         cfg.integration_depth = opts.depth
 
-    # Register language-specific test coverage hooks if provided.
     if opts.test_coverage_module is not None:
         from amussis.languages._framework.registry.state import register_lang_hooks
 

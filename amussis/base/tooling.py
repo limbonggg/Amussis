@@ -43,12 +43,6 @@ def _compute_tool_hash_with_diagnostics(
     return digest.hexdigest()[:12], unreadable_files
 
 
-
-# Scan-session memo for compute_tool_hash.  Package sources are static during a
-# single scan, but --by-language merges once per language and each merge used to
-# rehash ~1600 files (~200 ms apiece).  The memo is scoped to one CLI scan
-# invocation; outside that scope every call recomputes so tests that patch
-# TOOL_DIR and mutate fixture files still observe fresh hashes.
 _TOOL_HASH_MEMO: dict[Path | None, str] = {}
 _TOOL_HASH_MEMO_DEPTH = 0
 

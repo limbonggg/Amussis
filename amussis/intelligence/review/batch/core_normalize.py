@@ -171,7 +171,6 @@ def _normalize_dimension_judgment_strengths(
             for item in strengths_raw[:5]
             if isinstance(item, str) and str(item).strip()
         ]
-    # Strengths are now optional — backfilled from positive context insights
     return []
 
 

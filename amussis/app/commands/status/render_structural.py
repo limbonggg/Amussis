@@ -51,9 +51,6 @@ def build_area_rows(
         weight = sum(issue["tier"] for issue in area_issues)
         rows.append(
             [
-                # The area is a repo path prefix, so it can carry control
-                # characters; clean it before the table pads the cell so a
-                # hostile name cannot clear the screen or forge a line.
                 safe_display(area, limit=0),
                 str(len(area_issues)),
                 f"T3:{t3} T4:{t4}",

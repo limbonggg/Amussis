@@ -744,8 +744,6 @@ def _holds_lock_guard_across_await(body: str, acquire_re: re.Pattern[str]) -> bo
         guard = match.groupdict().get("guard", "")
         acquire_offset = match.end()
 
-        # Determine the brace depth at the acquisition point so we can detect
-        # implicit drops when the enclosing block scope ends.
         acquire_depth = _brace_depth_at(body, acquire_offset)
 
         tail = body[acquire_offset:]
@@ -755,16 +753,12 @@ def _holds_lock_guard_across_await(body: str, acquire_re: re.Pattern[str]) -> bo
 
         before_await = tail[: await_match.start()]
 
-        # Explicit drop() call before the await → guard is released.
         if guard and re.search(
             rf"\b(?:drop|std::mem::drop)\s*\(\s*{re.escape(guard)}\s*\)",
             before_await,
         ):
             continue
 
-        # Implicit drop via block scope: if the brace depth drops below
-        # the acquisition depth before the await, the guard has been
-        # dropped by the closing brace of its enclosing block.
         if _scope_exits_before(before_await, acquire_depth):
             continue
 

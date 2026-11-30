@@ -44,11 +44,6 @@ from amussis.languages.cxx.review import (
 )
 from amussis.languages.cxx.treesitter import make_cxx_treesitter_phases
 
-# C/C++ borrows the shared AST phases across two grammars (C_SPEC/CPP_SPEC), so
-# the declaration is keyed on the spec objects themselves -- nothing registers a
-# spec under "cxx" for a name lookup to find. Unused imports are excluded
-# because ``make_cxx_treesitter_phases()`` builds only the AST-smells and
-# cohesion factories; no unused-imports phase is ever registered.
 declare_treesitter(
     "cxx",
     specs=(C_SPEC, CPP_SPEC),

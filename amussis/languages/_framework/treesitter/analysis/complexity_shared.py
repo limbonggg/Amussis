@@ -43,5 +43,4 @@ def _ensure_parser(
         cache["query"] = _make_query(lang, spec.function_query)
 
 
-
 __all__ = ["ComputeFn", "_ensure_parser"]

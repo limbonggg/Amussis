@@ -207,8 +207,6 @@ def _find_external_test_files(
             continue
         directory_exts = exts
         if directory.resolve().is_relative_to(path_root):
-            # In-scope tests using production extensions are already discovered.
-            # Different test languages still need the supplemental pass.
             directory_exts = tuple(ext for ext in exts if ext not in lang.extensions)
         if not directory_exts:
             continue

@@ -97,10 +97,6 @@ def _resolve_lang(
 
     detected = auto_detect_lang(project_root)
     if detected is None:
-        # Falling back to ``available_langs()[0]`` here would name a language
-        # the project has no files for: the run then scores an empty scan and
-        # reports it as the project's quality.  ``cmd_scan`` refuses earlier
-        # with an actionable message; this is the backstop for library callers.
         raise ValueError(
             f"could not detect a language under {project_root}: no source files "
             "of any supported language were found; pass an explicit lang"
@@ -114,10 +110,6 @@ def _build_zone_map(
     if not (lang.zone_rules and lang.file_finder):
         return
 
-    # ``file_finder`` yields project-root-relative discovery keys, and override
-    # keys are stored in that same space by ``amussis zone set``. Anchoring
-    # them at the CWD instead escapes the project (``../x/app/foo.py``) whenever
-    # the scan runs from a subdirectory, which silently drops every override.
     files = lang.file_finder(path)
     lang.zone_map = FileZoneMap(
         files, lang.zone_rules, rel_fn=rel_to_project, overrides=zone_overrides
@@ -163,11 +155,6 @@ def _run_phases(
             all_potentials.update(phase_potentials)
             issues.extend(phase_issues)
         except Exception as exc:  # noqa: BLE001 - isolation boundary, see below
-            # One detector's crash must not discard every other phase's
-            # findings: the scan still merges and persists, and the phase is
-            # reported as a coverage gap under every detector id it declared.
-            # Recording is synchronous so a sibling phase cannot corroborate
-            # absence for those ids before the merge guard sees them.
             record_phase_failure(lang, phase, exc)
             _stderr(
                 f"  [{idx}/{total}] {phase.label} FAILED: "
@@ -241,9 +228,6 @@ def _generate_issues_from_lang(
     try:
         prewarm_review_phase_detectors(path, lang, phases)
     except Exception as exc:  # noqa: BLE001 - prefetch is an optimization
-        # Starting the shared review detectors early only overlaps work: the
-        # phases run the same detectors synchronously, so nothing is missing
-        # from the result. Warn, and keep the scan alive.
         _stderr(
             f"  Phase prefetch unavailable: {_phase_failure_detail(exc)}", "yellow"
         )
@@ -253,8 +237,6 @@ def _generate_issues_from_lang(
         try:
             clear_review_phase_prefetch(lang)
         except Exception as exc:  # noqa: BLE001 - cleanup must not lose results
-            # The phases already ran; a cleanup fault must not discard their
-            # findings (nor replace an in-flight KeyboardInterrupt).
             _stderr(
                 f"  Phase cleanup failed: {_phase_failure_detail(exc)}", "yellow"
             )

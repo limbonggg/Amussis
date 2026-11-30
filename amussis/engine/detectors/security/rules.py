@@ -74,10 +74,6 @@ def make_security_entry(
     occurrence: str | None = None,
 ) -> dict[str, Any]:
     """Build a security issue entry dict."""
-    # ``filepath`` is a discovery key (or an absolute path) from the scan's file
-    # list. Its ID segment must be anchored at the project root: anchoring at
-    # the CWD would rewrite "app/x.py" as "../elsewhere/app/x.py" and churn the
-    # issue ID between runs started from different directories.
     rel_path = rel_to_project(filepath)
     name = f"security::{rule.check_id}::{rel_path}::{line}"
     if occurrence:

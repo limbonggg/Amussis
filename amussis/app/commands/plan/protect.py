@@ -51,13 +51,8 @@ from amussis.state_io import StateModel
 _PROTECT = "protect"
 _UNPROTECT = "unprotect"
 
-#: Past tense per action: the report names what the user asked for and what
-#: therefore did (or did not) happen.
 _PAST = {_PROTECT: "protected", _UNPROTECT: "unprotected"}
 
-#: ``protect`` resolves patterns exactly like ``plan skip``: the default open
-#: work items. ``unprotect`` must also reach an item the user has since
-#: resolved, so it resolves like ``plan unskip``.
 _PROTECT_STATUS_FILTER = "open"
 _UNPROTECT_STATUS_FILTER = "all"
 
@@ -70,11 +65,8 @@ class _ProtectionChange:
     changed: list[str]
     unchanged: list[str]
     ignored: list[str]
-    #: The record was unreadable and this write replaced it with a valid one.
     repaired: bool = False
-    #: Why the record was unreadable, for the repair message.
     detail: str | None = None
-    #: Unusable entries the corrupt record held, which no write can preserve.
     dropped: int = 0
 
 @dataclass(frozen=True)
@@ -85,9 +77,6 @@ class _Record:
     corrupt: bool
     detail: str | None
     dropped: int
-    #: The stored form is not the canonical one this writer produces: a
-    #: duplicate, an unsorted list, or a marker a readable record already
-    #: supersedes. Rewriting it is a normalization that loses nothing.
     needs_write: bool = False
 
 def _is_review_id(issue_id: str) -> bool:
@@ -131,9 +120,6 @@ def _salvage(plan: PlanModel) -> tuple[list[str], int]:
     usable = [
         entry for entry in raw if isinstance(entry, str) and entry.strip()
     ]
-    # Only unrepresentable entries are dropped; a duplicate is normalized away
-    # by ``_normalized_ids`` and loses nothing, so counting it as a loss would
-    # report data the user never lost.
     dropped = len(raw) - len(usable)
     return _normalized_ids(usable), dropped
 
@@ -292,8 +278,6 @@ def _report(action: str, change: _ProtectionChange) -> None:
             )
         )
     elif change.ignored:
-        # Something matched but nothing review-shaped was named: say so, or a
-        # typo in a detector name reads like a successful hold.
         print(colorize(f"  Nothing was {_PAST[action]}.", "yellow"))
     else:
         print(colorize("  No matching issues found.", "yellow"))
@@ -317,9 +301,6 @@ def _apply_protect(
     if not (change.changed or record.corrupt or record.needs_write):
         return change
     _write_record(plan, record.ids | set(change.changed))
-    # Same transaction, and after the record is written: a newly held id must
-    # not stay in an automation-owned container that can still surface it in
-    # ``next``. This reads the record back, so it must run on the repaired plan.
     clear_protected_triage_artifacts(plan, state)
     append_log_entry(plan, _PROTECT, issue_ids=change.changed, actor="user")
     return _with_repair(record, change)
@@ -331,8 +312,6 @@ def _apply_unprotect(
     change = _planned_change(state, plan, patterns, record.ids, action=_UNPROTECT)
     if not (change.changed or record.corrupt or record.needs_write):
         return change
-    # An empty list stays present: it is an explicit "protect nothing", and a
-    # well-formed list is what tells the reader the record is readable again.
     _write_record(plan, record.ids - set(change.changed))
     append_log_entry(plan, _UNPROTECT, issue_ids=change.changed, actor="user")
     return _with_repair(record, change)
@@ -350,17 +329,12 @@ def _run_protection(
     state_file = runtime.state_path
     plan_file = plan_path_for_state(state_file) if state_file is not None else None
 
-    # Read, decide, then write: a no-op must not rewrite the plan (saving bumps
-    # its ``updated`` stamp and rewrites the state file for nothing).
     plan = load_plan(plan_file)
     record = _read_record(plan)
     preview = _planned_change(runtime.state, plan, patterns, record.ids, action=action)
     repair_due = bool(record.corrupt or record.needs_write)
     matched = bool(preview.changed or preview.unchanged or preview.ignored)
     if not (matched or repair_due):
-        # Fail loudly like `plan unskip` (#674): a pattern resolving to
-        # nothing must not exit 0 — a typo reads exactly like a hold. A
-        # corrupt record is still repaired below on any invocation.
         raise UsageError(
             "No matching issues found for pattern(s): " + ", ".join(patterns)
         )
@@ -369,8 +343,6 @@ def _run_protection(
         return
 
     def _locked(state: StateModel, locked_plan: PlanModel) -> _ProtectionChange:
-        # Re-read against the locked documents: the preview was taken without
-        # the lock, so the authoritative record is the one inside the write.
         return mutate(state, locked_plan, patterns)
 
     change = plan_state_transaction(

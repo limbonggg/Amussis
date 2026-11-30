@@ -138,7 +138,6 @@ def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dic
 
     for f in files:
         parts = f["path"].split("/")
-        # Skip leading 'src/' since root is already 'src'
         if parts and parts[0] == "src":
             parts = parts[1:]
         node = root
@@ -156,7 +155,7 @@ def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dic
         node["children"][filename] = {
             "name": filename,
             "path": f["path"],
-            "loc": max(f["loc"], 1),  # D3 needs >0 values
+            "loc": max(f["loc"], 1),
             "fan_in": dep_entry.get("importer_count", 0),
             "fan_out": dep_entry.get("import_count", 0),
             "issues_total": len(file_issues),
@@ -164,14 +163,12 @@ def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dic
             "issue_summaries": [ff.get("summary", "") for ff in open_issues[:20]],
         }
 
-    # Convert children dicts to arrays (D3 format)
     def to_array(node: dict[str, Any]) -> None:
         if "children" in node and isinstance(node["children"], dict):
             children = list(node["children"].values())
             for child in children:
                 to_array(child)
             node["children"] = children
-            # Remove empty directories
             node["children"] = [
                 c
                 for c in node["children"]

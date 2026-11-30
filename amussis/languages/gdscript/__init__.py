@@ -34,9 +34,6 @@ from amussis.languages.gdscript.review import (
     module_patterns,
 )
 
-# Godot's own project templates and documentation use PascalCase directories,
-# so a Godot project's folders are `Scripts/`, `Scenes/`, `Tests/` far more
-# often than the lowercase spellings the shared rules assume.
 GDSCRIPT_ENTRY_PATTERNS = [
     "/main.gd",
     "/autoload/",
@@ -48,10 +45,6 @@ GDSCRIPT_ENTRY_PATTERNS = [
     "/Test/",
 ]
 
-# A Godot suite is a scene plus a script named for what it covers — `_tests.gd`,
-# `_test.gd`, or a `_suite.gd` — inside a tests directory. A leading `test_` is
-# a Python/JS convention and is deliberately absent: in Godot it reads as a
-# script that BUILDS a test scene, which is production code.
 GDSCRIPT_TEST_PATTERNS = [
     "/tests/",
     "/Tests/",

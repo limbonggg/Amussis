@@ -289,8 +289,6 @@ def print_skipped_validation_details(diff: dict[str, Any], *, colorize_fn) -> No
             parts.append(
                 f"missing {', '.join(safe_display(field) for field in missing_fields)}"
             )
-        # Errors are diagnostics that already embed sanitized names; strip any
-        # control characters without the name cap so the message stays complete.
         parts.extend(safe_display(error, limit=0) for error in validation_errors)
         print(
             colorize_fn(
@@ -316,8 +314,6 @@ def print_assessments_summary(state: StateModel, *, colorize_fn) -> None:
         f"{safe_display(coerce_mapping(value).get('score', '?'))}"
         for key, value in sorted(assessments.items())
     ]
-    # Fragments are already sanitized; the list cap (never the per-item cap)
-    # bounds the line so one payload cannot push the rest off the screen.
     print(
         colorize_fn(
             f"\n  Assessments: {format_name_list(parts, item_limit=0)}",

@@ -185,7 +185,6 @@ def _cmd_test_hermes() -> None:
         print(colorize('Hermes not enabled. Set "hermes_enabled": true in config.json', "yellow"))
         return
 
-    # Get current model
     info = _hermes_get("/sessions/_any")
     if "error" in info:
         print(colorize(f"Cannot reach Hermes: {info['error']}", "red"))
@@ -195,7 +194,6 @@ def _cmd_test_hermes() -> None:
     original_provider = info.get("provider", "unknown")
     print(f"  Current model: {original_provider}:{original_model}")
 
-    # Pick a random test model
     test_models = [
         ("openrouter", "google/gemini-2.5-flash"),
         ("openrouter", "meta-llama/llama-4-scout"),
@@ -203,7 +201,6 @@ def _cmd_test_hermes() -> None:
     ]
     test_provider, test_model = random.choice(test_models)
 
-    # Switch to test model
     print(f"  Switching to: {test_provider}:{test_model}")
     result = _hermes_send_message(f"/model {test_provider}:{test_model}", mode="queue")
     if not result.get("success"):
@@ -211,7 +208,6 @@ def _cmd_test_hermes() -> None:
         return
     print(colorize("  ✓ Switch command sent", "green"))
 
-    # Wait a moment, then switch back
     time.sleep(2)
     print(f"  Switching back to: {original_provider}:{original_model}")
     result = _hermes_send_message(f"/model {original_provider}:{original_model}", mode="queue")

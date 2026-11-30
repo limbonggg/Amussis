@@ -57,20 +57,11 @@ def resolve_command_argv(cmd: str) -> list[str]:
     except ValueError:
         return _shell_argv(cmd)
     if os.name == "nt":
-        # Non-POSIX splitting keeps surrounding quotes inside the token, so
-        # callers that quote a path with shlex.quote (POSIX single quotes) or
-        # with double quotes would hand the quote characters to the tool as
-        # part of the argument. Strip both forms; Windows command lines quote
-        # with double quotes and shlex.quote produces single ones.
         argv = [
             arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "\"'" else arg
             for arg in argv
         ]
         if argv:
-            # Resolve Windows shims (npx.CMD, yarn.CMD, ...) to their full
-            # path: subprocess.run(shell=False) does not perform PATHEXT
-            # lookup, so a bare "npx" would raise FileNotFoundError even
-            # when the shim is on PATH (#714).
             resolved = shutil.which(argv[0])
             if resolved:
                 argv = [resolved, *argv[1:]]
@@ -121,10 +112,6 @@ def run_tool_result(
             cwd=str(path),
             capture_output=True,
             text=True,
-            # Linters emit UTF-8 regardless of platform. Without an explicit
-            # encoding, text mode decodes with the locale codec, which raises
-            # UnicodeDecodeError on a non-ASCII byte (cp1252 on Windows) and
-            # kills the reader thread mid-scan.
             encoding="utf-8",
             errors="replace",
             timeout=120,
@@ -145,10 +132,6 @@ def run_tool_result(
         )
     stdout = result.stdout or ""
     stderr = result.stderr or ""
-    # Parse stdout when it has content (structured JSON tools always write
-    # there).  Fall back to combined stdout+stderr only when stdout is empty,
-    # so that tools which emit diagnostics to stderr don't corrupt the JSON
-    # parse input while still being treated as "no output" when truly silent.
     parse_input = stdout if stdout.strip() else (stdout + stderr)
     combined = stdout + stderr
     if not combined.strip():
@@ -169,9 +152,6 @@ def run_tool_result(
         parsed = parser(parse_input, path)
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
-        # The raw decode error ("could not decode JSON") hides the real cause,
-        # which is in the tool's own output (a missing config file, a bad flag).
-        # Name it, bounded the same way `tool_failed_unparsed_output` does.
         preview = _output_preview(combined)
         return ToolRunResult(
             entries=[],
@@ -235,9 +215,6 @@ def run_tool_result(
             meta=meta,
             returncode=result.returncode,
         )
-    # External tools discover their own files and may ignore our exclusions.
-    # Filter only after validating parsed output: a nonzero lint result whose
-    # diagnostics are all excluded is still a successful, empty detector run.
     exclusions = get_exclusions()
     if exclusions:
         parsed_entries = [

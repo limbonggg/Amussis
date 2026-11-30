@@ -60,8 +60,6 @@ def _render_judgment(state: dict, dimension_key: str) -> None:
     if not isinstance(judgment, dict):
         return
 
-    # The judgment is reviewer-authored prose: each value is sanitised inline so
-    # a newline inside one field cannot start a line that mimics tool output.
     score_rationale = judgment.get("score_rationale", "")
     if score_rationale:
         print(
@@ -165,8 +163,6 @@ def _load_dimension_issues(
 def _render_no_matches(entity, pattern, status_filter, narrative, state, config):
     """Handle no-issues case for normal and subjective views."""
     if not pattern and entity.kind == "file_or_pattern" and status_filter == "open":
-        # Chronic view with no pattern: the selection rule is reopen_count,
-        # not a pattern, so there is no pattern to echo back.
         print(
             colorize(
                 "No chronic reopeners. An issue becomes chronic after it is "

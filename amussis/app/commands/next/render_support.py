@@ -332,11 +332,6 @@ def show_empty_queue(
         return True
     view_total = queue.get("total") or 0
     if view_total:
-        # An empty *page* is not an empty queue. ``--count`` sliced the visible
-        # items down to nothing while the work remains, and the header above
-        # already printed "Queue: 0 of N items" — so neither "Queue cleared!"
-        # (with its finalize-your-score footer) nor "Nothing to do!" may claim
-        # completion here. Both are what an agent's poll loop reads as done.
         item_word = "item" if view_total == 1 else "items"
         print(colorize(
             f"\n  Nothing shown: this page is empty, but the queue still has "
@@ -349,12 +344,6 @@ def show_empty_queue(
         ))
         return True
     if plan_start_strict is not None and strict is not None:
-        # Reached only when the view holds no items at all: the empty-page case
-        # above returns first whenever ``queue["total"]`` is non-zero, so
-        # "Queue cleared!" is a completion claim this queue has earned rather
-        # than one a truncation handed it. Both sides displayed, so the delta
-        # between the printed numbers is the delta the reader can check:
-        # 99.96 → 99.94 shows no phantom -0.1.
         frozen_shown = display_score(float(plan_start_strict))
         live_shown = display_score(float(strict))
         delta = format_plan_delta(live_shown, frozen_shown)

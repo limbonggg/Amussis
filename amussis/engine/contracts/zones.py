@@ -36,13 +36,10 @@ class Zone(str, Enum):
     VENDOR = "vendor"
 
 
-# Zones excluded from the health score
 EXCLUDED_ZONES = {Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR}
 
-# String values for quick lookup in scoring (issues store zone as string)
 EXCLUDED_ZONE_VALUES = {z.value for z in EXCLUDED_ZONES}
 
-# Shared review filtering sets (enum-backed to keep comparisons type-safe).
 REVIEW_SELECTION_EXCLUDED_ZONES = frozenset({Zone.TEST, Zone.GENERATED, Zone.VENDOR})
 REVIEW_COVERAGE_EXCLUDED_ZONES = frozenset(
     {Zone.TEST, Zone.GENERATED, Zone.VENDOR, Zone.CONFIG, Zone.SCRIPT}
@@ -98,34 +95,25 @@ def _match_pattern(rel_path: str, pattern: str) -> bool:
     if "*" in pattern:
         return fnmatch(rel_path, pattern)
 
-    # Directory pattern: "/dir/" → substring on padded path
     if pattern.startswith("/") and pattern.endswith("/"):
         return pattern in ("/" + rel_path + "/")
 
-    # Suffix/extension pattern: starts with "." → contains on basename
     if pattern.startswith("."):
         return pattern in basename
 
-    # Prefix pattern: ends with "_" → basename starts-with
     if pattern.endswith("_"):
         return basename.startswith(pattern)
 
-    # Suffix pattern: starts with "_" → basename ends-with (_test.py, _pb2.py)
     if pattern.startswith("_"):
         return basename.endswith(pattern)
 
-    # Exact basename: has a proper file extension (1-5 chars after last dot),
-    # no "/" → exact basename match (config.py, setup.py, conftest.py)
     if "/" not in pattern and "." in pattern:
         ext = pattern.rsplit(".", 1)[-1]
         if ext and len(ext) <= 5 and ext.isalnum():
             return basename == pattern
 
-    # Fallback: substring on full path (vite.config, tsconfig, eslint, etc.)
     return pattern in rel_path
 
-
-# ── Common zone rules (shared across languages) ──────────
 
 COMMON_ZONE_RULES = [
     ZoneRule(Zone.VENDOR, ["/vendor/", "/third_party/", "/vendored/"]),
@@ -341,9 +329,6 @@ class FileZoneMap:
         return list(self._map.items())
 
 
-# ── Zone detection policies ────────────────────────────────
-
-
 @dataclass
 class ZonePolicy:
     """Per-zone detection policy.
@@ -400,14 +385,9 @@ def zone_removes_findings(zone: Zone) -> bool:
     return bool(policy.skip_detectors or policy.exclude_from_score)
 
 
-#: Zone values whose policy removes findings, derived from ``ZONE_POLICIES`` at
-#: import time -- never spelled out.  Today: every zone but ``production``.
 FINDING_REMOVING_ZONE_VALUES: frozenset[str] = frozenset(
     z.value for z in ZONE_POLICIES if zone_removes_findings(z)
 )
-
-
-# ── Helpers for phase runners ─────────────────────────────
 
 
 def adjust_potential(zone_map, total: int) -> int:

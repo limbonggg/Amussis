@@ -75,9 +75,6 @@ def validate_requested_dimensions(
         return
     valid = scored_dimensions_for_lang(lang_name)
     if not valid:
-        # Reachable only for a blank or non-str language name: an unknown
-        # name still resolves to the shared base dimension set, so this
-        # guard fires exactly when there is no language to validate against.
         return
     valid_set = {normalize_dimension_name(dim) for dim in valid}
     invalid = sorted(

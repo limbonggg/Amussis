@@ -15,7 +15,6 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
 
-# ESM import syntax is shared with TypeScript.
 JS_IMPORT_RE = re.compile(
     r"""(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)(?:type\s+)?['\"]([^'\"]+)['\"]""",
     re.MULTILINE,
@@ -214,7 +213,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
 
     candidates: list[str] = []
 
-    # Strip .test. / .spec. markers to derive the source basename.
     for pattern in (".test.", ".spec."):
         if pattern in basename:
             src = basename.replace(pattern, ".")
@@ -222,16 +220,12 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
             if parent:
                 candidates.append(os.path.join(parent, src))
 
-    # Walk up through __tests__ and any intermediate dirs (unit/, integration/).
-    # e.g. src/__tests__/unit/utils/foo.test.mjs -> src/utils/foo.mjs
     parts = Path(test_path).parts
     if "__tests__" in parts:
         tests_idx = parts.index("__tests__")
         prefix = os.path.join(*parts[:tests_idx]) if tests_idx > 0 else ""
-        # Subdirectories after __tests__ that are category names, not source mirrors.
         _CATEGORY_DIRS = {"unit", "integration", "e2e", "functional", "smoke"}
         suffix_parts = list(parts[tests_idx + 1 :])
-        # Strip leading category dirs.
         while suffix_parts and suffix_parts[0] in _CATEGORY_DIRS:
             suffix_parts.pop(0)
         if suffix_parts:
@@ -247,10 +241,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if dir_basename == "__tests__" and parent:
         candidates.append(os.path.join(parent, basename))
 
-    # Exact-path candidates win: they derive from the test's own directory and
-    # so do not depend on set iteration order. Matching by basename first (as
-    # this function used to) let hash order pick a same-named file from an
-    # unrelated directory, so the reported untested set changed between runs.
     for c in candidates:
         if c in production_set:
             return c

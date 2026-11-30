@@ -85,12 +85,6 @@ examples:
   amussis scan --force-resolve""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    # The global ``--lang`` only parsed BEFORE the subcommand, so the natural
-    # spelling (``amussis scan --lang python``) exited 2 with
-    # "unrecognized arguments" while the help advertised the flag.  This copy
-    # has the same dest and the same meaning; ``default=SUPPRESS`` keeps the
-    # global value when the flag is given before the subcommand instead of
-    # overwriting it with the subparser's default.
     p_scan.add_argument(
         "--lang",
         type=str,
@@ -375,9 +369,6 @@ examples:
 
 
 def _add_suppress_parser(sub) -> None:
-    # Imported here so the CLI does not pull the work-queue chain into every
-    # invocation's import graph (same reason as the triage parser's
-    # ``MIN_ATTESTATION_LEN`` import).
     from amussis.engine.work_queue import (  # noqa: PLC0415
         ATTEST_EXAMPLE,
     )
@@ -410,8 +401,6 @@ def _add_suppress_parser(sub) -> None:
 
 
 def _add_exclude_parser(sub) -> None:
-    # Imported here so the CLI does not pull the work-queue chain into every
-    # invocation's import graph (same reason as `_add_suppress_parser`).
     from amussis.engine.work_queue import (  # noqa: PLC0415
         ATTEST_EXAMPLE,
     )

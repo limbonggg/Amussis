@@ -30,8 +30,6 @@ def detect_large_files(
                 exc,
             )
             continue
-    # ``-loc`` alone is not total: equal-sized files tie and the tie follows
-    # file discovery order. Break it on the path.
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), len(files)
 
 

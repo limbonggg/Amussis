@@ -7,11 +7,9 @@ import re
 
 from amussis.languages.python._ast_cache import FUNCTION_NODES, walk_nodes
 
-# Mutable initializer values
 _MUTABLE_INIT = (ast.List, ast.Dict, ast.Set)
 _MUTABLE_CALL_NAMES = {"set", "list", "dict", "defaultdict", "OrderedDict", "Counter"}
 
-# Mutating method names
 _MUTATING_METHODS = {
     "append",
     "extend",
@@ -85,14 +83,11 @@ def _collect_module_level_mutables(tree: ast.Module) -> dict[str, int]:
             and isinstance(stmt.target, ast.Name)
         ):
             name = stmt.target.id
-            # Mutable initializer -> always include regardless of case.
             if stmt.value is not None and _is_mutable_init(stmt.value):
                 if _is_upper_case(name) and isinstance(stmt.value, ast.Constant):
                     continue
                 mutables[name] = stmt.lineno
             elif _is_optional_annotation(stmt.annotation):
-                # Optional without mutable init - exempt UPPER_CASE
-                # (likely a sentinel, not a mutable registry).
                 if not _is_upper_case(name):
                     mutables[name] = stmt.lineno
     return mutables
@@ -120,10 +115,6 @@ def _find_mutations_in_functions(
             a.arg for a in node.args.args + node.args.posonlyargs + node.args.kwonlyargs
         }
         global_names: set[str] = set()
-        # Materialize the function subtree once, then run the two passes over
-        # the same node sequence. The globals pass must complete before any
-        # assignment is judged (`global x` applies to the whole function, even
-        # when declared after the assignment), so the passes stay separate.
         children = walk_nodes(node)
         for child in children:
             if isinstance(child, ast.Global):

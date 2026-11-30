@@ -87,8 +87,6 @@ def _render_dimension_legend(
         )
         if objective_backlog <= 0:
             n = len(stale_keys)
-            # A rendered --dimensions value must stay complete: sanitise each
-            # stored dimension key but never collapse names into ``+K more``.
             dims_arg = ",".join(safe_display(key) for key in stale_keys)
             print(
                 colorize(
@@ -232,10 +230,6 @@ def _mechanical_focus_context(dim_score: dict[str, Any]) -> _FocusContext:
     lenient_failing = _count(dim_score.get("failing"))
     strict_failing = _count(dim_score.get("strict_failing"))
     if strict_failing is None:
-        # No strict channel was persisted and it could not be rebuilt from the
-        # findings (a carried-forward dimension, or state scored from inputs
-        # this render cannot see). Never pair the strict percentage with the
-        # lenient count: use the health channel whole, or report no count.
         if lenient_failing is not None and lenient_failing > 0:
             return _FocusContext(
                 kind="mechanical",
@@ -255,11 +249,6 @@ def _mechanical_focus_context(dim_score: dict[str, Any]) -> _FocusContext:
         )
 
     strict_detectors = dim_score.get("strict_detectors")
-    # Strict failures are a superset of lenient ones, so the strict count is the
-    # honest one to pair with the strict percentage. The health channel is used
-    # only when it reports work that strict does not, so a nonzero count is
-    # never dropped. An unreadable lenient count is not evidence of work, so the
-    # strict view is reported — and labelled, since the two cannot be compared.
     if strict_failing > 0 or not lenient_failing:
         return _FocusContext(
             kind="mechanical",
@@ -330,19 +319,12 @@ def _mechanical_focus_impact(
     if target_dim is None:
         return None
     potentials = merge_potentials(coerce_mapping(state.get("potentials")))
-    # Re-score from the stored payloads unchanged: the impact estimate needs each
-    # dimension's sample size (``checks``), and stripping it made every impact 0.0.
-    # The detector payload must describe the same channel as ``score_key``:
-    # strict weighted failures count wontfix findings that lenient does not.
     scoring_view = channel_scoring_view(dim_scores, score_key=score_key)
     dim_payload = coerce_mapping(coerce_mapping(scoring_view.get(lowest_name)).get("detectors"))
     best = 0.0
     best_detector: str | None = None
     best_count: int | None = None
     for detector in target_dim.detectors:
-        # The view already substituted the channel's detector payload, whose
-        # per-detector count key is ``failing`` in both channels (only the
-        # dimension-level field is ``strict_failing``).
         failing = coerce_count(
             coerce_mapping(dim_payload.get(detector)).get("failing")
         )
@@ -357,9 +339,6 @@ def _mechanical_focus_impact(
         )
         if candidate <= 0:
             continue
-        # Strict ``>`` would keep whichever equal-scoring detector the registry
-        # happens to list first, making the printed detector name order
-        # dependent. Break ties by name so the label is deterministic too.
         if candidate > best or (
             candidate == best and (best_detector is None or detector < best_detector)
         ):
@@ -388,14 +367,7 @@ def show_focus_suggestion(
         scorecard_subjective,
     )
     if context.kind is None or context.score is None:
-        # An unreadable score is not a perfect one: say nothing rather than
-        # claim the dimension is clean (a 100.0 fallback would do exactly that).
         return
-    # The percentage the focus line prints is the one the reader sees on the
-    # dimension table above it: the stored and rebuilt channels can hold an
-    # unrounded float, and raw ``>= 100`` plus ``:.1f`` reported "Focus: X
-    # (100.0%)" for a 99.96 that the table shows as 99.9. Compare and print the
-    # displayed value so the gate, the name, and the number agree.
     focus_score = display_score(context.score)
     if focus_score >= 100:
         return
@@ -423,23 +395,16 @@ def show_focus_suggestion(
             return
         impact, impact_detector, impact_count = estimate
     impact_str = f" for +{impact:.1f} pts" if impact is not None and impact > 0 else ""
-    # Name the channel whenever the two views disagree about how much work is
-    # left, so the count is never read as belonging to the other one.
     view_str = ""
     if context.mixed_counts:
         view_str = " (strict view)" if context.mode == "strict" else " (health view)"
     if context.failing is None:
-        # The strict percentage is known but its item count is not: say what is
-        # true instead of printing a zero that reads as "nothing to fix".
         detail_str = "fix the failures the strict view counts"
     elif (
         impact_detector is not None
         and impact_count is not None
         and impact_count != context.failing
     ):
-        # The delta is one detector's true single-detector estimate, not the
-        # dimension total. Say which detector it is so the printed pair cannot
-        # be read as "fix every item for this many points".
         noun = "issue" if impact_count == 1 else "issues"
         detail_str = (
             f"fix {impact_count} {impact_detector} {noun} of {context.failing}"
@@ -553,8 +518,6 @@ def show_review_summary(state: StateModel) -> None:
     parts = [f"{len(review_open)} issue{'s' if len(review_open) != 1 else ''} open"]
     if uninvestigated:
         parts.append(f"{uninvestigated} uninvestigated")
-    # ``show review`` is read-only; the recording command is ``plan note``.
-    # Naming only the view left the count with no visible way to fall.
     hint = "`amussis show review --status open`"
     if uninvestigated:
         hint += ', record one with `amussis plan note <id> "..."`'

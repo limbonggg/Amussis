@@ -193,10 +193,6 @@ def _build_batch_run_deps(
         colorize_fn=colorize,
     )
     return review_batches_mod.BatchRunDeps(
-        # ``run_identity`` and not ``run_stamp``: the stamp is only
-        # second-resolution, so two runs started in the same second would share
-        # ``run_dir``, ``holistic_packet_<stamp>.json`` and — the one that
-        # matters — the blind packet whose hash is each run's provenance.
         run_stamp_fn=run_identity,
         load_or_prepare_packet_fn=_load_or_prepare_packet,
         selected_batch_indexes_fn=lambda args, batch_count: selected_batch_indexes(
@@ -348,15 +344,6 @@ def _load_or_prepare_packet(
             packet = json.loads(override_path.read_text())
         except (OSError, json.JSONDecodeError) as exc:
             raise PacketValidationError(f"reading packet: {exc}") from exc
-        # Snapshot it: this run's blind packet is derived from this packet, so
-        # the immutable copy the run owns has to live beside it under this
-        # run's stamp.  Pointing ``--import-run`` replay at the caller's file
-        # would make a moved or edited input packet silently change what the
-        # recorded review was of.
-        # An operator who points ``--packet`` at ``query.json`` (the same shape
-        # the reuse branch loads) hands us a payload already naming another
-        # run's blind packet; drop it so it cannot be serialized into the
-        # bytes this run's provenance hashes.
         packet.pop("blind_packet_path", None)
         packet_path, blind_path = write_packet_snapshot(
             packet,
@@ -369,12 +356,8 @@ def _load_or_prepare_packet(
         print(colorize(f"  Blind packet: {blind_path}", "dim"))
         return packet, packet_path, blind_path
 
-    # When no explicit --packet and no explicit --dimensions were given,
-    # check whether a prior ``review --prepare`` left a valid query.json
-    # packet we can reuse instead of rebuilding from scratch.
     dims = parse_dimensions(args)
 
-    # Validate explicit dimensions against the language's scored dimensions.
     if dims:
         lang_obj = lang
         lang_name = getattr(lang_obj, "name", None) or str(getattr(lang_obj, "lang", ""))
@@ -384,11 +367,6 @@ def _load_or_prepare_packet(
                 invalid = sorted(dims - valid_dims)
                 if invalid:
                     valid_list = ", ".join(sorted(valid_dims))
-                    # An unknown --dimensions value is bad input, not a
-                    # failure: the operator typed a name this language does
-                    # not score, and the fix is a different flag value.  The
-                    # sibling door in this family (``review/external.py``)
-                    # already refuses the same class with ``UsageError``.
                     raise UsageError(
                         f"Invalid dimensions for language '{lang_name}': "
                         f"{format_name_list(invalid)}. "
@@ -402,12 +380,6 @@ def _load_or_prepare_packet(
         )
         if prepared is not None:
             print(colorize("  Reusing prepared packet from query.json", "dim"))
-            # The reused payload gets this run's own stamp too: ``--prepare``
-            # published a different one, and this run's reviewer must be handed
-            # a packet no concurrent run can overwrite.  Drop that stale path
-            # *before* snapshotting — the query.json payload carries it, and a
-            # copy of this run's packet naming another run's file is the same
-            # cross-run provenance defect in a different costume.
             prepared.pop("blind_packet_path", None)
             blind_target = _blind_packet_path(stamp=stamp)
             packet_path, blind_saved = write_packet_snapshot(
@@ -417,8 +389,6 @@ def _load_or_prepare_packet(
                 blind_path=blind_target,
                 safe_write_text_fn=safe_write_text,
             )
-            # Publish only once this run's packet exists on disk, so a failed
-            # write can never leave query.json pointing at nothing.
             prepared["blind_packet_path"] = str(blind_saved)
             write_query_best_effort(
                 prepared,
@@ -454,8 +424,6 @@ def _load_or_prepare_packet(
         blind_path=_blind_packet_path(stamp=stamp),
         safe_write_text_fn=safe_write_text,
     )
-    # Published after the write, and never inside the snapshot: the artifacts
-    # describe the review, the location belongs to ``query.json``.
     packet["blind_packet_path"] = str(blind_saved)
     write_query_best_effort(
         packet,
@@ -606,9 +574,6 @@ def do_import_run(
             )
         selected_indexes = requested_indexes
     if allow_partial:
-        # A recorded packet's stale batches are skipped before they are read or
-        # reported missing: their assessments can never be imported, so demanding
-        # them would only leave the operator re-reviewing work that cannot score.
         scoreable_indexes, stale_dims = partition_stale_batches(
             batches=batches,
             selected_indexes=selected_indexes,
@@ -634,12 +599,6 @@ def do_import_run(
         selected_indexes=selected_indexes,
         packet_dimensions=declared_dimensions,
     )
-    # The coverage gate may only demand dimensions the current language data
-    # scores. A recorded packet's metadata can outlive the data that produced
-    # it (override edited/removed after the run), and demanding an assessment
-    # the import validator refuses would leave the operator without a winning
-    # move. Only the selected batches' dimensions are checked, so a replay of
-    # the still-scoreable subset stays possible.
     ensure_packet_dimensions_scored(
         packet_dims=packet_dimensions,
         scored_dims=scored_dimensions,
@@ -648,7 +607,6 @@ def do_import_run(
         allow_partial=allow_partial,
     )
 
-    # -- locate and parse raw batch results --
     results_dir = run_dir / "results"
     output_files = {
         idx: results_dir / f"batch-{idx + 1}.raw.txt"
@@ -713,7 +671,6 @@ def do_import_run(
 
     successful_indexes = [idx for idx in selected_indexes if idx not in set(failures)]
 
-    # Reuse the canonical merge+metadata boundary from normal batch execution.
     merged_path, missing_after_import = _merge_and_write_results(
         merge_batch_results_fn=_merge_batch_results,
         build_import_provenance_fn=build_batch_import_provenance,
@@ -739,7 +696,6 @@ def do_import_run(
         colorize_fn=colorize,
     )
 
-    # -- import with trusted source --
     pending_error = _do_import(
         str(merged_path),
         state,
@@ -754,7 +710,6 @@ def do_import_run(
         dry_run=dry_run,
     )
 
-    # -- optional follow-up scan --
     if scan_after_import and not dry_run:
         lang_name = getattr(lang, "name", None) or str(getattr(lang, "lang", ""))
         if lang_name:
@@ -772,16 +727,11 @@ def do_import_run(
                 ),
             )
             if code != 0:
-                # A child's status must never become ours: it can be any
-                # value, including one this CLI uses for a different
-                # meaning.
                 raise CommandError(
                     f"Error: follow-up scan failed with exit code {code}.",
                     exit_code=EXIT_FAILURE,
                     details={"child_exit_code": code},
                 )
 
-    # The import's own side effects are done (follow-up scan run); only now can
-    # a failed badge refresh fail the command.
     if isinstance(pending_error, CommandError):
         raise pending_error

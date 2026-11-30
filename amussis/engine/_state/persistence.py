@@ -24,12 +24,6 @@ __all__ = [
     "state_dir_anchor",
 ]
 
-# The crash-safety primitives live in ``file_paths``: ``atomic_write_bytes``
-# (temp+fsync+rename, which also replaces a symlink instead of following it),
-# ``safe_write_text``, and the quarantine pair (``quarantine_path`` picks the
-# name, ``quarantine_copy`` preserves bytes beside it). Duplicating any of them
-# here would be two copies of logic that must agree. The plan and config layers
-# import the same set.
 from amussis.base.discovery.file_paths import (
     atomic_write_bytes,
     quarantine_copy,
@@ -77,17 +71,10 @@ logger = logging.getLogger(__name__)
 _STATE_FILE_SENTINEL = object()
 STATE_FILE = _STATE_FILE_SENTINEL
 
-# Keys that exist only in memory and must never reach disk. ``issues`` is a
-# legacy on-disk name (see ``migrate_state_keys``); ``_forward_incompatible``
-# marks a state loaded read-only from a newer version.
 _NON_PERSISTED_STATE_KEYS = frozenset(
     {
         "issues",
         "_forward_incompatible",
-        # One-shot reveal payload for the scan summary: ``show_score_delta``
-        # pops it so it is shown exactly once. It is runtime-only by design, and
-        # a write door that saves at the end of a longer transaction must not be
-        # able to persist it.
         "_plan_start_scores_for_reveal",
     }
 )
@@ -164,9 +151,6 @@ def _log_best_effort(level: int, message: str) -> None:
     log_best_effort(logger, level, message)
 
 
-#: The directory the tool keeps its state in.  Compared by name only: the
-#: ownership check asks "is this file inside the tool's own state directory",
-#: it never builds one.
 _STATE_DIR_NAME = ".amussis"
 
 
@@ -204,7 +188,6 @@ def resolve_state_path(path: Path | str) -> Path | None:
     try:
         resolved.resolve(strict=True)
     except FileNotFoundError:
-        # A first scan may create the file, and even part of its parent chain.
         return resolved
     except (OSError, RuntimeError):
         return None
@@ -317,21 +300,12 @@ def _is_tool_owned_state_file(state_path: Path) -> bool:
     the two agree: a nominal name alone never licenses a touch of the file.
     """
     if state_path.is_symlink():
-        # Every state writer here *replaces* a link rather than writing
-        # through one, so a link is by construction not a file this tool
-        # wrote. Renaming it would archive the pointer: the "preserved
-        # bytes" claim would describe whatever the link happens to reach.
-        # Route to the copy arm, which archives real content.
         return False
     try:
         resolved = state_path.resolve()
     except (OSError, RuntimeError):
-        # A symlink loop or an unreadable ancestor: ownership cannot be
-        # proven, so the file is not ours to move.
         return False
     if not resolved.is_file():
-        # A directory, a socket, a fifo: no state writer made one, and
-        # renaming it would take the user's layout apart.
         return False
     return is_in_state_dir(resolved)
 
@@ -433,10 +407,6 @@ def _normalize_loaded_state(
     if not isinstance(data, dict):
         raise ValueError("state file root must be a JSON object")
 
-    # Ladder first: it renames legacy keys and is the only thing allowed to
-    # advance ``version``. Then default + repair, which re-establishes the
-    # in-memory ``issues`` alias that ``ensure_state_defaults`` maintains until
-    # the alias is retired.
     migrate_state_version(data)
     report = normalize_and_repair(data)
     normalized = cast(StateModel, data)
@@ -476,11 +446,6 @@ def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateM
         ensure_state_defaults(data)
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         log_best_effort_failure(logger, "normalize a newer-version state file", exc)
-        # The payload is unusable, but the FILE on disk is still newer than this
-        # tool.  An unflagged empty state reads as "fresh project" to the writer,
-        # so the next save would overwrite a version-4 file with a version-3 one
-        # and destroy fields we never even parsed.  The refusal keys off the
-        # flag, so the fallback carries it too.
         fresh = cast(StateModel, empty_state())
         fresh["_forward_incompatible"] = True  # type: ignore[typeddict-unknown-key]
         return fresh
@@ -493,14 +458,6 @@ def _reconstruct_from_saved_plan_if_available(
     state_path: Path,
     state: StateModel,
 ) -> StateModel:
-    # A forward-incompatible file PARSED FINE — it is merely newer than this
-    # tool.  There is nothing to recover, so the plan-resume path below must not
-    # run: it rebuilds from ``empty_state()``, which would throw away the user's
-    # newer payload in memory (their fields, their work items) and hand back a
-    # version-3 document.  ``_load_forward_incompatible`` exists to keep both
-    # the data and the file; returning the loaded state unchanged is what
-    # honours that.  Every other caller passes a state without this flag, so
-    # the recovery branches below are unaffected.
     if state.get("_forward_incompatible"):
         return state
 
@@ -574,10 +531,6 @@ def load_state(path: Path | None = None) -> StateModel:
         data = _load_json(state_path)
     except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
         backup = state_path.with_suffix(".json.bak")
-        # A successful backup load must not be thrown away because reporting it
-        # failed: the recovery stays inside the guard, and every diagnostic on
-        # this path goes through ``_stderr_best_effort``/``_log_best_effort``,
-        # so a dead stderr cannot masquerade as a failed load.
         normalized_backup: StateModel | None = None
         if backup.exists():
             _log_best_effort(
@@ -587,10 +540,6 @@ def load_state(path: Path | None = None) -> StateModel:
             )
             try:
                 backup_data = _load_json(backup)
-                # The backup is a different file: repairing it must not
-                # quarantine the primary, but its pre-repair bytes are still
-                # worth preserving under the backup's own name — and the
-                # repair must reach stderr, not only the log.
                 normalized_backup = _normalize_loaded_state(
                     backup_data, source_file=backup
                 )
@@ -609,9 +558,6 @@ def load_state(path: Path | None = None) -> StateModel:
                 )
 
         if normalized_backup is not None:
-            # The corrupt primary stays in place until the next write replaces
-            # it, so preserve its bytes first. Without this the write path could
-            # only choose between losing them and losing the backup.
             quarantine = _quarantine_copy(state_path)
             preserved = (
                 f"; corrupt copy preserved at {quarantine}"
@@ -639,11 +585,6 @@ def load_state(path: Path | None = None) -> StateModel:
         _stderr_best_effort(f"  ⚠ State file corrupted ({ex}). Starting fresh.")
         quarantine = _quarantine_rename(state_path)
         if quarantine is None:
-            # Nothing was moved: either the file is not the tool's to move, or
-            # the move failed.  Its bytes are kept in a copy beside it and the
-            # file itself stays where the user put it -- a silent "starting
-            # fresh" over a file the user cannot get back is the data loss
-            # this branch exists to prevent.
             preserved = _quarantine_copy(state_path)
             _log_best_effort(
                 logging.ERROR,
@@ -667,8 +608,6 @@ def load_state(path: Path | None = None) -> StateModel:
         normalized = _normalize_loaded_state(data, source_file=state_path)
         return _reconstruct_from_saved_plan_if_available(state_path, normalized)
     except (ValueError, TypeError, AttributeError) as normalize_ex:
-        # Only a document repair could not salvage reaches here. Preserve it:
-        # the next save would otherwise overwrite the user's history.
         _log_best_effort(
             logging.ERROR,
             f"State invariants invalid for {state_path}; quarantining and"
@@ -774,9 +713,6 @@ def _take_backup_once(state_path: Path) -> bool:
         return False
     promoted = _atomic_backup(state_path, backup)
     if not promoted:
-        # The primary is unparseable. Copying it would destroy the backup that
-        # recovery just loaded from, so preserve it instead and leave the
-        # backup alone.
         _quarantine_copy(state_path)
         logger.warning(
             "Refusing to rotate state backup %s: %s is not a parseable state document",
@@ -841,8 +777,6 @@ def _write_state_file(state_path: Path, content: str, *, rotate_backup: bool) ->
     try:
         safe_write_text(state_path, content, durable=True)
     except OSError as ex:
-        # ``print`` is the user-facing channel and must not depend on the log
-        # level; ``logger.error`` carries the path and survives --quiet.
         logger.error("Failed to write state to %s: %s", state_path, ex)
         print(f"  Warning: Could not save state: {ex}", file=sys.stderr)
         raise
@@ -887,8 +821,6 @@ def save_state(
     _write_state_file(state_path, content, rotate_backup=rotate_backup)
 
 
-#: Keys that identify a document as a state payload. A mutator that returns a
-#: ``dict`` without either one is almost certainly returning something else.
 _STATE_DOCUMENT_KEYS = ("work_items", "issues")
 
 
@@ -980,9 +912,6 @@ def _restore_snapshots(
                 with contextlib.suppress(FileNotFoundError):
                     path.unlink()
             else:
-                # A rollback is the last chance to restore a consistent file:
-                # a torn snapshot would leave neither the new nor the old
-                # document readable.
                 safe_write_text(path, snapshot, durable=True)
         except OSError:
             failed.append(str(path))

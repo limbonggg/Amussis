@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 DISPLAY_NAMES: dict[str, str] = {
-    # Holistic dimensions
     "cross_module_architecture": "Cross-module arch",
     "initialization_coupling": "Init coupling",
     "convention_outlier": "Convention drift",
@@ -19,9 +18,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "high_level_elegance": "High elegance",
     "mid_level_elegance": "Mid elegance",
     "low_level_elegance": "Low elegance",
-    # Design coherence (concerns bridge)
     "design_coherence": "Design coherence",
-    # Per-file review dimensions
     "naming_quality": "Naming quality",
     "logic_clarity": "Logic clarity",
     "type_safety": "Type safety",

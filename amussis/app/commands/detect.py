@@ -23,40 +23,17 @@ from amussis.base.output.terminal import colorize, display_entries
 from amussis.base.registry import DETECTORS
 from amussis.languages.framework import LangRunOverrides, make_lang_run
 
-# Which direct detectors actually read the shared `--category` / `--file`
-# flags. The flags are declared once for every language, so a detector that
-# ignores them still accepted them and produced output byte-identical to the
-# run without the flag (`detect deps --file src/x.py` on python, `detect large
-# --category vars` everywhere). Readers, verified in the plugins themselves:
-# python/detectors/unused.py + typescript/detectors/unused.py read `category`,
-# typescript/deps/__init__.py + csharp/detectors/deps_support_render.py read
-# `file`. A new reader must be added here or the flag is refused.
 _DETECT_FLAG_SUPPORT: dict[str, dict[str, frozenset[str]]] = {
     "python": {"unused": frozenset({"category"})},
     "typescript": {"unused": frozenset({"category"}), "deps": frozenset({"file"})},
     "csharp": {"deps": frozenset({"file"})},
 }
 
-# Which `--category` values a reader can actually report. The parser offers
-# `params` for every language, but neither python's ruff codes (F401/F841) nor
-# typescript's `_categorize_unused` (imports/vars only) can produce it, and
-# python's `_selected_codes("params")` returns no codes -- which short-circuits
-# to an empty result: a green "No unused symbols found." from a detector that
-# never invoked a linter.
 _DETECT_CATEGORY_VALUES: dict[tuple[str, str], frozenset[str]] = {
     ("python", "unused"): frozenset({"all", "imports", "vars"}),
     ("typescript", "unused"): frozenset({"all", "imports", "vars"}),
 }
 
-# The unit each reader of `--threshold` expects. The flag is declared once for
-# every detector, but the readers want different units: `large` compares a line
-# count, `complexity` a complexity score, `dupes` a similarity ratio in [0, 1].
-# Nothing checked the value against the reader that would consume it, so a
-# number from one domain flowed into another and the run reported something
-# false -- measured: `detect dupes --threshold 5000` printed "No duplicate
-# functions found." for a tree whose duplicates `--threshold 0.5` found, and
-# `detect large --threshold 0.5` listed every file as large. A new reader must
-# be added here or the flag is refused for that detector.
 _THRESHOLD_DOMAINS: dict[str, str] = {
     "large": "count",
     "complexity": "count",
@@ -187,9 +164,6 @@ def _entry_row(entry: Any) -> list[str]:
     line = entry.get("line")
     message = entry.get("message") or entry.get("summary") or ""
     return [
-        # Detector entries carry discovery keys (already project-root relative),
-        # so anchoring them at the CWD would render `../src/app.js` when detect
-        # is run from a subdirectory.
         rel_to_project(raw_file) if raw_file else "",
         "" if line is None else str(line),
         str(message),
@@ -210,11 +184,6 @@ def _display_detector_entries(
     )
 
 
-# Which direct detectors apply fixes themselves. Everything else only has a
-# *fixer* that `autofix`/`scan` run, so `detect <d> --fix` used to be accepted
-# and silently ignored: measured, `detect unused --fix` printed byte-identical
-# output to `detect unused`, and kotlin registers a `ktlint_violation` detect
-# command that neither prints nor fixes. Only TypeScript `logs` reads `--fix`.
 _FIX_HONOURING_DETECTORS: dict[str, frozenset[str]] = {
     "typescript": frozenset({"logs"}),
 }
@@ -349,14 +318,6 @@ def _refuse_unread_path(args: argparse.Namespace, *, detector: str) -> None:
     """
     path = Path(str(getattr(args, "path", None) or "."))
     if path.is_dir():
-        # ``is_dir()`` alone is not enough: a directory without read+execute
-        # permission passes it (stat needs only execute on the *parents*)
-        # while ``os.walk`` -- the walker passes no ``onerror`` -- swallows
-        # the PermissionError and yields zero files. The detector then reports
-        # clean for a tree it never inspected: the same defect in a second
-        # outfit. ``os.access`` asks the kernel directly whether this process
-        # could walk it (True for root, which can); anything short of that is
-        # a path that cannot be read.
         if os.access(path, os.R_OK | os.X_OK):
             return
         raise UsageError(
@@ -368,10 +329,6 @@ def _refuse_unread_path(args: argparse.Namespace, *, detector: str) -> None:
             "needs read and execute permission to be walked.\n"
             "  Pass `--path` at a readable directory, or fix its permissions."
         )
-    # The first line echoes the caller's own string (as `scan` does); the anchor
-    # is shown absolute, because a relative one -- `.` for `--path src` -- says
-    # nothing. `.absolute()` rather than `.resolve()`: no symlink resolution, so
-    # the directory named is still the one the typed path sits in.
     if path.exists():
         detail = (
             f"  {path} exists but is not a directory: `detect` walks the "
@@ -400,7 +357,6 @@ def cmd_detect(args: argparse.Namespace) -> None:
     """Run a single detector directly (bypass state tracking)."""
     detector_input = args.detector
 
-    # Resolve language (from --lang flag or auto-detection)
     lang_cfg = resolve_lang(args)
 
     if not lang_cfg:
@@ -409,7 +365,6 @@ def cmd_detect(args: argparse.Namespace) -> None:
             f"No language specified. Use --lang <name> (available: {langs})."
         )
 
-    # Validate detector name
     detector = _resolve_detector_key(detector_input, lang_cfg.detect_commands)
     if detector is None:
         raise UsageError(
@@ -421,24 +376,8 @@ def cmd_detect(args: argparse.Namespace) -> None:
             )
         )
 
-    # The path must be readable before anything else about the run is judged:
-    # a detector-name mismatch is a cheaper, more specific complaint (its own
-    # message quotes the path), but once the detector is known an unreadable
-    # path outranks every flag check -- no flag can matter if nothing is read.
     _refuse_unread_path(args, detector=detector)
 
-    # `detect` shares the parse cache with `scan`, but it never bound a scan
-    # root: an outside `--path` was either refused per file (dupes printed a
-    # green "No duplicate functions found." over a tree it never parsed) or read
-    # through unguarded text paths (deps/orphaned printed a graph over the
-    # outside tree). Refuse the boundary like `scan` does, with the same helper
-    # and exit code, before any detector runs. Readability is checked first so
-    # a missing path keeps its specific message.
-    #
-    # Only a real CLI invocation carries the shared runtime the funnel attaches
-    # (`cli._load_shared_runtime`); direct `cmd_detect(ns)` calls (unit tests,
-    # embedders) never bound a scan root, and the parse cache still refuses
-    # per-file reads on its own fallback boundary there.
     if getattr(args, "runtime", None) is not None:
         refuse_target_outside_state_root(
             args,
@@ -448,11 +387,8 @@ def cmd_detect(args: argparse.Namespace) -> None:
 
     _refuse_unconsumed_detect_flags(args, detector=detector, lang_name=lang_cfg.name)
 
-    # The threshold is validated against the detector that will read it, so
-    # the check has to come before the defaults below fill the flag in.
     _refuse_out_of_domain_threshold(args, detector=detector)
 
-    # Set default thresholds for detectors that expect them
     if getattr(args, "threshold", None) is None:
         if detector == "large":
             args.threshold = lang_cfg.large_threshold
@@ -461,10 +397,6 @@ def cmd_detect(args: argparse.Namespace) -> None:
         elif detector == "dupes":
             args.threshold = 0.8
 
-    # `--fix` is honoured only by the detectors that read it (TypeScript
-    # `logs`). Everywhere else it used to be accepted and silently ignored --
-    # measured: `detect unused --fix` printed byte-identical output to
-    # `detect unused`. Say so instead of pretending.
     _refuse_unsupported_fix_flag(
         args, detector=detector, detector_input=detector_input, lang_cfg=lang_cfg
     )
@@ -474,8 +406,6 @@ def cmd_detect(args: argparse.Namespace) -> None:
     try:
         lang_options = resolve_lang_runtime_options(args, lang_cfg)
     except LangRuntimeOptionsError as exc:
-        # The funnel prints str(exc) once; the supported-options hint travels
-        # with the exception so the error is not printed twice.
         raise UsageError(exc.render(lang_name=lang_cfg.name)) from exc
     lang = make_lang_run(
         lang_cfg,
@@ -489,17 +419,9 @@ def cmd_detect(args: argparse.Namespace) -> None:
         result = lang.detect_commands[detector](args)
     finally:
         args.lang_runtime_options = None
-    # Hand-written detect commands print their own findings and return None.
-    # External-tool detectors (`make_detect_fn`) return the findings instead;
-    # the return value used to be discarded, so `detect rubocop_offense` ran the
-    # tool, threw the results away and exited 0 with empty stdout.
     if isinstance(result, Sequence) and not isinstance(
         result, (str, bytes, bytearray)
     ):
-        # `run_tool_result` filters the configured exclusions only; `scan`
-        # additionally drops DEFAULT_EXCLUSIONS and the language's own, so
-        # without this `detect` would report node_modules/.venv findings that
-        # the scan scores as zero.
         entries = list(result)
         if all(isinstance(entry, dict) for entry in entries):
             entries = lang_api.drop_excluded_entries(

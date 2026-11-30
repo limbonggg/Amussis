@@ -222,8 +222,6 @@ def preflight_stage(
     ],
 ) -> tuple[bool, str | None]:
     """Fail fast when a requested stage has invalid upstream prerequisites."""
-    # Dry-run previews do not persist upstream stage reports, so preflight checks that
-    # require recorded reflect/enrich state would otherwise fail by construction.
     if dry_run and stage in {"organize", "sense-check"}:
         return True, None
 
@@ -260,13 +258,9 @@ def preflight_stage(
         append_run_log(f"stage-preflight-failed stage={stage} reason={reason}")
         return False, reason
 
-    # Self-record stages mutate plan state from within the subagent, so their
-    # postconditions cannot be required before launch. The organize command
-    # itself validates ledger/disposition alignment when it records the stage.
     if prompt_mode == "self_record":
         return True, None
 
-    # Output-only organize paths may rely on pre-applied plan mutations.
     ledger_mismatches = validate_organize_against_reflect_ledger(
         plan=dict(plan), stages=stages,
     )
@@ -325,11 +319,6 @@ def build_reflect_repair_prompt(
             base_prompt,
             "## Repair Pass",
             "Your previous reflect report failed the exact-token accounting check.",
-            # The ids are fenced rather than escaped so the ledger check can
-            # still match them. Fencing is not byte-preserving: the defang pass
-            # normalises the body and collapses any fence-shaped run, so an id
-            # that is itself fence-shaped (or holds a compatibility character)
-            # is mutated. Ordinary ids are unchanged.
             fence_lines(
                 [f"Missing tokens: {missing_tokens}"], origin="reflect_repair_tokens"
             ),

@@ -6,7 +6,6 @@ import ast
 
 from amussis.languages.python._ast_cache import walk_nodes
 
-# Node types that contribute to cyclomatic complexity.
 _DECISION_TYPES = (
     ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While,
     ast.ExceptHandler, ast.With, ast.AsyncWith, ast.Assert,

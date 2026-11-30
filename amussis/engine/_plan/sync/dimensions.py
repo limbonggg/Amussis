@@ -40,18 +40,11 @@ from .defer_policy import (
     update_defer_state,
 )
 
-# ---------------------------------------------------------------------------
-# Defer-meta keys (shared with work_queue readers via plan dict)
-# ---------------------------------------------------------------------------
 
 _DEFER_META_KEY = "subjective_defer_meta"
 _DEFER_IDS_FIELD = "deferred_review_ids"
 _FORCE_IDS_KEY = "force_visible_ids"
 
-
-# ---------------------------------------------------------------------------
-# ID helpers
-# ---------------------------------------------------------------------------
 
 def current_unscored_ids(state: StateModel) -> set[str]:
     """Return the set of ``subjective::<slug>`` IDs that are currently unscored (placeholder).
@@ -82,10 +75,6 @@ def current_under_target_ids(
         subjective_prefix=SUBJECTIVE_PREFIX,
     )
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _prune_subjective_ids(
     order: list[str],
@@ -147,10 +136,6 @@ def _inject_subjective_ids(
             order.append(sid)
             injected.append(sid)
 
-
-# ---------------------------------------------------------------------------
-# Deferral tracking and escalation
-# ---------------------------------------------------------------------------
 
 def _clear_defer_meta(plan: PlanModel) -> None:
     plan.pop(_DEFER_META_KEY, None)
@@ -233,10 +218,6 @@ def _update_deferral(
     return escalated
 
 
-# ---------------------------------------------------------------------------
-# Unified subjective dimension sync
-# ---------------------------------------------------------------------------
-
 def sync_subjective_dimensions(
     plan: PlanModel,
     state: StateModel,
@@ -266,26 +247,18 @@ def sync_subjective_dimensions(
     result = QueueSyncResult()
     order: list[str] = plan["queue_order"]
     mid_cycle = is_mid_cycle(plan)
-    # A frozen baseline alone must not prune the first scan's initial reviews.
     initial_review_allowed = not mid_cycle or not live_planned_queue_ids(plan)
 
-    # --- Compute all ID sets once -----------------------------------------
     unscored_ids = current_unscored_ids(state)
     stale_ids = stale_policy_mod.current_stale_ids(
         state, subjective_prefix=SUBJECTIVE_PREFIX,
     )
     under_target_ids = current_under_target_ids(state)
     skipped_ids = _skipped_subjective_ids(plan)
-    # A dimension with open review findings is represented by those findings,
-    # not by a synthetic placeholder: the snapshot suppresses dimension items
-    # whose ``open_review_issues`` count is nonzero. Keeping the placeholder
-    # queued would track work no execution surface can serve. It comes back on
-    # the next boundary scan if still stale/under target once findings resolve.
     covered_ids = stale_policy_mod.open_review_dimension_ids(state)
     stale_injectable = stale_ids - skipped_ids - covered_ids
     under_target_injectable = under_target_ids - skipped_ids - covered_ids
 
-    # --- Resurface: clear skips for never-reviewed dimensions -------------
     if initial_review_allowed:
         skipped_dict = coerce_mapping(plan.get("skipped"))
         if isinstance(skipped_dict, dict):
@@ -294,10 +267,8 @@ def sync_subjective_dimensions(
                 result.resurfaced.append(sid)
             skipped_ids -= unscored_ids
 
-    # --- Repair: remove skipped IDs from queue_order ----------------------
     _prune_skipped_subjective_ids(order, skipped_ids=skipped_ids, pruned=result.pruned)
 
-    # --- Backlog and deferral ---------------------------------------------
     objective_backlog = has_objective_backlog(state, policy)
     should_defer_under_target = objective_backlog and mid_cycle
     escalated = False
@@ -312,7 +283,6 @@ def sync_subjective_dimensions(
     else:
         _clear_defer_meta(plan)
 
-    # --- Single prune pass ------------------------------------------------
     evicting_under_target = should_defer_under_target and not escalated
     if evicting_under_target:
         keep_ids = stale_injectable
@@ -321,16 +291,9 @@ def sync_subjective_dimensions(
     if initial_review_allowed:
         keep_ids |= unscored_ids
     else:
-        # Unscored reviews are normally injected at cycle boundaries only. But
-        # an unscored ID that the boundary scan already queued and that is
-        # still unscored must not be pruned merely because substantive work
-        # appeared mid-cycle: the queue is the single source of truth for
-        # execution, and dropping a queued-and-served review silently loses
-        # that work. IDs that were never queued stay boundary-only.
         keep_ids |= unscored_ids & set(order)
     _prune_subjective_ids(order, keep_ids=keep_ids, pruned=result.pruned)
 
-    # --- Inject unscored (cycle boundaries only) --------------------------
     if initial_review_allowed:
         _inject_subjective_ids(
             order,
@@ -338,7 +301,6 @@ def sync_subjective_dimensions(
             injected=result.injected,
         )
 
-    # --- Inject or promote stale/under_target -----------------------------
     existing_before = set(order)
     if stale_injectable:
         _promote_subjective_ids(order, sorted(stale_injectable))

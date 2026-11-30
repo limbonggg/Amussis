@@ -34,9 +34,6 @@ def _cmd_triage_start(
     services: TriageServices,
 ) -> None:
     """Manually inject triage stage IDs into the queue and clear prior stages."""
-    # The start path saves the document it loads inside (and triage auto-start
-    # saves it again), so the load and every save are one critical section
-    # against the scan's post-scan reconcile.
     with plan_lock_scope(services):
         _start_triage_locked(args, state=state, services=services)
 
@@ -110,9 +107,6 @@ def _run_staged_runner(
     try:
         stages_to_run = parse_only_stages(getattr(args, "only_stages", None))
     except ValueError as exc:
-        # An unknown --only-stages value is bad input: the operator named a
-        # stage this workflow does not have, and the fix is a different flag
-        # value.  Exit 2 (usage), not 1.
         raise UsageError(str(exc)) from exc
     if runner == "claude":
         run_claude_orchestrator(args, services=services)
@@ -184,7 +178,6 @@ def run_triage_workflow(
         _show_stage_requirements(args)
         return
 
-    # Resolve --report-file to --report (--report takes precedence)
     if not getattr(args, "report", None):
         report_file = getattr(args, "report_file", None)
         if report_file:

@@ -62,12 +62,6 @@ def _log_preflight(plan: dict | None, result: str, reason: str, queue_count: int
 
 def scan_queue_preflight(args: object) -> None:
     """Warn and gate scan when queue has unfinished items."""
-    # --force-rescan with valid attestation bypasses. The attestation is
-    # checked BEFORE the CI bypass: `--profile ci` skips the *gate*, never the
-    # attestation. The force-rescan reconciliation (plan queue reset, baseline
-    # refresh) is queue-destructive and runs regardless of profile, so a CI
-    # invocation is not a licence to skip the operator's acknowledgement
-    # (the attestation is mandatory; see the usage contract in reference/trust.md).
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
         if "i understand" not in attest.lower():
@@ -86,13 +80,9 @@ def scan_queue_preflight(args: object) -> None:
         _log_preflight(None, "bypassed", "force-rescan with attestation", 0)
         return
 
-    # CI profile always passes the queue gate.
     if getattr(args, "profile", None) == "ci":
         return
 
-    # No plan = no gate (first scan, or user never uses plan). Use the same
-    # plan-load contract as the work queue so degraded-plan handling stays
-    # consistent across queue rendering and scan preflight.
     plan_status = resolve_plan_load_status()
     if plan_status.degraded:
         _logger.debug(
@@ -109,12 +99,8 @@ def scan_queue_preflight(args: object) -> None:
     if not isinstance(plan, dict):
         return
     if not plan.get("plan_start_scores"):
-        return  # No active cycle
+        return
 
-    # Count plan-aware remaining items.  Block scan when ANY queue items
-    # remain (objective OR subjective).  Mid-cycle scans regenerate issue
-    # IDs which wipes triage state and re-clusters the queue, undoing
-    # prioritisation work.
     try:
         state = state_mod.load_state(state_path(args))
         ctx = queue_context(state, config=load_config(), plan=plan)
@@ -126,7 +112,7 @@ def scan_queue_preflight(args: object) -> None:
         return
     if mode is ScoreDisplayMode.LIVE:
         _log_preflight(plan, "allowed", "queue clear", 0)
-        return  # Queue fully clear or no active cycle — scan allowed
+        return
     if (
         mode is ScoreDisplayMode.PHASE_TRANSITION
         and breakdown.queue_total == 1
@@ -135,21 +121,6 @@ def scan_queue_preflight(args: object) -> None:
     ):
         _log_preflight(plan, "allowed", "only workflow::run-scan remaining", 1)
         return
-    # The breakdown may count items from queue_order that the snapshot
-    # correctly filters out (stale items, subjective items from before
-    # boundary-only sync).  If the snapshot shows no execution items,
-    # the user has nothing actionable — allow the scan.
-    #
-    # "Nothing actionable" is not the same as "queue_order is empty of
-    # synthetic ids": at ``review_initial`` the queue holds only
-    # ``subjective::`` entries, so ``live_planned_queue_empty`` is True while
-    # the state still carries open objective findings and unassessed
-    # dimensions — and that review is itself the remaining work.  Measured on
-    # a real first-run cycle: six consecutive ``scan`` invocations were all
-    # allowed through this hatch while the banner on the same page said
-    # "Score is frozen until the objective queue is clear".  The hatches must
-    # therefore answer "is there anything the user can act on", not "is the
-    # planned queue empty".
     nothing_actionable = (
         breakdown.objective_backlog == 0
         and breakdown.subjective == 0
@@ -158,20 +129,15 @@ def scan_queue_preflight(args: object) -> None:
     if live_planned_queue_empty(plan) and nothing_actionable:
         _log_preflight(plan, "allowed", "live planned queue empty", 0)
         return
-    # Even if live_planned_queue_empty is False (non-synthetic items in
-    # queue_order), those items may be stale (not in current state).
-    # If the snapshot agrees the queue is empty, allow the scan.
     try:
         if len(ctx.snapshot.execution_items) == 0 and nothing_actionable:
             _log_preflight(plan, "allowed", "snapshot execution queue empty", 0)
             return
     except Exception:
-        pass  # Fall through to the normal gate
+        pass
 
     remaining = breakdown.queue_total
     _log_preflight(plan, "blocked", f"{remaining} item(s) remaining", remaining)
-    # GATE — block both FROZEN (objective work) and PHASE_TRANSITION
-    # (subjective/workflow items remain)
     raise ScanQueueBlockedError(
         f"{remaining} item{'s' if remaining != 1 else ''}"
         " remaining in your queue.\n"

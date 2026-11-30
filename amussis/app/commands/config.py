@@ -44,32 +44,16 @@ from amussis.engine._state.schema import work_items_of
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.state_io import StateModel
 
-#: The contract ``config set`` carries for one attestation-gated operator lever.
-#:
-#: One row per key the generic setter may write in operator scope. Every member
-#: of ``OPERATOR_SCOPE_KEYS`` is therefore decided: the rows here, the
-#: refusals in ``_SET_REFUSALS``, and anything else -- a key a future commit
-#: adds to the set without writing its policy -- hits the deny-by-default
-#: branch in :func:`_config_set` rather than the old generic write.
 @dataclass(frozen=True)
 class _LeverGate:
     key: str
 
-    #: Label the attestation gate prints. ``exclude`` keeps the exact word
-    #: ``amussis exclude`` uses, so the two routes cannot state the
-    #: requirement differently.
     label: str
 
-    #: Success line. Sees ``{value}`` (the raw argument) and ``{stored}`` (the
-    #: parsed value now in the operator config).
     headline: str
 
-    #: What the value decides from now on -- the consequence the operator has
-    #: to read next to the write, not in a manual.
     effect: str
 
-    #: True when the value is a path pattern, so the write drops matching open
-    #: issues from scope and the audit entry records how many.
     takes_pattern: bool
 
 
@@ -151,37 +135,6 @@ _OPERATOR_LEVER_GATES: dict[str, _LeverGate] = {
     )
 }
 
-#: Keys the generic ``config set`` route must refuse, with the reason a caller
-#: can act on. A key whose value is bookkept by a dedicated command cannot be
-#: written honestly by the generic setter: ``amussis suppress`` performs five
-#: effects at once (the attestation gate, the ``ignore`` pattern,
-#: ``ignore_metadata`` fingerprints, ``needs_rescan``, and pruning the matched
-#: records via ``remove_ignored_issues``) and a bare key write reproduces none of
-#: them. ``zone_overrides`` is the same shape through ``amussis zone set``
-#: (attestation for finding-removing zones, the marker, the exact-file check),
-#: and the stored map is one bucket per project -- a raw value write would
-#: flatten every project's bucket in one command issued from whichever project
-#: happened to be the cwd. Attestation-gating such a write would not make it
-#: honest, only a licensed inconsistency, so the answer is refuse-and-point.
-#:
-#: ``needs_rescan`` is refused for the same reason from the other side: it is the
-#: disclosure channel that makes a pending scope lever visible
-#: (``base/tooling.py::check_config_staleness`` fires iff it is set), so a manual
-#: write -- to ``false``, or an ``unset`` that resets it to its ``false`` default
-#: -- revokes the warning every gated lever depends on.
-#:
-#: The two plugin-trust keys are refused because a strictly better route exists
-#: and the generic write is a downgrade, not a shortcut: ``plugins trust`` pins
-#: each plugin by path *and* sha256, while ``trust_plugins: true`` authorises
-#: every plugin in the scanned tree with no digest check at all.
-#:
-#: Keys with a dedicated gated command are refused outright rather than
-#: partially written. The remaining operator-scoped keys are attestation-gated
-#: in ``_OPERATOR_LEVER_GATES`` above; the non-operator keys
-#: (``test_roots``, ``issue_noise_budget``) keep their generic write:
-#: ``test_roots`` widens test discovery locations while canonical zone rules
-#: still decide what counts as a test, and ``issue_noise_budget`` tunes
-#: presentation.
 _SET_REFUSALS: dict[str, str] = {
     "ignore": (
         "cannot set 'ignore' via config set: suppressing an issue is a decision "
@@ -231,17 +184,6 @@ _SET_REFUSALS: dict[str, str] = {
     ),
 }
 
-#: Same policy for ``config unset``. ``needs_rescan`` is here because its
-#: default is ``False``, so resetting it is exactly the write refused above.
-#: ``zone_overrides`` is here because the key holds one bucket per project:
-#: popping it from whichever checkout the operator was standing in deletes
-#: every project's overrides at once, including projects this run never saw.
-#: The honest routes are per-file ``zone clear`` / ``zone adopt`` /
-#: ``zone clear --global``. ``{operator_config}`` in a message is substituted
-#: at call time so the refusal names the file this run would have rewritten.
-#: ``ignore`` stays unsettable on purpose -- no ``unsuppress`` command exists, so
-#: ``config unset ignore`` is the only route that lifts a suppression, and lifting
-#: one can only widen scope back, never inflate a score.
 _UNSET_REFUSALS: dict[str, str] = {
     "needs_rescan": (
         "cannot reset 'needs_rescan' via config unset: its default is False, so "
@@ -296,7 +238,6 @@ def _config_show(args: argparse.Namespace):
         value = config.get(key, schema.default)
         is_default = value == schema.default
 
-        # Format display value
         if schema.type is int and key.endswith("_days") and value == 0:
             display = "never (0)"
         elif isinstance(value, list):
@@ -335,22 +276,13 @@ def _config_set(args: argparse.Namespace):
     key = args.config_key
     value = args.config_value
 
-    # Policy table first: a refused key never reaches any write path, in either
-    # scope.
     refusal = _SET_REFUSALS.get(key)
     if refusal is not None:
         raise UsageError(refusal)
 
-    # Operator scope is decided per key by the tables above; nothing in it
-    # reaches the generic write. A scope lever written without its gate is the
-    # defect this replaced.
     if key in OPERATOR_SCOPE_KEYS:
         gate = _OPERATOR_LEVER_GATES.get(key)
         if gate is None:
-            # Deny by default. The only way to land here is to add a key to
-            # ``OPERATOR_SCOPE_KEYS`` without writing its policy, and the
-            # alternative -- the old generic operator branch -- would make that
-            # a silent unaudited lever again.
             raise UsageError(
                 f"cannot set {key!r} via config set: it is operator-scoped and "
                 "carries no write policy yet, so the generic setter refuses it "
@@ -366,9 +298,6 @@ def _config_set(args: argparse.Namespace):
     try:
         set_config_value(config, key, value)
     except (KeyError, ValueError) as e:
-        # An unknown key or an unparseable value is bad input, not a failure:
-        # The exit-code table defines 2 as "bad flag ... fix the input and
-        # retry" (reference/cli.md#exit-codes).
         raise _usage_error(e) from e
 
     try:
@@ -395,7 +324,6 @@ def _resolve_lever_attestation(args: argparse.Namespace, label: str) -> str:
         path = getattr(args, "attest_from", None)
         if path is not None:
             try:
-                # A file's trailing newline is formatting, not content.
                 attestation = Path(path).read_text(encoding="utf-8").strip()
             except OSError as exc:
                 raise UsageError(
@@ -459,9 +387,6 @@ def _config_set_lever(
     """
     attestation = _resolve_lever_attestation(args, gate.label)
 
-    # Parse before any write. A value the schema rejects changes nothing, so it
-    # must not leave a ``needs_rescan`` marker behind either -- a stale flag
-    # with no lever behind it spends the disclosure on a lie.
     operator_config = load_operator_config()
     operator_config.setdefault(
         gate.key, copy.deepcopy(CONFIG_SCHEMA[gate.key].default)
@@ -469,20 +394,10 @@ def _config_set_lever(
     try:
         set_config_value(operator_config, gate.key, value)
     except (KeyError, ValueError) as e:
-        # Same bad input as the project-scope branch: operator scope must not
-        # answer a different exit code for the same mistake.
         raise _usage_error(e) from e
 
     runtime = command_runtime(args)
 
-    # The write destination is checked before anything is marked or written.
-    # ``save_operator_config`` refuses an in-tree target itself, but by
-    # then the ``needs_rescan`` flag below is already on disk: an operator who
-    # followed the ``AMUSSIS_OPERATOR_CONFIG`` advice would get a
-    # refusal *and* a project file claiming its scores are stale for a lever
-    # that never moved (reference/trust.md). Refusing here costs nothing the
-    # late check does not also catch -- same predicate, same exception class,
-    # one policy.
     if operator_config_in_project():
         raise UsageError(
             f"could not write operator config: it resolves inside the tree being "
@@ -497,14 +412,8 @@ def _config_set_lever(
         if gate.takes_pattern
         else 0
     )
-    # A pattern key's audit subject is the pattern the operator typed; anything
-    # else is recorded as the value that landed in the operator config.
     subject = value if gate.takes_pattern else str(stored)
 
-    # Audit first (see ``record_attested_lever``): an entry for a lever whose
-    # write then fails is a truthful record of an attested attempt, where the
-    # old audit-last order could persist a moved lever with no record of who
-    # authorised it.
     record_attested_lever(
         runtime.state_path,
         command=f"config set {gate.key}",
@@ -513,28 +422,16 @@ def _config_set_lever(
         affected=affected,
     )
 
-    # Marked before the operator write, exactly as ``exclude`` orders it: the
-    # value changes what the next scan decides, so every score on disk is stale
-    # now. The order is deliberate and asymmetric -- a *deliberate* refusal is
-    # caught above and leaves nothing behind, while a genuine disk failure below
-    # still marks the project stale, because erring toward disclosure is safe
-    # and erring toward "fresh" is the silence this gate exists to remove.
     runtime.config["needs_rescan"] = True
     save_config_or_exit(runtime.config)
 
     def _apply_lever(current: dict) -> None:
-        # Re-applied against the authoritative document read under the
-        # operator-config lock: a concurrent ``config set``/``exclude``
-        # between the parse above and this write must survive, and the
-        # list setter's append semantics must run against what is actually
-        # on disk, not the parse snapshot.
         current.setdefault(gate.key, copy.deepcopy(CONFIG_SCHEMA[gate.key].default))
         set_config_value(current, gate.key, value)
 
     try:
         mutate_operator_config(_apply_lever)
     except OperatorConfigInTreeError as e:
-        # Operator-fixable by repointing the env var: usage (2), not failure (1).
         raise UsageError(f"could not write operator config: {e}") from e
     except OSError as e:
         raise CommandError(f"could not save operator config: {e}") from e
@@ -558,13 +455,6 @@ def _config_unset(args: argparse.Namespace):
     """Reset a config key to its default."""
     key = args.config_key
 
-    # Resetting a system-managed key to its default is a write. For
-    # ``needs_rescan`` the default is the revocation described in the table;
-    # for ``zone_overrides`` it is the cross-project wipe. Both refuse before
-    # any operator read or write. ``{operator_config}`` in a table message is
-    # substituted here (plain replace, not ``str.format``: a future message may
-    # legitimately contain JSON braces) so the refusal names the path this run
-    # would have written, not the one active at import time.
     refusal = _UNSET_REFUSALS.get(key)
     if refusal is not None:
         raise UsageError(
@@ -581,17 +471,8 @@ def _config_unset(args: argparse.Namespace):
             current.pop(key, None)
 
         try:
-            # The deletion runs against the authoritative document under the
-            # operator-config lock: saving a popped snapshot would re-merge
-            # the key from a concurrent writer's update.
             mutate_operator_config(_pop)
         except OperatorConfigInTreeError as e:
-            # Same split as the gated write above: an in-tree target is the
-            # operator's to fix (repoint the env var), so it is usage (2) with
-            # the remedy, not the failure wording. No ordering pre-check is
-            # needed here -- ``unset`` writes nothing before this call, so there
-            # is no half-written ``needs_rescan`` to protect (pinned by
-            # ``test_config_unset_operator_lever_stays_a_plain_reset``).
             raise UsageError(f"could not write operator config: {e}") from e
         except OSError as e:
             raise CommandError(f"could not save operator config: {e}") from e
@@ -639,13 +520,10 @@ def _config_migrate(args: argparse.Namespace) -> None:
     try:
         report = migrate_operator_scope(prune=apply_changes)
     except OSError as e:
-        # A genuine write-side disk failure (ENOSPC, EACCES on a valid path)
-        # is a real failure (1), never bad input.
         raise CommandError(f"could not write operator config: {e}") from e
     if error := report.get("error"):
         if report.get("stage") == "write":
             raise UsageError(f"could not write operator config: {error}")
-        # Read stage, or an untagged error from a future producer.
         raise UsageError(f"could not read project config: {error}")
     if not report["project_config_exists"]:
         print(
@@ -690,15 +568,7 @@ def _config_migrate(args: argparse.Namespace) -> None:
             )
         )
         for key, value in sorted(refused.items()):
-            # The value is repository-supplied: safe_display strips the control
-            # characters a crafted pattern could use to forge the next line of
-            # this report, and limit=0 keeps it whole, because the operator has
-            # to see exactly what the repo asked for to decide about it.
             print(f"  {key:<25} refused  ({safe_display(value, limit=0)})")
-            # The remedy is per-key because the route differs: some keys have a
-            # dedicated gated command, the rest are settable under an
-            # attestation. Same table the warning logs, so the two cannot
-            # disagree about what the operator should do next.
             print(
                 colorize(
                     f"{'':27}set it yourself: {MIGRATION_REFUSED_REMEDIES[key]}",
@@ -707,19 +577,10 @@ def _config_migrate(args: argparse.Namespace) -> None:
             )
 
     print(f"\n  Operator config: {report['operator_config']}")
-    # Only a key that actually migrated is popped from the project payload, so
-    # "(keys removed)" would be false on a run that refused everything -- the
-    # normal run now. "(no keys removed)" describes the mapping, not the bytes:
-    # with --yes the file is still rewritten in place, which normalises its
-    # formatting and mtime while leaving every key in it.
     if report["pruned"] and migrated:
         print(f"  Project config:  {report['project_config']} (keys removed)")
     else:
         print(f"  Project config:  {report['project_config']} (no keys removed)")
-    # Guarded by ``migrated``: a run that refused everything -- the only run the
-    # real layer can produce -- never promises a move that this command no longer
-    # performs. The branch stays for the report contract, which still carries
-    # ``migrated`` for a key that is not in MIGRATION_REFUSED_KEYS.
     if migrated and not apply_changes:
         print(
             colorize(

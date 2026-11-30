@@ -109,12 +109,6 @@ def _assessment_provenance_status(
 
     packet_path = _resolve_packet_path(provenance.get("packet_path"))
     if packet_path is None:
-        # COMPAT(read-only): a payload written before provenance carried
-        # ``packet_path`` records only ``packet_sha256``, and that hash can
-        # only ever match the one unstamped file that still exists — no
-        # writer produces that name any more, so the stamped builder is not
-        # an option here (it would demand a run stamp this payload predates
-        # and look for a file nobody wrote).  Anything newer self-identifies.
         packet_path = legacy_blind_packet_path()
     if not packet_path.exists():
         return AssessmentProvenanceModel(

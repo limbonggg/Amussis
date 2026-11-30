@@ -59,9 +59,6 @@ from amussis.intelligence.integrity import (
     unassessed_subjective_dimensions,
 )
 
-# ---------------------------------------------------------------------------
-# Dimension key normalization
-# ---------------------------------------------------------------------------
 
 def _canonical_subjective_dimension_key(display_name: str) -> str:
     """Map a display label (e.g. 'Mid elegance') to its canonical dimension key."""
@@ -87,10 +84,6 @@ def _subjective_dimension_aliases(display_name: str) -> set[str]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Subjective strict scores
-# ---------------------------------------------------------------------------
-
 def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, float]:
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     if not dim_scores:
@@ -102,12 +95,6 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
         name = str(entry.get("name", "")).strip()
         if not name:
             continue
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score); a present-but-corrupt
-        # one projects as ``None`` and must be neither borrowed nor replaced by
-        # a number. Leaving the aliases unset means the ranking lookup falls to
-        # its existing ``100.0`` "no entry" default: an unreadable strict is
-        # treated as unknown/conservative, never as a measurement.
         strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
         strict_val = coerce_percent(strict_raw)
         if strict_val is None:
@@ -126,10 +113,6 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
             scores[alias] = strict_val
     return scores
 
-
-# ---------------------------------------------------------------------------
-# Synthetic item builders
-# ---------------------------------------------------------------------------
 
 def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
     """Build synthetic work items for each ``triage::*`` stage ID in the queue.
@@ -171,7 +154,6 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
         if name in confirmed:
             continue
 
-        # Compute blocked_by: dependency stages that are still in the queue
         deps = TRIAGE_STAGE_DEPENDENCIES.get(name, set())
         blocked_by = sorted(
             f"triage::{dep}" for dep in deps if dep in present_names and dep not in confirmed
@@ -229,9 +211,6 @@ def build_subjective_items(
         )
     }
 
-    # Review issues are keyed by raw dimension name (snake_case).
-    # Only review-type issues contribute to subjective dimension counts,
-    # not mechanical defects (even those with a dimension field).
     review_open_by_dim: dict[str, int] = {}
     for issue in issues.values():
         if issue.get("status") != "open":
@@ -264,8 +243,6 @@ def build_subjective_items(
     def _suppressed_same_cycle_refresh(dimension_key: str, *, stale: bool) -> bool:
         if not stale:
             return False
-        # Persisted phase is now "plan" or "execute".  The suppression
-        # applies when in planning mode (covers workflow/triage display phases).
         if current_phase != "plan":
             return False
         assessments = coerce_mapping(state.get("subjective_assessments")) or {}
@@ -281,8 +258,6 @@ def build_subjective_items(
         if assessed_at == "":
             return False
         if refresh_reason == "review_issue_fixed":
-            # A later fix invalidates the assessment independently of its import.
-            # Suppress only when trusted review demonstrably covers that fix.
             try:
                 assessed_time, imported_time, stale_time = (
                     datetime.fromisoformat(timestamp)
@@ -320,12 +295,6 @@ def build_subjective_items(
         name = str(entry.get("name", "")).strip()
         if not name:
             continue
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score); a present-but-corrupt
-        # one projects as ``None``. The corrupt case must not be borrowed from
-        # lenient (strict <= lenient) nor formatted as a number: the dimension is
-        # treated as unranked, so an unknown score cannot claim below-target and
-        # cannot fabricate one in the summary.
         strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
         strict_val = coerce_percent(strict_raw)
         dim_key = _canonical_subjective_dimension_key(name)
@@ -340,8 +309,6 @@ def build_subjective_items(
         open_review = sum(review_open_by_dim.get(alias, 0) for alias in aliases)
         is_unassessed = bool(entry.get("placeholder")) or (
             name in unassessed_dims
-            # An unreadable count is not evidence of "nothing failed", so it
-            # must not make a scored dimension look unassessed.
             or (
                 strict_val is not None
                 and strict_val <= 0.0
@@ -349,9 +316,6 @@ def build_subjective_items(
             )
         )
         is_stale = bool(entry.get("stale"))
-        # Unknown is not below-target: claiming it would report a fabricated
-        # measurement. An unassessed/stale dimension still surfaces through its
-        # own reasons.
         is_below_target = strict_val is not None and strict_val < threshold
         needs_review = (
             is_unassessed
@@ -366,15 +330,10 @@ def build_subjective_items(
             continue
         if _suppressed_same_cycle_refresh(dim_key, stale=is_stale):
             continue
-        # A dimension whose strict score is unreadable is not claimed
-        # below-target, but a stale one still surfaces: its own staleness is the
-        # reason to re-review, and dropping it would hide the work entirely.
         if not is_below_target and not is_unassessed and not (
             is_stale and strict_val is None
         ):
             continue
-        # If review issues already exist for this dimension, triage/fix them
-        # before suggesting another review refresh pass.
         if open_review > 0:
             primary_command = "amussis show review --status open"
         else:

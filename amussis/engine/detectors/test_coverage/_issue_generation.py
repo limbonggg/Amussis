@@ -78,10 +78,6 @@ def generate_issues(
             )
         )
 
-    # ``scorable`` is a set: iterating it made the issue order follow
-    # ``PYTHONHASHSEED``, and issue order becomes ``state.json`` key insertion
-    # order (persistence writes the document without ``sort_keys``). At most one
-    # entry is emitted per scorable file, so the path is a total order.
     return sorted(entries, key=lambda entry: (entry["file"], entry.get("name", "")))
 
 

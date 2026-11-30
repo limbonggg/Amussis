@@ -25,9 +25,6 @@ from amussis.engine._plan.triage.protection import (
 )
 from amussis.engine._state.schema import StateModel, utc_now, work_items_of
 
-# ---------------------------------------------------------------------------
-# Repair
-# ---------------------------------------------------------------------------
 
 def _clear_missing_cluster_override(
     override: dict,
@@ -117,14 +114,6 @@ def _repair_ghost_cluster_refs(plan: PlanModel, now: str) -> int:
     for override in overrides.values():
         repaired += _clear_missing_cluster_override(override, clusters, now)
 
-    # ``canonical`` is built by *subtracting* protected ids, and the
-    # stale-clear below treats every override outside it as stale. So the
-    # fail-closed over-approximation inverts here: a corrupt record would
-    # shrink ``canonical`` and null the refs of real cluster members. The
-    # canonical set is untrustworthy when the record is unreadable, so keep
-    # only the missing-cluster pass above — it dereferences clusters that do
-    # not exist, which is independent of protection — and skip the canonical
-    # sync and stale-clear entirely.
     if protection_state(plan).corrupt:
         return repaired
 
@@ -257,7 +246,6 @@ def _sync_active_auto_cluster_queue_membership(plan: PlanModel) -> int:
     )
     changes = 0
 
-    # Evict queue_order entries from non-active auto-clusters.
     evict_ids = _evictable_auto_cluster_issue_ids(plan)
     if evict_ids:
         before = len(order)
@@ -266,7 +254,6 @@ def _sync_active_auto_cluster_queue_membership(plan: PlanModel) -> int:
         existing = set(order)
         changes += before - len(order)
 
-    # Append issue IDs from active auto-clusters.
     for cluster in active_clusters:
         for issue_id in coerce_sequence(cluster.get("issue_ids")):
             if (

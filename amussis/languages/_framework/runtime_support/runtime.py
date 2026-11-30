@@ -37,7 +37,6 @@ class LangRuntimeState:
     external_test_file_count: int = 0
     detector_coverage: dict[str, DetectorCoverageRecord] = field(default_factory=dict)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
-    #: Ephemeral human failure records, one per crashed phase. Never persisted.
     phase_failures: list[dict[str, Any]] = field(default_factory=list)
     semantic_corrections: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -84,12 +83,6 @@ _LANG_OVERRIDE_INT_FIELDS = frozenset(
 )
 _FORWARDED_CONFIG_ATTRS = frozenset(
     {
-        # Explicit delegation surface for LangRun -> LangConfig.
-        # New LangConfig fields are intentionally opt-in here; the contract
-        # test in tests/lang/common/test_lang_run_config_contract.py fails
-        # when a field is added but never delegated (or accessor-backed).
-        # ``props_threshold`` is deliberately absent: LangRunStateAccessors
-        # serves it as an override-aware property instead.
         "name",
         "extensions",
         "exclusions",
@@ -130,9 +123,6 @@ _FORWARDED_CONFIG_ATTRS = frozenset(
         "scan_coverage_prerequisites",
     }
 )
-
-
-# LangRuntimeContract is defined in base.types to avoid an import cycle.
 
 
 @dataclass

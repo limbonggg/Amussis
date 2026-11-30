@@ -115,11 +115,8 @@ def configure_logging(
     )
 
     package_logger = logging.getLogger(PACKAGE_LOGGER_NAME)
-    # Replace, do not append: a previous call (or a test that configured
-    # logging itself) must not leave a duplicate handler behind.
     for existing in list(package_logger.handlers):
         package_logger.removeHandler(existing)
     package_logger.addHandler(handler)
     package_logger.setLevel(resolved)
-    # Do not double-print through the root logger's own handlers.
     package_logger.propagate = False

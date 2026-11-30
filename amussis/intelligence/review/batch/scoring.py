@@ -6,11 +6,9 @@ from dataclasses import dataclass
 
 from amussis.base.rounding import display_score
 
-# Blending ratio between weighted mean and per-batch floor score.
 _WEIGHTED_MEAN_BLEND = 0.7
 _FLOOR_BLEND_WEIGHT = 0.3
 
-# Bottom percentile of weight used for floor calculation.
 _FLOOR_PERCENTILE = 0.1
 
 

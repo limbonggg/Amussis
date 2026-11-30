@@ -58,10 +58,6 @@ def cmd_suppress(args: argparse.Namespace) -> None:
     state_file = runtime.state_path
     state = runtime.state
 
-    # The write destination is checked before the prune, the audit row or the
-    # marker: the pattern is operator-scoped now, so a target the repository
-    # controls would refuse *after* those landed. Same pre-flight as
-    # ``exclude``, whose latitude lever this one is.
     try:
         config_mod.require_out_of_tree_operator_config()
     except config_mod.OperatorConfigInTreeError as exc:
@@ -82,9 +78,6 @@ def cmd_suppress(args: argparse.Namespace) -> None:
         current.setdefault("attestation_log", []).append(
             {
                 "timestamp": utc_now(),
-                # Wall-clock, not ``last_scan``: that value is
-                # repository-controlled state, and an audit row must carry a
-                # time the scanned tree cannot choose.
                 "scan_at": current.get("last_scan"),
                 "command": "suppress",
                 "pattern": args.pattern,
@@ -94,22 +87,10 @@ def cmd_suppress(args: argparse.Namespace) -> None:
         )
         return prev_snapshot, removed_now, current
 
-    # Disclosure lands before the score move, lever after: the marker is a
-    # separate write from the pattern, so a failure on either side of the
-    # state transaction errs toward "these scores may be stale" — the safe
-    # direction the exit-taxonomy pins state outright. Writing both config
-    # writes after the mutate (as the first audit->lever fix did) made
-    # suppress the one lever whose persisted prune could lose its marker.
     config = runtime.config
     config["needs_rescan"] = True
     save_config_or_exit(config)
 
-    # ``None`` is the "resolve the default" sentinel, not "no file": the
-    # mutator would fall back to ``_default_state_file()`` and *create* a
-    # ``state.json`` carrying nothing but the audit row — flipping every
-    # "no scans yet" existence check and stamping a null ``last_scan`` on a
-    # human attestation. Mutate only a document that exists; when none does,
-    # the canonical recorder surfaces the unrecorded attestation instead.
     resolved_state_file = (
         state_file if isinstance(state_file, Path) else get_state_file()
     )
@@ -118,8 +99,6 @@ def cmd_suppress(args: argparse.Namespace) -> None:
             _apply_suppression, resolved_state_file
         )
     else:
-        # The ignore pattern lands below and applies on the next scan; only
-        # the audit row has nowhere to attach.
         record_attested_lever(
             resolved_state_file,
             command="suppress",
@@ -130,13 +109,6 @@ def cmd_suppress(args: argparse.Namespace) -> None:
         prev = state_mod.score_snapshot(state)
         removed = 0
 
-    # The lever itself, after the audit row (or its never-silent notice).
-    # ``ignore`` and ``ignore_metadata`` are operator-scoped: a repository that
-    # ships a pattern suppresses its own findings with no attestation, so the
-    # pattern is written outside the scanned tree and ``save_config`` above
-    # persisted only the staleness marker. The authoritative document is
-    # reloaded inside the mutator, so a concurrent ``suppress``/``config set``
-    # cannot be clobbered.
     def _apply_ignore(current: dict) -> None:
         config_mod.add_ignore_pattern(current, args.pattern)
         if "::" in args.pattern and "*" not in args.pattern and fingerprints:
@@ -151,7 +123,6 @@ def cmd_suppress(args: argparse.Namespace) -> None:
     try:
         config_mod.mutate_operator_config(_apply_ignore)
     except config_mod.OperatorConfigInTreeError as exc:
-        # Operator-fixable by repointing the env var: usage (2), not failure (1).
         raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc

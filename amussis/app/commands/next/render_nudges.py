@@ -61,7 +61,7 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         return
     kind = items[0].get("kind", "issue")
     if kind in ("cluster", "workflow_stage", "workflow_action"):
-        return  # These kinds have their own resolution hints
+        return
     if kind != "issue":
         return
     item = items[0]
@@ -130,8 +130,6 @@ def _render_north_star(
 ) -> None:
     if strict_score is None:
         return
-    # The displayed score and the gap both come from the same rounding, so the
-    # line cannot say "strict 99.9 ... meets target 100.0".
     strict_shown = display_score(float(strict_score))
     gap = round(float(target_strict_score) - strict_shown, 1)
     if gap > 0:
@@ -160,12 +158,10 @@ def _render_live_queue_block(
         return
     mode = score_display_mode(breakdown, plan_start_strict)
     if mode is ScoreDisplayMode.FROZEN:
-        return  # frozen path renders its own block
+        return
     block = format_queue_block(breakdown)
     for text, style in block:
         print(colorize(text, style))
-
-
 
 
 def _render_subjective_bottleneck(dim_scores: dict) -> None:
@@ -266,14 +262,6 @@ def render_followup_nudges(
         plan_start_strict=plan_start_strict,
     )
 
-    # Subjective bottleneck banner — only shown when the objective queue is
-    # clear.  While objective items remain, the queue is the single authority
-    # on what to work on next; no need to distract with subjective advice.
-    #
-    # "Clear" must be measured phase-independently: ``objective_actionable`` is
-    # deliberately zero in the scan/review/assessment/workflow/triage phases, so
-    # reading it alone announced "code fixes alone won't close the gap" while
-    # three objective issues sat open in the queue.  Suppress on either measure.
     if breakdown is None:
         objective_open = queue_total > 0
     else:
@@ -283,11 +271,9 @@ def render_followup_nudges(
     if strict_score is not None and dim_scores and not objective_open:
         _render_subjective_bottleneck(dim_scores)
 
-    # Integrity penalty/warn lines preserved (anti-gaming safeguard, must remain visible).
     for style, message in followup.integrity_lines:
         print(colorize(f"\n  {message}", style))
 
-    # Rescan nudge after structural work
     if queue_total > 10:
         print(colorize(
             "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
@@ -295,7 +281,6 @@ def render_followup_nudges(
             "dim",
         ))
 
-    # Collapsed subjective summary.
     coverage_open, _coverage_reasons, _holistic_reasons = subjective_coverage_breakdown(
         issues_scoped
     )

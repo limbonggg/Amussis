@@ -36,7 +36,6 @@ _IMPORT_RE = re.compile(
 _DECLARATION_RE = re.compile(r"\b(class|interface|object|fun|val|var|typealias)\b")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
 _PRIVATE_RE = re.compile(r"\bprivate\b")
-# Words that can follow a declaration keyword but are not the declared name.
 _DECLARATION_NOISE = frozenset({"class", "interface", "object", "fun", "val", "var"})
 
 _MANIFEST_NAME = "AndroidManifest.xml"
@@ -149,9 +148,6 @@ def _declared_name(rest: str, keyword: str) -> str | None:
             if word not in _DECLARATION_NOISE:
                 return word
         return None
-    # fun / val / var: the name is the last identifier before the parameter
-    # list, type or initializer; it follows any type parameters and receiver
-    # (``fun <T> List<T>.name(``, ``val Foo.name: Int``).
     head = rest
     if head.lstrip().startswith("<"):
         depth = 0
@@ -267,8 +263,6 @@ def manifest_entrypoints(root: Path, index: _SymbolIndex) -> set[str]:
     manifests, build_files = _find_android_files(root)
     if not manifests:
         return set()
-    # Relative component names (".MainActivity") are resolved against the
-    # manifest package or, since AGP 7, the Gradle ``namespace``.
     namespaces: set[str] = set()
     for build_file in build_files:
         namespaces.update(_GRADLE_NAMESPACE_RE.findall(read_file_text(str(build_file)) or ""))
@@ -308,7 +302,6 @@ def build_kotlin_dep_graph(path: Path, file_list: list[str]) -> dict[str, dict[s
         for package in [kf.package, *kf.star_imports]:
             targets |= index.used_from_package(package, kf.identifiers)
         for star in kf.star_imports:
-            # ``import a.b.Object.*`` pulls members of a declared object/class.
             if star in index.by_fqn:
                 targets |= index.by_fqn[star]
         targets.discard(kf.path)

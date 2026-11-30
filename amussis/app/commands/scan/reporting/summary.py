@@ -60,14 +60,9 @@ def _show_score_reveal(
     this by checking the plan *before* the clear happened — since merge_scan_results
     clears it, we peek at the ``_last_score_reveal`` stash it leaves behind.
     """
-    # scan_workflow stashes the old plan_start_scores on state as a transient
-    # key when it clears them (queue empty).  Pop it here for the reveal.
     plan_start = state.pop("_plan_start_scores_for_reveal", None)
     if not isinstance(plan_start, dict):
         return
-    # ``plan_start_scores`` comes from plan.json, so it is persisted input:
-    # ``float(plan_start["strict"])`` raised ``ValueError`` for ``"x"`` and
-    # ``TypeError`` for ``null``/a list. No start score means no reveal.
     old_strict = coerce_percent(plan_start.get("strict"))
     if old_strict is None:
         return
@@ -236,17 +231,11 @@ def _unscored_subjective_message(
         head = f"  ⚠ {unscored_subj} subjective {subject_word} {verb} unassessed"
 
     if subj_pct is None:
-        # The breakdown could not be read.  Say only what is known — that these
-        # dimensions are unassessed — and name the next step.  Claiming they are
-        # excluded, or that the score is mechanical-only, would describe a
-        # number nobody managed to compute.
         return f"{head}. Run `amussis review --prepare` to assess."
 
     if excluded == unscored_subj and not carrying:
         msg = f"{head} and excluded from the subjective pool. "
     elif carrying or excluded:
-        # ``carrying`` is only reachable from a hand-edited state: a placeholder
-        # that kept a nonzero configured_weight really does contribute a zero.
         detail: list[str] = []
         if excluded:
             detail.append(f"{excluded} excluded from the subjective pool")
@@ -350,8 +339,6 @@ def _print_score_quartet(
     objective_delta_str, objective_color = format_score_delta(new.objective, prev_objective)
     strict_delta_str, strict_color = format_score_delta(new.strict, prev_strict)
     verified_delta_str, verified_color = format_score_delta(new.verified, prev_verified)
-    # The same four numbers `status` prints, through the same rounding: an
-    # imperfect score never reads as a perfect one at the end of a scan.
     print(
         "  Scores: "
         + colorize(
@@ -436,8 +423,6 @@ def show_score_delta(
         new, prev_overall, prev_objective, prev_strict, prev_verified,
         non_comparable_reason,
     )
-    # Why the objective number moved, in the payload's own words — directly
-    # under the quartet it explains, and silent whenever it did not move.
     show_score_attribution(state)
 
     _unscored_subjective_callout(state)

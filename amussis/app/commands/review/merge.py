@@ -70,9 +70,6 @@ def _apply_merge_groups(
                 "text": "Merged conceptually duplicate review issue",
                 "attested_at": timestamp,
                 "scan_verified": False,
-                # The duplicate may be re-reported by a later scan while its
-                # primary still exists; the link must survive in the
-                # duplicate's own row, not only in the primary's detail.
                 "merged_into": primary.get("id", ""),
             }
         primary_detail = primary.setdefault("detail", {})
@@ -127,9 +124,6 @@ def _merge_in_place(
 
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
-    # Validate the invocation before touching state: an out-of-range threshold
-    # is a usage error, and reporting 'no review issues open' for it would
-    # answer a question the user did not ask.
     similarity = _similarity_threshold(args)
     runtime = command_runtime(args)
     state = runtime.state
@@ -153,9 +147,6 @@ def do_merge(args: argparse.Namespace) -> None:
     timestamp = utc_now()
 
     if dry_run:
-        # A preview must not write, so it never enters the write door: the door
-        # would serialize the loaded document and could rotate the backup for a
-        # byte-level difference the user did not ask for.
         merge_groups = _merge_groups(open_holistic, similarity_threshold=similarity)
         if not merge_groups:
             print(

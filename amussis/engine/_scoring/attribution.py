@@ -74,44 +74,22 @@ __all__ = [
     "scoring_item_snapshot",
 ]
 
-#: The channel the merge persists. See the module docstring.
 DEFAULT_ATTRIBUTION_MODE: ScoreMode = "lenient"
 
-#: Bounded so a 200-detector project cannot grow ``scan_history`` without
-#: limit. Each map keeps this many detectors, ranked by absolute effect and
-#: tie-broken by absolute delta (then name) so the kept set is deterministic.
 MAX_DETECTOR_ROWS = 16
 MAX_TOP_MOVERS = 5
 MAX_REASON_CHARS = 140
-#: Persisted detector labels are capped so crafted state with huge detector
-#: names cannot bloat ``scan_history`` (20 retained entries amplify every
-#: byte). Real detector names are far shorter; only an attack or a corrupt
-#: record ever truncates.
 MAX_DETECTOR_KEY_CHARS = 128
 
-#: Resolution kinds that mean the finding left the scan's scope rather than
-#: being worked on. ``excluded``/``file_deleted``/``zone_policy`` are the
-#: verified kinds; the two ``scan_*`` forms are scope facts without an
-#: attestation and still fail strict on purpose.
 SCOPE_RESOLUTION_KINDS: frozenset[str] = frozenset(
     VERIFIED_RESOLUTION_KINDS | {"scan_excluded", "scan_out_of_scope"}
 )
 _UNVERIFIED_SCOPE_KINDS: frozenset[str] = SCOPE_RESOLUTION_KINDS - VERIFIED_RESOLUTION_KINDS
 
-#: Internal bucket for a finding that was failing before and is simply not in
-#: the compared map any more (a narrowed scan scope). Not a resolution kind:
-#: the record carries no resolution at all.
 _LEFT_POPULATION = "left_population"
 
-# Second-order noise floor for a weighted-failure comparison.
 _EPSILON = 1e-9
 
-#: A mover is only listed once its effect rounds to a whole point, so
-#: ``direction`` and ``effect`` can never disagree in the payload. Smaller
-#: movements stay visible in ``failing_delta_by_detector`` and
-#: ``denominator_movement``; when nothing reaches a point the single largest
-#: movement is listed only if it still rounds to at least one point — a
-#: sub-point row would read as ``direction: up`` beside ``effect: 0``.
 _MIN_MOVER_POINTS = 0.5
 
 
@@ -158,11 +136,7 @@ class ScoreAttribution:
     reopened: int
     suppressed: int
     top_movers: tuple[Mover, ...]
-    #: Which score channel the pair above is expressed in. Appended after the
-    #: frozen contract's fields so positional construction keeps working.
     mode: str = DEFAULT_ATTRIBUTION_MODE
-    #: How many detector rows the caps dropped, keyed by map. Empty when
-    #: nothing was dropped, so a small project pays nothing for the disclosure.
     truncated: dict[str, int] = field(default_factory=dict)
 
     def to_payload(self) -> dict[str, Any]:
@@ -179,7 +153,6 @@ class ScoreAttribution:
             "score_before": self.score_before,
             "score_after": self.score_after,
             "net_delta": self.net_delta,
-            # Sorted so a crafted truncation collision keeps a deterministic winner.
             "failing_delta_by_detector": {
                 _truncate(detector, MAX_DETECTOR_KEY_CHARS): row.to_payload()
                 for detector, row in sorted(self.failing_delta_by_detector.items())
@@ -379,11 +352,6 @@ def compute_score_attribution(
     )
 
 
-# ---------------------------------------------------------------------------
-# Input coercion (persisted input is untrusted)
-# ---------------------------------------------------------------------------
-
-
 def _items(items: object) -> dict[str, Mapping[str, Any]]:
     if not isinstance(items, Mapping):
         return {}
@@ -400,8 +368,6 @@ def _potentials(potentials: object) -> dict[str, int]:
     for detector, count in raw.items():
         number = coerce_number(count)
         if number is None or number <= 0:
-            # An unreadable or non-positive denominator is absent, not zero-
-            # and-clean: it cannot divide anything.
             continue
         merged[str(detector)] = int(number)
     return merged
@@ -440,11 +406,6 @@ def _resolution_kind(item: Mapping[str, Any]) -> str | None:
     return kind if isinstance(kind, str) and kind else None
 
 
-# ---------------------------------------------------------------------------
-# Transitions and counts
-# ---------------------------------------------------------------------------
-
-
 def _classify(
     before_items: Mapping[str, Mapping[str, Any]],
     after_items: Mapping[str, Mapping[str, Any]],
@@ -478,11 +439,6 @@ def _classify(
     for issue_id in set(before_items) | set(after_items):
         after = after_items.get(issue_id)
         if after is None:
-            # Present before, absent now: the finding is no longer in the map
-            # the score was computed over. `merge_scan` never deletes a work
-            # item, so in the merge this means the record fell outside the
-            # compared scan scope; either way the score lost it without any
-            # resolution, which is a scope fact and not work done.
             before = before_items.get(issue_id)
             if before is not None and _scores_as_failure(before, mode):
                 detector = _detector_of(before)
@@ -508,13 +464,6 @@ def _classify(
         if before_status != "open" and after_status == "open":
             reopened += 1
 
-        # The before side is the charged set: a suppressed, scoring-excluded or
-        # zone-excluded finding never reached the score, so its later
-        # disappearance is not a resolution. The after side stays `is_failure`
-        # on purpose: a finding that keeps a failing status but becomes
-        # suppressed left the charged set via suppression (counted above), not
-        # via work done — the charged-set predicate there would claim a
-        # verified resolution that never happened.
         if not _scores_as_failure(before, mode) or is_failure(after, mode):
             continue
         scope_kind = _resolution_kind(after)
@@ -544,9 +493,6 @@ def _transition_target(item: Mapping[str, Any]) -> str:
     """The after-token of a status transition, split by the evidence it carries."""
     status = _status_of(item)
     if status in ATTESTED_RESOLUTION_STATUSES:
-        # `is_failure` already owns the corroboration rule; a corroborated
-        # attested resolution is exactly one that no longer fails
-        # `verified_strict`.
         corroborated = not is_failure(item, "verified_strict")
         return f"{status}_verified" if corroborated else f"{status}_unverified"
     if status == "auto_resolved":
@@ -613,11 +559,6 @@ def _delta_rows(
             delta=after_count - before_count,
         )
     return rows
-
-
-# ---------------------------------------------------------------------------
-# Score channels
-# ---------------------------------------------------------------------------
 
 
 def _channel_dimensions(
@@ -749,11 +690,6 @@ def _score_or_none(dimensions: Mapping[str, dict]) -> float | None:
     if not dimensions:
         return None
     return compute_health_score(dict(dimensions))
-
-
-# ---------------------------------------------------------------------------
-# Per-detector effects
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -908,11 +844,6 @@ def _scale_into_canonical_delta(
                 dimension_points[detector] *= scale
 
 
-# ---------------------------------------------------------------------------
-# Movers
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class _Signal:
     detector: str
@@ -998,8 +929,6 @@ def _top_movers(
         )
     )
     if not score_moved:
-        # The displayed score did not move; naming contributors would invent a
-        # movement the reader cannot see.
         return ()
     ranked = [
         signal for signal in movements if abs(signal.effect) >= _MIN_MOVER_POINTS
@@ -1007,11 +936,6 @@ def _top_movers(
     if ranked:
         selected = ranked[:MAX_TOP_MOVERS]
     else:
-        # Every movement is smaller than half a point. Name the largest one
-        # rather than reporting no explanation at all — but only when it still
-        # reads as a point: `effect: 0` beside `direction: up` would be a
-        # contradiction, and a sub-point movement is already visible in the
-        # bounded rows.
         selected = [
             signal for signal in movements if _round_points(signal.effect) != 0
         ][:1]

@@ -31,9 +31,7 @@ def _sole_existing_lang_state_file() -> Path | None:
 
 def _allow_lang_state_fallback(args: argparse.Namespace) -> bool:
     """Whether command can safely fallback to the sole existing lang state file."""
-    # Scan should always honor detected/explicit language mapping to avoid cross-lang merges.
     return getattr(args, "command", None) != "scan"
-
 
 
 def refuse_empty_target_args(args: argparse.Namespace) -> None:
@@ -263,8 +261,6 @@ def refuse_target_outside_state_root(
     """
     state_arg = getattr(args, "state", None)
     if state_arg:
-        # Containment, not truthiness: an external state is a destination the
-        # caller chose, a local one is the destination we are guarding.
         inside, _, _ = _outside_project(state_arg)
         if not inside:
             return

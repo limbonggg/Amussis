@@ -141,8 +141,6 @@ class RuntimeContext:
     )
 
     def __post_init__(self) -> None:
-        # The text cache is owned by this context: its relative-key reads
-        # anchor at this context's root, not at whatever is ambient later.
         if isinstance(self.file_text_cache, FileTextCache):
             self.file_text_cache.bind_runtime(self)
 

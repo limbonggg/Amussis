@@ -275,11 +275,6 @@ def current_under_target_ids(
     unscored_ids = current_unscored_ids(state, subjective_prefix=subjective_prefix)
 
     def _under_target(entry: dict) -> bool:
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score); a present-but-corrupt
-        # one projects as ``None``, is not borrowable from lenient (strict <=
-        # lenient) nor rankable as a number, so the dimension is neither claimed
-        # under-target nor at-target on a fabricated value.
         strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
         strict_val = coerce_percent(strict_raw)
         if strict_val is None:

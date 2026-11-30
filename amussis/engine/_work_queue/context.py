@@ -23,7 +23,6 @@ class _PlanAutoLoad:
     """Sentinel type: auto-load plan from disk."""
 
 
-# Sentinel: "auto-load plan from disk" (the default).
 _PLAN_AUTO_LOAD = _PlanAutoLoad()
 PlanOption = dict | None | _PlanAutoLoad
 
@@ -73,11 +72,9 @@ def queue_context(
     3. **snapshot** — canonical queue phase and partitions derived from the
        resolved plan and target_strict.
     """
-    # --- resolve plan ---
     plan_load_status = resolve_plan_load_status(plan=plan)
     resolved_plan = plan_load_status.plan
 
-    # --- resolve target_strict ---
     if target_strict is not None:
         resolved_target = target_strict
     else:

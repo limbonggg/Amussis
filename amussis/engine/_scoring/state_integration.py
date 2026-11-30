@@ -59,10 +59,6 @@ from amussis.engine._state.scope import path_scoped_issues, scan_path_of
 
 _EMPTY_COUNTERS = tuple(sorted(issue_status_tokens()))
 
-# Modes whose score a synthesized denominator has to cover. `verified_strict`
-# is deliberately absent: it charges `fixed`/`false_positive` findings until a
-# scan corroborates them, and synthesizing a denominator from already-resolved
-# findings would mark every remediated detector as unscored forever.
 _SYNTHESIS_MODES: tuple[ScoreMode, ...] = ("lenient", "strict")
 
 def _count_issues(issues: dict) -> tuple[dict[str, int], dict[int, dict[str, int]]]:
@@ -223,9 +219,6 @@ def _unscored_subjective_dimension(data: dict) -> bool:
     )
     return bool(meta.get("placeholder"))
 
-# Status token for a dimension whose score comes from an earlier scan. Kept
-# beside the ``carried_forward`` boolean so a surface can branch on either
-# without knowing the other exists.
 _CARRIED_FORWARD_STATUS = "carried_forward"
 
 def _detector_payload(value: object) -> dict:
@@ -332,74 +325,23 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
         "carried_forward": True,
         "status": _CARRIED_FORWARD_STATUS,
     }
-    # Every numeric field is re-read as a number, not copied verbatim. A
-    # persisted ``"40"`` used to survive in the payload while the aggregate
-    # coerced it to 40.0 and ``status``'s focus line read it as its 100.0
-    # default — three surfaces, three answers for one dimension. A ``null``
-    # crashed the aggregate outright. Falling back to the field's own documented
-    # default (0.0 for a score, the recovered check count for ``checks``) keeps
-    # the weight the dimension already had, so no dimension can silently change
-    # the pool it contributes to.
     score = _carried_score(carried.get("score"))
     carried["score"] = score
-    # ``strict`` and ``verified_strict_score`` keep the shape they had: a key
-    # the prior entry never recorded is left out, so the aggregate's own chain
-    # (``_categorize_dimension_row``: ``data.get(key, data.get("score", 0.0))``)
-    # resolves it exactly as it does for a measured dimension, and every display
-    # reader uses the same ``.get(key, .get("score"))``.
-    #
-    # What must NOT happen is borrowing the lenient score for a *corrupt* strict
-    # value: strict is at or below lenient by construction, so substituting the
-    # lenient number silently raises the strict channel — a corrupt value
-    # presented as a better-than-real measurement. The domain rule applies
-    # instead, and the aggregate lands on the same absent default.
     for score_key in ("strict", "verified_strict_score"):
         if score_key in carried:
             carried[score_key] = _carried_score(carried[score_key])
     checks = coerce_number(carried.get("checks"))
     if checks is not None and checks >= 0:
-        # A whole number stays an int: ``next`` renders the count with
-        # ``{checks:,}``, so a coerced ``400.0`` would print "400.0 checks".
         carried["checks"] = int(checks) if checks.is_integer() else checks
     else:
-        # A count that is unreadable *or negative* is not a sample size: -5
-        # checks is not a measurement, and clamping it to 0.0 threw away the
-        # count the detector potentials could still supply (a carried 40%
-        # dimension with ``checks: -5`` and ``potential: 400`` went weightless
-        # and vanished, headline 99.8 instead of 59.9). Recover the real count
-        # from the potentials first.
-        #
-        # When they cannot supply one either, the sample size is *unknown*, and
-        # ``planning.scorecard_dimensions._has_scored_data`` gives that state
-        # exactly two encodings: an *absent* count is "no evidence" (row
-        # hidden), a *present but unreadable* one is "evidence of unknown size"
-        # (row kept, shown ``n/a``). The row must stay visible — a carried 40%
-        # dimension that disappears leaves a headline of 99.8 with nothing on
-        # screen to explain it — so an absent or negative count becomes
-        # ``None``. A key that was present but unreadable keeps its original
-        # junk value: there is something to preserve, and rewriting it would
-        # discard the only record of what the prior scan wrote.
         recovered = _carried_forward_checks(carried)
         if recovered > 0:
-            # Whole counts are written as ``int`` for the same reason the
-            # readable branch above is: ``_carried_forward_checks`` sums
-            # ``coerce_number`` results, so it is a float. Left as 400.0 the
-            # payload was not idempotent under a second application — and a
-            # second application is routine: ``save_state`` re-runs this
-            # function through ``normalize_and_repair``, so the first carry
-            # wrote 400.0 and the save that followed rewrote it as 400.
             carried["checks"] = (
                 int(recovered) if recovered.is_integer() else recovered
             )
         elif not (checks is None and "checks" in carried):
             carried["checks"] = None
     carried["detectors"] = _detector_payload(carried.get("detectors"))
-    # Counts are *dropped* when unreadable rather than written as 0. A count
-    # reader that knows the difference then reports "unknown" (``status``'s
-    # focus line does), and one that does not gets its own absent-field default
-    # (``scan``'s scorecard does ``int(data.get("failing", 0))``). Writing 0
-    # would print a confident "fix 0 items" for a dimension whose count was
-    # never readable — the same fabricated-zero failure as a clean 0% score.
     for count_key in ("failing", "strict_failing"):
         if count_key not in carried:
             continue
@@ -408,8 +350,6 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
             del carried[count_key]
         else:
             carried[count_key] = int(count)
-    # A strict channel no reader can index is no strict channel: drop it so the
-    # status reader takes its rebuild path instead of indexing a list or a str.
     if "strict_detectors" in carried:
         strict_detectors = _strict_detector_payload(carried["strict_detectors"])
         if strict_detectors is None:
@@ -417,14 +357,6 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
         else:
             carried["strict_detectors"] = strict_detectors
     # Coverage metadata describes the scan that produced a measurement, and a
-    # carried value has no such scan: ``status`` already says the value is a
-    # prior-scan one. Left in place, a prior ``coverage_status: "partial"`` sat
-    # next to ``status: "carried_forward"`` and claimed both "this scan
-    # under-sampled me" and "this scan did not measure me". The strip lives in
-    # this constructor because two paths carry dimensions
-    # (``_materialize_dimension_scores`` and ``_carry_prior_mechanical_dimensions``)
-    # and the one that kept it did so only because the strip was written at a
-    # single call site.
     for coverage_key in (
         "coverage_status",
         "coverage_confidence",
@@ -451,29 +383,14 @@ def _materialize_dimension_scores(
             verified_strict_score=verified_strict_scores[name]["score"],
             checks=lenient_scores[name]["checks"],
             failing=lenient_scores[name]["failing"],
-            # The focus line reports the strict percentage, so its item count
-            # and its point delta must come from the strict channel too. Strict
-            # counts `wontfix`/`auto_resolved` as failures, so a dimension whose
-            # findings were all wontfixed has lenient ``failing == 0`` and
-            # strict ``failing > 0``; reading the lenient count next to the
-            # strict percentage printed "fix 0 items" for a dimension at 0%.
             strict_failing=strict_scores[name]["failing"],
             tier=lenient_scores[name]["tier"],
             detectors=coerce_mapping(lenient_scores[name].get("detectors")),
-            # ``compute_score_impact`` needs each detector's sample size and
-            # weighted failure mass in the channel it re-scores. The lenient
-            # detector payload cannot stand in for the strict one: wontfixed
-            # findings contribute weight to strict and none to lenient.
             strict_detectors=coerce_mapping(strict_scores[name].get("detectors")),
         )
         for name in lenient_scores
     }
 
-    # An unassessed dimension is listed so the review queue can see it is still
-    # unscored, but it holds no evidence, so it must not carry weight into the
-    # score: weight is what the health aggregation reads (M10). Both channels
-    # carry their own detector payload, and the aggregate re-reads whichever one
-    # the requested score key belongs to, so both have to be neutralized.
     for data in state["dimension_scores"].values():
         if not _unscored_subjective_dimension(data):
             continue
@@ -496,11 +413,7 @@ def _materialize_dimension_scores(
         state["dimension_scores"][dim_name] = _carried_forward_dimension(prev_data)
         carried_forward_names.add(dim_name)
 
-    # A carried-forward dimension was not measured this scan, so this scan's
     # coverage metadata must not be projected onto it: it was listed among the
-    # dimensions this scan actually measured. ``_carried_forward_dimension``
-    # strips the inherited metadata; this call keeps the carried names out of
-    # the projection entirely.
     _apply_scan_coverage_to_dimension_scores(
         state,
         dimension_scores={
@@ -664,18 +577,12 @@ def _loc_weight_denominator(detector: str, issues: dict) -> int | None:
         detail = _detail_mapping(issue)
         weight = _loc_file_weight(detail)
         file_key = str(issue.get("file", ""))
-        # An aggregate finding (``untested_tail_rollup``) stands for many files:
-        # sum its weight like the numerator's cap does, so two languages'
-        # rollups on the shared "." key both count.
         if _charges_many_files(issue):
             weight_by_file[file_key] = weight_by_file.get(file_key, 0.0) + weight
         else:
             weight_by_file[file_key] = max(
                 weight_by_file.get(file_key, 0.0), weight
             )
-    # max(1, ...): a corrupt sub-unit loc_weight (e.g. 0.4, no loc) leaves a
-    # positive numerator but rounds the denominator to 0, which would drop the
-    # failing finding — the exact disappearance synthesis exists to prevent.
     return max(1, round(sum(weight_by_file.values())))
 
 def _synthesize_denominators(
@@ -743,8 +650,6 @@ def _synthesize_denominators(
             continue
         policy = detector_policy(detector)
         if policy.use_loc_weight:
-            # A ``None`` abstains: findings that charge nothing cannot support
-            # a fabricated perfect score either, so the detector stays unscored.
             denominator = _loc_weight_denominator(detector, issues)
             if denominator is None:
                 continue
@@ -787,10 +692,6 @@ def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:
     for name, data in prior.items():
         if not isinstance(data, dict):
             continue
-        # Subjective rows are not carried by the objective path: whether one
-        # still holds a measurement is the assessment store's answer, so the
-        # caller republishes the measured ones (``_publish_nothing_measured``)
-        # and this loop stays about the detector evidence of a prior scan.
         if "subjective_assessment" in _detector_payload(data.get("detectors")):
             continue
         carried[name] = _carried_forward_dimension(data)
@@ -808,11 +709,6 @@ def _subjective_dimension_assessment_key(name: str, data: dict) -> str:
     key = meta.get("dimension_key")
     if isinstance(key, str) and key.strip():
         return _normalize_dimension_key(key)
-    # A row written before the detector payload carried its key has only the
-    # display name, and slugifying that is wrong for most of the catalog:
-    # "High elegance" is ``high_level_elegance``, "Contracts" is
-    # ``contract_coherence``. A slug that matches no payload made a retracted
-    # measurement read as one the state still holds.
     display_name = " ".join(name.lower().split())
     for dimension_key, display in DISPLAY_NAMES.items():
         if " ".join(display.lower().split()) == display_name:
@@ -847,17 +743,11 @@ def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:
         if not isinstance(data, dict):
             continue
         if "subjective_assessment" not in _detector_payload(data.get("detectors")):
-            # A mechanical dimension's name can normalize onto a scorecard key;
-            # only an entry the subjective path published may be retracted here.
             continue
         payload = assessments.get(
             _subjective_dimension_assessment_key(str(name), data)
         )
         if not _placeholder_assessment(payload):
-            # No payload at all is the never-reviewed placeholder a scan writes
-            # for every scorecard dimension, and the review queue reads those as
-            # still-unscored. Only a payload the state actually retracted may be
-            # dropped.
             continue
         del dimensions[name]
         dropped = True
@@ -920,11 +810,6 @@ def _update_objective_health(
     pots = coerce_mapping(state.get("potentials"))
     if not pots:
         _reset_scoring_integrity(state)
-        # No potentials at all: this scan measured nothing, so the prior
-        # mechanical scores are the only evidence there is.  Report them as
-        # carried values rather than leaving them unmarked (the previous
-        # scan's numbers would print as a fresh measurement) or fabricating
-        # a perfect score over an empty breakdown.
         _publish_nothing_measured(state)
         return
 
@@ -934,11 +819,6 @@ def _update_objective_health(
         _publish_nothing_measured(state)
         return
 
-    # A scoring-excluded detector is queue-visible but can never reach a
-    # dimension score. Letting one of them decide *whether* the score is
-    # computed at all is what turned a lone `stale_wontfix: 3` into a 100 -> 25
-    # cliff (M10), so the gate set is filtered to detectors that can
-    # contribute before it is used for anything.
     merged = {
         detector: count
         for detector, count in merged.items()
@@ -966,10 +846,6 @@ def _update_objective_health(
         )
     state["subjective_integrity"] = integrity_meta
 
-    # The gate must be the set that can contribute: a scoring-excluded or
-    # dimension-less detector can never move a score, so letting one of them
-    # decide *whether* the score is computed turned a lone `stale_wontfix: 3`
-    # into a 100 -> 25 cliff (M10).
     has_active_checks = any(
         (count or 0) > 0 and _can_contribute_to_score(detector)
         for detector, count in merged.items()
@@ -979,8 +855,6 @@ def _update_objective_health(
         subjective_assessments,
     )
     if not has_active_checks and not scored_assessments:
-        # Every detector reported a zero denominator: nothing was measured, so
-        # 100 would read as a clean bill of health.
         _publish_nothing_measured(state)
         return
 
@@ -1002,9 +876,6 @@ def recompute_stats(
     ensure_state_defaults(state)
     issues = path_scoped_issues(
         work_items_of(state),
-        # Persisted input: ``scan_path`` can be any JSON value, and the read
-        # path already tolerates it through ``scan_path_of``.  ``.rstrip`` on
-        # a non-string raised out of every save path.
         scan_path if isinstance(scan_path, str) else None,
     )
     counters, tier_stats = _count_issues(issues)

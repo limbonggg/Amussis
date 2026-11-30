@@ -22,17 +22,10 @@ from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequenc
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine._state.schema import StateModel
 
-#: Movers beyond this count are the smallest effects; a scan summary is not a
-#: report, and the payload itself is already capped at five.
 MAX_MOVER_LINES = 4
 
-#: Matches the engine's own reason cap so a corrupted state file cannot push
-#: the rest of the summary off the screen.
 MAX_REASON_DISPLAY = 140
 
-#: The score channel the merge persists is lenient/mechanical, which the
-#: quartet prints as "objective". The other modes are mapped only so a
-#: foreign payload cannot be mislabeled.
 _CHANNEL_LABELS = {
     "lenient": "objective",
     "strict": "strict",
@@ -66,8 +59,6 @@ def _movers(payload: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         points = int(effect)
         if points == 0:
-            # A zero-point row beside a direction would contradict itself; the
-            # engine never emits one, but the payload is persisted input.
             continue
         rows.append(
             {
@@ -148,9 +139,6 @@ def show_score_attribution(state: StateModel) -> None:
     print(colorize(f"  Why {label} moved:", "dim"))
     for mover in movers[:MAX_MOVER_LINES]:
         points = mover["points"]
-        # Anything but a computed finding-count movement is a measurement
-        # effect, not work — including an unreadable kind, which must not be
-        # painted as progress either.
         color = "green" if points > 0 else "red"
         if mover["kind"] != "computed":
             color = "yellow"

@@ -142,7 +142,6 @@ class _PathProxy(os.PathLike[str]):
         return getattr(self._path(), name)
 
 
-# Deprecated compatibility exports: prefer get_project_root/get_default_path/get_src_path.
 PROJECT_ROOT = _PathProxy(get_project_root)
 DEFAULT_PATH = _PathProxy(get_default_path)
 SRC_PATH = _PathProxy(get_src_path)
@@ -215,7 +214,6 @@ def read_contained_code_snippet(
             else (root / candidate).resolve()
         )
     except (OSError, RuntimeError, ValueError):
-        # NUL bytes, symlink loops and unresolvable paths cannot name a file.
         return None
     if not _resolved_within_root(resolved, root):
         return None

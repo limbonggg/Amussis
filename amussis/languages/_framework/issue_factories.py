@@ -46,9 +46,6 @@ def make_dupe_issues(entries: list[dict], stderr_fn) -> list[Issue]:
             continue
         cluster_size = e.get("cluster_size", 2)
         pair = sorted([(a["file"], a["name"]), (b["file"], b["name"])])
-        # FunctionInfo.file is a discovery key (project-root-relative); the ID
-        # segment must not be re-anchored at the process CWD, or the same
-        # cluster gets a different ID depending on where the scan started.
         name = f"{pair[0][1]}::{rel_to_project(pair[1][0])}::{pair[1][1]}"
         tier = 2 if e["kind"] == "exact" else 3
         conf = "high" if e["kind"] == "exact" else "low"
@@ -115,15 +112,11 @@ def make_single_use_issues(
     for e in entries:
         if lo <= e["loc"] <= hi:
             continue
-        # Skip files in directories that are single-use by design (e.g., commands/)
         if skip_dir_names:
             parts = Path(e["file"]).parts
             if any(p in skip_dir_names for p in parts):
                 continue
         if suppress_colocated and get_area:
-            # Dependency-graph keys are absolute for most languages but are
-            # discovery keys for Rust; rel_to_project() handles both, while
-            # rel() would escape the project for the latter.
             src_area = get_area(rel_to_project(e["file"]))
             imp_area = get_area(e["sole_importer"])
             if src_area == imp_area:

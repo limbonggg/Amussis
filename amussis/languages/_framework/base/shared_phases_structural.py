@@ -53,9 +53,6 @@ STRUCTURAL_COVERAGE_DETECTOR = "structural"
 
 _STRUCTURAL_LABEL = "Structural analysis"
 
-# Distinct from the god-class record's reason (``generic_support.structural``):
-# both publish ``STRUCTURAL_COVERAGE_DETECTOR``, so the merged record's reason is
-# what tells the two losses apart.
 _COMPLEXITY_GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable_complexity_signals"
 
 

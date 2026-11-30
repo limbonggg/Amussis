@@ -94,7 +94,7 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if not basename.startswith("test-") or not basename.endswith((".R", ".r")):
         return None
 
-    stem = basename[5:-2]  # strip "test-" prefix and ".R"/".r" suffix
+    stem = basename[5:-2]
     candidate = f"R/{stem}.R"
 
     normalized_production = {

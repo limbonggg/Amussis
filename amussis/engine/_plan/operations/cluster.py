@@ -123,7 +123,6 @@ def add_to_cluster(
         if fid not in member_ids:
             member_ids.append(fid)
             count += 1
-        # Ensure manual cluster members are in the queue
         if is_manual and fid not in protected_ids and fid not in queue_order:
             queue_order.append(fid)
         _upsert_cluster_override(

@@ -39,8 +39,6 @@ def collect_implicit_references(root) -> set[str]:
         elif node.type == "assignment" and any(
             child.type == "=" for child in node.children
         ):
-            # Kotlin's assignment compiler plugin (used by Gradle's Kotlin DSL)
-            # resolves `property = value` to an imported `assign` extension.
             names.add("assign")
         stack.extend(node.named_children)
     return names

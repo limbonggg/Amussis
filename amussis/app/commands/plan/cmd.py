@@ -90,8 +90,6 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
     _refuse_empty_output(output)
     output_path: Path | None = None
     if output:
-        # Validate before any print or compute: a refusal must leave stdout
-        # empty, so the exists-check precedes the staleness warning below.
         output_path = Path(output)
         if output_path.exists():
             raise UsageError(
@@ -102,10 +100,6 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
 
     config_warning = check_config_staleness(runtime.config)
     if config_warning:
-        # With --output the file is the artifact and stdout stays empty — the
-        # convention `_write_report_to_file` sets for every other plan path — so
-        # the advisory rides stderr there. `colorize` is told the same stream so
-        # a redirected stderr never collects ANSI escapes.
         warn_stream = sys.stderr if output_path is not None else None
         print(
             colorize(f"  {config_warning}", "yellow", stream=warn_stream),
@@ -122,17 +116,12 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
                 colorize(f"Plan written to {output}", "green", stream=sys.stderr),
                 file=sys.stderr,
             )
-            # The agent-plan block is prose too: under --output it belongs on
-            # stderr, exactly as the subcommand path's confirmation does.
             with contextlib.redirect_stdout(sys.stderr):
                 print_agent_plan(
                     ["Inspect and execute the generated plan."],
                     next_command=next_command,
                 )
         except OSError as e:
-            # A requested artifact that was not written is a failure, not a
-            # note: exit 0 here told a wrapper the plan file existed when it did
-            # not. Matches next/queue_flow.py and show/cmd.py.
             raise CommandError(f"Could not write plan to {output}: {e}") from e
     else:
         print(plan_md)
@@ -239,8 +228,6 @@ def _cmd_plan_show(args: argparse.Namespace) -> None:
 
 def _cmd_plan_reset(args: argparse.Namespace) -> None:
     """Reset the plan to empty."""
-    # The reset replaces the whole document, so a plan loaded outside the lock
-    # would clobber a scan's concurrent post-scan reconcile write.
     with plan_lock():
         plan = load_plan()
         queue_len = len(coerce_sequence(plan.get("queue_order")))
@@ -279,16 +266,10 @@ _PLAN_ACTION_HANDLERS = {
 }
 
 
-#: Plan subcommands whose stdout IS a document the user captures and keeps.
-#: Every other subcommand mutates the plan or drives a workflow, so there is
-#: no artifact to write: those refuse ``--output`` instead of ignoring it.
 _PLAN_OUTPUT_ACTIONS = frozenset({"queue", "show"})
 
-#: ``plan cluster <action>`` subcommands that produce a document.
 _PLAN_OUTPUT_CLUSTER_ACTIONS = frozenset({"export"})
 
-#: The invocations that accept ``--output FILE``. Named in the refusal so a
-#: user who typed the flag learns the working spelling without reading help.
 _PLAN_OUTPUT_INVOCATIONS = (
     "amussis plan --output FILE",
     "amussis plan --output FILE queue",
@@ -337,7 +318,6 @@ def _write_report_to_file(
     try:
         safe_write_text(output, buffer.getvalue())
     except OSError as exc:
-        # A requested artifact that was not written is a failure, not a note.
         raise CommandError(f"Could not write plan output to {output}: {exc}") from exc
     print(
         colorize(f"  Plan output written to {output}", "green", stream=sys.stderr),
@@ -354,9 +334,6 @@ def cmd_plan(args: argparse.Namespace) -> None:
 
     handler = _PLAN_ACTION_HANDLERS.get(plan_action)
     if handler is None:
-        # Printing here returned exit 0 with prose on stdout, so a wrapper read
-        # a failed dispatch as success. The parser cannot produce this value;
-        # only a programmatic caller can.
         raise UsageError(
             f"Unknown plan action: {plan_action}. "
             "Run `amussis plan --help` for the available actions."
@@ -368,9 +345,6 @@ def cmd_plan(args: argparse.Namespace) -> None:
         handler(args)
         return
 
-    # The flag used to be dropped on the floor here: the subcommand printed its
-    # report to stdout and the file the help promised was never written. Every
-    # plan subcommand now either writes the file or refuses the flag.
     if not _plan_output_capable(plan_action, args):
         command = _plan_command_label(plan_action, args)
         raise UsageError(

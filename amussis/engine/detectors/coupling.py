@@ -111,10 +111,6 @@ def detect_coupling_violations(
                 )
             elif _matches_prefix(target_norm, shared_prefix_norm, root_norm=root_norm):
                 eligible_edges += 1
-    # Same class as the cross-tool sort below: ``rel`` can collapse two import
-    # spellings to one target while ``tool`` still differs (symlinked files),
-    # so ``(file, target)`` alone can tie on the iteration order of the
-    # ``imports`` set. Carry the tool as the final component.
     return sorted(
         entries, key=lambda e: (e["file"], e["target"], e["tool"])
     ), CouplingEdgeCounts(
@@ -135,17 +131,7 @@ def detect_boundary_candidates(
     tools_prefix_norm = _norm_prefix(tools_prefix, name="tools_prefix")
     root_norm = _norm_root(path)
     ui_prefix_norm = shared_prefix_norm + "components/ui/"
-    # ``sole_tool`` ends up in the issue ID (``boundary::<sole_tool>``) and in
-    # the summary, so it must be the project-relative spelling of the caller's
-    # prefix. Production callers pass ``<project>/<src>/tools/``, which ``rel``
-    # re-anchors at the project root; an already-relative prefix is a
-    # project-relative spelling already, so it is kept as-is rather than being
-    # resolved against the process CWD.
     prefix_display = tools_prefix_norm.rstrip("/")
-    # ``rel`` renders with the host separator; ``sole_tool`` is an identifier
-    # (it feeds ``boundary::<sole_tool>``), so pin it to forward slashes: a
-    # Windows scan otherwise minted ``src\\tools/editor`` and the issue id
-    # changed with the host rather than with the tree.
     tools_prefix_display = _norm_path(
         rel(prefix_display) if Path(prefix_display).is_absolute() else prefix_display
     )
@@ -195,19 +181,12 @@ def detect_boundary_candidates(
             entries.append(
                 {
                     "file": filepath,
-                    # Derived from the caller's prefix, not the literal
-                    # "src/tools/": with AMUSSIS_SRC=app the marker (and the
-                    # ``boundary::<sole_tool>`` issue ID built from it) named a
-                    # directory that does not exist.
                     "sole_tool": f"{tools_prefix_display}/{next(iter(tool_areas))}",
                     "importer_count": entry["importer_count"],
                     "loc": loc,
                 }
             )
 
-    # ``-loc`` alone is not total: two files with the same size tie, and the
-    # tie falls back to graph insertion order. Break it on the path so the
-    # order does not depend on how the graph was built.
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), total_shared
 
 
@@ -248,12 +227,6 @@ def detect_cross_tool_imports(
                         "direction": "tools→tools",
                     }
                 )
-    # One entry is emitted per ``(file, import)`` pair, and a single file can
-    # import from several other tools. ``(source_tool, file)`` alone therefore
-    # leaves those entries tied, and the tie fell back to the iteration order
-    # of ``entry["imports"]`` — a set — so identical scans emitted the issues
-    # (and therefore the ``state.json`` keys) in a different order per hash
-    # seed. Order by the full identity instead.
     return sorted(
         entries,
         key=lambda e: (

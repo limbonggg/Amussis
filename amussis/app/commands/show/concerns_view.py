@@ -18,10 +18,6 @@ def _show_concerns(state: dict, lang_name: str | None) -> None:
     dismissals = coerce_mapping(state.get("concern_dismissals"))
 
     for i, concern in enumerate(concerns, 1):
-        # concern.type is engine-authored: a closed set of literals in
-        # engine/_concerns (text._classify plus the two generator literals), so
-        # it is not payload-derived. Everything else below comes from issue
-        # records or dismissal prose and is sanitised inline.
         print(
             colorize(
                 f"  {i}. [{concern.type}] {safe_display(concern.file, limit=0)}",

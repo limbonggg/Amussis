@@ -39,7 +39,6 @@ TS6192_RE = re.compile(
 logger = logging.getLogger(__name__)
 _proc_runtime = subprocess
 
-# Compatibility aliases for external callers/tests that imported private names.
 _detect_unused_fallback = detect_unused_fallback
 _should_use_deno_fallback = should_use_deno_fallback
 
@@ -75,8 +74,6 @@ def _run_tsc_unused_check(
     """
     cmd = _tsc_prefix(project_root)
 
-    # Even --noEmit can write .tsbuildinfo in incremental/composite projects.
-    # Keep this observation from changing the project's compiler cache.
     with TemporaryDirectory(prefix="amussis-tsc-") as scratch:
         options = [
             "--noEmit",
@@ -134,8 +131,6 @@ def _find_tsconfigs(ts_files: list[str]) -> list[Path]:
             if config is not None:
                 configs.add(config)
                 break
-            # --path can target a project outside the runtime project root.
-            # In that case, walk its ancestors as tsc's config discovery does.
             if directory == root or directory.parent == directory:
                 unconfigured += 1
                 break
@@ -184,10 +179,6 @@ def _project_diagnostics(config: Path) -> tuple[list[str], list[Path]]:
     finally:
         tmp_path.unlink(missing_ok=True)
     lines = result.stdout.splitlines() + result.stderr.splitlines()
-    # Source errors can coexist with valid unused diagnostics. Configuration
-    # errors can also be located; tsc only checks some option combinations during
-    # compilation, so successful --showConfig is insufficient on its own. Only
-    # normal tsc success/diagnostic exit statuses can establish a complete check.
     located = [
         match
         for line in lines

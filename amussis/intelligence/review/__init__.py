@@ -63,9 +63,7 @@ if TYPE_CHECKING:
     from amussis.intelligence.review.selection import hash_file
 
 
-# name -> (module, attribute).  Kept in step with ``__all__``.
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    # dimensions
     "DIMENSIONS": ("amussis.intelligence.review.dimensions.holistic", "DIMENSIONS"),
     "DIMENSION_PROMPTS": ("amussis.intelligence.review.dimensions.holistic", "DIMENSION_PROMPTS"),
     "REVIEW_SYSTEM_PROMPT": ("amussis.intelligence.review.dimensions.holistic", "REVIEW_SYSTEM_PROMPT"),
@@ -74,20 +72,16 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "get_lang_guidance": ("amussis.intelligence.review.dimensions.lang", "get_lang_guidance"),
     "load_dimensions_for_lang": ("amussis.intelligence.review.dimensions.data", "load_dimensions_for_lang"),
     "resolve_dimensions": ("amussis.intelligence.review.dimensions.selection", "resolve_dimensions"),
-    # context
     "ReviewContext": ("amussis.intelligence.review.context", "ReviewContext"),
     "build_review_context": ("amussis.intelligence.review.context", "build_review_context"),
     "build_holistic_context": ("amussis.intelligence.review.context_holistic.orchestrator", "build_holistic_context"),
-    # selection
     "hash_file": ("amussis.intelligence.review.selection", "hash_file"),
-    # prepare
     "HolisticReviewPrepareOptions": ("amussis.intelligence.review.prepare", "HolisticReviewPrepareOptions"),
     "prepare_holistic_review": ("amussis.intelligence.review.prepare", "prepare_holistic_review"),
     "build_investigation_batches": ("amussis.intelligence.review.prepare_batches_builders", "build_investigation_batches"),
     "PERSONAS": ("amussis.intelligence.review.personas", "PERSONAS"),
     "Persona": ("amussis.intelligence.review.personas", "Persona"),
     "assign_personas": ("amussis.intelligence.review.personas", "assign_personas"),
-    # integrity
     "is_subjective_review_open": ("amussis.intelligence.integrity", "is_subjective_review_open"),
     "is_holistic_subjective_issue": ("amussis.intelligence.integrity", "is_holistic_subjective_issue"),
     "subjective_review_open_breakdown": ("amussis.intelligence.integrity", "subjective_review_open_breakdown"),
@@ -100,14 +94,13 @@ def __getattr__(name: str) -> Any:
     if target is not None:
         module_name, attr = target
         value = getattr(import_module(module_name), attr)
-        globals()[name] = value  # cache; a second access is free
+        globals()[name] = value
         return value
-    # Submodule access (``r.batch``) works without a prior direct import.
     try:
         return import_module(f"{__name__}.{name}")
     except ModuleNotFoundError as exc:
         if exc.name != f"{__name__}.{name}":
-            raise  # a real submodule whose own import failed — surface it
+            raise
         raise AttributeError(
             f"module {__name__!r} has no attribute {name!r}"
         ) from None
@@ -164,7 +157,6 @@ def import_holistic_issues(
 
 
 __all__ = [
-    # dimensions
     "DIMENSIONS",
     "DIMENSION_PROMPTS",
     "REVIEW_SYSTEM_PROMPT",
@@ -173,23 +165,18 @@ __all__ = [
     "get_lang_guidance",
     "load_dimensions_for_lang",
     "resolve_dimensions",
-    # context
     "ReviewContext",
     "build_review_context",
     "build_holistic_context",
-    # selection
     "hash_file",
-    # prepare
     "HolisticReviewPrepareOptions",
     "prepare_holistic_review",
     "build_investigation_batches",
     "PERSONAS",
     "Persona",
     "assign_personas",
-    # import
     "import_review_issues",
     "import_holistic_issues",
-    # integrity
     "is_subjective_review_open",
     "is_holistic_subjective_issue",
     "subjective_review_open_breakdown",

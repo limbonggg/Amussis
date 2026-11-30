@@ -51,11 +51,9 @@ def detect_complexity(
 
             for sig in signals:
                 if sig.name in unavailable:
-                    # Already failed for this scan; do not re-raise per file.
                     continue
                 try:
                     if sig.compute:
-                        # Pass filepath to compute fns that accept it (tree-sitter signals).
                         accepts_filepath = "_filepath" in inspect.signature(
                             sig.compute
                         ).parameters
@@ -76,9 +74,6 @@ def detect_complexity(
                             file_signals.append(f"{count} {sig.name}")
                             score += (count - sig.threshold) * sig.weight
                 except GrammarUnavailable as error:
-                    # A missing grammar must never reach the phase runner: that
-                    # turns one absent optional grammar into a crashed scan.
-                    # Drop only this signal; the others keep their findings.
                     unavailable[sig.name] = error
                     if on_grammar_unavailable is not None:
                         on_grammar_unavailable(error)
@@ -111,8 +106,6 @@ def detect_complexity(
                 exc,
             )
             continue
-    # ``-score`` alone is not total: equal-score files tie and the tie follows
-    # file discovery order. Break it on the path.
     return sorted(entries, key=lambda e: (-e["score"], e["file"])), len(files)
 
 

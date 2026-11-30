@@ -14,13 +14,6 @@ from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
 
-# State files are re-read on every ``load_config`` call while a scan runs, yet
-# most are unchanged between those calls. Cache each file's parsed payload keyed
-# by (path, mtime_ns, size) so an unchanged state file is parsed once per scan
-# instead of once per load_config. One entry per path bounds memory; a rewrite
-# changes mtime/size and forces a fresh parse. Payloads are only read by the
-# migration probe (``state.get("config")``), never mutated, so sharing the parsed
-# object is safe.
 _state_payload_cache: dict[str, tuple[int, int, dict | None]] = {}
 
 def _merge_config_value(config: dict, key: str, value: object) -> None:
@@ -75,12 +68,6 @@ def _merge_legacy_state_config(config: dict, old_config: dict) -> None:
     for key, value in old_config.items():
         if key not in CONFIG_SCHEMA:
             continue
-        # Operator-scoped keys decide what the tool does, so a scanned
-        # repository's value is never authority -- merging it here would carry
-        # the repository's choice into config.json only for `save_config` to
-        # strip it back out, silently destroying a legacy suppression/exclude
-        # the operator never reviewed. Refuse them like the rest of the trust
-        # model does and say so, once per key.
         if key in OPERATOR_SCOPE_KEYS:
             logger.warning(
                 "Ignoring operator-scoped key %r in legacy state file config: "

@@ -44,7 +44,6 @@ def _resolve_opencode_prefix() -> tuple[list[str], bool]:
             if resolved.lower().endswith((".cmd", ".bat")):
                 return (["cmd", "/c", resolved], True)
             return ([resolved], False)
-        # shutil.which missed it — let cmd.exe resolve .cmd/.bat wrappers
         return (["cmd", "/c", "opencode"], True)
     return ([resolved or "opencode"], False)
 
@@ -158,7 +157,6 @@ def _build_live_opencode_stdout_observer(
     def _observe(chunk: str) -> None:
         nonlocal last_persisted_text, tail
         if not chunk:
-            # EOF: flush a trailing unterminated NDJSON line, then persist.
             extractor.flush()
             tail = ""
         else:

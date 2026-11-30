@@ -14,7 +14,6 @@ from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
 
 
-
 def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
     if not isinstance(scan_coverage, dict):
@@ -103,15 +102,12 @@ def show_post_scan_analysis(
 
     for warning in warnings:
         # Coverage warnings embed the detector name plus its summary, impact
-        # and remediation strings from persisted scan state; clean the whole
-        # line before it reaches the terminal.
         print(colorize(f"  {safe_display(warning, limit=0)}", "yellow"))
     if warnings:
         print()
 
     plan_data = _plan_data_for_narrative()
 
-    # Single narrative headline
     lang_name = lang.name if lang else None
     narrative = narrative_mod.compute_narrative(
         state,
@@ -133,10 +129,6 @@ def show_post_scan_analysis(
     print(colorize("  Run `amussis status` for the full dashboard.", "dim"))
     print()
 
-    # Score Integrity belongs to the scan report: `scoring_integrity` and
-    # `score_confidence` are written by the scan that just ran. It used to be
-    # reachable only from `status`, so a degraded scan printed no warning at all
-    # -- the write-only field this section exists to surface had no reader.
     show_score_integrity(state, diff)
 
     return warnings, narrative
@@ -357,19 +349,12 @@ def show_score_integrity(state: StateModel, diff: dict[str, Any]) -> None:
     scores = state_mod.score_snapshot(state)
     overall = scores.overall
     strict = scores.strict
-    # One quantity, one derivation: ``agent_context._print_stats_summary``
-    # prints the same gap next to the headline scores, so both derive it from
-    # the displayed pair through the shared ``display_delta``. Plain
-    # ``round(overall - strict, 1)`` disagreed with it — (99.958, 92.9) printed
-    # "7.1 pts" here and "7.0 pts" there — and the ``else 0`` int default
-    # printed "0 pts" where the other surface printed "0.0 pts".
     strict_gap = (
         display_delta(overall, strict)
         if overall is not None and strict is not None
         else 0.0
     )
 
-    # Wontfix % of actionable issues (open + wontfix + fixed + auto_resolved + false_positive)
     actionable = (
         stats.get("open", 0)
         + wontfix

@@ -11,18 +11,10 @@ from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 
-# The blind packet's path is run-scoped and published, not fixed:
-# ``amussis review --prepare`` writes it and prints ``Blind packet: <path>``.
-# Every scan message that offers a blind review points at that publication, so
-# none of them can name a file a later run no longer writes.
 BLIND_PACKET_POINTER = (
     "Use a blind, isolated reviewer on the packet `amussis review --prepare`"
     " prints (`Blind packet: <path>`) to avoid score anchoring."
 )
-
-# ---------------------------------------------------------------------------
-# Common helpers (formerly scan_reporting_subjective_common)
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -136,10 +128,6 @@ def subjective_rerun_command(
     has_prior_review: bool | None = None,
 ) -> str:
     _ = refresh
-    # If dimensions already have open review issues, route to the review queue
-    # instead of prompting a blocked rerun. An unreadable count is *not*
-    # evidence of zero: it routes the same way, because the queue the user can
-    # inspect is the honest answer and a rerun may be blocked.
     if any(
         _may_have_open_review_issues(entry)
         for entry in items[:max_items]
@@ -149,7 +137,6 @@ def subjective_rerun_command(
 
     dim_keys = flatten_cli_keys(items, max_items=max_items)
 
-    # If no evidence of prior runner usage, suggest --prepare first
     if has_prior_review is False:
         command_parts = ["amussis", "review", "--prepare"]
         if dim_keys:
@@ -166,11 +153,6 @@ def subjective_rerun_command(
     if dim_keys:
         command_parts.extend(["--dimensions", dim_keys])
     return f"`{' '.join(command_parts)}`"
-
-
-# ---------------------------------------------------------------------------
-# Integrity and dimension-mapping helpers (formerly scan_reporting_subjective_integrity)
-# ---------------------------------------------------------------------------
 
 
 def _subjective_display_name_from_key(dimension_key: str) -> str:
@@ -426,11 +408,6 @@ def subjective_integrity_notice_lines(
     return []
 
 
-# ---------------------------------------------------------------------------
-# Output-oriented helpers (formerly scan_reporting_subjective_output)
-# ---------------------------------------------------------------------------
-
-
 def build_subjective_followup(
     state: dict,
     subjective_entries: list[dict],
@@ -561,11 +538,9 @@ def show_subjective_paths(
     ):
         return
 
-    # Integrity lines are always preserved (anti-gaming safeguard).
     for style, message in followup.integrity_lines:
         print(colorize_fn(f"    {message}", style))
 
-    # Collapsed summary replacing verbose Subjective path section.
     parts = _subjective_summary_parts(
         low_assessed=low_assessed,
         unassessed=unassessed,

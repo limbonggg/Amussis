@@ -40,7 +40,6 @@ from __future__ import annotations
 import json
 from typing import Any, ClassVar
 
-#: Exit codes. Referenced by name everywhere so a number never appears bare.
 EXIT_OK = 0
 EXIT_FAILURE = 1
 EXIT_USAGE = 2
@@ -60,9 +59,7 @@ class CommandError(Exception):
     case is ``raise SomeError("...")`` with no code at all.
     """
 
-    #: Fallback code when a raise site passes nothing.
     default_exit_code: ClassVar[int] = EXIT_FAILURE
-    #: Stable machine token for the category, for ``--format json`` output.
     code: ClassVar[str] = "failure"
 
     def __init__(
@@ -74,9 +71,6 @@ class CommandError(Exception):
     ) -> None:
         self.message = message
         self.exit_code = self.default_exit_code if exit_code is None else exit_code
-        #: Structured extras for the error envelope (``--format json``). Kept
-        #: separate from ``message`` so machine consumers do not have to parse
-        #: prose to find, say, the exit code of a child process.
         self.details = dict(details or {})
         super().__init__(message)
 
@@ -274,12 +268,6 @@ PLAN_LOAD_EXCEPTIONS = (
     ValueError,
     UnicodeDecodeError,
     json.JSONDecodeError,
-    # ``json.loads`` raises ``RecursionError`` on a pathologically nested
-    # document (thousands of nested brackets), and it subclasses
-    # ``RuntimeError`` — not ``ValueError`` — so it is not caught by the
-    # entries above. Without it a deeply nested plan.json killed every
-    # command with a raw traceback, while a merely truncated plan degraded
-    # cleanly: the two failures are the same class of unreadable plan.
     RecursionError,
 )
 

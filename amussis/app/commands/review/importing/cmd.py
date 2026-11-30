@@ -147,8 +147,6 @@ def _raise_on_partial_skip(diff: dict, *, allow_partial: bool) -> None:
         return
     details_lines: list[str] = []
     for detail in diff.get("skipped_details", []):
-        # Reasons are diagnostics that already embed sanitized names; strip any
-        # control characters without the name cap so each message stays complete.
         reasons = "; ".join(
             safe_display(reason, limit=0) for reason in detail.get("missing", [])
         )
@@ -271,8 +269,6 @@ def _apply_import_mutation(
     return _ImportCommit(state=state, diff=diff, provisional_count=provisional_count)
 
 
-#: Keys that make an on-disk document worth preserving. An import must never
-#: discard them, and must not be skipped when they are absent.
 _PERSISTED_CONTENT_KEYS = (
     "last_scan",
     "scan_history",
@@ -395,10 +391,6 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
             continue
         if "subjective_assessment" in detectors:
             continue
-        # ``checks`` is persisted state and the loader does not type-check it.
-        # ``int()`` raised ``ValueError`` on ``"abc"``/``NaN`` and
-        # ``OverflowError`` on ``inf``, out of ``review --import``'s badge
-        # refresh. An unreadable count is not evidence of scorecard context.
         if (coerce_count(data.get("checks")) or 0) <= 0:
             continue
         return True
@@ -450,8 +442,6 @@ def _refresh_scorecard_after_import(
     badge_args = SimpleNamespace(
         no_badge=False,
         badge_path=None,
-        # ``review`` parses no badge flags, so the shared post-write hint must
-        # name the environment variables its caller can actually use.
         badge_remedies=REVIEW_BADGE_REMEDIES,
     )
     _badge_path, badge_result = emit_scorecard_badge(
@@ -459,9 +449,6 @@ def _refresh_scorecard_after_import(
         config or {},
         state,
     )
-    # The badge refresh is a side effect of a successful import, so a failed
-    # generation is only fatal when the operator explicitly asked for a badge
-    # (--badge-path / non-default configured path / AMUSSIS_BADGE_PATH).
     enforce_explicit_badge_request(badge_args, config or {}, badge_result)
     return True
 
@@ -484,9 +471,6 @@ def do_import(
     essential work, so an explicitly requested badge still fails the command.
     """
     resolved_import_config = import_config or ReviewImportConfig()
-    # ``do_import_run`` declares ``state_file: str`` and passes it through, but
-    # the locked write door needs a ``Path`` (``.with_suffix`` on a str crashed
-    # after the import had already been applied). Normalise once at this door.
     state_file = Path(state_file) if state_file is not None else None
     issues_data, _override_enabled, override_attest = _resolve_import_payload(
         import_file,
@@ -506,8 +490,6 @@ def do_import(
         import_file=str(import_file),
         colorize_fn=colorize,
     )
-    # Read before the locked write door: a corrupt protection record must
-    # refuse the import with nothing persisted, not resolve the issues it holds.
     preserve_open_issue_ids = _protected_review_issue_ids_for_import(state_file)
     _guard_pending_import_scores_match(
         state=state,
@@ -533,7 +515,6 @@ def do_import(
 
     label = "Holistic review"
     if dry_run:
-        # The preview must not write, so it mutates a copy instead of the door.
         display_state = _build_working_state(state, state_file)
         commit = _apply(display_state)
     else:

@@ -28,20 +28,6 @@ from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import colorize
 
-#: The skill documents ship inside the wheel. ``make sync-docs`` copies the
-#: hand-authored ``docs/*.md`` sources here verbatim, and
-#: ``tests/commands/test_bundled_sync.py`` byte-pins the two, so this package is
-#: the same content the repository publishes -- only version-matched to the
-#: running tool and reachable offline.
-#:
-#: This command used to fetch it over HTTPS from ``raw.githubusercontent.com``
-#: instead, which made it fail for *every* interface, every time: the URL named
-#: a repository that is not anonymously readable (404 on the raw path, 401 on
-#: ``git ls-remote``), so ``amussis update-skill windsurf`` exited 1 with
-#: "Download failed: HTTP Error 404: Not Found" while the identical bytes sat in
-#: the installed package. Downloading the current release's skill text from
-#: ``main`` was also incoherent on its own terms: a pinned install would receive
-#: overlays written for a different version of the tool.
 RESOURCE_PACKAGE = "amussis.data.global"
 
 
@@ -76,8 +62,6 @@ def _build_section(skill_content: str, overlay_content: str | None) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-# Interfaces whose skill systems parse YAML frontmatter and require ``---``
-# to appear on the very first line of the file.
 _FRONTMATTER_FIRST_INTERFACES = frozenset({"amp", "codex", "qwen"})
 
 
@@ -91,28 +75,24 @@ def _ensure_frontmatter_first(content: str) -> str:
     """
     lines = content.split("\n")
 
-    # Find the opening ``---``.
     fm_start = None
     for i, line in enumerate(lines):
         if line.strip() == "---":
             fm_start = i
             break
     if fm_start is None or fm_start == 0:
-        return content  # already fine or no frontmatter
+        return content
 
-    # Collect the HTML-comment lines that precede the frontmatter.
     prefix_lines = lines[:fm_start]
 
-    # Find the closing ``---``.
     fm_end = None
     for i, line in enumerate(lines[fm_start + 1 :], fm_start + 1):
         if line.strip() == "---":
             fm_end = i
             break
     if fm_end is None:
-        return content  # malformed frontmatter, leave untouched
+        return content
 
-    # Reassemble: frontmatter first, then the prefix lines, then the rest.
     reordered = (
         lines[fm_start : fm_end + 1]
         + prefix_lines
@@ -134,7 +114,6 @@ def _replace_section(file_content: str, new_section: str) -> str:
     begin = file_content.find(SKILL_BEGIN)
     end = file_content.rfind(SKILL_END)
     if begin == -1 or end == -1:
-        # Check if the file already has amussis content without markers.
         if SKILL_VERSION_RE.search(file_content):
             raise UsageError(
                 "This file already contains amussis skill content but is "
@@ -142,7 +121,6 @@ def _replace_section(file_content: str, new_section: str) -> str:
                 "markers. Please add these markers around the existing "
                 "amussis section, or remove the old content first."
             )
-        # No section markers and no existing content — append (first install).
         return file_content.rstrip() + "\n\n" + new_section
 
     before = file_content[:begin]
@@ -216,7 +194,6 @@ def _update_installed_skill_with_deps(
     target_rel, overlay_name, dedicated = SKILL_TARGETS[interface]
     target_path = get_project_root_fn() / target_rel
 
-    # Before reading anything: a refused layout should cost nothing.
     _refuse_overlay_outside_root(target_path, get_project_root_fn())
 
     _emit_prose(colorize_fn, f"Installing bundled skill document ({interface})...", "dim")
@@ -307,8 +284,6 @@ def _run_cmd_update_skill(
             "For personal skills, use: amussis setup --interface <interface>",
             "dim",
         )
-        # An agent that ran this and got exit 0 would report the install as done;
-        # nothing was written. This is the first command the README tells it to run.
         raise CommandError(
             "No installed skill document was found or updated.",
             exit_code=EXIT_USAGE,
@@ -323,9 +298,6 @@ def _run_cmd_update_skill(
 
     updated = update_installed_skill_fn(interface)
     if not updated:
-        # The content seam reports failure by return value; swallow it and the
-        # command exits 0 having written nothing. Checked truthily because the
-        # seam is duck-typed and may return None.
         raise CommandError(
             f"Failed to update the {interface} skill document.",
             exit_code=EXIT_FAILURE,

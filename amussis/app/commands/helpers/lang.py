@@ -41,13 +41,6 @@ def load_lang_config(lang_name: str):
     try:
         return lang_api.get_lang(lang_name)
     except ValueError as exc:
-        # ``get_lang`` raises ValueError both for an unknown name and for a
-        # plugin whose config fails to instantiate or validate.  Registration
-        # validates before storing, so a broken plugin is left UNREGISTERED and
-        # ``load_all`` records the failure under the plugin's module key.  The
-        # load-error table therefore tells the two apart: a recorded failure is
-        # an install defect the caller cannot fix by changing the invocation
-        # (exit 1); otherwise the name is simply not one we support (exit 2).
         load_errors = lang_api.registry_state.get_load_errors()
         plugin_error = next(
             (
@@ -66,8 +59,6 @@ def load_lang_config(lang_name: str):
                 f"Language plugin '{lang_name}' failed to load: {plugin_error}",
                 exit_code=EXIT_FAILURE,
             ) from exc
-        # ``get_lang`` already ends its ValueError with the available-name
-        # list; repeating it in the hint printed the same names twice.
         raise LangResolutionError(
             f"{exc}\n  Hint: use --lang to select manually."
         ) from exc
@@ -130,10 +121,6 @@ def resolve_detection_root(
     if not raw_path:
         return project_root_path
 
-    # Only the walk below consults markers.  Resolving them costs a full
-    # ``load_all()`` (~160 ms cold, measured: every plugin imported for its
-    # ``detect_markers``), and the common case -- no ``--path`` -- discards the
-    # result, so collect them after the early return rather than before it.
     markers = marker_provider()
 
     candidate = Path(raw_path)
@@ -141,12 +128,6 @@ def resolve_detection_root(
         candidate = project_root_path / candidate
     candidate = candidate.resolve()
     if not candidate.exists():
-        # A nonexistent target has no parent fallback to offer: ``Path('/x').parent``
-        # is ``/``, and probing ``/`` walks the whole filesystem (minutes on WSL
-        # /mnt mounts) before the command's own ``--path`` validation ever gets
-        # to raise the clean "must point to an existing directory" error.
-        # Detect from the project root instead — it is the state root the
-        # command falls back to anyway, and the target check still runs later.
         return project_root_path
     candidate_root = candidate if candidate.is_dir() else candidate.parent
 

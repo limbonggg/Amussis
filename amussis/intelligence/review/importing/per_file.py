@@ -136,8 +136,6 @@ def import_review_issues(
         imported["lang"] = lang_name
         review_issues.append(imported)
 
-    # Build accepted-file set from successfully imported issues only,
-    # not from all issues_list entries (which may include invalid dimensions).
     valid_reviewed_files_abs = {
         issue["file"] for issue in review_issues
     }
@@ -167,8 +165,6 @@ def import_review_issues(
             scan_path=state.get("scan_path"),
             potentials={"review": potentials.get("review", 0)},
             merge_potentials=True,
-            # An import upserts findings but is not a scan: it must leave
-            # ``scan_count``/``last_scan``/``scan_history`` to the real scan.
             record_scan=False,
         ),
     )

@@ -58,13 +58,6 @@ def _parse_cargo_messages(
     skip_inline_cfg_test_modules: bool = False,
 ) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    # `--all-targets` recompiles the library once per dependent target, and
-    # rustc re-emits every diagnostic identically for each of those compilations.
-    # Without this, one real error is counted once per target that touches it
-    # (measured: a single E0308 in a lib-plus-bin crate reports 2 findings), which
-    # inflates the debt score for a defect the user can only fix once.  The key is
-    # the full diagnostic identity — primary span, lint code, and rendered text —
-    # so two findings that differ in anything a consumer could see are kept.
     seen: set[tuple[str, int, int, str, str]] = set()
     scan_root = scan_path.resolve()
     workspace_root = find_workspace_root(scan_root)
@@ -148,9 +141,6 @@ def parse_clippy_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
         output,
         scan_path,
         allowed_levels={"warning", "error"},
-        # Inline `#[cfg(test)] mod ...` blocks live in production files, so
-        # line-level filtering prevents test-only diagnostics from inflating
-        # production debt.
         skip_inline_cfg_test_modules=True,
     )
 
@@ -535,7 +525,6 @@ def _looks_like_char_literal_start(text: str, index: int) -> bool:
             return cursor < len(text) and text[cursor] == "'"
         return index + 3 < len(text) and text[index + 3] == "'"
 
-    # Lifetimes and labels are identifier-like and are not char literals.
     if next_char.isalpha() or next_char == "_":
         return False
 
@@ -669,8 +658,6 @@ def run_cargo_result(
             )
             raise
 
-    # Cargo JSON is on stdout. Avoid a shell so timeouts terminate Cargo itself,
-    # and keep human-readable stderr separate from structured diagnostics.
     command = scope_cargo_command(command, scan_path).removesuffix(" 2>&1")
     result = run_tool_result(
         command,
@@ -836,14 +823,6 @@ def run_rustdoc_result(
     if metadata_error is not None:
         return metadata_error
     if not packages:
-        # `_extract_workspace_rustdoc_packages` keeps only lib targets, and the
-        # command is built with `--lib`, so a bin-only crate (or a `--path`
-        # scoped to one) gives rustdoc nothing to run against. That is not a
-        # clean measurement: the detect command must say nothing was checked
-        # instead of reporting "no findings". `meta` carries the reason because
-        # `status` has no vocabulary for "not applicable", and returning
-        # "error" would make `scan` record reduced coverage for a crate that
-        # simply has no rustdoc surface to reduce.
         return ToolRunResult(
             entries=[],
             status="empty",

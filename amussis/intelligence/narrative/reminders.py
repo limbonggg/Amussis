@@ -42,7 +42,7 @@ def compute_reminders(
     config: dict | None = None,
 ) -> tuple[list[dict], dict]:
     """Compute context-specific reminders, suppressing those shown too many times."""
-    del lang  # Reserved for future language-specific rules.
+    del lang
 
     strict_score = score_snapshot(state).strict
     reminder_history = coerce_mapping(state.get("reminder_history"))

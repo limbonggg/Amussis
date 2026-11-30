@@ -71,8 +71,6 @@ def _add_move_parser(sub) -> None:
 
 
 def _add_zone_parser(sub) -> None:
-    # Deferred so the CLI does not pull the work-queue / zone chains into
-    # every invocation's import graph (same reason as `_add_suppress_parser`).
     from amussis.engine.work_queue import (  # noqa: PLC0415
         ATTEST_EXAMPLE,
     )
@@ -80,12 +78,6 @@ def _add_zone_parser(sub) -> None:
         FINDING_REMOVING_ZONE_VALUES,
     )
 
-    # `--path`/`--state` are accepted on both sides of the subcommand:
-    # `zone --state S show` (the historical spelling the CLI resolves before
-    # dispatch) and `zone show --state S` (what an operator actually types).
-    # A subparser parses into a fresh namespace and copies it over the parent's,
-    # so the subcommand copies use SUPPRESS: when the flag is absent there, the
-    # value parsed before the subcommand survives instead of being reset.
     def _zone_target_parent(*, suppress: bool) -> argparse.ArgumentParser:
         parent = argparse.ArgumentParser(add_help=False)
         default = argparse.SUPPRESS if suppress else None
@@ -123,8 +115,6 @@ def _add_zone_parser(sub) -> None:
         help="Show classifications, override sources and scope counts",
         parents=[zone_target_sub],
     )
-    # `sorted`: the derived set is a frozenset, so unsorted iteration would make
-    # the help text vary between interpreter runs.
     attest_help = (
         "Anti-gaming attestation. Required when the zone removes findings "
         "from any detector or excludes the file from scoring ("
@@ -201,11 +191,6 @@ def _add_zone_parser(sub) -> None:
 
 
 def _add_config_parser(sub) -> None:
-    # Deferred so the CLI does not pull the work-queue chain into every
-    # invocation's import graph (same reason as `_add_zone_parser`). The gated
-    # key list comes from ``base/config/operator.py`` -- the policy's own
-    # source, dependency-free for the same reason -- so the help names the keys
-    # the handler actually gates instead of a prose copy that can drift.
     from amussis.base.config.operator import (  # noqa: PLC0415
         ATTESTED_OPERATOR_LEVER_KEYS,
         MIGRATION_REFUSED_KEYS,
@@ -220,13 +205,6 @@ def _add_config_parser(sub) -> None:
     c_set = config_sub.add_parser("set", help="Set a config value")
     c_set.add_argument("config_key", type=str, help="Config key name")
     c_set.add_argument("config_value", type=str, help="Value to set")
-    # Every operator-scope key is decided by a table in
-    # ``app/commands/config.py``: the keys listed below gate on an attestation,
-    # ``trust_plugins``/``trusted_plugins`` are refused outright with a pointer
-    # at ``amussis plugins trust``, and a non-operator key takes the ordinary
-    # write. The flags are accepted on ``config set`` generally -- enforcement
-    # is per-key -- so ``--attest`` never trips argparse's ``unrecognized
-    # arguments`` on the keys that do not need it.
     c_set.add_argument(
         "--attest",
         type=str,
@@ -337,9 +315,6 @@ def _add_directives_parser(sub) -> None:
     d_unset.add_argument("phase", type=str, help="Lifecycle phase name")
 
 
-#: Shown in ``autofix --help``.  The live per-language fixer list moved to
-#: ``autofix --list``: building the old 12-line epilog resolved every plugin
-#: (~190 ms of cold start) to print mostly "none yet".
 _AUTOFIX_EPILOG = "fixers: run 'amussis autofix --list'"
 
 
@@ -359,9 +334,6 @@ def load_lang_config(lang_name: str):
 
 
 def _fixer_help_lines(langs: list[str]) -> list[str]:
-    # Imported lazily, like ``load_lang_config`` above: this module is on the
-    # ``import amussis.cli`` path and must not pull in the language
-    # framework at module scope.
     from amussis.app.commands.helpers.lang import LangResolutionError
 
     fixer_help_lines: list[str] = []
@@ -369,9 +341,6 @@ def _fixer_help_lines(langs: list[str]) -> list[str]:
         try:
             fixer_names = sorted(load_lang_config(lang_name).fixers.keys())
         except LangResolutionError as exc:
-            # A broken plugin degrades to one help line instead of aborting the
-            # listing; an unknown name cannot occur here (langs come from the
-            # manifest) but is caught by the same class.
             logger.debug("Failed to load fixer metadata for %s: %s", lang_name, exc)
             fixer_help_lines.append(
                 f"fixers ({lang_name}): language plugin failed to load ({exc})"
@@ -383,8 +352,6 @@ def _fixer_help_lines(langs: list[str]) -> list[str]:
 
 
 def _add_autofix_parser(sub, langs: list[str]) -> None:
-    # ``langs`` is retained for callers that pass the manifest through; the
-    # epilog is static so no plugin is resolved here.
     del langs
     p_autofix = sub.add_parser(
         "autofix",

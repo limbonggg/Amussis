@@ -161,7 +161,6 @@ def _build_package_size_census(
     for filepath, issues in by_file.items():
         parts = filepath.replace("\\", "/").split("/")
         pkg = parts[0] if parts else filepath
-        # Sum file LOC from structural detail or count issues as proxy.
         file_loc = 0
         for issue in issues:
             if issue.get("detector") == "structural":
@@ -171,7 +170,7 @@ def _build_package_size_census(
                     if isinstance(loc_val, int | float) and loc_val > file_loc:
                         file_loc = int(loc_val)
         if file_loc == 0:
-            file_loc = 1  # Count the file at minimum
+            file_loc = 1
         pkg_loc[pkg] = pkg_loc.get(pkg, 0) + file_loc
 
     total_loc = sum(pkg_loc.values())

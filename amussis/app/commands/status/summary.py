@@ -30,10 +30,6 @@ def score_summary_lines(
         and strict_score is not None
         and verified_strict_score is not None
     ):
-        # This is the headline four numbers of `status`, and the value arrives
-        # straight from persisted state: a hand-edited, legacy or third-party
-        # written 99.96 must not print as a perfect 100.0. Only an actually
-        # perfect score may look perfect.
         overall_shown = display_score(overall_score)
         objective_shown = display_score(objective_score)
         strict_shown = display_score(strict_score)
@@ -53,9 +49,6 @@ def score_summary_lines(
             ),
         ]
         if target_strict is not None:
-            # The gap is derived from the numbers the reader sees, so the three
-            # never contradict each other: 99.94 and 99.96 both display 99.9,
-            # and the gap between them is 0.0, not a phantom 0.0-vs-0.1.
             gap = round(target_strict - strict_shown, 1)
             if gap > 0:
                 lines.append((
@@ -126,9 +119,6 @@ def print_scan_completeness(state: dict) -> None:
                 "yellow",
             )
         )
-    # The caveat sits beside the completeness line on purpose: both answer
-    # "how much of this scan actually ran?". A fully covered state prints
-    # nothing, so a clean scan keeps its quiet summary.
     reduced_message = reduced_coverage_message(state.get("scan_coverage"))
     if reduced_message:
         print(colorize(f"  * {safe_display(reduced_message, limit=0)}", "yellow"))

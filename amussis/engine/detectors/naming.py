@@ -46,8 +46,6 @@ def detect_naming_inconsistencies(
     for filepath in files:
         p = Path(filepath)
         dirname = str(p.parent)
-        # ``filepath`` is a discovery key (project-root-relative), so its parent
-        # must be anchored at the project root, not at the process CWD.
         rdir = rel_to_project(dirname)
         filename = p.name
 
@@ -65,10 +63,6 @@ def detect_naming_inconsistencies(
         if len(conventions) < 2:
             continue
 
-        # Ties on count used to be resolved by dict insertion order, which made
-        # *which* convention is declared the majority — and therefore which one
-        # is reported as the minority — depend on file discovery order. Break
-        # the tie on the convention name.
         sorted_conventions = sorted(
             conventions.items(), key=lambda x: (-len(x[1]), x[0])
         )
@@ -89,16 +83,10 @@ def detect_naming_inconsistencies(
                     "minority": conv_name,
                     "minority_count": len(conv_files),
                     "total_files": total,
-                    # Sort before truncating: ``conv_files`` follows file
-                    # discovery order, so slicing first made *which* ten
-                    # outliers are reported depend on that order.
                     "outliers": sorted(conv_files)[:10],
                 }
             )
 
-    # ``-minority_count`` alone is not total: equal-sized minorities tie and
-    # the tie follows directory discovery order. Break it on the identity of
-    # the finding.
     return sorted(
         entries,
         key=lambda e: (-e["minority_count"], e["directory"], e["minority"]),

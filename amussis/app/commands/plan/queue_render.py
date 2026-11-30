@@ -51,13 +51,10 @@ def _print_queue_header(
     non_skipped = total - skipped_count
     plan_skipped_total = len(coerce_mapping(plan.get("skipped")))
 
-    # Count subjective items in the visible list
     subjective = sum(
         1 for it in items if it.get("kind") == "subjective_dimension"
     )
 
-    # Count plan-ordered entries in *queue* units, so ``planned <= total``
-    # holds even when the queue collapsed issues into cluster meta-items.
     plan_ordered = plan_ordered_in_queue(items, plan)
 
     breakdown = QueueBreakdown(
@@ -112,7 +109,6 @@ def _render_cluster_banner(item: dict, position: int, new_ids: set[str]) -> None
         if m.get("id") in new_ids
     )
     new_tag = f"  (+{new_in_cluster} new)" if new_in_cluster else ""
-    # Step progress badge
     action_steps = coerce_sequence(item.get("action_steps"))
     step_badge = ""
     if action_steps:
@@ -156,7 +152,6 @@ def _build_rows(display_items: list[dict], new_ids: set[str] | None = None) -> l
             summary = item.get("summary", "")
             cluster_name = ""
         elif kind == "cluster":
-            # Clusters are rendered as banners, not table rows
             continue
         else:
             conf_str = item.get("confidence", "medium")
@@ -167,10 +162,6 @@ def _build_rows(display_items: list[dict], new_ids: set[str] | None = None) -> l
 
         prefix = "* " if item.get("id") in _new else ""
         suffix = " [skip]" if item.get("plan_skipped") else ""
-        # ``summary`` embeds a repository-controlled dimension name. Sanitise it
-        # before ``_truncate`` so a cut can never leave a half-written escape
-        # sequence; ``_truncate`` stays the only length bound. The stored item
-        # is not modified.
         summary_display = _truncate(prefix + safe_display(summary, limit=0), 48) + suffix
         rows.append([pos, conf_str, detector, summary_display, cluster_name])
     return rows
@@ -267,11 +258,7 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     include_skipped = bool(getattr(args, "include_skipped", False))
 
     plan = load_plan()
-    # Validate an explicit ``--cluster`` before the banner: a refused name is
-    # bad input (exit 2) and must leave stdout empty.
     effective_cluster = _resolve_effective_cluster(plan, cluster_filter)
-    # With ``--output`` the payload goes to a file and stdout stays empty, so
-    # the advisory belongs on stderr — the same channel ``plan show`` uses.
     print_triage_guardrail_info(
         plan=plan,
         state=state,
@@ -307,7 +294,6 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
             print(colorize("\n  Queue is empty.", "green"))
         return
 
-    # Determine which items to show
     display_items = _queue_display_items(items, top=top)
 
     print()

@@ -5,7 +5,6 @@ from __future__ import annotations
 from .catalog_models import DetectorMeta
 
 DETECTORS: dict[str, DetectorMeta] = {
-    # ── Auto-fixable ──────────────────────────────────────
     "unused": DetectorMeta(
         "unused",
         "unused",
@@ -54,7 +53,6 @@ DETECTORS: dict[str, DetectorMeta] = {
         marks_dims_stale=True,
         subjective_dimensions=("design_coherence", "error_consistency", "logic_clarity"),
     ),
-    # ── Reorganize (move tool) ────────────────────────────
     "orphaned": DetectorMeta(
         "orphaned",
         "orphaned",
@@ -160,7 +158,6 @@ DETECTORS: dict[str, DetectorMeta] = {
         tier=3,
         subjective_dimensions=("abstraction_fitness",),
     ),
-    # ── Refactor ──────────────────────────────────────────
     "structural": DetectorMeta(
         "structural",
         "structural",
@@ -466,7 +463,6 @@ DETECTORS: dict[str, DetectorMeta] = {
         "refactor",
         "address design concerns confirmed by subjective evaluation",
     ),
-    # ── Manual fix ────────────────────────────────────────
     "deprecated": DetectorMeta(
         "deprecated",
         "deprecated",
@@ -493,7 +489,6 @@ DETECTORS: dict[str, DetectorMeta] = {
         tier=4,
         subjective_dimensions=("error_consistency",),
     ),
-    # ── Subjective review ────────────────────────────────────
     "review": DetectorMeta(
         "review",
         "design review",

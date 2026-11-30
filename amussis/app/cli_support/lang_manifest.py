@@ -21,7 +21,6 @@ Accuracy is enforced by ``test_lang_manifest_matches_registry`` in
 
 from __future__ import annotations
 
-#: Sorted language plugin names.  Must equal ``set(available_langs())``.
 LANG_NAMES: tuple[str, ...] = (
     "bash",
     "clojure",

@@ -10,12 +10,6 @@ from amussis.app.commands.plan.triage.stages.strategize import (
 
 _STAGES = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check")
 
-# The score/debt trend values the strategize gate accepts, in the order the
-# text lists them. They mirror inline sets inside ``_parse_briefing`` in
-# ``stages/strategize.py`` — that module exposes no shared constant for them,
-# so the duplication is real; the tests pin this whole requirements block to
-# the gate (the trend values are derived from the gate's own source, the
-# length minimums are imported from it), so the two cannot drift silently.
 _SCORE_TREND_VALUES = ("improving", "stable", "declining", "recovering")
 _DEBT_TREND_VALUES = ("growing", "stable", "shrinking")
 

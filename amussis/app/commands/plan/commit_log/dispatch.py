@@ -242,9 +242,6 @@ def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
 
     action = getattr(args, "commit_log_action", None)
     if action == "record":
-        # The commit record is written from a document loaded here, so the read
-        # and the write are one critical section. The PR body push shells out to
-        # ``gh``, so it runs after the lock is released rather than extending it.
         with plan_lock():
             plan = load_plan()
             recorded = _cmd_commit_log_record(args, plan)

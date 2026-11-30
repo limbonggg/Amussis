@@ -41,10 +41,6 @@ def _file_level_security_issues(
     """Detect file-level security patterns and return issues."""
     file_issues: list[dict[str, object]] = []
 
-    # SQL first, and SQL only. The two checks below parse TypeScript (an edge
-    # function's ``Deno.serve`` entrypoint, an unguarded ``JSON.parse()`` call);
-    # applied to a migration they would report a string that merely looks like
-    # TypeScript. The RLS check is the one file-level rule with a SQL grammar.
     if filepath.endswith(".sql"):
         _check_rls_bypass(filepath, content, lines, file_issues)
         return file_issues
@@ -331,10 +327,6 @@ def _check_rls_bypass(
     unguarded_by_line: dict[int, int] = defaultdict(int)
     matches = list(_CREATE_VIEW_RE.finditer(content))
     for index, match in enumerate(matches):
-        # Stop at the next CREATE VIEW. A fixed-size window read the *next*
-        # view's `security_invoker = true` clause and let it vouch for this one,
-        # and missed a long view's own clause past the window; both directions
-        # made an unguarded view read as clean.
         next_start = matches[index + 1].start() if index + 1 < len(matches) else len(content)
         if _SECURITY_INVOKER_RE.search(_strip_sql_comments(content[match.start() : next_start])):
             continue

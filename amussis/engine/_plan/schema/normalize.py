@@ -17,8 +17,6 @@ from amussis.base.repair import RepairReport, discarded_shape
 _HEX_SUFFIX_RE = re.compile(r"^[0-9a-f]{8}$")
 
 
-#: Top-level containers and the runtime shape each must have. One table so
-#: the repair and its report can never disagree about which keys are guarded.
 _TOP_LEVEL_CONTAINERS: tuple[tuple[str, type[list] | type[dict], type], ...] = (
     ("queue_order", list, list),
     ("deferred", list, list),
@@ -35,35 +33,12 @@ _TOP_LEVEL_CONTAINERS: tuple[tuple[str, type[list] | type[dict], type], ...] = (
     ("uncommitted_issues", list, list),
 )
 
-#: Lists whose entries readers address via ``entry.get(...)``: a non-object
-#: entry crashes every one of those readers.
 _OBJECT_ENTRY_LOGS = ("execution_log", "commit_log")
 
-#: Mappings whose values readers address via ``value.get(...)``: a non-object
-#: value crashes every one of those readers. ``overrides`` has its own
-#: dedicated repair because its values have a second, nested contract.
-#: ``skipped`` belongs here for a sharper reason: ``validate_plan`` rejects a
-#: non-object skip value, and a rejected plan is discarded wholesale, so one
-#: junk skip value used to cost the queue, the clusters and the logs. Dropped
-#: here, it costs exactly one entry, like the same corruption in ``clusters``.
 _OBJECT_VALUE_MAPS = ("clusters", "superseded", "skipped")
 
-#: Lists of issue identifiers. Entries are hashed (``set(queue_order)`` in
-#: ``validate_plan``) and startswith-checked (``migrate_synthesis_to_triage``
-#: for ``queue_order``, ``migrate_deferred_to_skipped`` hashes ``deferred``),
-#: and neither ``TypeError`` nor ``AttributeError`` is in
-#: ``PLAN_LOAD_EXCEPTIONS``: one object or number in an id list turned a
-#: parseable plan into a raw traceback for ``status``/``next``/``scan``.
 _ID_LISTS = ("queue_order", "deferred", "promoted_ids", "uncommitted_issues")
 
-#: Id lists nested under ``epic_triage_meta`` that readers hash with a bare
-#: ``set(...)``. ``protected_review_issue_ids`` is excluded on purpose — see
-#: ``_drop_non_string_meta_ids``. ``synthesized_ids`` is the pre-v6 alias the
-#: ladder renames to ``triaged_ids`` *after* this normalizer runs, so it is
-#: filtered here under its legacy name as well. Each of these is a CONTAINER
-#: the readers index raw, so a container that is not a list is replaced with
-#: ``[]`` before its entries are filtered — see
-#: ``_ensure_meta_container_shapes``.
 _META_ID_LISTS = (
     "triaged_ids",
     "synthesized_ids",
@@ -72,35 +47,14 @@ _META_ID_LISTS = (
     "undispositioned_issue_ids",
 )
 
-#: The triage bookkeeping container and its pre-v6 spelling. The ladder folds
-#: the legacy container into the canonical one, so a corrupt legacy container
-#: is a loss exactly like a corrupt canonical one — but the fold runs AFTER
-#: this normalizer's last pass inside the ladder, and the repair it performs
-#: there is not reported to the load path. Guarding the legacy container HERE
-#: is what makes that loss visible: the load records it, warns, and keeps a
-#: pre-repair copy, instead of the corrupt value vanishing silently.
 _META_CONTAINERS = ("epic_triage_meta", "epic_synthesis_meta")
 
-#: The container shape each guarded meta key must have — one table shared
-#: with the ladder's fold (``helpers._merge_epic_triage_meta``) so the repair
-#: and the fold can never disagree about which keys are guarded. The id
-#: lists come from ``_META_ID_LISTS``; ``triage_stages`` and its pre-v6
-#: spelling ``synthesis_stages`` are the stage maps the fold unions.
 _META_CONTAINER_SHAPES: dict[str, type] = {
     **{key: list for key in _META_ID_LISTS},
     "triage_stages": dict,
     "synthesis_stages": dict,
 }
 
-#: Legacy top-level containers the ladder consumes by popping them (the
-#: ``epics``->``clusters`` migration and the epic-meta fold). Unlike
-#: ``_TOP_LEVEL_CONTAINERS`` they are never created — an absent key is a
-#: default, not a loss — but a PRESENT non-dict is corruption the ladder
-#: discards without a word: both migrations read only dicts, so
-#: ``{"epics": 42}`` or ``{"epic_synthesis_meta": 42}`` used to vanish
-#: silently. They are repaired and recorded here like every other container,
-#: minus the canonical meta's protection marker, which guards only
-#: ``epic_triage_meta``'s own record.
 _LEGACY_DICT_CONTAINERS = ("epics", "epic_synthesis_meta")
 
 
@@ -117,10 +71,6 @@ def _ensure_container(
     if key in plan and report is not None:
         report.replaced[key] = discarded_shape(plan.get(key))
     if key == "epic_triage_meta" and key in plan:
-        # The whole meta is unrecoverable: bracket-access readers still need
-        # a dict, so replace it, but keep durable evidence at plan top level
-        # so the protection gate fails closed (see
-        # ``triage.protection.protection_state``).
         plan[EPIC_TRIAGE_META_CORRUPT_KEY] = type(plan.get(key)).__name__
     plan[key] = default_factory()
 
@@ -160,10 +110,6 @@ def _ensure_legacy_dict_containers(
             continue
         if key != "epics":
             continue
-        # A dict ``epics`` maps names to epic records the migration copies
-        # into ``clusters``; it skips non-object entries on sight, so filter
-        # them here where the drop is recorded — same repair
-        # ``_drop_non_object_entries`` performs for the sibling containers.
         kept = {name: epic for name, epic in value.items() if isinstance(epic, dict)}
         dropped = len(value) - len(kept)
         if not dropped:
@@ -174,7 +120,6 @@ def _ensure_legacy_dict_containers(
             key,
             f"{dropped} non-object entr{'y' if dropped == 1 else 'ies'}",
         )
-
 
 
 def _record_dropped(report: RepairReport | None, key: str, reason: str) -> None:
@@ -395,8 +340,6 @@ def ensure_container_types(
             plan, key, expected_type, default_factory, report=repairs
         )
     _ensure_legacy_dict_containers(plan, repairs)
-    # Both canonical values are a string and a list: emptiness carries no
-    # data, so a partially-migrated plan's legacy value is the only copy.
     rename_key(
         plan["epic_triage_meta"],
         "finding_snapshot_hash",
@@ -404,25 +347,18 @@ def ensure_container_types(
         promote_falsy=True,
     )
     rename_key(plan, "uncommitted_findings", "uncommitted_issues", promote_falsy=True)
-    # The rename above can land a corrupt legacy value into a guarded
-    # container AFTER the loop above already shape-checked it — re-check the
-    # landing slot here so the repair is recorded in this pass instead of
-    # inside the version ladder, whose report callers may discard.
     _ensure_container(
         plan, "uncommitted_issues", list, list, report=repairs
     )
     _clear_reestablished_protection_marker(plan)
     if "commit_tracking_branch" not in plan:
         plan["commit_tracking_branch"] = None
-    # Keys before values: a skip entry with a non-string key is counted once
-    # (as a key) instead of being counted again by the value-map filter.
     _drop_non_string_ids(plan, repairs)
     _ensure_meta_container_shapes(plan, repairs)
     _drop_non_string_meta_ids(plan, repairs)
     _drop_non_object_entries(plan, repairs)
     _drop_non_object_overrides(plan, repairs)
     return repairs
-
 
 
 def _normalize_cluster_issue_id(raw_id: object) -> str | None:
@@ -610,13 +546,6 @@ def normalize_cluster_defaults(
         _drop_non_object_action_steps(cluster, name, report)
         if not isinstance(cluster.get("issue_ids"), list):
             if "issue_ids" in cluster:
-                # Present-but-corrupt membership on a user cluster: the
-                # cluster is the only record of what the user grouped, so
-                # keep a durable marker. ``prune_stale_clusters`` preserves
-                # user_modified clusters carrying it (it deletes a
-                # *genuinely* empty list) and the marker clears once a
-                # non-empty list is normalized. An absent key is a default,
-                # not a loss — no report, no marker.
                 if report is not None:
                     report.replaced[f"clusters[{safe_display(name, limit=0)}].issue_ids"] = discarded_shape(
                         cluster.get("issue_ids")
@@ -625,7 +554,6 @@ def normalize_cluster_defaults(
                     cluster["issue_ids_corrupt"] = type(cluster.get("issue_ids")).__name__
             cluster["issue_ids"] = []
         elif cluster["issue_ids"]:
-            # A real membership list supersedes any stale corruption marker.
             cluster.pop("issue_ids_corrupt", None)
         cluster_name = cluster.get("name")
         removed_issue_ids = (

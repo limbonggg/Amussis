@@ -86,8 +86,6 @@ _NON_RUNTIME_AUTH_BASENAMES = (
     "query",
     "readme",
 )
-# Table name pattern: matches unquoted, "double-quoted", `backtick`, or [bracket] names,
-# optionally preceded by a schema qualifier (e.g. public.users, "auth"."profiles").
 _SQL_IDENT = r'(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)'
 _SCHEMA_QUALIFIED_IDENT = rf"(?:{_SQL_IDENT}\.)?({_SQL_IDENT})"
 _RLS_TABLE_RE = re.compile(
@@ -198,7 +196,6 @@ def gather_auth_context(
             continue
         rpath = rel_fn(filepath)
 
-        # Route auth coverage
         route_segments = _route_segments(content)
         if route_segments:
             handler_count = len(route_segments)
@@ -216,7 +213,6 @@ def gather_auth_context(
                 public_routes=public_count,
             )
 
-        # RLS coverage (SQL/migration files)
         for match in _RLS_TABLE_RE.finditer(content):
             table = _normalize_sql_ident(match.group(1))
             rls_tables.add(table)
@@ -232,7 +228,6 @@ def gather_auth_context(
                 rls_policy_tables.add(normalized_table)
                 rls_policy_files.setdefault(normalized_table, []).append(rpath)
 
-        # Service role usage
         if (
             SERVICE_ROLE_TOKEN_RE.search(content)
             and _SUPABASE_CLIENT_RE.search(content)
@@ -240,7 +235,6 @@ def gather_auth_context(
         ):
             service_role_files.add(rpath)
 
-        # Auth check patterns
         guard_count = len(_AUTH_GUARD_RE.findall(content))
         usage_count = len(_AUTH_USAGE_RE.findall(content))
         if guard_count > 0:

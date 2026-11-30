@@ -54,8 +54,6 @@ def _load_steps_from_file(steps_file: str) -> list[dict]:
         raise UsageError(f"failed to read steps file {steps_file}: {exc}") from exc
     parsed = parse_steps_file(text)
     if not parsed and text.strip():
-        # parse_steps_file never raises; a non-empty file yielding nothing
-        # would otherwise wipe the cluster's steps and exit 0.
         raise UsageError(f"No steps parsed from {steps_file}")
     return parsed
 
@@ -64,8 +62,6 @@ def _load_cluster_import_entries(file_path: str, *, yaml_module) -> list[dict]:
     path = Path(file_path)
     if not path.is_file():
         raise UsageError(f"File not found: {file_path}")
-    # Fake yaml modules in tests may lack YAMLError; OSError is a safe
-    # duplicate in the tuple then.
     yaml_error = getattr(yaml_module, "YAMLError", OSError)
     try:
         data = yaml_module.safe_load(path.read_text())
@@ -139,9 +135,6 @@ def _import_cluster_entry(plan: dict, clusters: dict, entry: dict) -> tuple[bool
 
 
 def _cmd_cluster_create(args: argparse.Namespace) -> None:
-    # Cluster metadata is written from a document loaded inside the body, so the
-    # read and the write are one critical section against the scan's post-scan
-    # reconcile, which rewrites the same file.
     with plan_lock():
         _create_cluster_locked(args)
 
@@ -210,8 +203,6 @@ def _cmd_cluster_export(args: argparse.Namespace) -> None:
 
     steps = cluster.get("action_steps") or []
     if not steps:
-        # An empty export is a refusal, not a note: under ``--output`` the
-        # prose used to land in the artifact and the command exited 0.
         raise UsageError(f"Cluster {cluster_name!r} has no steps to export.")
 
     if export_format == "yaml":
@@ -231,8 +222,6 @@ def _cmd_cluster_export(args: argparse.Namespace) -> None:
 
 def _cmd_cluster_import(args: argparse.Namespace) -> None:
     """Bulk create/update clusters from a YAML file."""
-    # One lock for the whole import: every entry is merged into a document that
-    # must not be replaced by a concurrent writer's version between load and save.
     with plan_lock():
         _import_clusters_locked(args)
 

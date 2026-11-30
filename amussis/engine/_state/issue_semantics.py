@@ -50,8 +50,6 @@ _LEGACY_ORIGIN_ALIASES: dict[str, str] = {
     "synthetic_request": SYNTHETIC_TASK_ORIGIN,
 }
 
-# Mechanical detectors that remain actionable work but stay excluded from
-# detector-side scoring rules.
 SCORING_EXCLUDED_DETECTORS: frozenset[str] = frozenset(
     {
         "concerns",
@@ -80,8 +78,6 @@ def infer_work_item_kind(
         return REVIEW_CONCERN
     if detector_name in {"subjective_review", "subjective_assessment", "holistic_review"}:
         return ASSESSMENT_REQUEST
-    # Legacy imported confirmed concerns sometimes carried review-like detail;
-    # keep explicit concern markers mapped to concern findings.
     if str(detail_dict.get("concern_verdict", "")).strip().lower() == "confirmed":
         return REVIEW_CONCERN
     return MECHANICAL_DEFECT

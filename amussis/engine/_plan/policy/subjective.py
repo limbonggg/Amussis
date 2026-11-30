@@ -22,8 +22,6 @@ from amussis.engine._state.issue_semantics import counts_toward_objective_backlo
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine.planning.helpers import CONFIDENCE_ORDER
 
-# Legacy export for modules that still need detector-name display behavior.
-# Objective/non-objective semantics should flow through issue_kind helpers.
 NON_OBJECTIVE_DETECTORS: frozenset[str] = frozenset({
     "review", "concerns", "subjective_review", "subjective_assessment",
 })
@@ -33,16 +31,16 @@ NON_OBJECTIVE_DETECTORS: frozenset[str] = frozenset({
 class SubjectiveVisibility:
     """Immutable snapshot of the subjective-vs-objective balance."""
 
-    has_objective_backlog: bool  # any planned open non-subjective issues?
-    objective_count: int  # how many (planned only, post-triage)
-    unscored_ids: frozenset[str]  # subjective::* IDs needing initial review
-    stale_ids: frozenset[str]  # subjective::* IDs needing re-review
-    under_target_ids: frozenset[str]  # below target, not stale/unscored
+    has_objective_backlog: bool
+    objective_count: int
+    unscored_ids: frozenset[str]
+    stale_ids: frozenset[str]
+    under_target_ids: frozenset[str]
 
     def should_inject_to_plan(self, fid: str) -> bool:
         """Should this subjective ID be injected into plan queue_order?"""
         if fid in self.unscored_ids:
-            return True  # unconditional
+            return True
         if fid in self.stale_ids:
             return not self.has_objective_backlog
         if fid in self.under_target_ids:
@@ -52,7 +50,7 @@ class SubjectiveVisibility:
     def should_evict_from_plan(self, fid: str) -> bool:
         """Should this subjective ID be removed from plan queue_order?"""
         if fid in self.unscored_ids:
-            return False  # never evict unscored
+            return False
         if fid in self.stale_ids or fid in self.under_target_ids:
             return self.has_objective_backlog
         return False
@@ -116,12 +114,6 @@ def compute_subjective_visibility(
     skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
     forced_ids = live_planned_queue_ids(plan)
 
-    # Count open, non-suppressed, objective issues.
-    # Evidence-only issues (below standalone confidence threshold) are
-    # excluded unless explicitly queued, matching queue ranking. They still
-    # affect scores when they are not actionable queue items.
-    # Issues outside scan_path and plan-skipped issues are also excluded
-    # so the policy matches what the user actually sees in the queue.
     objective_issue_ids = [
         issue_id
         for issue_id, issue in issues.items()
@@ -133,8 +125,6 @@ def compute_subjective_visibility(
         and issue_id not in skipped_ids
     ]
 
-    # Only explicitly queued objectives count — backlog items don't block
-    # subjective reruns.
     objective_count = len(_executable_objective_ids(set(objective_issue_ids), plan))
 
     unscored = current_unscored_ids(state)

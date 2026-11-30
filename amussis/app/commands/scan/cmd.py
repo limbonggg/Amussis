@@ -173,11 +173,6 @@ def _show_coverage_preflight(runtime) -> None:
             print(colorize(f"    Fix: {remediation}", "dim"))
 
 
-#: The detector the coverage read-loss ledger reports under.  The
-#: test-coverage heuristics read their population through ``read_coverage_file``,
-#: so a file that refuses to be read is a gap in that detector's coverage -- the
-#: same name its hook-degradation records already use, which is why the drain
-#: merges instead of replacing.
 _COVERAGE_READ_LOSS_DETECTOR = "test_coverage"
 _COVERAGE_READ_LOSS_REASON = "unreadable_files"
 
@@ -260,7 +255,6 @@ def _disclose_unscanned_languages(args: argparse.Namespace, runtime) -> None:
     the score moved.
     """
     if getattr(args, "_by_language_child", False):
-        # The sweep scans every language present, so nothing is left out.
         return
     scanned = getattr(getattr(runtime, "lang", None), "name", None)
     if not scanned:
@@ -302,15 +296,9 @@ def _print_expired_provisional_overrides(runtime: ScanRuntime) -> None:
     so — indistinguishable from a regression, leaving the operator to diff two
     scan outputs to learn that the tool did exactly what it promised.
     """
-    # getattr, like _show_coverage_preflight above: callers build partial
-    # runtime fakes, and a scan that never populated the field has simply
-    # expired nothing.
     keys = getattr(runtime, "expired_provisional_keys", None) or []
     if not keys:
         return
-    # The key is a state-store dimension (repository-controlled); the catalog
-    # display name is trusted, the raw-key fallback is sanitized. No entry cap:
-    # this line has always named every expired override.
     labels = format_name_list(
         [
             DISPLAY_NAMES.get(key, safe_display(key).replace("_", " "))
@@ -335,9 +323,6 @@ def _refuse_invalid_lang_runtime_options(args: argparse.Namespace) -> None:
     the other target checks, so a refused invocation leaves no artifact.
     """
     if getattr(args, "by_language", False):
-        # The sweep validates each language's options when it recurses into
-        # ``cmd_scan``; validating here would use the auto-detected language,
-        # which need not be one the sweep scans.
         return
     if not getattr(args, "lang_opt", None):
         return
@@ -370,10 +355,6 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
         resolve_lang(args)
     path = Path(getattr(args, "path", None) or get_project_root())
     if not path.is_dir():
-        # CommandError, not ScanStateContractError: this runs outside the
-        # ``prepare_scan_runtime`` try that maps the contract error to exit 2,
-        # and cli.main only catches CommandError.  The message matches
-        # ``prepare_scan_runtime`` so both entry points read identically.
         raise CommandError(
             f"scan --path must point to an existing directory: {path}",
             exit_code=EXIT_USAGE,
@@ -384,19 +365,9 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
 
 def cmd_scan(args: argparse.Namespace) -> None:
     """Run all detectors, update persistent state, show diff."""
-    # Validate the target before anything else runs. The queue preflight below
-    # can raise a gate (3) or append a progression event, and it creates
-    # ``.amussis/`` on every branch; a bad ``--path`` must refuse first so a
-    # refused invocation leaves no artifact. ``prepare_scan_runtime`` repeats
-    # the check for library callers.
     _validate_scan_target(args)
     if getattr(args, "by_language", False):
         if getattr(args, "lang", None):
-            # The sweep detects languages from the target and overrides
-            # ``lang_args.lang`` per iteration, so an explicit ``--lang`` would
-            # be silently discarded. Refuse the combination rather than
-            # silently discard the flag -- the same rule the ``--state`` guard
-            # below already applies to its conflict.
             raise UsageError(
                 "--lang cannot be combined with --by-language: the sweep "
                 "scans every language detected under the path and would "
@@ -404,11 +375,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
                 "`scan --lang <name>` for a single language.",
             )
         if getattr(args, "state", None):
-            # A pinned --state names ONE file, but --by-language writes one
-            # state-<lang>.json per detected language; honoring the pin would
-            # pin every language to a single slot — the cross-language bleed
-            # the per-language layout exists to prevent. Refuse the
-            # combination rather than silently discard the flag.
             raise UsageError(
                 "--state cannot be combined with --by-language: the sweep "
                 "writes one state-<lang>.json per detected language. Drop "
@@ -423,14 +389,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
     except LangRuntimeOptionsError as exc:
         lang_cfg = resolve_lang(args)
         lang_name = lang_cfg.name if lang_cfg else "selected"
-        # Fold the supported-options hint into the message: the funnel prints
-        # ``str(exc)`` once, so printing the hint separately duplicated the
-        # error line (the second copy without the hint).
         raise CommandError(exc.render(lang_name=lang_name), exit_code=2) from exc
     except ScanTargetUnscannableError as exc:
-        # A well-formed target with nothing to read is a refused precondition,
-        # the same class ``--by-language`` already reports as EXIT_BLOCKED.
-        # Mapping it to 2 here would make one condition mean two things.
         raise CommandError(str(exc), exit_code=exc.exit_code) from exc
     except ScanStateContractError as exc:
         raise CommandError(str(exc), exit_code=2) from exc
@@ -453,10 +413,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
         )
     _show_coverage_preflight(runtime)
 
-    # The coverage heuristics read their population through read_coverage_file,
-    # which records what it attempted and what it could not open into this
-    # scope. Drained before the merge, so the reduced coverage is persisted with
-    # the scan instead of being claimed as a full one.
     with track_coverage_read_loss() as coverage_read_loss:
         issues, potentials, codebase_metrics = orchestrator.generate()
     _record_coverage_read_loss(runtime.lang, coverage_read_loss)
@@ -468,8 +424,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
     target_value = target_strict_score_from_config(runtime.config)
 
     show_diff_summary(merge.diff)
-    # The expiry ran during the merge; say so before the score delta so the
-    # drop back to unmeasured is attributed, not investigated as a regression.
     _print_expired_provisional_overrides(runtime)
     show_score_delta(
         runtime.state,
@@ -479,7 +433,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
         merge.prev_verified,
         target_strict=target_value,
     )
-    # Nudge: if plan_start_scores was just seeded, tell the agent about the lifecycle.
     _print_plan_workflow_nudge(runtime.state)
     _show_scan_visibility(noise, runtime.effective_include_slow)
     show_scorecard_subjective_measures(runtime.state)
@@ -515,14 +468,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
     badge_path, badge_result = emit_scorecard_badge(args, runtime.config, runtime.state)
     print_llm_summary(runtime.state, badge_path, narrative, merge.diff)
     auto_update_skill()
-    # Last statement on purpose: everything above already merged, persisted and
-    # reported. The exit code only stops a caller from treating the partial
-    # result as a complete scan.
     _raise_if_scan_degraded(runtime)
-    # An explicitly requested badge is part of "did what was asked", but it is
-    # checked after the degraded-scan exit so a crashed detector phase (the
-    # more important failure) is not masked, and after the summary so the
-    # agent still gets its report when the badge path is unwritable.
     enforce_explicit_badge_request(args, runtime.config, badge_result)
 
 
@@ -530,8 +476,6 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
     path = Path(getattr(args, "path", None) or get_project_root())
     languages = detect_present_languages(path)
     if not languages:
-        # The invocation was valid; the *target* has nothing we can scan, so this
-        # is a refused precondition, not a usage error.
         raise CommandError("No languages detected under scan path.", exit_code=EXIT_BLOCKED)
     print(colorize("\nAmussis Scan by Language\n", "bold"))
     print(
@@ -547,26 +491,15 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
         lang_args.by_language = False
         lang_args.lang = lang_name
         lang_args.state = None
-        # The sweep scans every language present, so a per-language scan has
-        # nothing left out; the "other languages were not scanned" disclosure
-        # would otherwise repeat once per language.
         lang_args._by_language_child = True
-        # The CLI builds a runtime before dispatch. Rebuild it for each language.
         lang_args.runtime = None
         try:
             cmd_scan(lang_args)
         except CommandError as exc:
-            # Exit 2 (usage) and 3 (gate) describe the invocation, not this
-            # language: re-raise so the sweep does not keep scanning a batch
-            # that cannot succeed.  Exit 1 is a per-language failure -- the
-            # scan ran and its state was persisted -- so record it and scan the
-            # remaining languages; the sweep exits non-zero once, at the end.
             if exc.exit_code != EXIT_FAILURE:
                 raise
             failures.append((lang_name, exc))
     if failures:
-        # Scope each line: a badge message carries no language of its own, so
-        # two failing languages would otherwise print identically.
         raise CommandError(
             "\n".join(f"[{lang}] {exc}" for lang, exc in failures)
         )

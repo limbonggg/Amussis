@@ -14,7 +14,6 @@ from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_suffix,
 )
 
-# ── Assertion / mock / snapshot patterns ──────────────────────
 
 ASSERT_PATTERNS = [
     re.compile(p)
@@ -63,27 +62,21 @@ SNAPSHOT_PATTERNS: list[re.Pattern[str]] = [
 
 TEST_FUNCTION_RE = re.compile(
     r"(?m)(?:"
-    r"^\s*(?:public\s+)?function\s+(test\w+)\s*\("                 # PHPUnit method
-    r"|^\s*/\*\*[^*]*@test[^/]*/\s*\n\s*(?:public\s+)?function\s+" # @test docblock
-    r"|^\s*(?:it|test)\s*\("                                        # Pest test/it
+    r"^\s*(?:public\s+)?function\s+(test\w+)\s*\("
+    r"|^\s*/\*\*[^*]*@test[^/]*/\s*\n\s*(?:public\s+)?function\s+"
+    r"|^\s*(?:it|test)\s*\("
     r")"
 )
 
-# PHP has no barrel files.
 BARREL_BASENAMES: set[str] = set()
 
 
-# ── PHP use-statement parser ──────────────────────────────────
-
-# Matches: use App\Models\User;
-# Matches: use App\Models\{User, Provider};
-# Matches: use App\Models\User as UserModel;
 _PHP_USE_RE = re.compile(
     r"^\s*use\s+"
-    r"([\w\\]+)"          # namespace prefix
+    r"([\w\\]+)"
     r"(?:"
-    r"\\\{([^}]+)\}"      # group import list
-    r"|(?:\s+as\s+\w+)?"  # optional alias (ignored for resolution)
+    r"\\\{([^}]+)\}"
+    r"|(?:\s+as\s+\w+)?"
     r")\s*;",
     re.MULTILINE,
 )
@@ -109,10 +102,6 @@ def parse_test_import_specs(content: str) -> list[str]:
     return specs
 
 
-# ── Testable logic heuristic ─────────────────────────────────
-
-# Files containing only interface/abstract declarations, config arrays,
-# migrations with up()/down(), or empty classes lack testable logic.
 _PHP_FUNCTION_RE = re.compile(
     r"(?m)^\s*(?:public|protected|private|static|\s)*\s*function\s+\w+\s*\(",
 )
@@ -135,19 +124,15 @@ def has_testable_logic(filepath: str, content: str) -> bool:
     """
     lowered = filepath.replace("\\", "/").lower()
 
-    # Config files: bare return array
     if _PHP_CONFIG_RETURN_RE.search(content):
         return False
 
-    # Interface/abstract-only: no concrete method bodies
     if _PHP_INTERFACE_ONLY_RE.search(content):
-        # If there's a concrete function body, it's testable
         if "function " in content and "{" in content.split("function ", 1)[1][:200]:
-            pass  # has body, keep going
+            pass
         else:
             return False
 
-    # Migration stubs: only up() and down()
     if "/migrations/" in lowered or "database/migrations" in lowered:
         funcs = _PHP_FUNCTION_RE.findall(content)
         func_names = {
@@ -160,8 +145,6 @@ def has_testable_logic(filepath: str, content: str) -> bool:
 
     return bool(_PHP_FUNCTION_RE.search(content))
 
-
-# ── Runtime entrypoint detection ─────────────────────────────
 
 _ENTRYPOINT_PATH_PATTERNS = [
     "routes/",
@@ -200,9 +183,6 @@ def is_runtime_entrypoint(filepath: str, content: str) -> bool:
     return any(pat.search(content) for pat in _ENTRYPOINT_CONTENT_PATTERNS)
 
 
-# ── Test-to-source mapping ───────────────────────────────────
-
-
 def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     """Map a PHP test file to its production counterpart by naming convention.
 
@@ -214,13 +194,8 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if not basename.endswith("Test.php"):
         return None
 
-    src_basename = basename[:-8] + ".php"  # strip "Test.php", add ".php"
+    src_basename = basename[:-8] + ".php"
 
-    # Path-based mapping wins: tests/Unit/X -> app/X, tests/Feature/X -> app/X.
-    # It derives from the test's own path, so it is the correct answer and does
-    # not depend on set iteration order. Trying the bare basename first (as
-    # this function used to) let hash order pick a same-named file from an
-    # unrelated namespace directory.
     normalized = test_path.replace("\\", "/")
     suffixes: list[str] = []
     for test_prefix in ("tests/Unit/", "tests/Feature/", "tests/"):
@@ -228,7 +203,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
         if idx == -1:
             continue
         rel_from_test = normalized[idx + len(test_prefix):]
-        # Replace Test.php suffix
         if rel_from_test.endswith("Test.php"):
             rel_from_test = rel_from_test[:-8] + ".php"
         for src_prefix in ("app/", "src/", ""):
@@ -238,7 +212,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if resolved is not None:
         return resolved
 
-    # Fallback for layouts with no tests/ prefix.
     return match_production_by_basename(test_path, production_set, {src_basename})
 
 
@@ -259,12 +232,10 @@ def resolve_import_spec(
 
     Maps ``App\\Models\\User`` -> any production file ending in Models/User.php.
     """
-    # Convert namespace to path segments
     parts = spec.replace("\\", "/").split("/")
     if len(parts) < 2:
         return None
 
-    # Try matching progressively shorter suffixes (skip vendor prefixes)
     for prefix_len in range(1, min(3, len(parts))):
         suffix = "/".join(parts[prefix_len:]) + ".php"
         for prod in production_files:
@@ -279,9 +250,6 @@ def resolve_barrel_reexports(
 ) -> set[str]:
     """PHP has no barrel-file re-export expansion."""
     return set()
-
-
-# ── Comment stripping ────────────────────────────────────────
 
 
 def strip_comments(content: str) -> str:

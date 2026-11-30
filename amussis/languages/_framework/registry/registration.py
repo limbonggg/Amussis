@@ -14,7 +14,6 @@ from ..structure_validation import validate_lang_structure
 
 ConfigType = TypeVar("ConfigType")
 
-#: Structure-validation seam: (plugin package directory, language name).
 StructureValidator = Callable[[Path, str], None]
 
 

@@ -65,52 +65,32 @@ __all__ = [
     "single_line",
 ]
 
-# ---------------------------------------------------------------------------
-# Defanging
-# ---------------------------------------------------------------------------
 
-#: Angle brackets that read as ``<`` and survive :func:`unicodedata.normalize`
-#: with ``NFKC``. NFKC already folds the compatibility forms (``＜`` U+FF1C,
-#: ``﹤`` U+FE64, ``〈`` via U+2329), so only the non-decomposing lookalikes are
-#: listed here. Folding happens before the token match, so the pattern sees the
-#: text a reader sees rather than only what ASCII encodes.
 _FENCE_LOOKALIKES = str.maketrans(
     {
-        "\u00ab": "<",  # LEFT-POINTING DOUBLE ANGLE QUOTATION MARK
-        "\u2039": "<",  # SINGLE LEFT-POINTING ANGLE QUOTATION MARK
-        "\u226a": "<",  # MUCH LESS-THAN
-        "\u276c": "<",  # MEDIUM LEFT-POINTING ANGLE BRACKET ORNAMENT
-        "\u276e": "<",  # HEAVY LEFT-POINTING ANGLE QUOTATION MARK ORNAMENT
-        "\u2770": "<",  # HEAVY LEFT-POINTING ANGLE BRACKET ORNAMENT
-        "\u27e8": "<",  # MATHEMATICAL LEFT ANGLE BRACKET
-        "\u2a79": "<",  # LESS-THAN WITH CIRCLE INSIDE
-        "\u3008": "<",  # LEFT ANGLE BRACKET
+        "\u00ab": "<",
+        "\u2039": "<",
+        "\u226a": "<",
+        "\u276c": "<",
+        "\u276e": "<",
+        "\u2770": "<",
+        "\u27e8": "<",
+        "\u2a79": "<",
+        "\u3008": "<",
     }
 )
 
-#: Unicode general categories removed before matching. ``Cf`` is the
-#: format-character class -- zero-width space, ZWNJ, ZWJ, word joiner, BOM, soft
-#: hyphen -- every one of which made the old pattern miss the token and let the
-#: payload through byte-identical. ``Cc`` is the control class, minus the
-#: newline and tab a payload legitimately needs. Both are invisible to a reader,
-#: so a token containing one is the same token to the model.
 _IGNORABLE_CATEGORIES = frozenset({"Cf", "Cc"})
 _PRESERVED_CONTROLS = frozenset("\n\t")
 
-#: The letters of ``end`` and ``untrusted`` plus their common confusables.
-#: NFKC folds compatibility forms but not homoglyphs: ``<<ЕND UNTRUSTED`` with a
-#: Cyrillic ``Е`` is the same closer to a model, and on the review path the
-#: nonce it carries is computable. Matching these as character classes defangs
-#: the spelling without rewriting the same letters elsewhere in the evidence --
-#: a Russian or Greek repository keeps its prose intact.
 _LETTER_CONFUSABLES = {
-    "e": "e\u0435\u0395",  # e, CYRILLIC IE, GREEK EPSILON
-    "n": "n\u0438\u039d",  # n, CYRILLIC I, GREEK NU
-    "d": "d\u0501",  # d, CYRILLIC KOMI DE
-    "u": "u\u03c5\u0423\u057d",  # u, GREEK UPSILON, CYRILLIC U, ARMENIAN SEH
-    "t": "t\u0442\u03c4",  # t, CYRILLIC TE, GREEK TAU
-    "r": "r\u0440\u03c1",  # r, CYRILLIC ER, GREEK RHO
-    "s": "s\u0455",  # s, CYRILLIC DZE
+    "e": "e\u0435\u0395",
+    "n": "n\u0438\u039d",
+    "d": "d\u0501",
+    "u": "u\u03c5\u0423\u057d",
+    "t": "t\u0442\u03c4",
+    "r": "r\u0440\u03c1",
+    "s": "s\u0455",
 }
 
 
@@ -122,24 +102,12 @@ _E, _N, _D, _U, _T, _R, _S = (
     _letter_class(letter) for letter in ("e", "n", "d", "u", "t", "r", "s")
 )
 
-#: A fence token in any case and any recognised spelling: ``<<UNTRUSTED``,
-#: ``<< end untrusted``, ``<<END UNTRUSTED``, ``＜＜ＥＮＤ UNTRUSTED``.
-#:
-#: The bracket run is ``{2,}``, not exactly two, because defanging must collapse
-#: the *whole* run to one ``<``. Matching only two of a three-bracket
-#: ``<<<END UNTRUSTED`` left the inner two in place, so the pass manufactured the
-#: very token it was meant to destroy.
 _FENCE_TOKEN_RE = re.compile(
     rf"<{{2,}}\s*(?:{_E}{_N}{_D}\s+)?{_U}{_N}{_T}{_R}{_U}{_S}{_T}{_E}{_D}",
     re.IGNORECASE,
 )
 
 
-#: Delete table for the ASCII fast path: the ``Cc`` characters, minus the
-#: newline and tab a payload legitimately needs. Building it from the category
-#: keeps the ASCII and non-ASCII paths saying the same thing -- an earlier
-#: ``text.isascii()`` early return skipped ``Cc`` entirely for ASCII, so a NUL or
-#: DEL inside the token passed through byte-identical.
 _ASCII_INVISIBLE = str.maketrans(
     {
         chr(codepoint): None
@@ -192,15 +160,6 @@ def defang_untrusted(text: str) -> str:
     return _FENCE_TOKEN_RE.sub(lambda match: "<" + match.group(0).lstrip("<"), folded)
 
 
-# ---------------------------------------------------------------------------
-# Line-break escaping
-# ---------------------------------------------------------------------------
-
-#: Every character :meth:`str.splitlines` treats as a line boundary, rendered as
-#: a visible escape. Escaping only ``\\r``/``\\n`` left eight boundaries open:
-#: ``\\v``, ``\\f``, ``\\x1c``, ``\\x1d``, ``\\x1e``, ``\\x85``, ``\\u2028`` and
-#: ``\\u2029`` all split a line for a reader, so a path holding one could start
-#: a new prompt line outside every fence.
 _LINE_BREAK_ESCAPES = {
     ord("\n"): "\\n",
     ord("\r"): "\\r",
@@ -245,14 +204,6 @@ def single_line(text: object) -> str:
     return defang_untrusted(escape_line_breaks(normalised))
 
 
-# ---------------------------------------------------------------------------
-# Fencing
-# ---------------------------------------------------------------------------
-
-#: Fence origins we emit are identifiers we chose. An origin interpolated into
-#: the opener line is prompt structure, so anything outside this allowlist is
-#: replaced rather than trusted -- a future caller passing repository text as
-#: the origin must not be able to close the opener early.
 _SAFE_ORIGIN_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -260,9 +211,6 @@ def _safe_origin(origin: str) -> str:
     return _SAFE_ORIGIN_RE.sub("_", str(origin)) or "unknown"
 
 
-#: The nonce is interpolated into both marker lines too. Callers pass hex, but
-#: this module exists to stop exactly this kind of interpolation, so a hostile
-#: or buggy nonce is reduced to alphanumerics rather than trusted.
 _SAFE_NONCE_RE = re.compile(r"[^0-9A-Za-z]")
 
 

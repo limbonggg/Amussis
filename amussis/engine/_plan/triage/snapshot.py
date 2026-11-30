@@ -82,9 +82,6 @@ def live_active_triage_issue_ids(plan: PlanModel, state: StateModel | None = Non
     if state is None:
         return frozen_ids
     if not frozen_ids:
-        # An empty freeze taken before any scan completed cannot vouch for
-        # review findings that appear afterwards; once a scan has completed it
-        # stays empty. Findings already dispositioned stay out of scope.
         if state.get("last_scan"):
             return set()
         covered: set[str] = {

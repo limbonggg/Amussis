@@ -83,7 +83,7 @@ def _detect_import_time_boundary_mutations(
     smell_id: str,
 ) -> list[dict]:
     """Flag import-time runtime mutations in non-entrypoint modules."""
-    del all_nodes  # Traversal is top-level execution order, not full-node walk.
+    del all_nodes
 
     results: list[dict] = []
     for call in _iter_import_time_calls(tree):

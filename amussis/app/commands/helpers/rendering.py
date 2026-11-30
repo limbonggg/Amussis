@@ -42,10 +42,6 @@ def _print_plan_agent_block(plan: dict, *, header: str = "  AGENT PLAN:") -> Non
     plan_ordered = sum(1 for fid in queue_order if fid not in skipped_ids)
     skipped_in_order = ordered - plan_ordered
 
-    # This block describes the *plan's* ordering list, not the live queue: the
-    # queue collapses clusters and honours an active-cluster focus, so its size
-    # can be smaller. Labelling this "Queue:" made ``status`` print
-    # "Queue: 5 items" and "Living plan active: Queue: 25 items" in one screen.
     noun = "item" if ordered == 1 else "items"
     detail = (
         f" ({plan_ordered} planned \u00b7 {skipped_in_order} skipped)"
@@ -53,9 +49,6 @@ def _print_plan_agent_block(plan: dict, *, header: str = "  AGENT PLAN:") -> Non
         else ""
     )
     if active:
-        # One statement of the focus. The queue block above already prints the
-        # focus banner with its own remaining count; a second count here was
-        # computed from ``queue_order`` and could disagree with it.
         detail += f" \u00b7 focus {active}"
 
     print(colorize(header, "yellow"))

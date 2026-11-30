@@ -12,7 +12,6 @@ REQUIRED_DIRS: tuple[str, ...] = ("detectors", "fixers", "tests")
 
 ALLOWED_SCAN_PROFILES: frozenset[str] = frozenset({"objective", "full", "ci"})
 
-# Default holistic review dimensions for full-plugin languages.
 HOLISTIC_REVIEW_DIMENSIONS: list[str] = [
     "cross_module_architecture",
     "convention_outlier",

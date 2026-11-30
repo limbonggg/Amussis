@@ -121,29 +121,15 @@ def cmd_orphaned(args: argparse.Namespace) -> None:
 
 
 def cmd_unused(args: argparse.Namespace) -> None:
-    # `--category` is declared for every language, so a detector that ignores it
-    # still accepted it. Python's unused detector selects ruff codes by
-    # category; pass the flag through instead of silently scanning everything.
     entries, _, reason = unused_detector_mod.detect_unused_checked(
         Path(args.path), getattr(args, "category", None) or "all"
     )
     if reason is not None:
-        # Printing "No unused symbols found." here read as a clean tree when
-        # nothing had checked it. The scan keeps the tolerant return; only the
-        # explicit `detect` command refuses.
         raise CommandError(
             f"`detect unused` could not check this tree: {reason}.\n"
             "  This is NOT a clean result."
         )
     if getattr(args, "json", False):
-        # The detector speaks its tool's spelling: ruff reports absolute
-        # paths, pyflakes whatever directory it ran under. The machine
-        # channel must speak the same project-root-relative path as the
-        # human channel and TypeScript, so normalize here, at the
-        # serialization boundary only, and never inside the detector (the
-        # scan consumes the same entries). Each entry is copied, so a
-        # consumer of the payload cannot mutate the detector's dict and the
-        # other fields -- line/col/category/name -- pass through untouched.
         normalized = [
             {**entry, "file": rel_to_project(entry["file"])} for entry in entries
         ]
@@ -185,8 +171,6 @@ def cmd_deps(args: argparse.Namespace) -> None:
                 {
                     "count": len(by_importers),
                     "entries": by_importers,
-                    # Legacy alias of "count": the payload used to be the file
-                    # count alone.
                     "files": len(by_importers),
                 },
                 indent=2,
@@ -219,8 +203,6 @@ def cmd_cycles(args: argparse.Namespace) -> None:
                 {
                     "count": len(cycles),
                     "entries": cycles,
-                    # Legacy alias of "entries": the payload used to carry the
-                    # cycles under this key only.
                     "cycles": cycles,
                 },
                 indent=2,
@@ -273,9 +255,6 @@ def cmd_dupes(args: argparse.Namespace) -> None:
             ]
         )
     print_table(["Function A", "Function B", "Sim", "Kind"], rows, [40, 40, 5, 14])
-
-
-# ── Command registry ──────────────────────────────────────
 
 
 def get_detect_commands() -> dict[str, Callable[..., None]]:

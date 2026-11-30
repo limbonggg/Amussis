@@ -41,8 +41,6 @@ from amussis.languages.python.phases_runtime import (
 )
 from amussis.state_io import Issue
 
-# ── Config data (single source of truth) ──────────────────
-
 
 PY_COMPLEXITY_SIGNALS = [
     ComplexitySignal("imports", r"^(?:import |from )", weight=1, threshold=20),
@@ -101,19 +99,16 @@ PY_ENTRY_PATTERNS = [
     "/migrations/",
     "settings.py",
     "config.py",
-    "conf.py",  # Sphinx documentation config (loaded by sphinx-build)
+    "conf.py",
     "wsgi.py",
     "asgi.py",
-    "cli.py",  # CLI entry points (loaded via framework/importlib)
-    "/commands/",  # CLI subcommands (loaded dynamically)
-    "/fixers/",  # Fixer modules (loaded dynamically)
-    "/lang/",  # Language modules (loaded dynamically)
-    "/extractors/",  # Extractor modules (loaded dynamically)
-    "__init__.py",  # Package init files (barrels, not orphans)
+    "cli.py",
+    "/commands/",
+    "/fixers/",
+    "/lang/",
+    "/extractors/",
+    "__init__.py",
 ]
-
-
-# ── Unused refusal coverage ───────────────────────────────
 
 
 _UNUSED_COVERAGE_DETECTOR = "unused"

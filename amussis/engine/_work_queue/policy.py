@@ -68,8 +68,6 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
     lines: list[str] = [f"    Mode: {user_facing_mode(phase)}"]
 
     execution_count = len(snapshot.execution_items)
-    # planned_objective_count reflects queue_order filtering (post-triage);
-    # objective_in_scope_count is the broader pre-triage number.
     blocked_count = (
         snapshot.planned_objective_count
         if snapshot.planned_objective_count > 0

@@ -181,8 +181,6 @@ def _cmd_cluster_add(args: argparse.Namespace) -> None:
     patterns: list[str] = getattr(args, "patterns", [])
     dry_run: bool = getattr(args, "dry_run", False)
 
-    # Membership is written from a document loaded here, so the read and the
-    # write are one critical section against the scan's post-scan reconcile.
     with plan_lock():
         plan = load_plan()
         issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
@@ -218,7 +216,6 @@ def _cmd_cluster_remove(args: argparse.Namespace) -> None:
     patterns: list[str] = getattr(args, "patterns", [])
     dry_run: bool = getattr(args, "dry_run", False)
 
-    # Same critical section as ``_cmd_cluster_add``.
     with plan_lock():
         plan = load_plan()
         issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)

@@ -53,10 +53,8 @@ logger = logging.getLogger(__name__)
 
 TRUST_ALL_ENV = "AMUSSIS_TRUST_PLUGINS"
 
-#: Operator-config key holding ``{"<resolved path>": "<sha256>"}``.
 TRUSTED_PLUGINS_KEY = "trusted_plugins"
 
-#: Set by ``--trust-plugins``. Process-local: never persisted, never inherited.
 _RUNTIME_TRUST_ALL = False
 
 __all__ = [
@@ -185,9 +183,6 @@ def trust_plugin_path(path: str | Path) -> tuple[Path, ...]:
         raise ValueError(f"Could not read any plugin file at {resolved}")
 
     def _apply_pins(current: dict[str, str]) -> None:
-        # Merged over the authoritative pins read under the operator-config
-        # lock: a concurrent trust/untrust between the digest pass above and
-        # this write must survive.
         stored = current.get(TRUSTED_PLUGINS_KEY)
         if not isinstance(stored, dict):
             stored = {}
@@ -203,8 +198,6 @@ def untrust_plugin_path(path: str | Path) -> int:
     resolved = Path(path).expanduser().resolve()
 
     def _drop_pins(current: dict[str, str]) -> int:
-        # Deletion runs under the operator-config lock: saving a pruned
-        # snapshot would re-merge the pins back from a concurrent writer.
         pins = current.get(TRUSTED_PLUGINS_KEY)
         if not isinstance(pins, dict):
             return 0
@@ -245,9 +238,6 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
         )
 
     if operator_config_in_project():
-        # The config file lives inside the tree being scanned, so its
-        # contents are the repository's to write. It may carry preferences;
-        # it may not authorise code execution.
         return TrustDecision(
             allowed=False,
             reason="operator_config_in_project",

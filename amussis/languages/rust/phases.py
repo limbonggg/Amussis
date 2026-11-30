@@ -66,8 +66,6 @@ RUST_RUSTDOC_LABEL = "cargo rustdoc"
 RUST_POLICY_LABEL = "Rust API + cargo policy"
 RUST_SIGNATURE_LABEL = "Signature analysis"
 
-# The policy phase emits one potential/issue id per detector in this table.
-# Keep the ids here (and in DetectorPhase metadata) derived from one source.
 _RUST_POLICY_DETECTORS = (
     ("rust_import_hygiene", detect_import_hygiene),
     ("rust_feature_hygiene", detect_feature_hygiene),

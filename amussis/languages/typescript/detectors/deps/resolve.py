@@ -38,7 +38,6 @@ def find_tsconfig_root(scan_path: Path, project_root: Path) -> Path:
     resolved_root = project_root.resolve()
     candidate = scan_path.resolve()
 
-    # Walk from scan_path up to project_root looking for tsconfig.json
     while True:
         for name in ("tsconfig.json", "tsconfig.app.json", "jsconfig.json"):
             if (candidate / name).is_file():
@@ -47,7 +46,6 @@ def find_tsconfig_root(scan_path: Path, project_root: Path) -> Path:
             break
         candidate = candidate.parent
 
-    # Fall back to project_root (load_tsconfig_paths will use its own fallback)
     return resolved_root
 
 

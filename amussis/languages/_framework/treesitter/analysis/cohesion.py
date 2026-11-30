@@ -32,10 +32,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Minimum thresholds to analyze a file.
-_MIN_FUNCTIONS = 8  # Don't flag files with few functions.
-_MIN_CLUSTERS = 5   # Minimum disconnected clusters to flag.
-_MIN_NON_SINGLETON_CLUSTERS = 3  # Minimum multi-function clusters to flag.
+_MIN_FUNCTIONS = 8
+_MIN_CLUSTERS = 5
+_MIN_NON_SINGLETON_CLUSTERS = 3
 
 
 def detect_responsibility_cohesion(
@@ -69,9 +68,8 @@ def detect_responsibility_cohesion(
         if loc < min_loc:
             continue
 
-        # Extract all top-level function names and bodies.
         matches = _run_query(query, tree.root_node)
-        functions: dict[str, str] = {}  # name -> body_text
+        functions: dict[str, str] = {}
         for _pattern_idx, captures in matches:
             func_node = _unwrap_node(captures.get("func"))
             name_node = _unwrap_node(captures.get("name"))
@@ -84,7 +82,6 @@ def detect_responsibility_cohesion(
         if len(functions) < _MIN_FUNCTIONS:
             continue
 
-        # Build intra-file call graph: function A references function B.
         func_names = set(functions.keys())
         adjacency: dict[str, set[str]] = defaultdict(set)
 
@@ -92,13 +89,10 @@ def detect_responsibility_cohesion(
             for other_name in func_names:
                 if other_name == fn_name:
                     continue
-                # Check if the function body references the other function name.
-                # Use word boundary matching to avoid substring false positives.
                 if re.search(r'\b' + re.escape(other_name) + r'\b', body):
                     adjacency[fn_name].add(other_name)
                     adjacency[other_name].add(fn_name)
 
-        # Find connected components via BFS.
         visited: set[str] = set()
         components: list[list[str]] = []
         for fn_name in func_names:
@@ -118,20 +112,13 @@ def detect_responsibility_cohesion(
             components.append(component)
 
         if len(components) >= _MIN_CLUSTERS:
-            # Sort components by size for reporting.
             components.sort(key=len, reverse=True)
 
-            # Toolkit heuristic: "mixed responsibilities" means multiple
-            # distinct groups of interrelated functions coexisting in one
-            # file.  Singleton clusters (isolated utility functions) don't
-            # count as separate "responsibilities" — they're standalone
-            # helpers.  Only flag when there are ≥3 multi-function clusters,
-            # indicating genuinely distinct groups of related code.
             non_singleton_count = sum(1 for c in components if len(c) > 1)
             if non_singleton_count < _MIN_NON_SINGLETON_CLUSTERS:
                 continue
 
-            families = [c[0] for c in components[:8]]  # Top 8 cluster names.
+            families = [c[0] for c in components[:8]]
 
             entries.append({
                 "file": filepath,

@@ -55,7 +55,6 @@ def detect_security_issues(
             resolved_path = resolve_scan_file(filepath, scan_root=resolved_scan_root)
             content = resolved_path.read_text(errors="replace")
         except OSError as exc:
-            # Counted, not silently dropped: the phase turns this into reduced
             # coverage instead of reporting a clean tree it could not read.
             logger.debug(
                 "Skipping unreadable file in security detector: %s (%s)", filepath, exc

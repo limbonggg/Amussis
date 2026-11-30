@@ -47,7 +47,6 @@ from amussis.languages.python.detectors.ruff_cli import RuffReport
 
 logger = logging.getLogger(__name__)
 
-# Maps ruff code → (smell_id, label, severity)
 _RULE_MAP: dict[str, tuple[str, str, str]] = {
     "B006": ("mutable_default", "Mutable default argument (list/dict/set literal)", "high"),
     "B007": ("unused_loop_var", "Unused loop control variable", "medium"),
@@ -70,9 +69,6 @@ _SELECT = ",".join(_RULE_MAP)
 _SMELLS_DETECTOR = "smells"
 _RUFF_TOOL = "ruff"
 
-#: Only the ruff-only rule families are lost when ruff refuses. The custom
-#: smell detectors still run, so the dimension keeps their findings and
-#: potential; the record must say that, or a partial check reads as no check.
 _RUFF_SMELLS_IMPACT = (
     "Supplemental ruff smell rule families (B/BLE/E/F/PGH/PLW/RUF/W) were not "
     "checked; the custom smell detectors still ran, so ruff-only findings are "
@@ -173,13 +169,6 @@ def _entries_from_report(report: RuffReport) -> list[dict] | None:
     if diagnostics is None:
         return None
 
-    # Group diagnostics by (code, file) → list of matches.
-    # Then convert to smell entry format.
-    #
-    # Ruff reports absolute paths, while the exclusion grammar is
-    # project-relative, so the raw spelling can never match a dir-glob like
-    # ``billing/*``. Normalize through the shared filter first (project-root
-    # anchored, the space the grammar is expressed in).
     candidates = []
     for diag in diagnostics:
         code = diag.get("code", "")
@@ -198,7 +187,6 @@ def _entries_from_report(report: RuffReport) -> list[dict] | None:
             {"file": entry["file"], "line": entry["line"]}
         )
 
-    # Aggregate by code across all files.
     by_code: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     for (code, filepath), matches in by_code_file.items():
         by_code[code][filepath].extend(matches)

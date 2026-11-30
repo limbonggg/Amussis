@@ -81,7 +81,7 @@ def stamp_plan_sort_keys(
     for item in items:
         item_id = item["id"]
         pos = position_map.get(item_id)
-        item["_plan_position"] = pos  # None if not in queue_order
+        item["_plan_position"] = pos
         item["_is_new"] = item_id in new_ids
 
 
@@ -141,8 +141,6 @@ def filter_cluster_focus(
     cluster_member_ids = set(cluster_issue_ids(cluster_data))
     if not cluster_member_ids:
         return []
-    # Plan-mode items (subjective reviews, workflow stages, triage) are not
-    # cluster members but must remain visible regardless of cluster focus.
     _PLAN_ITEM_KINDS = {"subjective_dimension", "workflow_stage", "workflow_action", "triage_stage"}
     return [
         item for item in items
@@ -185,8 +183,6 @@ def _build_cluster_meta(
     action = cluster_data.get("action") or ""
     autofix_hint = cluster_autofix_hint(cluster_data, detector=detector)
     if autofix_hint:
-        # Individual commands already account for each language's available
-        # fixers. A detector-wide cluster action must not bypass that check.
         if not all(member.get("primary_command") == autofix_hint for member in members):
             autofix_hint = None
         primary_command = f"amussis next --cluster {cluster_name} --count 10"
@@ -239,21 +235,18 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
     fid_to_cluster: dict[str, str] = {}
     for name, cluster in clusters.items():
         for issue_id in cluster_issue_ids(cluster):
-            # Manual clusters take priority when an issue is in both
             if issue_id not in fid_to_cluster or not cluster.get("auto"):
                 fid_to_cluster[issue_id] = name
 
     if not fid_to_cluster:
         return items
 
-    # Collect members per cluster (preserving encounter order)
     cluster_members: dict[str, list[WorkQueueItem]] = {}
     for item in items:
         cname = fid_to_cluster.get(item.get("id", ""))
         if cname:
             cluster_members.setdefault(cname, []).append(item)
 
-    # Build meta-items only for clusters with 2+ members in the queue
     meta_items: dict[str, WorkQueueItem] = {}
     for cname, members in cluster_members.items():
         if len(members) < 2:
@@ -262,11 +255,6 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
             cname, members, clusters.get(cname, {})
         )
 
-    # Preserve every visible manual cluster at the front, whether it has one
-    # member or enough members to collapse into a meta-item. A cluster's
-    # explicit priority is the authoritative execution order; falling back to
-    # its first ``queue_order`` position preserves the plan-order behavior for
-    # historical clusters that predate priority metadata.
     cluster_insertion_positions = {
         name: index for index, name in enumerate(clusters)
     }
@@ -297,8 +285,6 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
         for name, cluster in clusters.items()
         if not cluster.get("auto") and name in cluster_members
     ]
-    # Only clusters with an explicit priority or queue position are hoisted
-    # ahead of the rest; historical clusters keep their original position.
     hoisted_names = sorted(
         (
             name
@@ -313,9 +299,6 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
     )
     hoisted = set(hoisted_names)
 
-    # Walk in order: replace first auto-cluster member with meta-item,
-    # skip subsequent members.  Manual cluster members are always skipped
-    # (they'll be inserted at the front).
     seen_clusters: set[str] = set()
     rest: list[WorkQueueItem] = []
     for item in items:
@@ -326,13 +309,9 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
             if cname not in seen_clusters:
                 seen_clusters.add(cname)
                 rest.append(meta_items[cname])
-            # skip individual member
         else:
             rest.append(item)
 
-    # Manual clusters at the front in priority order, then everything else.
-    # Singleton manual clusters stay as their original issue item so callers
-    # still receive the normal per-finding execution detail.
     manual_result: list[WorkQueueItem] = []
     for name in hoisted_names:
         if name in meta_items:
@@ -340,9 +319,6 @@ def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueI
         else:
             manual_result.extend(cluster_members[name])
     collapsed = manual_result + rest
-    # Hoisting reorders the list, so the positions stamped before collapse no
-    # longer describe the emitted order.  Restamp on the collapsed list: the
-    # JSON ``queue_position`` and the rendered order must agree.
     stamp_positions(collapsed, plan)
     return collapsed
 

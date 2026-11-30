@@ -61,9 +61,6 @@ def _print_subjective_reset_hint(
     if not stale_dims:
         return
 
-    # Names come from issue detail intersected with the assessment store, so
-    # they are repository-controlled. The preview keeps its 3-entry shape; the
-    # rendered command keeps every name so it stays copy-pasteable.
     shown_names = [safe_display(dim) for dim in stale_dims]
     shown = ", ".join(shown_names[:3])
     if len(stale_dims) > 3:

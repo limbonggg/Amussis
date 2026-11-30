@@ -185,9 +185,6 @@ def render_batch_prompt(
     dimension_contexts = batch.get("dimension_contexts") if isinstance(batch, dict) else None
     persona = resolve_persona(context.persona)
     return join_non_empty_sections(
-        # The notice explains the fences, so it comes before the first fenced
-        # block. The batch identity is fenced, which puts it first among
-        # the data blocks -- above the rubric and the standing instructions.
         render_untrusted_data_notice(),
         _render_metadata_block(
             repo_root=repo_root,

@@ -14,10 +14,6 @@ ELEGANCE_COMPONENTS_BY_LANG: dict[str, tuple[str, ...]] = {
     "csharp": DEFAULT_ELEGANCE_COMPONENTS,
 }
 
-# Display ordering preferences for subjective dimensions on the scorecard.
-# These are cosmetic only — they control sort priority when the scorecard
-# needs to truncate, not which dimensions appear. The actual dimensions
-# shown are derived dynamically from dimension_scores in state.
 SUBJECTIVE_SCORECARD_ORDER_DEFAULT: tuple[str, ...] = (
     "Elegance",
     "Abstraction fit",

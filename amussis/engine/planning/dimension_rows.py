@@ -36,7 +36,6 @@ def scorecard_dimension_rows(
     if rows:
         return rows
 
-    # Fallback for synthetic/unit-test states without full scorecard context.
     fallback_dim_scores = dim_scores or {}
     if not isinstance(fallback_dim_scores, dict):
         return []

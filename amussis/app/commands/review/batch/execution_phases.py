@@ -181,9 +181,6 @@ def _prepare_packet_scope(
     selected_indexes = deps.selected_batch_indexes_fn(args, batch_count=len(batches))
     allow_partial = bool(getattr(args, "allow_partial", False))
     if allow_partial:
-        # A stale packet's unscoreable batches are skipped before they run:
-        # their assessments can never be imported, so executing them would only
-        # burn the review work and refuse the payload afterwards.
         scoreable_indexes, stale_dims = partition_stale_batches(
             batches=batches,
             selected_indexes=selected_indexes,
@@ -210,13 +207,6 @@ def _prepare_packet_scope(
         selected_indexes=selected_indexes,
         packet_dimensions=packet_dimensions,
     )
-    # The coverage gate may only demand dimensions the current language data
-    # scores. A packet's metadata can outlive the data that produced it
-    # (override edited/removed between prepare and run, or a packet written by
-    # an older build), and demanding an assessment the import validator refuses
-    # would make the run unwinnable after the review work is done. Only the
-    # selected batches' dimensions are checked, so a packet with some stale
-    # batches stays usable via --only-batches.
     ensure_packet_dimensions_scored(
         packet_dims=packet_dimensions,
         scored_dims=scored_dimensions,
@@ -617,11 +607,6 @@ def merge_and_import_batch_run(
     deps: BatchRunDeps,
 ) -> None:
     """Merge successful batch results and import final holistic output."""
-    # Same contract as the replay path: the coverage gate may only demand
-    # dimensions the current language data scores. The prepare phase already
-    # refuses stale dimensions before any batch launches; this repeats the
-    # check at the shared import boundary so a language-data change during the
-    # run cannot make the gate demand an unsatisfiable assessment.
     ensure_packet_dimensions_scored(
         packet_dims=prepared.packet_dimensions,
         scored_dims=prepared.scored_dimensions,
