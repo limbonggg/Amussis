@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -21,6 +22,9 @@ from .php_references import (
 
 if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
+
+logger = logging.getLogger(__name__)
+
 
 _FRAMEWORK_IMPORT_RE = re.compile(
     r"""(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)"""
@@ -240,7 +244,14 @@ def _add_framework_importers(
                 resolved = spec.resolve_import(
                     match.group(1), str(importer_path), str(scan_path)
                 )
-            except Exception:
+            except (OSError, ValueError, TypeError, AttributeError) as exc:
+                logger.debug(
+                    "tree-sitter framework import resolution failed for %s "
+                    "in %s: %s",
+                    match.group(1),
+                    importer_path,
+                    exc,
+                )
                 continue
             if resolved is None:
                 continue

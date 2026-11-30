@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import logging
 import re
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from amussis.languages.python.extractors_shared import (
     read_file,
 )
 from amussis.languages.python._ast_cache import parse_python_ast
+
+logger = logging.getLogger(__name__)
 
 _PRINT_LOGGING_RE = re.compile(r"(?:print\s*\(|(?:logging|logger|log)\.\w+\s*\()")
 _FN_DEF_RE = re.compile(r"^(\s*)(?:async\s+)?def\s+(\w+)\s*\(")
@@ -232,7 +235,12 @@ def detect_passthrough_functions(path: Path) -> list[dict]:
             continue
         try:
             tree = parse_python_ast(content, filename=filepath)
-        except SyntaxError:
+        except SyntaxError as exc:
+            logger.debug(
+                "Skipping unparseable python file %s in passthrough detector: %s",
+                filepath,
+                exc,
+            )
             continue
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef):

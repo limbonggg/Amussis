@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import logging
 from pathlib import Path
 
 from amussis.app.commands.helpers.by_language import detect_present_languages
@@ -63,6 +64,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 from amussis.base.search.query import write_query
 from amussis.engine.detectors.test_coverage.io import (
@@ -78,6 +80,8 @@ from amussis.languages.framework import (
 )
 
 from . import preflight as scan_preflight_mod
+
+logger = logging.getLogger(__name__)
 
 
 class _DegradedScanError(CommandError):
@@ -236,7 +240,12 @@ def _unscanned_language_counts(
             lang = get_lang(lang_name)
             finder = getattr(lang, "file_finder", None)
             count = len(finder(path)) if finder else 0
-        except (OSError, ValueError, RuntimeError, AttributeError):
+        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+            log_best_effort_failure(
+                logger,
+                f"probe file finder for language '{lang_name}'",
+                exc,
+            )
             continue
         if count > 0:
             rows.append((lang_name, count))

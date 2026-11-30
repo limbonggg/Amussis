@@ -56,6 +56,7 @@ from typing import Any, TypeVar
 
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.file_lock import exclusive_file_lock
+from amussis.base.output.fallbacks import log_best_effort_failure
 
 from .zone_scope import ZoneOverrideView, read_zone_overrides
 
@@ -189,8 +190,10 @@ def operator_config_in_project(path: Path | None = None) -> bool:
         from amussis.base.discovery.paths import get_project_root
 
         candidates.append(get_project_root().resolve())
-    except Exception:  # pragma: no cover - root resolution must never break a scan
-        pass
+    except Exception as exc:  # pragma: no cover - root resolution must never break a scan
+        log_best_effort_failure(
+            logger, "resolve project root for operator-config containment", exc
+        )
     repo = _repository_root()
     if repo is not None:
         candidates.append(repo)
@@ -253,8 +256,10 @@ def _find_repository_root(root: str) -> Path | None:
             top = proc.stdout.strip()
             if top:
                 return Path(top)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log_best_effort_failure(
+            logger, "probe git repository root for operator-config containment", exc
+        )
     return None
 
 

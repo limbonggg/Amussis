@@ -182,7 +182,13 @@ def publish_spec_phases() -> None:
         for factory in factories:
             try:
                 phase = factory(spec)  # type: ignore[arg-type]
-            except (AttributeError, TypeError, ValueError):  # pragma: no cover
+            except (AttributeError, TypeError, ValueError) as exc:  # pragma: no cover
+                logger.debug(
+                    "tree-sitter phase factory %s failed for spec %s: %s",
+                    getattr(factory, "__name__", factory),
+                    getattr(spec, "grammar", spec),
+                    exc,
+                )
                 continue
             if phase is not None:
                 out.append(getattr(phase, "label", str(phase)))
@@ -191,7 +197,12 @@ def publish_spec_phases() -> None:
     for name, spec in TREESITTER_SPECS.items():
         try:
             register_spec_phases(name, _labels(spec))
-        except (AttributeError, TypeError, ValueError):  # pragma: no cover
+        except (AttributeError, TypeError, ValueError) as exc:  # pragma: no cover
+            logger.debug(
+                "tree-sitter phase registration failed for spec %s: %s",
+                name,
+                exc,
+            )
             continue
 
 

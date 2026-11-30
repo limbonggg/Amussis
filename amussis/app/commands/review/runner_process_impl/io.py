@@ -335,7 +335,12 @@ def _drain_stream(
             new_text = "".join(sink[seen:cursor])
             try:
                 stdout_text_observer(new_text)
-            except (OSError, RuntimeError, TypeError, ValueError):
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                if not state.stdout_observer_error_logged:
+                    state.stdout_observer_error_logged = True
+                    log_best_effort_failure(
+                        logger, "forward review runner stdout chunk to observer", exc
+                    )
                 continue
     except (OSError, ValueError) as exc:  # pragma: no cover - defensive boundary
         with state.lock:
@@ -348,8 +353,12 @@ def _drain_stream(
         if stdout_text_observer is not None:
             try:
                 stdout_text_observer("")
-            except (OSError, RuntimeError, TypeError, ValueError):
-                pass
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                if not state.stdout_observer_error_logged:
+                    state.stdout_observer_error_logged = True
+                    log_best_effort_failure(
+                        logger, "flush review runner stdout observer", exc
+                    )
 
 
 def _live_status_lines(ctx: _AttemptContext, note: str) -> list[str]:

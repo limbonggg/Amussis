@@ -16,7 +16,12 @@ Two facts live here, both pushed by the tree-sitter package:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
+
+from amussis.base.output.fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
 
 _SPEC_PHASES: dict[str, tuple[str, ...]] = {}
 
@@ -51,8 +56,10 @@ def registered_spec_phase_labels(spec_name: str) -> tuple[str, ...] | None:
     if labels is None and _PUBLISH is not None:
         try:
             _PUBLISH()
-        except Exception:  # pragma: no cover - a broken publisher must not
-            pass
+        except Exception as exc:  # pragma: no cover - a broken publisher must not
+            log_best_effort_failure(
+                logger, "publish tree-sitter spec phase labels", exc
+            )
         labels = _SPEC_PHASES.get(key)
     return labels
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 import re
 from pathlib import Path
 
@@ -20,6 +21,8 @@ from amussis.languages.python.detectors.smells_ast._source_detectors import (
     detect_star_import_no_all,
     detect_vestigial_parameter,
 )
+
+logger = logging.getLogger(__name__)
 
 CallableDefaultProvider = tuple[str, str]
 LoadedSmellSource = tuple[str, str, list[str]]
@@ -298,7 +301,12 @@ def _collect_callable_default_return_none_providers(
     for filepath, content, _lines in loaded_files:
         try:
             parsed_files[filepath] = parse_python_ast(content, filename=filepath)
-        except SyntaxError:
+        except SyntaxError as exc:
+            logger.debug(
+                "Skipping unparseable python file %s in callable-default provider scan: %s",
+                filepath,
+                exc,
+            )
             continue
         source_filepaths[_resolve_smell_source_path(filepath)] = filepath
 

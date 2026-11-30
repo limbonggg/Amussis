@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from amussis.base.coercions import (
@@ -12,9 +13,12 @@ from amussis.base.coercions import (
     coerce_percent,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.rounding import display_score
 from amussis.languages.framework import available_langs, get_lang
 from amussis.state_scoring import measured_score_snapshot
+
+logger = logging.getLogger(__name__)
 
 
 def detect_present_languages(path: Path) -> list[str]:
@@ -25,7 +29,12 @@ def detect_present_languages(path: Path) -> list[str]:
             lang = get_lang(lang_name)
             finder = getattr(lang, "file_finder", None)
             count = len(finder(path)) if finder else 0
-        except (OSError, ValueError, RuntimeError, AttributeError):
+        except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+            log_best_effort_failure(
+                logger,
+                f"probe file finder for language '{lang_name}'",
+                exc,
+            )
             continue
         if count > 0:
             detected.append((lang_name, count))
