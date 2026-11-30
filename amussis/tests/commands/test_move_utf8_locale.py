@@ -239,7 +239,6 @@ def test_apply_directory_move_survives_c_locale_subprocess(tmp_path: Path) -> No
     assert report["error"] is None, (
         f"apply_directory_move crashed under a C locale: {report['error']}"
     )
-    dest = tmp_path / "new_pkg"
     assert base64.b64decode(report["a"]) == _expected(DIR_A, DIR_INTERNAL_CHANGE)
     assert base64.b64decode(report["b"]) == DIR_B.encode("utf-8")
     assert base64.b64decode(report["init"]) == DIR_INIT.encode("utf-8")

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import importlib.util
 import io
 import sys
 import time
@@ -14,7 +13,6 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.plan.triage.confirmations import basic as confirmations_basic
-from amussis.app.commands.plan.triage.confirmations import strategize as confirmations_strategize
 from amussis.app.commands.plan.triage.confirmations import shared as confirmations_shared
 from amussis.app.runners.triage import (
     orchestrator_codex_pipeline_completion as pipeline_completion,

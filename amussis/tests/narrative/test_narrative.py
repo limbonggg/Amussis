@@ -7,7 +7,6 @@ from amussis.engine._scoring.results.core import (
     channel_scoring_view,
     compute_score_impact,
 )
-from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.intelligence.narrative._constants import _FEEDBACK_URL, STRUCTURAL_MERGE
 from amussis.intelligence.narrative.core import (
     _count_open_by_detector,

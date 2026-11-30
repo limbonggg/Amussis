@@ -454,7 +454,7 @@ def test_scored_dimensions_for_lang_propagates_corrupt_payload(monkeypatch):
     monkeypatch.setattr(dimensions_data_mod, "_load_json_payload", _bad_payload)
     dimensions_data_mod.load_dimensions_for_lang.cache_clear()
     try:
-        with pytest.raises(ReviewDimensionDataError, match="missing prompts") as exc:
+        with pytest.raises(ReviewDimensionDataError, match="missing prompts"):
             dimensions_data_mod.scored_dimensions_for_lang("python")
     finally:
         dimensions_data_mod.load_dimensions_for_lang.cache_clear()

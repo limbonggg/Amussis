@@ -19,7 +19,6 @@ import amussis.app.commands.scan.reporting.dimensions as scan_dimensions_mod
 import amussis.app.commands.scan.reporting.integrity_report as integrity_mod
 import amussis.app.commands.scan.workflow as scan_workflow_mod
 import amussis.app.commands.status.render as status_render_mod
-import amussis.app.commands.status.render_structural as render_structural
 from amussis.base.output.terminal import safe_display
 
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\n  Score: 100.0% health"

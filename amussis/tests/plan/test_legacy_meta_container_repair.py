@@ -13,10 +13,7 @@ import json
 import pytest
 
 from amussis.base.repair import RepairReport, discarded_shape
-from amussis.engine._plan.schema.normalize import (
-    ensure_container_types,
-    normalize_cluster_defaults,
-)
+from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.schema.version_upgrades import (
     migrate_synthesis_to_triage,
 )

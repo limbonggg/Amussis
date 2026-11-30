@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import inspect
 
-import amussis.languages.python.detectors.smells_ast._dispatch as dispatch_mod
 from amussis.languages.python.detectors.smells_ast._dispatch import (
     NODE_DETECTORS,
     TREE_DETECTORS,

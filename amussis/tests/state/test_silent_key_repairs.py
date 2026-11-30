@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 
-import pytest
 
 from amussis.engine._state.schema import (
     RepairReport,

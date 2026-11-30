@@ -1,7 +1,6 @@
 """Tests for amussis.app.commands.resolve — resolve/ignore command logic."""
 
 import argparse
-import inspect
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,10 +14,6 @@ import amussis.engine.plan_state as plan_mod
 import amussis.intelligence.narrative.core as narrative_mod
 import amussis.state as state_mod
 from amussis.app.commands.resolve.cmd import cmd_resolve
-from amussis.app.commands.resolve.plan_load import (
-    DegradedPlanWarningState,
-    ResolvePlanAccess,
-)
 from amussis.app.commands.suppress import cmd_suppress
 from amussis.app.commands.helpers.attestation import (
     JUDGMENT_ATTESTATION_ALTERNATIVES,

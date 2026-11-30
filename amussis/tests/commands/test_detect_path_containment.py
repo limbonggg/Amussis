@@ -37,7 +37,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 from amussis.base.exception_sets import EXIT_USAGE
 

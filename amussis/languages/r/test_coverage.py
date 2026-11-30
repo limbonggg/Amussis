@@ -128,8 +128,6 @@ def strip_comments(content: str) -> str:
     i = 0
     while i < len(content):
         ch = content[i]
-        nxt = content[i + 1] if i + 1 < len(content) else ""
-
         if in_string is not None:
             out.append(ch)
             if ch == "\\" and i + 1 < len(content):

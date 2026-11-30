@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import amussis.engine._plan.triage.snapshot as snapshot_mod
-from amussis.engine._plan.triage.lifecycle import ensure_active_triage_issue_ids
 
 
 def test_normalized_issue_id_list_filters_invalid_values() -> None:

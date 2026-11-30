@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import amussis.app.commands.move.cmd as move_mod
 from amussis.app.commands.move.cmd import _cmd_move_dir
 from amussis.app.commands.move.language import (
     detect_lang_from_dir,

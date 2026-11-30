@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
-from amussis.base.exception_sets import CommandError
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
     TS6192_RE,

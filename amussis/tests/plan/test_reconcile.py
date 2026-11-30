@@ -2,15 +2,9 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
-
-import pytest
-
 from amussis.engine._plan.operations.cluster import add_to_cluster, create_cluster
-from amussis.engine._plan.operations.skip import skip_items
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
-from amussis.engine._state.merge_issues import upsert_issues
 
 
 def _plan_with_queue(*ids: str) -> dict:

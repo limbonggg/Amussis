@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
 
-from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.step_completion import auto_complete_steps
-from amussis.engine.plan_ops import purge_ids, skip_items
 
 
 def test_auto_complete_steps_marks_done_when_all_refs_have_fixed_resolves() -> None:

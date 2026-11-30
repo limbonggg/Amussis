@@ -149,7 +149,6 @@ class TestHeaderMatchesBody:
         len(queue_order) when the body renders fewer."""
         plan = empty_plan()
         plan["queue_order"] = ["ISS-1", "ISS-GONE-A"]
-        state = _state([_issue("ISS-1")])
         items = [{"id": "ISS-1", "confidence": "high", "summary": "s"}]
         lines = plan_user_ordered_section(items, plan)
         header = lines[1]

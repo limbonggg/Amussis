@@ -17,7 +17,6 @@ from amussis.app.commands.scan.workflow import (
     ScanRuntime,
     ScanStateContractError,
     _attested_excludes,
-    _expire_provisional_overrides,
     merge_scan_results,
     prepare_scan_runtime,
 )

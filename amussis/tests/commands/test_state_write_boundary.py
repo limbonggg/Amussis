@@ -14,7 +14,6 @@ legitimate when the tool could have written it, which is the name conjunct
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest

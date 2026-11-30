@@ -15,7 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.engine.detectors.coverage import mapping_imports
-from amussis.engine.detectors.test_coverage import degradation as degradation_mod
 from amussis.engine.detectors.test_coverage import heuristics as heuristics_mod
 from amussis.engine.detectors.test_coverage.degradation import (
     MAX_REPORTED_FILES,

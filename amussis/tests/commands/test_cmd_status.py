@@ -1,6 +1,5 @@
 """Tests for amussis.app.commands.status — display helpers."""
 
-from amussis.app.commands.status.cmd import cmd_status
 from amussis.app.commands.status.render import (
     show_dimension_table,
     show_focus_suggestion,

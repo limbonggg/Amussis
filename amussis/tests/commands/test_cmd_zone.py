@@ -959,7 +959,7 @@ class TestZoneClear:
         self, tmp_path, monkeypatch, capsys
     ):
         """A legacy global entry is not this project's entry to delete."""
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, {"src/foo.ts": "vendor"})
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
@@ -1827,7 +1827,7 @@ class TestMalformedZoneOverrides:
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
 
     def test_clear_treats_null_as_no_overrides(self, monkeypatch, capsys, tmp_path):
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, None)
         config = {"zone_overrides": None}
 
@@ -1852,7 +1852,7 @@ class TestMalformedZoneOverrides:
         assert config["zone_overrides"] == [1, 2]
 
     def test_set_refuses_a_wrong_typed_document(self, tmp_path, monkeypatch, capsys):
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, "oops")
         saved: list[dict] = []
         monkeypatch.setattr(

@@ -21,7 +21,7 @@ from amussis.engine._plan.constants import (
     recorded_unconfirmed_triage_stage_names,
 )
 from amussis.engine._plan.persistence import load_plan, save_plan
-from amussis.engine._plan.schema import empty_plan, validate_plan
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.triage import _inject_pending_triage_stages
 from amussis.engine.plan_triage import compute_triage_progress
 

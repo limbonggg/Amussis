@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json
 
-import pytest
 
 import amussis.engine._state.merge as merge_mod
 from amussis.engine._state.filtering import make_issue
