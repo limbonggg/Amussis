@@ -1,75 +1,360 @@
-# AGENTS.md
+# Repository Guidelines
 
-Instructions for coding agents working on Amussis itself. For using Amussis on
-another codebase, read the root [README](README.md) and install the bundled
-skill with `amussis update-skill <interface>`.
+Instructions for AI coding assistants working on Amussis itself. For *using*
+Amussis on another codebase, read [README.md](README.md) and the installed
+skill (`amussis update-skill <interface>`).
 
-## Setup
+Two meta-rules before everything else:
 
-Python 3.11+ and `make`. Create and activate a virtualenv first; the Makefile
-prepends `.venv/bin` to `PATH` on POSIX and `.venv/Scripts` on Windows.
+1. **Verify against code, not docs.** Where docs and code disagree, the code
+   wins — `tools/arch/arch_graph.py::layer_of()` is the definition of the
+   layer model, and `dev/ARCHITECTURE.md` §7 names which test fails when a
+   claim goes stale.
+2. **Keep this file alive.** When you change a command, convention, gate, or
+   structure documented here, update this file in the same commit. Stale
+   instructions are worse than none — agents follow them silently. Depth
+   lives in `dev/`; this file is the map, not the territory.
+
+## Project Overview
+
+Amussis is a multi-language codebase health scanner and technical-debt tracker
+(Python 3.11+, MIT, **zero runtime dependencies** in the base install). It
+combines mechanical detectors (dead code, duplication, complexity, test gaps,
+security) with LLM-driven subjective review (naming, abstractions, contracts,
+error handling) into one strict score, and drives an agent through a
+persistent, prioritized work queue — one fix at a time, verified by rescanning.
+
+Load-bearing design stances (`dev/DEVELOPMENT_PHILOSOPHY.md` — read it before
+proposing any new abstraction):
+
+- **Agent-first.** The primary user is an AI agent, not a human; when the two
+  trade off, the agent wins.
+- **No compatibility promise.** Data-compat shims are allowed at input
+  boundaries only; functionality shims are disallowed except temporary
+  passthrough-only facades with an owner + removal date. When behavior
+  changes, update every call site in-repo — do not shim.
+- **The score must be honest.** Wontfix counts against the strict score;
+  overrides (`suppress`, `exclude`, finding-removing zone changes) require a
+  written attestation and mark the score stale; subjective findings carry most
+  of the weight. Never weaken these guards to make a number move.
+- **Language-agnostic core.** Scoring and engine know nothing about specific
+  languages; that knowledge lives in plugins. 31 plugins: 8 full-depth
+  (python, typescript, csharp, cxx, dart, gdscript, go, rust) + 23 generic,
+  pinned by `test_lang_manifest_matches_registry`.
+
+## Architecture & Data Flow
+
+Seven layers, assigned mechanically by `layer_of()` in
+`tools/arch/arch_graph.py`:
+
+```
+L0  amussis/base/          paths, config, enums, detector registry, output — no product knowledge
+L1  engine/contracts/      zone classification contract
+    engine/detectors/      generic algorithms, data-in/data-out, ZERO language imports
+L2  languages/_framework/  shared plugin framework, registry, tree-sitter, generic factories
+L3  languages/<name>/      31 plugins: LangConfig, phases, extractors, detectors, fixers
+    (languages/framework.py is a MODULE, filed at L3 — the public runtime facade)
+L4  engine/ (the rest)     _state, _plan, _scoring, _work_queue, _concerns, planning,
+                           hook_registry + public facades (plan_state, plan_ops,
+                           plan_triage, work_queue)
+L5  intelligence/          subjective review packets, narrative coaching, integrity
+L6  amussis/app/ + cli.py  thin entry points delegating downward; nothing below L6 imports them
+```
+
+Unplaced (`ROOT` sentinel, not a layer): the root-level `state*.py` shims —
+imported from many layers, edges into them budgeted per source layer.
+`amussis/data/` and `amussis/tests/` are excluded from the model entirely.
+
+**Direction rule:** a package may import only from layers ≤ its own. Runtime
+upward edges are capped at exactly **27** pinned exceptions
+(`MAX_RUNTIME_UPWARD_EDGES` in `tools/arch/test_arch_boundaries.py`) — the
+ratchet may only shrink. Inside a layer there is no direction rule.
+
+**What enforces what** — the mechanisms do not overlap; match a rule to its
+mechanism before claiming it is enforced:
+
+| Mechanism | Runs via | Enforces |
+| --- | --- | --- |
+| import-linter (`.github/importlinter.ini`, 3 contracts) | `make arch` | runtime never imports `amussis.tests`; `engine` ↛ `app`; `intelligence` ↛ `app` |
+| arch boundary ratchets (`tools/arch/test_arch_boundaries.py`) | `make tests` | layer model, ≤27 upward edges, cycle/root-edge budgets, L6 entry pinning, anti-deletion of the ratchets themselves |
+| facade ratchet (`tools/arch/facade_lint.py` + `facade_baseline.json`) | `make tests` | private `_`-packages reachable only through facades; baseline may only shrink |
+| zero-tolerance AST tests | `make tests` | `engine/detectors/` never imports `amussis.languages`; `engine/planning/` never imports `engine._plan` |
+
+**Trap:** `make arch` is the weakest gate. Green `arch` + green `typecheck`
+proves nothing about layering or facades; only `make tests` does.
+
+**Facade convention:** a leading-underscore package (`engine._plan`,
+`engine._work_queue`) is private; the public module beside it
+(`engine.plan_state`/`plan_ops`/`plan_triage`, `engine.work_queue`,
+`amussis.state_io`/`state_scoring`/`state_score_snapshot`) is the only
+sanctioned entry point. `_plan.lifecycle` is exempt by design. Same pattern
+for languages: import `amussis.languages.framework`, not broad
+`languages._framework.*` paths.
+
+**Data flow** (authoritative map: `dev/ARCHITECTURE.md` §6):
+
+```
+scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
+        → engine/_state/merge.py merge_scan → recompute_stats → state-<lang>.json
+        → reconcile_plan_post_scan → plan.json
+review: intelligence/review packets → EXTERNAL LLM runner subprocess (no LLM
+        call inside the package) → import findings → same merge_scan door
+triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json
+next:   plan.json + state.json → build_execution_queue → build_work_queue
+        → highest-priority item + coaching
+```
+
+Invariants you must not break:
+
+- `merge_scan` is scoped by `lang` + `scan_path`; disappearances are held
+  behind the **suspect guard** unless the detector demonstrably ran
+  (`--force-resolve` bypasses).
+- State persistence calls scoring, never the reverse.
+- **Completion authority:** only explicit user actions (`plan resolve`,
+  `plan skip --permanent`, `plan reopen`) complete queue items. Scans and
+  review imports may add or reopen work but never silently complete it
+  (`dev/QUEUE_LIFECYCLE.md`). Queue lifecycle: `scan → review → workflow →
+  triage → execute → scan`; non-objective items carry ID prefixes
+  `workflow::*`/`triage::*`/`subjective::*`/`strategy::*` (`SYNTHETIC_PREFIXES`
+  in `engine/_plan/constants.py`) plus `review::*`/`concerns::*` for
+  review-imported work.
+- All document writes are temp-file + `os.replace` (`safe_write_text`); state
+  and plan additionally fsync, rotate `.bak` once per transaction, and lock in
+  the fixed order **state → plan** (`mutate_state`, `mutate_state_and_plan`).
+  Locks are not reentrant: a mutator must not call another write door.
+- Phase failures degrade to reduced-coverage records, not crashes; scan exits
+  non-zero only after everything is persisted.
+
+## Key Directories
+
+| Path | Purpose |
+| --- | --- |
+| `amussis/cli.py` | entry point: parser, `.amussis` symlink-traversal gates, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel |
+| `amussis/app/commands/` | one package per command (22 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
+| `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
+| `amussis/base/` | L0 foundation: `config/`, `discovery/` (paths, atomic writes), `output/` (emit discipline), `registry/` (detector registry + catalog), `exception_sets.py`, `enums.py`, `runtime_state.py`, `file_lock.py` |
+| `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
+| `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; runners are subprocesses under `app/commands/review/runner_process_impl/` and `app/runners/triage/` |
+| `amussis/languages/` | `_framework/` plugin machinery + 31 `<lang>/` plugins with `review_data/*.json`; per-language `tests/` are packaged and enforced |
+| `amussis/tests/` | test tree mirroring the package layout |
+| `docs/` | **hand-authored** skill/overlay sources — edit these, never the copies |
+| `amussis/data/global/` | bundled byte-copies of `docs/*.md` (`make sync-docs`); never edit directly |
+| `reference/` | user-facing reference (`cli.md` incl. exit-code taxonomy, `trust.md`, `ci.md`, `agents.md`) |
+| `dev/` | contributor internals docs + `expected_skips.toml` — the depth this file routes to |
+| `tools/arch/` | architecture instruments — deliberately *not* under `amussis/tests/` |
+| `.github/scripts/` | `scan_blobs.py` (binary gate), `roslyn_stub.py` (C# CI shim) |
+
+**Where do I put this?** (`dev/PACKAGE_INTERNALS.md` is authoritative)
+
+- New detector → `engine/detectors/` — pure algorithm, no language imports
+- New command → `app/commands/` — thin entry point, delegate logic downward
+- New language plugin → `languages/<name>/`, or scaffold with
+  `amussis dev scaffold-lang <name>`
+- Path/file helpers → `base/discovery/`; scoring constants →
+  `base/scoring_constants.py`; shared enums/types → `base/enums.py`
+
+**Plugin shape** — generic (23): one `languages/<name>/__init__.py` calling
+`generic_tool_lang(name=..., extensions=[...], tools=[{label, cmd, fmt, id,
+tier}], ...)` (example: `languages/zig/__init__.py`). Full (8): a package with
+`class XConfig(LangConfig)`, `register()` calling `register_full_plugin`, plus
+required `extractors.py`, `review.py`, `test_coverage.py`, `detectors/`,
+`fixers/`, `tests/` — validated by `validate_lang_structure` /
+`validate_lang_contract`.
+
+## Development Commands
+
+Setup (once), Python 3.11+:
 
 ```bash
 python -m venv .venv
-. .venv/bin/activate
-make setup
+. .venv/bin/activate          # Windows: .venv\Scripts\activate
+make setup                    # editable install + CI tools + git hooks
+pip install -e ".[full]"      # optional extras, needed for the full suite locally
 ```
 
-`make setup` installs the base package editable, the CI tools, and the git
-hooks. For optional dependencies (tree-sitter grammars, scorecard), run
-`make install-full-tools` after activating the virtualenv.
+Gates — run the narrow one for the area you changed, then `make ci-fast`
+before calling work done; `make ci` before pushing:
 
-## Checks
+| Command | What it runs |
+| --- | --- |
+| `make lint` | `ruff check .` |
+| `make typecheck` | `python -m mypy` — scoped to an explicit `files` allowlist in `pyproject.toml`, **not the whole tree** |
+| `make arch` | `lint-imports --config .github/importlinter.ini` |
+| `make ci-contracts` | `test_ci_contracts.py` + one lifecycle `-k` invariant test |
+| `make tests` | `pytest -q` over the configured testpaths |
+| `make tests-full` | **identical invocation** — the only difference is install-side: CI installs `.[full]` first; locally you must too, or extras-dependent tests skip |
+| `make ci-fast` / `make ci` | lint + typecheck + arch + ci-contracts + tests / + tests-full + package-smoke |
+| `make scan-blobs` | binary/encoded-payload gate over all tracked files |
+| `make package-smoke` | build wheel → twine check → install into throwaway venv → assert bundled docs byte-match `docs/` (POSIX-only) |
+| `make sync-docs` | delete + re-copy `docs/*.md` → `amussis/data/global/` |
+| `make arch-timing` / `make integration-roslyn` | scheduled CI only, never merge gates |
 
-Run the narrow gate for the area you changed, then `make ci-fast` before you
-call the work done.
+Practical notes:
 
-```bash
-make lint          # ruff
-make typecheck     # mypy
-make arch          # import-linter contracts
-make ci-contracts  # CI/workflow contract tests
-make tests         # pytest over the configured testpaths
-make ci-fast       # lint + typecheck + arch + ci-contracts + tests
-```
+- Gate targets never install anything — they stop with `CI tools missing`
+  until `make setup` has run once.
+- The Makefile prepends `.venv/bin` (`.venv/Scripts` on Windows) to `PATH`
+  itself, so gates work even without activating the venv.
+- `PYTEST_XML=foo.xml make tests` emits JUnit XML (CI consumes it for the
+  skip-manifest check). To run one test file: `pytest -q <path>`, or
+  `-k <pattern>`.
+- Windows CI runs **without make**: `pip install -r requirements/ci.txt &&
+  pip install -e ".[full]" -c requirements/ci.txt && python -m pytest -q`.
 
-Additional gates: `make tests-full` (the suite as run in the full-extras CI
-job), `make package-smoke` (build and install the wheel), and `make scan-blobs`
-(binary/blob check). CI runs every one of these gates, plus a Windows test job.
+## Code Conventions & Common Patterns
 
-## Layout
+- **Typing.** `from __future__ import annotations` at the top of essentially
+  every module. TypedDicts (mostly `total=False` + `Required`/`NotRequired`)
+  for persisted/untrusted shapes (`StateModel`, `WorkItem`, `PlanModel`);
+  frozen dataclasses for runtime values. mypy is **not** strict and covers
+  only the `files` allowlist in `pyproject.toml` (~22 paths) — green typecheck
+  says nothing about unlisted files.
+- **Lint.** Ruff line-length 88, `select = ["E9", "F63", "F7", "F82"]` — a
+  ratchet enabled as fixes land. Never pass `--select` on the command line or
+  in the Makefile: the CLI flag overrides the config table and silently
+  disables the gate.
+- **Error handling.** `CommandError` and subclasses live in
+  `amussis/base/exception_sets.py`, each carrying a `default_exit_code` and a
+  machine `code` token. Exit codes: **0 success / 1 failure / 2 usage /
+  3 blocked-gate / 130 interrupt** (`reference/cli.md`). Helpers raise — they
+  never call `sys.exit()`; `cli.main` is the single funnel (and emits machine
+  error documents for `--json` commands). Example: `ScanRequiredError` →
+  exit 3, "No scans yet. Run: amussis scan".
+- **Output discipline** (`base/output/emit.py`): stdout is for payloads only
+  (`emit_line`, `emit_document`); diagnostics go to stderr. `colorize` gates
+  on `isatty()` + `NO_COLOR`. `--output FILE` convention: the file is the
+  artifact, stdout stays empty, existing file → `UsageError`.
+- **No async anywhere.** The codebase is synchronous. Concurrency =
+  bounded `ThreadPoolExecutor` pools + `subprocess` for external tools and LLM
+  runners. Runtime scoping uses `contextvars`
+  (`base/runtime_state.py::runtime_scope`, `RuntimeContext`).
+- **Imports.** Plain imports by default. Function-local imports are the normal
+  way to break a cycle (e.g. `registry.py::_build_handlers` imports all
+  `cmd_*` inside the function); `importlib` is reserved for genuinely dynamic
+  targets (plugin discovery, optional deps). `intelligence/review/__init__.py`
+  uses PEP-562 lazy `__getattr__`. `base/__init__.py` is deliberately empty —
+  import concrete helpers from submodules.
+- **Registries, not injection frameworks.** Detectors self-register into
+  `base/registry/` (`register_detector(DetectorMeta)`, static catalog in
+  `catalog_entries.py`); scoring policy stays in step via
+  `on_detector_registered` callbacks — that's how base avoids importing
+  engine. Detector→language behavior crosses layers only through
+  `engine.hook_registry.get_lang_hook(...)` — the documented, budgeted seam.
+  Language plugins self-register via `load_all()` discovery with per-plugin
+  failure isolation; user plugins in `.amussis/plugins/` are trust-gated per
+  file by sha256.
+- **Naming/shape contracts.** Detectors: `detect_*(data, config) ->
+  list[dict]`. Phase runners: `phase_<name>(path, lang) -> tuple[list[Issue],
+  dict[str, int]]`. Commands: `cmd_<name>(args: argparse.Namespace) -> None`.
+  `LangConfig` is the static per-language contract; `LangRun` is the
+  per-invocation mutable runtime (zone_map, dep_graph, complexity_map) —
+  mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are
+  `detector::relpath::name`, built by `engine/_state/filtering.py::make_issue`.
+- **State ownership.** Persisted schema is owned by `engine/_state/`
+  (`CURRENT_VERSION = 3`) and `engine/_plan/schema/` (`PLAN_VERSION = 8`); the
+  root `state*.py` modules are compatibility facades. **Command modules never
+  introduce ad-hoc persisted fields.** Everything the tool remembers lives
+  under `.amussis/`; durability guarantees are enumerated in
+  `dev/ARCHITECTURE.md` §5. Operator-scoped config lives outside the project
+  (`~/.config/amussis/config.json`); `OPERATOR_SCOPE_KEYS` decide what the
+  tool *does* — a scanned repo cannot set them, and `config set` is
+  deny-by-default in operator scope.
+- **Optional dependencies degrade gracefully.** No tree-sitter → generic
+  plugins fall back to tool-only mode; no bandit → Python security depth is
+  skipped with reduced score confidence. Never hard-fail on a missing extra.
+- **Ratchet culture.** Anything that may only shrink (upward edges, facade
+  bypasses, cycle budgets, lint rules) is pinned by a test, and
+  `test_ratchet_assertions_still_exist` fails if you delete or rename a guard
+  without removing it from the pinned set in the same commit. When a budget
+  changes, update `dev/ARCHITECTURE.md` in the same change — "a stale map is
+  worse than no map."
 
-- `amussis/app/` — CLI layer: parsers, one package per command, output.
-- `amussis/base/` — foundational infrastructure: config, discovery, registry.
-- `amussis/engine/` — scan, scoring, plan, and work-queue internals.
-- `amussis/intelligence/` — review, narrative, and analysis.
-- `amussis/languages/` — language plugins and their detector data.
-- `amussis/tests/` and `amussis/languages/*/tests/` — tests.
-- `dev/ARCHITECTURE.md` — import-boundary decision record.
-- `dev/PACKAGE_INTERNALS.md` — package layout and module guide.
-- `dev/QUEUE_LIFECYCLE.md` — the work-queue phase model.
-- `dev/ci_plan.md` — CI operating model and required checks.
+## Important Files
 
-Read `dev/DEVELOPMENT_PHILOSOPHY.md` before proposing a new abstraction or a
-compatibility shim.
+Depth routing — read these before non-trivial work in their area:
 
-## Documentation
+| File | Why it matters |
+| --- | --- |
+| `dev/ARCHITECTURE.md` | authoritative decision record: layers, budgets, state durability guarantees, pipeline map |
+| `dev/PACKAGE_INTERNALS.md` | layout, domain glossary (Finding/Tier/Zone/Dimension/Phase/Concern/Plan), contracts, non-obvious behavior |
+| `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
+| `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
+| `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
+| `amussis/app/commands/registry.py` | the 22-command handler map; new commands register here |
+| `amussis/app/skill_docs.py` | `SKILL_VERSION` + overlay markers — see docs discipline below |
+| `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
+| `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |
+| `amussis/conftest.py` + `amussis/tests/_hermetic_state.py` | the test hermeticity layer — read before writing any test |
+| `dev/expected_skips.toml` | skip manifest enforced in both directions + collection floors |
+| `requirements/ci.txt` | pinned CI toolchain; a CI-only failure is usually a version/extras difference, not a wrong test |
+| `CHANGELOG.md` | user-visible changes need an `[Unreleased]` bullet (Keep a Changelog) |
 
-- Edit the hand-authored sources in `docs/`. Do not edit
-  `amussis/data/global/*.md`; those are bundled copies.
-- Run `make sync-docs` after changing `docs/*.md`. The bundled-sync test fails
-  if the copies drift.
-- Human reference pages live in `reference/`. Contributor notes live in `dev/`.
+## Runtime/Tooling Preferences
 
-## State and fixtures
+- **Python ≥ 3.11** (CI tests 3.11 only), setuptools backend, hardcoded
+  version. Console script: `amussis = amussis.cli:main`; `python -m amussis`
+  works too.
+- **Standard-library-only base install** (`dependencies = []`); everything
+  heavy is an optional extra (`treesitter`, `csharp-xml`, `python-security`,
+  `scorecard`, `plan-yaml`); `full` is contract-tested to be exactly their
+  union.
+- **pip + venv + make** is the development interface on POSIX and Windows
+  (Git-bash make; `package-smoke` is POSIX-only). No Node/Bun/uv needed.
+- **CI topology** (`.github/workflows/ci.yml`): lint, typecheck,
+  arch-contracts, ci-contracts, blob-scan, tests-core, tests-full,
+  tests-windows, package-smoke — all required per `dev/ci_plan.md` except
+  `tests-windows`. `integration.yml` (Roslyn, arch-timing) is
+  scheduled/non-blocking; `codeql.yml` is manual-only. Workflow↔contract
+  coherence is itself test-pinned.
+- **Never commit `.amussis/`** — it is per-project scan state. Never run
+  `amussis scan` against this repository root in a check (it writes
+  `.amussis/`); use a fixture under `tmp_path` with `--path`.
+- **No binaries/archives/encoded payloads in the tree.** Genuine exceptions
+  need a sha256 row in `.github/blob-allowlist.txt`; the gate runs in the
+  pre-commit hook (`--staged`) and in CI (`--all`).
 
-- `.amussis/` is local scan state. Do not commit it.
-- Do not run `amussis scan` against the repository root in a check; it writes
-  `.amussis/`. Use a temporary fixture with `--path`.
-- Tests that need a project build one under `tmp_path`; do not point them at
-  the checkout.
+## Testing & QA
 
-## Commits
-
-Use conventional subjects: `fix: ...`, `feat(scope): ...`, `docs: ...`,
-`chore: ...`. Keep each commit to one logical change.
+- **pytest only** (`pytest==9.2.0` pinned in CI) — no pytest-cov/xdist/asyncio
+  plugins, no `addopts`, no coverage tooling anywhere. "Coverage" here means
+  test-presence gates, not line coverage.
+- **Hermeticity is enforced, not conventional** — read this before writing any
+  test. `amussis/conftest.py` + `amussis/tests/_hermetic_state.py` install:
+  autouse per-test sandboxes for state directory and operator config, hostile
+  env-var removal, and a `sys.addaudithook` **write guard** armed before
+  collection: any write resolving into the real `.amussis/` raises
+  `StateWriteViolation` — deliberately a `BaseException` so production
+  `except Exception` can't swallow it. Use the fixtures (`set_project_root`,
+  `tmp_path`); never point a test at the checkout. Tests that legitimately
+  read the real tree (arch ratchets, `test_bundled_sync`) are pinned
+  exceptions — `get_project_root()` is deliberately not re-rooted.
+- **Layout mirrors source**: regression tests go next to existing tests for
+  the area. Every language plugin must ship a `tests/` package with
+  `__init__.py` + at least one `test_*.py` (enforced by
+  `test_lang_test_layout.py`, which also asserts every such dir appears in
+  `testpaths` — add new ones there manually).
+- **A bug-pinning test must fail before the fix and pass after it.**
+  `test_test_integrity.py` meta-gates the suite: no callable-only tests, no
+  always-true asserts, no uncollectable functions, no orphaned `*_cases.py`
+  modules — and it proves each rule bites with self-probes.
+- **Skips are governed two ways** by `dev/expected_skips.toml`: an uncovered
+  skip fails CI, and a stale entry fails too. Collection floors
+  (`min_collected_core`/`min_collected_full`) prevent deselecting-to-green.
+  Never broadly skip to get a run green. Extras-dependent tests use
+  module-level `pytestmark = pytest.mark.skipif(...)` capability probes; CI
+  asserts `tree_sitter_language_pack` imports in the full job.
+- **Contract tests**: `amussis/tests/commands/test_bundled_sync.py`
+  byte-compares `docs/*.md` against bundled copies and pins `SKILL_VERSION` to
+  the overlay stamp; `make ci-contracts` pins workflow↔Makefile↔`ci_plan.md`
+  coherence; `tools/arch/` pins layering, cycles, facades, and the
+  lifecycle-signals equivalence.
+- **Docs discipline**: edit `docs/*.md` only; run `make sync-docs` after
+  changing them (the pre-commit hook does it automatically when `docs/` is
+  staged). Any agent-relevant overlay edit must bump `SKILL_VERSION` in
+  `amussis/app/skill_docs.py` **and** the `<!-- amussis-skill-version: N -->`
+  stamp in `docs/SKILL.md` together — an unbumped edit silently ships to
+  nobody.
+- **Commits**: conventional subjects — `fix: …`, `feat(scope): …`, `docs: …`,
+  `chore: …`; describe the change, not the process that produced it; one
+  logical change per commit/PR. Fill in `.github/PULL_REQUEST_TEMPLATE.md` and
+  list the gates you ran.
