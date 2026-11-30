@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.source import find_source_files
+from amussis.languages._framework.base.pattern_smells import (
+    line_preview,
+    scan_pattern_smells,
+)
 from .smells_catalog import R_SMELL_CHECKS, SEVERITY_ORDER
 
 logger = logging.getLogger(__name__)
@@ -53,19 +57,6 @@ def _strip_r_comments(content: str) -> str:
     return content
 
 
-def _line_number(content: str, offset: int) -> int:
-    """Convert character offset to 1-based line number."""
-    return content[:offset].count("\n") + 1
-
-
-def _line_preview(content: str, line_number: int) -> str:
-    """Get stripped preview of a specific line."""
-    lines = content.splitlines()
-    if 1 <= line_number <= len(lines):
-        return lines[line_number - 1].strip()[:100]
-    return ""
-
-
 def detect_smells(path: Path) -> tuple[list[dict], int]:
     """Detect R-specific code smell patterns across source files.
 
@@ -83,7 +74,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
             continue
 
         stripped = _strip_r_comments(content)
-        _scan_pattern_smells(filepath, content, stripped, smell_counts)
+        scan_pattern_smells(R_SMELL_CHECKS, filepath, content, stripped, smell_counts)
         _detect_library_in_function(filepath, content, stripped, smell_counts)
         _detect_lowercase_extension(filepath, content, stripped, smell_counts)
         _detect_unnecessary_return(filepath, content, stripped, smell_counts)
@@ -107,28 +98,6 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
         key=lambda e: (SEVERITY_ORDER.get(e["severity"], 9), -e["count"])
     )
     return entries, total_files
-
-
-def _scan_pattern_smells(
-    filepath: str,
-    raw_content: str,
-    stripped_content: str,
-    smell_counts: dict[str, list[dict]],
-) -> None:
-    """Run regex-based smell checks for one file."""
-    for check in R_SMELL_CHECKS:
-        pattern = check.get("pattern")
-        if pattern is None:
-            continue
-        for match in re.finditer(pattern, stripped_content):
-            line = _line_number(stripped_content, match.start())
-            smell_counts[check["id"]].append(
-                {
-                    "file": filepath,
-                    "line": line,
-                    "content": _line_preview(raw_content, line),
-                }
-            )
 
 
 def _detect_library_in_function(
@@ -192,7 +161,7 @@ def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content:
                             {
                                 "file": filepath,
                                 "line": line,
-                                "content": _line_preview(raw_content, line),
+                                "content": line_preview(raw_content, line),
                             }
                         )
         
@@ -242,7 +211,7 @@ def _detect_library_in_function_fallback(
                     {
                         "file": filepath,
                         "line": line,
-                        "content": _line_preview(raw_content, line),
+                                "content": line_preview(raw_content, line),
                     }
                 )
                 break
@@ -301,7 +270,7 @@ def _detect_unnecessary_return(
                                 {
                                     "file": filepath,
                                     "line": last_line + 1,
-                                    "content": _line_preview(raw_content, last_line + 1),
+                                    "content": line_preview(raw_content, last_line + 1),
                                 }
                             )
                     del last_non_empty[fn_depth]
