@@ -10,7 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
-from amussis.languages.cxx._parse_helpers import find_matching_brace
+from amussis.languages._framework.base.parse_helpers import find_matching_brace
 
 CXX_SOURCE_EXTENSIONS = (".c", ".cc", ".cpp", ".cxx")
 CXX_HEADER_EXTENSIONS = (

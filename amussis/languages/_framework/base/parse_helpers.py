@@ -1,4 +1,4 @@
-"""Local parsing helpers for C/C++ extractor routines."""
+"""Shared text-parsing helpers for language plugins."""
 
 from __future__ import annotations
 

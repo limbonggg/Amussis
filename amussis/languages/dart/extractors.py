@@ -11,7 +11,7 @@ from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.text_utils import strip_c_style_comments
 from amussis.engine.detectors.base import FunctionInfo
-from amussis.languages.csharp._parse_helpers import (
+from amussis.languages._framework.base.parse_helpers import (
     find_matching_brace as _shared_find_matching_brace,
 )
 
