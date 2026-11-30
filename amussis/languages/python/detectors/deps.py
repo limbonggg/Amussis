@@ -50,7 +50,6 @@ def _is_type_checking_guard(node: ast.If) -> bool:
 
 def build_dep_graph(
     path: Path,
-    roslyn_cmd: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build a dependency graph for Python files.
 
@@ -59,7 +58,6 @@ def build_dep_graph(
 
     Returns {resolved_path: {"imports": set, "importers": set, "import_count", "importer_count"}}
     """
-    del roslyn_cmd
     py_files = find_py_files(path)
 
     graph: dict[str, dict] = defaultdict(

@@ -22,12 +22,10 @@ from amussis.languages.rust.support import (
 
 def build_dep_graph(
     path: Path,
-    roslyn_cmd: str | None = None,
     *,
     include_mod_declarations: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """Build a Rust dependency graph from `mod` and `use` declarations."""
-    del roslyn_cmd
     files = find_rust_files(path)
     graph = {filepath: {"imports": set(), "importers": set()} for filepath in files}
     if not graph:

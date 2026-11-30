@@ -157,10 +157,8 @@ def find_gdscript_dynamic_imports(path: Path, extensions: list[str]) -> set[str]
 
 def build_dep_graph(
     path: Path,
-    roslyn_cmd: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build a GDScript graph from preload/extends paths and class_name usage."""
-    del roslyn_cmd
     files = find_gdscript_files(path)
     abs_files = [str(Path(resolve_path(filepath)).resolve()) for filepath in files]
     graph = {

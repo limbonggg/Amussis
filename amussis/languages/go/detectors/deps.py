@@ -12,8 +12,7 @@ from typing import Any
 
 def build_dep_graph(
     path: Path,
-    roslyn_cmd: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build Go dependency graph — stub returning empty dict."""
-    del path, roslyn_cmd
+    del path
     return {}
