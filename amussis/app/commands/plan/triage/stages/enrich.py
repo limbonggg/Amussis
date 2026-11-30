@@ -9,16 +9,16 @@ from pathlib import Path
 
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.user_message import print_user_message
-from amussis.engine.plan_triage import compute_triage_progress
+from amussis.engine.plan_triage import (
+    compute_triage_progress,
+    steps_with_bad_paths,
+    steps_without_effort,
+    underspecified_steps,
+)
 
 from amussis.engine._plan.triage.review_coverage import triage_open_review_ids_from_state
 from amussis.engine._plan.triage.stages.records import record_enrich_stage, resolve_reusable_report
 from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope
-from amussis.engine._plan.triage.validation.enrich_checks import (
-    _steps_with_bad_paths,
-    _steps_without_effort,
-    _underspecified_steps,
-)
 from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
 from ..validation.enrich_rendering import (
     _enrich_report_or_error,
@@ -45,9 +45,9 @@ _ORGANIZE_UNCONFIRMED = (
 class EnrichStageDeps:
     has_triage_in_queue: Callable[[dict], bool] = has_triage_in_queue
     require_organize_stage_for_enrich: Callable[[dict], bool] = _require_organize_stage_for_enrich
-    underspecified_steps: Callable[[dict], list[tuple[str, int, int]]] = _underspecified_steps
-    steps_with_bad_paths: Callable[[dict, Path], list[tuple[str, int, list[str]]]] = _steps_with_bad_paths
-    steps_without_effort: Callable[[dict], list[tuple[str, int, int]]] = _steps_without_effort
+    underspecified_steps: Callable[[dict], list[tuple[str, int, int]]] = underspecified_steps
+    steps_with_bad_paths: Callable[[dict, Path], list[tuple[str, int, list[str]]]] = steps_with_bad_paths
+    steps_without_effort: Callable[[dict], list[tuple[str, int, int]]] = steps_without_effort
     enrich_report_or_error: Callable[[str | None], str] = _enrich_report_or_error
     resolve_reusable_report: Callable[[str | None, dict | None], tuple[str | None, bool]] = (
         resolve_reusable_report

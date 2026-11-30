@@ -344,16 +344,16 @@ def test_enrich_checks_helpers_cover_main_signals(tmp_path) -> None:
         "issues": {"review::a.py::2": {"status": "wontfix"}},
     }
 
-    assert enrich_checks_mod._underspecified_steps(plan) == [("manual", 1, 3)]
-    assert enrich_checks_mod._steps_without_effort(plan) == [("manual", 2, 3)]
-    assert enrich_checks_mod._steps_missing_issue_refs(plan) == [("manual", 1, 3)]
-    assert enrich_checks_mod._clusters_with_high_step_ratio(plan) == []
+    assert enrich_checks_mod.underspecified_steps(plan) == [("manual", 1, 3)]
+    assert enrich_checks_mod.steps_without_effort(plan) == [("manual", 2, 3)]
+    assert enrich_checks_mod.steps_missing_issue_refs(plan) == [("manual", 1, 3)]
+    assert enrich_checks_mod.clusters_with_high_step_ratio(plan) == []
 
-    bad_paths = enrich_checks_mod._steps_with_bad_paths(plan, tmp_path)
+    bad_paths = enrich_checks_mod.steps_with_bad_paths(plan, tmp_path)
     assert bad_paths
-    vague = enrich_checks_mod._steps_with_vague_detail(plan, tmp_path)
+    vague = enrich_checks_mod.steps_with_vague_detail(plan, tmp_path)
     assert vague
-    stale_refs = enrich_checks_mod._steps_referencing_skipped_issues(plan)
+    stale_refs = enrich_checks_mod.steps_referencing_skipped_issues(plan)
     assert stale_refs == [("manual", 3, ["review::a.py::2"])]
 
 
@@ -722,32 +722,32 @@ def test_confirmation_pipeline_structures_enrich_level_results(monkeypatch) -> N
 
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_underspecified_steps",
+        "underspecified_steps",
         lambda _plan: [("cluster-a", 2, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_with_bad_paths",
+        "steps_with_bad_paths",
         lambda _plan, _root: [("cluster-a", 1, ["src/missing.py"])],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_without_effort",
+        "steps_without_effort",
         lambda _plan: [("cluster-a", 1, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_missing_issue_refs",
+        "steps_missing_issue_refs",
         lambda _plan: [("cluster-a", 3, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_with_vague_detail",
+        "steps_with_vague_detail",
         lambda _plan, _root: [("cluster-a", 2, "Fix")],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_referencing_skipped_issues",
+        "steps_referencing_skipped_issues",
         lambda _plan: [("cluster-a", 2, ["review::a.py::id1"])],
     )
     monkeypatch.setattr("amussis.base.discovery.paths.get_project_root", lambda: Path("."))
@@ -772,14 +772,14 @@ def test_confirmation_pipeline_structures_enrich_level_results(monkeypatch) -> N
 def test_confirmation_pipeline_can_skip_stale_issue_ref_warnings(monkeypatch) -> None:
     import amussis.engine._plan.triage.validation.enrich_quality as enrich_quality_mod
 
-    monkeypatch.setattr(enrich_quality_mod, "_underspecified_steps", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_with_bad_paths", lambda _plan, _root: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_without_effort", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_missing_issue_refs", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_with_vague_detail", lambda _plan, _root: [])
+    monkeypatch.setattr(enrich_quality_mod, "underspecified_steps", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_with_bad_paths", lambda _plan, _root: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_without_effort", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_missing_issue_refs", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_with_vague_detail", lambda _plan, _root: [])
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_referencing_skipped_issues",
+        "steps_referencing_skipped_issues",
         lambda _plan: [("cluster-a", 1, ["review::a.py::id1"])],
     )
     monkeypatch.setattr("amussis.base.discovery.paths.get_project_root", lambda: Path("."))

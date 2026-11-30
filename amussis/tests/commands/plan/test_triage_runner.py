@@ -791,7 +791,7 @@ def test_validate_sense_check_ignores_out_of_scope_clusters_for_frozen_triage(tm
 def test_underspecified_catches_refs_but_no_detail(tmp_path: Path) -> None:
     """A step with issue_refs but no detail should be caught."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
-        _underspecified_steps,
+        underspecified_steps,
     )
 
     plan = {
@@ -804,7 +804,7 @@ def test_underspecified_catches_refs_but_no_detail(tmp_path: Path) -> None:
             }
         }
     }
-    results = _underspecified_steps(plan)
+    results = underspecified_steps(plan)
     assert len(results) == 1
     assert results[0][0] == "c1"
     assert results[0][1] == 1
@@ -813,7 +813,7 @@ def test_underspecified_catches_refs_but_no_detail(tmp_path: Path) -> None:
 def test_underspecified_catches_detail_but_no_refs(tmp_path: Path) -> None:
     """A step with detail but no issue_refs should be caught."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
-        _underspecified_steps,
+        underspecified_steps,
     )
 
     plan = {
@@ -826,14 +826,14 @@ def test_underspecified_catches_detail_but_no_refs(tmp_path: Path) -> None:
             }
         }
     }
-    results = _underspecified_steps(plan)
+    results = underspecified_steps(plan)
     assert len(results) == 1
 
 
 def test_underspecified_passes_complete_step() -> None:
     """A step with both detail and issue_refs should pass."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
-        _underspecified_steps,
+        underspecified_steps,
     )
 
     plan = {
@@ -851,14 +851,14 @@ def test_underspecified_passes_complete_step() -> None:
             }
         }
     }
-    results = _underspecified_steps(plan)
+    results = underspecified_steps(plan)
     assert results == []
 
 
 def test_vague_detail_flags_missing_detail(tmp_path: Path) -> None:
     """A step with no detail at all should be flagged as vague."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
-        _steps_with_vague_detail,
+        steps_with_vague_detail,
     )
 
     plan = {
@@ -871,7 +871,7 @@ def test_vague_detail_flags_missing_detail(tmp_path: Path) -> None:
             }
         }
     }
-    results = _steps_with_vague_detail(plan, tmp_path)
+    results = steps_with_vague_detail(plan, tmp_path)
     assert len(results) == 1
     assert results[0][0] == "c1"
     assert results[0][2] == "empty step"
@@ -880,7 +880,7 @@ def test_vague_detail_flags_missing_detail(tmp_path: Path) -> None:
 def test_vague_detail_flags_empty_string_detail(tmp_path: Path) -> None:
     """A step with empty string detail should be flagged as vague."""
     from amussis.engine._plan.triage.validation.enrich_checks import (
-        _steps_with_vague_detail,
+        steps_with_vague_detail,
     )
 
     plan = {
@@ -893,7 +893,7 @@ def test_vague_detail_flags_empty_string_detail(tmp_path: Path) -> None:
             }
         }
     }
-    results = _steps_with_vague_detail(plan, tmp_path)
+    results = steps_with_vague_detail(plan, tmp_path)
     assert len(results) == 1
 
 

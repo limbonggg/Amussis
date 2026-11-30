@@ -15,10 +15,10 @@ from amussis.engine._plan.triage.review_coverage import (
     triage_open_review_ids_from_state,
 )
 from ..services import TriageServices, default_triage_services
-from amussis.engine._plan.triage.validation.enrich_checks import (
-    _cluster_file_overlaps,
-    _clusters_with_directory_scatter,
-    _clusters_with_high_step_ratio,
+from amussis.engine.plan_triage import (
+    cluster_file_overlaps,
+    clusters_with_directory_scatter,
+    clusters_with_high_step_ratio,
 )
 from .basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
 from .shared import (
@@ -86,7 +86,7 @@ def _print_reflect_activity_summary(plan: dict, stages: dict) -> None:
 
 
 def _print_cluster_shape_warnings(plan: dict) -> None:
-    scattered = _clusters_with_directory_scatter(plan)
+    scattered = clusters_with_directory_scatter(plan)
     if scattered:
         print(colorize(f"\n  Warning: {len(scattered)} cluster(s) span many unrelated directories:", "yellow"))
         for name, dir_count, sample_dirs in scattered:
@@ -95,14 +95,14 @@ def _print_cluster_shape_warnings(plan: dict) -> None:
                 print(colorize(f"      {safe_display(directory, limit=0)}", "dim"))
         print(colorize("  Consider splitting into area-focused clusters (same files in same PR).", "dim"))
 
-    high_ratio = _clusters_with_high_step_ratio(plan)
+    high_ratio = clusters_with_high_step_ratio(plan)
     if high_ratio:
         print(colorize(f"\n  Warning: {len(high_ratio)} cluster(s) have more steps than issues:", "yellow"))
         for name, steps, issues, ratio in high_ratio:
             print(colorize(f"    {safe_display(name, limit=0)}: {steps} steps for {issues} issues ({ratio:.1f}x)", "yellow"))
         print(colorize("  Consolidate related changes; one step may cover several issues.", "dim"))
 
-    _print_cluster_overlap_notes(plan, _cluster_file_overlaps(plan))
+    _print_cluster_overlap_notes(plan, cluster_file_overlaps(plan))
 
 
 def _print_cluster_overlap_notes(plan: dict, overlaps: list[tuple[str, str, list[str]]]) -> None:

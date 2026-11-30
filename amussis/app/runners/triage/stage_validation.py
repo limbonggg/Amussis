@@ -7,7 +7,12 @@ from pathlib import Path
 
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import safe_display
-from amussis.engine.plan_triage import TriageInput
+from amussis.engine.plan_triage import (
+    TriageInput,
+    cluster_file_overlaps,
+    clusters_with_directory_scatter,
+    clusters_with_high_step_ratio,
+)
 from amussis.app.commands.plan.triage.diagnostics import Diagnostic
 
 from amussis.app.commands.plan.triage.completion_flow import count_log_activity_since
@@ -33,11 +38,6 @@ from amussis.engine._plan.triage.stages.helpers import (
     value_check_targets,
 )
 from amussis.app.commands.plan.triage.validation.completion_policy import evaluate_completion_readiness
-from amussis.engine._plan.triage.validation.enrich_checks import (
-    _cluster_file_overlaps,
-    _clusters_with_directory_scatter,
-    _clusters_with_high_step_ratio,
-)
 from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
 
 
@@ -180,7 +180,7 @@ def _validate_reflect_stage(stages: dict) -> tuple[bool, Diagnostic | None]:
 def _organize_stage_warnings(plan: dict) -> list[Diagnostic]:
     """Collect advisory organize-stage warnings with raw/display pairs."""
     warnings: list[Diagnostic] = []
-    overlaps = _cluster_file_overlaps(plan)
+    overlaps = cluster_file_overlaps(plan)
     if overlaps:
         raw_names = ", ".join(name for name, _, _ in overlaps)
         warnings.append(Diagnostic.from_template(
@@ -188,14 +188,14 @@ def _organize_stage_warnings(plan: dict) -> list[Diagnostic]:
             count=len(overlaps),
             names=raw_names,
         ))
-    scattered = _clusters_with_directory_scatter(plan)
+    scattered = clusters_with_directory_scatter(plan)
     if scattered:
         names = ", ".join(name for name, _, _ in scattered)
         warnings.append(Diagnostic.from_template(
             "Theme-grouped clusters (5+ dirs): {names}",
             names=names,
         ))
-    high_ratio = _clusters_with_high_step_ratio(plan)
+    high_ratio = clusters_with_high_step_ratio(plan)
     if high_ratio:
         names = ", ".join(name for name, _, _, _ in high_ratio)
         warnings.append(Diagnostic.from_template(

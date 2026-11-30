@@ -8,12 +8,12 @@ from typing import Literal
 
 from amussis.engine.plan_state import cluster_issue_ids
 from .enrich_checks import (
-    _steps_missing_issue_refs,
-    _steps_referencing_skipped_issues,
-    _steps_with_bad_paths,
-    _steps_with_vague_detail,
-    _steps_without_effort,
-    _underspecified_steps,
+    steps_missing_issue_refs,
+    steps_referencing_skipped_issues,
+    steps_with_bad_paths,
+    steps_with_vague_detail,
+    steps_without_effort,
+    underspecified_steps,
 )
 from amussis.base.coercions import coerce_mapping
 
@@ -138,7 +138,7 @@ def evaluate_enrich_quality(
     sink = {"failure": failures, "warning": warnings}
     sense_suffix = f" after {phase_label}" if phase_label == "sense-check" else ""
 
-    underspec = _underspecified_steps(plan)
+    underspec = underspecified_steps(plan)
     _append_issue(
         sink["failure"],
         code="underspecified",
@@ -148,7 +148,7 @@ def evaluate_enrich_quality(
         severity="failure",
     )
 
-    bad_paths = _steps_with_bad_paths(plan, repo_root)
+    bad_paths = steps_with_bad_paths(plan, repo_root)
     total_bad_paths = sum(len(paths) for _, _, paths in bad_paths)
     bad_paths_message = (
         f"{total_bad_paths} file path(s) don't exist on disk{sense_suffix}."
@@ -164,7 +164,7 @@ def evaluate_enrich_quality(
         severity=bad_paths_severity,
     )
 
-    missing_effort = _steps_without_effort(plan)
+    missing_effort = steps_without_effort(plan)
     total_missing_effort = sum(n for _, n, _ in missing_effort)
     missing_effort_message = (
         f"{total_missing_effort} step(s) have no effort tag{sense_suffix}."
@@ -181,7 +181,7 @@ def evaluate_enrich_quality(
     )
 
     if include_missing_issue_refs:
-        missing_refs = _steps_missing_issue_refs(plan)
+        missing_refs = steps_missing_issue_refs(plan)
         total_missing_refs = sum(n for _, n, _ in missing_refs)
         missing_refs_message = (
             f"{total_missing_refs} step(s) have no issue_refs{sense_suffix}."
@@ -198,7 +198,7 @@ def evaluate_enrich_quality(
         )
 
     if include_vague_detail:
-        vague_detail = _steps_with_vague_detail(plan, repo_root)
+        vague_detail = steps_with_vague_detail(plan, repo_root)
         vague_message = (
             f"{len(vague_detail)} step(s) have vague detail{sense_suffix}."
             if phase_label == "sense-check"
@@ -217,7 +217,7 @@ def evaluate_enrich_quality(
         )
 
     if stale_issue_refs_severity is not None:
-        stale_refs = _steps_referencing_skipped_issues(plan)
+        stale_refs = steps_referencing_skipped_issues(plan)
         total_stale_refs = sum(len(refs) for _, _, refs in stale_refs)
         _append_issue(
             sink[stale_issue_refs_severity],

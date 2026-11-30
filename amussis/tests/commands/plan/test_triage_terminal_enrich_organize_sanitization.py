@@ -295,17 +295,17 @@ def _stub_organize_warnings(monkeypatch, *, name: str, path: str, right: str) ->
     )
     monkeypatch.setattr(
         organize_confirmation,
-        "_clusters_with_directory_scatter",
+        "clusters_with_directory_scatter",
         lambda _plan: [(name, 6, [path, "src/b", "src/c", "src/d"])],
     )
     monkeypatch.setattr(
         organize_confirmation,
-        "_clusters_with_high_step_ratio",
+        "clusters_with_high_step_ratio",
         lambda _plan: [(name, 4, 2, 2.0)],
     )
     monkeypatch.setattr(
         organize_confirmation,
-        "_cluster_file_overlaps",
+        "cluster_file_overlaps",
         lambda _plan: [(name, right, ["src/shared.py"])],
     )
     return plan

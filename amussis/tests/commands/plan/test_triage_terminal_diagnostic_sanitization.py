@@ -925,15 +925,15 @@ def test_runner_validation_keeps_canonical_multiline_error(
 def test_organize_warning_sanitizes_cluster_name_fragment(monkeypatch) -> None:
     plan = {"clusters": {}}
     original = copy.deepcopy(plan)
-    monkeypatch.setattr(runner_validation, "_cluster_file_overlaps", lambda _plan: [])
+    monkeypatch.setattr(runner_validation, "cluster_file_overlaps", lambda _plan: [])
     monkeypatch.setattr(
         runner_validation,
-        "_clusters_with_directory_scatter",
+        "clusters_with_directory_scatter",
         lambda _plan: [(HOSTILE, 5, 6)],
     )
     monkeypatch.setattr(
         runner_validation,
-        "_clusters_with_high_step_ratio",
+        "clusters_with_high_step_ratio",
         lambda _plan: [],
     )
 
@@ -1162,7 +1162,7 @@ def test_completion_refusals_strip_every_escape_class_not_just_csi(
         monkeypatch.setattr(completion_stage, "has_triage_in_queue", lambda _plan: True)
         monkeypatch.setattr(completion_stage, "active_triage_issue_scope", lambda *_args: set())
         monkeypatch.setattr(completion_stage, "triage_scoped_plan", lambda _plan, _state: _plan)
-        monkeypatch.setattr(completion_stage, "_underspecified_steps", lambda _plan: [])
+        monkeypatch.setattr(completion_stage, "underspecified_steps", lambda _plan: [])
         monkeypatch.setattr(completion_stage, "sync_undispositioned_triage_meta", lambda *_a, **k: [])
         for name in (
             "_require_organize_stage_for_complete",

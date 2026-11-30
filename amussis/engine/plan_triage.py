@@ -74,6 +74,18 @@ from amussis.engine._plan.triage.protection import (
     protection_state,
     require_protected_review_issue_ids,
 )
+from amussis.engine._plan.triage.validation.enrich_checks import (
+    cluster_file_overlaps,
+    clusters_with_directory_scatter,
+    clusters_with_high_step_ratio,
+    steps_missing_issue_refs,
+    steps_referencing_skipped_issues,
+    steps_with_bad_paths,
+    steps_with_vague_detail,
+    steps_without_effort,
+    strip_line_suffix,
+    underspecified_steps,
+)
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
 
@@ -183,6 +195,9 @@ __all__ = [
     "TriageInput",
     "build_triage_snapshot",
     "build_triage_prompt",
+    "cluster_file_overlaps",
+    "clusters_with_directory_scatter",
+    "clusters_with_high_step_ratio",
     "collect_triage_input",
     "compute_triage_progress",
     "confirmed_triage_stage_names",
@@ -198,6 +213,13 @@ __all__ = [
     "protection_state",
     "recorded_unconfirmed_triage_stage_names",
     "require_protected_review_issue_ids",
+    "steps_missing_issue_refs",
+    "steps_referencing_skipped_issues",
+    "steps_with_bad_paths",
+    "steps_with_vague_detail",
+    "steps_without_effort",
+    "strip_line_suffix",
+    "underspecified_steps",
     "triage_coverage",
     "triage_phase_banner",
     "triage_manual_stage_command",

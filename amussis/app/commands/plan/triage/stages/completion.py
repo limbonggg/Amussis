@@ -44,7 +44,7 @@ from ..validation.refusals import (
     refuse_blocked,
     refuse_usage,
 )
-from amussis.engine._plan.triage.validation.enrich_checks import _underspecified_steps
+from amussis.engine.plan_triage import underspecified_steps
 from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope, triage_scoped_plan
 from amussis.engine._plan.triage.stages.records import record_confirm_existing_completion
 from .rendering import _print_complete_summary
@@ -351,7 +351,7 @@ def _cmd_triage_complete(
         "Cannot complete: the organize stage could not be confirmed.",
     )
 
-    underspec = _underspecified_steps(triage_scoped_plan(plan, state))
+    underspec = underspecified_steps(triage_scoped_plan(plan, state))
     _run_refusing_gate(
         lambda: _require_enrich_stage_for_complete(
             plan=plan, meta=meta, stages=stages, underspec=underspec,

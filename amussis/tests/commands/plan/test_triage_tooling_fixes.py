@@ -11,10 +11,10 @@ from amussis.app.commands.plan.cluster import update as cluster_update_mod
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 
 from amussis.engine._plan.triage.validation.enrich_checks import (
-    _cluster_file_overlaps,
+    cluster_file_overlaps,
     _path_exists_or_alt_exists,
-    _steps_with_bad_paths,
-    _steps_without_effort,
+    steps_with_bad_paths,
+    steps_without_effort,
 )
 
 
@@ -49,7 +49,7 @@ def test_steps_with_bad_paths_valid(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "foo.ts").write_text("export {}")
     plan = _plan_with_steps([{"title": "fix", "detail": "Update src/foo.ts to remove dead code"}])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert result == []
 
 
@@ -57,7 +57,7 @@ def test_steps_with_bad_paths_invalid(tmp_path: Path) -> None:
     """Step with a non-existent path should be flagged."""
     (tmp_path / "src").mkdir()
     plan = _plan_with_steps([{"title": "fix", "detail": "Update src/nonexistent.ts to fix bug"}])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert len(result) == 1
     cluster_name, step_num, bad = result[0]
     assert cluster_name == "test-cluster"
@@ -70,14 +70,14 @@ def test_steps_with_bad_paths_extension_swap(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "foo.tsx").write_text("export {}")
     plan = _plan_with_steps([{"title": "fix", "detail": "Update src/foo.ts component"}])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert result == []
 
 
 def test_steps_with_bad_paths_no_paths(tmp_path: Path) -> None:
     """Step with no file paths in detail should not be flagged."""
     plan = _plan_with_steps([{"title": "fix", "detail": "Refactor the error handling logic"}])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert result == []
 
 
@@ -89,7 +89,7 @@ def test_steps_with_bad_paths_monorepo_prefix(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update packages/backend/src/middleware/auth.ts to fix auth"},
     ])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert result == [], f"Valid monorepo path was flagged as bad: {result}"
 
 
@@ -99,7 +99,7 @@ def test_steps_with_bad_paths_monorepo_invalid(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update packages/backend/src/nonexistent.ts"},
     ])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert len(result) == 1
     assert "packages/backend/src/nonexistent.ts" in result[0][2]
 
@@ -115,7 +115,7 @@ def test_steps_with_bad_paths_auto_cluster_skipped(tmp_path: Path) -> None:
             }
         }
     }
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     assert result == []
 
 
@@ -130,7 +130,7 @@ def test_steps_with_bad_paths_parent_escape(tmp_path: Path, target_exists: bool)
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update ../outside/src/token.json to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "../outside/src/token.json")
 
 
@@ -152,7 +152,7 @@ def test_steps_with_bad_paths_prefix_sibling_escape(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update ../repo-evil/src/token.json to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "../repo-evil/src/token.json")
 
 
@@ -166,7 +166,7 @@ def test_steps_with_bad_paths_symlink_directory_escape(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/escape/token.json to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "src/escape/token.json")
 
 
@@ -180,7 +180,7 @@ def test_steps_with_bad_paths_symlink_file_escape(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/token.json to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "src/token.json")
 
 
@@ -194,7 +194,7 @@ def test_steps_with_bad_paths_alternate_symlink_escape(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/alt.ts to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "src/alt.ts")
 
 
@@ -208,7 +208,7 @@ def test_steps_with_bad_paths_escaping_parent_alternate_symlink(tmp_path: Path) 
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/escape/token.ts to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, repo)
+    result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "src/escape/token.ts")
 
 
@@ -233,7 +233,7 @@ def test_steps_with_bad_paths_symlink_loop_fails_closed(
     ])
     with monkeypatch.context() as patch:
         patch.setattr(Path, "exists", fail_loop_stat)
-        result = _steps_with_bad_paths(plan, repo)
+        result = steps_with_bad_paths(plan, repo)
     _assert_single_bad_path(result, "src/loop.ts")
 
 
@@ -251,7 +251,7 @@ def test_steps_with_bad_paths_rooted_spellings(
     plan = _plan_with_steps([
         {"title": "fix", "detail": f"Update {detail_path} to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     _assert_single_bad_path(result, matched_path)
 
 
@@ -300,7 +300,7 @@ def test_steps_with_bad_paths_never_probes_outside_root(
         patch.setattr(Path, "exists", guarded_exists)
         assert not _path_exists_or_alt_exists(repo, str(outside_file))
         assert _path_exists_or_alt_exists(repo, str(inside_file))
-        result = _steps_with_bad_paths(plan, repo)
+        result = steps_with_bad_paths(plan, repo)
         assert result == [("test-cluster", 1, bad_paths)]
         assert inside_file.resolve() in probed
         assert outside_file.resolve() not in probed
@@ -314,7 +314,7 @@ def test_steps_with_bad_paths_line_suffixes(tmp_path: Path, suffix: str) -> None
     plan = _plan_with_steps([
         {"title": "fix", "detail": f"Update src/foo.ts{suffix} to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, tmp_path) == []
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_with_bad_paths_supabase(tmp_path: Path) -> None:
@@ -324,7 +324,7 @@ def test_steps_with_bad_paths_supabase(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update supabase/migrations/001.sql:10 to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, tmp_path) == []
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 @pytest.mark.parametrize(
@@ -345,7 +345,7 @@ def test_steps_with_bad_paths_all_extension_swaps(
     plan = _plan_with_steps([
         {"title": "fix", "detail": f"Update {referenced} to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, tmp_path) == []
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_path_exists_or_alt_exists_bad_paths_absolute_inside(tmp_path: Path) -> None:
@@ -381,7 +381,7 @@ def test_steps_with_bad_paths_in_root_symlink(
     link.parent.mkdir(parents=True, exist_ok=True)
     _symlink_or_skip(link, target, target_is_directory=target_is_directory)
     plan = _plan_with_steps([{"title": "fix", "detail": f"Update {detail} to fix"}])
-    assert _steps_with_bad_paths(plan, tmp_path) == []
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_with_bad_paths_missing_in_root_symlink_target(tmp_path: Path) -> None:
@@ -390,7 +390,7 @@ def test_steps_with_bad_paths_missing_in_root_symlink_target(tmp_path: Path) -> 
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/dangling.ts to fix the bug"},
     ])
-    result = _steps_with_bad_paths(plan, tmp_path)
+    result = steps_with_bad_paths(plan, tmp_path)
     _assert_single_bad_path(result, "src/dangling.ts")
 
 
@@ -407,7 +407,7 @@ def test_steps_with_bad_paths_cwd_independent(
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/foo.ts to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, repo) == []
+    assert steps_with_bad_paths(plan, repo) == []
 
 
 def test_steps_with_bad_paths_normalized_parent_inside(tmp_path: Path) -> None:
@@ -418,7 +418,7 @@ def test_steps_with_bad_paths_normalized_parent_inside(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/nested/../foo.ts to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, tmp_path) == []
+    assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_with_bad_paths_symlinked_root(tmp_path: Path) -> None:
@@ -431,7 +431,7 @@ def test_steps_with_bad_paths_symlinked_root(tmp_path: Path) -> None:
     plan = _plan_with_steps([
         {"title": "fix", "detail": "Update src/foo.ts to fix the bug"},
     ])
-    assert _steps_with_bad_paths(plan, alias) == []
+    assert steps_with_bad_paths(plan, alias) == []
 
 
 @pytest.mark.parametrize("error_type", [OSError, RuntimeError, ValueError])
@@ -531,7 +531,7 @@ def test_steps_with_bad_paths_tries_alternate_after_candidate_failure(
         plan = _plan_with_steps([
             {"title": "fix", "detail": "Update src/foo.ts to fix the bug"},
         ])
-        assert _steps_with_bad_paths(plan, tmp_path) == []
+        assert steps_with_bad_paths(plan, tmp_path) == []
 
 
 def test_steps_without_effort_all_tagged() -> None:
@@ -540,7 +540,7 @@ def test_steps_without_effort_all_tagged() -> None:
         {"title": "step 1", "effort": "small"},
         {"title": "step 2", "effort": "large"},
     ])
-    result = _steps_without_effort(plan)
+    result = steps_without_effort(plan)
     assert result == []
 
 
@@ -551,7 +551,7 @@ def test_steps_without_effort_missing() -> None:
         {"title": "step 2"},
         {"title": "step 3"},
     ])
-    result = _steps_without_effort(plan)
+    result = steps_without_effort(plan)
     assert len(result) == 1
     name, missing, total = result[0]
     assert name == "test-cluster"
@@ -562,7 +562,7 @@ def test_steps_without_effort_missing() -> None:
 def test_steps_without_effort_invalid_tag() -> None:
     """Invalid effort values should be flagged as missing."""
     plan = _plan_with_steps([{"title": "step 1", "effort": "huge"}])
-    result = _steps_without_effort(plan)
+    result = steps_without_effort(plan)
     assert len(result) == 1
 
 
@@ -580,7 +580,7 @@ def test_cluster_file_overlaps_detected() -> None:
             },
         }
     }
-    result = _cluster_file_overlaps(plan)
+    result = cluster_file_overlaps(plan)
     assert len(result) == 1
     a, b, files = result[0]
     assert "src/shared.ts" in files
@@ -600,7 +600,7 @@ def test_cluster_file_overlaps_none() -> None:
             },
         }
     }
-    result = _cluster_file_overlaps(plan)
+    result = cluster_file_overlaps(plan)
     assert result == []
 
 
@@ -619,7 +619,7 @@ def test_cluster_file_overlaps_auto_excluded() -> None:
             },
         }
     }
-    result = _cluster_file_overlaps(plan)
+    result = cluster_file_overlaps(plan)
     assert result == []
 
 
@@ -833,13 +833,13 @@ def test_issue_refs_persisted_add_step(monkeypatch, capsys) -> None:
 
 def test_steps_missing_issue_refs() -> None:
     """Steps without issue_refs should be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_missing_issue_refs
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_missing_issue_refs
 
     plan = _plan_with_steps([
         {"title": "step 1", "detail": "fix things", "issue_refs": ["review::a::b"]},
         {"title": "step 2", "detail": "fix more things"},
     ])
-    result = _steps_missing_issue_refs(plan)
+    result = steps_missing_issue_refs(plan)
     assert len(result) == 1
     name, missing, total = result[0]
     assert name == "test-cluster"
@@ -849,21 +849,21 @@ def test_steps_missing_issue_refs() -> None:
 
 def test_steps_missing_issue_refs_all_have_refs() -> None:
     """Steps with issue_refs should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_missing_issue_refs
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_missing_issue_refs
 
     plan = _plan_with_steps([
         {"title": "step 1", "detail": "fix things", "issue_refs": ["review::a::b"]},
     ])
-    result = _steps_missing_issue_refs(plan)
+    result = steps_missing_issue_refs(plan)
     assert result == []
 
 
 def test_steps_with_vague_detail_flagged(tmp_path: Path) -> None:
     """Short detail with no file paths should be flagged as vague."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_with_vague_detail
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_with_vague_detail
 
     plan = _plan_with_steps([{"title": "fix", "detail": "Fix the error handling"}])
-    result = _steps_with_vague_detail(plan, tmp_path)
+    result = steps_with_vague_detail(plan, tmp_path)
     assert len(result) == 1
     name, step_num, title = result[0]
     assert name == "test-cluster"
@@ -872,31 +872,31 @@ def test_steps_with_vague_detail_flagged(tmp_path: Path) -> None:
 
 def test_steps_with_vague_detail_ok_with_path(tmp_path: Path) -> None:
     """Short detail with a file path should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_with_vague_detail
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_with_vague_detail
 
     plan = _plan_with_steps([{"title": "fix", "detail": "Fix src/foo.ts error"}])
-    result = _steps_with_vague_detail(plan, tmp_path)
+    result = steps_with_vague_detail(plan, tmp_path)
     assert result == []
 
 
 def test_steps_with_vague_detail_ok_long(tmp_path: Path) -> None:
     """Long detail (80+ chars) without a path should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_with_vague_detail
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_with_vague_detail
 
     plan = _plan_with_steps([{"title": "fix", "detail": "x" * 80}])
-    result = _steps_with_vague_detail(plan, tmp_path)
+    result = steps_with_vague_detail(plan, tmp_path)
     assert result == []
 
 
 def test_steps_referencing_skipped_issues() -> None:
     """Steps with issue_refs pointing to wontfixed issues should be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_referencing_skipped_issues
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_referencing_skipped_issues
 
     plan = _plan_with_steps([
         {"title": "fix", "detail": "d", "issue_refs": ["review::a::b", "review::skipped::c"]},
     ])
     plan["wontfix"] = {"review::skipped::c": {"reason": "false positive"}}
-    result = _steps_referencing_skipped_issues(plan)
+    result = steps_referencing_skipped_issues(plan)
     assert len(result) == 1
     name, step_num, stale = result[0]
     assert "review::skipped::c" in stale
@@ -904,19 +904,19 @@ def test_steps_referencing_skipped_issues() -> None:
 
 def test_steps_referencing_skipped_issues_clean() -> None:
     """Steps with no skipped refs should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _steps_referencing_skipped_issues
+    from amussis.engine._plan.triage.validation.enrich_checks import steps_referencing_skipped_issues
 
     plan = _plan_with_steps([
         {"title": "fix", "detail": "d", "issue_refs": ["review::a::b"]},
     ])
     plan["wontfix"] = {}
-    result = _steps_referencing_skipped_issues(plan)
+    result = steps_referencing_skipped_issues(plan)
     assert result == []
 
 
 def test_directory_scatter_detected() -> None:
     """Cluster with steps spanning 5+ directories should be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_directory_scatter
+    from amussis.engine._plan.triage.validation.enrich_checks import clusters_with_directory_scatter
 
     plan = _plan_with_steps([
         {"title": "s1", "detail": "Fix src/domains/billing/hooks/useAutoTopup.ts"},
@@ -926,7 +926,7 @@ def test_directory_scatter_detected() -> None:
         {"title": "s5", "detail": "Fix src/tools/edit-images/hooks/useInline.ts"},
         {"title": "s6", "detail": "Fix src/features/tasks/components/TaskPane.tsx"},
     ])
-    result = _clusters_with_directory_scatter(plan)
+    result = clusters_with_directory_scatter(plan)
     assert len(result) == 1
     name, dir_count, _ = result[0]
     assert name == "test-cluster"
@@ -935,20 +935,20 @@ def test_directory_scatter_detected() -> None:
 
 def test_directory_scatter_not_flagged_few_dirs() -> None:
     """Cluster with steps in few directories should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_directory_scatter
+    from amussis.engine._plan.triage.validation.enrich_checks import clusters_with_directory_scatter
 
     plan = _plan_with_steps([
         {"title": "s1", "detail": "Fix src/domains/billing/hooks/useAutoTopup.ts"},
         {"title": "s2", "detail": "Fix src/domains/billing/components/Credits.tsx"},
         {"title": "s3", "detail": "Fix src/domains/billing/types.ts"},
     ])
-    result = _clusters_with_directory_scatter(plan)
+    result = clusters_with_directory_scatter(plan)
     assert result == []
 
 
 def test_high_step_ratio_detected() -> None:
     """Cluster with more steps than issues should be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_high_step_ratio
+    from amussis.engine._plan.triage.validation.enrich_checks import clusters_with_high_step_ratio
 
     plan = {
         "clusters": {
@@ -960,7 +960,7 @@ def test_high_step_ratio_detected() -> None:
             }
         }
     }
-    result = _clusters_with_high_step_ratio(plan)
+    result = clusters_with_high_step_ratio(plan)
     assert len(result) == 1
     name, steps, issues, ratio = result[0]
     assert name == "test-cluster"
@@ -971,7 +971,7 @@ def test_high_step_ratio_detected() -> None:
 
 def test_high_step_ratio_ok() -> None:
     """Cluster with fewer steps than issues should not be flagged."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_high_step_ratio
+    from amussis.engine._plan.triage.validation.enrich_checks import clusters_with_high_step_ratio
 
     plan = {
         "clusters": {
@@ -983,13 +983,13 @@ def test_high_step_ratio_ok() -> None:
             }
         }
     }
-    result = _clusters_with_high_step_ratio(plan)
+    result = clusters_with_high_step_ratio(plan)
     assert result == []
 
 
 def test_high_step_ratio_skips_small_clusters() -> None:
     """Small clusters (< 3 issues) should not be checked."""
-    from amussis.engine._plan.triage.validation.enrich_checks import _clusters_with_high_step_ratio
+    from amussis.engine._plan.triage.validation.enrich_checks import clusters_with_high_step_ratio
 
     plan = {
         "clusters": {
@@ -1001,7 +1001,7 @@ def test_high_step_ratio_skips_small_clusters() -> None:
             }
         }
     }
-    result = _clusters_with_high_step_ratio(plan)
+    result = clusters_with_high_step_ratio(plan)
     assert result == []
 
 
