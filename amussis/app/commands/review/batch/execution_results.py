@@ -15,7 +15,6 @@ from .execution import CollectBatchResultsRequest
 from amussis.intelligence.review.batch.scope import (
     collect_reviewed_files_from_batches,
     enforce_trusted_import_coverage_gate,
-    missing_scored_dimensions,
     normalize_dimension_list,
     print_import_dimension_coverage_notice,
     print_review_quality,

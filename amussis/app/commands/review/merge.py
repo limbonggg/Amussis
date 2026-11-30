@@ -25,7 +25,6 @@ from amussis.intelligence.review.merge_decision import (
     _merge_groups,
     _merge_issue_details,
     _open_holistic_review_issues,
-    _same_issue_concept,
     _similarity_threshold,
 )
 

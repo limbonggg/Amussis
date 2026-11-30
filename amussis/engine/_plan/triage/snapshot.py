@@ -63,7 +63,6 @@ def coverage_open_ids(plan: PlanModel, state: StateModel) -> set[str]:
 def active_triage_issue_ids(plan: PlanModel, state: StateModel | None = None) -> set[str]:
     """Return the frozen review issue set for the current triage run."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    protected_ids = protected_review_issue_ids(plan)
     active_ids = _normalized_issue_id_list(meta.get("active_triage_issue_ids"))
     if "active_triage_issue_ids" in meta:
         return set(active_ids)

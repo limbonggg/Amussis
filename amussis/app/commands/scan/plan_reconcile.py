@@ -197,23 +197,6 @@ def _refresh_plan_start_baseline(
     return True
 
 
-def _has_objective_cycle(
-    state: state_mod.StateModel,
-    plan: dict[str, object],
-) -> bool | None:
-    """Return True when objective queue work exists and a cycle baseline should freeze."""
-    try:
-        from amussis.app.commands.helpers.queue_progress import (
-            plan_aware_queue_breakdown,
-        )
-
-        breakdown = plan_aware_queue_breakdown(state, plan)
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        log_best_effort_failure(logger, "compute queue breakdown for plan-start seeding", exc)
-        return None
-    return breakdown.objective_actionable > 0
-
-
 def _clear_plan_start_scores_if_queue_empty(
     state: state_mod.StateModel, plan: dict[str, object]
 ) -> bool:
@@ -737,7 +720,6 @@ __all__ = [
     "_append_postflight_scan_progression",
     "_clear_plan_start_scores_if_queue_empty",
     "_display_reconcile_results",
-    "_has_objective_cycle",
     "_is_mid_cycle_scan",
     "_mark_postflight_scan_completed_if_ready",
     "_refresh_plan_start_baseline",

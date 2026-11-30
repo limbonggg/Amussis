@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import amussis.engine._plan.triage.validation.completion_decisions as _core
-from amussis.engine._plan.triage.validation.completion_decisions import (
-    AutoConfirmStageRequest,
-    _COMPLETE_AUTO_CONFIRM_STAGE_CONFIG,
-)
 
 from ..display.decisions import render_decision_message
 from .stage_policy import confirm_stage
