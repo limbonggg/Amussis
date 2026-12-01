@@ -14,6 +14,7 @@ from .. import PARSE_INIT_ERRORS
 from ..imports.cache import get_or_parse_tree
 from ..imports.normalize import normalize_body
 from ..types import GrammarUnavailable
+from .query_helpers import _make_query, _node_text, _run_query, _unwrap_node
 
 if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
@@ -82,19 +83,6 @@ def _walk_params(node, params: list[str]) -> None:
         _walk_params(child, params)
 
 
-def _make_query(language, source: str):
-    """Create a tree-sitter Query."""
-    from tree_sitter import Query
-    return Query(language, source)
-
-
-def _run_query(query, root_node) -> list[tuple[int, dict]]:
-    """Run a query and return matches."""
-    from tree_sitter import QueryCursor
-    cursor = QueryCursor(query)
-    return cursor.matches(root_node)
-
-
 def _get_parser(grammar: str):
     """Get a tree-sitter parser and language for the given grammar."""
     from tree_sitter_language_pack import get_language, get_parser
@@ -122,21 +110,6 @@ def _require_parser(grammar: str, get_parser=_get_parser):
         raise
     except GRAMMAR_INIT_ERRORS as exc:
         raise GrammarUnavailable(grammar, exc) from exc
-
-
-def _unwrap_node(node):
-    """Unwrap a capture that may be a list of nodes."""
-    if isinstance(node, list):
-        return node[0] if node else None
-    return node
-
-
-def _node_text(node) -> str:
-    """Get text from a node as a str."""
-    text = node.text
-    if isinstance(text, bytes):
-        return text.decode("utf-8", errors="replace")
-    return str(text)
 
 
 def ts_extract_functions(
