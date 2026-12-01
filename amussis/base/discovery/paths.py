@@ -167,16 +167,20 @@ def read_code_snippet(
     )
 
 
-def _resolved_within_root(resolved: Path, root: Path) -> bool:
-    """True when *resolved* names a location at or under *root*.
+def is_within(path: Path, root: Path) -> bool:
+    """True when *path* is *root* or lies at or under it.
 
-    ``os.path.commonpath`` compares canonical strings, so it handles a
-    case-insensitive filesystem (Windows) that ``Path.is_relative_to`` does
-    not; a different drive raises ``ValueError`` and reads as outside.
+    Lexical containment, like ``Path.is_relative_to``: ``..`` is an ordinary
+    component, so callers that need symlink or dot-segment resolution apply
+    it to their inputs first (each caller's policy differs, so resolution is
+    not bundled here).  ``os.path.commonpath`` compares canonical strings,
+    which adds two things ``is_relative_to`` lacks: a case-insensitive
+    filesystem (Windows) compares case-folded, and mixed absolute/relative
+    input or a different drive raises ``ValueError`` that reads as outside.
     """
     try:
         return os.path.commonpath(
-            [os.path.normcase(str(root)), os.path.normcase(str(resolved))]
+            [os.path.normcase(str(root)), os.path.normcase(str(path))]
         ) == os.path.normcase(str(root))
     except ValueError:
         return False
@@ -215,7 +219,7 @@ def read_contained_code_snippet(
         )
     except (OSError, RuntimeError, ValueError):
         return None
-    if not _resolved_within_root(resolved, root):
+    if not is_within(resolved, root):
         return None
     return read_code_snippet(str(resolved), line, context, project_root=root)
 
@@ -238,6 +242,7 @@ __all__ = [
     "get_area",
     "get_project_root",
     "get_default_path",
+    "is_within",
     "get_default_scan_path",
     "get_src_path",
     "read_code_snippet",

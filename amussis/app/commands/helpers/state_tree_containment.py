@@ -14,8 +14,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from amussis.app.commands.helpers.state import is_within
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.exception_sets import UntrustedStateDirectoryError
 from amussis.engine._state.persistence import resolve_state_path
 

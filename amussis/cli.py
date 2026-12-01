@@ -11,13 +11,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from amussis.base.discovery.paths import is_within
 from amussis.app.cli_support.lang_manifest import LANG_NAMES
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
-    is_within,
     refuse_empty_target_args,
     state_path,
 )

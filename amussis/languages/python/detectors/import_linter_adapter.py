@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from amussis.base.discovery.paths import is_within
 from amussis.base.output.terminal import (
     safe_block,
     safe_display,
@@ -245,14 +246,6 @@ def _module_to_file(module: str, config_dir: Path | None = None) -> str:
                 return str(as_package.resolve())
     return f"{module_path}.py"
 
-def _is_within(path: Path, root: Path) -> bool:
-    """Whether ``path`` is ``root`` or a directory below it (both resolved)."""
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
-
 
 def _resolve_import_linter_command(scan_root: Path) -> str | None:
     """Absolute ``lint-imports`` path outside the scanned tree, else ``None``.
@@ -278,7 +271,7 @@ def _resolve_import_linter_command(scan_root: Path) -> str | None:
             resolved_entry = candidate.resolve()
         except OSError:
             continue
-        if _is_within(resolved_entry, root):
+        if is_within(resolved_entry, root):
             continue
         entries.append(str(candidate))
     if not entries:
@@ -290,7 +283,7 @@ def _resolve_import_linter_command(scan_root: Path) -> str | None:
         resolved_tool = Path(found).resolve()
     except OSError:
         return None
-    if _is_within(resolved_tool, root):
+    if is_within(resolved_tool, root):
         return None
     return str(resolved_tool)
 
@@ -309,7 +302,7 @@ def _lint_imports_blocked_inside_scan_root(scan_root: Path) -> bool:
     if found is None:
         return False
     try:
-        return _is_within(Path(found).resolve(), root)
+        return is_within(Path(found).resolve(), root)
     except OSError:
         return False
 

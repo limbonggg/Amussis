@@ -6,8 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from amussis.base.discovery.paths import is_within
 from amussis.app.commands.helpers.state import (
-    is_within,
     refuse_move_source_outside_source_dir,
 )
 

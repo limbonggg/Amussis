@@ -10,7 +10,7 @@ from amussis.base.exception_sets import (
     TargetOutsideProjectError,
     UsageError,
 )
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.engine._state.persistence import is_addressable_state_path
 from amussis.engine._state.schema import (
     scan_inventory_available,
@@ -88,13 +88,6 @@ def state_path(args: argparse.Namespace) -> Path | None:
             return fallback
     return None
 
-
-def is_within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
 
 
 def _outside_project(path: Path | str) -> tuple[bool, Path, Path]:
@@ -315,7 +308,6 @@ def require_scan_metrics(state: dict) -> None:
 
 
 __all__ = [
-    "is_within",
     "refuse_empty_target_args",
     "refuse_move_path_outside_project",
     "refuse_move_source_outside_source_dir",

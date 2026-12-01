@@ -7,6 +7,7 @@ import logging
 import re
 from pathlib import Path
 
+from amussis.base.discovery.paths import is_within
 from amussis.languages.python._ast_cache import (
     FUNCTION_NODES,
     parse_python_ast,
@@ -38,14 +39,6 @@ def _is_literal_constant(node: ast.AST) -> bool:
         )
     return False
 
-
-def _is_within(root: Path, candidate: Path) -> bool:
-    """Return whether candidate is within root after path resolution."""
-    try:
-        candidate.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def _is_versioned_migration_path(filepath: str) -> bool:
@@ -202,7 +195,7 @@ def _resolve_import_target(
         for _ in range(level - 1):
             base = base.parent
 
-        if not _is_within(scan_root, base):
+        if not is_within(base.resolve(), scan_root):
             return None
         bases = (base,)
     else:
@@ -214,11 +207,11 @@ def _resolve_import_target(
         target_dir = base / Path(*parts) if parts else base
 
         init_path = target_dir / "__init__.py"
-        if init_path.is_file() and _is_within(scan_root, init_path):
+        if init_path.is_file() and is_within(init_path.resolve(), scan_root):
             return init_path
 
         module_path = target_dir.with_suffix(".py")
-        if module_path.is_file() and _is_within(scan_root, module_path):
+        if module_path.is_file() and is_within(module_path.resolve(), scan_root):
             return module_path
 
     return None
