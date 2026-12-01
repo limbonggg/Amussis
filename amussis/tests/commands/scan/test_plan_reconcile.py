@@ -499,7 +499,7 @@ class TestReconcilePlanPostScanProgression:
 
         monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
         monkeypatch.setattr(reconcile_mod, "_sync_post_scan_without_policy", lambda **_kwargs: (False, 0))
@@ -596,7 +596,7 @@ class TestReconcilePlanPostScanProgression:
 
         monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
         monkeypatch.setattr(reconcile_mod, "_sync_post_scan_without_policy", lambda **_kwargs: (False, 0))
@@ -653,7 +653,7 @@ class TestReconcilePlanPostScanProgression:
 
         monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
         monkeypatch.setattr(reconcile_mod, "_sync_post_scan_without_policy", lambda **_kwargs: (False, 0))
@@ -688,7 +688,7 @@ class TestReconcilePlanPostScanProgression:
 
         monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
         monkeypatch.setattr(reconcile_mod, "_sync_post_scan_without_policy", lambda **_kwargs: (False, 0))
@@ -714,7 +714,7 @@ class TestReconcilePlanPostScanProgression:
 
         monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
         monkeypatch.setattr(reconcile_mod, "_sync_post_scan_without_policy", lambda **_kwargs: (False, 0))

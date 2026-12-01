@@ -323,7 +323,7 @@ def test_sync_plan_after_import_emits_plan_checkpoint_when_subjective_review_cle
     monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(
@@ -424,7 +424,7 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_boundary_not_
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(
@@ -482,7 +482,7 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_already_resol
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(

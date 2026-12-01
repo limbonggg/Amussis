@@ -713,7 +713,7 @@ class TestReconcilePlanPostScan:
         )
         monkeypatch.setattr(reconcile_mod, "emit_warning", lambda *_a, **_k: None)
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
 
@@ -742,7 +742,7 @@ class TestReconcilePlanPostScan:
             lambda s, p: QueueBreakdown(queue_total=2, subjective=2),
         )
         monkeypatch.setattr(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
         )
 

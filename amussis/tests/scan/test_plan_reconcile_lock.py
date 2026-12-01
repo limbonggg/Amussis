@@ -38,7 +38,7 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
     save_plan(empty_plan(), plan_path)
     monkeypatch.setattr(reconcile_mod, "_PLAN_LOCK_TIMEOUT", 0.2)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: tmp_path / "progression.jsonl",
     )
 
