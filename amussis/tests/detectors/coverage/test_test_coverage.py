@@ -1329,8 +1329,8 @@ class TestDynamicImportCrediting:
         The cheap substring gate must cover by-path loaders too, or files
         that never mention import_module are silently skipped.
         """
-        from amussis.engine.detectors.coverage.mapping_imports import (
-            _extract_dynamic_literal_specs,
+        from amussis.languages.python.test_coverage import (
+            extract_dynamic_import_specs,
         )
 
         content = (
@@ -1340,7 +1340,7 @@ class TestDynamicImportCrediting:
             "spec = importlib.util.spec_from_file_location('m', SCRIPT)\n"
         )
         assert "import_module" not in content
-        assert _extract_dynamic_literal_specs(content, "python") == [
+        assert extract_dynamic_import_specs(content) == [
             "scripts/scan_blobs.py",
             "scan_blobs.py",
         ]
