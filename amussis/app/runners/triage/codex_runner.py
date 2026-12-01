@@ -1,4 +1,4 @@
-"""Thin wrapper around shared codex process runner for triage execution."""
+"""Triage-stage runner scaffolding plus the Codex-backed triage stage runner."""
 
 from __future__ import annotations
 
@@ -46,16 +46,18 @@ class TriageStageRunResult:
         return "ok" if self.exit_code == 0 else "failed"
 
 
-def run_triage_stage(
+def _execute_triage_stage(
     *,
     prompt: str,
     repo_root: Path,
     output_file: Path,
     log_file: Path,
-    timeout_seconds: int = 1800,
-    validate_output_fn: Callable[[Path], bool] | None = None,
+    timeout_seconds: int,
+    validate_output_fn: Callable[[Path], bool] | None,
+    command_fn: Callable[[str], list[str]],
+    run_batch_fn: Callable[..., int],
 ) -> TriageStageRunResult:
-    """Execute a triage stage via codex subprocess and return a typed result."""
+    """Run one triage stage through a pluggable batch-runner backend."""
     normalized_prompt = str(prompt).strip()
     if not normalized_prompt:
         safe_write_text(log_file, "Empty triage prompt — skipping execution.\n")
@@ -65,13 +67,7 @@ def run_triage_stage(
     if validate_output_fn is None:
         validate_output_fn = _output_file_has_text
     timeout = timeout_seconds if timeout_seconds > 0 else 1800
-    preview = " ".join(
-        codex_batch_command(
-            prompt=normalized_prompt,
-            repo_root=repo_root,
-            output_file=output_file,
-        )
-    )
+    preview = " ".join(command_fn(normalized_prompt))
     safe_write_text(log_file, f"RUNNER COMMAND PREVIEW:\n{preview}\n")
     deps = CodexBatchRunnerDeps(
         timeout_seconds=timeout,
@@ -87,7 +83,7 @@ def run_triage_stage(
         sleep_fn=time.sleep,
         validate_output_fn=validate_output_fn,
     )
-    exit_code = run_codex_batch(
+    exit_code = run_batch_fn(
         prompt=normalized_prompt,
         repo_root=repo_root,
         output_file=output_file,
@@ -96,6 +92,32 @@ def run_triage_stage(
     )
     reason = None if exit_code == 0 else f"runner_exit_{exit_code}"
     return TriageStageRunResult(exit_code=exit_code, reason=reason)
+
+
+def run_triage_stage(
+    *,
+    prompt: str,
+    repo_root: Path,
+    output_file: Path,
+    log_file: Path,
+    timeout_seconds: int = 1800,
+    validate_output_fn: Callable[[Path], bool] | None = None,
+) -> TriageStageRunResult:
+    """Execute a triage stage via codex subprocess and return a typed result."""
+    return _execute_triage_stage(
+        prompt=prompt,
+        repo_root=repo_root,
+        output_file=output_file,
+        log_file=log_file,
+        timeout_seconds=timeout_seconds,
+        validate_output_fn=validate_output_fn,
+        command_fn=lambda normalized_prompt: codex_batch_command(
+            prompt=normalized_prompt,
+            repo_root=repo_root,
+            output_file=output_file,
+        ),
+        run_batch_fn=run_codex_batch,
+    )
 
 
 __all__ = [

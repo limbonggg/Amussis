@@ -14,6 +14,7 @@ import amussis.app.runners.triage.rovodev_runner as rovodev_runner_mod
 import amussis.app.runners.triage.stage_runner_override as override_mod
 from amussis.app.runners.triage.codex_runner import (
     TriageStageRunResult,
+    _output_file_has_text,
 )
 
 
@@ -65,7 +66,7 @@ def test_run_triage_stage_rovodev_delegates_to_run_rovodev_batch(
     assert call_kwargs["prompt"] == "evaluate clarity"
     assert call_kwargs["output_file"] == output_file
     assert call_kwargs["log_file"] == log_file
-    assert call_kwargs["deps"].validate_output_fn is rovodev_runner_mod._output_file_has_text
+    assert call_kwargs["deps"].validate_output_fn is _output_file_has_text
 
 
 def test_run_triage_stage_rovodev_records_command_preview(tmp_path: Path) -> None:
