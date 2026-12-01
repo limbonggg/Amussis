@@ -8,10 +8,12 @@ from pathlib import Path
 
 from amussis.base.discovery.source import find_source_files
 from amussis.languages._framework.base.pattern_smells import (
+    SEVERITY_ORDER,
+    build_sorted_entries,
     line_preview,
     scan_pattern_smells,
 )
-from .smells_catalog import R_SMELL_CHECKS, SEVERITY_ORDER
+from .smells_catalog import R_SMELL_CHECKS
 
 logger = logging.getLogger(__name__)
 
@@ -79,24 +81,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
         _detect_lowercase_extension(filepath, content, stripped, smell_counts)
         _detect_unnecessary_return(filepath, content, stripped, smell_counts)
 
-    entries: list[dict] = []
-    for check in R_SMELL_CHECKS:
-        matches = smell_counts[check["id"]]
-        if not matches:
-            continue
-        entries.append(
-            {
-                "id": check["id"],
-                "label": check["label"],
-                "severity": check["severity"],
-                "count": len(matches),
-                "files": len({m["file"] for m in matches}),
-                "matches": matches[:50],
-            }
-        )
-    entries.sort(
-        key=lambda e: (SEVERITY_ORDER.get(e["severity"], 9), -e["count"])
-    )
+    entries = build_sorted_entries(R_SMELL_CHECKS, smell_counts, SEVERITY_ORDER)
     return entries, total_files
 
 

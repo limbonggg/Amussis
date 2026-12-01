@@ -11,7 +11,6 @@ across the entire codebase. Only flags high-confidence cases:
 from __future__ import annotations
 
 import ast
-import os
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
@@ -23,6 +22,7 @@ from amussis.languages.python._ast_cache import (
     parse_python_ast,
     walk_nodes,
 )
+from amussis.languages.python._zones import is_test_file
 
 _ENTRY_PATTERNS = [
     "__main__.py",
@@ -33,17 +33,6 @@ _ENTRY_PATTERNS = [
     "wsgi.py",
     "asgi.py",
 ]
-
-
-def _is_test_file(filepath: str) -> bool:
-    """True when a file path clearly points to test code."""
-    normalized = filepath.replace("\\", "/")
-    basename = os.path.basename(normalized)
-    if basename.startswith("test_") or basename.endswith("_test.py"):
-        return True
-    markers = ("/tests/", "/test/", "/__tests__/", "/fixtures/")
-    padded = f"/{normalized}/"
-    return any(marker in padded for marker in markers)
 
 
 def _is_entry_file(filepath: str) -> bool:
@@ -100,7 +89,7 @@ def detect_uncalled_functions(
                 for alias in node.names or []:
                     refs.add(alias.name)
 
-        if _is_test_file(filepath) or _is_entry_file(filepath):
+        if is_test_file(filepath) or _is_entry_file(filepath):
             continue
         for node in ast.iter_child_nodes(tree):
             if _is_candidate(node):

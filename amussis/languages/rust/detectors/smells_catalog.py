@@ -83,6 +83,4 @@ RUST_SMELL_CHECKS = [
     },
 ]
 
-SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
-
-__all__ = ["RUST_SMELL_CHECKS", "SEVERITY_ORDER"]
+__all__ = ["RUST_SMELL_CHECKS"]

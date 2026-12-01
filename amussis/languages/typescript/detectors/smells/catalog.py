@@ -185,6 +185,4 @@ TS_SMELL_CHECKS = [
     },
 ]
 
-SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
-
-__all__ = ["SEVERITY_ORDER", "TS_SMELL_CHECKS"]
+__all__ = ["TS_SMELL_CHECKS"]

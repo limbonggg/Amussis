@@ -12,6 +12,7 @@ from amussis.base.discovery.paths import get_project_root
 
 from amussis.base.discovery.source import read_file_text
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
+from amussis.languages.python._zones import is_test_basename, is_test_file
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, Zone
 
 logger = logging.getLogger(__name__)
@@ -37,17 +38,6 @@ def _is_conftest_import(source_file: str, target_file: str) -> bool:
     return os.path.basename(target_file) == "conftest.py"
 
 
-def _is_test_file(filepath: str) -> bool:
-    """True when a file path clearly points to test code."""
-    normalized = filepath.replace("\\", "/")
-    basename = os.path.basename(normalized)
-    if basename.startswith("test_") or basename.endswith("_test.py"):
-        return True
-    markers = ("/tests/", "/test/", "/__tests__/", "/fixtures/")
-    padded = f"/{normalized}/"
-    return any(marker in padded for marker in markers)
-
-
 def detect_private_imports(
     dep_graph: dict,
     zone_map=None,
@@ -63,11 +53,11 @@ def detect_private_imports(
     for filepath in dep_graph:
         if not filepath.endswith(".py"):
             continue
-        if _is_test_file(filepath):
+        if is_test_file(filepath):
             continue
 
         basename = os.path.basename(filepath)
-        is_test = basename.startswith("test_") or basename.endswith("_test.py")
+        is_test = is_test_basename(basename)
 
         if zone_map is not None:
             zone = zone_map.get(filepath)

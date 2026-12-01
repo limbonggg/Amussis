@@ -5,17 +5,12 @@ from __future__ import annotations
 import ast
 
 from amussis.languages.python._ast_cache import IMPORT_NODES, walk_nodes
+from amussis.languages.python._zones import is_in_tests_dir
 
 from amussis.languages.python.detectors.smells_ast._helpers import (
     _is_docstring,
     _is_return_none,
 )
-
-
-def _is_test_file(filepath: str) -> bool:
-    """Return True when a path clearly points to a test module."""
-    normalized = filepath.replace("\\", "/")
-    return normalized.startswith("tests/") or "/tests/" in normalized
 
 
 def _is_explicit_return_none(stmt: ast.AST) -> bool:
@@ -113,7 +108,7 @@ def _detect_deferred_imports(
 ) -> list[dict]:
     """Flag function-level imports (possible circular import workarounds)."""
     del tree
-    if _is_test_file(filepath):
+    if is_in_tests_dir(filepath):
         return []
     skip_modules = ("typing", "typing_extensions", "__future__")
     for child in walk_nodes(node):
@@ -163,5 +158,4 @@ __all__ = [
     "_detect_deferred_imports",
     "_detect_inline_classes",
     "_detect_monster_functions",
-    "_is_test_file",
 ]

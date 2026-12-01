@@ -7,6 +7,8 @@ from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages._framework.base.pattern_smells import (
+    SEVERITY_ORDER,
+    build_sorted_entries,
     line_number,
     line_preview,
     scan_pattern_smells,
@@ -24,7 +26,7 @@ from ._shared import (
     _is_runtime_source_file,
     _looks_like_repr_transparent_cast,
 )
-from .smells_catalog import RUST_SMELL_CHECKS, SEVERITY_ORDER
+from .smells_catalog import RUST_SMELL_CHECKS
 
 _ALLOW_ATTR_RE = re.compile(r"(?m)^[ \t]*#\[\s*allow\s*\(")
 _ALLOW_WORKAROUND_RE = re.compile(
@@ -61,22 +63,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
         _detect_allow_attrs(normalized_file, content, stripped, smell_counts)
         _detect_undocumented_unsafe(normalized_file, content, stripped, smell_counts)
 
-    entries: list[dict] = []
-    for check in RUST_SMELL_CHECKS:
-        matches = smell_counts[check["id"]]
-        if not matches:
-            continue
-        entries.append(
-            {
-                "id": check["id"],
-                "label": check["label"],
-                "severity": check["severity"],
-                "count": len(matches),
-                "files": len({match["file"] for match in matches}),
-                "matches": matches[:50],
-            }
-        )
-    entries.sort(key=lambda entry: (SEVERITY_ORDER.get(entry["severity"], 9), -entry["count"]))
+    entries = build_sorted_entries(RUST_SMELL_CHECKS, smell_counts, SEVERITY_ORDER)
     return entries, total_files
 
 
