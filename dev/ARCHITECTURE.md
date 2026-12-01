@@ -239,8 +239,11 @@ derived at import from `ZONE_POLICIES` via `zone_removes_findings`
 audit row name the same set — `production` alone removes nothing. Corruption
 quarantine has one owner too: `quarantine_copy` in
 `base/discovery/file_paths.py` (copy-not-rename, no-follow writes,
-collision-safe `.bak<N>` names), delegated to by the state, plan and config
-loaders.
+collision-safe `.bak<N>` names). The state and plan loaders delegate through
+`base/discovery/backup_rotation.py` (single-sourced rotation mechanics —
+parse guard, atomic backup write, fail-closed rotation — parameterized by
+predicate and label because L0 holds no product knowledge); the config
+loader uses the primitive directly.
 
 ### Guarantees
 

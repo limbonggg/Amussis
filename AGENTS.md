@@ -143,7 +143,7 @@ Invariants you must not break:
 | `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
 | `amussis/app/commands/` | one package per command (21 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
-| `amussis/base/` | L0 foundation: `config/`, `discovery/` (paths, atomic writes), `output/` (emit discipline), `registry/` (detector registry + catalog), `exception_sets.py`, `enums.py`, `runtime_state.py`, `file_lock.py` |
+| `amussis/base/` | L0 foundation: `config/`, `discovery/` (paths, atomic writes, backup rotation), `output/` (emit discipline), `registry/` (detector registry + catalog), `exception_sets.py`, `enums.py`, `runtime_state.py`, `file_lock.py` |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
 | `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; runners are subprocesses under `app/commands/review/runner_process_impl/` and `app/runners/triage/` |
 | `amussis/languages/` | `_framework/` plugin machinery + 31 `<lang>/` plugins with `review_data/*.json`; per-language `tests/` are packaged and enforced |
