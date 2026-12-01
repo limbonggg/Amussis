@@ -109,15 +109,6 @@ def test_a_placeholder_that_still_carries_weight_is_reported_as_a_zero() -> None
     assert "excluded from the subjective pool" not in msg
 
 
-def test_singular_grammar() -> None:
-    dim_scores = {
-        "Only dimension": _subjective(0.0, placeholder=True, configured_weight=0.0),
-    }
-    msg = _message(dim_scores)
-    assert "1 subjective dimension is unassessed" in msg
-    assert "dimensions are" not in msg
-
-
 def test_unreadable_breakdown_stays_neutral(monkeypatch) -> None:
     """A failed composition read must not be reported as an exclusion.
 

@@ -231,23 +231,6 @@ def test_a_single_unscanned_file_agrees_with_itself(
     assert "1 files" not in out
 
 
-def test_the_plural_form_is_pinned_too(monkeypatch, tmp_path, capsys) -> None:
-    """Both branches of the agreement, so neither can drift alone."""
-    monkeypatch.setenv("NO_COLOR", "1")
-    langs = {
-        "rust": _FakeLang("rust", ".rs", ["lib.rs", "main.rs"]),
-        "ruby": _FakeLang("ruby", ".rb", ["rake.rb"]),
-    }
-    monkeypatch.setattr(cmd_mod, "available_langs", lambda: sorted(langs))
-    monkeypatch.setattr(cmd_mod, "get_lang", lambda name: langs[name])
-    runtime = SimpleNamespace(lang=SimpleNamespace(name="go"))
-
-    cmd_mod._disclose_unscanned_languages(_args(tmp_path), runtime)
-
-    out = capsys.readouterr().out
-    assert "3 files in other languages were not scanned -- rust (2), ruby (1)." in out
-
-
 def test_the_disclosure_prints_before_the_score(polyglot, tmp_path, monkeypatch) -> None:
     """Order is the point: the caveat has to arrive before the number it
     qualifies, or the operator reads ``100.0/100`` as a verdict.

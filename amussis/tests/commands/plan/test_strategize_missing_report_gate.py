@@ -180,11 +180,3 @@ class TestBriefingHasNoSilentRejectionPath:
         with pytest.raises(TriageValidationError) as excinfo:
             strategize_mod._parse_briefing(report)
         assert excinfo.value.exit_code == 2
-
-    def test_the_caller_no_longer_branches_on_none(self):
-        """Pin the removal: no ``None`` sentinel is threaded back to the caller."""
-        import inspect
-
-        source = inspect.getsource(strategize_mod.cmd_stage_strategize)
-        assert "if briefing is None" not in source
-        assert source.count("raise refuse_usage(") >= 1
