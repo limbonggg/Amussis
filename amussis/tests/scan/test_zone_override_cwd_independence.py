@@ -9,8 +9,8 @@ subdirectory) and the override key never matched. The file then fell back to
 its rule-derived zone: a directory the user marked ``vendor`` was scanned as
 production, and its findings counted against the score.
 
-The fix anchors discovery keys with ``rel_to_project``. ``_zone_set`` and
-``_zone_clear`` resolve their argument against the process CWD first -- the
+The fix anchors discovery keys with ``rel_to_project``. ``zone_set`` and
+``zone_clear`` resolve their argument against the process CWD first -- the
 argument is user-supplied and means "relative to where I am standing" -- then
 store the project-relative key from ``rel_to_project``, so the two spaces meet.
 """
@@ -23,10 +23,12 @@ from types import SimpleNamespace
 
 import pytest
 
-import amussis.app.commands.zone as zone_mod
 import amussis.base.config as config_mod
 from amussis import state as state_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
+from amussis.app.commands.zone_impl import show as show_mod
+from amussis.app.commands.zone_impl.mutate import zone_clear, zone_set
+from amussis.app.commands.zone_impl.show import zone_show
 from amussis.base.config.zone_scope import (
     canonical_project_key,
     read_zone_overrides,
@@ -133,9 +135,9 @@ def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     monkeypatch.chdir(project.outside)
 
     run = _python_run()
-    monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: run)
+    monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: run)
     monkeypatch.setattr(
-        zone_mod,
+        show_mod,
         "command_runtime",
         lambda _args: CommandRuntime(
             config={"zone_overrides": dict(OVERRIDES)},
@@ -145,7 +147,7 @@ def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     )
     args = SimpleNamespace(state=str(state_file), path=str(project.root))
 
-    zone_mod._zone_show(args)
+    zone_show(args)
     out = capsys.readouterr().out
 
     assert "src/real.py (override)" in out
@@ -170,7 +172,7 @@ def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
         ),
     )
 
-    zone_mod._zone_set(args)
+    zone_set(args)
 
     envelope = json.loads(
         (project.root.parent / "operator-config.json").read_text(encoding="utf-8")
@@ -215,7 +217,7 @@ def test_zone_clear_uses_the_same_cwd_relative_key(project, monkeypatch, capsys)
         runtime=CommandRuntime(config=config, state={}, state_path=None),
     )
 
-    zone_mod._zone_clear(args)
+    zone_clear(args)
 
     envelope = json.loads(operator_path.read_text(encoding="utf-8"))[
         "zone_overrides"
