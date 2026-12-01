@@ -10,6 +10,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Deleted-file findings now resolve everywhere. Deletion evidence (the
+  finding's source file no longer exists) outranks the suspect guard for open
+  findings, so a detector that did not run in a scan — a skipped slow phase, a
+  phase that crashed without a coverage record — can no longer leave a deleted
+  file's finding open and unmarked. `amussis scan` additionally reconciles
+  `state-<lang>.json` files whose language has no source files left under the
+  scan path (after a merge and from the scan refusals), marking deleted-file
+  findings `file_deleted` without fabricating scan metadata; queue references
+  to them are superseded the same way a scan supersedes them. Import merges
+  keep review records on their own disposition path, so an import never
+  resolves user-held review work through this probe.
+
 - Go dependency analysis: file-level dependency graphs built from `go.mod`
   module paths and intra-module import resolution (all files of an imported
   package count as importers), powering the `deps`, `cycles`, and `orphaned`

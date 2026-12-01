@@ -108,7 +108,13 @@ Invariants you must not break:
 
 - `merge_scan` is scoped by `lang` + `scan_path`; disappearances are held
   behind the **suspect guard** unless the detector demonstrably ran
-  (`--force-resolve` bypasses).
+  (`--force-resolve` bypasses). Direct tree evidence outranks the guard for
+  open findings: a source file that no longer exists resolves as
+  `file_deleted` even when its detector is suspect, and the scan command
+  reconciles `state-<lang>.json` files whose language has no sources left
+  (the merge runs with no `potentials`, so absence alone still cannot
+  resolve anything). Scan merges resolve every origin; import merges leave
+  review records to the import gate's own disposition.
 - State persistence calls scoring, never the reverse.
 - **Completion authority:** only explicit user actions (`plan resolve`,
   `plan skip --permanent`, `plan reopen`) complete queue items. Scans and

@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import format_name_list
 from amussis.engine._concerns.generators import (
     cleanup_stale_dismissals,
@@ -180,6 +181,8 @@ def import_holistic_issues(
         options=MergeScanOptions(
             lang=lang_name,
             scan_path=state.get("scan_path"),
+            project_root=str(get_project_root()),
+            import_merge=True,
             potentials=merge_potentials_dict,
             merge_potentials=True,
             record_scan=False,

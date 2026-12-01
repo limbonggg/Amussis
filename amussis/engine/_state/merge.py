@@ -188,6 +188,7 @@ class MergeScanOptions:
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
     record_scan: bool = True
+    import_merge: bool = False
 
 
 def merge_scan(
@@ -296,6 +297,7 @@ def merge_scan(
         zone_map=resolved_options.zone_map,
         confirmed_detectors=confirmed_detectors,
         semantic_correction_ids=semantic_correction_ids,
+        import_merge=resolved_options.import_merge,
     )
 
     changed_detectors = upsert_changed | resolve_changed

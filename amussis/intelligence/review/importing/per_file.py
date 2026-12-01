@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
 from amussis.engine._state.filtering import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
@@ -163,6 +164,8 @@ def import_review_issues(
         options=MergeScanOptions(
             lang=lang_name,
             scan_path=state.get("scan_path"),
+            project_root=str(get_project_root()),
+            import_merge=True,
             potentials={"review": potentials.get("review", 0)},
             merge_potentials=True,
             record_scan=False,

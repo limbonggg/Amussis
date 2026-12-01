@@ -14,6 +14,9 @@ from amussis.app.commands.helpers.runtime_options import (
     LangRuntimeOptionsError,
     resolve_lang_runtime_options,
 )
+from amussis.app.commands.scan.absent_language_reconcile import (
+    reconcile_absent_language_states,
+)
 from amussis.app.commands.helpers.state import (
     refuse_empty_target_args,
     refuse_target_outside_state_root,
@@ -63,6 +66,7 @@ from amussis.base.exception_sets import (
     CommandError,
     UsageError,
 )
+from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
@@ -400,6 +404,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
         lang_name = lang_cfg.name if lang_cfg else "selected"
         raise CommandError(exc.render(lang_name=lang_name), exit_code=2) from exc
     except ScanTargetUnscannableError as exc:
+        refusal_path = Path(getattr(args, "path", None) or get_project_root())
+        _reconcile_absent_languages(args, refusal_path, rel(str(refusal_path)))
         raise CommandError(str(exc), exit_code=exc.exit_code) from exc
     except ScanStateContractError as exc:
         raise CommandError(str(exc), exit_code=2) from exc
@@ -427,6 +433,8 @@ def cmd_scan(args: argparse.Namespace) -> None:
     _record_coverage_read_loss(runtime.lang, coverage_read_loss)
     merge = orchestrator.merge(issues, potentials, codebase_metrics)
     _print_scan_complete_banner()
+    runtime_path = getattr(runtime, "path", None) or get_project_root()
+    _reconcile_absent_languages(args, Path(runtime_path), rel(str(runtime_path)))
 
     noise = orchestrator.noise_snapshot()
 
@@ -481,10 +489,38 @@ def cmd_scan(args: argparse.Namespace) -> None:
     enforce_explicit_badge_request(args, runtime.config, badge_result)
 
 
+def _reconcile_absent_languages(
+    args: argparse.Namespace, path: Path, scan_path_rel: str
+) -> None:
+    """Resolve deleted-file findings in languages with no sources under *path*.
+
+    A language whose files are all gone is never detected again, so its state
+    file stops being merged and its findings would persist unmarked forever.
+    The sweep resolves only tree-evidence deletions in absent languages' state
+    files; an explicit ``--state`` (one named file is this invocation's scope)
+    and ``--by-language`` children (the wrapper reconciles once) skip it.
+    """
+    if getattr(args, "state", None):
+        return
+    if getattr(args, "_by_language_child", False):
+        return
+    try:
+        summaries = reconcile_absent_language_states(path, scan_path_rel)
+    except Exception as exc:  # noqa: BLE001 - reconcile never fails the scan
+        log_best_effort_failure(
+            logging.getLogger(__name__),
+            "reconcile absent-language state files",
+            exc,
+        )
+        return
+    for line in summaries:
+        print(colorize(f"  * {line}", "yellow"))
+
 def _cmd_scan_by_language(args: argparse.Namespace) -> None:
     path = Path(getattr(args, "path", None) or get_project_root())
     languages = detect_present_languages(path)
     if not languages:
+        _reconcile_absent_languages(args, path, rel(str(path)))
         raise CommandError("No languages detected under scan path.", exit_code=EXIT_BLOCKED)
     print(colorize("\nAmussis Scan by Language\n", "bold"))
     print(
@@ -508,6 +544,7 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
             if exc.exit_code != EXIT_FAILURE:
                 raise
             failures.append((lang_name, exc))
+    _reconcile_absent_languages(args, path, rel(str(path)))
     if failures:
         raise CommandError(
             "\n".join(f"[{lang}] {exc}" for lang, exc in failures)

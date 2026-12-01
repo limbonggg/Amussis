@@ -107,6 +107,72 @@ def _call_import_holistic_issues(issues_data, state, lang_name, **kwargs):
     return _import_holistic_issues_impl(payload, state, lang_name, **kwargs)
 
 
+def test_holistic_import_resolves_mechanical_finding_on_deleted_file(set_project_root):
+    """A holistic import must let the tree fact through: the file is gone.
+
+    The import resolves the merge against the runtime project root, so an open
+    *mechanical* finding whose file no longer exists resolves as
+    ``file_deleted`` instead of lingering as an unmarked open record.
+    """
+    from amussis.tests.state.test_state import _make_raw_issue
+
+    root = set_project_root
+    state = empty_state()
+    issue = _make_raw_issue(
+        "smells::gone.py::dead",
+        detector="smells",
+        file="gone.py",
+        lang="python",
+    )
+    state["work_items"][issue["id"]] = issue
+
+    _call_import_holistic_issues(
+        {"issues": [], "assessments": {}},
+        state,
+        "python",
+        project_root=root,
+    )
+
+    record = state["work_items"]["smells::gone.py::dead"]
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "file_deleted"
+    assert "no longer exists" in record["note"]
+
+
+def test_holistic_import_probes_the_runtime_root_not_the_caller_root(set_project_root):
+    """Stored file fields are runtime-root-relative; the probe must use it.
+
+    A caller-supplied import root may differ from the tree the finding paths
+    live in. Probing the caller root would mark a live file ``file_deleted`` —
+    a verified resolution kind, silently exempting it from the strict score.
+    """
+    from amussis.tests.state.test_state import _make_raw_issue
+
+    root = set_project_root
+    (root / "alive.py").write_text("x = 1\n", encoding="utf-8")
+    foreign = root / "elsewhere"
+    foreign.mkdir()
+    state = empty_state()
+    issue = _make_raw_issue(
+        "smells::alive.py::live",
+        detector="smells",
+        file="alive.py",
+        lang="python",
+    )
+    state["work_items"][issue["id"]] = issue
+
+    _call_import_holistic_issues(
+        {"issues": [], "assessments": {}},
+        state,
+        "python",
+        project_root=foreign,
+    )
+
+    record = state["work_items"]["smells::alive.py::live"]
+    assert record["status"] == "open"
+    assert record.get("resolution_kind") is None
+
+
 class TestHolisticConstants:
     def test_fifteen_dimensions(self):
         assert len(DIMENSIONS) == 20

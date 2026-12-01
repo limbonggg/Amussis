@@ -303,6 +303,7 @@ def verify_disappeared(
     zone_map=None,
     confirmed_detectors: set[str] | None = None,
     semantic_correction_ids: set[str] | None = None,
+    import_merge: bool = False,
 ) -> tuple[int, int, int, set[str]]:
     """Update scan corroboration for issues absent from scan.
 
@@ -311,7 +312,11 @@ def verify_disappeared(
     exclusion now covers (see ``_attest_stranded_scan_exclusions``); those do
     not count toward ``resolved_count``. Queue-tracked work stays
     user-controlled unless the detector is known to
-    have run in the current scan or the source file no longer exists. Manually
+    have run in the current scan or the source file no longer exists — the
+    deletion probe is checked before the suspect wall, because it is direct
+    tree evidence rather than a detector-output claim. A scan merge probes
+    every origin; an import merge (``import_merge``) leaves review records to
+    the import door's own disposition. Manually
     resolved items can be marked as scan-verified when they remain absent
     from a detector confirmed to have run in this scan — but only for files the
     scan actually covered. A narrowed ``scan_path`` that excludes the file
@@ -338,6 +343,44 @@ def verify_disappeared(
         if lang and previous.get("lang") and previous["lang"] != lang:
             skipped_other_lang += 1
             continue
+
+        # Deletion evidence precedes the suspect wall. The suspect guard blocks
+        # *absence inference* — a detector that did not run proves nothing by
+        # staying silent. An os.path.exists probe is not absence inference: it
+        # is a tree fact checkable without reading any code, and a file that no
+        # longer exists cannot yield its finding again. Skipped slow phases
+        # (``--skip-slow``) and phases that crashed without a coverage record
+        # must not turn a deleted file's finding into an unmarked permanent
+        # open record. Deletion also outranks the narrowed-scope and exclusion
+        # views below: those guard claims about scan coverage, and a gone file
+        # is out of every scope.
+        #
+        # Import merges leave review records alone: their disposition belongs
+        # to the import door (``preserve_open_issue_ids``,
+        # ``auto_resolve_review_issues``, stale-holistic bookkeeping), so an
+        # import never resolves user-held review work through this probe. A
+        # scan merge probes every origin: a file that no longer exists cannot
+        # yield its finding again for any detector.
+        if (
+            previous_status == "open"
+            and project_root
+            and not (import_merge and is_import_only_issue(previous))
+        ):
+            early_file_path = previous.get("file", "")
+            if (
+                early_file_path
+                and early_file_path != "."
+                and not os.path.exists(
+                    os.path.join(project_root, early_file_path)
+                )
+            ):
+                previous["status"] = "auto_resolved"
+                previous["resolved_at"] = now
+                previous["resolution_kind"] = "file_deleted"
+                previous["note"] = "Auto-resolved: source file no longer exists"
+                resolved_detectors.add(previous.get("detector", "unknown"))
+                resolved += 1
+                continue
 
         if previous.get("detector", "unknown") in suspect_detectors:
             continue
@@ -387,11 +430,6 @@ def verify_disappeared(
 
         if previous_status == "open":
             file_path = previous.get("file", "")
-            file_deleted = False
-            if project_root and file_path and file_path != ".":
-                file_deleted = not os.path.exists(
-                    os.path.join(project_root, file_path)
-                )
             detector = previous.get("detector", "")
             if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
                 previous["status"] = "auto_resolved"
@@ -399,14 +437,6 @@ def verify_disappeared(
                 previous["resolution_kind"] = "zone_policy"
                 previous["note"] = f"Auto-resolved: zone policy now skips {detector} for this file"
                 resolved_detectors.add(detector or "unknown")
-                resolved += 1
-                continue
-            if file_deleted:
-                previous["status"] = "auto_resolved"
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "file_deleted"
-                previous["note"] = "Auto-resolved: source file no longer exists"
-                resolved_detectors.add(previous.get("detector", "unknown"))
                 resolved += 1
                 continue
             if detector and confirmed_detectors is not None and detector in confirmed_detectors:
