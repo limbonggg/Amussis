@@ -159,8 +159,8 @@ not real.
 
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
-| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 114 bypass pairs |
-| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 278 bypass pairs |
+| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 106 bypass pairs |
+| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 220 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
 `facade_lint.py --check` prints the current count beside each one and fails on
