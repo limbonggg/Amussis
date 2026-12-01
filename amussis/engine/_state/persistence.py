@@ -24,9 +24,15 @@ __all__ = [
     "state_dir_anchor",
 ]
 
+from amussis.base.discovery.backup_rotation import (
+    QuarantineMessages,
+    atomic_backup,
+    backup_path,
+    parses_as_json_object,
+    quarantine_copy_best_effort,
+    take_backup_once,
+)
 from amussis.base.discovery.file_paths import (
-    atomic_write_bytes,
-    quarantine_copy,
     quarantine_path,
     safe_write_text,
 )
@@ -67,6 +73,11 @@ from amussis.engine._state.schema import (
 )
 
 logger = logging.getLogger(__name__)
+
+_QUARANTINE_MESSAGES = QuarantineMessages(
+    failure="Could not preserve a pre-repair copy of {path}: {exc}",
+    preserved="Preserved pre-repair state at {target}",
+)
 
 _STATE_FILE_SENTINEL = object()
 STATE_FILE = _STATE_FILE_SENTINEL
@@ -318,8 +329,7 @@ def _quarantine_copy(state_path: Path) -> Path | None:
     does not own -- the bytes are preserved, the file stays where it is.
 
     The name, the no-follow write and the byte-identical reuse are the shared
-    quarantine core (:func:`file_paths.quarantine_copy`), the same one the plan
-    and config layers use, so one glob finds every archive the tool has kept.
+    quarantine core's job, so one glob finds every archive the tool has kept.
     What stays here is this layer's error contract: a preservation that fails is
     logged and reported as ``None``, never raised, because the caller is
     mid-repair and has to hand back a usable document either way.  The WARNING
@@ -327,16 +337,9 @@ def _quarantine_copy(state_path: Path) -> Path | None:
     the caller reports the repair to stderr each time it happens, so the log
     line stays in step with what the user sees.
     """
-    try:
-        target = quarantine_copy(state_path)
-    except OSError as exc:
-        _log_best_effort(
-            logging.ERROR,
-            f"Could not preserve a pre-repair copy of {state_path}: {exc}",
-        )
-        return None
-    _log_best_effort(logging.WARNING, f"Preserved pre-repair state at {target}")
-    return target
+    return quarantine_copy_best_effort(
+        state_path, messages=_QUARANTINE_MESSAGES, logger=logger
+    )
 
 
 def _quarantine_rename(state_path: Path) -> Path | None:
@@ -530,7 +533,7 @@ def load_state(path: Path | None = None) -> StateModel:
     try:
         data = _load_json(state_path)
     except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
-        backup = state_path.with_suffix(".json.bak")
+        backup = backup_path(state_path)
         normalized_backup: StateModel | None = None
         if backup.exists():
             _log_best_effort(
@@ -642,54 +645,26 @@ def _resolve_integrity_target(
     return _coerce_integrity_target(integrity.get("target_score"))
 
 
-def _backup_path(state_path: Path) -> Path:
-    return state_path.with_suffix(".json.bak")
-
-
 def _parses_as_state_document(data: bytes) -> bool:
-    """True when ``data`` is a JSON object, the root a state file must have."""
-    try:
-        parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    return isinstance(parsed, dict)
+    """True when ``data`` is a JSON object, the root a state file must have.
+
+    The rule itself is the shared JSON-object check, in the leaf module both
+    layers can import: ``_state.persistence`` imports ``plan_state`` (which
+    re-exports ``_plan.persistence``), so the two layers cannot import each
+    other's persistence code.  Both guards must agree on what counts as
+    promotable.
+    """
+    return parses_as_json_object(data)
+
 
 def _atomic_backup(state_path: Path, backup: Path) -> bool:
-    """Write the backup via temp+fsync+rename; return whether it was written.
+    """Write the backup via temp+fsync+rename; report whether it was written.
 
-    ``shutil.copy2`` truncated the destination before writing, so a crash
-    mid-copy destroyed the previous good backup and replaced it with a partial
-    one. The backup is the recovery path for the primary file; it must be at
-    least as atomic as the primary.
-
-    Returns ``False`` without touching ``backup`` when the primary does not
-    parse: promoting a corrupt document would overwrite the only good copy,
-    which is exactly the state a recovery is trying to escape.
-
-    ``atomic_write_bytes`` supplies the temp file (unique per writer) and the
-    rename; that primitive's docstring records why a fixed temp name was unsafe.
-
-    ``OSError`` propagates: a rotation that failed mid-flight (unreadable
-    primary, backup that cannot be replaced — a directory occupying the name,
-    permissions, disk full) must abort the surrounding save. Only the
-    unparseable-primary case below is a deliberate refusal. Fail-closed is
-    decided once, in :func:`_take_backup_once`.
+    ``OSError`` propagates: a rotation that failed mid-flight must abort the
+    surrounding save.  Only the unparseable-primary case is a deliberate
+    refusal; the fail-closed decision is made once, in :func:`_take_backup_once`.
     """
-    data = state_path.read_bytes()
-    if not _parses_as_state_document(data):
-        return False
-    atomic_write_bytes(backup, data)
-    return True
-
-
-def _backup_is_current(state_path: Path, backup: Path) -> bool:
-    """True when the backup already holds exactly the current state bytes."""
-    try:
-        if backup.stat().st_size != state_path.stat().st_size:
-            return False
-        return backup.read_bytes() == state_path.read_bytes()
-    except OSError:
-        return False
+    return atomic_backup(state_path, backup, parses=_parses_as_state_document)
 
 
 def _take_backup_once(state_path: Path) -> bool:
@@ -708,19 +683,14 @@ def _take_backup_once(state_path: Path) -> bool:
     promoting it would overwrite the only good copy, which is exactly the
     state a recovery is trying to escape.
     """
-    backup = _backup_path(state_path)
-    if _backup_is_current(state_path, backup):
-        return False
-    promoted = _atomic_backup(state_path, backup)
-    if not promoted:
-        _quarantine_copy(state_path)
-        logger.warning(
-            "Refusing to rotate state backup %s: %s is not a parseable state document",
-            backup,
-            state_path,
-        )
-        return False
-    return True
+    return take_backup_once(
+        state_path,
+        backup_path(state_path),
+        parses=_parses_as_state_document,
+        label="state",
+        messages=_QUARANTINE_MESSAGES,
+        logger=logger,
+    )
 
 
 def _serialize_state(
