@@ -791,7 +791,10 @@ def test_expired_override_report_names_the_dimensions(tmp_path, capsys):
 
 
 def _stranded_billing_state(tmp_path: Path) -> tuple[Path, dict, str]:
-    """A persisted state whose only work item sits on a billing file."""
+    """A persisted state whose only work item sits on a real billing file."""
+    ledger = tmp_path / "billing" / "ledger.py"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text("VALUE = 1\n", encoding="utf-8")
     state_path = tmp_path / "state.json"
     state = state_mod.empty_state()
     issue = state_mod.make_issue(

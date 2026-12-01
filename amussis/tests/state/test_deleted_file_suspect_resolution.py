@@ -159,3 +159,168 @@ def test_scan_merge_resolves_deleted_review_finding(tmp_path):
     assert diff["auto_resolved"] == 1
     assert record["status"] == "auto_resolved"
     assert record["resolution_kind"] == "file_deleted"
+
+def test_exclusion_outranks_deletion(tmp_path):
+    """An excluded file's record belongs to the exclusion narrative.
+
+    ``_attest_stranded_scan_exclusions`` promotes only ``scan_excluded``, so a
+    ``file_deleted`` stamp would permanently break the operator's later
+    attestation and silently exempt a record strict still charges.
+    """
+    state = empty_state()
+    _add(state, "smells::gone.py::dead", "smells", file="gone.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            exclude=("gone.py",),
+        ),
+    )
+
+    record = state["work_items"]["smells::gone.py::dead"]
+    assert diff["auto_resolved"] == 1
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "scan_excluded"
+
+def test_attested_exclusion_outranks_deletion(tmp_path):
+    """An attested exclusion stamps the verified kind, never ``file_deleted``."""
+    state = empty_state()
+    _add(state, "smells::gone.py::dead", "smells", file="gone.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            exclude=("gone.py",),
+            attested_excludes=("gone.py",),
+        ),
+    )
+
+    record = state["work_items"]["smells::gone.py::dead"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "excluded"
+
+def test_exclusion_stamps_a_suspect_detector(tmp_path):
+    """Operator disposition outranks absence inference: the exclusion explains it."""
+    (tmp_path / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    state = empty_state()
+    _add(state, "dupes::keep.py::dup", "dupes", file="keep.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            exclude=("keep.py",),
+        ),
+    )
+
+    record = state["work_items"]["dupes::keep.py::dup"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "scan_excluded"
+
+def test_deleted_file_outranks_narrowed_scope(tmp_path):
+    """A gone file is out of every scope: deletion, not a scope disposition."""
+    state = empty_state()
+    _add(state, "smells::gone.py::dead", "smells", file="gone.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            scan_path="src",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+        ),
+    )
+
+    record = state["work_items"]["smells::gone.py::dead"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "file_deleted"
+
+def test_deleted_file_outranks_zone_policy(tmp_path):
+    """A zone policy about where live code belongs is moot once the file is gone."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    zone_map = FileZoneMap(["gone.py"], [], overrides={"gone.py": "config"})
+    state = empty_state()
+    _add(state, "smells::gone.py::dead", "smells", file="gone.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            zone_map=zone_map,
+        ),
+    )
+
+    record = state["work_items"]["smells::gone.py::dead"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "file_deleted"
+
+def test_zone_policy_still_applies_to_a_live_file(tmp_path):
+    """The reorder must not disable zone-policy resolution for existing files."""
+    from amussis.engine.contracts.zones import FileZoneMap
+
+    (tmp_path / "live.py").write_text("x = 1\n", encoding="utf-8")
+    zone_map = FileZoneMap(["live.py"], [], overrides={"live.py": "config"})
+    state = empty_state()
+    _add(state, "smells::live.py::debt", "smells", file="live.py")
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            zone_map=zone_map,
+        ),
+    )
+
+    record = state["work_items"]["smells::live.py::debt"]
+    assert diff["auto_resolved"] == 1
+    assert record["resolution_kind"] == "zone_policy"
+
+def test_import_only_record_on_excluded_deleted_file_resolves_via_the_scan_door(
+    tmp_path,
+):
+    """The import shield blocks scan-time exclusions, not deletion evidence.
+
+    Exclusions are a scan-scope disposition and must not auto-resolve
+    user-held review work, so an import-origin record skips the exclusion
+    stamp. The deletion probe is a tree fact the scan door may still use: a
+    file that no longer exists cannot yield the review finding again.
+    """
+    state = empty_state()
+    issue = _add(state, "review::gone.py::naming", "review", file="gone.py")
+    issue["origin"] = "review_import"
+
+    diff = merge_scan(
+        state,
+        [],
+        MergeScanOptions(
+            lang="python",
+            potentials={"smells": 3},
+            project_root=str(tmp_path),
+            exclude=("gone.py",),
+        ),
+    )
+
+    record = state["work_items"]["review::gone.py::naming"]
+    assert diff["auto_resolved"] == 1
+    assert record["status"] == "auto_resolved"
+    assert record["resolution_kind"] == "file_deleted"

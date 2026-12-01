@@ -312,9 +312,15 @@ def verify_disappeared(
     exclusion now covers (see ``_attest_stranded_scan_exclusions``); those do
     not count toward ``resolved_count``. Queue-tracked work stays
     user-controlled unless the detector is known to
-    have run in the current scan or the source file no longer exists — the
-    deletion probe is checked before the suspect wall, because it is direct
-    tree evidence rather than a detector-output claim. A scan merge probes
+    have run in the current scan or the source file no longer exists.
+    Precedence is operator disposition > tree evidence > absence inference:
+    an excluded mechanical record is stamped by the exclusion branch (feeding
+    the ``scan_excluded`` -> ``excluded`` attestation chain) while
+    import-origin records stay with the import door and fall through to the
+    deletion probe, a deleted file's record resolves as ``file_deleted``
+    before the suspect wall and before narrowed-scope/zone-policy
+    dispositions, and only records whose file still exists fall through to the
+    suspect guard. A scan merge probes
     every origin; an import merge (``import_merge``) leaves review records to
     the import door's own disposition. Manually
     resolved items can be marked as scan-verified when they remain absent
@@ -344,16 +350,56 @@ def verify_disappeared(
             skipped_other_lang += 1
             continue
 
-        # Deletion evidence precedes the suspect wall. The suspect guard blocks
+        # Operator disposition outranks everything for mechanical records: an
+        # excluded file is out of scan scope, so its finding's lifecycle
+        # belongs to the exclusion narrative — ``scan_excluded`` (strict still
+        # charges it) until an attested ``amussis exclude`` promotes it to
+        # ``excluded``. Claiming such a record as ``file_deleted`` would
+        # permanently break that promotion chain:
+        # ``_attest_stranded_scan_exclusions`` promotes only ``scan_excluded``.
+        #
+        # Import-origin records are exempt: their disposition belongs to the
+        # import door, and a scan-time exclusion must not auto-resolve
+        # user-held review work. They fall through to the deletion probe (a
+        # scan merge still resolves a gone file) and the suspect guard.
+        if (
+            previous_status == "open"
+            and not is_import_only_issue(previous)
+            and exclude
+            and any(matches_exclusion(previous["file"], ex) for ex in exclude)
+        ):
+            attested = any(
+                matches_exclusion(previous["file"], ex)
+                for ex in attested_excludes
+            )
+            previous["status"] = "auto_resolved"
+            previous["resolved_at"] = now
+            previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
+            previous["note"] = (
+                "Auto-resolved: file excluded from scan scope"
+                if attested
+                else "Auto-resolved: file excluded from scan scope "
+                "(scan-time exclude, not attested)"
+            )
+            resolved_detectors.add(previous.get("detector", "unknown"))
+            resolved += 1
+            continue
+
+        # Deletion evidence follows the operator-exclusion stamp (mechanical
+        # records only) and precedes the suspect wall. The suspect guard blocks
         # *absence inference* — a detector that did not run proves nothing by
         # staying silent. An os.path.exists probe is not absence inference: it
         # is a tree fact checkable without reading any code, and a file that no
         # longer exists cannot yield its finding again. Skipped slow phases
         # (``--skip-slow``) and phases that crashed without a coverage record
         # must not turn a deleted file's finding into an unmarked permanent
-        # open record. Deletion also outranks the narrowed-scope and exclusion
-        # views below: those guard claims about scan coverage, and a gone file
-        # is out of every scope.
+        # open record.
+        #
+        # Deletion also outranks the narrowed-scope and zone-policy
+        # dispositions below: a gone file is out of every scope, and a zone
+        # policy about where live code belongs is moot once the file is gone.
+        # Exclusion is different — it is an operator disposition with its own
+        # promotion chain, which is why it runs first.
         #
         # Import merges leave review records alone: their disposition belongs
         # to the import door (``preserve_open_issue_ids``,
@@ -409,6 +455,10 @@ def verify_disappeared(
                         resolved_out_of_scope += 1
                 continue
 
+        # Non-open records (and the force-resolve case) still reach the
+        # exclusion guard here, after the narrowed-scope branch has had its
+        # chance to attest ``scan_out_of_scope``. An excluded file must never
+        # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
         if exclude and any(matches_exclusion(previous["file"], ex) for ex in exclude):
             if previous_status == "open":
                 attested = any(

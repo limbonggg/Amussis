@@ -250,3 +250,35 @@ def test_stale_attestation_log_row_alone_does_not_grant_the_exemption():
         "smells", state["work_items"], 1
     )["strict"]
     assert failing == 1
+
+
+def test_non_open_excluded_record_outside_scope_keeps_the_scope_attestation():
+    """The exclusion shortcut for open records must not swallow scope evidence.
+
+    A manually resolved record on an excluded file outside a narrowed
+    ``scan_path`` still receives ``scan_out_of_scope``: the exclusive
+    exclusion branch only owns open records.
+    """
+    issue = _make_raw_issue(
+        "i1", detector="smells", file="billing/ledger.py", status="fixed"
+    )
+    existing = {"i1": issue}
+
+    result = verify_disappeared(
+        existing,
+        set(),
+        set(),
+        _AFTER_SCOPE_CHANGE,
+        lang="python",
+        scan_path="src",
+        exclude=_EXCLUDE,
+        project_root=None,
+        zone_map=None,
+        confirmed_detectors={"smells"},
+        semantic_correction_ids=set(),
+    )
+
+    assert result[2] == 1
+    assert issue["status"] == "fixed"
+    assert issue["resolution_kind"] == "scan_out_of_scope"
+    assert issue["resolution_attestation"].get("scan_verified") is not True

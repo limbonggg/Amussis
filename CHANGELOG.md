@@ -20,7 +20,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   findings `file_deleted` without fabricating scan metadata; queue references
   to them are superseded the same way a scan supersedes them. Import merges
   keep review records on their own disposition path, so an import never
-  resolves user-held review work through this probe.
+  resolves user-held review work through this probe. Operator exclusions
+  outrank that deletion evidence: a scan-time or attested exclusion stamps a
+  mechanical record `scan_excluded`/`excluded` (strict still charges the
+  un-attested kind) even when its detector did not run, and import-origin
+  review records stay on the import door's disposition so a scan-time
+  exclusion never auto-resolves user-held review work.
 
 - Go dependency analysis: file-level dependency graphs built from `go.mod`
   module paths and intra-module import resolution (all files of an imported

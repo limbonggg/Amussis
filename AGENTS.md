@@ -108,13 +108,18 @@ Invariants you must not break:
 
 - `merge_scan` is scoped by `lang` + `scan_path`; disappearances are held
   behind the **suspect guard** unless the detector demonstrably ran
-  (`--force-resolve` bypasses). Direct tree evidence outranks the guard for
-  open findings: a source file that no longer exists resolves as
-  `file_deleted` even when its detector is suspect, and the scan command
-  reconciles `state-<lang>.json` files whose language has no sources left
-  (the merge runs with no `potentials`, so absence alone still cannot
-  resolve anything). Scan merges resolve every origin; import merges leave
-  review records to the import gate's own disposition.
+  (`--force-resolve` bypasses). Precedence for open findings is operator
+  disposition > tree evidence > absence inference: a scan-time exclusion
+  stamps mechanical records `scan_excluded` (strict still charges them until
+  an attested `amussis exclude` promotes them to `excluded`) even when their
+  detector is suspect, while import-origin records stay with the import door
+  and fall through to the deletion probe. Direct tree evidence outranks the
+  guard: a source file that no longer exists resolves as `file_deleted` even
+  when its detector is suspect, and the scan command reconciles
+  `state-<lang>.json` files whose language has no sources left (the merge
+  runs with no `potentials`, so absence alone still cannot resolve anything).
+  Scan merges resolve every origin; import merges leave review records to the
+  import gate's own disposition.
 - State persistence calls scoring, never the reverse.
 - **Completion authority:** only explicit user actions (`plan resolve`,
   `plan skip --permanent`, `plan reopen`) complete queue items. Scans and
