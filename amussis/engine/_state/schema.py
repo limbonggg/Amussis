@@ -308,15 +308,13 @@ def _normalize_scan_metadata(state: StateModel | dict[str, Any]) -> None:
     state["scan_metadata"] = normalized
 
 
-def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | None = None) -> None:
-    """Normalize loose/legacy state payloads to a valid base shape in-place.
+def _seed_state_defaults_and_version(state: StateModel | dict[str, Any]) -> None:
+    """Install every absent ``empty_state`` key, then coerce unversioned payloads to v1.
 
-    ``report``, when supplied, collects every field this function silently
-    coerces or drops so the caller can tell the user what happened. Coercion
-    without a report is how "your history is gone" became invisible.
+    Unversioned payloads are treated as v1 and handed to the migration ladder;
+    the version field must NOT be stamped ``CURRENT_VERSION`` over an older
+    number — that is what made the version field meaningless.
     """
-    migrate_state_keys(state)
-
     mutable_state = cast(dict[str, Any], state)
     for key, value in empty_state().items():
         mutable_state.setdefault(key, value)
@@ -324,6 +322,18 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
     if not isinstance(version, int) or isinstance(version, bool):
         mutable_state["version"] = 1
 
+
+def _repair_declared_containers(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Replace declared top-level containers persisted with a wrong shape.
+
+    ``work_items`` falls back to the legacy ``issues`` mapping when its own
+    shape is wrong, then ``work_items`` becomes the canonical storage with the
+    in-memory ``issues`` alias pointing at it. The other declared containers
+    are replaced with their empty shape, and every replacement is reported so
+    the repair report quarantines and warns.
+    """
     if not isinstance(state.get("work_items"), dict):
         raw_work_items = state.get("work_items")
         if report is not None:
@@ -351,6 +361,18 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
             if report is not None:
                 report.replaced[key] = discarded_shape(state.get(key))
             state[key] = {}
+
+
+def _repair_optional_collections(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Coerce optional collections that are present but carry a wrong shape.
+
+    Optional keys ``empty_state`` does not declare are only coerced when
+    present-but-wrong — a persisted ``null``/``5``/``[]`` survives defaulting
+    and the first ``.items()``/``.get()`` reader raises ``AttributeError`` on
+    a repairable shape error. An absent key stays absent.
+    """
     for optional_mapping_key in (
         "subjective_assessments",
         "dimension_scores",
@@ -383,9 +405,104 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
                 state.get("attestation_log")
             )
         state["attestation_log"] = []
-    _normalize_ignore_integrity(state, report)
-    _normalize_scan_metadata(state)
 
+
+def _apply_work_item_semantics(
+    issue: dict[str, Any], issue_id: str, report: RepairReport | None
+) -> None:
+    """Run the semantics normalizer, reporting the kind/origin changes it made.
+
+    ``raw_kind``/``raw_origin`` are captured before the normalizer runs, so a
+    value it defaults is never reported as a fix.
+    """
+    raw_kind = issue.get("work_item_kind", issue.get("issue_kind"))
+    raw_origin = issue.get("origin")
+    ensure_work_item_semantics(issue)
+    if report is not None:
+        if raw_kind is not None and raw_kind != issue["work_item_kind"]:
+            report.fields_fixed.append((str(issue_id), "work_item_kind"))
+        if raw_origin is not None and raw_origin != issue["origin"]:
+            report.fields_fixed.append((str(issue_id), "origin"))
+
+
+def _repair_work_item_shaped_fields(
+    issue: dict[str, Any], issue_id: str, report: RepairReport | None
+) -> None:
+    """Repair fields whose persisted shape can break their readers.
+
+    ``detail`` is a persisted mapping read via ``.get()`` all over the app; a
+    non-dict value crashes every one of those readers. A string is the legacy
+    suggestion form ``_normalize_issue_detail`` already understands — its text
+    is preserved instead of discarded. ``resolution_attestation`` and
+    ``wontfix_snapshot`` are simply dropped when they are not mappings.
+    """
+    issue.setdefault("detail", {})
+    if not isinstance(issue["detail"], dict):
+        raw_detail = issue["detail"]
+        if isinstance(raw_detail, str):
+            issue["detail"] = {"suggestion": raw_detail}
+        else:
+            issue["detail"] = {}
+            if report is not None:
+                report.fields_fixed.append((str(issue_id), "detail"))
+    raw_attestation = issue.get("resolution_attestation")
+    if raw_attestation is not None and not isinstance(raw_attestation, dict):
+        issue.pop("resolution_attestation", None)
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "resolution_attestation"))
+    raw_snapshot = issue.get("wontfix_snapshot")
+    if raw_snapshot is not None and not isinstance(raw_snapshot, dict):
+        issue.pop("wontfix_snapshot", None)
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "wontfix_snapshot"))
+
+
+def _normalize_work_item(
+    issue: dict[str, Any],
+    issue_id: str,
+    state: StateModel | dict[str, Any],
+    report: RepairReport | None,
+) -> None:
+    """Apply the per-item field defaults and repairs to one work item in place."""
+    issue.setdefault("id", issue_id)
+    issue.setdefault("detector", "unknown")
+    _apply_work_item_semantics(issue, issue_id, report)
+
+    issue.setdefault("file", "")
+    issue.setdefault("tier", 3)
+    issue.setdefault("confidence", "low")
+    issue.setdefault("summary", "")
+    _repair_work_item_shaped_fields(issue, issue_id, report)
+
+    issue.setdefault("status", Status.OPEN)
+    raw_status = issue.get("status")
+    issue["status"] = canonical_issue_status(
+        issue.get("status"),
+        default=Status.OPEN,
+    )
+    if report is not None and raw_status is not None and raw_status != issue["status"]:
+        report.fields_fixed.append((str(issue_id), "status"))
+    issue.setdefault("note", None)
+    issue.setdefault("first_seen", state.get("created") or utc_now())
+    issue.setdefault("last_seen", issue["first_seen"])
+    issue.setdefault("resolved_at", None)
+    raw_reopen_count = issue.get("reopen_count", 0)
+    issue["reopen_count"] = _as_non_negative_int(raw_reopen_count, default=0)
+    if (
+        report is not None
+        and raw_reopen_count is not None
+        and raw_reopen_count != issue["reopen_count"]
+    ):
+        report.fields_fixed.append((str(issue_id), "reopen_count"))
+    issue.setdefault("suppressed", False)
+    issue.setdefault("suppressed_at", None)
+    issue.setdefault("suppression_pattern", None)
+
+
+def _normalize_work_items(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Normalize every work item in place; drop entries that are not objects."""
     all_issues = state["work_items"]
     to_remove: list[str] = []
     for issue_id, issue in all_issues.items():
@@ -394,69 +511,37 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
             if report is not None:
                 report.dropped[str(issue_id)] = ["not an object"]
             continue
-
-        issue.setdefault("id", issue_id)
-        issue.setdefault("detector", "unknown")
-
-        raw_kind = issue.get("work_item_kind", issue.get("issue_kind"))
-        raw_origin = issue.get("origin")
-        ensure_work_item_semantics(issue)
-        if report is not None:
-            if raw_kind is not None and raw_kind != issue["work_item_kind"]:
-                report.fields_fixed.append((str(issue_id), "work_item_kind"))
-            if raw_origin is not None and raw_origin != issue["origin"]:
-                report.fields_fixed.append((str(issue_id), "origin"))
-
-        issue.setdefault("file", "")
-        issue.setdefault("tier", 3)
-        issue.setdefault("confidence", "low")
-        issue.setdefault("summary", "")
-        issue.setdefault("detail", {})
-        if not isinstance(issue["detail"], dict):
-            raw_detail = issue["detail"]
-            if isinstance(raw_detail, str):
-                issue["detail"] = {"suggestion": raw_detail}
-            else:
-                issue["detail"] = {}
-                if report is not None:
-                    report.fields_fixed.append((str(issue_id), "detail"))
-        raw_attestation = issue.get("resolution_attestation")
-        if raw_attestation is not None and not isinstance(raw_attestation, dict):
-            issue.pop("resolution_attestation", None)
-            if report is not None:
-                report.fields_fixed.append((str(issue_id), "resolution_attestation"))
-        raw_snapshot = issue.get("wontfix_snapshot")
-        if raw_snapshot is not None and not isinstance(raw_snapshot, dict):
-            issue.pop("wontfix_snapshot", None)
-            if report is not None:
-                report.fields_fixed.append((str(issue_id), "wontfix_snapshot"))
-        issue.setdefault("status", Status.OPEN)
-        raw_status = issue.get("status")
-        issue["status"] = canonical_issue_status(
-            issue.get("status"),
-            default=Status.OPEN,
-        )
-        if report is not None and raw_status is not None and raw_status != issue["status"]:
-            report.fields_fixed.append((str(issue_id), "status"))
-        issue.setdefault("note", None)
-        issue.setdefault("first_seen", state.get("created") or utc_now())
-        issue.setdefault("last_seen", issue["first_seen"])
-        issue.setdefault("resolved_at", None)
-        raw_reopen_count = issue.get("reopen_count", 0)
-        issue["reopen_count"] = _as_non_negative_int(raw_reopen_count, default=0)
-        if (
-            report is not None
-            and raw_reopen_count is not None
-            and raw_reopen_count != issue["reopen_count"]
-        ):
-            report.fields_fixed.append((str(issue_id), "reopen_count"))
-        issue.setdefault("suppressed", False)
-        issue.setdefault("suppressed_at", None)
-        issue.setdefault("suppression_pattern", None)
-
+        _normalize_work_item(issue, issue_id, state, report)
     for issue_id in to_remove:
         all_issues.pop(issue_id, None)
 
+
+def _repair_history_entry_fields(
+    entry: dict,
+    entry_index: int,
+    report: RepairReport | None,
+) -> None:
+    """Coerce one entry's optional mapping fields to their declared shapes."""
+    integrity = entry.get("subjective_integrity")
+    if integrity is not None and not isinstance(integrity, dict):
+        entry["subjective_integrity"] = None
+        if report is not None:
+            report.fields_fixed.append(
+                (f"scan_history[{entry_index}]", "subjective_integrity")
+            )
+    history_scores = entry.get("dimension_scores")
+    if history_scores is not None and not isinstance(history_scores, dict):
+        entry["dimension_scores"] = {}
+        if report is not None:
+            report.fields_fixed.append(
+                (f"scan_history[{entry_index}]", "dimension_scores")
+            )
+
+
+def _normalize_scan_history(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Drop non-object history entries, then repair per-entry mapping fields."""
     clean_history: list[dict] = []
     dropped_history = 0
     for entry in state["scan_history"]:
@@ -472,23 +557,30 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
         state["scan_history"] = clean_history
 
     for entry_index, entry in enumerate(state["scan_history"]):
-        integrity = entry.get("subjective_integrity")
-        if integrity is not None and not isinstance(integrity, dict):
-            entry["subjective_integrity"] = None
-            if report is not None:
-                report.fields_fixed.append(
-                    (f"scan_history[{entry_index}]", "subjective_integrity")
-                )
-        history_scores = entry.get("dimension_scores")
-        if history_scores is not None and not isinstance(history_scores, dict):
-            entry["dimension_scores"] = {}
-            if report is not None:
-                report.fields_fixed.append(
-                    (f"scan_history[{entry_index}]", "dimension_scores")
-                )
+        _repair_history_entry_fields(entry, entry_index, report)
 
+
+def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | None = None) -> None:
+    """Normalize loose/legacy state payloads to a valid base shape in-place.
+
+    ``report``, when supplied, collects every field this function silently
+    coerces or drops so the caller can tell the user what happened. Coercion
+    without a report is how "your history is gone" became invisible.
+
+    Stage order is load-bearing: key migration first, then ``empty_state``
+    seeding (later stages read the guaranteed ``created``/``last_scan``
+    fields), then the container shape repairs guarantee the ``work_items``/
+    ``scan_history`` collections the per-item and per-entry stages iterate.
+    """
+    migrate_state_keys(state)
+    _seed_state_defaults_and_version(state)
+    _repair_declared_containers(state, report)
+    _repair_optional_collections(state, report)
+    _normalize_ignore_integrity(state, report)
+    _normalize_scan_metadata(state)
+    _normalize_work_items(state, report)
+    _normalize_scan_history(state, report)
     state["scan_count"] = _as_non_negative_int(state.get("scan_count", 0), default=0)
-    return None
 
 
 def validate_work_item(issue_id: str, issue: object) -> list[str]:
