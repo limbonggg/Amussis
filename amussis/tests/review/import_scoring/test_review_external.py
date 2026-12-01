@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from amussis.app.commands.review import external as external_mod
+from amussis.app.commands.review import external_submit as external_submit_mod
 from amussis.intelligence.review.runtime import paths as runtime_paths_mod
 from amussis.app.commands.review.prompt_sections import (
     render_scan_evidence_note,
@@ -151,9 +152,9 @@ def test_external_submit_canonicalizes_and_imports(tmp_path, monkeypatch, scan_a
         captured["kwargs"] = kwargs
 
     monkeypatch.setattr(runtime_paths_mod, "EXTERNAL_SESSION_ROOT", tmp_path / "sessions")
-    monkeypatch.setattr(external_mod, "do_import", _capture_import)
+    monkeypatch.setattr(external_submit_mod, "do_import", _capture_import)
     followup = MagicMock(return_value=0)
-    monkeypatch.setattr(external_mod, "run_followup_scan_or_raise", followup)
+    monkeypatch.setattr(external_submit_mod, "run_followup_scan_or_raise", followup)
 
     lang = MagicMock()
     lang.name = "python"
@@ -248,7 +249,7 @@ def test_external_submit_marks_submitted_and_scans_when_the_badge_fails(
     )
     monkeypatch.setenv("AMUSSIS_BADGE_PATH", "badge.png")
     followup = MagicMock(return_value=0)
-    monkeypatch.setattr(external_mod, "run_followup_scan_or_raise", followup)
+    monkeypatch.setattr(external_submit_mod, "run_followup_scan_or_raise", followup)
 
     lang = MagicMock()
     lang.name = "python"
@@ -305,8 +306,8 @@ def test_external_submit_dry_run_uses_validate_import(tmp_path, monkeypatch):
         calls["import"] += 1
 
     monkeypatch.setattr(runtime_paths_mod, "EXTERNAL_SESSION_ROOT", tmp_path / "sessions")
-    monkeypatch.setattr(external_mod, "do_validate_import", _capture_validate)
-    monkeypatch.setattr(external_mod, "do_import", _capture_import)
+    monkeypatch.setattr(external_submit_mod, "do_validate_import", _capture_validate)
+    monkeypatch.setattr(external_submit_mod, "do_import", _capture_import)
 
     lang = MagicMock()
     lang.name = "python"
