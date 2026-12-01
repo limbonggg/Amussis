@@ -630,3 +630,31 @@ def test_cppcheck_configuration_and_unused_symbols_are_not_security_findings():
         assert not security_mod._looks_security_finding("cppcheck", check_id, message)
     assert security_mod._looks_security_finding("cppcheck", "bufferAccessOutOfBounds", "Buffer access out of bounds: possible overflow")
     assert security_mod._looks_security_finding("cppcheck", "dangerousFunctionSystem", "Using system can be unsafe")
+
+
+def test_regex_fallback_ignores_calls_inside_strings_and_comments():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        'const char* advice = "use rand() for secrets or tokens";\n'
+        "/* never use rand() for secrets or tokens */\n"
+        'const char* note = "strcpy(dst, src) is unsafe";\n'
+        '/* system("rm -rf") is dangerous */\n'
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    assert entries == []
+
+
+def test_regex_fallback_still_flags_real_calls_with_context_anywhere():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "int session = rand() % 100; // weak secret nonce\n"
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+        "void g(const char *cmd) { system(cmd); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    kinds = {e.get("detail", {}).get("check_id") for e in entries}
+    assert "insecure_random" in kinds
+    assert "unsafe_c_string" in kinds
+    assert "command_injection" in kinds

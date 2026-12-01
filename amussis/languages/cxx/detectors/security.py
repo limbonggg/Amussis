@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.text_utils import mask_string_literals, strip_c_style_comments
 from amussis.engine.detectors.security import rules as security_detector_mod
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages._framework.base.types import (
@@ -45,9 +46,10 @@ _UNSAFE_C_STRING_RE = re.compile(
 
 
 
-_INSECURE_RANDOM_RE = re.compile(
-    r"\b(?:std::)?rand\s*\([^)]*\).*(?:token|password|secret|key|nonce|salt|otp)",
-    re.IGNORECASE,
+_INSECURE_RANDOM_CALL_RE = re.compile(r"\b(?:std::)?rand\s*\(")
+
+_SECURITY_CONTEXT_RE = re.compile(
+    r"(?:token|password|secret|key|nonce|salt|otp)", re.IGNORECASE
 )
 
 
@@ -83,12 +85,14 @@ def _make_security_entry(
 
 def _iter_regex_security_entries(filepath: str, content: str) -> list[dict]:
     entries: list[dict] = []
+    code_lines = mask_string_literals(strip_c_style_comments(content)).splitlines()
     for line_num, line in enumerate(content.splitlines(), 1):
         stripped = line.lstrip()
         if stripped.startswith("//"):
             continue
+        code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
 
-        if _COMMAND_INJECTION_RE.search(line):
+        if _COMMAND_INJECTION_RE.search(code_line):
             entries.append(
                 _make_security_entry(
                     filepath,
@@ -105,7 +109,7 @@ def _iter_regex_security_entries(filepath: str, content: str) -> list[dict]:
                 )
             )
 
-        if _UNSAFE_C_STRING_RE.search(line):
+        if _UNSAFE_C_STRING_RE.search(code_line):
             entries.append(
                 _make_security_entry(
                     filepath,
@@ -122,7 +126,7 @@ def _iter_regex_security_entries(filepath: str, content: str) -> list[dict]:
                 )
             )
 
-        if _INSECURE_RANDOM_RE.search(line):
+        if _INSECURE_RANDOM_CALL_RE.search(code_line) and _SECURITY_CONTEXT_RE.search(line):
             entries.append(
                 _make_security_entry(
                     filepath,
