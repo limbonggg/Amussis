@@ -10,6 +10,8 @@ from unittest.mock import patch
 import pytest
 
 import amussis.app.commands.review.batch.orchestrator as orchestrator_mod
+from amussis.app.commands.review.runner_opencode import run_opencode_batch
+from amussis.app.commands.runner.codex_batch import CodexBatchRunnerDeps, run_codex_batch
 import amussis.app.commands.review.runner_rovodev as runner_rovodev_mod
 from amussis.app.commands.review.runner_process_impl.types import _ExecutionResult
 
@@ -143,7 +145,7 @@ def test_run_rovodev_batch_recovers_timeout_from_stdout_payload(tmp_path: Path) 
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -186,7 +188,7 @@ def test_run_rovodev_batch_restores_valid_output_after_retry_failure(tmp_path: P
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -217,7 +219,7 @@ def test_select_batch_runner_dispatches_to_rovodev() -> None:
     )
     assert (
         orchestrator_mod._select_batch_runner("unknown")
-        is orchestrator_mod.run_codex_batch
+        is run_codex_batch
     )
 
 
@@ -263,5 +265,10 @@ def test_runner_missing_detection_recognises_acli(monkeypatch) -> None:
     ],
 )
 def test_select_batch_runner_table(runner: str, expected_attr: str) -> None:
+    expected = {
+        "run_codex_batch": run_codex_batch,
+        "run_opencode_batch": run_opencode_batch,
+        "run_rovodev_batch": runner_rovodev_mod.run_rovodev_batch,
+    }[expected_attr]
     selected = orchestrator_mod._select_batch_runner(runner)
-    assert selected is getattr(orchestrator_mod, expected_attr)
+    assert selected is expected

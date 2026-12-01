@@ -12,6 +12,9 @@ from amussis.app.commands.review.batch import execution_dry_run as dry_run_mod
 from amussis.app.commands.review.batch import execution_progress as progress_mod
 from amussis.app.commands.review.batch import execution_results as results_mod
 from amussis.app.commands.review.batch import orchestrator as orchestrator_mod
+from amussis.app.commands.review.batch import run_setup as run_setup_mod
+from amussis.app.commands.review.runner_opencode import run_opencode_batch
+from amussis.app.commands.runner.codex_batch import run_codex_batch
 from amussis.app.commands.review.runner_parallel import BatchProgressEvent
 from amussis.base.exception_sets import CommandError
 
@@ -487,7 +490,7 @@ def test_try_load_prepared_packet_accepts_matching_contract(tmp_path: Path, monk
             }
         )
     )
-    monkeypatch.setattr(orchestrator_mod, "query_file_path", lambda: query_path)
+    monkeypatch.setattr(run_setup_mod, "query_file_path", lambda: query_path)
 
     packet, mismatch = orchestrator_mod._try_load_prepared_packet(
         expected_contract=expected_contract
@@ -518,7 +521,7 @@ def test_try_load_prepared_packet_rejects_contract_mismatch(tmp_path: Path, monk
             }
         )
     )
-    monkeypatch.setattr(orchestrator_mod, "query_file_path", lambda: query_path)
+    monkeypatch.setattr(run_setup_mod, "query_file_path", lambda: query_path)
 
     packet, mismatch = orchestrator_mod._try_load_prepared_packet(
         expected_contract=expected_contract
@@ -552,7 +555,7 @@ def test_try_load_prepared_packet_rejects_state_scope_mismatch(
             }
         )
     )
-    monkeypatch.setattr(orchestrator_mod, "query_file_path", lambda: query_path)
+    monkeypatch.setattr(run_setup_mod, "query_file_path", lambda: query_path)
 
     packet, mismatch = orchestrator_mod._try_load_prepared_packet(
         expected_contract=expected_contract
@@ -575,7 +578,7 @@ def test_build_batch_run_deps_selects_opencode_runner(tmp_path: Path) -> None:
         project_root=tmp_path,
     )
 
-    assert deps.run_batch_fn.func is orchestrator_mod.run_opencode_batch
+    assert deps.run_batch_fn.func is run_opencode_batch
 
 
 def test_build_batch_run_deps_keeps_codex_runner_default(tmp_path: Path) -> None:
@@ -591,7 +594,7 @@ def test_build_batch_run_deps_keeps_codex_runner_default(tmp_path: Path) -> None
         project_root=tmp_path,
     )
 
-    assert deps.run_batch_fn.func is orchestrator_mod.run_codex_batch
+    assert deps.run_batch_fn.func is run_codex_batch
 def test_build_batch_run_deps_records_the_callers_popen_choice(tmp_path: Path) -> None:
     """Execution strategy is a caller decision, not an import-time sniff.
 

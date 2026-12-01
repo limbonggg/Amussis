@@ -458,14 +458,14 @@ class TestCmdReviewPrepareRunnerHelpers:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 return_value=[],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.collect_batch_results",
+                "amussis.app.commands.review.batch.run_setup.collect_batch_results",
                 return_value=(
                     [
                         {
@@ -479,11 +479,11 @@ class TestCmdReviewPrepareRunnerHelpers:
                 ),
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._merge_batch_results",
+                "amussis.app.commands.review.batch.run_setup._merge_batch_results",
                 return_value={"assessments": {}, "dimension_notes": {}, "issues": []},
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
+                "amussis.app.commands.review.batch.run_setup.run_followup_scan",
                 return_value=7,
             ),
         ):
@@ -713,11 +713,11 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=["high_level_elegance"],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 return_value=[],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.collect_batch_results",
+                "amussis.app.commands.review.batch.run_setup.collect_batch_results",
                 return_value=(
                     [
                         runner_parallel_mod.BatchResult(
@@ -732,7 +732,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 ),
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._merge_batch_results",
+                "amussis.app.commands.review.batch.run_setup._merge_batch_results",
                 return_value={
                     "assessments": {"high_level_elegance": 84.0},
                     "dimension_notes": {},
@@ -741,10 +741,10 @@ class TestCmdReviewPrepareRunnerHelpers:
                 },
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
+                "amussis.app.commands.review.batch.run_setup.run_followup_scan",
             ) as run_followup_scan,
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ) as do_import,
         ):
             do_run_batches(args, empty_state, lang, "fake_sp", config={})
@@ -805,7 +805,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 side_effect=KeyboardInterrupt,
             ),
         ):

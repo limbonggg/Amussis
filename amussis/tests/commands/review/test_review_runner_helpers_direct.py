@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import amussis.app.commands.review.batch.orchestrator as orchestrator_mod
+from amussis.app.commands.runner.codex_batch import CodexBatchRunnerDeps
 import amussis.app.commands.review.batch.prompt_template as prompt_template_mod
 import amussis.app.commands.review.runner_opencode as runner_opencode_mod
 import amussis.app.commands.review.runner_parallel as runner_helpers_mod
@@ -71,7 +72,7 @@ def test_execute_batches_parallel_validator_exception_returns_failed_index(tmp_p
             result=_ExecutionResult(code=0, stdout_text="", stderr_text=""),
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=30,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -257,7 +258,7 @@ def test_run_opencode_batch_recovers_fenced_stdout_payload(tmp_path: Path) -> No
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -311,7 +312,7 @@ def test_run_opencode_batch_recovers_timeout_from_stdout_payload(tmp_path: Path)
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -343,7 +344,7 @@ def test_run_opencode_batch_restores_valid_output_after_retry_failure(tmp_path: 
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -455,7 +456,7 @@ def test_run_opencode_batch_sends_prompt_via_stdin_for_cmd_shim(tmp_path: Path) 
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,

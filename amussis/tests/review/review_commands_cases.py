@@ -931,11 +931,11 @@ class TestCmdReviewPrepare:
 
         with (
             patch(
-                "amussis.app.commands.review.batch.orchestrator._setup_lang",
+                "amussis.app.commands.review.batch.run_setup._setup_lang",
                 return_value=(mock_lang_with_zones, file_list),
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.prepare_holistic_review",
+                "amussis.app.commands.review.batch.run_setup.prepare_holistic_review",
                 return_value=prepared,
             ),
             patch(
@@ -954,7 +954,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ) as mock_import,
         ):
             do_run_batches(
@@ -1216,7 +1216,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
                 side_effect=fake_import,
             ),
         ):
@@ -1362,7 +1362,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
                 side_effect=fake_import,
             ),
         ):
@@ -1472,14 +1472,14 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 side_effect=fake_execute_batches,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.collect_batch_results",
+                "amussis.app.commands.review.batch.run_setup.collect_batch_results",
                 return_value=(
                     [
                         {
@@ -1608,7 +1608,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
                 side_effect=fake_import,
             ),
         ):
@@ -1756,7 +1756,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
                 side_effect=fake_import,
             ),
         ):
@@ -1957,7 +1957,7 @@ class TestCmdReviewPrepare:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
                 side_effect=fake_import,
             ),
         ):

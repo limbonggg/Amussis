@@ -342,7 +342,7 @@ from pathlib import Path
 # Bind the aliases *before* the sandbox installs.  This is the ordering that
 # broke: a module imported after the install picks up the definition site's
 # wrapper, so it works either way and hides the bug.
-from amussis.app.commands.review.batch import orchestrator
+from amussis.app.commands.review.batch import orchestrator, run_setup
 from amussis.app.commands.review import external
 
 import amussis.tests._hermetic_state as hermetic
@@ -356,8 +356,8 @@ cases = {
     # ``blind_packet_path`` takes a required run stamp, so the probe supplies
     # one: what is under test is the alias *rebind* (does the call land inside
     # the sandbox), not the file name, and a stamp keeps the stamped branch live.
-    "orchestrator._blind_packet_path": orchestrator._blind_packet_path(stamp="probe-run"),
-    "orchestrator._review_packet_dir": orchestrator._review_packet_dir(),
+    "run_setup._blind_packet_path": run_setup._blind_packet_path(stamp="probe-run"),
+    "run_setup._review_packet_dir": run_setup._review_packet_dir(),
     "orchestrator._subagent_runs_dir": orchestrator._subagent_runs_dir(),
     "external._blind_packet_path": external._blind_packet_path(stamp="probe-run"),
     "external._review_packet_dir": external._review_packet_dir(),
