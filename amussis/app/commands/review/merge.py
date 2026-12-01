@@ -20,8 +20,8 @@ from amussis.engine._state.schema_scores import (
 )
 from amussis.engine.work_queue import list_open_review_issues
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
-from amussis.intelligence.review import merge_decision
 from amussis.intelligence.review.merge_decision import ReviewIssueStatePayload
+import amussis.intelligence.review.merge_decision as merge_decision
 
 class _ScoreSnapshot(NamedTuple):
     overall: float | None
