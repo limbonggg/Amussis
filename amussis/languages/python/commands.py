@@ -11,19 +11,15 @@ from amussis.base.discovery.file_paths import rel, rel_to_project
 
 from amussis.base.discovery.source import find_py_files
 from amussis.base.exception_sets import CommandError
-from amussis.base.output.terminal import colorize, display_entries, print_table
-from amussis.engine.detectors import dupes as dupes_detector_mod
+from amussis.base.output.terminal import colorize, display_entries
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import graph as graph_detector_mod
-from amussis.engine.detectors import orphaned as orphaned_detector_mod
+from amussis.languages.python._helpers import py_extract_functions
 from amussis.languages.python.detectors import deps as deps_detector_mod
 from amussis.languages.python.detectors import facade as facade_detector_mod
 from amussis.languages.python.detectors import smells as smells_detector_mod
 from amussis.languages.python.detectors import unused as unused_detector_mod
-from amussis.languages.python.extractors import (
-    detect_passthrough_functions,
-    extract_py_functions,
-)
+from amussis.languages.python.extractors import detect_passthrough_functions
 from amussis.languages.python.extractors_classes import extract_py_classes
 
 if TYPE_CHECKING:
@@ -41,6 +37,8 @@ from amussis.languages._framework.commands.base import (
 from amussis.languages._framework.commands.registry import (
     build_standard_detect_registry,
     compose_detect_registry,
+    make_cmd_dupes,
+    make_cmd_orphaned,
 )
 from amussis.languages.python.phases import (
     PY_COMPLEXITY_SIGNALS,
@@ -86,38 +84,14 @@ def cmd_gods(args: argparse.Namespace) -> None:
     )
 
 
-def cmd_orphaned(args: argparse.Namespace) -> None:
-    graph = deps_detector_mod.build_dep_graph(Path(args.path))
-    entries, _ = orphaned_detector_mod.detect_orphaned_files(
-        Path(args.path),
-        graph,
-        extensions=[".py"],
-        options=orphaned_detector_mod.OrphanedDetectionOptions(
-            extra_entry_patterns=PY_ENTRY_PATTERNS,
-            extra_barrel_names={"__init__.py"},
-        ),
-    )
-    if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "count": len(entries),
-                    "entries": [
-                        {"file": rel(e["file"]), "loc": e["loc"]} for e in entries
-                    ],
-                },
-                indent=2,
-            )
-        )
-        return
-    if not entries:
-        print(colorize("\nNo orphaned files found.", "green"))
-        return
-    total_loc = sum(e["loc"] for e in entries)
-    print(colorize(f"\nOrphaned files: {len(entries)} files, {total_loc} LOC\n", "bold"))
-    top = getattr(args, "top", 20)
-    rows = [[rel(e["file"]), str(e["loc"])] for e in entries[:top]]
-    print_table(["File", "LOC"], rows, [80, 6])
+cmd_orphaned = make_cmd_orphaned(
+    build_dep_graph_fn=deps_detector_mod.build_dep_graph,
+    extensions=[".py"],
+    extra_entry_patterns=PY_ENTRY_PATTERNS,
+    extra_barrel_names={"__init__.py"},
+    widths=[80, 6],
+    module_name=__name__,
+)
 
 
 def cmd_unused(args: argparse.Namespace) -> None:
@@ -229,32 +203,10 @@ cmd_facade = make_cmd_facade(
 )
 
 
-def cmd_dupes(args: argparse.Namespace) -> None:
-    functions = []
-    for filepath in find_py_files(Path(args.path)):
-        functions.extend(extract_py_functions(filepath))
-    entries, _ = dupes_detector_mod.detect_duplicates(
-        functions, threshold=getattr(args, "threshold", None) or 0.8
-    )
-    if getattr(args, "json", False):
-        print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
-        return
-    if not entries:
-        print(colorize("No duplicate functions found.", "green"))
-        return
-    print(colorize(f"\nDuplicate functions: {len(entries)} pairs\n", "bold"))
-    rows = []
-    for e in entries[: getattr(args, "top", 20)]:
-        a, b = e["fn_a"], e["fn_b"]
-        rows.append(
-            [
-                f"{a['name']} ({rel(a['file'])}:{a['line']})",
-                f"{b['name']} ({rel(b['file'])}:{b['line']})",
-                f"{e['similarity']:.0%}",
-                e["kind"],
-            ]
-        )
-    print_table(["Function A", "Function B", "Sim", "Kind"], rows, [40, 40, 5, 14])
+cmd_dupes = make_cmd_dupes(
+    extract_functions_fn=py_extract_functions,
+    module_name=__name__,
+)
 
 
 def get_detect_commands() -> dict[str, Callable[..., None]]:

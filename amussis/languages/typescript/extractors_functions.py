@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.engine.detectors.base import FunctionInfo
 
 logger = logging.getLogger(__name__)
@@ -209,9 +210,20 @@ def normalize_ts_body(body: str) -> str:
     return "\n".join(normalized)
 
 
+def extract_all_ts_functions(path: Path) -> list[FunctionInfo]:
+    """Extract all TypeScript functions for duplicate detection."""
+    functions: list[FunctionInfo] = []
+    for filepath in find_ts_and_tsx_files(path):
+        if "node_modules" in filepath or ".d.ts" in filepath:
+            continue
+        functions.extend(extract_ts_functions(filepath))
+    return functions
+
+
 __all__ = [
     "_extract_ts_params",
     "_parse_param_names",
+    "extract_all_ts_functions",
     "extract_ts_functions",
     "normalize_ts_body",
 ]

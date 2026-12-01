@@ -38,7 +38,7 @@ from amussis.languages.typescript._fixers import get_ts_fixers
 import amussis.languages.typescript.commands as ts_commands_mod
 import amussis.languages.typescript.detectors.deps as deps_detector_mod
 from amussis.languages.typescript.detectors.security.detector import detect_ts_security
-from amussis.languages.typescript.extractors_functions import extract_ts_functions
+from amussis.languages.typescript.extractors_functions import extract_all_ts_functions
 from amussis.languages.typescript.phases_basic import (
     phase_deprecated,
     phase_exports,
@@ -85,18 +85,6 @@ def _ts_treesitter_phases() -> list[DetectorPhase]:
 
 
 declare_treesitter("typescript", phases=(COHESION_LABEL,))
-
-
-def _ts_extract_functions(path):
-    """Extract all TS functions for duplicate detection."""
-    from amussis.base.discovery.source import find_ts_and_tsx_files
-
-    functions = []
-    for filepath in find_ts_and_tsx_files(path):
-        if "node_modules" in filepath or ".d.ts" in filepath:
-            continue
-        functions.extend(extract_ts_functions(filepath))
-    return functions
 
 
 def _sql_zone_rules(zone_rules: list[ZoneRule]) -> list[ZoneRule]:
@@ -270,7 +258,7 @@ class TypeScriptConfig(LangConfig):
             holistic_review_dimensions=TS_HOLISTIC_REVIEW_DIMENSIONS,
             migration_pattern_pairs=TS_MIGRATION_PATTERN_PAIRS,
             migration_mixed_extensions=TS_MIGRATION_MIXED_EXTENSIONS,
-            extract_functions=_ts_extract_functions,
+            extract_functions=extract_all_ts_functions,
             zone_rules=TS_ZONE_RULES,
         )
 

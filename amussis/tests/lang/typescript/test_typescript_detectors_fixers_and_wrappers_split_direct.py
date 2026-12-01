@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import amussis.languages._framework.commands.registry as registry_cmd_mod
 import amussis.languages.typescript._fixers as ts_fixers_mod
 import amussis.languages.typescript.commands as ts_detector_cli_api_mod
 import amussis.languages.typescript.detectors.security.detector as ts_security_mod
@@ -235,6 +236,8 @@ def test_ts_command_registry_canonical_surface_and_wrapper_passthrough(
     monkeypatch.setattr("builtins.print", lambda *args, **kwargs: printed.append(" ".join(str(a) for a in args)))
     monkeypatch.setattr(cli_mod, "colorize", lambda text, _style: text)
     monkeypatch.setattr(cli_mod, "print_table", lambda *args, **kwargs: printed.append("TABLE"))
+    monkeypatch.setattr(registry_cmd_mod, "colorize", lambda text, _style: text)
+    monkeypatch.setattr(registry_cmd_mod, "print_table", lambda *args, **kwargs: printed.append("TABLE"))
 
     monkeypatch.setattr(
         cli_mod,
@@ -249,7 +252,7 @@ def test_ts_command_registry_canonical_surface_and_wrapper_passthrough(
         },
     )
     monkeypatch.setattr(
-        cli_mod.orphaned_detector_mod,
+        registry_cmd_mod,
         "detect_orphaned_files",
         lambda *_args, **_kwargs: ([{"file": "src/a.ts", "loc": 10}], 1),
     )
@@ -258,10 +261,8 @@ def test_ts_command_registry_canonical_surface_and_wrapper_passthrough(
     orphan_payload = json.loads(printed[-1])
     assert orphan_payload["count"] == 1
 
-    monkeypatch.setattr(cli_mod, "find_ts_and_tsx_files", lambda _path: ["src/a.ts", "node_modules/x.ts", "src/types.d.ts"])
-    monkeypatch.setattr(cli_mod, "extract_ts_functions", lambda filepath: [SimpleNamespace(name="fn", file=filepath, line=1, loc=4)])
     monkeypatch.setattr(
-        cli_mod.dupes_detector_mod,
+        registry_cmd_mod,
         "detect_duplicates",
         lambda _functions, threshold: (
             [
