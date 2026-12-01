@@ -129,7 +129,7 @@ Invariants you must not break:
 
 | Path | Purpose |
 | --- | --- |
-| `amussis/cli.py` | entry point: parser, `.amussis` symlink-traversal gates, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel |
+| `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
 | `amussis/app/commands/` | one package per command (22 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/` (paths, atomic writes), `output/` (emit discipline), `registry/` (detector registry + catalog), `exception_sets.py`, `enums.py`, `runtime_state.py`, `file_lock.py` |
@@ -152,6 +152,13 @@ Invariants you must not break:
   `amussis dev scaffold-lang <name>`
 - Path/file helpers → `base/discovery/`; scoring constants →
   `base/scoring_constants.py`; shared enums/types → `base/enums.py`
+- Oversized module → structural split: facade keeps the public names
+  (`zone.py` → `zone_impl/`), new siblings stay ≤500 LOC
+  (`engine/_state/progression_{events,io}.py`,
+  `engine/_scoring/attribution_{diff,math}.py`,
+  `engine/_plan/triage/strategist_{lifecycle,trajectories}.py`,
+  `languages/rust/support_resolve.py`); monkeypatch seams target the
+  module that looks the name up, not the one defining it.
 
 **Plugin shape** — generic (23): one `languages/<name>/__init__.py` calling
 `generic_tool_lang(name=..., extensions=[...], tools=[{label, cmd, fmt, id,
@@ -207,7 +214,7 @@ Practical notes:
   every module. TypedDicts (mostly `total=False` + `Required`/`NotRequired`)
   for persisted/untrusted shapes (`StateModel`, `WorkItem`, `PlanModel`);
   frozen dataclasses for runtime values. mypy is **not** strict and covers
-  only the `files` allowlist in `pyproject.toml` (~22 paths) — green typecheck
+  only the `files` allowlist in `pyproject.toml` (~24 paths) — green typecheck
   says nothing about unlisted files.
 - **Lint.** Ruff line-length 88, `select = ["E9", "F63", "F7", "F82"]` — a
   ratchet enabled as fixes land. Never pass `--select` on the command line or
@@ -221,7 +228,7 @@ Practical notes:
   error documents for `--json` commands). Example: `ScanRequiredError` →
   exit 3, "No scans yet. Run: amussis scan".
 - **Output discipline** (`base/output/emit.py`): stdout is for payloads only
-  (`emit_line`, `emit_document`); diagnostics go to stderr. `colorize` gates
+  (`emit_line`, `emit_document`); diagnostics go to stderr. `colorize` (`base/output/terminal.py`) gates
   on `isatty()` + `NO_COLOR`. `--output FILE` convention: the file is the
   artifact, stdout stays empty, existing file → `UsageError`.
 - **No async anywhere.** The codebase is synchronous. Concurrency =
@@ -232,7 +239,7 @@ Practical notes:
   way to break a cycle (e.g. `registry.py::_build_handlers` imports all
   `cmd_*` inside the function); `importlib` is reserved for genuinely dynamic
   targets (plugin discovery, optional deps). `intelligence/review/__init__.py`
-  uses PEP-562 lazy `__getattr__`. `base/__init__.py` is deliberately empty —
+  uses PEP-562 lazy `__getattr__`. `base/__init__.py` deliberately exports nothing —
   import concrete helpers from submodules.
 - **Registries, not injection frameworks.** Detectors self-register into
   `base/registry/` (`register_detector(DetectorMeta)`, static catalog in
