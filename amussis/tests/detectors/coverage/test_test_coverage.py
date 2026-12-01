@@ -1253,3 +1253,255 @@ class TestDetectTestCoverage:
             if e["detail"]["kind"] in ("untested_module", "untested_critical")
         ]
         assert untested == []
+
+class TestDynamicImportCrediting:
+    """Literal-target dynamic imports credit the loaded module.
+
+    Modules loaded via ``importlib.import_module`` / by-path script loads are
+    invisible to static import parsing. When the dynamic target is a literal
+    (or a same-file string constant / parametrize row feeding the call), the
+    coverage mapper credits it; computed names stay blind by design. The test
+    file name deliberately matches no production file so only the dynamic-load
+    crediting can clear the gap.
+    """
+
+    PROD_BODY = "def foo():\n    return 1\n" * 10
+    TEST_NAME = "test_dynamic_loader.py"
+
+    def _coverage_entries(self, tmp_path, test_source: str, prod_name: str):
+        prod_f = _write_file(tmp_path, prod_name, self.PROD_BODY)
+        test_f = _write_file(tmp_path, self.TEST_NAME, test_source)
+        zone_map = _make_zone_map([prod_f, test_f])
+        graph = {
+            prod_f: {"imports": set(), "importer_count": 1},
+            test_f: {"imports": set()},
+        }
+        entries, potential = detect_test_coverage(graph, zone_map, "python")
+        gap_kinds = ("untested_module", "untested_critical", "transitive_only")
+        gaps = [e for e in entries if e["detail"].get("kind") in gap_kinds]
+        return prod_f, gaps
+
+    def test_literal_import_module_credits_target(self, tmp_path):
+        prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "\n"
+            "def test_loads():\n"
+            "    mod = importlib.import_module('score_update')\n"
+            "    assert mod is not None\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_from_import_alias_literal_credits_target(self, tmp_path):
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "from importlib import import_module\n"
+            "\n"
+            "def test_loads():\n"
+            "    mod = import_module('score_update')\n"
+            "    assert mod is not None\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_variable_path_script_load_credits_target(self, tmp_path):
+        """Multi-statement Path chains load a script by path; credit it."""
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib.util\n"
+            "from pathlib import Path\n"
+            "\n"
+            "ROOT = Path(__file__).resolve().parents[2]\n"
+            "SCRIPTS = ROOT / 'scripts'\n"
+            "SCRIPT = SCRIPTS / 'scan_blobs.py'\n"
+            "\n"
+            "def test_loads():\n"
+            "    spec = importlib.util.spec_from_file_location('mod', SCRIPT)\n"
+            "    assert spec is not None\n",
+            "scripts/scan_blobs.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_path_load_gate_does_not_need_import_module_substring(self, tmp_path):
+        """A file using only spec_from_file_location is still credited.
+
+        The cheap substring gate must cover by-path loaders too, or files
+        that never mention import_module are silently skipped.
+        """
+        from amussis.engine.detectors.coverage.mapping_imports import (
+            _extract_dynamic_literal_specs,
+        )
+
+        content = (
+            "import importlib.util\n"
+            "from pathlib import Path\n"
+            "SCRIPT = Path('scripts') / 'scan_blobs.py'\n"
+            "spec = importlib.util.spec_from_file_location('m', SCRIPT)\n"
+        )
+        assert "import_module" not in content
+        assert _extract_dynamic_literal_specs(content, "python") == [
+            "scripts/scan_blobs.py",
+            "scan_blobs.py",
+        ]
+
+    def test_parametrize_literal_rows_credit_target(self, tmp_path):
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "import pytest\n"
+            "\n"
+            "@pytest.mark.parametrize(\n"
+            "    'module_path,attr_name',\n"
+            "    [\n"
+            "        ('score_update', 'apply_score'),\n"
+            "        ('score_update', 'reset_score'),\n"
+            "    ],\n"
+            ")\n"
+            "def test_entry_points(module_path, attr_name):\n"
+            "    module = importlib.import_module(module_path)\n"
+            "    assert hasattr(module, attr_name)\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_parametrize_grouped_rows_credit_target(self, tmp_path):
+        """Rows reached only through ``+`` concatenation of tables stay credited.
+
+        The credited module lives in the RIGHT operand, so removing concat
+        support from table resolution turns this test red: the left operand
+        alone cannot explain a pass.
+        """
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "import pytest\n"
+            "\n"
+            "EXTRA = [('score_update', 'apply_score')]\n"
+            "ROWS = [('unused_other_module', 'x')] + EXTRA\n"
+            "\n"
+            "@pytest.mark.parametrize('module_path,attr_name', ROWS)\n"
+            "def test_entry_points(module_path, attr_name):\n"
+            "    module = importlib.import_module(module_path)\n"
+            "    assert hasattr(module, attr_name)\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_name_bound_to_one_literal_credits_target(self, tmp_path):
+        """A name bound consistently to one literal feeds the load; credit it."""
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "\n"
+            "MODULE = 'score_update'\n"
+            "\n"
+            "def test_loads():\n"
+            "    mod = importlib.import_module(MODULE)\n"
+            "    assert mod is not None\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_computed_binding_with_unrelated_literal_stays_blind(self, tmp_path):
+        """A computed load arg is not credited via an unrelated same-name literal.
+
+        ``name`` is bound to a computed value at the call site and to a plain
+        literal only inside an unrelated helper; crediting that literal would
+        mint a false credit for a genuinely dynamic load.
+        """
+        prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "\n"
+            "def _compute(name):\n"
+            "    return f'score_{name}'\n"
+            "\n"
+            "def test_loads():\n"
+            "    name = _compute('update')\n"
+            "    mod = importlib.import_module(name)\n"
+            "    assert mod is not None\n"
+            "\n"
+            "def _helper():\n"
+            "    name = 'score_update'\n"
+            "\n"
+            "def test_other():\n"
+            "    assert _helper() is None\n",
+            "score_update.py",
+        )
+        assert [(g["file"], g["detail"]["kind"]) for g in gaps] == [
+            (prod_f, "untested_module")
+        ]
+
+
+    def test_parametrize_table_via_name_and_concat_credits_target(self, tmp_path):
+        """Rows bound to a module-level table (incl. ``+`` concatenations) credit.
+
+        Direct-coverage test suites declare their tables once and reuse them
+        across parametrize decorators; the table must be followed through the
+        same-file binding for crediting to fire.
+        """
+        _prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "import pytest\n"
+            "\n"
+            "FIRST = ('score_update', 'apply_score')\n"
+            "SECOND = ('score_update', 'reset_score')\n"
+            "TABLE = (FIRST, SECOND)\n"
+            "\n"
+            "@pytest.mark.parametrize('module_path,attr_name', TABLE)\n"
+            "def test_entry_points(module_path, attr_name):\n"
+            "    module = importlib.import_module(module_path)\n"
+            "    assert hasattr(module, attr_name)\n",
+            "score_update.py",
+        )
+        assert [g["file"] for g in gaps] == []
+
+    def test_computed_name_stays_blind(self, tmp_path):
+        """f-string / computed dynamic names are NOT credited (documented scope)."""
+        prod_f, gaps = self._coverage_entries(
+            tmp_path,
+            "import importlib\n"
+            "\n"
+            "def test_loads(name):\n"
+            "    mod = importlib.import_module(f'score_{name}')\n"
+            "    assert mod is not None\n",
+            "score_update.py",
+        )
+        assert [(g["file"], g["detail"]["kind"]) for g in gaps] == [
+            (prod_f, "untested_module")
+        ]
+
+    def test_unrelated_parametrize_string_not_credited(self, tmp_path):
+        """Parametrize strings that never feed a dynamic-load call stay blind."""
+        prod_f = _write_file(tmp_path, "score_update.py", self.PROD_BODY)
+        decoy_f = _write_file(tmp_path, "decoy_module.py", self.PROD_BODY)
+        test_f = _write_file(
+            tmp_path,
+            "test_mixed.py",
+            "import importlib\n"
+            "import pytest\n"
+            "\n"
+            "@pytest.mark.parametrize('msg', ['decoy_module.looks_like_a_module'])\n"
+            "def test_message(msg):\n"
+            "    assert msg\n"
+            "\n"
+            "def test_loads():\n"
+            "    mod = importlib.import_module('score_update')\n"
+            "    assert mod is not None\n",
+        )
+        zone_map = _make_zone_map([prod_f, decoy_f, test_f])
+        graph = {
+            prod_f: {"imports": set(), "importer_count": 1},
+            decoy_f: {"imports": set(), "importer_count": 0},
+            test_f: {"imports": set()},
+        }
+        entries, potential = detect_test_coverage(graph, zone_map, "python")
+        gap_kinds = ("untested_module", "untested_critical", "transitive_only")
+        gaps = [e for e in entries if e["detail"].get("kind") in gap_kinds]
+        # score_update is credited via its literal dynamic load; the decoy
+        # string never feeds import_module and must not credit decoy_module.
+        assert [(g["file"], g["detail"]["kind"]) for g in gaps] == [
+            (decoy_f, "untested_module")
+        ]
