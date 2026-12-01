@@ -226,26 +226,43 @@ def resolve_barrel_reexports(
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
 ) -> set[str]:
-    """Resolve one-hop TypeScript barrel re-exports to concrete production files."""
-    if read_text_fn is not None:
-        content = read_text_fn(filepath)
-        if content is None:
-            return set()
-    else:
+    """Resolve TypeScript barrel re-export chains to concrete production files.
+
+    Monorepo barrels chain (``index.ts`` -> ``feature/index.ts`` ->
+    implementation), and the engine expands barrels from a single scan, so a
+    one-hop resolver credits only the intermediate barrel and leaves the
+    implementation modules behind it flagged ``transitive_only``. Every hop
+    here follows an explicit ``export ... from`` statement, so the closure
+    stays limited to modules the importing test genuinely reaches.
+    """
+
+    def _read(source: str) -> str | None:
+        if read_text_fn is not None:
+            return read_text_fn(source)
         try:
-            content = Path(filepath).read_text()
+            return Path(source).read_text()
         except (OSError, UnicodeDecodeError) as exc:
             log_best_effort_failure(
-                logger, f"read barrel re-export source {filepath}", exc
+                logger, f"read barrel re-export source {source}", exc
             )
-            return set()
+            return None
 
-    results = set()
-    for match in TS_REEXPORT_RE.finditer(content):
-        spec = match.group(1)
-        resolved = resolve_import_spec(spec, filepath, production_files)
-        if resolved:
+    results: set[str] = set()
+    visited = {filepath}
+    pending = [filepath]
+    while pending:
+        current = pending.pop()
+        content = _read(current)
+        if content is None:
+            continue
+        for match in TS_REEXPORT_RE.finditer(strip_c_style_comments(content)):
+            resolved = resolve_import_spec(match.group(1), current, production_files)
+            if not resolved:
+                continue
             results.add(resolved)
+            if os.path.basename(resolved) in BARREL_BASENAMES and resolved not in visited:
+                visited.add(resolved)
+                pending.append(resolved)
     return results
 
 
