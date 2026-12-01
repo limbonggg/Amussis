@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from amussis.engine._state.issue_semantics import SYNTHETIC_PREFIXES, is_synthetic_id
+
 AUTO_PREFIX = "auto/"
 
 SUBJECTIVE_PREFIX = "subjective::"
@@ -60,12 +62,6 @@ PRE_REVIEW_WORKFLOW_IDS = frozenset(
     }
 )
 STRATEGY_PREFIX = "strategy::"
-SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
-
-
-def is_synthetic_id(issue_id: str) -> bool:
-    """Return True when a raw plan ID refers to synthetic queue work."""
-    return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
 
 
 def is_workflow_id(issue_id: str) -> bool:

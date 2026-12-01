@@ -24,6 +24,12 @@ SCAN_ORIGIN = "scan"
 REVIEW_IMPORT_ORIGIN = "review_import"
 SYNTHETIC_TASK_ORIGIN = "synthetic_task"
 
+SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
+
+def is_synthetic_id(issue_id: str) -> bool:
+    """Return True when a raw plan ID refers to synthetic queue work."""
+    return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+
 WORK_ITEM_KINDS: frozenset[str] = frozenset(
     {
         MECHANICAL_DEFECT,
@@ -200,6 +206,7 @@ __all__ = [
     "REVIEW_IMPORT_ORIGIN",
     "SCAN_ORIGIN",
     "SCORING_EXCLUDED_DETECTORS",
+    "SYNTHETIC_PREFIXES",
     "SYNTHETIC_TASK_ORIGIN",
     "counts_toward_objective_backlog",
     "ensure_work_item_semantics",
@@ -214,6 +221,7 @@ __all__ = [
     "is_review_finding",
     "is_review_work_item",
     "is_scoring_excluded_detector",
+    "is_synthetic_id",
     "is_triage_finding",
     "normalized_work_item_kind",
     "normalized_work_item_origin",

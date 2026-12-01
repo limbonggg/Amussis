@@ -15,7 +15,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
-from amussis.engine._plan.constants import is_synthetic_id
+from amussis.engine._state.issue_semantics import is_synthetic_id
 from amussis.engine._state.schema import utc_now, work_items_of
 
 PROGRESSION_VERSION = 1
@@ -129,16 +129,13 @@ def _queue_summary(plan: dict[str, Any] | None) -> dict[str, int]:
 def _make_envelope(
     event_type: str,
     state: dict[str, Any] | None,
-    plan: dict[str, Any] | None,
     *,
     source_command: str,
     phase_before: str | None,
+    phase_after: str | None,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     """Build a full progression event envelope."""
-    from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
-
-    phase_after = current_lifecycle_phase(plan) if isinstance(plan, dict) else None
     scan_count = (
         int(state.get("scan_count", 0) or 0) if isinstance(state, dict) else None
     )
@@ -157,19 +154,19 @@ def _make_envelope(
 
 
 def build_scan_preflight_event(
-    plan: dict[str, Any] | None,
     *,
     result: str,
     reason: str,
     queue_count: int,
     phase_before: str | None,
+    phase_after: str | None,
 ) -> dict[str, Any]:
     return _make_envelope(
         "scan_preflight",
         None,
-        plan,
         source_command="scan",
         phase_before=phase_before,
+        phase_after=phase_after,
         payload={
             "result": result,
             "reason": reason,
@@ -180,11 +177,11 @@ def build_scan_preflight_event(
 
 def build_scan_complete_event(
     state: dict[str, Any],
-    plan: dict[str, Any] | None,
     diff: dict[str, Any],
     *,
     lang: str | None,
     phase_before: str | None,
+    phase_after: str | None,
     execution_summary: dict[str, int] | None,
     prev_dimension_scores: dict[str, Any] | None = None,
     resolved_ids: list[str] | None = None,
@@ -226,37 +223,37 @@ def build_scan_complete_event(
     return _make_envelope(
         "scan_complete",
         state,
-        plan,
         source_command="scan",
         phase_before=phase_before,
+        phase_after=phase_after,
         payload=payload,
     )
 
 
 def build_postflight_scan_event(
-    plan: dict[str, Any] | None,
     *,
     scan_count_marker: int,
     phase_before: str | None,
+    phase_after: str | None,
 ) -> dict[str, Any]:
     return _make_envelope(
         "postflight_scan_completed",
         None,
-        plan,
         source_command="scan",
         phase_before=phase_before,
+        phase_after=phase_after,
         payload={"scan_count_marker": scan_count_marker},
     )
 
 
 def build_review_complete_event(
     state: dict[str, Any],
-    plan: dict[str, Any] | None,
     *,
     assessment_mode: str,
     covered_count: int,
     new_ids_count: int,
     phase_before: str | None,
+    phase_after: str | None,
     covered_dimensions: list[str] | None = None,
     new_review_ids: list[str] | None = None,
     dimension_notes_summary: dict[str, str] | None = None,
@@ -282,9 +279,9 @@ def build_review_complete_event(
     return _make_envelope(
         "subjective_review_completed",
         state,
-        plan,
         source_command="review",
         phase_before=phase_before,
+        phase_after=phase_after,
         payload=payload,
     )
 
@@ -299,6 +296,7 @@ def build_triage_complete_event(
     total: int,
     clusters: dict[str, Any],
     phase_before: str | None,
+    phase_after: str | None,
 ) -> dict[str, Any]:
     dispositions = (
         coerce_mapping(coerce_mapping(plan.get("epic_triage_meta")).get("issue_dispositions"))
@@ -328,9 +326,9 @@ def build_triage_complete_event(
     return _make_envelope(
         "triage_complete",
         state,
-        plan,
         source_command="plan triage",
         phase_before=phase_before,
+        phase_after=phase_after,
         payload={
             "completion_mode": completion_mode,
             "strategy_summary": strategy_summary,
@@ -346,19 +344,19 @@ def build_triage_complete_event(
 
 def build_entered_planning_event(
     state: dict[str, Any] | None,
-    plan: dict[str, Any] | None,
     *,
     trigger_action: str,
     issue_ids: list[str] | None,
     phase_before: str | None,
+    phase_after: str | None,
     source_command: str = "resolve",
 ) -> dict[str, Any]:
     return _make_envelope(
         "entered_planning_mode",
         state,
-        plan,
         source_command=source_command,
         phase_before=phase_before,
+        phase_after=phase_after,
         payload={
             "trigger_action": trigger_action,
             "issue_ids": issue_ids,
@@ -368,20 +366,20 @@ def build_entered_planning_event(
 
 def build_execution_drain_event(
     state: dict[str, Any],
-    plan: dict[str, Any] | None,
     *,
     trigger_action: str,
     issue_ids: list[str],
     cluster_name: str | None,
     phase_before: str | None,
+    phase_after: str | None,
     source_command: str = "resolve",
 ) -> dict[str, Any]:
     return _make_envelope(
         "execution_drain",
         state,
-        plan,
         source_command=source_command,
         phase_before=phase_before,
+        phase_after=phase_after,
         payload={
             "open_count": _open_issue_count(state),
             "trigger_action": trigger_action,
@@ -396,6 +394,7 @@ def build_plan_checkpoint_event(
     plan: dict[str, Any],
     *,
     phase_before: str | None,
+    phase_after: str | None,
     trigger: str,
     source_command: str,
     plan_start_scores_snapshot: dict[str, Any] | None = None,
@@ -436,9 +435,9 @@ def build_plan_checkpoint_event(
     return _make_envelope(
         "plan_checkpoint",
         state,
-        plan,
         source_command=source_command,
         phase_before=phase_before,
+        phase_after=phase_after,
         payload=payload,
     )
 

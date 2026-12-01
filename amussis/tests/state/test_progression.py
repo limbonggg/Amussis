@@ -437,13 +437,12 @@ class TestTrim:
 
 class TestBuilders:
     def test_scan_preflight(self) -> None:
-        plan = _mock_plan()
         event = build_scan_preflight_event(
-            plan,
             result="blocked",
             reason="5 items remaining",
             queue_count=5,
             phase_before="execute",
+            phase_after="execute",
         )
         assert event["event_type"] == "scan_preflight"
         assert event["schema_version"] == PROGRESSION_VERSION
@@ -453,7 +452,6 @@ class TestBuilders:
 
     def test_scan_complete(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         diff = {"new": 3, "auto_resolved": 1, "reopened": 0, "total_current": 10}
         prev_dim_scores = {
             "naming": {"score": 75.0, "strict": 70.0},
@@ -461,10 +459,10 @@ class TestBuilders:
         }
         event = build_scan_complete_event(
             state,
-            plan,
             diff,
             lang="python",
             phase_before="scan",
+            phase_after="execute",
             execution_summary={"resolve": 2, "skip": 1},
             prev_dimension_scores=prev_dim_scores,
         )
@@ -481,25 +479,23 @@ class TestBuilders:
         assert payload["prev_dimension_scores"] == prev_dim_scores
 
     def test_postflight_scan(self) -> None:
-        plan = _mock_plan(phase="plan")
         event = build_postflight_scan_event(
-            plan,
             scan_count_marker=10,
             phase_before="scan",
+            phase_after="plan",
         )
         assert event["event_type"] == "postflight_scan_completed"
         assert event["payload"]["scan_count_marker"] == 10
 
     def test_review_complete(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         event = build_review_complete_event(
             state,
-            plan,
             assessment_mode="trusted_internal",
             covered_count=3,
             new_ids_count=2,
             phase_before="review_postflight",
+            phase_after="execute",
             covered_dimensions=["naming", "complexity", "error_handling"],
             new_review_ids=["rev-1", "rev-2"],
             dimension_notes_summary={"naming": "Consistent snake_case in api/"},
@@ -538,6 +534,7 @@ class TestBuilders:
             total=3,
             clusters=clusters,
             phase_before="triage_postflight",
+            phase_after="execute",
         )
         assert event["event_type"] == "triage_complete"
         payload = event["payload"]
@@ -549,14 +546,13 @@ class TestBuilders:
 
     def test_execution_drain(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         event = build_execution_drain_event(
             state,
-            plan,
             trigger_action="resolve",
             issue_ids=["id1", "id2"],
             cluster_name="naming-fixes",
             phase_before="execute",
+            phase_after="execute",
         )
         assert event["event_type"] == "execution_drain"
         payload = event["payload"]
@@ -586,6 +582,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="review_postflight",
+            phase_after="plan",
             trigger="subjective_review_cleared",
             source_command="review",
             resolved_since_last=["issue-1", "issue-2"],
@@ -628,6 +625,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="scan",
+            phase_after="execute",
             trigger="no_subjective_review_needed",
             source_command="scan",
             plan_start_scores_snapshot={"strict": 72.0},
@@ -646,6 +644,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="scan",
+            phase_after="execute",
             trigger="no_subjective_review_needed",
             source_command="scan",
             resolved_since_last=[],
@@ -775,10 +774,10 @@ class TestConditionalHelpers:
         plan = _mock_plan(phase="execute")
         event = build_scan_complete_event(
             state,
-            plan,
             {"new": 0, "auto_resolved": 0, "reopened": 0, "total_current": 5},
             lang="python",
             phase_before="execute",
+            phase_after="execute",
             execution_summary={},
         )
         append_progression_event(event, path=progression_file)

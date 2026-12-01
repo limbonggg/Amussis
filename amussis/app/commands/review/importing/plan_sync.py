@@ -523,6 +523,7 @@ def sync_plan_after_import(
                         state,
                         plan,
                         phase_before=phase_before,
+                        phase_after=current_lifecycle_phase(plan),
                         trigger="subjective_review_cleared",
                         source_command="review",
                         resolved_since_last=cp_resolved or None,
@@ -540,11 +541,11 @@ def sync_plan_after_import(
                 append_progression_event(
                     build_review_complete_event(
                         state,
-                        plan,
                         assessment_mode=assessment_mode,
                         covered_count=len(sync_inputs.covered_ids),
                         new_ids_count=len(new_review_ids),
                         phase_before=phase_before,
+                        phase_after=current_lifecycle_phase(plan),
                         covered_dimensions=sorted(sync_inputs.assessment_keys),
                         new_review_ids=new_review_ids,
                         dimension_notes_summary=dim_notes,

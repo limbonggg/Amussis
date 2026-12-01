@@ -61,10 +61,10 @@ def maybe_append_entered_planning(
             append_progression_event(
                 build_entered_planning_event(
                     state,
-                    plan,
                     trigger_action=trigger_action,
                     issue_ids=issue_ids,
                     phase_before=phase_before,
+                    phase_after=phase_after,
                     source_command=source_command,
                 )
             )
@@ -93,11 +93,11 @@ def maybe_append_execution_drain(
             append_progression_event(
                 build_execution_drain_event(
                     state,
-                    plan,
                     trigger_action=trigger_action,
                     issue_ids=issue_ids,
                     cluster_name=cluster_name,
                     phase_before=phase_before,
+                    phase_after=phase_after,
                     source_command=source_command,
                 )
             )

@@ -1297,10 +1297,10 @@ def test_scan_complete_event_omits_an_unreadable_dimension_delta() -> None:
                 "issues": {},
                 "stats": {},
             },
-            None,
             {"new": 0},
             lang="python",
             phase_before=None,
+            phase_after=None,
             execution_summary=None,
             prev_dimension_scores={
                 DIMENSION: {"score": malformed, "strict": malformed}
@@ -1314,10 +1314,10 @@ def test_scan_complete_event_omits_an_unreadable_dimension_delta() -> None:
             "issues": {},
             "stats": {},
         },
-        None,
         {"new": 0},
         lang="python",
         phase_before=None,
+        phase_after=None,
         execution_summary=None,
         prev_dimension_scores={DIMENSION: {"score": 40.0, "strict": 40.0}},
     )

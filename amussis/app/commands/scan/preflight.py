@@ -52,8 +52,9 @@ def _log_preflight(plan: dict | None, result: str, reason: str, queue_count: int
         phase = current_lifecycle_phase(plan) if isinstance(plan, dict) else None
         append_progression_event(
             build_scan_preflight_event(
-                plan, result=result, reason=reason,
+                result=result, reason=reason,
                 queue_count=queue_count, phase_before=phase,
+                phase_after=phase,
             )
         )
     except Exception:

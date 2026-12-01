@@ -272,6 +272,7 @@ def apply_completion(
                 total=total,
                 clusters=clusters,
                 phase_before=phase_before,
+                phase_after=current_lifecycle_phase(plan),
             )
         )
     except Exception:
