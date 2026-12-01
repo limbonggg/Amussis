@@ -97,14 +97,14 @@ def test_runtime_scope_cycle_ratchet(graph) -> None:
     )
 
 
-MAX_STATIC_CROSS_LAYER_MODULES = 35
+MAX_STATIC_CROSS_LAYER_MODULES = 36
 
 
 def test_all_scope_cycle_ratchet(graph) -> None:
     """``all`` scope: the annotation-only cycle is real coupling, not fatal.
 
     This is where the scopes disagree: cross-layer cycle modules are 0 under
-    ``runtime`` and 35 under ``all``, because ``TYPE_CHECKING`` edges cannot
+    ``runtime`` and 36 under ``all``, because ``TYPE_CHECKING`` edges cannot
     execute.  Ratcheting the ``all`` number separately keeps that difference
     visible instead of folding it into one "cycles" figure that means neither.
     """

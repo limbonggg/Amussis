@@ -127,6 +127,8 @@ files = [
   "amussis/app/commands/resolve/render.py",
   "amussis/base/optional_deps.py",
   "amussis/engine/_scoring/state_integration.py",
+  "amussis/engine/_scoring/state_integration_dimensions.py",
+  "amussis/engine/_scoring/state_integration_denominators.py",
   "amussis/languages/_framework/registry/discovery.py",
   "amussis/languages/_framework/registry/resolution.py",
   "amussis/state_score_snapshot.py",
