@@ -63,8 +63,8 @@ def test_scan_line_passes_is_test_only_to_secret_rules(monkeypatch):
         seen["name"] = (filepath, line_num, line, is_test)
         return []
 
-    def _random(filepath, line_num, line):
-        seen["random"] = (filepath, line_num, line)
+    def _random(filepath, line_num, line, *, code_line=None):
+        seen["random"] = (filepath, line_num, line, code_line)
         return []
 
     def _weak_crypto(filepath, line_num, line):
@@ -106,8 +106,13 @@ def test_scan_line_passes_is_test_only_to_secret_rules(monkeypatch):
         "const token = random.random()",
         False,
     )
-    assert seen["random"] == ("src/file.ts", 12, "const token = random.random()")
-    assert len(seen["random"]) == 3
+    assert seen["random"] == (
+        "src/file.ts",
+        12,
+        "const token = random.random()",
+        None,
+    )
+    assert len(seen["random"]) == 4
     assert seen["weak_crypto"] == ("src/file.ts", 12, "const token = random.random()")
     assert len(seen["weak_crypto"]) == 3
     assert seen["sensitive_log"] == ("src/file.ts", 12, "const token = random.random()")

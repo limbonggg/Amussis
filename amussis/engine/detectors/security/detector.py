@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_scan_file
+from amussis.base.text_utils import mask_string_literals
 from amussis.engine.contracts.zones import FileZoneMap
 
 from .filters import _is_test_file, _should_scan_file, _should_skip_line
@@ -64,17 +65,20 @@ def detect_security_issues(
 
         scanned += 1
         lines = content.splitlines()
+        code_lines = mask_string_literals(content).splitlines()
         is_test = _is_test_file(filepath, zone_map)
 
         for line_num, line in enumerate(lines, 1):
             if _should_skip_line(line):
                 continue
+            code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
             entries.extend(
                 _scan_line_for_security_entries(
                     filepath=filepath,
                     line_num=line_num,
                     line=line,
                     is_test=is_test,
+                    code_line=code_line,
                 )
             )
 

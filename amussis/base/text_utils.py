@@ -103,6 +103,113 @@ def strip_c_style_comments(text: str) -> str:
     return "".join(result)
 
 
+def _mask_range(text: list[str], start: int, end: int) -> None:
+    """Blank a half-open range while preserving its line structure."""
+    for index in range(start, end):
+        if text[index] != "\n":
+            text[index] = " "
+
+def _restore_interpolations(
+    source: str,
+    masked: list[str],
+    start: int,
+    end: int,
+    opener: str,
+) -> None:
+    """Keep executable ``${...}`` / ``{...}`` expressions visible in masked text."""
+    index = start
+    while index < end - len(opener) + 1:
+        if not source.startswith(opener, index):
+            index += 1
+            continue
+        depth = 1
+        cursor = index + len(opener)
+        while cursor < end and depth:
+            if source[cursor] == "{" and not source.startswith("{{", cursor):
+                depth += 1
+            elif source[cursor] == "}" and not source.startswith("}}", cursor):
+                depth -= 1
+            cursor += 1
+        if depth == 0:
+            for position in range(index, cursor):
+                masked[position] = source[position]
+            index = cursor
+        else:
+            index += len(opener)
+
+def mask_string_literals(text: str) -> str:
+    """Blank string-literal contents, preserving offsets and newlines.
+
+    Regex detectors that look for dangerous *calls* must not match calls
+    mentioned in prose inside a string (e.g. a remediation message saying
+    "use rand()"). Interpolated expressions are executable code, not prose:
+    ``${...}`` in template literals and ``{...}`` in f-strings are restored so
+    detectors still see calls inside them. Delimiters and escapes are handled
+    for single, double, backtick, and triple-quoted strings. Comments are left
+    alone: the generic security detector already skips comment-only lines, and
+    masking ``//``/``#`` here would misparse floor division and private fields.
+    """
+    masked = list(text)
+    length = len(text)
+    index = 0
+    while index < length:
+        quote = text[index]
+        if quote not in ("'", '"', "`"):
+            index += 1
+            continue
+
+        triple = text.startswith(quote * 3, index)
+        delimiter = quote * 3 if triple else quote
+        cursor = index + len(delimiter)
+        boundary = text.find("\n", cursor) if not triple else -1
+        if boundary != -1:
+            # A newline preceded by an odd number of backslashes is escaped:
+            # the literal continues on the next line, so keep looking.
+            limit = boundary
+            while limit != -1:
+                run = 0
+                scan = limit - 1
+                while scan >= index + len(delimiter) and text[scan] == "\\":
+                    run += 1
+                    scan -= 1
+                if run % 2 == 1:
+                    limit = text.find("\n", limit + 1)
+                else:
+                    break
+            if limit == -1:
+                limit = length
+        else:
+            limit = length
+        while cursor < limit:
+            if text[cursor] == "\\":
+                cursor += 1
+                if cursor < length and text[cursor] == "\n":
+                    cursor += 1  # escaped newline: the literal continues
+                    continue
+                cursor += 1
+                continue
+            if text.startswith(delimiter, cursor):
+                cursor += len(delimiter)
+                break
+            cursor += 1
+        else:
+            # An unmatched quote (common in prose comments such as ``don't``)
+            # is not a string: leave the whole line untouched instead of
+            # letting it swallow code further down the file.
+            index = boundary + 1 if boundary != -1 else length
+            continue
+        _mask_range(masked, index, cursor)
+        prefix_start = index - 1
+        while prefix_start >= 0 and text[prefix_start].isalpha():
+            prefix_start -= 1
+        prefix = text[prefix_start + 1 : index].lower()
+        if quote == "`" or prefix.lower() in {"f", "fr", "rf"}:
+            _restore_interpolations(
+                text, masked, index, cursor, "${" if quote == "`" else "{"
+            )
+        index = cursor
+    return "".join(masked)
+
 def is_numeric(value: object) -> TypeGuard[int | float]:
     """Return True if *value* is a finite int or float but NOT a bool.
 
@@ -123,6 +230,7 @@ def is_numeric(value: object) -> TypeGuard[int | float]:
 
 __all__ = [
     "is_numeric",
+    "mask_string_literals",
     "read_code_snippet",
     "strip_c_style_comments",
 ]

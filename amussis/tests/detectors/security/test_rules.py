@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import amussis.base.text_utils as utils_text_mod
 from amussis.engine.detectors.patterns.security import (
     _looks_like_non_secret_value,
     is_placeholder,
@@ -82,6 +83,49 @@ def test_insecure_random_entries_require_security_context():
     )
     assert len(issues) == 1
     assert issues[0]["detail"]["kind"] == "insecure_random"
+
+def test_insecure_random_entries_ignore_calls_in_string_literals():
+    """A remediation message mentioning rand() is prose, not a random call."""
+    line = (
+        '    "insecure_random": '
+        '"Use a cryptographic RNG instead of rand() for secrets or tokens.",'
+    )
+    assert rules_mod._insecure_random_entries(
+        filepath="src/security_tools.py", line_num=64, line=line
+    ) == []
+
+    interpolated = rules_mod._insecure_random_entries(
+        filepath="src/auth.py", line_num=7, line='token = f"{rand(secret)}"'
+    )
+    assert len(interpolated) == 1
+
+
+def test_insecure_random_entries_string_context_word_still_fires():
+    """Context words in string literals are genuine signals, not prose."""
+    issues = rules_mod._insecure_random_entries(
+        filepath="src/auth.py", line_num=3, line='cfg["secret"] = rand(x)'
+    )
+    assert len(issues) == 1
+    assert issues[0]["detail"]["kind"] == "insecure_random"
+
+
+def test_mask_string_literals_handles_continuations_and_prose():
+    """Line-bound masking honors escaped newlines; prose quotes stay raw."""
+    mask = utils_text_mod.mask_string_literals
+    # Escaped newline: the string continues, contents masked on both lines.
+    continued = mask('s = "foo \\\nrand() for secrets"\n')
+    assert "rand()" not in continued
+    assert "\n" in continued
+    # A real escaped newline inside a string does not mask following code.
+    code_after = mask('x = "a\\nb" ; y = rand(secret)\n')
+    assert "rand(secret)" in code_after
+    # Prose with an unmatched quote is not a string.
+    prose = mask("// don't mask me; rand() for secrets\n")
+    assert prose == "// don't mask me; rand() for secrets\n"
+    # Triple-quoted multi-line strings are masked, newlines preserved.
+    triple = mask('M = """Use rand() for secrets\nand tokens."""\n')
+    assert "rand()" not in triple
+    assert triple.count("\n") == 2
 
 
 def test_weak_crypto_entries_detect_verify_false():

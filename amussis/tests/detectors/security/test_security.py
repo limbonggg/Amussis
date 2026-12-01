@@ -206,6 +206,32 @@ class TestCrossLangInsecureRandom:
         finally:
             os.unlink(path)
 
+    def test_insecure_random_ignores_remediation_string_literal(self):
+        """The detector's own advice text must not flag as insecure random."""
+        content = textwrap.dedent('''\
+            REMEDIATION = "Use a cryptographic RNG instead of rand() for secrets or tokens."
+            token = random.random()
+        ''')
+        path = _write_temp_file(content)
+        try:
+            entries, _ = detect_security_issues([path], None, "python")
+            insecure = [e for e in entries if e["detail"]["kind"] == "insecure_random"]
+            assert len(insecure) == 1
+            assert "token = random.random()" in insecure[0]["detail"]["content"]
+        finally:
+            os.unlink(path)
+
+    def test_insecure_random_string_literal_context_still_fires(self):
+        """Masking must not drop genuine context words in string literals."""
+        path = _write_temp_file('cfg["secret"] = random.random()\n')
+        try:
+            entries, _ = detect_security_issues([path], None, "python")
+            assert any(
+                e["detail"]["kind"] == "insecure_random" for e in entries
+            )
+        finally:
+            os.unlink(path)
+
     def test_insecure_random_js(self):
         content = textwrap.dedent("""\
             const nonce = Math.random();
