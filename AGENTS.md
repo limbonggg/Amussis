@@ -130,7 +130,7 @@ Invariants you must not break:
 | Path | Purpose |
 | --- | --- |
 | `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
-| `amussis/app/commands/` | one package per command (22 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
+| `amussis/app/commands/` | one package per command (21 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/` (paths, atomic writes), `output/` (emit discipline), `registry/` (detector registry + catalog), `exception_sets.py`, `enums.py`, `runtime_state.py`, `file_lock.py` |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
@@ -214,7 +214,7 @@ Practical notes:
   every module. TypedDicts (mostly `total=False` + `Required`/`NotRequired`)
   for persisted/untrusted shapes (`StateModel`, `WorkItem`, `PlanModel`);
   frozen dataclasses for runtime values. mypy is **not** strict and covers
-  only the `files` allowlist in `pyproject.toml` (~24 paths) — green typecheck
+  only the `files` allowlist in `pyproject.toml` (~25 paths) — green typecheck
   says nothing about unlisted files.
 - **Lint.** Ruff line-length 88, `select = ["E9", "F63", "F7", "F82"]` — a
   ratchet enabled as fixes land. Never pass `--select` on the command line or
@@ -287,7 +287,7 @@ Depth routing — read these before non-trivial work in their area:
 | `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
 | `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
-| `amussis/app/commands/registry.py` | the 22-command handler map; new commands register here |
+| `amussis/app/commands/registry.py` | the 21-command handler map; new commands register here |
 | `amussis/app/skill_docs.py` | `SKILL_VERSION` + overlay markers — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |
