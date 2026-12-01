@@ -368,6 +368,59 @@ def strip_comments(content: str) -> str:
     """Strip Python comments while respecting string literals."""
     return "\n".join(_strip_py_comment(line) for line in content.splitlines())
 
+def promote_owner_covered_files(
+    directly_tested: set[str],
+    transitively_tested: set[str],
+    production_files: set[str] | None = None,
+    *,
+    read_text_fn: Callable[[str], str | None] | None = None,
+) -> set[str]:
+    """Credit Python split/package children exercised through a tested owner.
+
+    Behavioral tests routinely target the owner module (a facade like a deps
+    builder or a package ``__init__.py``) while its implementation lives in
+    split sibling modules or a subpackage. Requiring a per-child test rewards
+    file locality, not coverage. Only candidates already reachable
+    transitively from a directly tested owner are promoted, and only under
+    Python's own split conventions: a package owner covers its descendants, a
+    module owner covers ``<owner-stem>_*.py`` siblings it imports. Unrelated
+    dependencies stay transitive coverage gaps.
+    """
+
+    def _read(source: str) -> str | None:
+        if read_text_fn is not None:
+            try:
+                return read_text_fn(source)
+            except OSError:
+                return None
+        try:
+            return Path(source).read_text()
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    promoted: set[str] = set()
+    for owner in directly_tested:
+        owner_path = Path(owner.replace(os.sep, "/"))
+        content = _read(owner)
+        if not content:
+            continue
+        for spec in parse_test_import_specs(content):
+            resolved = resolve_import_spec(spec, owner, production_files or set())
+            if resolved is None or resolved not in transitively_tested:
+                continue
+            if resolved in promoted:
+                continue
+            resolved_path = Path(resolved.replace(os.sep, "/"))
+            if owner_path.name == "__init__.py":
+                if owner_path.parent in resolved_path.parents:
+                    promoted.add(resolved)
+            elif (
+                resolved_path.parent == owner_path.parent
+                and resolved_path.name.startswith(f"{owner_path.stem}_")
+            ):
+                promoted.add(resolved)
+    return promoted
+
 
 def _strip_py_comment(line: str) -> str:
     """Strip Python # comments while respecting string literals."""

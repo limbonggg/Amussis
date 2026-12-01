@@ -788,6 +788,131 @@ class TestDetectTestCoverage:
         assert trans_entries[0]["file"] == prod_b
         assert "loc_weight" in trans_entries[0]["detail"]
 
+    def test_python_owner_boundary_credits_split_children(self, tmp_path):
+        """Tests driving a facade owner cover its split ``owner_*`` siblings.
+
+        Regression for the false-positive class where
+        ``languages/csharp/detectors/deps_support_*.py`` and
+        ``languages/typescript/detectors/deps/runtime.py`` were flagged
+        ``transitive_only`` although the repo's tests drive them behaviorally
+        through the deps facade they were split out of.
+        """
+        owner = _write_file(
+            tmp_path,
+            "deps.py",
+            "from deps_support_razor import build_view_index\n"
+            "from deps_support_projects import find_csproj_files\n"
+            "def run():\n    pass\n" + "# owner\n" * 13,
+        )
+        child_a = _write_file(
+            tmp_path,
+            "deps_support_razor.py",
+            "def build_view_index():\n    pass\n" + "# child a\n" * 13,
+        )
+        child_b = _write_file(
+            tmp_path,
+            "deps_support_projects.py",
+            "def find_csproj_files():\n    pass\n" + "# child b\n" * 13,
+        )
+        unrelated = _write_file(
+            tmp_path,
+            "unrelated.py",
+            "def unrelated():\n    pass\n" + "# unrelated\n" * 13,
+        )
+        test_owner = _write_file(
+            tmp_path,
+            "test_deps.py",
+            "import deps\n"
+            "def test_deps():\n    assert True\n    assert True\n    assert True\n",
+        )
+        all_files = [owner, child_a, child_b, unrelated, test_owner]
+        zone_map = _make_zone_map(all_files)
+        graph = {
+            owner: {"imports": {child_a, child_b}, "importer_count": 0},
+            child_a: {"imports": set(), "importer_count": 1},
+            child_b: {"imports": set(), "importer_count": 1},
+            unrelated: {"imports": set(), "importer_count": 1},
+            test_owner: {"imports": {owner}},
+        }
+
+        entries, potential = detect_test_coverage(graph, zone_map, "python")
+
+        assert potential > 0
+        for child in (child_a, child_b):
+            assert not any(entry["file"] == child for entry in entries)
+        assert any(entry["file"] == unrelated for entry in entries)
+
+    def test_python_package_owner_credits_subpackage_children(self, tmp_path):
+        """Tests importing a package ``__init__`` cover its subpackage modules.
+
+        Regression for ``languages/typescript/detectors/deps/runtime.py``
+        flagged ``transitive_only`` although ``test_ts_deps.py`` drives it
+        through the ``deps`` package ``__init__``.
+        """
+        owner = _write_file(
+            tmp_path,
+            "deps/__init__.py",
+            "from deps.runtime import build_dynamic_import_targets\n"
+            "def run():\n    pass\n" + "# owner\n" * 13,
+        )
+        child = _write_file(
+            tmp_path,
+            "deps/runtime.py",
+            "def build_dynamic_import_targets():\n    pass\n" + "# child\n" * 13,
+        )
+        test_owner = _write_file(
+            tmp_path,
+            "test_deps.py",
+            "import deps\n"
+            "def test_deps():\n    assert True\n    assert True\n    assert True\n",
+        )
+        all_files = [owner, child, test_owner]
+        zone_map = _make_zone_map(all_files)
+        graph = {
+            owner: {"imports": {child}, "importer_count": 0},
+            child: {"imports": set(), "importer_count": 1},
+            test_owner: {"imports": {owner}},
+        }
+
+        entries, potential = detect_test_coverage(graph, zone_map, "python")
+
+        assert potential > 0
+        assert not any(entry["file"] == child for entry in entries)
+
+    def test_python_unrelated_importer_child_stays_transitive_gap(self, tmp_path):
+        """A transitively imported helper that is not an owner child still flags.
+
+        Guards against the promotion rule becoming a blanket suppression of
+        every ``transitive_only`` finding: ``helper.py`` shares no owner
+        relationship with the tested ``a.py`` (no package membership, no
+        ``a_*`` split prefix), so the gap must survive.
+        """
+        owner = _write_file(
+            tmp_path, "a.py", "import helper\ndef run():\n    pass\n" + "# code\n" * 13
+        )
+        helper = _write_file(
+            tmp_path, "helper.py", "def helper():\n    pass\n" + "# code\n" * 13
+        )
+        test_owner = _write_file(
+            tmp_path,
+            "test_a.py",
+            "def test_a():\n    assert True\n    assert True\n    assert True\n",
+        )
+        all_files = [owner, helper, test_owner]
+        zone_map = _make_zone_map(all_files)
+        graph = {
+            owner: {"imports": {helper}, "importer_count": 0},
+            helper: {"imports": set(), "importer_count": 1},
+            test_owner: {"imports": {owner}},
+        }
+
+        entries, potential = detect_test_coverage(graph, zone_map, "python")
+
+        assert potential > 0
+        trans_entries = [e for e in entries if e["detail"]["kind"] == "transitive_only"]
+        assert len(trans_entries) == 1
+        assert trans_entries[0]["file"] == helper
+
     def test_rust_owner_boundary_credits_child_modules(self, tmp_path):
         """Rust domain tests cover implementation children behind that owner."""
         owner = _write_file(
