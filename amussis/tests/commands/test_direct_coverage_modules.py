@@ -35,6 +35,7 @@ import amussis.languages.gdscript.review as gdscript_review
 import amussis.languages.python.detectors.private_imports as private_imports
 import amussis.languages.python.phases as py_phases
 import amussis.languages.rust.detectors._shared as rust_shared_mod
+import amussis.languages.rust.detectors.cargo_policy as rust_cargo_policy_mod
 import amussis.languages.rust.move as rust_move_mod
 import amussis.languages.rust.phases_smells as rust_phases_smells_mod
 import amussis.languages.typescript.detectors.smells.helpers as ts_smell_helpers_mod
@@ -469,7 +470,7 @@ tokio = { version = "1", optional = true }
 """.strip()
         + "\n"
     )
-    assert rust_shared_mod._declared_features(manifest) == {"serde", "tokio"}
+    assert rust_cargo_policy_mod._declared_features(manifest) == {"serde", "tokio"}
 
     public_fns = rust_shared_mod._iter_public_functions(
         "#[inline]\npub fn run(&self, value: i32) -> i32 {\n    value + 1\n}\n"

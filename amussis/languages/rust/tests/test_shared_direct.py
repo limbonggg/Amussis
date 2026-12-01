@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import amussis.languages.rust.detectors._shared as rust_shared_mod
+import amussis.languages.rust.detectors.cargo_policy as rust_cargo_mod
+import amussis.languages.rust.detectors.safety as rust_safety_mod
 
 
 def test_iter_public_functions_captures_metadata_and_receiver() -> None:
@@ -94,8 +96,8 @@ def test_has_inline_rust_doc_examples_accepts_supported_tags_only() -> None:
 /// ```
 """
 
-    assert rust_shared_mod._has_inline_rust_doc_examples(rust_docs) is True
-    assert rust_shared_mod._has_inline_rust_doc_examples(text_docs) is False
+    assert rust_cargo_mod._has_inline_rust_doc_examples(rust_docs) is True
+    assert rust_cargo_mod._has_inline_rust_doc_examples(text_docs) is False
 
 
 def test_holds_lock_guard_across_await_requires_guard_to_survive() -> None:
@@ -114,13 +116,13 @@ async fn demo() {
 }
 """
 
-    assert rust_shared_mod._holds_lock_guard_across_await(
+    assert rust_safety_mod._holds_lock_guard_across_await(
         held_body,
-        rust_shared_mod._ASYNC_GUARD_ACQUIRE_RE,
+        rust_safety_mod._ASYNC_GUARD_ACQUIRE_RE,
     ) is True
-    assert rust_shared_mod._holds_lock_guard_across_await(
+    assert rust_safety_mod._holds_lock_guard_across_await(
         dropped_body,
-        rust_shared_mod._ASYNC_GUARD_ACQUIRE_RE,
+        rust_safety_mod._ASYNC_GUARD_ACQUIRE_RE,
     ) is False
 
 
@@ -143,12 +145,12 @@ fn cast(value: u32) -> Wrapper {
     vec_offset = vec_rebuild.index("Vec::from_raw_parts")
     transmute_offset = transmute_wrapper.index("transmute")
 
-    assert rust_shared_mod._should_skip_unsafe_api_match(
+    assert rust_safety_mod._should_skip_unsafe_api_match(
         "from_raw_parts",
         vec_rebuild,
         vec_offset,
     ) is True
-    assert rust_shared_mod._should_skip_unsafe_api_match(
+    assert rust_safety_mod._should_skip_unsafe_api_match(
         "transmute",
         transmute_wrapper,
         transmute_offset,

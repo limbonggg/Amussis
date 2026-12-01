@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
+import re
+import tomllib
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages.rust.support import find_rust_files, read_text_or_none, strip_rust_comments
 
 from ._shared import (
-    _FEATURE_REF_RE,
-    _README_RUST_FENCE_RE,
-    _declared_features,
     _entry,
     _group_files_by_manifest,
-    _has_inline_rust_doc_examples,
-    _has_readme_doctest_harness,
     _line_number,
 )
 
@@ -154,6 +151,90 @@ def ensure_readme_doctest_harness(lib_path: str) -> str:
         "mod readme_doctests {}\n"
     )
     return content.rstrip() + snippet
+
+
+
+
+_FEATURE_REF_RE = re.compile(r'feature\s*=\s*"([^"\n]+)"')
+
+
+_README_RUST_FENCE_RE = re.compile(
+    r"(?ms)^```(?:rust|no_run|ignore|compile_fail|should_panic)\b.*?^```"
+)
+
+
+_RUST_DOC_FENCE_ALLOWED_TAGS = {"", "rust", "no_run", "ignore", "compile_fail", "should_panic"}
+
+
+def _declared_features(manifest_path: Path) -> set[str]:
+    text = read_text_or_none(manifest_path)
+    if text is None:
+        return set()
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return set()
+    declared: set[str] = set()
+    features = data.get("features")
+    if isinstance(features, dict):
+        declared.update(str(name) for name in features)
+    for section_name in (
+        "dependencies",
+        "build-dependencies",
+        "target",
+        "workspace.dependencies",
+    ):
+        declared.update(_optional_dependency_features(data, section_name))
+    target = data.get("target")
+    if isinstance(target, dict):
+        for section in target.values():
+            if not isinstance(section, dict):
+                continue
+            for dependency_group in ("dependencies", "build-dependencies"):
+                declared.update(_optional_dependency_features(section, dependency_group))
+    return declared
+
+
+def _has_readme_doctest_harness(content: str) -> bool:
+    return 'include_str!("../README.md")' in content or "cfg(doctest)" in content
+
+
+def _has_inline_rust_doc_examples(content: str) -> bool:
+    in_fence = False
+    for raw_line in content.splitlines():
+        stripped = raw_line.strip()
+        if not (stripped.startswith("///") or stripped.startswith("//!")):
+            continue
+        payload = stripped[3:].strip()
+        if not payload.startswith("```"):
+            continue
+        if in_fence:
+            in_fence = False
+            continue
+        tag = payload[3:].strip()
+        if _is_rust_doc_fence_tag(tag):
+            return True
+        in_fence = True
+    return False
+
+
+def _optional_dependency_features(data: dict, section_name: str) -> set[str]:
+    section = data.get(section_name)
+    if not isinstance(section, dict):
+        return set()
+    features: set[str] = set()
+    for dep_name, dep_value in section.items():
+        if isinstance(dep_value, dict) and dep_value.get("optional") is True:
+            features.add(str(dep_name))
+    return features
+
+
+def _is_rust_doc_fence_tag(tag: str) -> bool:
+    normalized = tag.strip()
+    if not normalized:
+        return True
+    head = re.split(r"[\s,]", normalized, maxsplit=1)[0]
+    return head in _RUST_DOC_FENCE_ALLOWED_TAGS
 
 
 __all__ = [
