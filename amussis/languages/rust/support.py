@@ -20,6 +20,8 @@ from amussis.languages.rust.support_modules import (
     build_workspace_package_index,
     describe_rust_file,
     find_rust_files,
+)
+from amussis.languages.rust.support_resolve import (
     match_production_candidate,
     resolve_barrel_targets,
     resolve_include_file,
