@@ -16,12 +16,13 @@ import os
 from types import SimpleNamespace
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
-from amussis.languages._framework.base.shared_phases_review import (
+import amussis.languages._framework.base.shared_phases_cache as cache_mod
+from amussis.languages._framework.base.shared_phases_cache import (
     _file_fingerprint,
     _load_cached_security_result,
     _store_cached_security_result,
-    phase_security,
 )
+from amussis.languages._framework.base.shared_phases_review import phase_security
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     LangSecurityResult,
@@ -101,7 +102,7 @@ def test_reduced_coverage_result_is_not_cached():
 def test_cached_degraded_result_is_not_replayed():
     """A persisted reduced-coverage record is a cache miss, not a result."""
     cache = {
-        "version": review_mod._DETECTOR_CACHE_VERSION,
+        "version": cache_mod._DETECTOR_CACHE_VERSION,
         "fingerprint": "fp",
         "entries": [],
         "files_scanned": 0,
@@ -118,7 +119,7 @@ def test_cached_degraded_result_is_not_replayed():
 
 def test_cached_result_with_undecodable_coverage_is_not_replayed():
     cache = {
-        "version": review_mod._DETECTOR_CACHE_VERSION,
+        "version": cache_mod._DETECTOR_CACHE_VERSION,
         "fingerprint": "fp",
         "entries": [],
         "files_scanned": 1,
@@ -240,7 +241,7 @@ def test_tool_version_change_invalidates_security_cache(tmp_path, monkeypatch):
 
     versions = iter(["bandit:1.7.0", "bandit:1.9.4"])
     monkeypatch.setattr(
-        review_mod,
+        cache_mod,
         "_probe_tool_identity",
         lambda _tool, **kw: next(versions),
         raising=False,
@@ -265,17 +266,17 @@ def test_tool_version_change_invalidates_security_cache(tmp_path, monkeypatch):
 def test_detector_tool_key_is_memoized_per_scan(monkeypatch):
     """The version probe runs once per scan invocation, not per call."""
     probed = {"count": 0}
-    original = review_mod._probe_tool_identity
+    original = cache_mod._probe_tool_identity
 
     def _counting(tool, **kwargs):
         probed["count"] += 1
         return original(tool, **kwargs)
 
-    monkeypatch.setattr(review_mod, "_probe_tool_identity", _counting, raising=False)
+    monkeypatch.setattr(cache_mod, "_probe_tool_identity", _counting, raising=False)
     lang = _lang({}, available={"bandit": True}, calls={"count": 0})
 
-    first = review_mod._security_tool_key(lang)
-    second = review_mod._security_tool_key(lang)
+    first = cache_mod._security_tool_key(lang)
+    second = cache_mod._security_tool_key(lang)
     assert first == second
     assert probed["count"] == 1
 

@@ -2,19 +2,11 @@
 
 from __future__ import annotations
 
-import concurrent.futures
-import contextvars
-import hashlib
-import importlib.metadata
-import logging
-import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from amussis.base.discovery.file_paths import rel_to_project, resolve_scan_file
+from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
-from amussis.base.tooling import compute_tool_hash
 from amussis.engine._state.filtering import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
 from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd
@@ -27,6 +19,27 @@ from amussis.engine.detectors.test_coverage.degradation import (
 )
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, filter_entries
+from amussis.languages._framework.base.shared_phases_cache import (
+    _boilerplate_cache,
+    _detector_tool_key,
+    _dupes_cache,
+    _file_fingerprint,
+    _load_cached_boilerplate_entries,
+    _load_cached_security_result,
+    _resolve_detector_files,
+    _resolve_review_functions,
+    _security_cache,
+    _security_tool_key,
+    _store_cached_boilerplate_entries,
+    _store_cached_security_result,
+)
+from amussis.languages._framework.base.shared_phases_prefetch import (
+    _NO_PREFETCH,
+    _PREFETCH_BOILERPLATE_KEY,
+    _PREFETCH_SECURITY_KEY,
+    _consume_detector_inputs,
+    _consume_prefetch_result,
+)
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
     DetectorEntry,
@@ -36,9 +49,7 @@ from amussis.languages._framework.base.types import (
 )
 from amussis.languages._framework.issue_factories import make_dupe_issues
 from amussis.state_io import Issue
-
 from .shared_phases_helpers import (
-    _coverage_to_dict,
     _entries_to_issues,
     _filter_boilerplate_entries_by_zone,
     _find_external_test_files,
@@ -46,587 +57,10 @@ from .shared_phases_helpers import (
     _record_detector_coverage,
 )
 
-logger = logging.getLogger(__name__)
-
+# Compatibility export for language phase modules that still import the raw
+# security detector symbol from this module.
 detect_security_issues = _detect_security_issues_default
 
-_DETECTOR_CACHE_VERSION = 4
-_PREFETCH_ATTR = "_shared_review_prefetch_futures"
-_FUNCTION_CACHE_ATTR = "_shared_review_function_cache"
-_PREFETCH_BOILERPLATE_KEY = "boilerplate"
-_PREFETCH_SECURITY_KEY = "security_lang"
-_NO_PREFETCH = object()
-_PREFETCH_INPUTS_ATTR = "_shared_review_detector_inputs"
-_PREFETCH_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-_FINGERPRINT_CHUNK_SIZE = 1 << 20
-
-
-def _submit_with_context(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> concurrent.futures.Future[Any]:
-    """Submit work to the prefetch executor with the caller's ContextVars."""
-    ctx = contextvars.copy_context()
-    return _PREFETCH_EXECUTOR.submit(ctx.run, fn, *args, **kwargs)
-
-
-def _detector_cache(
-    review_cache: object,
-    detector: str,
-    lang_name: str,
-) -> dict[str, object] | None:
-    """Return the mutable per-language detector cache payload.
-
-    Payloads live at ``detectors[detector][lang_name]``: a pinned ``--state``
-    file is allowed to serve scans for different languages, and an unsalted
-    single slot let one language's run be read as — then overwritten by —
-    another's. A node that still holds the old flat payload is discarded on
-    first access rather than replayed.
-    """
-    if not isinstance(review_cache, dict):
-        return None
-    detectors = review_cache.get("detectors")
-    if not isinstance(detectors, dict):
-        detectors = {}
-        review_cache["detectors"] = detectors
-    slots = detectors.get(detector)
-    if not isinstance(slots, dict):
-        slots = {}
-        detectors[detector] = slots
-    elif any(not isinstance(value, dict) for value in slots.values()):
-        slots.clear()
-    payload = slots.get(lang_name)
-    if not isinstance(payload, dict):
-        payload = {}
-        slots[lang_name] = payload
-    return payload
-
-
-def _dupes_cache(
-    review_cache: object, lang_name: str
-) -> dict[str, object] | None:
-    return _detector_cache(review_cache, "dupes", lang_name)
-
-
-def _boilerplate_cache(
-    review_cache: object, lang_name: str
-) -> dict[str, object] | None:
-    return _detector_cache(review_cache, "boilerplate", lang_name)
-
-
-def _security_cache(
-    review_cache: object, lang_name: str
-) -> dict[str, object] | None:
-    return _detector_cache(review_cache, "security", lang_name)
-
-
-def _get_prefetch_futures(
-    lang: object,
-    *,
-    create: bool,
-) -> dict[str, concurrent.futures.Future[Any]]:
-    """Read/write in-memory review prefetch futures attached to LangRun."""
-    payload = getattr(lang, _PREFETCH_ATTR, None)
-    if isinstance(payload, dict):
-        bad_keys = [
-            k for k, v in payload.items()
-            if not isinstance(k, str) or not isinstance(v, concurrent.futures.Future)
-        ]
-        if bad_keys:
-            for k in bad_keys:
-                payload.pop(k, None)
-        return payload
-    if not create:
-        return {}
-    initialized: dict[str, concurrent.futures.Future[Any]] = {}
-    setattr(lang, _PREFETCH_ATTR, initialized)
-    return initialized
-
-
-def _pop_prefetch_future(
-    lang: object,
-    key: str,
-) -> concurrent.futures.Future[Any] | None:
-    """Detach and return one prefetch future."""
-    futures = _get_prefetch_futures(lang, create=False)
-    future = futures.pop(key, None)
-    if not futures:
-        try:
-            delattr(lang, _PREFETCH_ATTR)
-        except AttributeError:
-            pass
-    if isinstance(future, concurrent.futures.Future):
-        return future
-    return None
-
-
-def _stash_detector_inputs(
-    lang: object,
-    *,
-    detector: str,
-    scan_root: Path,
-    zone_map: object,
-    files: list[str],
-    fingerprint: str,
-) -> None:
-    """Remember the prewarm-derived inputs for one detector's phase."""
-    stash = getattr(lang, _PREFETCH_INPUTS_ATTR, None)
-    if not isinstance(stash, dict):
-        stash = {}
-        setattr(lang, _PREFETCH_INPUTS_ATTR, stash)
-    stash[detector] = (
-        str(Path(scan_root).resolve()),
-        zone_map,
-        list(files),
-        fingerprint,
-    )
-
-
-def _consume_detector_inputs(
-    lang: object,
-    *,
-    detector: str,
-    scan_root: Path,
-    zone_map: object,
-) -> tuple[list[str], str] | None:
-    """Pop the prewarm-derived (files, fingerprint) when the context matches.
-
-    The stash is only valid for the same scan root and zone-map object the
-    prewarm fingerprinted; any other call shape recomputes, so a phase invoked
-    without a matching prewarm behaves exactly as before.
-    """
-    stash = getattr(lang, _PREFETCH_INPUTS_ATTR, None)
-    if not isinstance(stash, dict):
-        return None
-    entry = stash.pop(detector, None)
-    if not stash:
-        try:
-            delattr(lang, _PREFETCH_INPUTS_ATTR)
-        except AttributeError:
-            pass
-    if (
-        isinstance(entry, tuple)
-        and len(entry) == 4
-        and entry[0] == str(Path(scan_root).resolve())
-        and entry[1] is zone_map
-        and isinstance(entry[2], list)
-        and isinstance(entry[3], str)
-    ):
-        return entry[2], entry[3]
-    return None
-
-
-def _consume_prefetch_result(
-    lang: object,
-    key: str,
-) -> object:
-    """Return the completed prefetch result, swallowing async failures.
-
-    ``_NO_PREFETCH`` means the phase must run the detector itself. A future that
-    resolved to ``None`` is returned as ``None`` — the detector *did* run and
-    its "nothing measured" answer is authoritative, so re-running it would
-    double an expensive external invocation for no new information.
-    """
-    future = _pop_prefetch_future(lang, key)
-    if future is None:
-        return _NO_PREFETCH
-    try:
-        return future.result()
-    except Exception:
-        logger.debug("prefetch %s failed, falling back to synchronous run", key, exc_info=True)
-        return _NO_PREFETCH
-
-
-def _has_phase(
-    phases: list[object],
-    *,
-    labels: set[str],
-    run_names: set[str],
-) -> bool:
-    for phase in phases:
-        label = str(getattr(phase, "label", "")).strip().lower()
-        run = getattr(phase, "run", None)
-        run_name = str(getattr(run, "__name__", "")).strip().lower()
-        run_func = getattr(run, "func", None)
-        run_func_name = str(getattr(run_func, "__name__", "")).strip().lower()
-        if label in labels or run_name in run_names or run_func_name in run_names:
-            return True
-    return False
-
-
-def _resolve_review_functions(path: Path, lang: LangRuntimeContract):
-    """Resolve language function extraction once per scan path."""
-    cache = getattr(lang, _FUNCTION_CACHE_ATTR, None)
-    if not isinstance(cache, dict):
-        cache = {}
-        setattr(lang, _FUNCTION_CACHE_ATTR, cache)
-    cache_key = str(path.resolve())
-    cached = cache.get(cache_key)
-    if isinstance(cached, list):
-        return cached
-    extracted = lang.extract_functions(path)
-    cache[cache_key] = extracted
-    return extracted
-
-
-def _resolve_detector_files(path: Path, lang: LangRuntimeContract) -> list[str]:
-    """Resolve a detector file list for cache fingerprinting."""
-    zone_map = getattr(lang, "zone_map", None)
-    if zone_map is not None and hasattr(zone_map, "all_files"):
-        zone_files = zone_map.all_files()
-        if isinstance(zone_files, list):
-            return zone_files
-    file_finder = getattr(lang, "file_finder", None)
-    if file_finder:
-        return file_finder(path)
-    return []
-
-
-def _resolve_detector_file_path(scan_root: Path, filepath: str) -> Path:
-    """Resolve a detector file path to a readable file.
-
-    Detector file lists are project-relative discovery keys (``file_finder`` /
-    ``zone_map.all_files()``), so composing one with the scan root duplicates
-    the prefix whenever the scan root is a subdirectory: ``--path src`` turned
-    ``src/a.py`` into ``src/src/a.py``, which never opens, so every file hashed
-    as an error marker and the content fingerprint stopped tracking edits.
-    ``resolve_scan_file`` is the established convention for this ambiguity —
-    scan-root-first, project root as fallback — so a genuine ``src/src/a.py``
-    still wins and a discovery key resolves where it actually lives.
-    """
-    return resolve_scan_file(filepath, scan_root=scan_root)
-
-
-_SECURITY_EXTERNAL_TOOLS: dict[str, tuple[str, ...]] = {
-    "python": ("bandit",),
-    "cxx": ("clang-tidy", "cppcheck"),
-}
-
-_TOOL_KEY_CACHE_KEY = "_shared_review_detector_tool_key"
-
-
-def _probe_tool_identity(tool: str) -> str:
-    """Cheap identity for one external tool: distribution version, else the
-    resolved executable path + its mtime, else a 'missing' marker."""
-    try:
-        version = importlib.metadata.version(tool)
-    except importlib.metadata.PackageNotFoundError:
-        version = None
-    if version:
-        return f"{tool}:{version}"
-    resolved = shutil.which(tool)
-    if resolved:
-        try:
-            stat = Path(resolved).stat()
-            return f"{tool}:{resolved}:{stat.st_mtime_ns}"
-        except OSError:
-            return f"{tool}:{resolved}:unstat"
-    return f"{tool}:missing"
-
-
-def _detector_tool_key(lang: object, tools: tuple[str, ...]) -> str:
-    """Tool identity for one scan invocation, memoized on lang.runtime_cache.
-
-    compute_tool_hash() (memoized per scan by tool_hash_memo_scope) identifies
-    amussis's own detectors; each external tool contributes a version probe —
-    one metadata lookup or PATH stat per tool, never per file.
-    """
-    runtime_cache = getattr(lang, "runtime_cache", None)
-    cache_key = (_TOOL_KEY_CACHE_KEY, tools)
-    if isinstance(runtime_cache, dict):
-        cached = runtime_cache.get(cache_key)
-        if isinstance(cached, str):
-            return cached
-    key = "|".join(
-        [compute_tool_hash(), *[_probe_tool_identity(tool) for tool in tools]]
-    )
-    if isinstance(runtime_cache, dict):
-        runtime_cache[cache_key] = key
-    return key
-
-
-def _security_tool_key(lang: object) -> str:
-    external = _SECURITY_EXTERNAL_TOOLS.get(str(getattr(lang, "name", "")), ())
-    return _detector_tool_key(lang, external)
-
-def _hash_file_into(hasher: Any, resolved: Path, buffer: bytearray) -> None:
-    """Feed one file's bytes into the fingerprint hasher.
-
-    An unreadable input hashes a marker naming the failure instead of being
-    skipped: a file that cannot be read cannot be analysed either, so its cache
-    entry must not match a run that did read it.
-    """
-    view = memoryview(buffer)
-    try:
-        with resolved.open("rb") as handle:
-            while read := handle.readinto(buffer):
-                hasher.update(view[:read])
-    except OSError as error:
-        hasher.update(f"!{type(error).__name__}:{error.errno}".encode("ascii", "ignore"))
-
-def _file_fingerprint(
-    *,
-    scan_root: Path,
-    files: list[str],
-    zone_map=None,
-    include_zone: bool = False,
-    salt: str = "",
-) -> str:
-    """Build a stable file-signature hash from salt + path + content + zone.
-
-    Content, not mtime+size: ``rsync -a``, container image layers and
-    ``touch -r`` all preserve timestamps, so a timestamp key replays a stale
-    detector result for a file whose bytes changed. Hashing costs one
-    sequential read of the same bytes the detectors go on to parse, which is
-    orders of magnitude cheaper than the analysis it gates.
-    """
-    hasher = hashlib.blake2b(digest_size=20)
-    hasher.update(str(scan_root.resolve()).encode("utf-8", errors="replace"))
-    hasher.update(b"\0")
-    hasher.update(salt.encode("utf-8", errors="replace"))
-    hasher.update(b"\0")
-    buffer = bytearray(_FINGERPRINT_CHUNK_SIZE)
-    for filepath in sorted({str(item) for item in files}):
-        resolved = _resolve_detector_file_path(scan_root, filepath)
-        normalized = filepath.replace("\\", "/")
-        hasher.update(normalized.encode("utf-8", errors="replace"))
-        hasher.update(b"\0")
-        _hash_file_into(hasher, resolved, buffer)
-        hasher.update(b"\0")
-        if include_zone and zone_map is not None:
-            zone = zone_map.get(filepath)
-            zone_value = getattr(zone, "value", zone)
-            hasher.update(str(zone_value or "").encode("utf-8", errors="replace"))
-            hasher.update(b"\0")
-    return hasher.hexdigest()
-
-
-def _load_cached_boilerplate_entries(
-    cache: dict[str, object],
-    *,
-    fingerprint: str,
-) -> list[dict] | None:
-    """Load cached boilerplate entries when fingerprint is unchanged."""
-    if cache.get("version") != _DETECTOR_CACHE_VERSION:
-        return None
-    if cache.get("fingerprint") != fingerprint:
-        return None
-    entries = cache.get("entries")
-    if not isinstance(entries, list):
-        return None
-    return [entry for entry in entries if isinstance(entry, dict)]
-
-
-def _store_cached_boilerplate_entries(
-    cache: dict[str, object],
-    *,
-    fingerprint: str,
-    entries: list[dict],
-) -> None:
-    """Persist boilerplate detector entries for unchanged scans."""
-    cache.clear()
-    cache.update(
-        {
-            "version": _DETECTOR_CACHE_VERSION,
-            "fingerprint": fingerprint,
-            "entries": [entry for entry in entries if isinstance(entry, dict)],
-        }
-    )
-
-
-def _coverage_from_record(payload: object) -> DetectorCoverageStatus | None:
-    """Rebuild coverage dataclass from serialized cache payload."""
-    if not isinstance(payload, dict):
-        return None
-    detector = str(payload.get("detector", "")).strip()
-    status = str(payload.get("status", "")).strip()
-    if not detector or status not in {"full", "reduced"}:
-        return None
-    confidence_raw = payload.get("confidence", 1.0)
-    try:
-        confidence = float(confidence_raw)
-    except (TypeError, ValueError):
-        confidence = 1.0
-    return DetectorCoverageStatus(
-        detector=detector,
-        status=status,
-        confidence=confidence,
-        summary=str(payload.get("summary", "") or ""),
-        impact=str(payload.get("impact", "") or ""),
-        remediation=str(payload.get("remediation", "") or ""),
-        tool=str(payload.get("tool", "") or ""),
-        reason=str(payload.get("reason", "") or ""),
-    )
-
-
-def _security_result_is_complete(result: LangSecurityResult) -> bool:
-    """Whether a language security result represents a finished analysis.
-
-    A reduced-coverage result means a detector was skipped — missing tool,
-    timeout, unparsable output. Caching it would replay the gap for as long as
-    the input files are unchanged: the fingerprint tracks inputs only, so
-    installing the missing tool could never take effect. Degraded results are
-    recomputed on the next scan instead.
-    """
-    return result.coverage is None or result.coverage.status == "full"
-
-def _load_cached_security_result(
-    cache: dict[str, object],
-    *,
-    fingerprint: str,
-) -> LangSecurityResult | None:
-    """Load cached language-specific security result when unchanged.
-
-    Only a completed (full-coverage) analysis is replayable: a cached degraded
-    result, or a coverage record that cannot be decoded, is a cache miss so the
-    detector runs again.
-    """
-    if cache.get("version") != _DETECTOR_CACHE_VERSION:
-        return None
-    if cache.get("fingerprint") != fingerprint:
-        return None
-    entries = cache.get("entries")
-    files_scanned = cache.get("files_scanned")
-    if not isinstance(entries, list) or not isinstance(files_scanned, int):
-        return None
-    raw_coverage = cache.get("coverage")
-    coverage = _coverage_from_record(raw_coverage) if raw_coverage is not None else None
-    if raw_coverage is not None and coverage is None:
-        return None
-    if coverage is not None and coverage.status != "full":
-        return None
-    normalized_entries = [entry for entry in entries if isinstance(entry, dict)]
-    return LangSecurityResult(
-        entries=normalized_entries,
-        files_scanned=max(0, files_scanned),
-        coverage=coverage,
-    )
-
-
-def _store_cached_security_result(
-    cache: dict[str, object],
-    *,
-    fingerprint: str,
-    result: LangSecurityResult,
-) -> None:
-    """Persist language-specific security results for unchanged scans.
-
-    A degraded result is dropped instead of stored, so the next scan retries
-    the skipped detector and picks up a tool installed in the meantime.
-    """
-    cache.clear()
-    if not _security_result_is_complete(result):
-        return
-    cache.update(
-        {
-            "version": _DETECTOR_CACHE_VERSION,
-            "fingerprint": fingerprint,
-            "entries": [entry for entry in result.entries if isinstance(entry, dict)],
-            "files_scanned": max(0, int(result.files_scanned)),
-            "coverage": (
-                _coverage_to_dict(result.coverage) if result.coverage is not None else None
-            ),
-        }
-    )
-
-
-def prewarm_review_phase_detectors(
-    path: Path,
-    lang: LangRuntimeContract,
-    phases: list[object],
-) -> None:
-    """Start expensive shared review detectors in background for overlap."""
-    futures = _get_prefetch_futures(lang, create=True)
-
-    if _has_phase(
-        phases,
-        labels={"boilerplate duplication"},
-        run_names={"phase_boilerplate_duplication"},
-    ):
-        boilerplate_cache = _boilerplate_cache(
-            getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
-        )
-        detector_files = _resolve_detector_files(path, lang)
-        fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',))}",
-        )
-        cached_entries = (
-            _load_cached_boilerplate_entries(boilerplate_cache, fingerprint=fingerprint)
-            if isinstance(boilerplate_cache, dict)
-            else None
-        )
-        if cached_entries is None and _PREFETCH_BOILERPLATE_KEY not in futures:
-            futures[_PREFETCH_BOILERPLATE_KEY] = _submit_with_context(
-                detect_with_jscpd,
-                path,
-            )
-        _stash_detector_inputs(
-            lang,
-            detector=_PREFETCH_BOILERPLATE_KEY,
-            scan_root=path,
-            zone_map=None,
-            files=detector_files,
-            fingerprint=fingerprint,
-        )
-
-    if _has_phase(
-        phases,
-        labels={"security"},
-        run_names={"phase_security"},
-    ):
-        file_finder = getattr(lang, "file_finder", None)
-        files = file_finder(path) if file_finder else []
-        zone_map = getattr(lang, "zone_map", None)
-        security_cache = _security_cache(
-            getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
-        )
-        fingerprint = _file_fingerprint(
-            scan_root=path,
-            files=files,
-            zone_map=zone_map,
-            include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang)}",
-        )
-        cached_result = (
-            _load_cached_security_result(security_cache, fingerprint=fingerprint)
-            if isinstance(security_cache, dict)
-            else None
-        )
-        if cached_result is None and _PREFETCH_SECURITY_KEY not in futures:
-            futures[_PREFETCH_SECURITY_KEY] = _submit_with_context(
-                lang.detect_lang_security_detailed,
-                files,
-                zone_map,
-            )
-        _stash_detector_inputs(
-            lang,
-            detector=_PREFETCH_SECURITY_KEY,
-            scan_root=path,
-            zone_map=zone_map,
-            files=files,
-            fingerprint=fingerprint,
-        )
-
-
-def clear_review_phase_prefetch(lang: object) -> None:
-    """Drop in-memory prefetch futures and function caches after scan run."""
-    futures = _get_prefetch_futures(lang, create=False)
-    for future in futures.values():
-        if isinstance(future, concurrent.futures.Future) and not future.done():
-            future.cancel()
-    if hasattr(lang, _PREFETCH_ATTR):
-        try:
-            delattr(lang, _PREFETCH_ATTR)
-        except AttributeError:
-            pass
-    if hasattr(lang, _FUNCTION_CACHE_ATTR):
-        try:
-            delattr(lang, _FUNCTION_CACHE_ATTR)
-        except AttributeError:
-            pass
-    try:
-        delattr(lang, _PREFETCH_INPUTS_ATTR)
-    except AttributeError:
-        pass
 
 
 def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
@@ -1145,11 +579,9 @@ def phase_signature(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue],
 
 
 __all__ = [
-    "clear_review_phase_prefetch",
     "phase_boilerplate_duplication",
     "phase_dupes",
     "phase_private_imports",
-    "prewarm_review_phase_detectors",
     "phase_security",
     "phase_signature",
     "phase_subjective_review",

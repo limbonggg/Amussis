@@ -9,7 +9,7 @@ from amussis.languages._framework.base.types import LangSecurityResult
 
 
 def test_security_cache_rejects_results_before_absolute_exclusions():
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_cache import (
         _load_cached_security_result,
         _store_cached_security_result,
     )

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
+import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.engine.detectors import jscpd_adapter
@@ -284,18 +285,18 @@ def test_boilerplate_fingerprint_tracks_content_under_scan_path(
     lang = make_lang_run(get_lang("python"))
     _build_zone_map(scan_root, lang, None)
 
-    files = review_mod._resolve_detector_files(scan_root, lang)
+    files = cache_mod._resolve_detector_files(scan_root, lang)
     assert files == ["src/a.py", "src/b.py"]
     assert all(
-        review_mod._resolve_detector_file_path(scan_root, name).is_file()
+        cache_mod._resolve_detector_file_path(scan_root, name).is_file()
         for name in files
     )
 
-    before = review_mod._file_fingerprint(
+    before = cache_mod._file_fingerprint(
         scan_root=scan_root, files=files, salt="boilerplate:python"
     )
     (root / "src" / "a.py").write_text(_DUP_BODY + "# edited\n")
-    after = review_mod._file_fingerprint(
+    after = cache_mod._file_fingerprint(
         scan_root=scan_root, files=files, salt="boilerplate:python"
     )
 

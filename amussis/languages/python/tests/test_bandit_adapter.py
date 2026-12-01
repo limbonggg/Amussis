@@ -534,7 +534,7 @@ def test_detect_python_security_keeps_targets_under_similarly_named_dirs(monkeyp
     ``<root>/build_tools/mod.py``, so bandit drops that target and omits it
     from ``metrics`` — which the adapter then reports as reduced coverage.
     """
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_cache import (
         _security_result_is_complete,
     )
 

@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
+import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.engine.detectors import dupes as dupes_mod
 from amussis.engine.detectors.base import FunctionInfo
 
@@ -64,8 +65,8 @@ def _lang(name: str, review_cache: dict, *, function_sets: list[list[FunctionInf
 class TestDetectorCacheLanguageSalt:
     def test_detector_cache_payload_is_keyed_by_language(self) -> None:
         cache: dict = {}
-        python_payload = review_mod._dupes_cache(cache, "python")
-        typescript_payload = review_mod._dupes_cache(cache, "typescript")
+        python_payload = cache_mod._dupes_cache(cache, "python")
+        typescript_payload = cache_mod._dupes_cache(cache, "typescript")
 
         assert python_payload is not None and typescript_payload is not None
         assert python_payload is not typescript_payload
@@ -73,23 +74,23 @@ class TestDetectorCacheLanguageSalt:
 
     def test_none_language_still_gets_a_slot(self) -> None:
         cache: dict = {}
-        payload = review_mod._boilerplate_cache(cache, "python")
+        payload = cache_mod._boilerplate_cache(cache, "python")
         assert payload is not None
         assert set(cache["detectors"]["boilerplate"]) == {"python"}
 
     def test_missing_review_cache_returns_none(self) -> None:
-        assert review_mod._security_cache(None, "python") is None
+        assert cache_mod._security_cache(None, "python") is None
 
     def test_legacy_flat_payload_is_purged_not_replayed(self) -> None:
         """A pre-salt flat payload cannot be attributed to a language."""
         legacy = {
-            "version": review_mod._DETECTOR_CACHE_VERSION,
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
             "fingerprint": "stale",
             "entries": [{"file": "old.py"}],
             "files_scanned": 1,
         }
         cache: dict = {"detectors": {"boilerplate": legacy}}
-        payload = review_mod._boilerplate_cache(cache, "python")
+        payload = cache_mod._boilerplate_cache(cache, "python")
         assert payload == {}
         assert cache["detectors"]["boilerplate"] == {"python": {}}
 
@@ -101,7 +102,7 @@ class TestDetectorCacheLanguageSalt:
         non-mapping values leaves them behind as inert fake language slots.
         """
         legacy = {
-            "version": review_mod._DETECTOR_CACHE_VERSION,
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
             "threshold": 0.9,
             "fingerprint": "stale",
             "entries": [{"file": "old.py"}],

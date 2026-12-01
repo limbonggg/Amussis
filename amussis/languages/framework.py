@@ -96,7 +96,7 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
 
 def prewarm_review_phase_detectors(path, lang, phases) -> None:
     """Prime expensive shared review detectors for overlap during scan."""
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_prefetch import (
         prewarm_review_phase_detectors as _prewarm_review_phase_detectors,
     )
 
@@ -105,7 +105,7 @@ def prewarm_review_phase_detectors(path, lang, phases) -> None:
 
 def clear_review_phase_prefetch(lang) -> None:
     """Clear in-memory shared review detector prefetch state."""
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_prefetch import (
         clear_review_phase_prefetch as _clear_review_phase_prefetch,
     )
 
