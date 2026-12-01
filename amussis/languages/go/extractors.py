@@ -5,7 +5,6 @@ Originally contributed by tinker495 (KyuSeok Jung) in PR #128.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -13,6 +12,10 @@ from amussis.base.discovery.file_paths import resolve_path
 
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
+    make_function_info,
+)
 
 GO_FILE_EXCLUSIONS = ["vendor", "testdata", ".git", "node_modules"]
 
@@ -233,20 +236,15 @@ def extract_go_functions(filepath: str) -> list[FunctionInfo]:
         params = _extract_params(content, match.end() - 1)
 
         normalized = normalize_go_body(body)
-        body_hash = hashlib.md5(
-            normalized.encode("utf-8"),
-            usedforsecurity=False,
-        ).hexdigest()[:12]
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=name,
                 file=resolve_path(filepath),
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=body_hash,
+                body_hash=body_digest(normalized, size=12),
                 params=params,
             )
         )

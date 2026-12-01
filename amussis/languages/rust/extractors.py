@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
+    make_function_info,
+)
 from amussis.languages._framework.treesitter import (
     RUST_SPEC,
     GrammarUnavailable,
@@ -152,18 +155,14 @@ def extract_rust_functions(filepath: str) -> list[FunctionInfo]:
             continue
 
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=match.group(1),
                 file=resolve_path(filepath),
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=hashlib.md5(
-                    normalized.encode("utf-8"),
-                    usedforsecurity=False,
-                ).hexdigest()[:12],
+                body_hash=body_digest(normalized, size=12),
                 params=_extract_params(match.group(2)),
             )
         )

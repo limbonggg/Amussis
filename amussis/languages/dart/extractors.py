@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -12,7 +11,11 @@ from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_fi
 from amussis.base.text_utils import strip_c_style_comments
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.languages._framework.base.parse_helpers import (
-    find_matching_brace as _shared_find_matching_brace,
+    body_digest,
+    collapse_body_lines,
+    find_matching_brace,
+    iter_param_tokens,
+    make_function_info,
 )
 
 DART_FILE_EXCLUSIONS = ["build", ".dart_tool", ".fvm", ".git", "node_modules"]
@@ -34,10 +37,6 @@ def find_dart_files(path: Path | str) -> list[str]:
         [".dart"],
         SourceDiscoveryOptions(exclusions=tuple(DART_FILE_EXCLUSIONS)),
     )
-
-
-def _find_matching_brace(content: str, open_pos: int) -> int | None:
-    return _shared_find_matching_brace(content, open_pos)
 
 
 def _find_statement_end(content: str, start_pos: int) -> int | None:
@@ -65,10 +64,7 @@ def _find_statement_end(content: str, start_pos: int) -> int | None:
 
 def _extract_params(raw_params: str) -> list[str]:
     names: list[str] = []
-    for chunk in raw_params.split(","):
-        token = chunk.strip().split("=")[0].strip()
-        if not token:
-            continue
+    for token in iter_param_tokens(raw_params):
         parts = [part for part in token.split() if part]
         if not parts:
             continue
@@ -85,9 +81,7 @@ def _extract_params(raw_params: str) -> list[str]:
 
 
 def _normalize_body(body: str) -> str:
-    stripped = strip_c_style_comments(body)
-    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
-    return "\n".join(lines)
+    return collapse_body_lines(strip_c_style_comments(body))
 
 
 def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
@@ -109,7 +103,7 @@ def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
 
         if body_kind == "{":
             open_pos = match.end() - 1
-            end = _find_matching_brace(content, open_pos)
+            end = find_matching_brace(content, open_pos)
             if end is None:
                 continue
             end_line = content.count("\n", 0, end) + 1
@@ -122,20 +116,15 @@ def extract_dart_functions(filepath: str) -> list[FunctionInfo]:
             body = content[start : end + 1]
 
         normalized = _normalize_body(body)
-        body_hash = hashlib.md5(
-            normalized.encode("utf-8"),
-            usedforsecurity=False,
-        ).hexdigest()[:12]
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=name,
                 file=resolve_path(filepath),
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=body_hash,
+                body_hash=body_digest(normalized, size=12),
                 params=params,
             )
         )
