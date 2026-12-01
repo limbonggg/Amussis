@@ -18,6 +18,7 @@ from unittest.mock import patch
 from amussis.base.discovery.source import set_exclusions
 from amussis.base.runtime_state import runtime_scope
 from amussis.engine._work_queue import snapshot
+from amussis.engine._work_queue import snapshot_partitions
 from amussis.languages.python import _security
 from amussis.languages.python.detectors import bandit_adapter as bandit
 from amussis.languages.python.detectors import deps
@@ -269,11 +270,11 @@ class SkippedSyntheticReviewTests(unittest.TestCase):
         initial = {"id": "subjective::example", "initial_review": True}
         postflight = {"id": "subjective::another_example", "initial_review": False}
         plan = {"skipped": {initial["id"]: {}, postflight["id"]: {}}}
-        with patch.object(snapshot, "build_subjective_items", return_value=[initial, postflight]):
-            partitions = snapshot._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
+        with patch.object(snapshot_partitions, "build_subjective_items", return_value=[initial, postflight]):
+            partitions = snapshot_partitions._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
             self.assertEqual(partitions, ([], []))
             plan["skipped"].clear()
-            restored = snapshot._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
+            restored = snapshot_partitions._subjective_partitions(state, scoped_issues={}, threshold=85, plan=plan)
         self.assertEqual(restored, ([initial], [postflight]))
         self.assertEqual(state, {"synthetic_marker": True})
 
