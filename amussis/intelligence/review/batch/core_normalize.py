@@ -30,11 +30,23 @@ from .core_models import (
 )
 from .core_normalize_assessments import (
     _normalize_abstraction_sub_axes as _normalize_abstraction_sub_axes,
+)
+from .core_normalize_assessments import (
     _normalize_assessments_and_notes as _normalize_assessments_and_notes,
+)
+from .core_normalize_assessments import (
     _normalize_dimension_judgment_strengths as _normalize_dimension_judgment_strengths,
+)
+from .core_normalize_assessments import (
     _normalize_dimension_judgment_text as _normalize_dimension_judgment_text,
+)
+from .core_normalize_assessments import (
     _normalize_dimension_judgments as _normalize_dimension_judgments,
+)
+from .core_normalize_assessments import (
     _validate_dimension_judgment as _validate_dimension_judgment,
+)
+from .core_normalize_assessments import (
     _validate_dimension_note as _validate_dimension_note,
 )
 
@@ -303,7 +315,6 @@ def _compute_batch_quality(
         ),
         "high_score_missing_issue_note": high_score_missing_issue_note,
     }
-
 
 
 _CONTEXT_HEADER_MAX_LENGTH = 80

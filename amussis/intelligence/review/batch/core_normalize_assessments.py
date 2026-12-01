@@ -1,4 +1,8 @@
-"""Assessment and dimension-judgment normalization for batch payloads."""
+"""Assessment and dimension-judgment normalization for batch payloads.
+
+Warnings emitted here stay under the ``core_normalize`` logger name so the
+batch diagnostics keep one log surface for operators and caplog assertions.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +22,6 @@ from .core_models import (
     BatchDimensionNotePayload,
 )
 
-# Records stay under the facade module's logger name: batch warnings are part
-# of ``core_normalize``'s observable log surface (operator filters, caplog).
 logger = logging.getLogger("amussis.intelligence.review.batch.core_normalize")
 
 
@@ -187,7 +189,6 @@ def _normalize_dimension_judgment_text(
     return value
 
 
-
 def _normalize_assessments_and_notes(
     *,
     raw_assessments: dict[object, object],
@@ -286,4 +287,3 @@ def _normalize_dimension_judgments(
             format_name_list(unknown_dimensions),
         )
     return dimension_judgment
-
