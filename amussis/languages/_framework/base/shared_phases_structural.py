@@ -14,7 +14,6 @@ from amussis.engine.detectors.complexity import detect_complexity
 from amussis.engine.detectors.flat_dirs import (
     FlatDirDetectionConfig,
     detect_flat_dirs,
-    format_flat_dir_summary,
 )
 from amussis.engine.detectors.graph import detect_cycles
 from amussis.engine.detectors.large import detect_large_files
@@ -23,7 +22,6 @@ from amussis.engine.detectors.orphaned import (
     detect_orphaned_files,
 )
 from amussis.engine.detectors.single_use import detect_single_use_abstractions
-from amussis.engine._state.filtering import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
@@ -39,6 +37,7 @@ from amussis.languages._framework.base.types import (
 from amussis.languages._framework.treesitter.types import GrammarUnavailable
 from amussis.languages._framework.issue_factories import (
     make_cycle_issues,
+    make_flat_dir_issues,
     make_orphaned_issues,
     make_single_use_issues,
 )
@@ -195,37 +194,7 @@ def run_structural_phase(
         file_finder=lang.file_finder,
         config=FlatDirDetectionConfig(),
     )
-    for entry in flat_entries:
-        child_dir_count = int(entry.get("child_dir_count", 0))
-        combined_score = int(entry.get("combined_score", entry.get("file_count", 0)))
-        results.append(
-            make_issue(
-                "flat_dirs",
-                entry["directory"],
-                "",
-                tier=3,
-                confidence="medium",
-                summary=format_flat_dir_summary(entry),
-                detail={
-                    "file_count": entry["file_count"],
-                    "child_dir_count": child_dir_count,
-                    "combined_score": combined_score,
-                    "kind": entry.get("kind", "overload"),
-                    "parent_sibling_count": int(entry.get("parent_sibling_count", 0)),
-                    "wrapper_item_count": int(entry.get("wrapper_item_count", 0)),
-                    "sparse_child_count": int(entry.get("sparse_child_count", 0)),
-                    "sparse_child_ratio": float(entry.get("sparse_child_ratio", 0.0)),
-                    "sparse_child_file_threshold": int(
-                        entry.get("sparse_child_file_threshold", 0)
-                    ),
-                },
-            )
-        )
-    if flat_entries:
-        log_fn(
-            f"         flat dirs: {len(flat_entries)} overloaded directories "
-            "(files/subdirs/combined)"
-        )
+    results.extend(make_flat_dir_issues(flat_entries, log_fn))
 
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),

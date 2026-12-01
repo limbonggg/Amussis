@@ -8,6 +8,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.enums import Tier
 from amussis.engine._state.filtering import make_issue
+from amussis.engine.detectors.flat_dirs import format_flat_dir_summary
 from amussis.state_io import Issue
 
 
@@ -289,4 +290,41 @@ def make_facade_issues(entries: list[dict], stderr_fn) -> list[Issue]:
         )
     if entries:
         stderr_fn(f"         facades: {len(entries)} re-export facade issues")
+    return results
+
+
+def make_flat_dir_issues(entries: list[dict], stderr_fn) -> list[Issue]:
+    """Normalize flat-directory entries into issues."""
+    results = []
+    for entry in entries:
+        results.append(
+            make_issue(
+                "flat_dirs",
+                entry["directory"],
+                "",
+                tier=3,
+                confidence="medium",
+                summary=format_flat_dir_summary(entry),
+                detail={
+                    "file_count": entry["file_count"],
+                    "child_dir_count": int(entry.get("child_dir_count", 0)),
+                    "combined_score": int(
+                        entry.get("combined_score", entry.get("file_count", 0))
+                    ),
+                    "kind": entry.get("kind", "overload"),
+                    "parent_sibling_count": int(entry.get("parent_sibling_count", 0)),
+                    "wrapper_item_count": int(entry.get("wrapper_item_count", 0)),
+                    "sparse_child_count": int(entry.get("sparse_child_count", 0)),
+                    "sparse_child_ratio": float(entry.get("sparse_child_ratio", 0.0)),
+                    "sparse_child_file_threshold": int(
+                        entry.get("sparse_child_file_threshold", 0)
+                    ),
+                },
+            )
+        )
+    if entries:
+        stderr_fn(
+            f"         flat dirs: {len(entries)} overloaded directories "
+            "(files/subdirs/combined)"
+        )
     return results

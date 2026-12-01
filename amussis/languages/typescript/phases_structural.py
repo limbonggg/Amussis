@@ -16,6 +16,7 @@ from amussis.languages._framework.base.structural import (
     merge_structural_signals,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
+from amussis.languages._framework.issue_factories import make_flat_dir_issues
 import amussis.languages.typescript.detectors.concerns as concerns_detector_mod
 import amussis.languages.typescript.detectors.props as props_detector_mod
 from amussis.languages.typescript.extractors_components import (
@@ -89,44 +90,12 @@ def _detect_structural_signals(
 
 def _detect_flat_dirs(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
     """Detect flat directories with too many files or missing sub-organization."""
-    results: list[Issue] = []
     flat_entries, dir_count = flat_dirs_detector_mod.detect_flat_dirs(
         path,
         file_finder=lang.file_finder,
         config=flat_dirs_detector_mod.FlatDirDetectionConfig(),
     )
-    for entry in flat_entries:
-        child_dir_count = int(entry.get("child_dir_count", 0))
-        combined_score = int(entry.get("combined_score", entry.get("file_count", 0)))
-        results.append(
-            make_issue(
-                "flat_dirs",
-                entry["directory"],
-                "",
-                tier=3,
-                confidence="medium",
-                summary=flat_dirs_detector_mod.format_flat_dir_summary(entry),
-                detail={
-                    "file_count": entry["file_count"],
-                    "child_dir_count": child_dir_count,
-                    "combined_score": combined_score,
-                    "kind": entry.get("kind", "overload"),
-                    "parent_sibling_count": int(entry.get("parent_sibling_count", 0)),
-                    "wrapper_item_count": int(entry.get("wrapper_item_count", 0)),
-                    "sparse_child_count": int(entry.get("sparse_child_count", 0)),
-                    "sparse_child_ratio": float(entry.get("sparse_child_ratio", 0.0)),
-                    "sparse_child_file_threshold": int(
-                        entry.get("sparse_child_file_threshold", 0)
-                    ),
-                },
-            )
-        )
-    if flat_entries:
-        log(
-            f"         flat dirs: {len(flat_entries)} overloaded directories "
-            "(files/subdirs/combined)"
-        )
-    return results, dir_count
+    return make_flat_dir_issues(flat_entries, log), dir_count
 
 
 def _detect_props_bloat(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
