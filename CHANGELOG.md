@@ -10,6 +10,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Go dependency analysis: file-level dependency graphs built from `go.mod`
+  module paths and intra-module import resolution (all files of an imported
+  package count as importers), powering the `deps`, `cycles`, and `orphaned`
+  detect commands, review setup, and visualization. Stdlib, cgo, and external
+  imports are skipped; `_test.go` and `package main` files are build roots.
 - Scans for 31 languages, with full-depth plugins for TypeScript, Python, C#,
   C++, Dart, GDScript, Go, and Rust, and linter-backed support for the rest.
 - Mechanical scoring across file health, code quality, duplication, test
