@@ -520,7 +520,7 @@ def test_guard_violation_is_not_swallowed_by_except_exception(
     with pytest.raises(StateWriteViolation):
         write_inside_except_exception()
 
-    from amussis.engine._state import progression as progression_mod
+    from amussis.engine._state import progression_io as progression_mod
     from amussis.engine._state.progression import maybe_append_entered_planning
 
     monkeypatch.setattr(

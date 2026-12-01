@@ -244,7 +244,7 @@ class TestAppendAndLoad:
         event = {"event_type": "test", "schema_version": 1, "payload": {}}
         with (
             patch(
-                "amussis.engine._state.progression._acquire_lock",
+                "amussis.engine._state.progression_io._acquire_lock",
                 side_effect=TimeoutError("test timeout"),
             ),
             caplog.at_level(logging.WARNING),
@@ -284,7 +284,7 @@ class TestTrim:
         self, progression_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The rewrite happens while the advisory lock is held."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -324,7 +324,7 @@ class TestTrim:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A failed rewrite surfaces OSError, warns, and leaves the log intact."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -349,7 +349,7 @@ class TestTrim:
         """A kill before the rename leaves the destination byte-identical."""
         import os
 
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -372,7 +372,7 @@ class TestTrim:
         self, progression_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The append path does not swallow a trim rewrite failure."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -403,7 +403,7 @@ class TestTrim:
         import os
         import threading
 
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -687,7 +687,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="plan")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_entered_planning(
@@ -710,7 +710,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="execute")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_entered_planning(
@@ -732,7 +732,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="plan")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_execution_drain(
@@ -754,7 +754,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="execute")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_execution_drain(
