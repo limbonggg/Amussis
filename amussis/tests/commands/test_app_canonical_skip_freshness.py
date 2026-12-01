@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.scan import workflow
+from amussis.app.commands.scan import workflow_reporting
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.filtering import make_issue
@@ -65,15 +66,15 @@ def run_app_merge(monkeypatch, tmp_path):
         effective_include_slow=True,
         zone_overrides=None,
     )
-    monkeypatch.setattr(workflow, "rel", lambda path: ".")
-    monkeypatch.setattr(workflow, "get_exclusions", lambda: ())
-    monkeypatch.setattr(workflow, "get_project_root", lambda: tmp_path)
-    monkeypatch.setattr(workflow, "_persist_scan_coverage", lambda *args: None)
-    monkeypatch.setattr(workflow, "mark_stale_holistic", lambda *args: None)
-    monkeypatch.setattr(workflow, "save_state", lambda *args, **kwargs: None)
-    monkeypatch.setattr(workflow, "mutate_state", lambda fn, path, **kwargs: fn(state))
+    monkeypatch.setattr(workflow_reporting, "rel", lambda path: ".")
+    monkeypatch.setattr(workflow_reporting, "get_exclusions", lambda: ())
+    monkeypatch.setattr(workflow_reporting, "get_project_root", lambda: tmp_path)
+    monkeypatch.setattr(workflow_reporting, "_persist_scan_coverage", lambda *args: None)
+    monkeypatch.setattr(workflow_reporting, "mark_stale_holistic", lambda *args: None)
+    monkeypatch.setattr(workflow_reporting, "save_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflow_reporting, "mutate_state", lambda fn, path, **kwargs: fn(state))
     monkeypatch.setattr(
-        workflow,
+        workflow_reporting,
         "_reconcile_plan_post_scan",
         lambda rt: reconcile_plan_after_scan(plan, rt.state),
     )
@@ -204,7 +205,7 @@ def test_raw_reopen_is_still_present_before_canonical_reconciliation(
     state, plan, current, run = run_app_merge
     saved = []
     monkeypatch.setattr(
-        workflow,
+        workflow_reporting,
         "save_state",
         lambda state, *args, **kwargs: saved.append(deepcopy(state)),
     )

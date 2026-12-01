@@ -58,7 +58,7 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.scan.artifacts", "emit_scorecard_badge", "amussis.app.commands.scan.artifacts"),
     ("amussis.app.commands.scan.workflow", "prepare_scan_runtime", "amussis.app.commands.scan.workflow"),
     ("amussis.app.commands.scan.workflow", "run_scan_generation", "amussis.app.commands.scan.workflow"),
-    ("amussis.app.commands.scan.workflow", "merge_scan_results", "amussis.app.commands.scan.workflow"),
+    ("amussis.app.commands.scan.workflow", "merge_scan_results", "amussis.app.commands.scan.workflow_reporting"),
     ("amussis.app.commands.next.output", "serialize_item", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.output", "build_query_payload", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.render_support", "render_queue_header", "amussis.app.commands.next.render_support"),

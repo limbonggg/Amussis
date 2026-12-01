@@ -336,10 +336,11 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   Scoring computes lenient, strict and verified-strict modes from
   `_scoring/results/core.py` against policies registered in
   `_scoring/policy/core.py`.
-* **Persist, then reconcile.** `app/commands/scan/workflow.py` saves the raw
-  merge *before* plan reconciliation, so reopens and resolution evidence
-  survive even if reconciliation rewrites state. `reconcile_plan_post_scan`
-  then syncs queue, clusters, lifecycle phase and start scores.
+* **Persist, then reconcile.** `app/commands/scan/workflow_reporting.py` —
+  re-exported through `app/commands/scan/workflow.py` — saves the raw merge
+  *before* plan reconciliation, so reopens and resolution evidence survive
+  even if reconciliation rewrites state. `reconcile_plan_post_scan` then syncs
+  queue, clusters, lifecycle phase and start scores.
 * **Review.** `intelligence/review` builds packets and prompts; no LLM call
   happens in this package. Runner subprocesses live under
   `app/commands/review/runner_process_impl/`; imported issues re-enter through

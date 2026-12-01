@@ -14,11 +14,13 @@ from amussis.app.commands.review.importing.flags import (
 )
 from amussis.app.commands.scan.cmd import _print_expired_provisional_overrides
 from amussis.app.commands.scan.workflow import (
+    merge_scan_results,
+    prepare_scan_runtime,
+)
+from amussis.app.commands.scan.workflow_reporting import (
     ScanRuntime,
     ScanStateContractError,
     _attested_excludes,
-    merge_scan_results,
-    prepare_scan_runtime,
 )
 from amussis.base.discovery.file_paths import rel
 from amussis.base.exception_sets import TargetOutsideProjectError
