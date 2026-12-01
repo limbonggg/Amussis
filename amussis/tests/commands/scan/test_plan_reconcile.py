@@ -415,7 +415,8 @@ class TestSyncPlanStartScoresAndLog:
             objective_score=88.0, verified_strict_score=80.0,
         )
         monkeypatch.setattr(
-            reconcile_mod, "_clear_plan_start_scores_if_queue_empty",
+            "amussis.app.commands.scan.plan_reconcile_scores."
+            "_clear_plan_start_scores_if_queue_empty",
             lambda state, plan: False,
         )
         changed = reconcile_mod._sync_plan_start_scores_and_log(plan, state)

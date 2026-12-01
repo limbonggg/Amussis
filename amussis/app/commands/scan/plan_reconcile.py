@@ -13,38 +13,38 @@ from amussis.app.commands.helpers.transition_messages import emit_transition_mes
 from amussis.app.commands.plan.triage.completion_flow import (
     count_log_activity_since,
 )
+from amussis.app.commands.scan.plan_reconcile_progression import (
+    _append_postflight_scan_progression,
+    _apply_plan_reconciliation,
+    _display_reconcile_results,
+    _is_mid_cycle_scan,
+    _reset_cycle_for_force_rescan,
+)
+from amussis.app.commands.scan.plan_reconcile_progression import (
+    _plan_has_user_content as _plan_has_user_content,
+)
+from amussis.app.commands.scan.plan_reconcile_scores import (
+    _clear_plan_start_scores_if_queue_empty,
+    _mark_postflight_scan_completed_if_ready,
+    _refresh_plan_start_baseline,
+    _seed_plan_start_scores,
+    _sync_plan_start_scores_and_log,
+    _sync_postflight_scan_completion_and_log,
+)
 from amussis.base.config import target_strict_score_from_config
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import EXIT_FAILURE, PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.emit import emit_warning
-from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.constants import (
-    WORKFLOW_COMMUNICATE_SCORE_ID,
-    is_synthetic_id,
-)
-from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._state.schema import work_items_of
-from amussis.engine.plan_state import load_plan, save_plan
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
+    ReconcileResult,
+    active_false_positive_skip_ids,
+    append_log_entry,
     carry_forward_subjective_review,
     current_lifecycle_phase,
-    mark_postflight_scan_completed,
-)
-from amussis.engine._plan.scan_issue_reconcile import (
-    active_false_positive_skip_ids,
-    reconcile_plan_after_scan,
-)
-from amussis.engine._plan.sync import (
-    ReconcileResult,
     live_planned_queue_empty,
     reconcile_plan,
-)
-from amussis.engine._plan.sync.context import is_mid_cycle
-from amussis.engine._plan.sync.dimensions import current_unscored_ids
-from amussis.engine._plan.sync.workflow import (
-    clear_create_plan_sentinel,
-    clear_score_communicated_sentinel,
+    reconcile_plan_after_scan,
 )
 from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.engine._state.merge_history import refresh_scan_history_scores
@@ -52,16 +52,16 @@ from amussis.engine._state.progression import (
     execution_log_ids_since,
     append_progression_event,
     build_plan_checkpoint_event,
-    build_postflight_scan_event,
     build_scan_complete_event,
     last_plan_checkpoint_timestamp,
     maybe_append_entered_planning,
 )
-from amussis.engine.plan_state import plan_lock
-from amussis.engine.work_queue import build_deferred_disposition_item
-from amussis.state_score_snapshot import measured_score_snapshot
+from amussis.engine._state.schema import work_items_of
+from amussis.engine.plan_state import load_plan, plan_lock, save_plan
 
 logger = logging.getLogger(__name__)
+
+_PLAN_LOCK_TIMEOUT = 30.0
 
 
 def load_scan_false_positive_skip_ids(state_path: Path | None) -> frozenset[str]:
@@ -74,226 +74,6 @@ def load_scan_false_positive_skip_ids(state_path: Path | None) -> frozenset[str]
         logger.warning("Scan skip dispositions unavailable (plan load failed): %s", exc)
         return frozenset()
     return active_false_positive_skip_ids(plan)
-
-
-def _reset_cycle_for_force_rescan(plan: dict[str, object]) -> int:
-    """Clear synthetic queue items when --force-rescan is used.
-
-    Preserves ``plan_start_scores`` so that ``is_mid_cycle()`` still
-    returns True — this prevents ``auto_cluster_issues()`` from running
-    full cluster regeneration, which would wipe manual cluster items.
-
-    Returns the number of synthetic items removed.  The caller reports it only
-    after the plan save succeeds, so a failed write cannot claim a reset that
-    was not persisted.
-    """
-    order: list[str] = coerce_sequence(plan.get("queue_order"))
-    synthetic = [item for item in order if is_synthetic_id(item)]
-    if not synthetic:
-        return 0
-    for item in synthetic:
-        order.remove(item)
-    clear_score_communicated_sentinel(plan)
-    clear_create_plan_sentinel(plan)
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    if isinstance(meta, dict):
-        meta.pop("triage_recommended", None)
-    return len(synthetic)
-
-
-def _plan_has_user_content(plan: dict[str, object]) -> bool:
-    return bool(
-        plan.get("queue_order")
-        or plan.get("overrides")
-        or plan.get("clusters")
-        or plan.get("skipped")
-        or plan.get("uncommitted_issues")
-    )
-
-
-def _apply_plan_reconciliation(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-    *,
-    known_ids: set[str] | None = None,
-    has_unreadable_sibling: bool = False,
-) -> tuple[bool, int]:
-    """Reconcile the plan against the scanned state.
-
-    Returns ``(changed, resurfaced)``.  The resurface count is returned rather
-    than printed: the caller reports it only after the plan save succeeds, so
-    a failed write cannot announce a resurface the file never received.
-    """
-    if not _plan_has_user_content(plan):
-        return False, 0
-    recon = reconcile_plan_after_scan(
-        plan,
-        state,
-        known_ids=known_ids,
-        has_unreadable_sibling=has_unreadable_sibling,
-    )
-    return bool(recon.changes), len(recon.resurfaced)
-
-
-def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel) -> bool:
-    """Set plan_start_scores when beginning a new queue cycle."""
-    existing = plan.get("plan_start_scores")
-    if existing is not None and not isinstance(existing, dict):
-        return False
-    if isinstance(existing, dict) and existing and not existing.get("reset"):
-        return False
-    scores = measured_score_snapshot(state)
-    if scores.strict is None:
-        return False
-    if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
-        plan["previous_plan_start_scores"] = dict(existing)
-    preserve_score_sentinel = "previous_plan_start_scores" in plan
-    plan["plan_start_scores"] = {
-        "strict": scores.strict,
-        "overall": scores.overall,
-        "objective": scores.objective,
-        "verified": scores.verified,
-    }
-    if not preserve_score_sentinel:
-        clear_score_communicated_sentinel(plan)
-    clear_create_plan_sentinel(plan)
-    plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
-    return True
-
-
-def _refresh_plan_start_baseline(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-) -> bool:
-    """Refresh the preserved cycle baseline without clearing workflow sentinels.
-
-    ``--force-rescan`` starts a new scan boundary while intentionally keeping
-    ``plan_start_scores`` truthy so ``is_mid_cycle()`` still protects manual
-    clusters. Refreshing the baseline must therefore update both the frozen
-    score values and the scan-gate baseline, but leave workflow sentinels such
-    as ``previous_plan_start_scores`` untouched.
-    """
-    existing = plan.get("plan_start_scores")
-    if existing and not isinstance(existing, dict):
-        return False
-    scores = measured_score_snapshot(state)
-    if scores.strict is None:
-        return False
-    if existing and isinstance(existing, dict) and not plan.get("previous_plan_start_scores"):
-        plan["previous_plan_start_scores"] = dict(existing)
-    plan["plan_start_scores"] = {
-        "strict": scores.strict,
-        "overall": scores.overall,
-        "objective": scores.objective,
-        "verified": scores.verified,
-    }
-    plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
-    return True
-
-
-def _clear_plan_start_scores_if_queue_empty(
-    state: state_mod.StateModel, plan: dict[str, object]
-) -> bool:
-    """Clear plan-start score snapshot once the queue is fully drained."""
-    if not plan.get("plan_start_scores"):
-        return False
-    if WORKFLOW_COMMUNICATE_SCORE_ID in coerce_sequence(plan.get("queue_order")):
-        return False
-
-    try:
-        from amussis.app.commands.helpers.queue_progress import (
-            ScoreDisplayMode,
-            plan_aware_queue_breakdown,
-            score_display_mode,
-        )
-
-        breakdown = plan_aware_queue_breakdown(state, plan)
-        frozen_strict = coerce_mapping(plan.get("plan_start_scores")).get("strict")
-        queue_empty = score_display_mode(breakdown, frozen_strict) is not ScoreDisplayMode.FROZEN
-    except PLAN_LOAD_EXCEPTIONS as exc:
-        log_best_effort_failure(logger, "run post-scan plan reconciliation", exc)
-        return False
-    if not queue_empty:
-        return False
-    state["_plan_start_scores_for_reveal"] = dict(
-        coerce_mapping(plan["plan_start_scores"])
-    )
-    plan["plan_start_scores"] = {}
-    clear_create_plan_sentinel(plan)
-    return True
-
-
-def _mark_postflight_scan_completed_if_ready(
-    state: state_mod.StateModel,
-    plan: dict[str, object],
-) -> bool:
-    """Record that the cycle's post-review scan has completed."""
-    if plan.get("plan_start_scores") and current_unscored_ids(state):
-        return False
-    if build_deferred_disposition_item(plan) is not None:
-        return False
-    return mark_postflight_scan_completed(
-        plan,
-        scan_count=int(state.get("scan_count", 0) or 0),
-    )
-
-
-def _sync_plan_start_scores_and_log(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-) -> bool:
-    seeded = _seed_plan_start_scores(plan, state)
-    if seeded:
-        append_log_entry(plan, "seed_start_scores", actor="system", detail={})
-        return True
-    cleared = _clear_plan_start_scores_if_queue_empty(state, plan)
-    if cleared:
-        append_log_entry(plan, "clear_start_scores", actor="system", detail={})
-    return cleared
-
-
-def _sync_postflight_scan_completion_and_log(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-) -> bool:
-    """Mark the cycle's post-review scan complete and log it on the plan.
-
-    This mutates the plan (and its ``execution_log``), so it runs before the
-    save.  The ``postflight_scan_completed`` progression event is appended
-    separately by :func:`_append_postflight_scan_progression`, after the save
-    succeeds, so a failed write cannot record a transition the plan never
-    received.
-    """
-    changed = _mark_postflight_scan_completed_if_ready(state, plan)
-    if changed:
-        scan_count = int(state.get("scan_count", 0) or 0)
-        append_log_entry(
-            plan,
-            "complete_postflight_scan",
-            actor="system",
-            detail={"scan_count": scan_count},
-        )
-    return changed
-
-
-def _append_postflight_scan_progression(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-    *,
-    phase_before: str | None = None,
-) -> None:
-    """Append the ``postflight_scan_completed`` progression event."""
-    scan_count = int(state.get("scan_count", 0) or 0)
-    try:
-        append_progression_event(
-            build_postflight_scan_event(
-                plan,
-                scan_count_marker=scan_count,
-                phase_before=phase_before,
-            )
-        )
-    except Exception:
-        logger.warning("Failed to append postflight_scan_completed progression event", exc_info=True)
 
 
 def _sync_post_scan_without_policy(
@@ -312,90 +92,12 @@ def _sync_post_scan_without_policy(
     )
 
 
-def _is_mid_cycle_scan(plan: dict[str, object], state: state_mod.StateModel) -> bool:
-    """Return True when a plan cycle is active and queue items remain."""
-    if not is_mid_cycle(plan):
-        return False
-    return not live_planned_queue_empty(plan)
-
-
-def _display_reconcile_results(
-    result: ReconcileResult,
-    plan: dict,
-    *,
-    mid_cycle: bool,
-) -> None:
-    if result.communicate_score and result.communicate_score.auto_resolved:
-        strict = coerce_mapping(result.checkpoint_plan_start).get("strict")
-        if isinstance(strict, (int, float)):
-            message = f"  Plan: score checkpoint saved (strict: {strict:.1f})."
-        else:
-            message = "  Plan: score checkpoint saved."
-        print(colorize(message, "dim"))
-    subjective = result.subjective
-    if subjective and subjective.resurfaced:
-        print(
-            colorize(
-                f"  Plan: {len(subjective.resurfaced)} skipped subjective dimension(s) resurfaced — never reviewed.",
-                "yellow",
-            )
-        )
-    if subjective and subjective.pruned:
-        print(
-            colorize(
-                f"  Plan: {len(subjective.pruned)} refreshed subjective dimension(s) removed from queue.",
-                "cyan",
-            )
-        )
-    if subjective and subjective.injected:
-        print(
-            colorize(
-                f"  Plan: {len(subjective.injected)} subjective dimension(s) queued for review.",
-                "cyan",
-            )
-        )
-    if mid_cycle and not result.auto_cluster_changes:
-        print(
-            colorize(
-                "  Plan: mid-cycle scan — skipping cluster regeneration to preserve queue state.",
-                "dim",
-            )
-        )
-    if result.create_plan and result.create_plan.injected:
-        print(
-            colorize(
-                "  Plan: reviews complete — create the execution plan next.",
-                "cyan",
-            )
-        )
-    if (
-        result.triage
-        and result.triage.deferred
-        and coerce_mapping(plan.get("epic_triage_meta")).get("triage_recommended")
-    ):
-        print(
-            colorize(
-                "  Plan: review work items changed — triage recommended after current work.",
-                "dim",
-            )
-        )
-    if result.triage and result.triage.injected:
-        print(
-            colorize(
-                "  Plan: planning mode needed — review work items changed since last triage.",
-                "cyan",
-            )
-        )
-
-
-_PLAN_LOCK_TIMEOUT = 30.0
-
-
 def _plan_path_for_runtime(runtime: Any) -> Path | None:
     """Resolve the plan file the scan reconciles, next to its state file."""
     if not runtime.state_path:
         return None
     return runtime.state_path.parent / "plan.json"
+
 
 def _issue_ids_from_state_document(document: object) -> set[str] | None:
     """Extract issue ids from a raw per-language state document.
@@ -416,6 +118,7 @@ def _issue_ids_from_state_document(document: object) -> set[str] | None:
     if not isinstance(items, dict):
         return None
     return {fid for fid in items if isinstance(fid, str) and fid}
+
 
 def _collect_known_issue_ids(
     state_path: Path | None,
@@ -623,7 +326,9 @@ def _reconcile_plan_post_scan_locked(
             )
         if postflight_changed:
             _append_postflight_scan_progression(
-                plan, runtime.state, phase_before=phase_before
+                runtime.state,
+                phase_before=phase_before,
+                phase_after=current_lifecycle_phase(plan),
             )
 
         if (
@@ -640,6 +345,7 @@ def _reconcile_plan_post_scan_locked(
                         runtime.state,
                         plan,
                         phase_before=phase_before,
+                        phase_after=current_lifecycle_phase(plan),
                         trigger="no_subjective_review_needed",
                         source_command="scan",
                         plan_start_scores_snapshot=result.checkpoint_plan_start,
@@ -659,10 +365,10 @@ def _reconcile_plan_post_scan_locked(
             append_progression_event(
                 build_scan_complete_event(
                     runtime.state,
-                    plan,
                     getattr(runtime, "scan_diff", None) or {},
                     lang=runtime.lang.name if getattr(runtime, "lang", None) else None,
                     phase_before=phase_before,
+                    phase_after=current_lifecycle_phase(plan),
                     execution_summary=execution_summary,
                     prev_dimension_scores=getattr(runtime, "prev_dim_scores", None),
                     resolved_ids=resolved_ids or None,

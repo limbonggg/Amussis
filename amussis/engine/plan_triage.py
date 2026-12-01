@@ -86,7 +86,12 @@ from amussis.engine._plan.triage.validation.enrich_checks import (
     strip_line_suffix,
     underspecified_steps,
 )
+from amussis.engine._plan.refresh_lifecycle import (
+    carry_forward_subjective_review,
+    current_lifecycle_phase,
+)
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
+from amussis.engine._plan.sync.dimensions import current_unscored_ids
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
 
 
@@ -186,6 +191,7 @@ __all__ = [
     "ProtectedIdsCorrupt",
     "REVIEW_PROTECTION_PREFIXES",
     "clear_protected_triage_artifacts",
+    "current_unscored_ids",
     "TriageProgress",
     "TriageSnapshot",
     "active_triage_issue_ids",
@@ -206,6 +212,7 @@ __all__ = [
     "detect_recurring_patterns",
     "extract_issue_citations",
     "find_cluster_for",
+    "is_mid_cycle",
     "live_active_triage_issue_ids",
     "manual_clusters_with_issues",
     "plan_review_ids",
@@ -227,3 +234,4 @@ __all__ = [
     "triage_runner_commands",
     "undispositioned_triage_issue_ids",
 ]
+

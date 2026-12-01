@@ -116,7 +116,7 @@ Invariants you must not break:
   (`dev/QUEUE_LIFECYCLE.md`). Queue lifecycle: `scan → review → workflow →
   triage → execute → scan`; non-objective items carry ID prefixes
   `workflow::*`/`triage::*`/`subjective::*`/`strategy::*` (`SYNTHETIC_PREFIXES`
-  in `engine/_plan/constants.py`) plus `review::*`/`concerns::*` for
+  in `engine/_state/issue_semantics.py`, re-exported by `_plan/constants.py`) plus `review::*`/`concerns::*` for
   review-imported work.
 - All document writes are temp-file + `os.replace` (`safe_write_text`); state
   and plan additionally fsync, rotate `.bak` once per transaction, and lock in

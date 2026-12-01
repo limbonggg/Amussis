@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from amussis.engine._plan.annotations import (
     annotation_counts,
     get_issue_description,
@@ -34,6 +37,11 @@ from amussis.engine._plan.operations.skip import (
     skip_items,
     unskip_items,
 )
+from amussis.engine._plan.refresh_lifecycle import (
+    carry_forward_subjective_review,
+    current_lifecycle_phase,
+    mark_postflight_scan_completed,
+)
 from amussis.engine._plan.skip_policy import (
     SKIP_KIND_LABELS,
     SKIP_KIND_SECTION_LABELS,
@@ -52,6 +60,66 @@ from amussis.engine._plan.step_parser import (
 )
 
 
+if TYPE_CHECKING:
+    from amussis.engine._plan.scan_issue_reconcile import (
+        active_false_positive_skip_ids,
+        reconcile_plan_after_scan,
+    )
+    from amussis.engine._plan.sync.pipeline import (
+        ReconcileResult,
+        live_planned_queue_empty,
+        reconcile_plan,
+    )
+    from amussis.engine._plan.sync.workflow import (
+        clear_create_plan_sentinel,
+        clear_score_communicated_sentinel,
+    )
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "active_false_positive_skip_ids": (
+        "amussis.engine._plan.scan_issue_reconcile",
+        "active_false_positive_skip_ids",
+    ),
+    "reconcile_plan_after_scan": (
+        "amussis.engine._plan.scan_issue_reconcile",
+        "reconcile_plan_after_scan",
+    ),
+    "ReconcileResult": ("amussis.engine._plan.sync.pipeline", "ReconcileResult"),
+    "live_planned_queue_empty": (
+        "amussis.engine._plan.sync.pipeline",
+        "live_planned_queue_empty",
+    ),
+    "reconcile_plan": ("amussis.engine._plan.sync.pipeline", "reconcile_plan"),
+    "clear_create_plan_sentinel": (
+        "amussis.engine._plan.sync.workflow",
+        "clear_create_plan_sentinel",
+    ),
+    "clear_score_communicated_sentinel": (
+        "amussis.engine._plan.sync.workflow",
+        "clear_score_communicated_sentinel",
+    ),
+}
+
+
+def __getattr__(name: str) -> object:
+    """Lazily re-export plan-sync names that must not load eagerly (PEP 562).
+
+    ``_plan.sync.pipeline`` reaches ``triage.plan_state_access`` ->
+    ``plan_triage`` -> ``triage.stage_queue`` -> this module, so an eager
+    re-export here closes a loop while this facade is only partially
+    initialized.  Deferring to first access keeps every module in the chain
+    fully initialized by the time the name is bound.  Same pattern as
+    ``intelligence/review/__init__.py``.
+    """
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = target
+    value = getattr(import_module(module_name), attr)
+    globals()[name] = value
+    return value
+
+
 def refresh_generated_description(description: str, count: int) -> str:
     """Refresh the leading count in an engine-generated cluster description.
 
@@ -68,32 +136,42 @@ def refresh_generated_description(description: str, count: int) -> str:
 
 
 __all__ = [
+    "ReconcileResult",
     "SKIP_KIND_LABELS",
     "SKIP_KIND_SECTION_LABELS",
     "USER_SKIP_KINDS",
+    "active_false_positive_skip_ids",
     "add_to_cluster",
     "annotate_issue",
     "annotation_counts",
     "append_log_entry",
-    "backlog_items",
     "auto_complete_steps",
+    "backlog_items",
+    "carry_forward_subjective_review",
+    "clear_create_plan_sentinel",
     "clear_focus",
+    "clear_score_communicated_sentinel",
     "create_cluster",
+    "current_lifecycle_phase",
     "delete_cluster",
     "describe_issue",
     "format_steps",
     "get_issue_description",
     "get_issue_note",
     "get_issue_override",
+    "live_planned_queue_empty",
+    "mark_postflight_scan_completed",
     "merge_clusters",
     "move_cluster",
     "move_items",
     "normalize_step",
     "parse_steps_file",
     "purge_ids",
+    "reconcile_plan",
+    "reconcile_plan_after_scan",
     "refresh_generated_description",
-    "remove_queue_entries",
     "remove_from_cluster",
+    "remove_queue_entries",
     "reset_plan",
     "resurface_stale_skips",
     "set_focus",
