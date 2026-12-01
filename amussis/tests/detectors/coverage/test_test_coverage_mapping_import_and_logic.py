@@ -318,6 +318,39 @@ class TestResolveBarrelReexports:
         result = _resolve_barrel_reexports(barrel, {utils})
         assert utils in result
 
+    def test_star_as_reexport(self, tmp_path):
+        """export * as ns from './utils' resolves — mixed logic barrels relied on it.
+
+        Regression: ``export * as ns`` was invisible to TS_REEXPORT_RE, so a
+        barrel mixing a namespace re-export with real logic flagged the
+        re-exported module transitive_only although tests drove it through
+        the barrel.
+        """
+        utils = _write_file(tmp_path, "src/utils.ts", "export const x = 1;\n")
+        barrel = _write_file(
+            tmp_path, "src/index.ts", "export * as api from './utils';\n"
+        )
+        result = _resolve_barrel_reexports(barrel, {utils})
+        assert utils in result
+
+    def test_indented_reexport(self, tmp_path):
+        """Indented export re-exports resolve — nested barrel blocks are idiomatic."""
+        utils = _write_file(tmp_path, "src/utils.ts", "export const x = 1;\n")
+        barrel = _write_file(
+            tmp_path, "src/index.ts", "\texport { x } from './utils';\n"
+        )
+        result = _resolve_barrel_reexports(barrel, {utils})
+        assert utils in result
+
+    def test_type_only_reexport_not_resolved(self, tmp_path):
+        """export type { T } credits nothing — type-only re-exports carry no behavior."""
+        utils = _write_file(tmp_path, "src/utils.ts", "export const x = 1;\n")
+        barrel = _write_file(
+            tmp_path, "src/index.ts", "export type { T } from './utils';\n"
+        )
+        result = _resolve_barrel_reexports(barrel, {utils})
+        assert result == set()
+
     def test_non_barrel_file(self, tmp_path):
         """File with no re-exports returns empty set."""
         f = _write_file(tmp_path, "src/utils.ts", "export const x = 1;\n")

@@ -1,7 +1,12 @@
 """Tests for Python-specific static test coverage mapping."""
 
+from pathlib import Path
+
+import pytest
+
 from amussis.languages.python.test_coverage import (
     parse_test_import_specs,
+    promote_owner_covered_files,
     resolve_import_spec,
 )
 
@@ -129,3 +134,29 @@ def test_resolve_import_spec_rejects_ambiguous_dynamic_python_script() -> None:
         )
         is None
     )
+
+def test_promote_owner_skips_candidates_outside_transitive_set(tmp_path) -> None:
+    """Only already-transitive candidates promote: no graph-disconnected jumps.
+
+    The hook resolves owners' import specs itself; without the
+    ``resolved not in transitively_tested`` guard, any descendant a tested
+    package owner mentions would jump untested -> directly tested, silently
+    suppressing its coverage finding (empty related_tests yields no quality
+    issue). A package owner is the shape where the guard is the only thing
+    preventing the promotion.
+    """
+    owner = tmp_path / "pkg/__init__.py"
+    owner.parent.mkdir(parents=True)
+    owner.write_text("from pkg.loose_helper import anything\n")
+    loose = tmp_path / "pkg/loose_helper.py"
+    loose.write_text("def anything():\n    pass\n")
+    production_files = {str(loose)}
+
+    promoted = promote_owner_covered_files(
+        {str(owner)},
+        set(),
+        production_files,
+        read_text_fn=lambda source: Path(source).read_text(),
+    )
+
+    assert promoted == set()

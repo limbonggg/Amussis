@@ -25,7 +25,8 @@ TS_IMPORT_RE = re.compile(
     re.MULTILINE,
 )
 TS_REEXPORT_RE = re.compile(
-    r"""^export\s+(?:\{[^}]*\}|\*)\s+from\s+['\"]([^'\"]+)['\"]""", re.MULTILINE
+    r"""^\s*export\s+(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+['\"]([^'\"]+)['\"]""",
+    re.MULTILINE,
 )
 
 ASSERT_PATTERNS = [
