@@ -8,6 +8,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Fixed
+
+- Test-coverage false positives across five classes. Owner-boundary coverage
+  now credits python split modules (`<owner>_*.py` siblings and package
+  descendants) and C# owner-stem siblings exercised through a tested owner;
+  TypeScript barrel resolution handles `export * as` and indented re-exports,
+  follows barrel-to-barrel chains, and no longer credits re-exports inside
+  block comments; literal-string dynamic imports (`importlib.import_module`,
+  parametrize tables, module constants) count as direct coverage; the
+  `over_mocked` test-quality verdict now requires a twofold mock surplus with
+  thin per-test verification, so orchestration-heavy test files (monkeypatch
+  seam wiring with real assertions) no longer flag.
+
 ### Added
 
 - Deleted-file findings now resolve everywhere. Deletion evidence (the
