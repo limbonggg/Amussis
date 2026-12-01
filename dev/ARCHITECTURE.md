@@ -140,13 +140,18 @@ make every new command a policy edit. `"root"` is in
 `UNBUDGETED_ROOT_SOURCES` for the same reason — a shim importing a shim is not a
 layering decision.
 
-Cycles: a large **annotation-only** cycle remains in the static graph — 34
-modules across `engine`/`languages`/`base`/root, `TYPE_CHECKING` imports only,
-so nothing executes. The budget is 35
-(`MAX_STATIC_CROSS_LAYER_MODULES`), raised once deliberately to buy a lazily
-imported tree-sitter lookup in `generic_support.capabilities`. Removing the
-cycle needs the deferred domain relocation, not a type guard. At runtime the
-cross-layer cycle count is **0**.
+Cycles: a large **annotation-only** cycle remains in the static graph —
+`TYPE_CHECKING` imports only, so nothing executes. At runtime the cross-layer
+cycle count is **0**. The budget is 36
+(`MAX_STATIC_CROSS_LAYER_MODULES`). It measures **module count** inside the
+cycle, not coupling strength: it was raised once to buy a lazily imported
+tree-sitter lookup in `generic_support.capabilities`, and again to 36 when the
+scoring `state_integration` structural split spread the module's pre-existing
+in-cycle import edges across more nodes without adding a single new edge.
+Splitting an in-cycle module always inflates this metric; that is a known
+artifact, not new coupling. Actually shrinking it needs the deferred domain
+relocation (a dependency-direction refactor of the scoring layer), not file
+moves or type guards.
 
 ---
 
