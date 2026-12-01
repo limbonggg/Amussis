@@ -110,7 +110,7 @@ def analyze_test_quality(
             quality = "assertion_free"
         elif is_placeholder:
             quality = "placeholder_smoke"
-        elif mocks > assertions:
+        elif mocks > assertions * 2 and assertions < test_functions * 3:
             quality = "over_mocked"
         elif snapshots > 0 and snapshots > assertions * 0.5:
             quality = "snapshot_heavy"

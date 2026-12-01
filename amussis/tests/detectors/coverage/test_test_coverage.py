@@ -574,6 +574,43 @@ class TestAnalyzeTestQuality:
         assert result[tf]["quality"] == "over_mocked"
         assert result[tf]["mocks"] > result[tf]["assertions"]
 
+    def test_python_orchestration_seam_patches_not_over_mocked(self, tmp_path):
+        lines = []
+        for i in range(10):
+            lines.append(f"def test_case_{i}(monkeypatch):")
+            lines.append('    monkeypatch.setattr(ui, "show_header", lambda *a: None)')
+            lines.append('    monkeypatch.setattr(ui, "print_footer", lambda *a: None)')
+            lines.append('    monkeypatch.setattr(ui, "render_table", lambda *a: None)')
+            lines.append('    monkeypatch.setattr(ui, "emit_hint", lambda *a: None)')
+            lines.append(f"    assert run_case({i}) == {i}")
+            lines.append(f"    assert collect({i}) == ['x{i}']")
+            lines.append(f"    assert normalize({i}) == 'n{i}'")
+            lines.append("")
+        content = "\n".join(lines)
+        tf = _write_file(tmp_path, "test_orchestration.py", content)
+        result = analyze_test_quality({tf}, "python")
+        assert result[tf]["mocks"] > result[tf]["assertions"]
+        assert result[tf]["mocks"] == 40
+        assert result[tf]["assertions"] == 30
+        assert result[tf]["test_functions"] == 10
+        assert result[tf]["quality"] != "over_mocked"
+
+    def test_python_mock_fest_still_over_mocked(self, tmp_path):
+        lines = []
+        for i in range(3):
+            lines.append(f"@patch('mod.thing{i}')")
+            lines.append(f"def test_fest_{i}():")
+            for j in range(8):
+                lines.append(f"    m{i}_{j} = Mock()")
+            lines.append(f"    assert m{i}_0.called")
+            lines.append("")
+        content = "\n".join(lines)
+        tf = _write_file(tmp_path, "test_fest.py", content)
+        result = analyze_test_quality({tf}, "python")
+        assert result[tf]["mocks"] >= 20
+        assert result[tf]["assertions"] <= 6
+        assert result[tf]["quality"] == "over_mocked"
+
     def test_python_counts_multiple_test_functions(self, tmp_path):
         content = (
             "def test_a():\n"

@@ -50,6 +50,7 @@ def test_analyze_test_quality_classifies_multiple_quality_buckets() -> None:
             "test('x', () => {\n"
             "  jest.mock('a');\n"
             "  vi.mock('b');\n"
+            "  jest.mock('c');\n"
             "  expect(true).toBe(true);\n"
             "})"
         ),
@@ -83,6 +84,54 @@ def test_analyze_test_quality_classifies_multiple_quality_buckets() -> None:
     assert quality["tests/thorough.test.ts"]["quality"] == "thorough"
     assert quality["tests/mocked.test.ts"]["quality"] == "over_mocked"
     assert quality["tests/empty.test.ts"]["quality"] == "no_tests"
+
+def test_analyze_test_quality_over_mocked_requires_twofold_mock_surplus() -> None:
+    contents = {
+        "tests/exact_ratio.test.ts": (
+            "test('a', () => {\n"
+            "  jest.mock('x');\n"
+            "  vi.mock('y');\n"
+            "  expect(1).toBe(1);\n"
+            "})"
+        ),
+        "tests/over_ratio.test.ts": (
+            "test('b', () => {\n"
+            "  jest.mock('a');\n"
+            "  vi.mock('b');\n"
+            "  jest.mock('c');\n"
+            "  expect(2).toBe(2);\n"
+            "})"
+        ),
+    }
+
+    def load_lang_module(_lang):
+        return SimpleNamespace(
+            ASSERT_PATTERNS=[re.compile(r"\bexpect\(")],
+            MOCK_PATTERNS=[re.compile(r"\b(?:jest|vi)\.mock\(")],
+            SNAPSHOT_PATTERNS=[re.compile(r"toMatchSnapshot\(")],
+            TEST_FUNCTION_RE=re.compile(r"\b(?:test|it)\s*\("),
+            strip_comments=lambda text: text,
+            is_placeholder_test=lambda _content, *, assertions, test_functions: (
+                assertions == 0 and test_functions > 0
+            ),
+        )
+
+    def read_file(path, context):
+        assert context == "coverage_quality_analysis"
+        return _ReadResult(True, contents[path])
+
+    quality = analysis_mod.analyze_test_quality(
+        set(contents),
+        "typescript",
+        load_lang_module=load_lang_module,
+        read_coverage_file_fn=read_file,
+        logger=logging.getLogger(__name__),
+    )
+
+    assert quality["tests/exact_ratio.test.ts"]["mocks"] == 2
+    assert quality["tests/exact_ratio.test.ts"]["assertions"] == 1
+    assert quality["tests/exact_ratio.test.ts"]["quality"] != "over_mocked"
+    assert quality["tests/over_ratio.test.ts"]["quality"] == "over_mocked"
 
 
 def test_analyze_test_quality_tolerates_placeholder_typeerror() -> None:
