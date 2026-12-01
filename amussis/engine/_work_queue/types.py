@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypedDict
+from typing import Any, Literal, TypeAlias, TypedDict
 
-if TYPE_CHECKING:
-    from amussis.engine.plan_state import ActionStep
+from amussis.engine.plan_state import ActionStep
 
 QueueItemKind: TypeAlias = Literal[
     "issue",
