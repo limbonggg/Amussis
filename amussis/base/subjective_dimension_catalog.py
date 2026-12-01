@@ -25,7 +25,7 @@ DISPLAY_NAMES: dict[str, str] = {
     "contract_coherence": "Contracts",
 }
 
-_SUBJECTIVE_WEIGHTS_BY_DISPLAY: dict[str, float] = {
+SUBJECTIVE_WEIGHTS_BY_DISPLAY: dict[str, float] = {
     "high elegance": 22.0,
     "mid elegance": 22.0,
     "low elegance": 12.0,
@@ -64,7 +64,7 @@ def _normalize_display_name_for_weight_lookup(display_name: str) -> str:
 def build_weight_by_dimension() -> dict[str, float]:
     out: dict[str, float] = {}
     for dimension_key, display_name in DISPLAY_NAMES.items():
-        weight = _SUBJECTIVE_WEIGHTS_BY_DISPLAY.get(
+        weight = SUBJECTIVE_WEIGHTS_BY_DISPLAY.get(
             _normalize_display_name_for_weight_lookup(display_name)
         )
         if weight is not None:
@@ -77,6 +77,7 @@ WEIGHT_BY_DIMENSION: dict[str, float] = build_weight_by_dimension()
 __all__ = [
     "DISPLAY_NAMES",
     "RESET_ON_SCAN_DIMENSIONS",
+    "SUBJECTIVE_WEIGHTS_BY_DISPLAY",
     "WEIGHT_BY_DIMENSION",
     "build_weight_by_dimension",
 ]
