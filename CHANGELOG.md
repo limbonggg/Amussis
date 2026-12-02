@@ -24,6 +24,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   (more than ten mocks per test function), so padding vacuous assertions can
   no longer mask excessive mocking. The threshold is calibrated so no
   previously silent test file newly flags.
+- C# owner promotion now requires the tested owner's source to reference a
+  helper sibling's type name; unreferenced stem-matching siblings stay
+  coverage gaps, while partial owner parts still promote.
 
 ### Added
 

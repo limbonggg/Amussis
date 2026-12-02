@@ -134,8 +134,11 @@ def promote_owner_covered_files(
     owner, so a per-sibling test would reward file locality, not coverage.
     Only candidates already transitively reached from a directly tested
     owner are promoted, and only when the sibling shares the owner's
-    namespace and declares either its own type or the owner type (partial
-    split). Unrelated dependencies stay transitive coverage gaps.
+    namespace and either declares the owner type (partial split) or
+    declares its own type whose stem the owner's source references as an
+    identifier. A partial part is the owner type itself and needs no owner
+    reference; an unreferenced stem-matching sibling stays a transitive
+    coverage gap.
     """
 
     def _read(source: str) -> str | None:
@@ -154,6 +157,9 @@ def promote_owner_covered_files(
             re.search(rf"\b(?:class|struct|record|interface)\s+{re.escape(stem)}\b", content)
         )
 
+    def _references_stem_content(content: str, stem: str) -> bool:
+        return bool(re.search(rf"\b{re.escape(stem)}\b", content))
+
     promoted: set[str] = set()
     candidates_by_parent: dict[str, list[tuple[str, Path]]] = {}
     for candidate in transitively_tested:
@@ -163,10 +169,10 @@ def promote_owner_covered_files(
         )
     for owner in directly_tested:
         owner_path = Path(owner.replace(os.sep, "/"))
-        content = _read(owner)
-        if content is None:
+        owner_content = _read(owner)
+        if owner_content is None:
             continue
-        owner_namespaces = set(NAMESPACE_RE.findall(content))
+        owner_namespaces = set(NAMESPACE_RE.findall(owner_content))
         if not owner_namespaces:
             continue
         owner_stem = owner_path.stem
@@ -186,10 +192,14 @@ def promote_owner_covered_files(
                 continue
             if not owner_namespaces & set(NAMESPACE_RE.findall(candidate_content)):
                 continue
-            if _declares_stem_type_content(
-                candidate_content, candidate_stem
-            ) or _declares_stem_type_content(candidate_content, owner_stem):
+            if _declares_stem_type_content(candidate_content, owner_stem):
                 promoted.add(candidate)
+                continue
+            if not _declares_stem_type_content(candidate_content, candidate_stem):
+                continue
+            if not _references_stem_content(owner_content, candidate_stem):
+                continue
+            promoted.add(candidate)
     return promoted
 
 
