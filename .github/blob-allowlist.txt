@@ -10,4 +10,4 @@
 # Removing a line, or changing the bytes of a listed file, blocks the build
 # until the new hash is registered here.
 
-a4c40b30f47a2bb454d42770f62e62316299d5b9c239a31ad268816388cc2dd2  assets/explained.png  # README diagram
+1cc6e4fc55017781aa77eed3910fefb504832b6ef8aad70e95e33d2a992cb97c  assets/explained.png  # README diagram
