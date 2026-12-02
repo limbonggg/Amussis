@@ -363,9 +363,9 @@ Depth routing — read these before non-trivial work in their area:
   asserts `tree_sitter_language_pack` imports in the full job.
 - **Contract tests**: `amussis/tests/commands/test_bundled_sync.py`
   byte-compares `docs/*.md` against bundled copies and pins `SKILL_VERSION` to
-  the overlay stamp; `make ci-contracts` pins workflow↔Makefile↔`ci_plan.md`
-  coherence; `tools/arch/` pins layering, cycles, facades, and the
-  lifecycle-signals equivalence.
+  the overlay stamp; `make ci-contracts` pins workflow↔Makefile↔pyproject
+  coherence (job↔target binding, pip pins, timeouts, extras groups);
+  `tools/arch/` pins layering, cycles, facades, and the
 - **Docs discipline**: edit `docs/*.md` only; run `make sync-docs` after
   changing them (the pre-commit hook does it automatically when `docs/` is
   staged). Any agent-relevant overlay edit must bump `SKILL_VERSION` in
