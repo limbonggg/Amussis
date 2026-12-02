@@ -176,7 +176,7 @@ def test_feedback_url_points_at_the_canonical_issue_tracker() -> None:
 def test_release_notes_template_avatar_comes_from_the_canonical_repo() -> None:
     """The next release notes must embed this repository's logo avatar."""
     canonical = _canonical_repo()
-    expected = f"{canonical.raw_base}/main/assets/brand/logo-avatar.svg"
+    expected = f"{canonical.raw_base}/main/assets/logo-avatar.svg"
     template = RELEASE_NOTES_TEMPLATE.read_text(encoding="utf-8")
     sources = re.findall(r'<img src="([^"]+)"', template)
     assert sources, "the release-notes template must carry the logo image"

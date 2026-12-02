@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/limbonggg/Amussis/main/assets/brand/logo-avatar.svg" width="180" alt="Amussis logo">
+  <img src="https://raw.githubusercontent.com/limbonggg/Amussis/main/assets/logo-avatar.svg" width="180" alt="Amussis logo">
 </p>
 
 <!-- One-paragraph summary: what's the headline for this release? -->

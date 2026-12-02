@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/logo-lockup.png" alt="Amussis" width="340">
+  <img src="assets/logo-lockup.png" alt="Amussis" width="340">
 </p>
 
 <h3 align="center">Codebase health, scored — and fixed one honest step at a time.</h3>
@@ -81,7 +81,7 @@ $ amussis next
 ```
 
 <p align="center">
-  <img src="assets/explained.png" alt="Diagram of the Amussis loop: a scan produces a score; if the score is below target, mechanical findings and subjective review feed a fix loop of plan, fix, and update, and a rescan repeats the cycle." width="720">
+  <img src="assets/explained.png" alt="The Amussis honest loop: scan the codebase, check the target score, fix mechanical and subjective issues through plan, fix and update, then rescan to verify every fix." width="960">
 </p>
 <p align="center">
   <sub>Scan → review → plan → execute → rescan. The rescan is what verifies a fix.</sub>
@@ -238,7 +238,7 @@ jobs:
 <hr>
 
 <p align="center">
-  <img src="assets/brand/favicon.svg" alt="Amussis logo" width="28" height="28">
+  <img src="assets/favicon.svg" alt="Amussis logo" width="28" height="28">
 </p>
 
 <p align="center">

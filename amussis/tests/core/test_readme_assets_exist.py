@@ -27,10 +27,11 @@ RELEASE_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
 # Brand assets the release template addresses on the canonical host.  These
 # are the contract the README hero and the template both depend on.
-BRAND_ASSETS = [
-    "assets/brand/logo-mark.svg",
-    "assets/brand/logo-lockup.svg",
-    "assets/brand/logo-avatar.svg",
+# Assets referenced from outside the README (release template, hero).
+PUBLIC_ASSETS = [
+    "assets/logo-lockup.png",
+    "assets/logo-avatar.svg",
+    "assets/favicon.svg",
 ]
 
 _LOCAL_ASSET = re.compile(r"""["'( ](assets/[\w./-]+\.(?:png|svg))""")
@@ -51,27 +52,27 @@ def test_readme_local_asset_references_exist() -> None:
 
 
 def test_brand_assets_exist() -> None:
-    missing = [ref for ref in BRAND_ASSETS if not (REPO_ROOT / ref).is_file()]
+    missing = [ref for ref in PUBLIC_ASSETS if not (REPO_ROOT / ref).is_file()]
     assert not missing, (
-        "brand assets referenced by the release template are missing: "
+        "public assets referenced by the README and release template are missing: "
         f"{missing}"
     )
 
 
 def test_release_template_references_existing_brand_asset() -> None:
     text = RELEASE_TEMPLATE.read_text(encoding="utf-8")
-    match = re.search(r"assets/brand/[\w.-]+\.svg", text)
+    match = re.search(r"assets/[\w./-]+\.(?:svg|png)", text)
     assert match, "release template does not reference a brand svg"
-    target = REPO_ROOT / "assets" / "brand" / Path(match.group(0)).name
+    target = REPO_ROOT / match.group(0)
     assert target.is_file(), (
         f"release template references {match.group(0)} but {target} is missing"
     )
 
 
 def test_brand_svgs_are_well_formed() -> None:
-    for ref in BRAND_ASSETS:
+    for ref in PUBLIC_ASSETS:
         path = REPO_ROOT / ref
-        if not path.is_file():
+        if not path.is_file() or path.suffix != ".svg":
             continue
         root = ET.parse(path).getroot()
         assert root.tag.endswith("svg"), f"{ref} root element is not svg"
