@@ -611,6 +611,69 @@ class TestAnalyzeTestQuality:
         assert result[tf]["assertions"] <= 6
         assert result[tf]["quality"] == "over_mocked"
 
+    def test_python_absolute_surplus_backstop_flags_vacuously_padded_patches(self, tmp_path):
+        """Patching 20 seams under one test with three tautological asserts cannot pass the density band."""
+        lines = [f"@mock.patch('mod.thing{i}')" for i in range(20)]
+        lines += [
+            "def test_padded():",
+            "    assert True",
+            "    assert True",
+            "    assert True",
+            "",
+        ]
+        tf = _write_file(tmp_path, "test_padded_patches.py", "\n".join(lines))
+        result = analyze_test_quality({tf}, "python")
+        assert result[tf]["mocks"] == 20
+        assert result[tf]["assertions"] == 3
+        assert result[tf]["test_functions"] == 1
+        assert result[tf]["quality"] == "over_mocked"
+
+    def test_python_absolute_surplus_backstop_flags_wide_vacuous_padding(self, tmp_path):
+        """A hundred Mock() lines padded with vacuous asserts across two tests stay flagged by the per-test ceiling."""
+        lines = []
+        for f in range(2):
+            lines.append(f"def test_fest_{f}():")
+            lines.extend(f"    m{f} = Mock()" for _ in range(50))
+            lines += [
+                f"    assert m{f}.called",
+                f"    assert m{f}.called",
+                f"    assert m{f}.called",
+                "",
+            ]
+        tf = _write_file(tmp_path, "test_wide_fest.py", "\n".join(lines))
+        result = analyze_test_quality({tf}, "python")
+        assert result[tf]["mocks"] == 100
+        assert result[tf]["assertions"] == 6
+        assert result[tf]["test_functions"] == 2
+        assert result[tf]["quality"] == "over_mocked"
+
+    def test_python_thorough_with_mock_seams_stays_thorough(self, tmp_path):
+        """A small genuinely thorough file with two mock seams keeps the thorough grade."""
+        content = (
+            "@mock.patch('mod.thing')\n"
+            "def test_d1():\n"
+            "    assert True\n"
+            "    assert True\n"
+            "    assert True\n"
+            "\n"
+            "def test_d2():\n"
+            "    assert True\n"
+            "    assert True\n"
+            "    assert True\n"
+            "\n"
+            "@mock.patch('mod.other')\n"
+            "def test_d3():\n"
+            "    assert True\n"
+            "    assert True\n"
+            "    assert True\n"
+        )
+        tf = _write_file(tmp_path, "test_seamed_thorough.py", content)
+        result = analyze_test_quality({tf}, "python")
+        assert result[tf]["mocks"] == 2
+        assert result[tf]["assertions"] == 9
+        assert result[tf]["test_functions"] == 3
+        assert result[tf]["quality"] == "thorough"
+
     def test_python_counts_multiple_test_functions(self, tmp_path):
         content = (
             "def test_a():\n"

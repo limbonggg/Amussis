@@ -8,6 +8,9 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
+OVER_MOCKED_SURPLUS_PER_TEST = 10
+"""Mocks per test function above which a file is over-mocked regardless of assertion padding."""
+
 
 def transitive_coverage(
     directly_tested: set[str],
@@ -110,7 +113,10 @@ def analyze_test_quality(
             quality = "assertion_free"
         elif is_placeholder:
             quality = "placeholder_smoke"
-        elif mocks > assertions * 2 and assertions < test_functions * 3:
+        elif (
+            (mocks > assertions * 2 and assertions < test_functions * 3)
+            or mocks > OVER_MOCKED_SURPLUS_PER_TEST * test_functions
+        ):
             quality = "over_mocked"
         elif snapshots > 0 and snapshots > assertions * 0.5:
             quality = "snapshot_heavy"

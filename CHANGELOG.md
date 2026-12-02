@@ -20,6 +20,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `over_mocked` test-quality verdict now requires a twofold mock surplus with
   thin per-test verification, so orchestration-heavy test files (monkeypatch
   seam wiring with real assertions) no longer flag.
+- The `over_mocked` verdict additionally triggers on an absolute mock surplus
+  (more than ten mocks per test function), so padding vacuous assertions can
+  no longer mask excessive mocking. The threshold is calibrated so no
+  previously silent test file newly flags.
 
 ### Added
 

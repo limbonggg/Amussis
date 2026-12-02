@@ -133,6 +133,66 @@ def test_analyze_test_quality_over_mocked_requires_twofold_mock_surplus() -> Non
     assert quality["tests/exact_ratio.test.ts"]["quality"] != "over_mocked"
     assert quality["tests/over_ratio.test.ts"]["quality"] == "over_mocked"
 
+def test_analyze_test_quality_over_mocked_absolute_surplus_backstop() -> None:
+    """Mocks above a per-test-function ceiling flag over_mocked even when vacuous assertions pad past the density band, while a genuinely thorough small file stays thorough."""
+    def _padded(mocks: int, assertions: int, functions: int) -> str:
+        mock_counts = [mocks // functions] * functions
+        assert_counts = [assertions // functions] * functions
+        for i in range(mocks % functions):
+            mock_counts[i] += 1
+        for i in range(assertions % functions):
+            assert_counts[i] += 1
+        lines: list[str] = []
+        for i in range(functions):
+            lines.append(f"test('f{i}', () => {{")
+            lines.extend(f"  jest.mock('m{i}_{j}');" for j in range(mock_counts[i]))
+            lines.extend(f"  expect({k}).toBe({k});" for k in range(assert_counts[i]))
+            lines.append("})")
+        return "\n".join(lines)
+
+    contents = {
+        "tests/padded_small.test.ts": _padded(mocks=20, assertions=3, functions=1),
+        "tests/padded_large.test.ts": _padded(mocks=100, assertions=6, functions=2),
+        "tests/thorough_small.test.ts": _padded(mocks=2, assertions=9, functions=3),
+    }
+
+    def load_lang_module(_lang):
+        return SimpleNamespace(
+            ASSERT_PATTERNS=[re.compile(r"\bexpect\(")],
+            MOCK_PATTERNS=[re.compile(r"\b(?:jest|vi)\.mock\(")],
+            SNAPSHOT_PATTERNS=[re.compile(r"toMatchSnapshot\(")],
+            TEST_FUNCTION_RE=re.compile(r"\b(?:test|it)\s*\("),
+            strip_comments=lambda text: text,
+            is_placeholder_test=lambda _content, *, assertions, test_functions: (
+                assertions == 0 and test_functions > 0
+            ),
+        )
+
+    def read_file(path, context):
+        assert context == "coverage_quality_analysis"
+        return _ReadResult(True, contents[path])
+
+    quality = analysis_mod.analyze_test_quality(
+        set(contents),
+        "typescript",
+        load_lang_module=load_lang_module,
+        read_coverage_file_fn=read_file,
+        logger=logging.getLogger(__name__),
+    )
+
+    assert quality["tests/padded_small.test.ts"]["mocks"] == 20
+    assert quality["tests/padded_small.test.ts"]["assertions"] == 3
+    assert quality["tests/padded_small.test.ts"]["test_functions"] == 1
+    assert quality["tests/padded_small.test.ts"]["quality"] == "over_mocked"
+    assert quality["tests/padded_large.test.ts"]["mocks"] == 100
+    assert quality["tests/padded_large.test.ts"]["assertions"] == 6
+    assert quality["tests/padded_large.test.ts"]["test_functions"] == 2
+    assert quality["tests/padded_large.test.ts"]["quality"] == "over_mocked"
+    assert quality["tests/thorough_small.test.ts"]["mocks"] == 2
+    assert quality["tests/thorough_small.test.ts"]["assertions"] == 9
+    assert quality["tests/thorough_small.test.ts"]["test_functions"] == 3
+    assert quality["tests/thorough_small.test.ts"]["quality"] == "thorough"
+
 
 def test_analyze_test_quality_tolerates_placeholder_typeerror() -> None:
     def load_lang_module(_lang):
