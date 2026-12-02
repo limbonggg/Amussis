@@ -11,3 +11,4 @@
 # until the new hash is registered here.
 
 1cc6e4fc55017781aa77eed3910fefb504832b6ef8aad70e95e33d2a992cb97c  assets/explained.png  # README diagram
+bc8714cba6c43e2aa99db03e1d779d1fa35a345c81016ae4278c9b782a775191  assets/brand/logo-lockup.png  # README hero lockup

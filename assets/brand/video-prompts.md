@@ -31,23 +31,37 @@ Aspect: 16:9 for the README hero strip. Generate at highest available resolution
 ## README integration (do this only after the video file exists)
 
 Do NOT merge a README that references a video file that is not yet in the
-repo — that is a broken embed on the front door. Once you have the rendered
-video, drop it at `assets/brand/loop.mp4` plus a poster frame
-`assets/brand/loop-poster.png`, then paste this block into the README right
-after the `explained.png` diagram (the Scan→review→plan→execute→rescan
-caption, just before `## Quickstart`):
+repo — that is a broken embed on the front door. Two repository facts
+constrain the integration:
+
+1. GitHub's Markdown pipeline does **not** render repo-relative `<video
+   src="assets/...">` tags (it strips or rewrites them). A repo-relative
+   **GIF via `<img>`** does render, so ship the loop as a GIF.
+2. The binary gate (`make scan-blobs`, pre-commit `--staged`, CI `--all`)
+   rejects unregistered binaries. Every new binary asset needs a sha256
+   row in `.github/blob-allowlist.txt` — that is how `explained.png` and
+   `logo-lockup.png` pass.
+
+Once you have the rendered loop:
+
+1. Convert/export it to `assets/brand/loop.gif` — 720px wide, ≤10s,
+   palette-reduced (ffmpeg palette or a converter); keep it under ~8 MB or
+   GitHub's own limits will bite.
+2. Append the sha256 row:
+   `sha256sum assets/brand/loop.gif` →
+   `<hash>  assets/brand/loop.gif  # README loop video` in
+   `.github/blob-allowlist.txt`.
+3. Paste this block into the README right after the `explained.png`
+   diagram caption (just before `## Quickstart`):
 
 ```html
 <p align="center">
-  <video src="assets/brand/loop.mp4" poster="assets/brand/loop-poster.png"
-         width="720" autoplay loop muted playsinline></video>
-</p>
-<p align="center">
-  <sub>The scan: chaos resolving into order, one verified pass at a time.</sub>
+  <img src="assets/brand/loop.gif" alt="The Amussis scan: chaotic code resolving into clean order as a lens sweeps across it" width="720">
 </p>
 ```
 
-GitHub renders `<video>` in READMEs. `autoplay` only fires when `muted` +
-`playsinline` are present, so keep all three. If the file is large, prefer a
-`.gif` fallback (`<img src="assets/brand/loop.gif">`) — GitHub shows it inline
-without a play control, at the cost of size.
+The asset-existence test (`amussis/tests/core/test_readme_assets_exist.py`)
+pins `.gif`/`.mp4` references too: if the README names a loop file that is
+missing, the suite fails. If you later prefer a `<video>` embed anyway,
+upload it as a user-attachment (absolute URL from an issue/PR upload) —
+never a repo-relative path.

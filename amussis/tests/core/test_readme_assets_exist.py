@@ -33,7 +33,7 @@ BRAND_ASSETS = [
     "assets/brand/logo-avatar.svg",
 ]
 
-_LOCAL_ASSET = re.compile(r"""["'( ](assets/[\w./-]+\.(?:png|svg))""")
+_LOCAL_ASSET = re.compile(r"""["'( ](assets/[\w./-]+\.(?:png|svg|gif|mp4|webm))""")
 
 
 def _readme_local_assets() -> list[str]:

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/logo-lockup.svg" alt="Amussis" width="340">
+  <img src="assets/brand/logo-lockup.png" alt="Amussis" width="340">
 </p>
 
 <h3 align="center">Codebase health, scored — and fixed one honest step at a time.</h3>
@@ -140,7 +140,7 @@ Paste this into a fresh agent session at the repository root. It installs Amussi
 Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
-amussis update-skill claude   # interfaces: claude, codex, cursor, copilot
+amussis update-skill claude   # 12 interfaces, see reference/agents.md
 printf '\n.amussis/\n' >> .gitignore
 amussis scan --path .
 

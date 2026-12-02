@@ -9,16 +9,27 @@ mark from a generic "menu in a circle" at medium sizes.
 The mark is pure vector. Compose it through the SVG sources here; never ask an
 image generator to draw it, and never trace or raster-edit it.
 
+
 ## Files
 
 | File | Use |
 | --- | --- |
 | `logo-mark.svg` | The standalone mark, full color, 512 viewBox. Preferred glyph. |
 | `logo-mark-mono.svg` | Flat single-ink version (lens + clean rows). For stamps, engraving, single-color print, or contexts that permit only one ink. |
-| `logo-lockup.svg` | Mark + `Amussis` wordmark + tagline, horizontal. README hero and documents with room for the full name. |
+| `logo-lockup.svg` | Mark + `Amussis` wordmark, horizontal; the editable source. |
+| `logo-lockup.png` | The rasterized lockup (2400px wide). **Use this for embeds** — README hero, slides, release notes. |
 | `logo-avatar.svg` | Mark on a teal rounded tile, optically centered. GitHub org/repo avatar, social profiles, release-notes header. |
 | `favicon.svg` | Small-size master: no outer stubs, heavier strokes, longer handle, no reliance on color contrast. Designed for 16–32px browser tabs and inline icons. |
 | `video-prompts.md` | AI-generation prompts for the cinematic scan-loop video, plus README integration instructions. |
+
+**Why the PNG lockup:** `<text>` in an SVG renders with the *viewer's* system
+font when the SVG is embedded as `<img>` (no web-font loading). The wordmark
+would look different per OS. `logo-lockup.png` is rasterized here with Ubuntu
+Sans present, so the wordmark is identical everywhere — the same escape
+`explained.png` already uses for the diagram. Edit `logo-lockup.svg` as the
+source; re-render `logo-lockup.png` after every change (`cairosvg`, output
+width 2400, height 680) and update its sha256 row in
+`.github/blob-allowlist.txt`.
 
 ## Palette
 
