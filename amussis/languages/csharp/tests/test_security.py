@@ -37,15 +37,21 @@ def test_security_scan_requires_identifier_subword_security_contexts(tmp_path):
     source = tmp_path / "x.cs"
     source.write_text(
         "var monkey = new Random();\n"
+        "var MONKEY = new Random();\n"
         "var keyboard = new Random();\n"
+        "var KeyBoard = new Random();\n"
+        "var KeyValue = new Random();\n"
         "var token = new Random().Next();\n"
         "var api_key = new Random().Next();\n"
         "var secret_token = new Random().Next();\n"
         "var apiKey = new Random().Next();\n"
         "var authToken = new Random().Next();\n"
+        "var APIKey = new Random().Next();\n"
+        "var JWTToken = new Random().Next();\n"
+        "var RSAKey = new Random().Next();\n"
     )
     entries, _ = sec.detect_csharp_security([str(source)], None)
     assert [
         e["detail"]["line"] for e in entries
         if e.get("detail", {}).get("kind") == "insecure_random"
-    ] == [3, 4, 5, 6, 7]
+    ] == [6, 7, 8, 9, 10, 11, 12, 13]

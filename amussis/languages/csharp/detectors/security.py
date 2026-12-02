@@ -24,7 +24,7 @@ _SQL_CONCAT_RE = re.compile(
 _RNG_CALL_RE = re.compile(r"\bnew\s+Random\s*\(\s*\)")
 
 _SECURITY_CONTEXT_RE = re.compile(
-    r"(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z])(?=[A-Z])))"
+    r"(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])))"
     r"(?:token|password|secret|key|nonce|salt|otp)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )

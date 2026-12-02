@@ -49,7 +49,8 @@ subjective quality, then works through a persistent, prioritized fix queue.
   identifier subwords. Non-security variables such as `monkey` and `keyboard`
   no longer flag merely because their names contain `key`; underscore-combined
   contexts such as `api_key` and `secret_token`, camelCase forms such as
-  `apiKey` and `authToken`, standalone `token` contexts,
+  `apiKey` and `authToken`, and acronym-prefixed forms such as
+  `APIKey`, `JWTToken`, and `RSAKey`, standalone `token` contexts,
   and context-bearing comments remain detected.
 - Plan clusters completed with resolved issues now reactivate when those
   issues reappear in a scan, restoring manual cluster membership and queue

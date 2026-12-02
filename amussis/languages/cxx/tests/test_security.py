@@ -720,15 +720,21 @@ def test_regex_fallback_requires_identifier_subword_security_contexts():
 
     content = (
         "int monkey = rand();\n"
+        "int MONKEY = rand();\n"
         "int keyboard = rand();\n"
+        "int KeyBoard = rand();\n"
+        "int KeyValue = rand();\n"
         "int token = rand();\n"
         "int api_key = rand();\n"
         "int secret_token = rand();\n"
         "int apiKey = rand();\n"
         "int authToken = rand();\n"
+        "int APIKey = rand();\n"
+        "int JWTToken = rand();\n"
+        "int RSAKey = rand();\n"
     )
     entries = _iter_regex_security_entries("x.cpp", content)
     assert [
         e["detail"]["line"] for e in entries
         if e.get("detail", {}).get("check_id") == "insecure_random"
-    ] == [3, 4, 5, 6, 7]
+    ] == [6, 7, 8, 9, 10, 11, 12, 13]
