@@ -92,7 +92,7 @@ def scan_nextjs_next_head_in_app_router(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
@@ -121,7 +121,7 @@ def scan_next_router_imports_in_app_router(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
@@ -153,7 +153,7 @@ def scan_nextjs_pages_router_apis_in_app_router(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
@@ -221,7 +221,7 @@ def scan_nextjs_route_handlers_and_middleware_misuse(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue

@@ -10,6 +10,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Next.js directive parsing handles a UTF-8 BOM at the start of a source
+  file, before client or server directives, including before leading comments.
+  Sources are read as explicit UTF-8 rather than through the host locale, so
+  this also works under Windows ANSI code pages. This prevents
+  missing-directive false positives and silently missed server-only imports.
 - Test-coverage false positives across five classes. Owner-boundary coverage
   now credits python split modules (`<owner>_*.py` siblings and package
   descendants) and C# owner-stem siblings exercised through a tested owner;

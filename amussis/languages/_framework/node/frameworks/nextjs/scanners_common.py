@@ -96,6 +96,13 @@ _ROUTE_HANDLER_HTTP_EXPORT_RE = re.compile(
 )
 
 
+def _directive_line_text(line: str, *, at_file_start: bool) -> str:
+    """Normalize whitespace and an optional initial BOM for directive parsing."""
+    if at_file_start:
+        line = line.removeprefix("\ufeff")
+    return line.strip()
+
+
 def _has_use_server_directive_at_top(content: str) -> bool:
     first = _first_meaningful_line(content.splitlines())
     return bool(first and _USE_SERVER_LINE_RE.match(first))
@@ -104,8 +111,8 @@ def _has_use_server_directive_at_top(content: str) -> bool:
 def _first_meaningful_line(lines: list[str]) -> str | None:
     """Return the first non-empty, non-comment-only line."""
     in_block_comment = False
-    for line in lines[:80]:
-        s = line.strip()
+    for index, line in enumerate(lines[:80]):
+        s = _directive_line_text(line, at_file_start=index == 0)
         if not s:
             continue
         if in_block_comment:
@@ -137,7 +144,9 @@ def _has_use_client_directive(content: str) -> bool:
 
 def _find_use_client_directive_anywhere(content: str) -> int | None:
     for idx, line in enumerate(content.splitlines()[:120], start=1):
-        if _USE_CLIENT_RE.match(line.strip()):
+        if _USE_CLIENT_RE.match(
+            _directive_line_text(line, at_file_start=idx == 1)
+        ):
             return idx
     return None
 
@@ -177,7 +186,7 @@ def _find_misplaced_module_use_server_directive(content: str) -> int | None:
         if not line.strip():
             continue
 
-        stripped = line.strip()
+        stripped = _directive_line_text(line, at_file_start=idx == 1)
         is_directive = bool(_DIRECTIVE_LINE_RE.match(stripped))
         is_use_server = bool(_USE_SERVER_LINE_RE.match(stripped))
 
