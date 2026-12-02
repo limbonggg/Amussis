@@ -49,6 +49,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Plan clusters completed with resolved issues now reactivate when those
   issues reappear in a scan, restoring manual cluster membership and queue
   placement. Durable user dispositions (wontfix, permanent skips) still hold.
+  Temporary skips (`deferred`) and triaged-out members now stay parked rather
+  than reactivating a completed manual cluster; only genuinely open members
+  reactivate it.
 - Coverage hook contract: `parse_test_import_specs` now receives the test file
   path, enabling package-relative import resolution. Custom language plugins
   defining this hook must accept the new `test_path` argument.

@@ -458,12 +458,13 @@ def _reactivate_done_clusters_with_actionable_members(
     *,
     result: ReconcileResult,
 ) -> None:
-    """Reopen DONE manual clusters whose members became actionable again.
+    """Reopen DONE manual clusters only for genuinely open members.
 
-    Cluster completion runs earlier and never leaves DONE; a member whose
-    state status reopens after its cluster was completed therefore left a
-    completed cluster holding open work. Auto-cluster execution status is
-    owned by auto-cluster sync and left untouched here.
+    A scan can report a member as open again after auto-resolution, but a
+    deferred or triaged-out member is deliberately parked and must not
+    override the cluster's completion authority. Durable skips remain inert
+    even if an inconsistent state still reports them as open. Auto-cluster
+    execution status is owned by auto-cluster sync and left untouched.
     """
     clusters = coerce_mapping(plan.get("clusters"))
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
@@ -475,7 +476,8 @@ def _reactivate_done_clusters_with_actionable_members(
         actionable = [
             fid
             for fid in coerce_sequence(cluster.get("issue_ids"))
-            if issues.get(fid, {}).get("status") in _ALIVE_STATUSES
+            if issues.get(fid, {}).get("status") == "open"
+            and not _has_durable_skip(plan, fid)
         ]
         if not actionable:
             continue

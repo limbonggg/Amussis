@@ -343,6 +343,64 @@ def test_reconcile_does_not_reactivate_cluster_for_permanently_skipped_member():
     assert not [e for e in plan["execution_log"] if e["action"] == "cluster_reactivated"]
 
 
+def test_reconcile_keeps_done_cluster_done_for_deferred_member():
+    """A temporary skip parks its member as deferred; completion stays authoritative."""
+    plan = _plan_with_queue("a")
+    ensure_plan_defaults(plan)
+    create_cluster(plan, "my-cluster")
+    add_to_cluster(plan, "my-cluster", ["a"])
+    plan["clusters"]["my-cluster"]["execution_status"] = "done"
+    plan["skipped"]["a"] = {"kind": "temporary"}
+
+    state = _state_with_issues("a")
+    result = reconcile_plan_after_scan(plan, state)
+
+    assert state["issues"]["a"]["status"] == "deferred"
+    assert result.clusters_reactivated == []
+    assert plan["clusters"]["my-cluster"]["execution_status"] == "done"
+    assert not [e for e in plan["execution_log"] if e["action"] == "cluster_reactivated"]
+
+
+def test_reconcile_keeps_done_cluster_done_for_triaged_out_member():
+    """A triaged-out member is parked, not actionable, and leaves its done cluster done."""
+    plan = _plan_with_queue("a")
+    ensure_plan_defaults(plan)
+    create_cluster(plan, "my-cluster")
+    add_to_cluster(plan, "my-cluster", ["a"])
+    plan["clusters"]["my-cluster"]["execution_status"] = "done"
+    plan["skipped"]["a"] = {"kind": "triaged_out"}
+
+    state = _state_with_issues("a")
+    result = reconcile_plan_after_scan(plan, state)
+
+    assert state["issues"]["a"]["status"] == "triaged_out"
+    assert result.clusters_reactivated == []
+    assert plan["clusters"]["my-cluster"]["execution_status"] == "done"
+    assert not [e for e in plan["execution_log"] if e["action"] == "cluster_reactivated"]
+
+
+def test_reconcile_reactivates_mixed_done_cluster_for_open_member_only():
+    """Only genuinely open members reactivate and are logged, never parked siblings."""
+    plan = _plan_with_queue("a", "b")
+    ensure_plan_defaults(plan)
+    create_cluster(plan, "my-cluster")
+    add_to_cluster(plan, "my-cluster", ["a", "b"])
+    plan["clusters"]["my-cluster"]["execution_status"] = "done"
+    plan["skipped"]["b"] = {"kind": "temporary"}
+
+    state = _state_with_issues("a", "b")
+    result = reconcile_plan_after_scan(plan, state)
+
+    assert result.clusters_reactivated == ["my-cluster"]
+    assert plan["clusters"]["my-cluster"]["execution_status"] == "active"
+    assert state["issues"]["b"]["status"] == "deferred"
+    reactivated = [
+        e for e in plan["execution_log"] if e["action"] == "cluster_reactivated"
+    ]
+    assert len(reactivated) == 1
+    assert reactivated[0]["issue_ids"] == ["a"]
+
+
 def test_reconcile_unsupersedes_reappeared_issue_without_recorded_origin():
     """Legacy superseded entries (pre-origin) are un-superseded without reattachment."""
     plan = _plan_with_queue()
