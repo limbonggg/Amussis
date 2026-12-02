@@ -62,14 +62,17 @@ def detect_csharp_security(
 
         scanned += 1
         lines = content.splitlines()
-        code_lines = mask_string_literals(strip_c_style_comments(content)).splitlines()
+        stripped_content = strip_c_style_comments(content)
+        code_lines = mask_string_literals(stripped_content).splitlines()
+        sql_lines = stripped_content.splitlines()
         for line_num, line in enumerate(lines, 1):
             stripped = line.lstrip()
             if stripped.startswith("//"):
                 continue
             code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
+            sql_line = sql_lines[line_num - 1] if line_num <= len(sql_lines) else line
 
-            if _SQL_INTERPOLATION_RE.search(line) or _SQL_CONCAT_RE.search(line):
+            if _SQL_INTERPOLATION_RE.search(sql_line) or _SQL_CONCAT_RE.search(sql_line):
                 entries.append(
                     security_detector_mod.make_security_entry(
                         filepath,

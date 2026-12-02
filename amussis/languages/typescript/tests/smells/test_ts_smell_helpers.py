@@ -35,11 +35,13 @@ def _ctx(content: str, filepath: str = "test.ts") -> _FileContext:
 
 
 class TestStripTsComments:
+    """strip_js_ts_comments blanks comments in place, preserving length."""
+
     def test_strips_line_comment(self):
-        assert _strip_ts_comments("code // comment") == "code "
+        assert _strip_ts_comments("code // comment") == "code           "
 
     def test_strips_block_comment(self):
-        assert _strip_ts_comments("before /* block */ after") == "before  after"
+        assert _strip_ts_comments("before /* block */ after") == "before             after"
 
     def test_preserves_string_with_slashes(self):
         result = _strip_ts_comments('const url = "http://example.com";')
@@ -74,12 +76,16 @@ class TestStripTsComments:
         assert "not a string" not in result
 
     def test_unterminated_block_comment(self):
-        result = _strip_ts_comments("code /* unterminated")
-        assert result == "code "
+        source = "code /* unterminated"
+        result = _strip_ts_comments(source)
+        assert result == "code                "
+        assert len(result) == len(source)
 
     def test_unterminated_line_comment(self):
-        result = _strip_ts_comments("code // line comment no newline")
-        assert result == "code "
+        source = "code // line comment no newline"
+        result = _strip_ts_comments(source)
+        assert result == "code                           "
+        assert len(result) == len(source)
 
 
 class TestCodeText:

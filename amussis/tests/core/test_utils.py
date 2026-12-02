@@ -494,3 +494,61 @@ def test_utils_text_read_code_snippet_absolute_path(tmp_path):
     )
     assert result is not None
     assert "alpha" in result
+
+def test_strip_c_style_comments_preserves_length_and_line_structure():
+    """Comments are blanked in place: same length, same newline positions."""
+    source = "a/*x*/b\nkeep(); // tail\nc\n"
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert len(stripped) == len(source)
+    assert stripped.count("\n") == source.count("\n")
+    assert "/*" not in stripped and "*/" not in stripped and "//" not in stripped
+    assert stripped.splitlines()[0].strip() == "a     b"
+
+def test_strip_c_style_comments_preserves_string_literals():
+    source = 'x = "a /* not a comment */ b"; // real\n'
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert '"a /* not a comment */ b"' in stripped
+    assert len(stripped) == len(source)
+
+def test_strip_c_style_comments_unterminated_block_preserves_line_count():
+    """An unterminated /* blanks to end of text instead of truncating it."""
+    source = "keep();\n/* dangling\nmore\n"
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert len(stripped) == len(source)
+    assert stripped.count("\n") == source.count("\n")
+    assert stripped.startswith("keep();\n")
+
+def test_strip_c_style_comments_skips_raw_and_verbatim_strings():
+    """Raw/verbatim string contents cannot open or close comments."""
+    source = (
+        'p = R"(he said "hi" /* nope */ end)";\n'
+        'q = @"say ""hi"" // nope";\n'
+        "real_strcpy(a, b);\n"
+    )
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert stripped.splitlines()[2].strip() == "real_strcpy(a, b);"
+    assert len(stripped) == len(source)
+
+def test_strip_c_style_comments_multiline_verbatim_keeps_line_alignment():
+    source = 'var q = @"first\nsecond ""x"" /* nope */";\nreal_strcpy(a, b);\n'
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert stripped.splitlines()[2].strip() == "real_strcpy(a, b);"
+    assert stripped.count("\n") == source.count("\n")
+
+def test_raw_string_end_matcher_shape_rules():
+    assert utils_text_mod._raw_string_end('R"(x)"', 1) == 6
+    assert utils_text_mod._raw_string_end('R"d(x)d"', 1) == 8
+    assert utils_text_mod._raw_string_end('"plain"', 0) is None
+    assert utils_text_mod._raw_string_end('R " (x)"', 2) is None
+    assert utils_text_mod._raw_string_end('R"x"', 1) is None
+    assert utils_text_mod._raw_string_end('R"a b(x)a b"', 1) is None
+    assert utils_text_mod._raw_string_end('R"' + "a" * 17 + "(x)" + "a" * 17 + '"', 1) is None
+    assert utils_text_mod._raw_string_end('R"delim(x)"', 1) is None
+
+def test_verbatim_string_end_matcher_shape_rules():
+    assert utils_text_mod._verbatim_string_end('@"a""b"', 1) == 7
+    assert utils_text_mod._verbatim_string_end('$@"x"', 2) == 5
+    assert utils_text_mod._verbatim_string_end('@$"x"', 2) == 5
+    assert utils_text_mod._verbatim_string_end('"plain"', 0) is None
+    assert utils_text_mod._verbatim_string_end('@" unterminated', 1) is None
+    assert utils_text_mod._verbatim_string_end('$"not verbatim"', 2) is None

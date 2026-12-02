@@ -501,6 +501,61 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
     }
 
 
+def test_regex_fallback_reports_true_line_after_block_comment():
+    """A call inside a block comment must not shift the real call's line."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "/* legacy advice:\n"
+        "   strcpy(dst, src) was fine here\n"
+        "*/\n"
+        "// landing note\n"
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+        "void g(char *buf) { sprintf(buf, \"%d\", 1); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    unsafe = [
+        e for e in entries if e["detail"]["check_id"] == "unsafe_c_string"
+    ]
+    assert [e["detail"]["line"] for e in unsafe] == [5, 6]
+    displayed = {e["detail"]["content"] for e in unsafe}
+    assert "void f(char *dst, const char *src) { strcpy(dst, src); }" in displayed
+    assert all("was fine here" not in text for text in displayed)
+
+def test_regex_fallback_fires_with_block_comment_and_line_comment_landing():
+    """Commented-out calls stay silent; the real call reports its true line."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "/* setup\n"
+        "   system(\"rm\") history\n"
+        "*/ // landing\n"
+        "int main() { system(cmd); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    injection_lines = [
+        e["detail"]["line"]
+        for e in entries
+        if e["detail"]["check_id"] == "command_injection"
+    ]
+    assert injection_lines == [4]
+
+def test_regex_fallback_ignores_calls_inside_raw_strings():
+    """C++ raw strings mask as literals; quotes inside cannot close the span."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        'const char* doc = R"(strcpy(dst, src) and system("rm"))";\n'
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    unsafe_lines = [
+        e["detail"]["line"]
+        for e in entries
+        if e["detail"]["check_id"] == "unsafe_c_string"
+    ]
+    assert unsafe_lines == [2]
+
 def test_normalize_tool_entries_ignores_cppcheck_syntax_error_with_projectish_name():
     entries = security_mod._normalize_tool_entries(
         [

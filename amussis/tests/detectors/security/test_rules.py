@@ -128,6 +128,35 @@ def test_mask_string_literals_handles_continuations_and_prose():
     assert triple.count("\n") == 2
 
 
+def test_mask_string_literals_masks_raw_and_verbatim_strings():
+    """Raw/verbatim string contents are prose; outer real calls still fire."""
+    mask = utils_text_mod.mask_string_literals
+
+    raw = mask('p = R"(use rand() "here")"; system(cmd);')
+    assert "rand()" not in raw
+    assert "system(cmd)" in raw
+
+    ver = mask('s = @"use rand() ""ok"""; rand(x);')
+    assert "rand()" not in ver
+    assert "rand(x)" in ver
+
+def test_mask_string_literals_restores_interpolated_verbatim_spans():
+    """``$``-family and f-prefixed literals keep their ``{...}`` code visible."""
+    mask = utils_text_mod.mask_string_literals
+
+    interpolated = mask('$"nonce {new Random().Next()} done"')
+    assert "new Random().Next()" in interpolated
+
+    for literal in ('$@"x {new Random().Next()} y"', '@$"x {new Random().Next()} y"'):
+        restored = mask(literal)
+        assert "new Random().Next()" in restored, literal
+
+    f_decorated = mask('msg = f"@{rand(secret)}"')
+    assert "rand(secret)" in f_decorated
+
+    plain_verbatim = mask('s = @"{not code}"')
+    assert "{not code}" not in plain_verbatim
+
 def test_weak_crypto_entries_detect_verify_false():
     issues = rules_mod._weak_crypto_entries(
         filepath="src/http.py",

@@ -36,6 +36,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   longer mints false credits); directory-bearing `.py` specs no longer fall
   back to bare-basename matching; relative imports (`from . import helper`)
   resolve against the importing test file's package.
+- Security detectors no longer misattribute lines in files with multi-line
+  block comments: comment stripping preserves line alignment, commented-out
+  dangerous calls stay silent, and C++ raw strings / C# verbatim and
+  interpolated strings are treated as literals. SQL-injection patterns match
+  comment-free text, so commented-out query code no longer flags.
 
 ### Added
 
