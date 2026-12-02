@@ -293,6 +293,13 @@ Issues in your test files, generated code, or vendored dependencies do not drag 
 
 The coverage phase reports how many external test files were considered. This is a discovery count, not a count of files that mapped to a module or of modules that received credit. The count is persisted as `state["scan_coverage"][<language>]["external_test_file_count"]` and included in scan `query.json`; it does not reduce coverage confidence.
 
+Python's literal dynamic imports and supported parametrized rows can also
+provide bounded evidence, resolved through the same import pipeline. Calls in
+an `if` branch with a provably false literal condition, and test definitions
+in such a branch, do not mint coverage credit. This is not call-graph
+reachability analysis: a function with no caller in the same file remains
+eligible because a test harness or other external caller may invoke it.
+
 
 ## File-based detectors
 

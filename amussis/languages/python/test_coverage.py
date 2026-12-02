@@ -513,11 +513,39 @@ def _traced_path_literal_parts(
     return None
 
 
+def _literal_truth(node: ast.AST) -> bool | None:
+    """Return truth for a constant or its direct negation, otherwise None."""
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        if isinstance(node.operand, ast.Constant):
+            return not bool(node.operand.value)
+    return None
+
+
+def _is_proven_dead_branch(
+    node: ast.AST, parents: dict[ast.AST, ast.AST]
+) -> bool:
+    """Whether a literal ``if`` condition makes this AST node unreachable."""
+    parent = parents.get(node)
+    while parent is not None:
+        if isinstance(parent, ast.If):
+            truth = _literal_truth(parent.test)
+            if (truth is False and node in parent.body) or (
+                truth is True and node in parent.orelse
+            ):
+                return True
+        node = parent
+        parent = parents.get(node)
+    return False
+
+
 def _emit_parametrize_dynamic_specs(
     tree: ast.AST,
     call_names: frozenset[str],
     assigned: dict[str, list[ast.expr]],
     emit: Callable[[str | None], None],
+    parents: dict[ast.AST, ast.AST],
 ) -> None:
     """Credit parametrize rows whose values flow into a dynamic-load call.
 
@@ -527,7 +555,9 @@ def _emit_parametrize_dynamic_specs(
     names, computed rows) stays blind.
     """
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or _is_proven_dead_branch(
+            node, parents
+        ):
             continue
         rows_by_name: dict[str, list[str]] = {}
         for deco in node.decorator_list:
@@ -567,7 +597,7 @@ def _emit_parametrize_dynamic_specs(
         if not rows_by_name:
             continue
         for call in ast.walk(node):
-            if not isinstance(call, ast.Call):
+            if not isinstance(call, ast.Call) or _is_proven_dead_branch(call, parents):
                 continue
             cfunc = call.func
             cname = (
@@ -599,6 +629,11 @@ def extract_dynamic_import_specs(content: str) -> list[str]:
       call in the same function — including rows bound to a same-file table
       constant (``ROWS = A + B`` and grouped row constants included).
 
+    Calls and test definitions inside an ``if`` branch with a provably false
+    literal condition receive no credit; the opposite branch still counts.
+    No call-graph inference is attempted: a function with no call in this
+    file may be invoked by a test harness, fixture registration, or export.
+
     ``spec_from_file_location`` is a by-path loader: its credited argument
     is a file path (arg 2), not a module name, so parametrize crediting
     does not apply to it. Computed names (f-strings, concatenation, config
@@ -617,6 +652,11 @@ def extract_dynamic_import_specs(content: str) -> list[str]:
         return []
 
     assigned = _assignments(tree)
+    parents = {
+        child: parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
     specs: dict[str, None] = {}
 
     def emit(spec: str | None) -> None:
@@ -624,7 +664,7 @@ def extract_dynamic_import_specs(content: str) -> list[str]:
             specs.setdefault(spec)
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if not isinstance(node, ast.Call) or _is_proven_dead_branch(node, parents):
             continue
         func = node.func
         name = (
@@ -640,7 +680,7 @@ def extract_dynamic_import_specs(content: str) -> list[str]:
                 emit("/".join(parts))
                 emit(parts[-1])
 
-    _emit_parametrize_dynamic_specs(tree, call_names, assigned, emit)
+    _emit_parametrize_dynamic_specs(tree, call_names, assigned, emit, parents)
     return list(specs)
 
 

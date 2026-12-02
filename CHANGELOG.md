@@ -20,6 +20,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `over_mocked` test-quality verdict now requires a twofold mock surplus with
   thin per-test verification, so orchestration-heavy test files (monkeypatch
   seam wiring with real assertions) no longer flag.
+- Python dynamic-import coverage no longer credits calls or parametrized test
+  definitions in statically false literal `if` branches. Ordinary helper
+  functions with no caller in the same file keep their bounded coverage
+  credit, since a harness or external caller may invoke them.
 - The `over_mocked` verdict additionally triggers on an absolute mock surplus
   (more than ten mocks per test function), so padding vacuous assertions can
   no longer mask excessive mocking. The threshold is calibrated so no

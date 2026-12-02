@@ -328,3 +328,103 @@ def test_promote_owner_skips_candidates_outside_transitive_set(tmp_path) -> None
     )
 
     assert promoted == set()
+
+def test_extract_dynamic_specs_ignores_calls_under_literal_false_guard() -> None:
+    """Literal-false ``if`` bodies never execute, so they credit nothing.
+
+    Crediting a module named only in dead code mints a false test credit;
+    ``not`` of a truthy literal is equally provable.
+    """
+    content = (
+        "import importlib\n"
+        "from pathlib import Path\n"
+        "\n"
+        "if False:\n"
+        "    decoy = importlib.import_module('dead_module')\n"
+        "    spec = importlib.util.spec_from_file_location(\n"
+        "        'mod', Path('scripts') / 'dead_script.py'\n"
+        "    )\n"
+        "\n"
+        "if not True:\n"
+        "    other = importlib.import_module('also_dead')\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
+
+
+def test_extract_dynamic_specs_credits_live_else_of_literal_false_guard() -> None:
+    """The else branch of ``if False:`` always runs and stays credited."""
+    content = (
+        "import importlib\n"
+        "\n"
+        "if False:\n"
+        "    decoy = importlib.import_module('dead_module')\n"
+        "else:\n"
+        "    live = importlib.import_module('live_else')\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == ["live_else"]
+
+
+def test_extract_dynamic_specs_ignores_else_of_literal_true_guard() -> None:
+    """The else branch of ``if True:`` never runs; the body stays credited."""
+    content = (
+        "import importlib\n"
+        "\n"
+        "if True:\n"
+        "    live = importlib.import_module('live_body')\n"
+        "else:\n"
+        "    decoy = importlib.import_module('dead_else')\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == ["live_body"]
+
+
+def test_extract_dynamic_specs_credits_never_called_literal_helper() -> None:
+    """A helper never called in its own file may still run via external wiring.
+
+    Test frameworks and fixture registration invoke functions the static
+    reader never sees; treating that as dead would create false untested
+    findings, which is why no call-graph inference is attempted.
+    """
+    content = (
+        "import importlib\n"
+        "\n"
+        "def _load_score_module():\n"
+        "    return importlib.import_module('score_update')\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == ["score_update"]
+
+
+def test_extract_dynamic_specs_ignores_parametrize_call_in_literal_false_branch() -> None:
+    """A parametrize row feeding a call in dead code credits nothing."""
+    content = (
+        "import importlib\n"
+        "import pytest\n"
+        "\n"
+        "@pytest.mark.parametrize('module_path', [('score_update',)])\n"
+        "def test_entry_points(module_path):\n"
+        "    if False:\n"
+        "        module = importlib.import_module(module_path)\n"
+        "        assert module is not None\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
+
+
+def test_extract_dynamic_specs_ignores_parametrize_def_in_literal_false_branch() -> None:
+    """A test function defined under ``if False:`` never registers or runs."""
+    content = (
+        "import importlib\n"
+        "import pytest\n"
+        "\n"
+        "if not True:\n"
+        "\n"
+        "    @pytest.mark.parametrize('module_path', [('score_update',)])\n"
+        "    def test_entry_points(module_path):\n"
+        "        module = importlib.import_module(module_path)\n"
+        "        assert module is not None\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
