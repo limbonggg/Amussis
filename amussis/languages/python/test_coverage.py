@@ -110,7 +110,14 @@ def has_testable_logic(filepath: str, content: str) -> bool:
 def resolve_import_spec(
     spec: str, test_path: str, production_files: set[str]
 ) -> str | None:
-    """Best-effort module-spec to source-file resolution for direct imports."""
+    """Best-effort module-spec to source-file resolution for direct imports.
+
+    ``*.py`` specs resolve by exact match first, then by suffix for specs
+    carrying directories. The bare-basename fallback applies only to specs
+    without a directory component: a directory-bearing spec that matches
+    nothing returns None rather than crediting a same-named file under an
+    unrelated directory.
+    """
     normalized_spec = spec.strip().replace("\\", "/")
     if normalized_spec.endswith(".py"):
         relative_spec = normalized_spec.lstrip("./")
@@ -130,8 +137,9 @@ def resolve_import_spec(
             }
             if len(suffix_matches) == 1:
                 return next(iter(suffix_matches))
+            return None
 
-        script_name = normalized_spec.rsplit("/", 1)[-1]
+        script_name = relative_spec
         script_matches = {
             source
             for source in production_files
@@ -263,13 +271,20 @@ def resolve_barrel_reexports(
     return results
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract import specs from Python test content.
 
     For ``from package import name``, emits both ``package`` and
     ``package.name`` so that submodule imports (e.g.
     ``from amussis.engine._state import filtering``) resolve to
     the submodule file rather than just the package ``__init__.py``.
+
+    Relative imports (``from . import helper``, ``from .sub import mod``)
+    resolve against the importing test file's location: one dot is the
+    test file's own directory, each further dot walks one directory up,
+    and the walked prefix is emitted dotted. Without a usable
+    ``test_path`` — or when the dots walk past the path top — a relative
+    import emits nothing instead of guessing a package.
     """
     specs: list[str] = []
     for m in PY_IMPORT_RE.finditer(content):
@@ -278,6 +293,13 @@ def parse_test_import_specs(content: str) -> list[str]:
         elif m.group(1):
             package = m.group(1)
             imported_name = m.group(2)
+            level = len(package) - len(package.lstrip("."))
+            if level:
+                base = _relative_import_base(test_path, level)
+                if base is None:
+                    continue
+                module = package[level:]
+                package = f"{base}.{module}" if module else base
             specs.append(package)
             if imported_name:
                 specs.append(f"{package}.{imported_name}")
@@ -285,6 +307,25 @@ def parse_test_import_specs(content: str) -> list[str]:
         specs.extend(_parse_dynamic_script_specs(content))
     return specs
 
+
+def _relative_import_base(test_path: str, level: int) -> str | None:
+    """Dotted package prefix for a relative import, or None when unresolvable.
+
+    ``test_path``'s directory is the level-1 package and each further level
+    walks one directory up. An empty ``test_path`` or a walk past the path
+    top leaves nothing to resolve against.
+    """
+    if not test_path:
+        return None
+    normalized = _normalized_path(test_path).rstrip("/")
+    base = normalized.rsplit("/", 1)[0] if "/" in normalized else ""
+    for _ in range(level - 1):
+        if "/" not in base:
+            return None
+        base = base.rsplit("/", 1)[0]
+    if not base:
+        return None
+    return base.lstrip("/").replace("/", ".")
 
 def _parse_dynamic_script_specs(content: str) -> list[str]:
     try:
@@ -334,7 +375,7 @@ def _table_rows(
     if isinstance(node, (ast.List, ast.Tuple)):
         return node
     if isinstance(node, ast.Name):
-        return _table_rows(_last_assigned(assigned, node.id), assigned, depth + 1)
+        return _sole_table_binding(assigned, node.id, depth + 1)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _table_rows(node.left, assigned, depth + 1)
         right = _table_rows(node.right, assigned, depth + 1)
@@ -345,6 +386,28 @@ def _table_rows(
         return ast.Tuple(elts=list(left.elts) + list(right.elts), ctx=ast.Load())
     return None
 
+
+def _sole_table_binding(
+    assigned: dict[str, list[ast.expr]], name: str, depth: int
+) -> ast.List | ast.Tuple | None:
+    """The one table every binding of a name resolves to, else None.
+
+    Unanimous-literal semantics for parametrize tables: a name bound
+    anywhere to a non-table (or to differing tables) stays blind, so a
+    decorator can never credit rows from a binding it did not run with.
+    """
+    values = assigned.get(name)
+    if not values:
+        return None
+    tables: list[ast.List | ast.Tuple] = []
+    for value in values:
+        table = _table_rows(value, assigned, depth)
+        if table is None:
+            return None
+        tables.append(table)
+    if len({ast.dump(table) for table in tables}) != 1:
+        return None
+    return tables[0]
 
 def _string_constant(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -366,12 +429,40 @@ def _assignments(tree: ast.AST) -> dict[str, list[ast.expr]]:
     return assignments
 
 
-def _last_assigned(
-    assignments: dict[str, list[ast.expr]], name: str
-) -> ast.expr | None:
-    """Latest binding expression for a name, or None when unbound."""
-    values = assignments.get(name)
-    return values[-1] if values else None
+def _sole_expr_binding(values: list[ast.expr] | None) -> ast.expr | None:
+    """The row value every binding of a name shares, else None.
+
+    Unanimous-literal semantics for parametrize rows: a name rebound to a
+    different row (or partly bound to computed values) has no single
+    meaning, so the row stays blind instead of crediting a later binding.
+    """
+    if not values:
+        return None
+    if len({ast.dump(value) for value in values}) != 1:
+        return None
+    return values[0]
+
+def _sole_path_parts(
+    assigned: dict[str, list[ast.expr]], name: str, depth: int
+) -> list[str] | None:
+    """The one literal path suffix every binding of a name traces to, else None.
+
+    Unanimous-literal semantics for by-path script loads: a path name
+    rebound after its use makes the traced suffix ambiguous, so it goes
+    blind instead of crediting the file a later binding names.
+    """
+    values = assigned.get(name)
+    if not values:
+        return None
+    traced: list[list[str]] = []
+    for value in values:
+        parts = _traced_path_literal_parts(value, assigned, depth)
+        if parts is None:
+            return None
+        traced.append(parts)
+    if len({tuple(parts) for parts in traced}) != 1:
+        return None
+    return traced[0]
 
 
 def _sole_literal_binding(values: list[ast.expr] | None) -> str | None:
@@ -405,9 +496,7 @@ def _traced_path_literal_parts(
     if value is not None:
         return [value]
     if isinstance(node, ast.Name):
-        bound = _last_assigned(assigned, node.id)
-        if bound is not None:
-            return _traced_path_literal_parts(bound, assigned, depth + 1)
+        return _sole_path_parts(assigned, node.id, depth + 1)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
         left = _traced_path_literal_parts(node.left, assigned, depth + 1)
         right = _traced_path_literal_parts(node.right, assigned, depth + 1)
@@ -461,7 +550,7 @@ def _emit_parametrize_dynamic_specs(
                 row: ast.expr | None = raw_row
                 if isinstance(row, ast.Name):
                     # Rows may be grouped through same-file constants.
-                    row = _last_assigned(assigned, row.id)
+                    row = _sole_expr_binding(assigned.get(row.id))
                     if row is None:
                         continue
                 if len(names) == 1:

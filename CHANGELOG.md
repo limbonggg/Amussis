@@ -31,6 +31,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `_test.go` edges no longer participate in cycle analysis, so external test
   packages sharing an import no longer report a false dependency cycle.
   Orphaned, coupling, and single-use results are unchanged.
+- Python coverage mapping tightened three ways: dynamic-import names resolve
+  only when every same-file binding agrees (a name rebound between uses no
+  longer mints false credits); directory-bearing `.py` specs no longer fall
+  back to bare-basename matching; relative imports (`from . import helper`)
+  resolve against the importing test file's package.
 
 ### Added
 

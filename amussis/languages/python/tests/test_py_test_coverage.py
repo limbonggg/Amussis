@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from amussis.languages.python.test_coverage import (
+    extract_dynamic_import_specs,
     parse_test_import_specs,
     promote_owner_covered_files,
     resolve_import_spec,
@@ -133,6 +134,173 @@ def test_resolve_import_spec_rejects_ambiguous_dynamic_python_script() -> None:
             production_files,
         )
         is None
+    )
+
+def test_extract_dynamic_specs_rebound_table_between_uses_stays_blind() -> None:
+    """A parametrize table rebound after its decorator must not credit rows.
+
+    The decorator runs with the first binding; resolving the table name to
+    its latest binding credits a module the parametrize never loaded.
+    """
+    content = (
+        "import importlib\n"
+        "import pytest\n"
+        "\n"
+        "ROWS = [('decoy_module', 'x')]\n"
+        "\n"
+        "@pytest.mark.parametrize('module_path,attr_name', ROWS)\n"
+        "def test_entry_points(module_path, attr_name):\n"
+        "    module = importlib.import_module(module_path)\n"
+        "    assert hasattr(module, attr_name)\n"
+        "\n"
+        "ROWS = [('score_update', 'apply_score')]\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
+
+def test_extract_dynamic_specs_rebound_row_constant_between_uses_stays_blind() -> None:
+    """A row constant rebound after the parametrize keeps its earlier rows."""
+    content = (
+        "import importlib\n"
+        "import pytest\n"
+        "\n"
+        "ROW = ('decoy_module', 'x')\n"
+        "\n"
+        "@pytest.mark.parametrize('module_path,attr_name', [ROW])\n"
+        "def test_entry_points(module_path, attr_name):\n"
+        "    module = importlib.import_module(module_path)\n"
+        "    assert hasattr(module, attr_name)\n"
+        "\n"
+        "ROW = ('score_update', 'apply_score')\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
+
+def test_extract_dynamic_specs_rebound_script_path_between_uses_stays_blind() -> None:
+    """A script path rebound after its spec_from_file_location call goes blind."""
+    content = (
+        "import importlib.util\n"
+        "from pathlib import Path\n"
+        "\n"
+        "SCRIPT = Path('scripts') / 'decoy_script.py'\n"
+        "spec = importlib.util.spec_from_file_location('mod', SCRIPT)\n"
+        "\n"
+        "SCRIPT = Path('scripts') / 'scan_blobs.py'\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == []
+
+def test_extract_dynamic_specs_identical_rebindings_still_credit() -> None:
+    """Unanimous semantics credit a name every binding agrees on."""
+    content = (
+        "import importlib\n"
+        "\n"
+        "MODULE = 'score_update'\n"
+        "MODULE = 'score_update'\n"
+        "\n"
+        "def test_loads():\n"
+        "    mod = importlib.import_module(MODULE)\n"
+        "    assert mod is not None\n"
+    )
+
+    assert extract_dynamic_import_specs(content) == ["score_update"]
+
+def test_resolve_import_spec_rejects_basename_fallback_for_directory_bearing_specs() -> None:
+    """Directory-bearing .py specs never fall back to bare-basename matching.
+
+    Otherwise a path like /tmp/evil/scan_blobs.py credits the unrelated
+    scripts/scan_blobs.py just because their basenames collide.
+    """
+    production_files = {"scripts/scan_blobs.py"}
+
+    assert (
+        resolve_import_spec(
+            "/tmp/evil/scan_blobs.py", "tests/test_scan.py", production_files
+        )
+        is None
+    )
+    assert (
+        resolve_import_spec(
+            "web/evil/scan_blobs.py", "tests/test_scan.py", production_files
+        )
+        is None
+    )
+
+def test_resolve_import_spec_keeps_bare_and_suffixed_script_resolution() -> None:
+    """Bare script names keep basename matching; directory specs keep suffix."""
+    assert (
+        resolve_import_spec(
+            "scan_blobs.py", "tests/test_scan.py", {"scripts/scan_blobs.py"}
+        )
+        == "scripts/scan_blobs.py"
+    )
+    assert (
+        resolve_import_spec(
+            "scripts/scan_blobs.py", "tests/test_scan.py", {"app/scripts/scan_blobs.py"}
+        )
+        == "app/scripts/scan_blobs.py"
+    )
+
+def test_parse_test_import_specs_resolves_relative_imports_against_test_package() -> None:
+    """Relative imports resolve against the importing test file's directory."""
+    content = "from . import helper\nfrom .sub import mod\n"
+
+    assert parse_test_import_specs(content, "pkg/tests/test_point.py") == [
+        "pkg.tests",
+        "pkg.tests.helper",
+        "pkg.tests.sub",
+        "pkg.tests.sub.mod",
+    ]
+
+def test_parse_test_import_specs_relative_overwalk_stays_blind() -> None:
+    """Dots walking past the path top (or no test path) emit nothing."""
+    assert (
+        parse_test_import_specs("from ... import helper\n", "pkg/tests/test_point.py")
+        == []
+    )
+    assert (
+        parse_test_import_specs("from .. import helper\n", "pkg/test_point.py") == []
+    )
+    assert parse_test_import_specs("from . import helper\n", "test_point.py") == []
+    assert parse_test_import_specs("from . import helper\n") == []
+
+def test_parse_test_import_specs_level_two_walk_emits_clean_specs() -> None:
+    """Level-2 dots walk up one directory without doubling or leaking dots.
+
+    The dots-only ``from`` module must never emit a bare-dot or
+    dot-prefixed spec (``"."`` / ``"..helper"``): counting dots on such a
+    string would walk out of the test package and false-credit a parent
+    directory's module.
+    """
+    assert (
+        parse_test_import_specs("from .. import up\n", "pkg/tests/test_point.py")
+        == ["pkg", "pkg.up"]
+    )
+    assert (
+        parse_test_import_specs("from ..sub import mod\n", "pkg/tests/test_point.py")
+        == ["pkg.sub", "pkg.sub.mod"]
+    )
+
+def test_relative_import_specs_resolve_to_production_files() -> None:
+    """Parsed relative specs flow through the ordinary spec resolution."""
+    content = "from . import helper\nfrom .sub import mod\n"
+    production_files = {
+        "pkg/tests/helper.py",
+        "pkg/tests/sub/mod.py",
+    }
+    specs = parse_test_import_specs(content, "pkg/tests/test_point.py")
+
+    assert (
+        resolve_import_spec(
+            "pkg.tests.helper", "pkg/tests/test_point.py", production_files
+        )
+        == "pkg/tests/helper.py"
+    )
+    assert (
+        resolve_import_spec(
+            "pkg.tests.sub.mod", "pkg/tests/test_point.py", production_files
+        )
+        == "pkg/tests/sub/mod.py"
     )
 
 def test_promote_owner_skips_candidates_outside_transitive_set(tmp_path) -> None:
