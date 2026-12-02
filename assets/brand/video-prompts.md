@@ -6,7 +6,56 @@ Aspect: 16:9 for the README hero strip. Generate at highest available resolution
 
 ---
 
-## Prompt A — the scan sweep (primary)
+## Hero cut — WITH logo insertion (recommended; this is the one to use)
+
+One prompt, engineered so the clip **ends on a locked-off, centered
+composition with open space** — a landing pad for the real logo, composited
+in post (AI must never draw the logo itself):
+
+> Macro cinematic shot, locked-off composition, dark matte background in
+> deep forest ink. Rows of glowing monospaced code glyphs fill the frame,
+> drifting in slow parallax — tangled, overlapping, glitching, misaligned:
+> technical debt made visible. A thin vertical beam of soft teal light
+> enters from the left and sweeps slowly, steadily across the frame.
+> Wherever the beam passes, the chaos snaps into order: monospaced rows
+> align perfectly, their spacing becomes uniform, the glow steadies into
+> calm mint-teal. The beam exits right. In the final two seconds the camera
+> holds perfectly still on the ordered field, glow gently breathing, with
+> clear open space at the center of frame. Volumetric teal glow, shallow
+> depth of field, subtle film grain, premium developer-tool brand
+> aesthetic; deep teal, mint and off-white on near-black; no people, no
+> text overlays, no logos; slow steady motion, 24fps, 9 seconds.
+
+The phrases doing the work: **"locked-off composition"** (no camera drift, so
+a composited logo will not slide against the plate), **"in the final two
+seconds the camera holds perfectly still … clear open space at the center"**
+(the landing pad), and **"no logos"** (the model leaves the space clean for
+the real one).
+
+### Compositing the real logo (in your editor)
+
+1. **Asset:** `assets/brand/logo-mark-on-dark.png` — the mark in its
+   dark-background colors (white ring, light bars) on a transparent
+   background, 1024px. It exists precisely for this shot.
+2. **Timing:** drop it into the final hold (≈ last 1.8s), centered on the
+   open space, sized to ~30% of frame width.
+3. **Motion, two keyframes only:** fade 0→100% over 0.45s ease-out, scale
+   0.96→1.0 settle. Optional soft teal outer glow (~2% frame radius,
+   ~40% opacity) so the mark sits *in* the light rather than *on* it.
+4. **Loop or hold:** for a seamless loop GIF, crossfade 10–12 frames from the
+   logo hold back to the chaos first frame. For a one-shot intro (MP4),
+   just hold to the end.
+5. **Row rhythm:** the mark's aperture bars echo the ordered code rows —
+   place it so its rows sit on the same visual rhythm.
+
+Export to GIF for the README: `ffmpeg -i outro.mp4 -vf
+"fps=24,scale=720:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse"
+loop.gif`, then register its sha256 in `.github/blob-allowlist.txt` (see the
+integration section below).
+
+---
+
+## Prompt A — the scan sweep (alternate, pure loop without logo outro)
 
 > Macro cinematic shot, dark matte background the color of deep forest ink. Horizontal rows of glowing monospaced code glyphs drift in subtle parallax, but they are tangled, glitching, misaligned and decaying — visual noise, technical debt made visible. From the left, a thin vertical beam of soft teal light sweeps slowly and steadily across the frame like a scanning line. Wherever the beam passes, the chaotic code snaps into perfect alignment: clean rows, uniform spacing, calm mint-green glow, ordered and serene. Behind the beam the order holds; the chaos never returns. Volumetric teal glow, shallow depth of field, subtle film grain, premium tech-brand aesthetic, color palette of deep teal, mint and off-white on near-black, no text overlays, no logos, seamless slow motion, loopable.
 

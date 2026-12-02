@@ -12,3 +12,4 @@
 
 1cc6e4fc55017781aa77eed3910fefb504832b6ef8aad70e95e33d2a992cb97c  assets/explained.png  # README diagram
 bc8714cba6c43e2aa99db03e1d779d1fa35a345c81016ae4278c9b782a775191  assets/brand/logo-lockup.png  # README hero lockup
+77f52adac607de1fd69c294b1b008240418b017527eb843e9b2a8213e34bae83  assets/brand/logo-mark-on-dark.png  # video/dark-surface compositing
