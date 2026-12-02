@@ -47,7 +47,7 @@ Every gate runs locally and as a job in `.github/workflows/ci.yml`:
 | Command | Checks |
 | --- | --- |
 | `make lint` | `ruff check .` |
-| `make typecheck` | `mypy` over the tree |
+| `make typecheck` | `mypy` over its explicit `files` allowlist in `pyproject.toml`, not the entire tree |
 | `make arch` | Import contracts in `.github/importlinter.ini` (the engine and intelligence layers must not import the app layer or tests) |
 | `make ci-contracts` | Workflow/document contract tests and one lifecycle test |
 | `make tests` | The test suite (`pytest -q`) |

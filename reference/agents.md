@@ -33,9 +33,11 @@ and skips the rest.
 | `rovodev` | `.rovodev/skills/amussis/SKILL.md` | `~/.rovodev/skills/amussis/SKILL.md` |
 | `windsurf` | `AGENTS.md` | not supported |
 
-Where two interfaces share `AGENTS.md` or a single instructions file,
-`update-skill` replaces only its own marked section; dedicated skill files are
-overwritten wholesale.
+For shared instruction files such as `AGENTS.md`, `update-skill` replaces
+only its own marked section; dedicated skill files are overwritten wholesale.
+Amp and Codex share the latter kind of project target, so installing one
+rewrites the file with that interface's overlay; choose the interface whose
+overlay that project should use.
 
 `update-skill` accepts an interface name or auto-detects an existing install
 when the name is omitted. `setup` accepts only the eight interfaces with a

@@ -46,13 +46,14 @@ You install it; your agent runs it. Amussis is for agent-assisted development on
 
 ## Demo
 
-Real output from a three-file Python fixture, not this repository. `…` marks omitted lines.
+Real output from a two-file Python fixture (6 lines of code), not this
+repository. `…` marks omitted lines.
 
 **Scan** — the score, plus an honest note on what the number excludes:
 
 ```console
 $ amussis scan --path .
-  Scores: overall 93.7/100 (+93.7)  objective 93.7/100 (+93.7)  strict 93.7/100 (+93.7)  verified 93.7/100 (+93.7)
+  Scores: overall 100.0/100 (+100.0)  objective 100.0/100 (+100.0)  strict 100.0/100 (+100.0)  verified 100.0/100 (+100.0)
   ⚠ 20 subjective dimensions are unassessed and excluded from the subjective pool. The score reflects mechanical detectors only. Run `amussis review --prepare` to assess.
 ```
 
@@ -63,9 +64,9 @@ $ amussis status
   …
   Dimension               Checks  Health  Strict  Bar                    Tier  Action
   ──────────────────────────────────────────────────────────────────────────────────────
-  Code quality                17    88.2%    88.2%  ██████████████████░░  T3  manual ←
-  Security                     5   100.0%   100.0%  ████████████████████  T4  move  
-  …
+  Code quality                 9   100.0%   100.0%  ████████████████████  T3  manual ←
+  Security                     3   100.0%   100.0%  ████████████████████  T4  move
+  File health                  1   100.0%   100.0%  ████████████████████  T3  refactor
 ```
 
 **Next** — the one item your agent should do now:

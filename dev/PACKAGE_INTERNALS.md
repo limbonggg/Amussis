@@ -82,20 +82,20 @@ layer instead.
 
 **Import direction**: an inner layer imports only from layers below or equal to
 its own; an edge to a strictly higher layer is an *upward* edge. Runtime upward
-edges are capped at 30 with a per-target breakdown that may only shrink. Inside
+edges are capped at 27 with a per-target breakdown that may only shrink. Inside
 a layer there is no direction rule — `_state`, `_plan` and `_scoring` are one
 deliberate cluster. Detectors needing language-specific behavior use
 `engine.hook_registry.get_lang_hook(...)`, which is why three detector modules
 are allowed to reach L4.
 
-**What enforces it**: `make arch` (import-linter) enforces exactly one contract
-— runtime code must not import `amussis.tests`. The layer model, the cycle
-budgets, the upward-edge cap and the facade ratchet are enforced by
-`tools/arch/test_arch_boundaries.py`, which runs under
-`make tests`. Two directions are held at **zero** rather than by budget, with
-AST scans: `engine/detectors/` never imports `amussis.languages`, and
-`engine/planning/` never imports `engine._plan`. See
-[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the 30
+**What enforces it**: `make arch` (import-linter) enforces three contracts —
+runtime code must not import `amussis.tests`, `engine` must not import `app`,
+and `intelligence` must not import `app`. The layer model, cycle budgets,
+upward-edge cap and facade ratchet are enforced by
+`tools/arch/test_arch_boundaries.py`, which runs under `make tests`. Two
+directions are held at **zero** by AST scans: `engine/detectors/` never imports
+`amussis.languages`, and `engine/planning/` never imports `engine._plan`. See
+[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the 27
 budgeted exceptions and the facade budgets.
 
 ## Domain Glossary

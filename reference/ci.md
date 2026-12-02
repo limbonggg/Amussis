@@ -18,6 +18,10 @@ for review work. The three profiles are `objective` (mechanical only), `full`
 language plugin supplies its default: `full` for Python, Rust, TypeScript, Go,
 Dart, and GDScript; `objective` for the generic plugins and for C# and C++.
 
+Integration depth is separate from the scan-profile default: C# and C++ have
+full-depth detector integrations, although they still select `objective`
+unless a profile is explicitly requested.
+
 `--no-badge` keeps the run from writing `scorecard.png`. Badge output is
 controlled by:
 

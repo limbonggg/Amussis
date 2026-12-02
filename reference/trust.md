@@ -104,12 +104,17 @@ amussis plugins list                    # what is approved, and its status
 amussis plugins untrust .amussis/plugins # revoke
 ```
 
-Approval is per file and pinned by sha256, not per directory. A directory-wide
-"yes" would mean "whatever bytes are here later", and the repository controls
-those bytes: approve a helper today and a later commit could swap it for
-something else that inherits the approval. `plugins list` marks a pin as
-`CHANGED` when the file no longer matches, and a changed file is skipped until
-you approve it again.
+Approval is per file and pinned by sha256, not by approving the directory's
+future contents. A directory argument expands to the plugin files currently
+present, each receiving its own pin; a newly added or changed file needs its
+own approval. `untrust` accepts the same file-or-directory argument to remove
+matching pins.
+
+A directory-wide "yes" would mean "whatever bytes are here later," while the
+repository controls those bytes: approve a helper today and a later commit
+could otherwise swap it for something else that inherits the approval.
+`plugins list` marks a pin as `CHANGED` when the file no longer matches, and a
+changed file is skipped until you approve it again.
 
 Trust is decided on resolved paths, so a symlink cannot redirect execution to a
 file you never approved. When in doubt the answer is no: an unapproved plugin is

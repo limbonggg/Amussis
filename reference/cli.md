@@ -35,9 +35,10 @@ Run `amussis <command> --help` for that command's flags. `plan`, `config`,
 `plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
 its operations as mode flags (`--prepare`, `--import`, `--run-batches`, ...).
 
-Global flags: `--lang LANG` selects a language, `--exclude PATTERN` hides a
-path for this run, `--trust-plugins` loads `./.amussis/plugins/*.py` for this
-run only, and `--log-level` controls diagnostics.
+Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
+path exclusion for this run (persisted operator exclusions also apply),
+`--trust-plugins` loads `./.amussis/plugins/*.py` for this run only,
+`--log-level` controls diagnostics, and `--version`/`-V` prints the version.
 
 ## Output and exit codes
 
@@ -111,6 +112,11 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `show --output FILE` | JSON issue detail written to a file |
 | `.amussis/query.json` | The latest payload, refreshed by commands that change state |
 
+For `show`, `next`, and `backlog`, `--status` accepts `all`, `open`, `fixed`,
+`auto_resolved`, `wontfix`, `deferred`, `triaged_out`, and `false_positive`.
+These are persisted issue-state filters; `fixed`, `auto_resolved`, and `wontfix`
+remain auditable rather than silently disappearing.
+
 `next` and `backlog` also accept `--format md` and `--output FILE`. A refusal
 in JSON mode is answered with one error document on stdout — `error.code`,
 `error.exit_code`, `error.message`, `error.details` — and the human-readable
@@ -121,3 +127,5 @@ remedy on stderr, so a consumer never has to scrape prose.
 - [Trust model](trust.md) — operator-scoped settings, zones, plugins.
 - [CI usage](ci.md) — profiles, badge control, thresholds.
 - [Agent interfaces](agents.md) — `setup` versus `update-skill`.
+- [Changelog](../CHANGELOG.md) — user-visible behavior changes.
+- [Agent workflow](../docs/SKILL.md) — the installed operating instructions.

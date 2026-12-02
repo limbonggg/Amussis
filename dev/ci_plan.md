@@ -126,7 +126,7 @@ Enforcement notes:
 
 Use the `Makefile` targets:
 
-- `make ci-fast`: lint + typecheck + import contracts + tests
+- `make ci-fast`: lint + typecheck + import contracts + workflow contracts + tests
 - `make ci`: `ci-fast` + full tests + package smoke
 - `make ci-contracts`: verify CI/workflow/docs contracts
 - `make scan-blobs`: run the binary/blob gate over the tracked tree
