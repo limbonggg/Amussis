@@ -365,7 +365,8 @@ Depth routing — read these before non-trivial work in their area:
   byte-compares `docs/*.md` against bundled copies and pins `SKILL_VERSION` to
   the overlay stamp; `make ci-contracts` pins workflow↔Makefile↔pyproject
   coherence (job↔target binding, pip pins, timeouts, extras groups);
-  `tools/arch/` pins layering, cycles, facades, and the
+  `tools/arch/` pins layering, cycles, facades, and the lifecycle-signals
+  equivalence.
 - **Docs discipline**: edit `docs/*.md` only; run `make sync-docs` after
   changing them (the pre-commit hook does it automatically when `docs/` is
   staged). Any agent-relevant overlay edit must bump `SKILL_VERSION` in
