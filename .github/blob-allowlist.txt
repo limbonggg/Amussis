@@ -10,5 +10,5 @@
 # Removing a line, or changing the bytes of a listed file, blocks the build
 # until the new hash is registered here.
 
-0402de1e1c15f5e6520064ecbdf23c35d3734451e902bd5cb632e2cfe85a33dc  assets/explained.png  # README diagram
+a21be006b0001836713e455d3756a0ae529c1e2c0adeda7cb4bbeae8bf4c5f88  assets/explained.png  # README diagram
 bc8714cba6c43e2aa99db03e1d779d1fa35a345c81016ae4278c9b782a775191  assets/logo-lockup.png  # README hero lockup
