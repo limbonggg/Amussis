@@ -107,6 +107,7 @@ class SupersededEntry(TypedDict, total=False):
     remapped_to: str | None
     candidates: list[str]
     note: str | None
+    origin_cluster: str | None
 
 
 class PlanStartScores(TypedDict, total=False):

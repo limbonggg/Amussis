@@ -41,6 +41,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   dangerous calls stay silent, and C++ raw strings / C# verbatim and
   interpolated strings are treated as literals. SQL-injection patterns match
   comment-free text, so commented-out query code no longer flags.
+- Plan clusters completed with resolved issues now reactivate when those
+  issues reappear in a scan, restoring manual cluster membership and queue
+  placement. Durable user dispositions (wontfix, permanent skips) still hold.
 
 ### Added
 

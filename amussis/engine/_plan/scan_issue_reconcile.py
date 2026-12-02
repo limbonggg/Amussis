@@ -8,10 +8,13 @@ from datetime import UTC, datetime, timedelta
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.annotations import get_issue_note
 from amussis.engine._plan.cluster_semantics import (
+    EXECUTION_STATUS_ACTIVE,
     EXECUTION_STATUS_DONE,
     cluster_is_active,
+    infer_cluster_execution_status,
 )
 from amussis.engine._plan.constants import SYNTHETIC_PREFIXES
+from amussis.engine._plan.operations.cluster import add_to_cluster
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.skip import resurface_stale_skips
@@ -46,6 +49,8 @@ class ReconcileResult:
     pruned: list[str] = field(default_factory=list)
     resurfaced: list[str] = field(default_factory=list)
     clusters_completed: list[str] = field(default_factory=list)
+    clusters_reactivated: list[str] = field(default_factory=list)
+    restored_ids: list[str] = field(default_factory=list)
     changes: int = 0
 
 
@@ -100,6 +105,33 @@ def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
         override["updated_at"] = now
 
 
+def _origin_cluster_of(plan: PlanModel, issue_id: str) -> str | None:
+    """Return the manual cluster currently holding ``issue_id``, if any.
+
+    Captured before ``_remove_action_references`` strips membership so a
+    later reactivation round trip can re-attach the reappeared issue to its
+    original cluster. Only manual clusters qualify: auto clusters own their
+    membership and execution status through auto-cluster sync, and epic
+    clusters through epic reconciliation.
+    """
+    clusters = coerce_mapping(plan.get("clusters"))
+    for name, cluster in clusters.items():
+        if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
+            continue
+        if issue_id in coerce_sequence(cluster.get("issue_ids")):
+            return name
+    override = coerce_mapping(plan.get("overrides")).get(issue_id)
+    if isinstance(override, dict):
+        origin = override.get("cluster")
+        if not isinstance(origin, str) or not origin:
+            return None
+        cluster = clusters.get(origin)
+        if cluster is None or origin.startswith(EPIC_PREFIX) or cluster.get("auto"):
+            return None
+        return origin
+    return None
+
+
 def _supersede_id(
     plan: PlanModel,
     state: StateModel,
@@ -119,6 +151,8 @@ def _supersede_id(
     candidates = _find_candidates(state, detector, file) if detector else []
     candidates = [c for c in candidates if c != issue_id]
 
+    origin_cluster = _origin_cluster_of(plan, issue_id)
+
     entry: SupersededEntry = {
         "original_id": issue_id,
         "original_detector": detector,
@@ -129,6 +163,8 @@ def _supersede_id(
         "remapped_to": None,
         "candidates": candidates[:5],
     }
+    if origin_cluster is not None:
+        entry["origin_cluster"] = origin_cluster
 
     override_note = get_issue_note(plan, issue_id)
     if override_note:
@@ -373,6 +409,89 @@ def _reconcile_active_clusters_by_item_status(
         result.changes += 1
 
 
+def _restore_reappeared_superseded_ids(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    result: ReconcileResult,
+) -> None:
+    """Un-supersede non-durable superseded issues that are actionable again.
+
+    A scan merge reopens previously resolved issues when they reappear, but
+    the supersession recorded at resolve time lingers and its membership
+    was stripped from the plan, so a reappeared issue would stay detached
+    from its cluster forever. Alive-again non-durable ids are un-superseded
+    and re-attached to their original (non-epic) cluster; durable skips
+    keep their deliberate disposition and are never restored here.
+    """
+    superseded = coerce_mapping(plan.get("superseded"))
+    if not superseded:
+        return
+    clusters = coerce_mapping(plan.get("clusters"))
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    for fid in list(superseded):
+        if _has_durable_skip(plan, fid):
+            continue
+        entry = superseded.get(fid)
+        if not isinstance(entry, dict):
+            continue
+        issue = issues.get(fid)
+        if issue is None or issue.get("status") not in _ALIVE_STATUSES:
+            continue
+        superseded.pop(fid, None)
+        result.restored_ids.append(fid)
+        result.changes += 1
+        origin = entry.get("origin_cluster")
+        if not isinstance(origin, str) or origin not in clusters:
+            continue
+        cluster = clusters[origin]
+        if cluster.get("auto"):
+            continue
+        if fid in coerce_sequence(cluster.get("issue_ids")):
+            continue
+        add_to_cluster(plan, origin, [fid])
+
+
+def _reactivate_done_clusters_with_actionable_members(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    result: ReconcileResult,
+) -> None:
+    """Reopen DONE manual clusters whose members became actionable again.
+
+    Cluster completion runs earlier and never leaves DONE; a member whose
+    state status reopens after its cluster was completed therefore left a
+    completed cluster holding open work. Auto-cluster execution status is
+    owned by auto-cluster sync and left untouched here.
+    """
+    clusters = coerce_mapping(plan.get("clusters"))
+    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    for name, cluster in clusters.items():
+        if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
+            continue
+        if infer_cluster_execution_status(cluster) != EXECUTION_STATUS_DONE:
+            continue
+        actionable = [
+            fid
+            for fid in coerce_sequence(cluster.get("issue_ids"))
+            if issues.get(fid, {}).get("status") in _ALIVE_STATUSES
+        ]
+        if not actionable:
+            continue
+        cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
+        result.clusters_reactivated.append(name)
+        result.changes += 1
+        append_log_entry(
+            plan,
+            "cluster_reactivated",
+            issue_ids=actionable,
+            cluster_name=name,
+            actor="system",
+            detail={"reason": "cluster members actionable again"},
+        )
+
+
 def _reconcile_epic_clusters(
     plan: PlanModel,
     state: StateModel,
@@ -533,6 +652,7 @@ def reconcile_plan_after_scan(
         now=now,
         result=result,
     )
+    _restore_reappeared_superseded_ids(plan, state, result=result)
     _complete_empty_manual_clusters(plan, pre_sizes=pre_sizes, result=result)
     _reconcile_active_clusters_by_item_status(plan, state, result=result)
     _reconcile_epic_clusters(
@@ -542,6 +662,7 @@ def reconcile_plan_after_scan(
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
     )
+    _reactivate_done_clusters_with_actionable_members(plan, state, result=result)
 
     clear_focus_if_cluster_empty(plan)
 
@@ -572,6 +693,8 @@ def reconcile_plan_after_scan(
                 "pruned_count": len(result.pruned),
                 "resurfaced_count": len(result.resurfaced),
                 "clusters_completed_count": len(result.clusters_completed),
+                "clusters_reactivated_count": len(result.clusters_reactivated),
+                "restored_count": len(result.restored_ids),
             },
         )
 
