@@ -27,6 +27,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - C# owner promotion now requires the tested owner's source to reference a
   helper sibling's type name; unreferenced stem-matching siblings stay
   coverage gaps, while partial owner parts still promote.
+- Go dependency graphs resolve backquoted (raw-string) import paths, and
+  `_test.go` edges no longer participate in cycle analysis, so external test
+  packages sharing an import no longer report a false dependency cycle.
+  Orphaned, coupling, and single-use results are unchanged.
 
 ### Added
 

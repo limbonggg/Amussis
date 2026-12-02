@@ -113,16 +113,21 @@ def _is_keyword_at(content: str, start: int, word: str) -> bool:
         return False
     return True
 
-def _read_quoted_path(content: str, start: int) -> tuple[str, int] | None:
-    """Read the import path inside the quoted string opening at ``start``."""
+def _read_quoted_path(content: str, start: int, quote: str) -> tuple[str, int] | None:
+    """Read the import path inside the string opening at ``start``.
+
+    ``quote`` is the opening delimiter: an interpreted string (``"``)
+    processes backslash escapes so ``\\"`` does not terminate it; a raw string
+    (backquote) processes no escapes and ends at the matching backquote.
+    """
     i = start + 1
     length = len(content)
     while i < length:
         ch = content[i]
-        if ch == "\\":
+        if quote == '"' and ch == "\\":
             i += 2
             continue
-        if ch == '"':
+        if ch == quote:
             return content[start + 1 : i], i + 1
         i += 1
     return None
@@ -130,8 +135,9 @@ def _read_quoted_path(content: str, start: int) -> tuple[str, int] | None:
 def _read_import_declaration(content: str, i: int, imports: list[str]) -> int:
     """Parse one import declaration; return the resume index.
 
-    Handles both ``import "path"`` and grouped ``import ( ... )`` forms with
-    name/``_``/``.`` aliases; every spec's path is appended to ``imports``.
+    Handles both ``import "path"`` (interpreted or raw/backquoted string) and
+    grouped ``import ( ... )`` forms with name/``_``/``.`` aliases; every
+    spec's path is appended to ``imports``.
     """
     length = len(content)
     i = _skip_trivia(content, i)
@@ -144,8 +150,8 @@ def _read_import_declaration(content: str, i: int, imports: list[str]) -> int:
             ch = content[i]
             if ch == ")":
                 return i + 1
-            if ch == '"':
-                spec = _read_quoted_path(content, i)
+            if ch in '"`':
+                spec = _read_quoted_path(content, i, ch)
                 if spec is None:
                     return length
                 imports.append(spec[0])
@@ -163,13 +169,13 @@ def _read_import_declaration(content: str, i: int, imports: list[str]) -> int:
 
     # Single form: optional alias then the path, on one line.
     i = _skip_inline_trivia(content, i)
-    if i < length and content[i] != '"':
+    if i < length and content[i] not in '"`':
         # Alias (identifier, ``.``, or ``_``) precedes the quoted path.
         while i < length and (content[i].isalnum() or content[i] in "._"):
             i += 1
         i = _skip_inline_trivia(content, i)
-    if i < length and content[i] == '"':
-        spec = _read_quoted_path(content, i)
+    if i < length and content[i] in '"`':
+        spec = _read_quoted_path(content, i, content[i])
         if spec is None:
             return length
         imports.append(spec[0])
@@ -180,8 +186,10 @@ def extract_go_imports(content: str) -> list[str]:
     """Return import paths declared in a Go source file.
 
     Single and grouped declarations with name/``_``/``.`` aliases all
-    contribute their paths. Comments and string literals are skipped, so an
-    ``import`` mention inside either contributes nothing.
+    contribute their paths, spelled as interpreted (``"``) or raw
+    (backquoted) strings — raw strings carry no escape processing. Comments
+    and string literals are skipped, so an ``import`` mention inside either
+    contributes nothing.
     """
     imports: list[str] = []
     i = 0
@@ -238,6 +246,15 @@ def build_dep_graph(
     carry ``is_entry_point=True`` — ``go build`` and ``go test`` compile them
     as roots, so they are never orphans.
 
+    Edges out of ``_test.go`` files are additionally recorded in
+    ``deferred_imports``. The shared cycle detector skips deferred edges, and
+    a cycle through a ``_test.go`` node can only close via an edge out of
+    that node — real Go code never imports a test file, so any such cycle is
+    a fan-out resolution artifact (one import mapping to every file of the
+    target package, its test files included), never a production cycle. The
+    ``imports``/``importers`` sets keep every edge, leaving orphaned
+    detection, coupling, and single-use metrics unchanged.
+
     Returns an empty graph when no ``.go`` files exist or ``go.mod`` is
     missing/unreadable at the scan root: without the module path no import
     can be classified, and an all-isolated-node graph would make every file
@@ -255,14 +272,6 @@ def build_dep_graph(
     if not module_path:
         return {}
 
-    files_by_dir: dict[str, list[str]] = {}
-    for filepath in go_files:
-        file_path = Path(filepath)
-        abs_file = file_path if file_path.is_absolute() else project_root / file_path
-        files_by_dir.setdefault(os.path.normpath(str(abs_file.parent)), []).append(
-            filepath
-        )
-
     module_prefix = module_path + "/"
     # Graph keys are absolute: downstream consumers (orphaned detection's
     # count_lines, move helpers) open them directly, so a CWD-relative key
@@ -278,13 +287,15 @@ def build_dep_graph(
         )
 
     graph: dict[str, dict[str, Any]] = {
-        abs_key: {"imports": set(), "importers": set()} for _, abs_key in discovered
+        abs_key: {"imports": set(), "importers": set(), "deferred_imports": set()}
+        for _, abs_key in discovered
     }
     for filepath, abs_key in discovered:
         content = read_file_text(filepath)
         if content is None:
             continue
-        if _go_package_name(content) == "main" or abs_key.endswith("_test.go"):
+        is_test_file = abs_key.endswith("_test.go")
+        if _go_package_name(content) == "main" or is_test_file:
             graph[abs_key]["is_entry_point"] = True
 
         for import_path in extract_go_imports(content):
@@ -297,6 +308,8 @@ def build_dep_graph(
                     continue
                 graph[abs_key]["imports"].add(target)
                 graph[target]["importers"].add(abs_key)
+                if is_test_file:
+                    graph[abs_key]["deferred_imports"].add(target)
 
     return finalize_graph(graph)
 
