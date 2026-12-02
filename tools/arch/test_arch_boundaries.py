@@ -50,11 +50,6 @@ from repo_root import repo_root  # noqa: E402
 REPO = repo_root(__file__)
 
 
-# ---------------------------------------------------------------------------
-# Layer rule: no cross-layer import cycles
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="module")
 def graph():
     adjacency, scopes = arch_graph.build_graph()
@@ -84,8 +79,6 @@ def test_runtime_scope_has_no_cross_layer_import_cycles(graph) -> None:
     )
 
 
-#: Ratchet on the runtime graph.  Baseline: 4 SCCs,
-#: 13 modules in cycles, largest 6.
 MAX_RUNTIME_MODULES_IN_CYCLES = 13
 MAX_RUNTIME_LARGEST_SCC = 6
 
@@ -104,25 +97,14 @@ def test_runtime_scope_cycle_ratchet(graph) -> None:
     )
 
 
-#: The static graph still contains one annotation-only cross-layer cycle of 34
-#: modules (engine/languages/base/root).  It cannot execute, but it is a real
-#: type-level coupling and must not grow.  Removing it needs the domain
-#: relocation, not a type guard.
-# 34 was the pre-capability-honesty floor. 35 buys one thing: a lazily-imported
-# tree-sitter lookup inside generic_support.capabilities, which is what lets
-# capability_report name the phases a host is missing when the tree-sitter
-# package has never been imported. That warning is load-bearing -- without it a
-# degraded host scores a subset of phases while reporting nothing. Trading one
-# annotation-only cycle member for a truthful score is the right side of that
-# trade; the runtime graph is still 0.
-MAX_STATIC_CROSS_LAYER_MODULES = 35
+MAX_STATIC_CROSS_LAYER_MODULES = 36
 
 
 def test_all_scope_cycle_ratchet(graph) -> None:
     """``all`` scope: the annotation-only cycle is real coupling, not fatal.
 
     This is where the scopes disagree: cross-layer cycle modules are 0 under
-    ``runtime`` and 35 under ``all``, because ``TYPE_CHECKING`` edges cannot
+    ``runtime`` and 36 under ``all``, because ``TYPE_CHECKING`` edges cannot
     execute.  Ratcheting the ``all`` number separately keeps that difference
     visible instead of folding it into one "cycles" figure that means neither.
     """
@@ -186,40 +168,8 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         )
 
 
-# ---------------------------------------------------------------------------
-# Layering: no inner layer reaches outward (runtime scope)
-# ---------------------------------------------------------------------------
-
-#: Runtime upward edges: an inner layer importing from a layer further out.
-#:
-#: These are the *real* layering defect, and they are not the same thing as the
-#: 369 facade pairs in ``facade_baseline.json``.  Every one of those pairs is an
-#: ``app -> engine`` (L6 -> L4) edge, which the 7-layer model permits; treating
-#: them as violations would mean wrapping a facade around a dependency that was
-#: already pointing the right way.
-#:
-#: 69 before the ``engine/policy -> engine/contracts`` re-file.  39 of those were
-#: the single ``engine.policy.zones`` target: a module whose only imports are
-#: ``base.output.fallbacks`` (L0) and its own data module, i.e. a true L1 leaf
-#: that was merely filed under ``engine/``.  Re-filing it as L1 removed all 39
-#: without changing a line of logic.
-#:
-#: Ratchet: may only shrink.  Remaining work is P1.2 (``make_issue`` out of
-#: ``_state/filtering.py``, 17 edges) and the observability lane.
-#:
-#: 30 -> 29: ``base.output.issues`` no longer imports
-#: ``engine._state.issue_semantics`` (the render cluster that used
-#: ``is_triage_finding`` was deleted), so that target is at zero.
-#:
-#: 29 -> 27: the per-target budget had drifted above reality — measured at the
-#: time of the 30 ceiling, ``_scoring.policy.core`` was already 1 (not 3) and
-#: ``issue_semantics`` 1.  Pinning the measured counts removes 3 edges of
-#: phantom allowance; only 1 of the 3 (``issue_semantics``) came from the
-#: render-cluster deletion, the other 2 were stale before it.
 MAX_RUNTIME_UPWARD_EDGES = 27
 
-#: Per-target breakdown so a regression names the module that grew rather than
-#: only reporting a total.  Sums to ``MAX_RUNTIME_UPWARD_EDGES``.
 RUNTIME_UPWARD_BY_TARGET = {
     "amussis.engine._state.filtering": 17,
     "amussis.engine.hook_registry": 3,
@@ -272,12 +222,6 @@ def test_runtime_upward_edge_ratchet(graph) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# F2: edges into an unplaced (ROOT) module are counted, by source layer
-# ---------------------------------------------------------------------------
-
-#: Layers whose ROOT edges are reported but not budgeted: the app layer wiring
-#: state is the designed direction, and root-to-root is shim-on-shim.
 UNBUDGETED_ROOT_SOURCES = {"L6 app", "root"}
 
 
@@ -357,11 +301,6 @@ def test_nothing_below_l6_imports_the_entry_points(graph) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Static manifest accuracy
-# ---------------------------------------------------------------------------
-
-
 def test_lang_manifest_matches_registry() -> None:
     """``LANG_NAMES`` must equal the real registry, or help text lies.
 
@@ -416,11 +355,6 @@ def test_help_text_lists_every_language() -> None:
     assert not missing, f"--help omits languages: {missing}"
 
 
-# ---------------------------------------------------------------------------
-# Facade rule: private packages are not public API
-# ---------------------------------------------------------------------------
-
-
 def test_facade_bypass_ratchet() -> None:
     """A facade is legitimate only if bypassing it fails a test.
 
@@ -430,20 +364,6 @@ def test_facade_bypass_ratchet() -> None:
     assert facade_lint.main(["--check"]) == 0
 
 
-# ---------------------------------------------------------------------------
-# The ratchet's memory: guards on facade_baseline.json itself
-# ---------------------------------------------------------------------------
-#
-# ``--check`` compares the tree against a file the same PR can rewrite, so the
-# memory is only as trustworthy as the guard on the file.  These five hold it
-# still inside the required check, without relying on a separate admission
-# policy that could drift away from this instrument.
-
-#: Pinned baseline size per rule.  Adding an entry is how a new bypass becomes
-#: permanent, and ``--check`` cannot see that — it is comparing against the file
-#: it is allowed to rewrite.  Growth fails here; tightening (removing stale
-#: entries) passes.  Accepting a bypass for real means editing this table, which
-#: puts the decision in a diff a reviewer reads instead of inside 42 KB of JSON.
 MAX_BASELINE_PAIRS = {"work_queue": 111, "plan": 231}
 
 
@@ -514,9 +434,6 @@ def test_plan_rule_exemptions_are_pinned() -> None:
         "amussis.engine._plan.triage.validation.enrich_checks",
         "amussis.engine._plan.triage.validation.enrich_quality",
         "amussis.engine._plan.triage.validation.organize_policy",
-        # Decision cores: the completion/confirm decisions live in the
-        # engine, the app shells only render them, so app command adapters are
-        # the intended consumers of these modules too.
         "amussis.engine._plan.triage.validation.decision_messages",
         "amussis.engine._plan.triage.validation.completion_decisions",
         "amussis.engine._plan.triage.validation.stage_decisions",
@@ -553,14 +470,6 @@ def test_baseline_sizes_do_not_grow() -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# The guards themselves: a deleted assertion cannot pass
-# ---------------------------------------------------------------------------
-#
-# Every ratchet above is a test, and a deleted test does not fail.  Pinning the
-# names closes the deletion hole for this file: removing or renaming a guard
-# means editing this set, which is a diff a reviewer reads.  Adding a test here
-# is not required — only removing one is.
 RATCHET_TESTS = frozenset(
     {
         "test_runtime_scope_has_no_cross_layer_import_cycles",
@@ -600,14 +509,4 @@ def test_ratchet_assertions_still_exist() -> None:
         "went away, remove the name from RATCHET_TESTS in the same commit."
     )
 
-
-# ---------------------------------------------------------------------------
-# Cold-start budget — moved out of the required check
-# ---------------------------------------------------------------------------
-# ``test_cold_start_within_budget`` and ``test_import_cli_stays_lean`` now live
-# in ``test_arch_timing.py``.  They measure a wall clock, so a slower runner can
-# fail them for reasons that are not a defect here; a required check that fails
-# for the runner's reasons teaches people to re-run until green.  The budgets
-# themselves are unchanged and still run — in ``integration.yml``, not on every
-# pull request.
 

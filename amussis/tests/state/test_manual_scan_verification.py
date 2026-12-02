@@ -55,9 +55,6 @@ def test_manual_resolution_is_verified_when_detector_ran(status, evidence):
     assert diff["auto_resolved"] == 1
     assert issue["status"] == status
     assert issue["resolution_attestation"]["scan_verified"] is True
-    # `wontfix` is not a manual *resolution* (it does not enter
-    # verified_strict's exemption), so the merge records the kind only for the
-    # attested statuses.
     if status == "wontfix":
         assert issue.get("resolution_kind") is None
     else:
@@ -74,18 +71,6 @@ def test_force_resolve_does_not_invent_detector_evidence():
     assert diff["auto_resolved"] == 0
     assert "resolution_attestation" not in issue
 
-
-# ---------------------------------------------------------------------------
-# SL-1: a file that left scan scope must stop accruing strict debt — but only
-# through an exclusion the operator attested. The merge tells the two sources
-# apart explicitly: ``MergeScanOptions.attested_excludes`` carries the
-# operator-config patterns recorded by ``amussis exclude`` (under the same
-# judgment attestation ``suppress`` requires), while ``exclude`` is the
-# combined CLI+operator discovery scope. A record stranded by a scan-time-only
-# pattern is stamped ``scan_excluded`` — deliberately not a verified kind — so
-# it leaves the queue but keeps failing strict. Otherwise one
-# ``scan --exclude billing/*`` run turns strict 0 into 100.
-# ---------------------------------------------------------------------------
 
 _EXCLUDE = ("billing/*",)
 _AFTER_SCOPE_CHANGE = "2025-06-01T00:00:00+00:00"
@@ -122,13 +107,6 @@ def _verify_scope_change(existing, *, current_ids=(), suspects=(), confirmed=("s
 
 
 def test_open_record_on_scan_time_excluded_file_resolves_but_keeps_failing_strict():
-    # The scan denominator only contains the files the scan covered, so a stale
-    # ``open`` record on an excluded file is charged against a set that does not
-    # contain it. The merge still retires it from the queue — nobody can act on
-    # a file the scan no longer reads — but a scan-time ``--exclude`` attests
-    # nothing, so the resolution is not verified evidence: strict keeps
-    # charging the record (strict 0 must not turn into 100 via the ``excluded``
-    # kind).
     existing = {"i1": _make_raw_issue("i1", detector="smells", file="billing/ledger.py")}
 
     resolved, _, _, changed = _verify_scope_change(existing)
@@ -139,15 +117,9 @@ def test_open_record_on_scan_time_excluded_file_resolves_but_keeps_failing_stric
     assert rec["status"] == "auto_resolved"
     assert rec["resolved_at"] == _AFTER_SCOPE_CHANGE
     assert rec["resolution_kind"] == "scan_excluded"
-    # Not verified evidence: the exclusion was never attested.
     assert is_failure(rec, "strict") is True
 
 def test_attested_exclude_keeps_the_strict_exemption():
-    # `amussis exclude billing/*` persists the pattern in the operator
-    # config, so every later scan carries it in ``attested_excludes`` — the
-    # attested subset of the discovery scope. That exclusion keeps the
-    # verified `excluded` exemption it always had: the record still leaves
-    # the queue, and strict stops charging it — 100 is earned here.
     state = empty_state()
     issue = _make_raw_issue(
         "smells::billing/ledger.py::item", detector="smells", file="billing/ledger.py"
@@ -189,9 +161,6 @@ def test_user_disposition_on_excluded_file_is_preserved():
 
 
 def test_suspect_record_on_excluded_file_is_never_touched():
-    # The review guard outranks the exclusion check: a review finding is
-    # anchored to the project rather than to a file, and the user has not acted
-    # on it yet.
     existing = {"i1": _make_raw_issue("i1", detector="review", file="billing/ledger.py")}
     before = deepcopy(existing)
 
@@ -202,9 +171,6 @@ def test_suspect_record_on_excluded_file_is_never_touched():
 
 
 def test_in_scope_absence_stays_an_inference():
-    # A finding that vanished from a file still in scope is not an excluded
-    # resolution: it may have been hidden rather than fixed, so it keeps the
-    # unverified shape and keeps failing strict.
     existing = {"i1": _make_raw_issue("i1", detector="smells", file="src/app.py")}
 
     resolved, _, _, _ = _verify_scope_change(existing)
@@ -214,16 +180,10 @@ def test_in_scope_absence_stays_an_inference():
     assert rec["status"] == "auto_resolved"
     assert rec["resolution_kind"] is None
     assert is_failure(rec, "strict")
-    # The verification channel charges the same inference: absence is not
-    # evidence in either channel.
     assert is_failure(rec, "verified_strict")
 
 
 def test_attested_excluded_records_stop_being_charged_against_the_shrunk_denominator():
-    # End-to-end shape of the SL-1 story on its legitimate path. Ten files were
-    # scanned, six of them covered by an attested `amussis exclude` on the
-    # next run: the four stale billing findings must not be charged against the
-    # denominator of four that remains.
     state = empty_state()
     in_scope = _make_raw_issue("in-scope", detector="smells", file="src/app.py")
     state["work_items"]["in-scope"] = in_scope
@@ -245,14 +205,10 @@ def test_attested_excluded_records_stop_being_charged_against_the_shrunk_denomin
     for mode in ("lenient", "strict", "verified_strict"):
         pass_rate, failing, weighted = detector_stats_by_mode("smells", state["work_items"], 4)[mode]
         assert failing == 1, f"{mode} charged {failing} findings against 4 in-scope files"
-        assert weighted == 0.7  # one medium-confidence open finding
+        assert weighted == 0.7
         assert pass_rate == (4 - 0.7) / 4
 
 def test_unattested_excluded_records_stay_charged_against_strict():
-    # The same shape with no attested subset: `scan --exclude billing/*` as a
-    # one-off. The four stale records still leave the queue, but nothing
-    # verified their resolution — strict keeps charging the stranded findings
-    # instead of paying out a perfect score for scope nobody attested.
     state = empty_state()
     in_scope = _make_raw_issue("in-scope", detector="smells", file="src/app.py")
     state["work_items"]["in-scope"] = in_scope
@@ -269,24 +225,13 @@ def test_unattested_excluded_records_stay_charged_against_strict():
 
     stats = detector_stats_by_mode("smells", state["work_items"], 4)
     lenient, strict, verified = stats["lenient"], stats["strict"], stats["verified_strict"]
-    # The stranded records are not verified resolutions: strict charges all
-    # five failures (in-scope + 4 stale), so the score cannot reach 100 here.
     assert strict[1] == 5
     assert strict[0] < 1.0
-    # The exclusion itself is invisible to lenient mode — auto-resolutions
-    # never failed there — but the verification channel charges the four
-    # unverified absences just as strict does.
     assert lenient[1] == 1
     assert verified[1] == 5
     assert verified[0] == strict[0]
 
 def test_stale_attestation_log_row_alone_does_not_grant_the_exemption():
-    # The operator removed the exclusion (`amussis exclude --remove`), which
-    # drops the pattern from the operator config, but the audit row written
-    # while it was live is still in state["attestation_log"]. A historical row
-    # is not a present attestation: the exemption follows the scan's attested
-    # subset, not the log, so a scan that only carries the pattern as a
-    # one-off --exclude must strand the record as `scan_excluded` again.
     state = empty_state()
     state["attestation_log"] = [_attestation_log_entry(_EXCLUDE[0])]
     issue = _make_raw_issue(
@@ -305,3 +250,35 @@ def test_stale_attestation_log_row_alone_does_not_grant_the_exemption():
         "smells", state["work_items"], 1
     )["strict"]
     assert failing == 1
+
+
+def test_non_open_excluded_record_outside_scope_keeps_the_scope_attestation():
+    """The exclusion shortcut for open records must not swallow scope evidence.
+
+    A manually resolved record on an excluded file outside a narrowed
+    ``scan_path`` still receives ``scan_out_of_scope``: the exclusive
+    exclusion branch only owns open records.
+    """
+    issue = _make_raw_issue(
+        "i1", detector="smells", file="billing/ledger.py", status="fixed"
+    )
+    existing = {"i1": issue}
+
+    result = verify_disappeared(
+        existing,
+        set(),
+        set(),
+        _AFTER_SCOPE_CHANGE,
+        lang="python",
+        scan_path="src",
+        exclude=_EXCLUDE,
+        project_root=None,
+        zone_map=None,
+        confirmed_detectors={"smells"},
+        semantic_correction_ids=set(),
+    )
+
+    assert result[2] == 1
+    assert issue["status"] == "fixed"
+    assert issue["resolution_kind"] == "scan_out_of_scope"
+    assert issue["resolution_attestation"].get("scan_verified") is not True

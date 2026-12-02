@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from amussis.base.discovery.file_paths import resolve_path
+from amussis.base.discovery.file_paths import rel, resolve_path
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,
@@ -16,31 +16,14 @@ from amussis.languages.rust.support import (
 )
 
 from ._shared import (
-    _ENUM_VARIANT_RE,
-    _GETTER_RE,
-    _INTO_RE,
-    _NON_EXHAUSTIVE_RE,
-    _PUBLIC_ERROR_RE,
-    _PUBLIC_FIELD_RE,
-    _USE_STATEMENT_RE,
-    _WRAPPER_GETTER_NAMES,
-    _argument_count,
     _entry,
+    _find_matching_delimiter,
     _group_files_by_manifest,
-    _has_manual_thread_contract,
-    _has_public_panic_path,
-    _has_python_binding_attrs,
-    _has_thread_assertion,
-    _is_internal_module,
-    _is_library_api_file,
-    _is_test_content,
     _iter_public_functions,
     _iter_public_types,
     _line_number,
-    _looks_like_ffi_surface,
-    _looks_like_plain_getter,
-    _should_skip_future_proofing,
-    _starts_with_same_crate_import,
+    PublicFnBlock,
+    PublicTypeBlock,
 )
 
 
@@ -295,6 +278,192 @@ def replace_same_crate_imports(filepath: str) -> tuple[str, int]:
         return match.group(0).replace(f"{crate_name}::", "crate::")
 
     return _USE_STATEMENT_RE.sub(repl, content), replacements
+
+
+
+
+_USE_STATEMENT_RE = re.compile(
+    r"(?ms)^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+(.+?);"
+)
+
+
+_GETTER_RE = re.compile(r"^get_[A-Za-z_]\w*$")
+
+
+_INTO_RE = re.compile(r"^into_[A-Za-z_]\w*$")
+
+
+_WRAPPER_GETTER_NAMES = {"get_ref", "get_mut"}
+
+
+_PUBLIC_ERROR_RE = re.compile(
+    r"\b(?:anyhow|eyre|color_eyre)::Result\b"
+    r"|Box\s*<\s*dyn\s+(?:std::error::)?Error\b"
+    r"|Result\s*<[^>]*\b(?:anyhow|eyre|color_eyre)::Error\b",
+    re.DOTALL,
+)
+
+
+_NON_EXHAUSTIVE_RE = re.compile(r"#\s*\[\s*non_exhaustive\s*\]")
+
+
+_PUBLIC_FIELD_RE = re.compile(r"(?m)^\s*pub\s+[A-Za-z_]\w*\s*:")
+
+
+_PUBLIC_FIELD_DECL_RE = re.compile(r"(?m)^\s*pub\s+([A-Za-z_]\w*)\s*:\s*([^,\n]+)")
+
+
+_ENUM_VARIANT_RE = re.compile(r"(?m)^\s*[A-Z][A-Za-z0-9_]*\s*(?:\(|\{|,)")
+
+
+_THREAD_ASSERT_RE = re.compile(
+    r"\b(?:Send|Sync|assert_send|assert_sync|assert_impl_all|static_assertions)\b"
+)
+
+
+def _is_internal_module(context) -> bool:
+    try:
+        relative = context.source_file.relative_to(context.manifest_dir)
+    except ValueError:
+        return False
+    parts = relative.parts
+    if not parts:
+        return False
+    if parts[0] != "src":
+        return False
+    if relative == Path("src/main.rs"):
+        return False
+    if parts[:2] == ("src", "bin"):
+        return False
+    return True
+
+
+def _is_library_api_file(context) -> bool:
+    return _is_internal_module(context) and (context.manifest_dir / "src" / "lib.rs").is_file()
+
+
+def _is_test_content(filepath: Path, content: str) -> bool:
+    normalized = rel(filepath)
+    return normalized.startswith("tests/") or "#[cfg(test)]" in content or "#[test]" in content
+
+
+def _starts_with_same_crate_import(statement: str, crate_name: str) -> bool:
+    normalized = statement.lstrip()
+    return normalized == crate_name or normalized.startswith(f"{crate_name}::")
+
+
+def _has_python_binding_attrs(attrs: str) -> bool:
+    return any(token in attrs for token in ("#[getter", "#[setter", "#[pymethods", "#[pyfunction"))
+
+
+def _argument_count(signature: str) -> int:
+    open_index = signature.find("(")
+    if open_index == -1:
+        return 0
+    close_index = _find_matching_delimiter(signature, open_index, "(", ")")
+    if close_index is None:
+        return 0
+    params = [chunk.strip() for chunk in signature[open_index + 1 : close_index].split(",")]
+    return len([param for param in params if param])
+
+
+def _looks_like_plain_getter(block: PublicFnBlock) -> bool:
+    return block.receiver in {"&self", "&mut self"} and _argument_count(block.signature) == 1
+
+
+def _has_public_panic_path(body: str) -> bool:
+    stripped = strip_rust_comments(body)
+    if re.search(r"\b(?:panic|todo|unimplemented)!\s*\(", stripped):
+        return True
+    return bool(re.search(r"\.\s*(?:lock|read|write)\s*\(\)\s*\.\s*(?:unwrap|expect)\s*\(", stripped))
+
+
+def _should_skip_future_proofing(content: str, block: PublicTypeBlock) -> bool:
+    preamble = block.preamble.lower()
+    attrs = block.attrs.lower()
+    if any(token in attrs for token in ("repr(c)", "non_exhaustive", "pyclass", "doc(hidden)")):
+        return True
+    if any(token in preamble for token in ("unstable", "internal", "not part of the stable api")):
+        return True
+    if _looks_like_public_error_type(content, block.name):
+        return True
+    if block.kind == "struct" and _looks_like_small_scalar_record(block.body):
+        return True
+    if block.kind == "enum" and _has_doc_comments(block.preamble):
+        return True
+    return False
+
+
+def _looks_like_ffi_surface(block: PublicTypeBlock) -> bool:
+    attrs = block.attrs.lower()
+    return "repr(c)" in attrs or "no_mangle" in attrs
+
+
+def _has_manual_thread_contract(content: str, type_name: str) -> bool:
+    return bool(
+        re.search(
+            rf"unsafe\s+impl(?:\s*<[^>]+>)?\s+(?:Send|Sync)\s+for\s+{re.escape(type_name)}\b",
+            content,
+        )
+    )
+
+
+def _has_thread_assertion(corpus: str, type_name: str) -> bool:
+    if type_name not in corpus:
+        return False
+    if not _THREAD_ASSERT_RE.search(corpus):
+        return False
+    return bool(
+        re.search(rf"\b{re.escape(type_name)}\b.*\b(?:Send|Sync)\b", corpus, re.DOTALL)
+        or re.search(rf"\b(?:Send|Sync)\b.*\b{re.escape(type_name)}\b", corpus, re.DOTALL)
+    )
+
+
+def _looks_like_public_error_type(content: str, type_name: str) -> bool:
+    if not type_name.endswith("Error"):
+        return False
+    display_impl = re.search(
+        rf"impl(?:\s*<[^>]+>)?\s+(?:core::fmt::Display|std::fmt::Display)\s+for\s+{re.escape(type_name)}\b",
+        content,
+    )
+    error_impl = re.search(
+        rf"impl(?:\s*<[^>]+>)?\s+(?:std::error::Error|core::error::Error)\s+for\s+{re.escape(type_name)}\b",
+        content,
+    )
+    return bool(display_impl or error_impl)
+
+
+def _looks_like_small_scalar_record(body: str) -> bool:
+    fields = list(_PUBLIC_FIELD_DECL_RE.findall(body))
+    if not 2 <= len(fields) <= 3:
+        return False
+    return all(_is_scalar_public_field_type(field_type) for _, field_type in fields)
+
+
+def _is_scalar_public_field_type(field_type: str) -> bool:
+    normalized = re.sub(r"\s+", "", field_type)
+    return normalized in {
+        "bool",
+        "char",
+        "usize",
+        "isize",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "u128",
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "i128",
+        "f32",
+        "f64",
+    }
+
+
+def _has_doc_comments(metadata: str) -> bool:
+    return "///" in metadata or "//!" in metadata
 
 
 __all__ = [

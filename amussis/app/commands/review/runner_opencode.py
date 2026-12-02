@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from amussis.app.commands.runner.batch_runner import run_payload_batch
 from amussis.app.commands.runner.codex_batch import CodexBatchRunnerDeps
 
 from .runner_process_impl.attempts import (
@@ -22,7 +23,7 @@ from .runner_process_impl.attempts import (
 from .runner_process_impl.io import (
     OpencodeJsonStreamExtractor,
     extract_text_from_opencode_json_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
 )
 
 
@@ -44,7 +45,6 @@ def _resolve_opencode_prefix() -> tuple[list[str], bool]:
             if resolved.lower().endswith((".cmd", ".bat")):
                 return (["cmd", "/c", resolved], True)
             return ([resolved], False)
-        # shutil.which missed it — let cmd.exe resolve .cmd/.bat wrappers
         return (["cmd", "/c", "opencode"], True)
     return ([resolved or "opencode"], False)
 
@@ -158,7 +158,6 @@ def _build_live_opencode_stdout_observer(
     def _observe(chunk: str) -> None:
         nonlocal last_persisted_text, tail
         if not chunk:
-            # EOF: flush a trailing unterminated NDJSON line, then persist.
             extractor.flush()
             tail = ""
         else:
@@ -186,7 +185,7 @@ def _restore_opencode_recoverable_payload(
     *, recoverable_text: str | None, output_file: Path, deps: CodexBatchRunnerDeps
 ) -> None:
     """Restore the last known-good OpenCode payload for downstream recovery."""
-    if not recoverable_text or _output_file_has_json_payload(output_file):
+    if not recoverable_text or output_file_has_json_payload(output_file):
         return
     try:
         deps.safe_write_text_fn(output_file, recoverable_text)
@@ -211,114 +210,22 @@ def run_opencode_batch(
         repo_root=repo_root,
     )
     stdin_text = prompt if opencode_prompt_via_stdin(cmd) else None
-    config = _resolve_retry_config(deps)
-    log_sections: list[str] = []
-    recoverable_output_text: str | None = None
-
-    for attempt in range(1, config.max_attempts + 1):
-        try:
-            if output_file.exists():
-                output_file.unlink()
-        except OSError:
-            pass
-
-        stdout_text_observer = _build_live_opencode_stdout_observer(
-            output_file=output_file,
-            deps=deps,
-        )
-
-        header, result = _run_batch_attempt(
-            cmd=cmd,
-            deps=deps,
-            output_file=output_file,
-            log_file=log_file,
-            log_sections=log_sections,
-            attempt=attempt,
-            max_attempts=config.max_attempts,
-            use_popen=config.use_popen,
-            live_log_interval=config.live_log_interval,
-            stall_seconds=config.stall_seconds,
-            stdin_text=stdin_text,
-            stdout_text_observer=stdout_text_observer,
-        )
-        early_return = _handle_early_attempt_return(result)
-        if early_return is not None:
-            return early_return
-
-        current_payload_text = _capture_opencode_stdout_payload(
-            result=result,
-            output_file=output_file,
-            deps=deps,
-        )
-        if current_payload_text is not None:
-            recoverable_output_text = current_payload_text
-
-        timeout_or_stall = _handle_timeout_or_stall(
-            header=header,
-            result=result,
-            deps=deps,
-            output_file=output_file,
-            log_file=log_file,
-            log_sections=log_sections,
-            stall_seconds=config.stall_seconds,
-        )
-        if timeout_or_stall is not None:
-            if timeout_or_stall == 0:
-                return 0
-            if attempt < config.max_attempts:
-                delay = config.retry_backoff_seconds * (2 ** (attempt - 1))
-                log_sections.append(
-                    f"Timeout/stall on attempt {attempt}/{config.max_attempts}; "
-                    f"retrying in {delay:.1f}s."
-                )
-                if delay > 0:
-                    deps.sleep_fn(delay)
-                continue
-            _restore_opencode_recoverable_payload(
-                recoverable_text=recoverable_output_text,
-                output_file=output_file,
-                deps=deps,
-            )
-            return timeout_or_stall
-
-        log_sections.append(
-            f"{header}\n\nSTDOUT:\n{result.stdout_text}\n\nSTDERR:\n{result.stderr_text}\n"
-        )
-
-        success_code = _handle_successful_attempt(
-            result=result,
-            output_file=output_file,
-            log_file=log_file,
-            deps=deps,
-            log_sections=log_sections,
-        )
-        if success_code is not None:
-            return success_code
-
-        failure_code = _handle_failed_attempt(
-            result=result,
-            deps=deps,
-            attempt=attempt,
-            max_attempts=config.max_attempts,
-            retry_backoff_seconds=config.retry_backoff_seconds,
-            log_file=log_file,
-            log_sections=log_sections,
-        )
-        if failure_code is not None:
-            _restore_opencode_recoverable_payload(
-                recoverable_text=recoverable_output_text,
-                output_file=output_file,
-                deps=deps,
-            )
-            return failure_code
-
-    _restore_opencode_recoverable_payload(
-        recoverable_text=recoverable_output_text,
+    return run_payload_batch(
+        cmd=cmd,
         output_file=output_file,
+        log_file=log_file,
         deps=deps,
+        stdin_text=stdin_text,
+        build_stdout_observer=_build_live_opencode_stdout_observer,
+        capture_stdout_payload=_capture_opencode_stdout_payload,
+        restore_recoverable_payload=_restore_opencode_recoverable_payload,
+        resolve_retry_config=_resolve_retry_config,
+        run_batch_attempt=_run_batch_attempt,
+        handle_early_attempt_return=_handle_early_attempt_return,
+        handle_timeout_or_stall=_handle_timeout_or_stall,
+        handle_successful_attempt=_handle_successful_attempt,
+        handle_failed_attempt=_handle_failed_attempt,
     )
-    deps.safe_write_text_fn(log_file, "\n\n".join(log_sections))
-    return 1
 
 
 __all__ = [

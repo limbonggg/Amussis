@@ -161,9 +161,6 @@ def run_cluster_update_locked(
     if cluster is None:
         raise UsageError(f"Cluster {request.cluster_name!r} does not exist.")
 
-    # Validate every refusal input before any mutation or output: a multi-flag
-    # command must not print partial progress ("Priority set", "Added step")
-    # and then refuse, leaving stdout claiming a change that was discarded.
     staged_steps = _validate_update_request(
         cluster=cluster,
         plan=plan,
@@ -227,9 +224,6 @@ def _validate_update_request(
     else:
         base_count = len(_as_step_list(cluster.get("action_steps") or []))
 
-    # Step indices are 1-based against the list at their point in the mutation
-    # chain: --add-step grows it first, --remove-step shrinks it before the
-    # done/undone toggles run.
     cap_after_add = base_count + (1 if request.add_step is not None else 0)
     cap_final = cap_after_add - (1 if request.remove_step is not None else 0)
     for step_number in (request.update_step, request.remove_step):
@@ -261,10 +255,6 @@ def _apply_cluster_metadata(
     if request.depends_on is None:
         return
 
-    # Append semantics (#675): repeated calls accumulate edges instead of
-    # silently dropping earlier ones. An empty list only arises from
-    # --clear-depends-on (--depends-on uses nargs="+", so it always carries
-    # at least one name) and resets the edge set.
     if not request.depends_on:
         cluster["depends_on_clusters"] = []
         print(services.colorize_fn("  Dependencies cleared.", "dim"))

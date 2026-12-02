@@ -1,7 +1,6 @@
 """Tests for amussis.app.commands.resolve — resolve/ignore command logic."""
 
 import argparse
-import inspect
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,10 +14,6 @@ import amussis.engine.plan_state as plan_mod
 import amussis.intelligence.narrative.core as narrative_mod
 import amussis.state as state_mod
 from amussis.app.commands.resolve.cmd import cmd_resolve
-from amussis.app.commands.resolve.plan_load import (
-    DegradedPlanWarningState,
-    ResolvePlanAccess,
-)
 from amussis.app.commands.suppress import cmd_suppress
 from amussis.app.commands.helpers.attestation import (
     JUDGMENT_ATTESTATION_ALTERNATIVES,
@@ -47,21 +42,6 @@ def _patch_locked_state(monkeypatch, state: dict) -> None:
         "mutate_state_or_exit",
         lambda fn, _state_file: fn(state),
     )
-
-
-# ---------------------------------------------------------------------------
-# cmd_resolve with mocked state
-# ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-# ---------------------------------------------------------------------------
-# cmd_resolve with mocked state
-# ---------------------------------------------------------------------------
 
 
 class TestCmdResolve:
@@ -389,7 +369,6 @@ class TestCmdResolve:
             "resolve_issues",
             lambda state, pattern, status, note, **kwargs: ["f1"],
         )
-        # The real CLI boundary: a failing write surfaces as CommandError.
         monkeypatch.setattr(
             state_persistence_mod,
             "mutate_state",
@@ -473,7 +452,6 @@ class TestCmdResolve:
             cmd_resolve(FakeArgs())
         assert exc_info.value.exit_code == 3
         assert protected["id"] in str(exc_info.value)
-        # All-or-nothing: the unprotected sibling must not be resolved either.
         assert state["work_items"][protected["id"]]["status"] == "open"
         assert state["work_items"][other["id"]]["status"] == "open"
 
@@ -664,9 +642,6 @@ class TestCmdResolve:
             "resolve_issues",
             lambda state, pattern, status, note, **kwargs: ["f1"],
         )
-        # Only the write is faulted: load and has_living_plan stay real, so the
-        # test also pins that the plan path the command derives is the one it
-        # tries to save.
         monkeypatch.setattr(
             living_plan_mod,
             "save_plan",
@@ -723,13 +698,11 @@ class TestCmdSuppress:
                     assert depth > 0, f"top-level disjunction: {sentence!r}"
             assert depth == 0, f"unclosed group: {sentence!r}"
 
-        # The concrete harm the shape prevents: a lone alternative is refused.
         assert not validate_attestation(
             "reviewed",
             required_phrases=JUDGMENT_ATTESTATION_PHRASES,
             any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
         )
-        # And the sentence's own recipe passes, for both alternative members.
         for phrase in ("i have actually", "reviewed"):
             assert validate_attestation(
                 f"not gaming {phrase}",
@@ -761,8 +734,6 @@ class TestCmdSuppress:
                 any_of_phrases=JUDGMENT_ATTESTATION_ALTERNATIVES,
             ), f"denial satisfied the gate: {attestation!r}"
 
-        # The negation window must not over-fire: an honest attestation that
-        # mentions the keyword near a negator of something else still passes.
         honest = [
             "i have actually reviewed this and it is not gaming the score",
             "not gaming: i have actually reviewed every flagged file",
@@ -790,10 +761,6 @@ class TestCmdSuppress:
         assert exc_info.value.exit_code == 2
         err = capsys.readouterr().err
         assert "Suppress requires --attest" in err
-        # Derived from the renderer, not pasted: the sentence used to read
-        # "'not gaming' and 'i have actually' or 'reviewed'", which parses as
-        # ('not gaming' AND 'i have actually') OR 'reviewed' and so invited
-        # --attest "reviewed" -- a phrase the gate refuses.
         assert (
             f"Required keywords: {_phrase_requirement_text(JUDGMENT_ATTESTATION_PHRASES, JUDGMENT_ATTESTATION_ALTERNATIVES)}."
             in err
@@ -804,11 +771,6 @@ class TestCmdSuppress:
         from amussis.app.commands.helpers.command_runtime import CommandRuntime
 
         fake_state = {"issues": {}}
-        # The save arm only runs for a document that exists: `suppress` never
-        # manufactures one (a missing state file is answered by the canonical
-        # recorder's stderr notice instead — see
-        # tests/security/test_attestation_audit_trail.py). So the fixture
-        # provides a real file for the injected OSError to meet.
         state_file = tmp_path / "state.json"
         state_file.write_text("{}", encoding="utf-8")
         fake_runtime = CommandRuntime(

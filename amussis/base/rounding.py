@@ -16,7 +16,6 @@ renderer unable to reach it -- so they formatted raw floats and a tier at
 
 from __future__ import annotations
 
-# The lowest displayed value for a score that is not actually perfect.
 IMPERFECT_DISPLAY_FLOOR = 99.9
 
 def display_score(value: float) -> float:

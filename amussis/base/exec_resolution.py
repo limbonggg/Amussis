@@ -57,10 +57,6 @@ def resolve_tool_path(
     if not _is_bare_name(tool):
         return None
     try:
-        # ``realpath`` raises on a NUL-bearing path on POSIX but not on
-        # Windows, where it returns the string back. A path with a NUL cannot
-        # name a location, so it can never be resolved: fail closed explicitly
-        # rather than let the containment check compare against garbage.
         if "\x00" in os.fspath(scan_root):
             return None
         root = os.path.realpath(scan_root)
@@ -70,8 +66,6 @@ def resolve_tool_path(
     spellings = _candidate_spellings(tool)
     for entry in search.split(os.pathsep):
         if not entry or not os.path.isabs(entry):
-            # Empty, ".", and relative entries resolve against the working
-            # directory -- exactly the lookup being refused here.
             continue
         try:
             entry_real = os.path.realpath(entry)
@@ -99,9 +93,6 @@ def _is_bare_name(tool: str) -> bool:
     """True when *tool* is a bare command name rather than a path."""
     if not isinstance(tool, str) or not tool or tool in {".", ".."}:
         return False
-    # "/" and "\\" are directory separators (one per platform family), ":"
-    # is drive syntax on Windows, NUL never belongs in a path. No real tool
-    # is named with any of them, so reject on every platform.
     return not any(char in tool for char in ("\x00", "/", "\\", ":"))
 
 
@@ -116,7 +107,6 @@ def _at_or_inside(candidate_real: str, root_real: str) -> bool:
     if candidate == root:
         return True
     if root.endswith(os.sep):
-        # The tree is the whole volume (``/``, ``C:\\``): everything is inside.
         return True
     return candidate.startswith(root + os.sep)
 
@@ -125,9 +115,6 @@ def _candidate_spellings(tool: str) -> list[str]:
     """Exact name first, then ``PATHEXT`` spellings when extensionless."""
     if "." in tool:
         return [tool]
-    # Split on ";" unconditionally: that is the PATHEXT separator on Windows
-    # (``os.pathsep`` there), and off Windows PATHEXT only exists in tests
-    # simulating Windows, which join it the Windows way.
     extensions = [
         ext if ext.startswith(".") else f".{ext}"
         for ext in (

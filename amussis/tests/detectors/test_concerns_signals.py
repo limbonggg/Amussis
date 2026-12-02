@@ -18,8 +18,6 @@ from amussis.engine.detectors.base import (
     ELEVATED_PARAMS_THRESHOLD,
 )
 
-# ── _parse_complexity_signals ────────────────────────────
-
 
 class TestParseComplexitySignals:
     """Parse params/nesting values from complexity_signals string list."""
@@ -69,9 +67,6 @@ class TestParseComplexitySignals:
     def test_ignores_unrelated_strings(self):
         detail = {"complexity_signals": ["high cyclomatic complexity"]}
         assert _parse_complexity_signals(detail) == {}
-
-
-# ── _extract_signals with flat structural detail ──────────
 
 
 class TestExtractSignalsFlat:
@@ -131,9 +126,6 @@ class TestExtractSignalsFlat:
         assert signals.get("loc") == 500
         assert signals.get("max_params") == 12
         assert signals.get("max_nesting") == 6
-
-
-# ── _has_elevated_signals with flat structural detail ──────
 
 
 class TestHasElevatedSignalsFlat:
@@ -225,8 +217,6 @@ class TestParseComplexitySignalsEdgeCases:
     def test_zero_params_parsed_but_downstream_filters(self):
         detail = {"complexity_signals": ["function with 0 params"]}
         result = _parse_complexity_signals(detail)
-        # _parse stores raw value; downstream _update_max_signal filters <= 0.
         assert result["max_params"] == 0
-        # Verify that _has_elevated_signals correctly treats 0 params as not elevated.
         issues = [{"detector": "structural", "detail": detail}]
         assert _has_elevated_signals(issues) is False

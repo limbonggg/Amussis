@@ -16,7 +16,7 @@ from amussis.languages.csharp._parse_helpers import (
 from amussis.languages.csharp._parse_helpers import (
     find_expression_end as _find_expression_end,
 )
-from amussis.languages.csharp._parse_helpers import (
+from amussis.languages._framework.base.parse_helpers import (
     find_matching_brace as _find_matching_brace,
 )
 from amussis.languages.csharp.extractors_classes import CSharpExtractorDeps

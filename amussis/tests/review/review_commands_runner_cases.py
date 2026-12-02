@@ -191,9 +191,6 @@ class TestCmdReviewPrepareRunnerHelpers:
                 raise RuntimeError("heartbeat callback failed")
 
         def _waits_for_the_heartbeat():
-            # Hold the worker until the heartbeat guard has actually run.  A
-            # fixed sleep lets this test pass whenever no tick lands inside it,
-            # so the non-fatal guard would never be entered.
             deadline = time.monotonic() + 5.0
             while not heartbeats and time.monotonic() < deadline:
                 time.sleep(0.005)
@@ -207,7 +204,6 @@ class TestCmdReviewPrepareRunnerHelpers:
                 heartbeat_seconds=0.02,
             ),
             progress_fn=_heartbeat_only_failure,
-            # Intentionally fragile callback: idx=-1 used by heartbeat is unsupported.
             error_log_fn=lambda idx, exc: {0: []}[idx].append(str(exc)),
         )
 
@@ -462,14 +458,14 @@ class TestCmdReviewPrepareRunnerHelpers:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 return_value=[],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.collect_batch_results",
+                "amussis.app.commands.review.batch.run_setup.collect_batch_results",
                 return_value=(
                     [
                         {
@@ -483,11 +479,11 @@ class TestCmdReviewPrepareRunnerHelpers:
                 ),
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._merge_batch_results",
+                "amussis.app.commands.review.batch.run_setup._merge_batch_results",
                 return_value={"assessments": {}, "dimension_notes": {}, "issues": []},
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
+                "amussis.app.commands.review.batch.run_setup.run_followup_scan",
                 return_value=7,
             ),
         ):
@@ -555,8 +551,12 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=tmp_path,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
-                return_value=7,
+                "amussis.app.commands.review.batch.orchestrator.run_followup_scan_or_raise",
+                side_effect=CommandError(
+                    "Error: follow-up scan failed with exit code 7.",
+                    exit_code=EXIT_FAILURE,
+                    details={"child_exit_code": 7},
+                ),
             ),
         ):
             with pytest.raises(CommandError) as exc_info:
@@ -639,8 +639,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=tmp_path,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
-                return_value=0,
+                "amussis.app.commands.review.batch.orchestrator.run_followup_scan_or_raise",
             ) as followup_scan,
         ):
             with pytest.raises(CommandError) as exc_info:
@@ -714,11 +713,11 @@ class TestCmdReviewPrepareRunnerHelpers:
                 return_value=["high_level_elegance"],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 return_value=[],
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.collect_batch_results",
+                "amussis.app.commands.review.batch.run_setup.collect_batch_results",
                 return_value=(
                     [
                         runner_parallel_mod.BatchResult(
@@ -733,7 +732,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 ),
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator._merge_batch_results",
+                "amussis.app.commands.review.batch.run_setup._merge_batch_results",
                 return_value={
                     "assessments": {"high_level_elegance": 84.0},
                     "dimension_notes": {},
@@ -742,10 +741,10 @@ class TestCmdReviewPrepareRunnerHelpers:
                 },
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.run_followup_scan",
+                "amussis.app.commands.review.batch.run_setup.run_followup_scan",
             ) as run_followup_scan,
             patch(
-                "amussis.app.commands.review.batch.orchestrator._do_import",
+                "amussis.app.commands.review.batch.run_setup._do_import",
             ) as do_import,
         ):
             do_run_batches(args, empty_state, lang, "fake_sp", config={})
@@ -806,7 +805,7 @@ class TestCmdReviewPrepareRunnerHelpers:
                 runs_dir,
             ),
             patch(
-                "amussis.app.commands.review.batch.orchestrator.execute_batches",
+                "amussis.app.commands.review.batch.run_setup.execute_batches",
                 side_effect=KeyboardInterrupt,
             ),
         ):

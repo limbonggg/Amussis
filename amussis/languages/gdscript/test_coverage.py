@@ -16,8 +16,6 @@ from amussis.languages.gdscript.patterns import (
     STRING_RE,
 )
 
-# A bare PascalCase identifier is how a suite names the thing it exercises,
-# because Godot resolves `class_name` globally with no import statement.
 _IDENTIFIER_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*\b")
 
 _GDS_LOGIC_RE = re.compile(r"(?m)^\s*(?:func|class_name|extends)\b")
@@ -75,8 +73,6 @@ def _class_name_index(
     read_text_fn: Callable[[str], str | None] | None = None,
 ) -> dict[str, str]:
     if read_text_fn is None:
-        # No reader, no pass to scope a cache to: build fresh every time,
-        # like the direct reads this replaced.
         return _build_class_name_index(production_files, None)
     return _scoped_class_name_index(production_files, read_text_fn)
 
@@ -110,7 +106,6 @@ def resolve_import_spec(
         resolved_str = str(resolved)
         return resolved_str if resolved_str in production_files else None
 
-    # Not a path — try the global class registry.
     return _class_name_index(frozenset(production_files), read_text_fn).get(cleaned)
 
 
@@ -139,15 +134,13 @@ def resolve_barrel_reexports(
     return out
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Return everything a suite names: ``res://`` paths and global classes."""
     specs = [match.group("path") for match in LOAD_PATH_RE.finditer(content)]
     extends = EXTENDS_RE.search(content)
     if extends:
         specs.append(extends.group("path"))
 
-    # Comments and strings are stripped so a class merely described in prose
-    # is not counted as covered.
     body = COMMENT_RE.sub("", STRING_RE.sub(" ", content))
     specs.extend(dict.fromkeys(_IDENTIFIER_RE.findall(body)))
     return specs

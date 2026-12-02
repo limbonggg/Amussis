@@ -16,11 +16,6 @@ from amussis.engine._plan.triage.stages.evidence_parsing import (
 )
 
 
-# ---------------------------------------------------------------------------
-# parse_observe_evidence — YAML-like template format
-# ---------------------------------------------------------------------------
-
-
 class TestParseObserveEvidence:
     """Test assessment entry parsing from observe reports."""
 
@@ -128,8 +123,7 @@ class TestParseObserveEvidence:
             "  recommendation: fix it\n"
         )
         evidence = parse_observe_evidence(report, self._ids("abc12345", "def67890"))
-        # abc12345 is cited but not in an assessment entry
-        assert evidence.unparsed_citation_count >= 0  # may vary based on exact matching
+        assert evidence.unparsed_citation_count >= 0
 
     def test_yaml_entries_parse_when_legacy_lines_are_present(self):
         report = (
@@ -205,7 +199,6 @@ class TestFullIdCaseFolding:
         evidence = parse_observe_evidence(self._report(self._CAMEL.lower()), valid_ids)
         assert len(evidence.entries) == 1
         assert evidence.entries[0].issue_hash == self._CAMEL
-        # and it resolves through the downstream consumer unchanged
         assert resolve_short_hash_to_full_id(evidence.entries[0].issue_hash, valid_ids) == self._CAMEL
 
     def test_mixed_casing_of_same_id_is_not_duplicated(self):
@@ -280,11 +273,6 @@ class TestFullIdCaseFolding:
         assert all(key == value.lower() for key, value in baseline.items())
 
 
-# ---------------------------------------------------------------------------
-# validate_observe_evidence — field presence checks
-# ---------------------------------------------------------------------------
-
-
 class TestValidateObserveEvidence:
     """Test observe evidence validation (field presence only)."""
 
@@ -352,7 +340,6 @@ class TestValidateObserveEvidence:
         evidence = ObserveEvidence(entries=entries, unparsed_citation_count=0)
         failures = validate_observe_evidence(evidence, issue_count=10)
         blocking = [f for f in failures if f.blocking]
-        # No thin_evidence or no_line_refs checks anymore
         assert not blocking
 
     def test_no_line_refs_no_longer_blocks(self):
@@ -370,11 +357,6 @@ class TestValidateObserveEvidence:
         failures = validate_observe_evidence(evidence, issue_count=5)
         assert not any(f.code == "no_file_paths" for f in failures)
         assert any(f.code == "missing_files_read" for f in failures)
-
-
-# ---------------------------------------------------------------------------
-# validate_reflect_skip_evidence — simplified to non-empty check
-# ---------------------------------------------------------------------------
 
 
 class TestValidateReflectSkipEvidence:
@@ -435,11 +417,6 @@ class TestValidateReflectSkipEvidence:
         assert not failures
 
 
-# ---------------------------------------------------------------------------
-# validate_report_references_clusters
-# ---------------------------------------------------------------------------
-
-
 class TestValidateReportReferencesClusters:
     """Test cluster-name mention validation."""
 
@@ -469,11 +446,6 @@ class TestValidateReportReferencesClusters:
         blocking = [f for f in failures if f.blocking]
         assert len(blocking) == 1
         assert blocking[0].code == "no_cluster_mention"
-
-
-# ---------------------------------------------------------------------------
-# validate_report_has_file_paths
-# ---------------------------------------------------------------------------
 
 
 class TestValidateReportHasFilePaths:

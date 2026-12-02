@@ -111,7 +111,6 @@ class TestDetectFlatDirs:
         )
         assert len(entries) == 2
         assert total == 2
-        # Sorted by file_count descending
         assert entries[0]["file_count"] >= entries[1]["file_count"]
 
     def test_empty_file_list(self, tmp_path):
@@ -191,14 +190,12 @@ class TestDetectFlatDirs:
         parent = tmp_path / "parent"
         parent.mkdir()
         files = []
-        # Keep file count low, but fan out into many child dirs.
         for i in range(10):
             child = parent / f"child_{i}"
             child.mkdir()
             f = child / "index.ts"
             f.write_text("export const x = 1;")
             files.append(str(f))
-        # Add one file in the parent so it appears in directory counts.
         parent_file = parent / "root.ts"
         parent_file.write_text("export const y = 2;")
         files.append(str(parent_file))
@@ -346,7 +343,6 @@ class TestDetectFlatDirs:
         shared.mkdir()
         files = []
 
-        # Parent fan-out: many sibling dirs with files.
         for i in range(10):
             sibling = shared / f"group_{i}"
             sibling.mkdir()
@@ -354,7 +350,6 @@ class TestDetectFlatDirs:
             sibling_file.write_text("export const sibling = true;")
             files.append(str(sibling_file))
 
-        # Thin generic wrapper: utils -> helper.ts (single child dir, no local files)
         wrapper = shared / "utils"
         wrapper.mkdir()
         child = wrapper / "helper"

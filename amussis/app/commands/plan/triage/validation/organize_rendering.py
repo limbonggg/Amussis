@@ -132,10 +132,8 @@ def _validate_organize_against_ledger_or_error(
     stages: dict,
 ) -> bool:
     """Refuse organize when plan state diverges from the reflect plan."""
-    # Prefer unified disposition map when available
     mismatches = validate_organize_against_dispositions(plan=plan)
     if not mismatches:
-        # Fall back to legacy reflect ledger validation
         mismatches = validate_organize_against_reflect_ledger(
             plan=plan,
             stages=stages,

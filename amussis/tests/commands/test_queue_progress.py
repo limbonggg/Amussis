@@ -22,8 +22,6 @@ from amussis.app.commands.helpers.queue_progress import (
 )
 from amussis.engine._work_queue.helpers import is_subjective_queue_item
 
-# ── is_subjective_queue_item ─────────────────────────────────────
-
 
 def testis_subjective_queue_item_plain():
     assert is_subjective_queue_item({"kind": "subjective_dimension"}) is True
@@ -59,9 +57,6 @@ def testis_subjective_queue_item_collapsed_cluster_empty_members():
     assert is_subjective_queue_item({"kind": "cluster", "members": []}) is False
 
 
-# ── get_plan_start_strict ────────────────────────────────────
-
-
 def test_get_plan_start_strict_returns_score():
     plan = {"plan_start_scores": {"strict": 74.4}}
     assert get_plan_start_strict(plan) == 74.4
@@ -88,9 +83,6 @@ def test_get_plan_start_strict_ignores_the_reset_sentinel():
         get_plan_start_strict({"plan_start_scores": {"reset": True, "strict": 75.0}})
         is None
     )
-
-
-# ── QueueBreakdown ───────────────────────────────────────────
 
 
 def test_queue_breakdown_defaults():
@@ -132,9 +124,6 @@ def test_queue_breakdown_frozen():
     b = QueueBreakdown(queue_total=10, plan_ordered=5)
     with pytest.raises(AttributeError):
         b.queue_total = 20  # type: ignore[misc]
-
-
-# ── score_display_mode ──────────────────────────────────────
 
 
 def test_score_display_mode_live_when_no_plan_start():
@@ -226,9 +215,6 @@ def test_score_display_mode_initial_review_banner_when_backlog_drained() -> None
     assert score_display_mode(b, 80.0) is ScoreDisplayMode.PHASE_TRANSITION
 
 
-# ── format_queue_headline ────────────────────────────────────
-
-
 def test_headline_basic():
     b = QueueBreakdown(queue_total=100)
     headline = format_queue_headline(b)
@@ -297,9 +283,6 @@ def test_headline_no_plan_mode():
     assert "skipped" not in headline
 
 
-# ── format_queue_block ───────────────────────────────────────
-
-
 def test_block_no_focus_with_plan():
     b = QueueBreakdown(
         queue_total=100,
@@ -330,7 +313,6 @@ def test_block_with_focus():
     assert "smart-t1-review" in joined
     assert "12/50" in joined
     assert "Unfocus:" in joined
-    # Focus banner is cyan
     assert styles[0] == "cyan"
 
 
@@ -373,13 +355,7 @@ def test_block_warns_when_plan_contains_stale_tracked_items():
     assert "yellow" in styles
 
 
-# ── plan_aware_queue_breakdown ───────────────────────────────
-
-
 def test_plan_aware_queue_breakdown_basic():
-    # Items list must match total since collapse is now caller-side.  The
-    # ordered ids are real queue members: ``plan_ordered`` counts *live*
-    # ordered entries, and stale ones are reported separately.
     mock_items = (
         [{"id": "a", "kind": "issue"}, {"id": "b", "kind": "issue"}]
         + [{"id": f"f{i}", "kind": "issue"} for i in range(47)]
@@ -402,7 +378,7 @@ def test_plan_aware_queue_breakdown_basic():
     ):
         breakdown = plan_aware_queue_breakdown({"issues": {}}, plan=plan)
     assert breakdown.queue_total == 50
-    assert breakdown.plan_ordered == 2  # a, b (c is skipped)
+    assert breakdown.plan_ordered == 2
     assert breakdown.plan_ordered <= breakdown.queue_total
     assert breakdown.skipped == 1
     assert breakdown.subjective == 1
@@ -480,7 +456,7 @@ def test_plan_aware_queue_breakdown_with_focus():
         breakdown = plan_aware_queue_breakdown(state, plan=plan)
     assert breakdown.focus_cluster == "smart-batch"
     assert breakdown.focus_cluster_total == 3
-    assert breakdown.focus_cluster_count == 2  # f1, f3 open
+    assert breakdown.focus_cluster_count == 2
 
 
 def test_plan_aware_queue_breakdown_counts_only_live_queue_order_ids():
@@ -609,7 +585,6 @@ def test_breakdown_focus_view_shrinks_headline_but_not_gating():
     assert focused.queue_total == 25, "gating must still see work outside the cluster"
     assert focused.objective_actionable == 25
 
-    # Gating callers (scan preflight, plan reconcile) pass no focus at all.
     gating = plan_aware_queue_breakdown(state, plan=plan)
     assert gating.queue_total == 25
     assert gating.display_total == 25
@@ -742,9 +717,6 @@ def test_plan_aware_breakdown_honors_configured_subjective_target():
     assert breakdown.queue_total == 0
 
 
-# ── print_frozen_score_with_queue_context ────────────────────
-
-
 def test_frozen_score_prints_score_and_queue(capsys):
     breakdown = QueueBreakdown(queue_total=10)
     print_frozen_score_with_queue_context(breakdown, frozen_strict=74.4)
@@ -762,9 +734,6 @@ def test_frozen_score_with_breakdown(capsys):
     assert "80.0" in output
     assert "Queue:" in output
     assert "100 items" in output
-
-
-# ── print_execution_or_reveal ────────────────────────────────
 
 
 def test_reveal_uses_frozen_path_when_plan_active_and_queue_remaining(capsys):
@@ -836,7 +805,7 @@ def test_reveal_phase_transition_banner_content(capsys):
     output = capsys.readouterr().out
     assert "75.0" in output
     assert "Objective queue complete" in output
-    assert "3" in output  # remaining count
+    assert "3" in output
     assert "subjective" in output
     assert "workflow" in output
 
@@ -926,10 +895,6 @@ def test_frozen_reveal_with_live_delta_does_not_claim_score_is_pinned(capsys):
     assert "Score will not update until" not in output
     assert "final verified score is measured" in output
 
-    # Without movement the guidance must still not claim the score is pinned:
-    # the not-yet-moved state is exactly the state every cycle starts in, and a
-    # review import moves strict while the queue is open (measured: 97.2 -> 82.8
-    # with 4 items open in the final loop verification).
     with patch(
         "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",
         return_value=breakdown,
@@ -959,9 +924,6 @@ def test_reveal_uses_live_path_when_queue_empty():
         prev = MagicMock()
         print_execution_or_reveal({}, prev, plan)
         mock_mod.print_score_update.assert_called_once_with({}, prev)
-
-
-# ── show_score_with_plan_context ─────────────────────────────
 
 
 def test_show_score_loads_plan_and_delegates():

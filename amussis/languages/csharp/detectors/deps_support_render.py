@@ -74,8 +74,6 @@ def render_deps_for_graph(args: argparse.Namespace, *, graph: dict[str, dict]) -
                 {
                     "count": len(entries),
                     "entries": entries,
-                    # Legacy alias of "count": the payload used to carry the
-                    # file count under this key only.
                     "files": len(graph),
                 },
                 indent=2,
@@ -112,8 +110,6 @@ def render_cycles_for_graph(args: argparse.Namespace, *, graph: dict[str, dict])
                 {
                     "count": len(entries),
                     "entries": entries,
-                    # Legacy alias of "entries": the payload used to carry the
-                    # cycles under this key only.
                     "cycles": entries,
                 },
                 indent=2,

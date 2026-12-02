@@ -114,8 +114,6 @@ def _is_unused_function(entry: dict) -> bool:
 
 
 def _run_cppcheck_whole_program(scan_root: Path, files: list[str]):
-    # A compilation database keeps each file's dialect, including C++ headers,
-    # while collecting calls across every batch and per-file retry.
     try:
         with tempfile.TemporaryDirectory(prefix="amussis-cppcheck-") as temporary:
             database = Path(temporary) / "compile_commands.json"
@@ -186,8 +184,6 @@ def phase_cppcheck_issue(
             failure_result = batch_result
 
     if any(_is_unused_function(entry) for entry in entries):
-        # Batch-local unused claims are unproven. Only a complete-project pass
-        # can establish that no other translation unit calls the function.
         entries = [entry for entry in entries if not _is_unused_function(entry)]
         whole = _run_cppcheck_whole_program(path, files)
         configuration_ids = {"missingInclude", "missingIncludeSystem", "syntaxError", "unknownMacro", "preprocessorErrorDirective"}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 from types import SimpleNamespace
 
@@ -76,7 +75,6 @@ class TestCmdNextOutput:
         monkeypatch.setattr(next_mod, "write_query", _should_not_run)
         monkeypatch.setattr(next_mod, "build_work_queue", _should_not_run)
 
-        # A refusal must not look like an answer: exit 3, stderr, empty stdout.
         with pytest.raises(ScanRequiredError) as excinfo:
             cmd_next(_args())
         assert excinfo.value.exit_code == EXIT_BLOCKED
@@ -88,8 +86,6 @@ class TestCmdNextOutput:
             monkeypatch,
             state={"issues": {}, "dimension_scores": {}, "scan_path": "."},
         )
-        # The banner prints to stdout in production; make the stub honest so the
-        # test fails if validation ever moves back below it.
         monkeypatch.setattr(
             next_mod, "print_triage_guardrail_info", lambda **_k: print("BANNER")
         )
@@ -599,9 +595,6 @@ class TestCmdNextOutput:
 
         cmd_next(_args())
         out = capsys.readouterr().out
-        # Impact line should appear if compute_score_impact returns > 0
-        # The actual value depends on scoring internals; just verify the label appears
-        # or doesn't crash when potentials are present
         assert "Next item" in out
 
     def test_subjective_dimension_shows_honesty_note(self, monkeypatch, capsys):

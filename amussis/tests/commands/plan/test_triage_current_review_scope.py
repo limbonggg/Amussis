@@ -123,10 +123,6 @@ def test_full_ids_remain_distinguishable_when_display_prefixes_collide(tmp_path)
 
 
 def test_optional_review_details_only_render_supported_strings(tmp_path):
-    # The sentinel must be a non-string that cannot appear in `repo_root`:
-    # the prompt embeds the tmp path, and pytest numbers its tmp dirs
-    # sequentially, so a numeric sentinel like 42 fails on whichever run lands
-    # on pytest-42x. A dict repr is unambiguous.
     sentinel = {"unexpected": "mapping"}
     issue = _review()
     issue["detail"].update(
@@ -155,9 +151,6 @@ def _fixture(operation_count=3):
     meta = plan["epic_triage_meta"]
     meta["active_triage_issue_ids"] = [issue["id"]]
     meta["triage_stages"] = {
-        # strategize is recorded and confirmed for real: the stage view no
-        # longer synthesizes a phantom "legacy" strategize, so every organize
-        # path in this file would otherwise stop at the first stage.
         "strategize": {
             "report": "Set the current-command contract as the priority.",
             "confirmed_at": "2026-01-01T00:00:00Z",
@@ -187,7 +180,6 @@ def _fixture(operation_count=3):
         },
         "auto/current": {"auto": True, "issue_ids": [issue["id"]]},
     }
-    # Public synthetic log fixture: no native state or commands are executed.
     plan["execution_log"] = [
         {
             "timestamp": "2026-01-01T00:01:00Z",
@@ -198,7 +190,7 @@ def _fixture(operation_count=3):
     ]
     collect_triage_input(
         plan, state
-    )  # Admit the fixture through real plan normalization.
+    )
     saved = []
     services = SimpleNamespace(
         command_runtime=lambda _args: SimpleNamespace(state=state),
@@ -273,8 +265,6 @@ def test_current_cluster_still_requires_minimum_three_operations(
     plan, state, _issue, services, _saved = _fixture(operation_count)
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _submit(plan, state, services)
-    # Cluster-activity minimums are a workflow gate: logging more operations (or
-    # attesting) must happen first, so exit 3 with the reason off stdout.
     assert excinfo.value.exit_code == 3
     assert f"only {operation_count} cluster operation(s) logged" in str(excinfo.value)
     assert "need 3+" in str(excinfo.value)
@@ -283,16 +273,12 @@ def test_current_cluster_still_requires_minimum_three_operations(
 
 def test_existing_activity_attestation_retains_its_minimum_and_override(capsys):
     plan, state, _issue, services, _saved = _fixture(1)
-    # A too-short attestation does not unlock the override: still a blocked
-    # workflow gate (exit 3), reason on the exception and nowhere on stdout.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _submit(plan, state, services, "short reason")
     assert excinfo.value.exit_code == 3
     assert "need 3+" in str(excinfo.value)
     assert "need 3+" not in capsys.readouterr().out
 
-    # A 40+ char attestation DOES override the shortfall: the submission
-    # proceeds (exit 0) and the yellow note stays advisory stdout output.
     assert (
         _submit(
             plan,
@@ -312,8 +298,6 @@ def test_current_cluster_enrichment_remains_required(missing, capsys):
     del plan["clusters"]["current"][missing]
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _submit(plan, state, services)
-    # Enrichment is cluster work the caller must do first: exit 3, and the
-    # refusal names the cluster and the field it lacks.
     assert excinfo.value.exit_code == 3
     assert "need enrichment" in str(excinfo.value)
     assert f"current: missing {missing}" in str(excinfo.value)
@@ -324,9 +308,6 @@ def test_unclustered_current_review_still_blocks_organize(capsys):
     plan, state, issue, services, _saved = _fixture()
     plan["clusters"]["current"]["issue_ids"] = []
 
-    # Nothing groups the open review issue any more, so the cluster gate
-    # refuses (exit 3) where it used to hand back None, and the organize
-    # submission propagates that same refusal.
     with pytest.raises(PlanGateBlockedError) as cluster_exc:
         _manual_clusters_or_error(plan, open_review_ids={issue["id"]})
     assert cluster_exc.value.exit_code == 3
@@ -335,12 +316,8 @@ def test_unclustered_current_review_still_blocks_organize(capsys):
     with pytest.raises(PlanGateBlockedError) as submit_exc:
         _submit(plan, state, services)
     assert submit_exc.value.exit_code == 3
-    # The submission path scopes the plan first, so with the only current
-    # cluster emptied of issues it refuses on the scoped view: no cluster with
-    # issues remains to organize.
     assert "no clusters with issues exist" in str(submit_exc.value)
 
-    # The unclustered-issue gate names the same problem, on the exception.
     with pytest.raises(PlanGateBlockedError) as unclustered_exc:
         organize._unclustered_review_issues_or_error(plan, state)
     assert unclustered_exc.value.exit_code == 3
@@ -358,8 +335,6 @@ def test_reflect_ledger_mismatch_still_blocks_organize(capsys):
     ] = "other-current"
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _submit(plan, state, services)
-    # Plan state drifting from the reflect ledger is workflow (exit 3): the
-    # caller must fix the plan or re-run reflect before organize can pass.
     assert excinfo.value.exit_code == 3
     assert "diverge from the reflect plan" in str(excinfo.value)
     assert "other-current" in str(excinfo.value)
@@ -403,8 +378,6 @@ def test_activity_floor_grows_with_all_current_clusters(operation_count, capsys)
         )
 
     if operation_count == 3:
-        # The floor is max(3, current cluster count), so four current clusters
-        # need four operations: a workflow gate (exit 3) naming the grown floor.
         with pytest.raises(PlanGateBlockedError) as excinfo:
             _submit_all()
         assert excinfo.value.exit_code == 3

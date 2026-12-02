@@ -8,9 +8,6 @@ from amussis.base.coercions import coerce_confidence, coerce_mapping
 from amussis.engine._state.schema import StateModel
 
 if TYPE_CHECKING:
-    # Annotation-only (PEP 563 keeps it a string): the engine layer must not
-    # load ``languages.framework`` at runtime.  This module-scope import was the
-    # second edge holding the 39-module cross-layer cycle open.
     from amussis.languages.framework import ScanCoverageRecord
 
 

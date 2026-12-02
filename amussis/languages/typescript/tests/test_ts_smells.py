@@ -19,9 +19,6 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
     return p
 
 
-# ── detect_smells: regex-based smells ────────────────────────
-
-
 def test_detect_any_type(tmp_path):
     """Detects explicit `any` type annotations."""
 
@@ -250,9 +247,6 @@ def test_docs_script_drift_not_flagged_when_readme_mentions_scripts(tmp_path):
     assert "docs_scripts_drift" not in ids
 
 
-# ── detect_smells: multi-line smells ─────────────────────────
-
-
 def test_detect_async_no_await(tmp_path):
     """Detects async functions without any await."""
 
@@ -287,12 +281,10 @@ def test_async_with_await_not_flagged(tmp_path):
 @pytest.mark.parametrize(
     "source",
     [
-        # Destructured parameter with an inline object type (Next.js pages).
         "export default async function Page({ params }: { params: Promise<{ id: string }> }) {\n"
         "  const { id } = await params\n"
         "  return id\n"
         "}\n",
-        # Multi-line signature with an object-literal return type.
         "export async function load(\n"
         "  db: Db,\n"
         "  { id, reset = false }: { id: string; reset?: boolean },\n"
@@ -300,7 +292,6 @@ def test_async_with_await_not_flagged(tmp_path):
         "  await db.query(id, reset)\n"
         "  return { ok: true }\n"
         "}\n",
-        # Arrow function with a destructured parameter.
         "const handler = async ({ req }: { req: Request }) => {\n"
         "  return await req.json()\n"
         "}\n",
@@ -451,9 +442,6 @@ def test_detect_catch_return_default(tmp_path):
     assert "catch_return_default" in ids
 
 
-# ── Filtering behavior ───────────────────────────────────────
-
-
 def test_node_modules_excluded(tmp_path):
     """Files under node_modules are skipped."""
 
@@ -461,7 +449,6 @@ def test_node_modules_excluded(tmp_path):
     nm.mkdir(parents=True)
     (nm / "bad.ts").write_text("const x: any = 1;\n")
     entries, _ = detect_smells(tmp_path)
-    # The any_type should not appear because node_modules is excluded
     any_entries = [e for e in entries if e["id"] == "any_type"]
     assert len(any_entries) == 0
 
@@ -537,9 +524,9 @@ def test_entries_sorted_by_severity_then_count(tmp_path):
         tmp_path,
         "bad.ts",
         (
-            "try { foo(); } catch (e) { }\n"  # empty_catch (high)
-            "const x: any = 1;\n"  # any_type (medium)
-            "const y: any = 2;\n"  # any_type (medium) second hit
+            "try { foo(); } catch (e) { }\n"
+            "const x: any = 1;\n"
+            "const y: any = 2;\n"
         ),
     )
     entries, _ = detect_smells(tmp_path)
@@ -557,22 +544,18 @@ def test_entries_sorted_by_severity_then_count(tmp_path):
 @pytest.mark.parametrize(
     "source",
     [
-        # Apostrophes in two comments used to pair up into one phantom string
-        # that swallowed the await between them.
         "export async function POST(req: Request) {\n"
         "  // we don't retry\n"
         "  const body = await req.json()\n"
         "  // it can't be empty\n"
         "  return body\n"
         "}\n",
-        # Same with backticks in prose.
         "export async function POST(req: Request) {\n"
         "  // `text()` buffers, so read with a cap\n"
         "  const raw = await req.text()\n"
         "  // see `readCapped\n"
         "  return raw\n"
         "}\n",
-        # A brace inside a block comment must not close the body early.
         "export async function POST(req: Request) {\n"
         "  /* } */\n"
         "  return await req.json()\n"
@@ -592,5 +575,4 @@ def test_scan_code_masks_comments_but_not_comment_markers_in_strings():
 
     text = "a('//x'); // b'c\nd /* e`f */ g"
     code = "".join(ch for _, ch, masked in scan_code(text) if not masked)
-    # The closing quote is reported as code, as before.
     assert code == "a('); \nd  g"

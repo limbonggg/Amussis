@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json
 
-import pytest
 
 import amussis.engine._state.merge as merge_mod
 from amussis.engine._state.filtering import make_issue
@@ -52,8 +51,6 @@ def _scan_one() -> list[dict]:
 
 
 def _scan_two() -> list[dict]:
-    # a.py's two findings were edited away, one new finding appeared in dup.py,
-    # and billing/ left the scan scope.
     return [_issue("unused", "b.py", f"n{index}") for index in range(2)] + [
         _issue("dupes", "dup.py", "n0")
     ]
@@ -103,24 +100,16 @@ def _history_fingerprint(state: dict) -> str:
     return json.dumps(history, sort_keys=True, default=str)
 
 
-# ---------------------------------------------------------------------------
-# The acceptance fixture
-# ---------------------------------------------------------------------------
-
-
 def test_second_scan_names_exactly_the_three_movements():
     state = _two_scan_fixture()
     payload = state["scan_history"][-1]["score_attribution"]
     movers = {mover["detector"]: mover for mover in payload["top_movers"]}
 
     assert set(movers) == {"unused", "dupes", "cycles"}
-    # Two findings edited away: the score rises.
     assert movers["unused"]["direction"] == "up"
     assert movers["unused"]["effect"] > 0
-    # One finding appeared: the score falls.
     assert movers["dupes"]["direction"] == "down"
     assert movers["dupes"]["effect"] < 0
-    # The excluded directory raised the score through the denominator.
     assert movers["cycles"]["direction"] == "up"
     assert movers["cycles"]["kind"] == "scope"
 
@@ -133,7 +122,6 @@ def test_second_scan_names_exactly_the_three_movements():
     assert payload["denominator_movement"] == {
         "cycles": {"before": 20, "after": 12, "delta": -8}
     }
-    # The excluded findings left the failing set, but they are not progress.
     assert payload["failing_delta_by_detector"]["cycles"] == {
         "before": 3,
         "after": 0,
@@ -197,7 +185,6 @@ def test_reconciled_score_drops_a_stale_attribution():
     entry = state["scan_history"][-1]
     assert "score_attribution" in entry
 
-    # A disposition reconcile changes the score without a scan.
     state["objective_score"] = 88.8
     refresh_scan_history_scores(state)
 
@@ -240,11 +227,6 @@ def test_first_scan_records_no_attribution():
     assert len(state["scan_history"]) == 1
 
 
-# ---------------------------------------------------------------------------
-# Score invariance
-# ---------------------------------------------------------------------------
-
-
 def test_computed_scores_are_identical_with_and_without_attribution(monkeypatch):
     with_attribution = _two_scan_fixture()
 
@@ -265,14 +247,8 @@ def test_computed_scores_are_identical_with_and_without_attribution(monkeypatch)
     assert _history_fingerprint(with_attribution) == _history_fingerprint(
         without_attribution
     )
-    # The arms did differ: only one recorded a payload.
     assert with_attribution["scan_history"][-1]["score_attribution"] != {}
     assert without_attribution["scan_history"][-1]["score_attribution"] == {}
-
-
-# ---------------------------------------------------------------------------
-# Degenerate and edge inputs
-# ---------------------------------------------------------------------------
 
 
 def test_scans_without_potentials_or_items_do_not_crash():
@@ -282,9 +258,6 @@ def test_scans_without_potentials_or_items_do_not_crash():
 
     payload = state["scan_history"][-1]["score_attribution"]
 
-    # A state that never measured carries its persisted default (0.0), not the
-    # pure function's unscanned sentinel of 100: the payload must describe the
-    # numbers the entry beside it shows.
     assert payload["score_before"] == state["scan_history"][-2]["objective_score"]
     assert payload["score_after"] == state["objective_score"]
     assert payload["net_delta"] == 0.0
@@ -325,7 +298,6 @@ def test_narrowed_scan_scope_is_reported_as_scope_not_work():
     payload = state["scan_history"][-1]["score_attribution"]
 
     assert payload["score_after"] == state["objective_score"]
-    # a.py fell out of the compared scope; it was not resolved.
     assert payload["resolved_findings"] == 0
     assert payload["failing_delta_by_detector"]["unused"] == {
         "before": 2,
@@ -334,13 +306,8 @@ def test_narrowed_scan_scope_is_reported_as_scope_not_work():
     }
     assert payload["top_movers"][0]["kind"] == "scope"
     assert "left the scored population" in payload["top_movers"][0]["reason"]
-    # The record is still open in state: nothing claimed the work was done.
     assert state["work_items"][out_of_scope["id"]]["status"] == "open"
 
-
-# ---------------------------------------------------------------------------
-# A partial scan carries the dimensions it skipped
-# ---------------------------------------------------------------------------
 
 CARRY_POTENTIALS = {"unused": 20, "dupes": 100}
 CARRY_FAST_POTENTIALS = {"unused": 20}
@@ -388,8 +355,6 @@ def test_skip_slow_scan_reports_the_carried_pair(tmp_path):
     first, second = state["scan_history"][-2], state["scan_history"][-1]
     payload = second["score_attribution"]
 
-    # Non-vacuous fixture: the first scan measured Duplication below 100, and
-    # the fast scan carried it at the same aggregate.
     assert first["objective_score"] < 100.0
     assert state["dimension_scores"]["Duplication"]["status"] == "carried_forward"
     assert second["objective_score"] == first["objective_score"]
@@ -397,7 +362,6 @@ def test_skip_slow_scan_reports_the_carried_pair(tmp_path):
     assert payload["score_before"] == first["objective_score"]
     assert payload["score_after"] == second["objective_score"]
     assert payload["net_delta"] == 0.0
-    # A score that did not move has nothing to explain.
     assert payload["top_movers"] == []
 
 
@@ -424,15 +388,10 @@ def test_scan_after_carry_attributes_the_published_movement(tmp_path):
     assert payload["score_before"] == before
     assert payload["score_after"] == after
     assert payload["net_delta"] == round(after - before, 1)
-    # The carried row is still in the pool the pair was computed from.
     assert state["dimension_scores"]["Duplication"]["status"] == "carried_forward"
 
     movers = payload["top_movers"]
     assert [mover["detector"] for mover in movers] == ["unused"]
-    # Every mover effect is rounded to a whole point, so one point per mover is
-    # the tolerance the explanation must stay inside. The two fast scans carry
-    # the same `unused` potential, so no sample-weight drift competes with the
-    # projection here (weight drift is documented as a separate residual).
     assert abs(sum(mover["effect"] for mover in movers) - payload["net_delta"]) <= len(
         movers
     )

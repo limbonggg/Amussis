@@ -37,10 +37,6 @@ def test_smells_ast_legacy_exports_are_unavailable_on_package():
         _ = smells_ast_pkg._detect_dead_functions
 
 
-# ---------------------------------------------------------------------------
-# detect_ast_smells — registry dispatch
-# ---------------------------------------------------------------------------
-
 def test_detect_ast_smells_dispatches_node_and_tree_detectors() -> None:
     """One call must exercise both the node and the tree detector registries."""
     source = (
@@ -76,10 +72,6 @@ def test_detect_ast_smells_records_nothing_for_clean_source() -> None:
     assert counts == {}
 
 
-# ---------------------------------------------------------------------------
-# collect_module_constants + detect_duplicate_constants
-# ---------------------------------------------------------------------------
-
 def test_duplicate_constants_flags_both_sides_of_a_cross_file_copy() -> None:
     """The bug class: a copied constant is invisible to a single-file check."""
     constants: dict[tuple[str, str], list[tuple[str, int]]] = {}
@@ -103,10 +95,6 @@ def test_duplicate_constants_ignores_constants_defined_once() -> None:
 
     assert counts["duplicate_constant"] == []
 
-
-# ---------------------------------------------------------------------------
-# detect_star_import_no_all
-# ---------------------------------------------------------------------------
 
 def test_star_import_flags_a_target_module_without_all(tmp_path: Path) -> None:
     (tmp_path / "pkg").mkdir()
@@ -133,10 +121,6 @@ def test_star_import_accepts_a_target_module_that_declares_all(
 
     assert counts["star_import_no_all"] == []
 
-
-# ---------------------------------------------------------------------------
-# detect_vestigial_parameter
-# ---------------------------------------------------------------------------
 
 def test_vestigial_parameter_flags_a_parameter_marked_unused() -> None:
     lines = ["def f(old_arg):  # unused", "    return 1"]

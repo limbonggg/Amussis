@@ -65,8 +65,6 @@ def _write_payload(payload_file: Path) -> None:
 
 def _plan_with_protection(held_id: str, meta: object) -> dict:
     plan = empty_plan()
-    # ``has_living_plan`` needs one user-intent container; a real plan holds the
-    # held review issue here.
     plan["queue_order"] = [held_id]
     plan["epic_triage_meta"] = meta
     return plan
@@ -96,9 +94,7 @@ def _assert_refused_without_write(tmp_path: Path, plan: dict) -> None:
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _run_import(payload_file, state_file)
 
-    # The shared recovery instruction names the exact field to re-declare.
     assert "protected_review_issue_ids" in str(excinfo.value)
-    # Nothing was persisted, byte for byte, and the held issue is still open.
     assert state_file.read_bytes() == before
     persisted = state_mod.load_state(state_file)
     assert persisted["work_items"][held["id"]]["status"] == "open"
@@ -112,9 +108,6 @@ def test_import_refuses_on_corrupt_protection_record(tmp_path: Path) -> None:
     _assert_refused_without_write(tmp_path, plan)
 
 def test_import_refuses_on_top_level_corruption_marker(tmp_path: Path) -> None:
-    # The loader replaced the unreadable section with an object and left the
-    # top-level marker: the record is unknown even though ``epic_triage_meta``
-    # itself looks like a mapping.
     held = _held_issue()
     plan = _plan_with_protection(held["id"], {})
     plan[EPIC_TRIAGE_META_CORRUPT_KEY] = "list"
@@ -131,15 +124,11 @@ def test_import_preserves_held_issue_on_well_formed_record(tmp_path: Path) -> No
     _run_import(payload_file, state_file)
 
     persisted = state_mod.load_state(state_file)
-    # The import ran: the new issue landed.
     assert any(
         issue_id.endswith("::holistic::design_coherence::fresh")
         for issue_id in persisted["work_items"]
     )
-    # ...and the held issue was preserved instead of auto-resolved.
     assert persisted["work_items"][held["id"]]["status"] == "open"
-    # The post-import plan sync may add its own triage keys, so assert the
-    # record itself rather than the whole section.
     meta = load_plan(tmp_path / "plan.json")["epic_triage_meta"]
     assert meta["protected_review_issue_ids"] == [held["id"]]
 

@@ -29,9 +29,6 @@ from amussis.engine._scoring.policy.core import (
 )
 from amussis.engine.planning.render_sections import summary_lines
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _issue(
     fid: str,
@@ -107,10 +104,6 @@ def _plan_with_skipped() -> dict:
     return plan
 
 
-# ---------------------------------------------------------------------------
-# A1: Enum membership
-# ---------------------------------------------------------------------------
-
 class TestEnumMembership:
     def test_deferred_in_canonical(self):
         assert "deferred" in _CANONICAL_ISSUE_STATUSES
@@ -134,10 +127,6 @@ class TestEnumMembership:
         assert "all" in tokens
         assert "deferred" in tokens
 
-
-# ---------------------------------------------------------------------------
-# A2: Scoring policy
-# ---------------------------------------------------------------------------
 
 class TestScoringPolicy:
     def test_all_modes_include_deferred(self):
@@ -169,22 +158,14 @@ class TestVerifiedAutoResolution:
         assert not is_failure(issue, "strict")
 
     def test_excluded_file_resolution_does_not_fail_strict(self):
-        # The file left scan scope on an exclusion the operator set. Like a
-        # deleted file, no future scan can corroborate the finding and there is
-        # nothing a person could fix and attest — so it must stop being charged
-        # against a denominator that no longer contains the file.
         issue = {"status": "auto_resolved", "resolution_kind": "excluded"}
         assert not is_failure(issue, "strict")
 
     def test_inference_from_absence_still_fails_strict(self):
-        # The exemption is per-kind, not per-status: a finding that merely
-        # stopped appearing may have been hidden rather than fixed.
         issue = {"status": "auto_resolved", "resolution_kind": None}
         assert is_failure(issue, "strict")
 
     def test_an_unknown_kind_is_not_a_way_out(self):
-        # Only the kinds the merge sets itself are exempt, so a hand-edited
-        # state file cannot invent one.
         issue = {"status": "auto_resolved", "resolution_kind": "because_i_said_so"}
         assert is_failure(issue, "strict")
 
@@ -194,9 +175,6 @@ class TestVerifiedAutoResolution:
             assert is_failure(issue, "strict"), status
 
     def test_verified_strict_charges_unverified_absence(self):
-        # The old contract exempted `auto_resolved` outright, so a scan that
-        # fixed nothing raised the verified score above strict. A resolution
-        # the merge established directly is still exempt.
         assert is_failure({"status": "auto_resolved"}, "verified_strict")
         assert is_failure(
             {"status": "auto_resolved", "resolution_kind": None}, "verified_strict"
@@ -206,14 +184,9 @@ class TestVerifiedAutoResolution:
             assert not is_failure(issue, "verified_strict"), kind
 
     def test_missing_kind_behaves_as_before(self):
-        # State written by an older version has no `resolution_kind` at all.
         assert is_failure({"status": "auto_resolved"}, "strict")
         assert not is_failure({"status": "fixed"}, "strict")
 
-
-# ---------------------------------------------------------------------------
-# A3: Skip ↔ status mapping
-# ---------------------------------------------------------------------------
 
 class TestSkipStatusMapping:
     def test_temporary_maps_to_deferred(self):
@@ -227,10 +200,6 @@ class TestSkipStatusMapping:
             assert skip_kind_needs_state_reopen(kind), f"{kind} should need reopen"
 
 
-# ---------------------------------------------------------------------------
-# A4: Backlog reopens deferred issues
-# ---------------------------------------------------------------------------
-
 class TestBacklogReopensDeferred:
     def test_backlog_removes_from_plan(self):
         plan = _plan_with_skipped()
@@ -238,13 +207,6 @@ class TestBacklogReopensDeferred:
         assert "deferred_1" in removed
         assert "deferred_1" not in plan["skipped"]
 
-    # The actual state reopen happens in cmd_plan_backlog (app layer),
-    # which is tested via the full command flow.
-
-
-# ---------------------------------------------------------------------------
-# A6: Deferred issues NOT reopened on scan reappearance
-# ---------------------------------------------------------------------------
 
 class TestDeferredNotReopenedOnScan:
     def test_upsert_preserves_deferred(self):
@@ -254,29 +216,19 @@ class TestDeferredNotReopenedOnScan:
             "d1": {**_issue("d1", status="deferred"), "last_seen": "old"},
         }
         current = [
-            {**_issue("d1"), "status": "open"},  # scan sees it again
+            {**_issue("d1"), "status": "open"},
         ]
         upsert_issues(existing, current, [], "now", lang="python")
-        # Deferred issues should NOT be reopened
         assert existing["d1"]["status"] == "deferred"
 
-
-# ---------------------------------------------------------------------------
-# A7: Status icons
-# ---------------------------------------------------------------------------
 
 class TestStatusIcons:
     def test_render_deferred_icon(self):
         from amussis.base.enums import canonical_issue_status
 
-        # Verify canonical_issue_status handles the new values
         assert canonical_issue_status("deferred") == "deferred"
         assert canonical_issue_status("triaged_out") == "triaged_out"
 
-
-# ---------------------------------------------------------------------------
-# A8: Plan header and summary include deferred counts
-# ---------------------------------------------------------------------------
 
 class TestPlanReportingSurfaces:
     def test_summary_lines_counts_deferred(self):
@@ -291,9 +243,7 @@ class TestPlanReportingSurfaces:
         lines = summary_lines(stats)
         text = "\n".join(lines)
         assert "5 open" in text
-        # Total = 5+3+1+1+2+1 = 13
         assert "13 total" in text
-        # Addressed = 13 - 5(open) - 3(deferred) = 5
         assert "3 deferred" in text
 
     def test_summary_lines_no_deferred_note_when_zero(self):
@@ -302,10 +252,6 @@ class TestPlanReportingSurfaces:
         text = "\n".join(lines)
         assert "deferred" not in text
 
-
-# ---------------------------------------------------------------------------
-# A9: Data migration via reconcile
-# ---------------------------------------------------------------------------
 
 class TestReconcileDataMigration:
     def test_reconcile_syncs_open_skipped_to_deferred(self):
@@ -317,9 +263,9 @@ class TestReconcileDataMigration:
         }
         state = {
             "issues": {
-                "a": _issue("a", status="open"),  # should become deferred
-                "b": _issue("b", status="open"),  # should become triaged_out
-                "c": _issue("c", status="open"),  # not in skipped, stays open
+                "a": _issue("a", status="open"),
+                "b": _issue("b", status="open"),
+                "c": _issue("c", status="open"),
             },
             "scan_count": 5,
         }
@@ -335,7 +281,7 @@ class TestReconcileDataMigration:
         }
         state = {
             "issues": {
-                "a": _issue("a", status="deferred"),  # already correct
+                "a": _issue("a", status="deferred"),
             },
             "scan_count": 5,
         }
@@ -356,17 +302,12 @@ class TestReconcileDataMigration:
             "issues": {
                 "a": _issue("a", status="deferred"),
             },
-            "scan_count": 5,  # 3+2=5, should resurface
+            "scan_count": 5,
         }
         result = reconcile_plan_after_scan(plan, state)
         assert "a" in result.resurfaced
-        # State should be reopened from deferred back to open
         assert state["work_items"]["a"]["status"] == "open"
 
-
-# ---------------------------------------------------------------------------
-# B2: Historical focus grouping
-# ---------------------------------------------------------------------------
 
 class TestHistoricalFocusGrouping:
     def test_groups_by_status(self):
@@ -404,10 +345,6 @@ class TestHistoricalFocusGrouping:
         assert render_historical_focus({"historical_issue_focus": {"selected_count": 0}}) == ""
 
 
-# ---------------------------------------------------------------------------
-# B3: Dimension deferral context
-# ---------------------------------------------------------------------------
-
 class TestDimensionDeferralContext:
     def test_renders_deferral_cycles(self):
         from amussis.app.commands.review.prompt_sections import (
@@ -433,28 +370,21 @@ class TestDimensionDeferralContext:
         assert render_dimension_deferral_context({"subjective_defer_meta": {}}) == ""
 
 
-# ---------------------------------------------------------------------------
-# Unskip roundtrip: temporary skip → deferred → unskip → open
-# ---------------------------------------------------------------------------
-
 class TestFullLifecycleRoundtrip:
     def test_skip_unskip_roundtrip_with_state(self):
         """Full lifecycle: skip temporary → state deferred → unskip → need reopen."""
         plan = empty_plan()
         plan["queue_order"] = ["a", "b"]
 
-        # Skip a as temporary
         skip_items(plan, ["a"], kind="temporary", reason="waiting")
         assert "a" in plan["skipped"]
         assert plan["skipped"]["a"]["kind"] == "temporary"
 
-        # skip_kind_state_status tells the caller to set state to "deferred"
         assert skip_kind_state_status("temporary") == "deferred"
 
-        # Unskip
         count, need_reopen, protected = unskip_items(plan, ["a"])
         assert count == 1
-        assert "a" in need_reopen  # caller must reopen state from deferred→open
+        assert "a" in need_reopen
         assert "a" in plan["queue_order"]
 
     def test_triaged_out_unskip_roundtrip(self):
@@ -466,10 +396,8 @@ class TestFullLifecycleRoundtrip:
         assert "x" in plan["skipped"]
         assert plan["skipped"]["x"]["kind"] == "triaged_out"
 
-        # skip_kind_state_status tells the caller to set state to "triaged_out"
         assert skip_kind_state_status("triaged_out") == "triaged_out"
 
-        # Unskip
         count, need_reopen, _ = unskip_items(plan, ["x"])
         assert count == 1
         assert "x" in need_reopen

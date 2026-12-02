@@ -99,11 +99,6 @@ def _run_with_seeds(script: str, fixture_root: Path) -> list[tuple[str, object]]
     return outputs
 
 
-# ---------------------------------------------------------------------------
-# P1: test_coverage/discovery.py — the reported subset, not just its order
-# ---------------------------------------------------------------------------
-
-
 def test_no_tests_selection_is_the_capped_loc_then_path_order(tmp_path) -> None:
     """60 equal-sized files, cap 50: the 50 smallest paths are reported.
 
@@ -118,9 +113,6 @@ def test_no_tests_selection_is_the_capped_loc_then_path_order(tmp_path) -> None:
         _DescendingSet(files), graph, "python"
     )
 
-    # 50 per-file entries, then one tail-charging rollup on the stable
-    # always-in-scope ``"."`` anchor (``Path(".").name`` is empty); the
-    # tail's largest module is kept in ``tail_anchor``.
     assert len(issues) == discovery_mod._MAX_NO_TESTS_ENTRIES + 1
     assert [Path(issue["file"]).name for issue in issues] == [*names[:50], ""]
     assert issues[-1]["file"] == "."
@@ -158,7 +150,6 @@ def test_no_tests_selection_is_stable_across_hash_seeds(tmp_path) -> None:
     outputs = _run_with_seeds(script, tmp_path)
 
     assert len({json.dumps(payload) for _seed, payload in outputs}) == 1, outputs
-    # The 51st entry is the rollup; ``Path(".").name`` prints as "".
     assert outputs[0][1] == [*[f"mod_{i:02d}.py" for i in range(50)], ""]
 
 
@@ -175,16 +166,6 @@ def test_no_tests_issue_set_is_unchanged_by_size_for_distinct_locs(tmp_path) -> 
     assert {issue["file"] for issue in issues} == files
     assert [issue["detail"]["loc"] for issue in issues] == [200, 50, 10]
 
-
-# ---------------------------------------------------------------------------
-# P1 (primary path): _issue_generation.generate_issues
-#
-# ``_no_tests_issues`` only runs when a repo has *no* tests at all. Every repo
-# that has tests goes through ``generate_issues``, which iterated the
-# ``scorable`` set and returned the entries unsorted; issue order becomes
-# ``state.json`` key insertion order because persistence writes the document
-# without ``sort_keys``.
-# ---------------------------------------------------------------------------
 
 _PY_PROD_BODY = "\n".join(["def f(x):"] + ["    return x + 1"] * 20) + "\n"
 
@@ -276,14 +257,7 @@ def test_primary_path_order_is_stable_across_hash_seeds(tmp_path) -> None:
 
     assert len({json.dumps(payload) for _seed, payload in outputs}) == 1, outputs
     reported = outputs[0][1]
-    # ``mod_a`` is directly tested by ``tests/test_mod_a.py``, so it is not an
-    # untested module; the other five are, in path order.
     assert reported == [f"mod_{letter}.py" for letter in "bcdef"]
-
-
-# ---------------------------------------------------------------------------
-# P2/P3: naming.py — majority tie and outlier truncation
-# ---------------------------------------------------------------------------
 
 
 def _naming_names(kebab: int, pascal: int) -> list[str]:
@@ -422,11 +396,6 @@ def test_naming_entry_order_ties_break_on_directory_then_minority(
     assert {entry["minority_count"] for entry in entries} == {6}
 
 
-# ---------------------------------------------------------------------------
-# P4: latent single-key sorts
-# ---------------------------------------------------------------------------
-
-
 def test_large_files_equal_size_order_by_path(tmp_path) -> None:
     later = _write_lines(tmp_path / "b_big.py", 600)
     earlier = _write_lines(tmp_path / "a_big.py", 600)
@@ -536,8 +505,6 @@ def test_gods_same_name_redefinition_orders_by_declaration_line() -> None:
     forward, _ = detect_gods([later, earlier], rules)
     backward, _ = detect_gods([earlier, later], rules)
 
-    # The classes are distinguishable by method count, so the reported order is
-    # observable. Pre-fix the tie followed input order and these differed.
     assert [entry["reasons"] for entry in forward] == [
         entry["reasons"] for entry in backward
     ]
@@ -568,11 +535,6 @@ def test_flat_dir_entries_tie_break_on_directory() -> None:
     assert {item["directory"] for item in ordered} == {
         item["directory"] for item in entries
     }
-
-
-# ---------------------------------------------------------------------------
-# dupes.py — pair orientation, representative choice, entry order
-# ---------------------------------------------------------------------------
 
 
 def _make_fn(

@@ -23,7 +23,7 @@ class Status(enum.StrEnum):
     AUTO_RESOLVED = "auto_resolved"
     DEFERRED = "deferred"
     TRIAGED_OUT = "triaged_out"
-    RESOLVED = "resolved"  # Legacy on-disk value; migrated to FIXED on load.
+    RESOLVED = "resolved"
 
 
 _CANONICAL_ISSUE_STATUSES = frozenset(

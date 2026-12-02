@@ -7,8 +7,6 @@ from amussis.engine.detectors.base import (
     GodRule,
 )
 
-# ── FunctionInfo ─────────────────────────────────────────────
-
 
 def test_function_info_required_fields():
     """FunctionInfo populates required fields correctly."""
@@ -51,9 +49,6 @@ def test_function_info_params_isolation():
     fi2 = FunctionInfo(name="b", file="b.py", line=1, end_line=2, loc=1, body="")
     fi1.params.append("x")
     assert fi2.params == []
-
-
-# ── ClassInfo ────────────────────────────────────────────────
 
 
 def test_class_info_required_fields():
@@ -109,9 +104,6 @@ def test_class_info_list_isolation():
     assert c2.base_classes == []
 
 
-# ── ComplexitySignal ─────────────────────────────────────────
-
-
 def test_complexity_signal_pattern_based():
     """ComplexitySignal with a regex pattern."""
     cs = ComplexitySignal(
@@ -146,9 +138,6 @@ def test_complexity_signal_defaults():
     assert cs.threshold == 0
     assert cs.pattern is None
     assert cs.compute is None
-
-
-# ── GodRule ──────────────────────────────────────────────────
 
 
 def test_god_rule_construction():

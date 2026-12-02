@@ -72,10 +72,8 @@ def _resolve_import(
 
 def build_dep_graph(
     path: Path,
-    roslyn_cmd: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build Dart dependency graph from import/export/part directives."""
-    del roslyn_cmd
     files = find_dart_files(path)
     abs_files = [str(Path(resolve_path(filepath)).resolve()) for filepath in files]
     graph = {filepath: {"imports": set(), "importers": set()} for filepath in abs_files}
@@ -90,7 +88,6 @@ def build_dep_graph(
         try:
             content = Path(filepath).read_text(errors="replace")
         except OSError as exc:
-            # Preserve context for troubleshooting while skipping unreadable files.
             _ = (filepath, exc)
             continue
         source_file = Path(filepath)

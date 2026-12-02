@@ -73,9 +73,6 @@ def _plan(*issues: dict, clusters: dict | None = None) -> dict:
     return plan
 
 
-# ── 29: unknown cluster names are refused ─────────────────────────
-
-
 def test_next_unknown_cluster_raises_usage_error() -> None:
     issues = [_issue(f"smells::src/{name}.py::x") for name in "abc"]
     plan = _plan(*issues)
@@ -97,8 +94,6 @@ def test_plan_queue_unknown_cluster_raises_usage_error(monkeypatch, capsys) -> N
     monkeypatch.setattr(queue_render_mod, "command_runtime", lambda _a: SimpleNamespace(state={}, config={}))
     monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
-    # The banner prints to stdout in production; make the stub honest so the
-    # test fails if validation ever moves back below it.
     monkeypatch.setattr(
         queue_render_mod, "print_triage_guardrail_info", lambda **_kw: print("BANNER")
     )
@@ -181,9 +176,6 @@ def test_plan_queue_focus_line_names_the_applied_filter(monkeypatch, capsys) -> 
     assert "Focus: c1" not in out
 
 
-# ── 29: an existing-but-empty cluster keeps its empty message ──────
-
-
 def test_next_existing_empty_cluster_keeps_empty_message(capsys) -> None:
     issues = [_issue(f"smells::src/{name}.py::x") for name in "abc"]
     plan = _plan(*issues, clusters={"empty": {"issue_ids": []}})
@@ -203,9 +195,6 @@ def test_next_existing_empty_cluster_keeps_empty_message(capsys) -> None:
     assert written[0]["items"] == []
 
 
-# ── 35b: the empty view names the remedy matching the filter ──────
-
-
 @pytest.mark.parametrize(
     ("cluster", "from_arg", "expected"),
     [
@@ -216,8 +205,6 @@ def test_next_existing_empty_cluster_keeps_empty_message(capsys) -> None:
 def test_empty_cluster_remedy_matches_filter_source(
     capsys, cluster: str, from_arg: bool, expected: str
 ) -> None:
-    # The cluster exists but its only member is already fixed, so the open
-    # queue has nothing in it -- the "exists but empty" view.
     issues = [
         _issue(f"smells::src/{name}.py::x", status=status)
         for name, status in (("a", "fixed"), ("b", "open"))
@@ -240,9 +227,6 @@ def test_empty_cluster_remedy_matches_filter_source(
     assert expected in out
 
 
-# ── 35c: total is pre-truncation, shown_total is the page ──────────
-
-
 def test_next_json_total_is_pre_truncation_size(capsys) -> None:
     issues = [_issue(f"smells::src/{name}.py::x") for name in "abcde"]
     plan = _plan(*issues)
@@ -262,9 +246,6 @@ def test_next_json_total_is_pre_truncation_size(capsys) -> None:
     assert written[0]["queue"]["total"] == 5
     assert written[0]["queue"]["shown_total"] == 1
     assert "1 of 5" in out
-
-
-# ── 35a: positions agree with the emitted (collapsed) order ───────
 
 
 def test_collapsed_cluster_positions_match_emitted_order() -> None:
@@ -353,8 +334,6 @@ def test_focused_cluster_header_counts_the_cluster_not_the_queue(
     )
     out = capsys.readouterr().out
     assert expected_header in out
-    # Neither the pagination header nor the breakdown headline may report the
-    # whole-queue count inside a focused view.
     assert "of 9" not in out
     assert "Queue: 9 items" not in out
     assert "Queue: 5 items (5 planned)" in out

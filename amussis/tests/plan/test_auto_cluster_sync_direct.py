@@ -184,7 +184,6 @@ def test_sync_subjective_clusters_no_eviction_when_objective_exists() -> None:
         policy=policy,
     )
 
-    # Under-target IDs remain in queue — sync_stale is the authority on eviction
     assert "subjective::architecture" in plan["queue_order"]
     assert "subjective::api_surface" in plan["queue_order"]
     assert "unused::x" in plan["queue_order"]
@@ -198,7 +197,7 @@ def test_sync_stale_escalates_after_repeated_defers() -> None:
 
     plan = empty_plan()
     plan["queue_order"] = ["unused::x"]
-    plan["plan_start_scores"] = {"strict": 50.0}  # mid-cycle
+    plan["plan_start_scores"] = {"strict": 50.0}
 
     issues = {"unused::x": _unused_issue("unused::x")}
     policy = SubjectiveVisibility(
@@ -229,7 +228,6 @@ def test_sync_stale_escalates_after_repeated_defers() -> None:
         },
     }
 
-    # Defer 1
     sync_subjective_dimensions(plan, state, policy=policy)
     assert plan["subjective_defer_meta"]["defer_count"] == 1
     assert plan["subjective_defer_meta"]["deferred_review_ids"] == [
@@ -242,14 +240,12 @@ def test_sync_stale_escalates_after_repeated_defers() -> None:
     assert "force_visible_ids" not in plan["subjective_defer_meta"]
     assert plan["queue_order"] == ["subjective::architecture", "unused::x"]
 
-    # Defer 2
     state["scan_count"] = 2
     state["last_scan"] = "2026-03-02T00:00:00+00:00"
     sync_subjective_dimensions(plan, state, policy=policy)
     assert plan["subjective_defer_meta"]["defer_count"] == 2
     assert plan["queue_order"] == ["subjective::architecture", "unused::x"]
 
-    # Defer 3 → escalation
     state["scan_count"] = 3
     state["last_scan"] = "2026-03-03T00:00:00+00:00"
     sync_subjective_dimensions(plan, state, policy=policy)

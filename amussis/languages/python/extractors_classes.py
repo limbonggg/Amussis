@@ -164,7 +164,6 @@ def _extract_init_attributes(
             ):
                 continue
             indent = len(line) - len(line.lstrip())
-            # Count only class-body attribute annotations, not nested blocks.
             if indent != class_indent + 4:
                 continue
             match = class_field_re.match(stripped)

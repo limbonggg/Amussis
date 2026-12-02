@@ -9,11 +9,6 @@ from amussis.base.text_utils import strip_c_style_comments
 from amussis.languages.typescript.syntax.scanner import scan_code
 
 
-# ---------------------------------------------------------------------------
-# Data types
-# ---------------------------------------------------------------------------
-
-
 class _FileContext(NamedTuple):
     """Per-file data bundle passed to all smell detectors."""
 
@@ -21,11 +16,6 @@ class _FileContext(NamedTuple):
     content: str
     lines: list[str]
     line_state: dict[int, str]
-
-
-# ---------------------------------------------------------------------------
-# Comment / string helpers
-# ---------------------------------------------------------------------------
 
 
 def _strip_ts_comments(text: str) -> str:
@@ -65,11 +55,6 @@ def _ts_match_is_in_string(line: str, match_start: int) -> bool:
         i += 1
 
     return False
-
-
-# ---------------------------------------------------------------------------
-# Block parsing helpers (formerly _smell_helpers_blocks.py)
-# ---------------------------------------------------------------------------
 
 
 def _track_brace_body(
@@ -156,11 +141,6 @@ def _code_text(text: str) -> str:
         prev_code_idx = i
         prev_code_ch = ch
     return "".join(out)
-
-
-# ---------------------------------------------------------------------------
-# Line-state scanners (formerly _smell_helpers_line_state.py)
-# ---------------------------------------------------------------------------
 
 
 def _scan_template_content(

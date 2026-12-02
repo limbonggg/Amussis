@@ -79,9 +79,6 @@ def test_gate_preserves_explicit_override(capsys):
     ("selected", "assessed", "issue_dims", "missing_selected", "unscored_selected"),
     [
         (["naming_quality"], ["naming_quality"], [], [], []),
-        # A selected dimension the scored set does not contain is reported as
-        # unscored telemetry, not a demanded assessment: the import validator
-        # would refuse it, so the gate must not count it against coverage.
         (["custom_dimension"], [], [], [], ["custom_dimension"]),
         (["logic_clarity"], [], ["logic_clarity"], ["logic_clarity"], []),
     ],
@@ -122,9 +119,7 @@ def test_merge_separates_global_notice_from_selected_assessment_coverage(
 
 
 _PIPELINE_CASES = [
-    # Explicit one-dimension review is complete even with other scored dimensions.
     (["naming_quality"], ["naming_quality"], [0], False, True),
-    # A complete full packet passes; an incomplete one remains blocked.
     (
         ["naming_quality", "logic_clarity"],
         ["naming_quality", "logic_clarity"],
@@ -133,10 +128,8 @@ _PIPELINE_CASES = [
         True,
     ),
     (["naming_quality", "logic_clarity"], ["naming_quality"], [0, 1], False, False),
-    # A selected batch slice requires assessments for its own dimensions.
     (["naming_quality", "logic_clarity"], ["naming_quality"], [0], False, True),
     (["naming_quality", "logic_clarity"], ["naming_quality"], [0], True, True),
-    # One-batch slice whose assessments cover exactly that slice passes.
     (
         ["naming_quality", "logic_clarity"],
         ["naming_quality", "logic_clarity"],
@@ -144,9 +137,6 @@ _PIPELINE_CASES = [
         False,
         True,
     ),
-    # Selected non-default dimensions require assessments too. custom_dimension
-    # is treated as an override-added scored dimension in this fixture (it is
-    # added to the scored set below), so the gate demands its assessment.
     (["custom_dimension"], [], [0], False, False),
     (["custom_dimension"], ["custom_dimension"], [0], False, True),
 ]
@@ -280,6 +270,5 @@ def test_live_and_replay_enforce_the_same_packet_contract(
             run()
         assert imports == []
         assert policies == []
-    # Both outcomes retain a replayable merged artifact and unchanged packet bytes.
     assert (tmp_path / "holistic_issues_merged.json").is_file()
     assert json.loads(blind.read_text()) == packet

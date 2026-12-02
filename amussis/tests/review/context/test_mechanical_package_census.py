@@ -52,7 +52,6 @@ class TestBuildPackageSizeCensus:
         assert result[1]["package"] == "small"
 
     def test_disproportionate_flag(self):
-        # 80% / 20% split — both are >15%
         by_file = {
             "big/a.py": [_issue(file="big/a.py", detail={"loc": 800})],
             "small/b.py": [_issue(file="small/b.py", detail={"loc": 200})],
@@ -65,7 +64,6 @@ class TestBuildPackageSizeCensus:
         assert by_pkg["small"]["disproportionate"] is True
 
     def test_balanced_packages_not_disproportionate(self):
-        # 7 equal packages → each ~14.3% → none >15%
         by_file = {}
         for i in range(7):
             key = f"pkg{i}/mod.py"
@@ -79,7 +77,7 @@ class TestBuildPackageSizeCensus:
         }
         result = _build_package_size_census(by_file)
         assert len(result) == 1
-        assert result[0]["loc"] == 1  # fallback minimum
+        assert result[0]["loc"] == 1
 
     def test_empty_by_file(self):
         assert _build_package_size_census({}) == []

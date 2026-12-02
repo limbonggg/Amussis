@@ -13,7 +13,7 @@ from amussis.app.commands.resolve.plan_load import (
 from amussis.app.commands.resolve.queue_guard import _check_queue_order_guard
 from amussis.app.commands.review import preflight
 from amussis.base.exception_sets import CommandError
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
@@ -154,9 +154,6 @@ def test_ready_cluster_is_executable_while_rerun_remains_blocked(
         error_kind=None,
         warning_state=DegradedPlanWarningState(),
     )
-    # The second member belongs to the front cluster, although it is not the
-    # first exact issue in the raw persisted queue. This exercises real guard
-    # selection rather than its first-exact-issue shortcut.
     assert (
         _check_queue_order_guard(state, [b["id"]], "fixed", plan_access=access) is False
     )
@@ -281,13 +278,10 @@ def test_pending_triage_keeps_unqueued_findings_out_of_execution(
     plan["queue_order"].insert(0, "triage::observe")
     ctx = _context(monkeypatch, state, plan)
     execution_ids = [item["id"] for item in ctx.snapshot.execution_items]
-    # Queued findings are executable (defect-2), but the pending triage gate
-    # itself stays phase-gated: it is served only in the triage phase.
     assert a["id"] in execution_ids
     assert b["id"] in execution_ids
     assert unqueued["id"] not in execution_ids
     assert "triage::observe" not in execution_ids
-    # Unready findings retain the existing assessment/triage priority policy.
     assert ctx.snapshot.phase == "assessment"
     assert (
         _resolve_reconcile_display_phase(
@@ -337,10 +331,6 @@ def test_initial_review_retains_priority_over_ready_blockers(
     }
     ctx = _context(monkeypatch, state, plan)
     assert ctx.snapshot.phase == "review_initial"
-    # Initial review wins the phase and its item sorts first through ranking;
-    # queued findings and the queued dimension are served too. The unclassified
-    # queued objective stays behind the completed-triage board gate — that gate
-    # predates the import reconciliation fix and is not that bug.
     served = {item["id"] for item in ctx.snapshot.execution_items}
     assert "subjective::logic_clarity" in served
     assert {a["id"], b["id"]} <= served
@@ -372,16 +362,9 @@ def test_new_pending_triage_keeps_queued_objective_work_served(
     plan["epic_triage_meta"]["triaged_ids"] = []
     ctx = _context(monkeypatch, state, plan)
     execution_ids = [item["id"] for item in ctx.snapshot.execution_items]
-    # The queued objective and the queued review finding are served (the
-    # board gate cannot hide them behind a past handoff). The queued
-    # triage::observe gate is a phase transition, not work: it is served
-    # only in its own phase, so it stays out of execution here.
     assert strategy["id"] in execution_ids
     assert a["id"] in execution_ids
     assert "triage::observe" not in execution_ids
-    # The past triage is not a current handoff (its ids were cleared and a new
-    # triage is queued), so assessment still owns the phase — mirroring
-    # ``_resolve_reconcile_display_phase``.
     assert ctx.snapshot.phase == "assessment"
 
 

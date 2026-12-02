@@ -244,9 +244,6 @@ def _public_config(config: dict) -> dict:
 def write_query(data: dict, *, query_file: Path) -> OutputResult:
     """Write structured query payloads with config context and graceful fallback."""
     payload = dict(data)
-    # query.json lands inside the scanned tree. Sanitise whatever config it is
-    # handed rather than trusting the caller: the review path ships its own
-    # pre-populated "config", which previously bypassed this guard entirely.
     if isinstance(payload.get("config"), dict):
         payload["config"] = _public_config(payload["config"])
     elif "config" not in payload:

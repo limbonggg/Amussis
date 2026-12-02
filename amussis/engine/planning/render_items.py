@@ -9,7 +9,6 @@ from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine.planning.queue_policy import build_execution_queue
 from amussis.engine.planning.types import PlanState
 
-# Backward-compatible test seam for plan-item queue building.
 build_work_queue = build_execution_queue
 
 

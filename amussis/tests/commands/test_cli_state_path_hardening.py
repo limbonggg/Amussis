@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from amussis import cli as cli_mod
+from amussis.app.commands.helpers import state_tree_containment
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import EXIT_BLOCKED, UntrustedStateDirectoryError
 from amussis.engine._state.schema import empty_state
@@ -142,7 +143,6 @@ def test_alias_prefix_state_spelling_cannot_escape_the_scanned_root(
 
     def write_capable_handler(_args) -> None:
         observed_roots.append(get_project_root())
-        # Stands in for the scan write phase this escape actually reached.
         (victim / ".amussis" / "progression.jsonl").write_text(
             "escaped\n", encoding="utf-8"
         )
@@ -1036,13 +1036,6 @@ def test_state_path_predicates_fail_closed_on_a_symlink_loop(tmp_path: Path) -> 
     assert is_addressable_state_path(loop) is False
 
 
-# --- Bounded state-containment verification -------------------------------
-#
-# Budgets are module constants, so a test can lower them instead of building
-# 100,000 real entries.  ``raising=False`` keeps the baseline red behavioral
-# (missing budget enforcement) instead of failing on a missing attribute.
-
-
 class _ScandirEntries:
     """A ``with``-able iterable over real ``os.scandir`` entries.
 
@@ -1138,7 +1131,7 @@ def _budget_reason(kind: str) -> str:
     attribute, label = _BUDGET_REASON[kind]
     return (
         f"it exceeds the state verification {label} budget of "
-        f"{getattr(cli_mod, attribute)}"
+        f"{getattr(state_tree_containment, attribute)}"
     )
 
 
@@ -1159,9 +1152,9 @@ def _point_cli_at(monkeypatch: pytest.MonkeyPatch, project: Path) -> None:
 
 
 def _patch_small_walk_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 8, raising=False)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 16, raising=False)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 1000, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 8, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 16, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 1000, raising=False)
 
 
 def test_state_walk_budgets_are_the_frozen_values() -> None:
@@ -1170,9 +1163,9 @@ def test_state_walk_budgets_are_the_frozen_values() -> None:
     Kills a mutation that raises, lowers, or renames one of the three numbers
     the refusal and the README name.
     """
-    assert cli_mod._STATE_WALK_MAX_DEPTH == 32
-    assert cli_mod._STATE_WALK_MAX_DIRS == 4096
-    assert cli_mod._STATE_WALK_MAX_ENTRIES == 100_000
+    assert state_tree_containment._STATE_WALK_MAX_DEPTH == 32
+    assert state_tree_containment._STATE_WALK_MAX_DIRS == 4096
+    assert state_tree_containment._STATE_WALK_MAX_ENTRIES == 100_000
 
 
 def test_directory_budget_refuses_the_third_unique_directory(
@@ -1189,7 +1182,7 @@ def test_directory_budget_refuses_the_third_unique_directory(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=False)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1213,7 +1206,7 @@ def test_directory_budget_allows_the_start_and_one_more_directory(
     """Two unique directories fit a budget of two; the handler still runs."""
     project = tmp_path / "project"
     (project / ".amussis" / "a").mkdir(parents=True)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DIRS", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DIRS", 2, raising=False)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1234,7 +1227,7 @@ def test_depth_budget_refuses_the_third_level_directory(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b" / "c").mkdir(parents=True)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1261,7 +1254,7 @@ def test_depth_budget_allows_a_depth_two_tree(
     """
     project = tmp_path / "project"
     (project / ".amussis" / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_DEPTH", 2, raising=False)
     ran = _install_status_handler(monkeypatch)
     _point_cli_at(monkeypatch, project)
 
@@ -1284,16 +1277,16 @@ def test_top_level_entry_budget_allows_two_and_refuses_the_third(
     state_dir.mkdir(parents=True)
     for name in ("a.txt", "b.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
 
-    cli_mod._refuse_untrusted_state_top_level(project)
+    state_tree_containment.refuse_untrusted_state_top_level(project)
 
     for name in ("c.txt", "d.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
     _cap_scandir(monkeypatch, state_dir, cap=3)
 
     with pytest.raises(UntrustedStateDirectoryError) as excinfo:
-        cli_mod._refuse_untrusted_state_top_level(project)
+        state_tree_containment.refuse_untrusted_state_top_level(project)
 
     assert excinfo.value.exit_code == EXIT_BLOCKED
     assert excinfo.value.code == "blocked"
@@ -1318,16 +1311,16 @@ def test_nested_entry_budget_allows_two_and_refuses_the_third(
     state_dir.mkdir(parents=True)
     for name in ("a.txt", "b.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
-    monkeypatch.setattr(cli_mod, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
+    monkeypatch.setattr(state_tree_containment, "_STATE_WALK_MAX_ENTRIES", 2, raising=False)
 
-    cli_mod._refuse_nested_state_entries(project)
+    state_tree_containment.refuse_nested_state_entries(project)
 
     for name in ("c.txt", "d.txt"):
         (state_dir / name).write_text("x", encoding="utf-8")
     _cap_scandir(monkeypatch, state_dir, cap=3)
 
     with pytest.raises(UntrustedStateDirectoryError) as excinfo:
-        cli_mod._refuse_nested_state_entries(project)
+        state_tree_containment.refuse_nested_state_entries(project)
 
     assert excinfo.value.exit_code == EXIT_BLOCKED
     assert excinfo.value.code == "blocked"
@@ -1708,7 +1701,7 @@ def test_partially_resolved_symlink_loop_is_refused_by_the_link_resolver(
     monkeypatch.setattr(Path, "resolve", resolve_with_partial_loop)
 
     with pytest.raises(UntrustedStateDirectoryError) as excinfo:
-        cli_mod._resolve_state_link(state_file, root=project)
+        state_tree_containment._resolve_state_link(state_file, root=project)
 
     assert excinfo.value.exit_code == EXIT_BLOCKED
     assert "symlink loop or cannot be resolved" in str(excinfo.value)

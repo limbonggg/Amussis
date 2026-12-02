@@ -344,16 +344,16 @@ def test_enrich_checks_helpers_cover_main_signals(tmp_path) -> None:
         "issues": {"review::a.py::2": {"status": "wontfix"}},
     }
 
-    assert enrich_checks_mod._underspecified_steps(plan) == [("manual", 1, 3)]
-    assert enrich_checks_mod._steps_without_effort(plan) == [("manual", 2, 3)]
-    assert enrich_checks_mod._steps_missing_issue_refs(plan) == [("manual", 1, 3)]
-    assert enrich_checks_mod._clusters_with_high_step_ratio(plan) == []
+    assert enrich_checks_mod.underspecified_steps(plan) == [("manual", 1, 3)]
+    assert enrich_checks_mod.steps_without_effort(plan) == [("manual", 2, 3)]
+    assert enrich_checks_mod.steps_missing_issue_refs(plan) == [("manual", 1, 3)]
+    assert enrich_checks_mod.clusters_with_high_step_ratio(plan) == []
 
-    bad_paths = enrich_checks_mod._steps_with_bad_paths(plan, tmp_path)
+    bad_paths = enrich_checks_mod.steps_with_bad_paths(plan, tmp_path)
     assert bad_paths
-    vague = enrich_checks_mod._steps_with_vague_detail(plan, tmp_path)
+    vague = enrich_checks_mod.steps_with_vague_detail(plan, tmp_path)
     assert vague
-    stale_refs = enrich_checks_mod._steps_referencing_skipped_issues(plan)
+    stale_refs = enrich_checks_mod.steps_referencing_skipped_issues(plan)
     assert stale_refs == [("manual", 3, ["review::a.py::2"])]
 
 
@@ -699,8 +699,6 @@ def test_confirm_organize_passes_state_to_enrichment_gate(monkeypatch, capsys) -
         command_runtime=lambda _args: SimpleNamespace(state=state),
     )
 
-    # No attestation was passed, so the shared confirmation refuses exit 2 —
-    # after the enrichment gate has already run with the live state.
     with pytest.raises(TriageValidationError) as excinfo:
         confirmations_organize_mod.confirm_organize(
             argparse.Namespace(),
@@ -724,32 +722,32 @@ def test_confirmation_pipeline_structures_enrich_level_results(monkeypatch) -> N
 
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_underspecified_steps",
+        "underspecified_steps",
         lambda _plan: [("cluster-a", 2, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_with_bad_paths",
+        "steps_with_bad_paths",
         lambda _plan, _root: [("cluster-a", 1, ["src/missing.py"])],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_without_effort",
+        "steps_without_effort",
         lambda _plan: [("cluster-a", 1, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_missing_issue_refs",
+        "steps_missing_issue_refs",
         lambda _plan: [("cluster-a", 3, 4)],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_with_vague_detail",
+        "steps_with_vague_detail",
         lambda _plan, _root: [("cluster-a", 2, "Fix")],
     )
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_referencing_skipped_issues",
+        "steps_referencing_skipped_issues",
         lambda _plan: [("cluster-a", 2, ["review::a.py::id1"])],
     )
     monkeypatch.setattr("amussis.base.discovery.paths.get_project_root", lambda: Path("."))
@@ -774,14 +772,14 @@ def test_confirmation_pipeline_structures_enrich_level_results(monkeypatch) -> N
 def test_confirmation_pipeline_can_skip_stale_issue_ref_warnings(monkeypatch) -> None:
     import amussis.engine._plan.triage.validation.enrich_quality as enrich_quality_mod
 
-    monkeypatch.setattr(enrich_quality_mod, "_underspecified_steps", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_with_bad_paths", lambda _plan, _root: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_without_effort", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_missing_issue_refs", lambda _plan: [])
-    monkeypatch.setattr(enrich_quality_mod, "_steps_with_vague_detail", lambda _plan, _root: [])
+    monkeypatch.setattr(enrich_quality_mod, "underspecified_steps", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_with_bad_paths", lambda _plan, _root: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_without_effort", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_missing_issue_refs", lambda _plan: [])
+    monkeypatch.setattr(enrich_quality_mod, "steps_with_vague_detail", lambda _plan, _root: [])
     monkeypatch.setattr(
         enrich_quality_mod,
-        "_steps_referencing_skipped_issues",
+        "steps_referencing_skipped_issues",
         lambda _plan: [("cluster-a", 1, ["review::a.py::id1"])],
     )
     monkeypatch.setattr("amussis.base.discovery.paths.get_project_root", lambda: Path("."))
@@ -1751,7 +1749,6 @@ def test_default_sense_handler_enables_apply_update_mode(monkeypatch, tmp_path: 
     assert result.ok
     assert captured["cli_command"] == "/tmp/run_amussis.sh"
     assert captured["apply_updates"] is True
-    # The handler must forward the injected plan loader, not invent its own.
     assert captured["reload_plan"] is context.services.load_plan
 
 
@@ -1827,13 +1824,9 @@ def test_orchestrator_pipeline_writes_exact_cli_helper(tmp_path: Path) -> None:
     text = helper.read_text(encoding="utf-8")
     assert helper.exists()
     if os.name == "posix":
-        # Windows has no permission bits (st_mode is always 0o100666), so this
-        # assertion can only be made where the bit is meaningful.
         assert helper.stat().st_mode & 0o111
     assert "PYTHONPATH=" in text
     assert "-m amussis.cli" in text
-    # The helper is a shell script: the path is quoted so spaces in the temp
-    # path survive. Assert the assignment, not the literal quoting style.
     assert f"state_path={shlex.quote(str(state_path.resolve()))}" in text
     assert 'plan --state "$state_path" "$@"' in text
     assert '"$@" --state "$state_path"' in text
@@ -2242,8 +2235,6 @@ def test_pipeline_execution_helpers_cover_leaf_paths(monkeypatch, tmp_path: Path
     assert orchestrator_pipeline_execution_mod.read_stage_output(report_file) == "report text"
 
     deps = orchestrator_pipeline_execution_mod.default_stage_execution_dependencies()
-    # A stub defined inside the execution module would satisfy `callable()`;
-    # the wiring must point at the real prompt builder and stage runner.
     assert deps.build_stage_prompt.__module__ == (
         "amussis.app.runners.triage.stage_prompts"
     )

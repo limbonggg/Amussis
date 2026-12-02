@@ -108,7 +108,6 @@ def scope_matches(item: WorkQueueItem | dict[str, Any], scope: str | None) -> bo
             or lowered in summary.lower()
         )
 
-    # Hash suffix: 8+ hex chars matches the tail segment of a issue ID.
     if len(lowered) >= 8 and re.fullmatch(r"[0-9a-f]+", lowered):
         return item_id.lower().endswith("::" + lowered)
 

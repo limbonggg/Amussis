@@ -55,7 +55,6 @@ def top_level_names(node) -> list[str]:
 @dataclass
 class KotlinFile:
     package: str = ""
-    # Qualified import path and optional alias; stars are kept separately.
     imports: list[tuple[str, str]] = field(default_factory=list)
     stars: list[str] = field(default_factory=list)
     declarations: dict[str, bool] = field(default_factory=dict)
@@ -105,9 +104,6 @@ def parse_kotlin_file(root: Any) -> KotlinFile:
                 for name in top_level_names(node):
                     facts.declarations[name] = node.type in _TYPE_DECLARATIONS
 
-    # Infer only bare type uses and constructor-shaped calls. A matching local
-    # declaration anywhere in this file suppresses inference: false negatives are
-    # preferable to crediting a test for an unrelated, shadowed package symbol.
     for top in root.named_children:
         if top.type in {"package_header", "import_list"}:
             continue

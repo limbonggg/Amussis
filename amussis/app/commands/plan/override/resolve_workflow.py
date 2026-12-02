@@ -393,7 +393,6 @@ def _reconcile_if_queue_drained(
         target_strict=target_strict_for_state(state_data),
     )
     save_plan(plan)
-    # --- Progression ---
     try:
         maybe_append_execution_drain(
             state_data,
@@ -433,10 +432,6 @@ def resolve_workflow_patterns(
             status="fall_through", remaining_patterns=real_patterns
         )
 
-    # Every branch below writes the document loaded inside, so the load, the
-    # gate logging, the purge and the reconcile form one critical section
-    # against the scan's post-scan reconcile. The helpers below must not take
-    # the lock again: flock is not reentrant.
     with plan_lock():
         return _resolve_workflow_patterns_locked(
             args,
@@ -531,12 +526,6 @@ def _resolve_workflow_patterns_locked(
     plan = load_plan()
     force = getattr(args, "force_resolve", False)
 
-    # A synthetic id the plan does not know is bad input, not a gate refusal:
-    # refuse the whole batch (all-or-nothing) with a usage error before any
-    # purge, log entry, or "Resolved:" line can claim otherwise — the same
-    # contract the real-pattern path keeps for a zero match. A glob pattern
-    # (``subjective::*``) expands against the resolvable set first, so the
-    # batch carries concrete ids into the gate/purge/log calls below.
     resolvable = _resolvable_synthetic_ids(plan)
     synthetic_ids = _expand_synthetic_patterns(synthetic_ids, resolvable)
 
@@ -562,11 +551,6 @@ def _resolve_workflow_patterns_locked(
         if not force:
             return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
-    # The real half's own refusals fire here, inside the lock and against the
-    # pre-purge document, before the mutating gate handlers and the finalize.
-    # The print-only triage-dependency block above keeps its baseline refusal
-    # first; a mixed batch whose real pattern is refused then exits non-zero
-    # with plan.json byte-identical and no "Resolved:" line.
     if real_patterns and not isinstance(state, dict):
         state = state_mod.load_state(state_path(args))
     if real_patterns:

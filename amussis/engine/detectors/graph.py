@@ -32,10 +32,6 @@ def finalize_graph(graph: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]
     """
     exclusions = get_exclusions()
 
-    # Remove excluded nodes and clean up references
-    # Use relative paths for exclusion matching to avoid false positives
-    # when an exclude pattern (e.g. "Wan2GP") matches the project root
-    # directory name (e.g. "Headless-Wan2GP").
     if exclusions:
         excluded_keys = set()
         for k in graph:
@@ -47,7 +43,6 @@ def finalize_graph(graph: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]
                 excluded_keys.add(k)
         for k in excluded_keys:
             del graph[k]
-        # Clean import/importer sets of references to removed nodes
         for v in graph.values():
             v["imports"] = v["imports"] - excluded_keys
             v["importers"] = v["importers"] - excluded_keys
@@ -90,18 +85,12 @@ def detect_cycles(
         imports = node.get("imports", set())
         if skip_deferred:
             imports = imports - node.get("deferred_imports", set())
-        # ``imports`` is a set, whose iteration order changes with the process
-        # hash seed. Sort so DFS traversal is reproducible too.
         return sorted(w for w in imports if w in graph)
 
     for root in graph:
         if root in index:
             continue
 
-        # Iterative Tarjan's using an explicit call stack.
-        # Each frame is (node, edge_iterator, is_root_call).
-        # When we first visit a node we assign index/lowlink and push to SCC stack.
-        # When we finish iterating edges we check for SCC root.
         call_stack: list[tuple[str, list[str], int]] = []
         index[root] = lowlinks[root] = index_counter
         index_counter += 1
@@ -118,7 +107,6 @@ def detect_cycles(
                 call_stack[-1] = (v, edges, ei + 1)
 
                 if w not in index:
-                    # "Recurse" into w
                     index[w] = lowlinks[w] = index_counter
                     index_counter += 1
                     scc_stack.append(w)
@@ -128,7 +116,6 @@ def detect_cycles(
                 elif on_stack.get(w, False):
                     lowlinks[v] = min(lowlinks[v], index[w])
             else:
-                # Done with all edges for v — check for SCC root
                 if lowlinks[v] == index[v]:
                     component: list[str] = []
                     while True:
@@ -142,15 +129,10 @@ def detect_cycles(
                         sccs.append(component)
 
                 call_stack.pop()
-                # Propagate lowlink to parent
                 if call_stack:
                     parent = call_stack[-1][0]
                     lowlinks[parent] = min(lowlinks[parent], lowlinks[v])
 
-    # Total order over SCCs: longest cycles first (unchanged user-facing
-    # priority), then the sorted member-path tuple. Members are unique across
-    # SCCs, so the second component alone makes the order total; including
-    # length first keeps the pre-existing "most files first" presentation.
     return [
         {"files": scc, "length": len(scc)}
         for scc in sorted(sccs, key=lambda scc: (-len(scc), scc))

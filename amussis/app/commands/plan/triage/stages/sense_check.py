@@ -16,12 +16,12 @@ from amussis.engine._plan.triage.stages.helpers import (
     scoped_manual_clusters_with_issues,
     value_check_targets,
 )
-from amussis.engine._plan.triage.validation.enrich_checks import (
-    _steps_missing_issue_refs,
-    _steps_with_bad_paths,
-    _steps_with_vague_detail,
-    _steps_without_effort,
-    _underspecified_steps,
+from amussis.engine.plan_triage import (
+    steps_missing_issue_refs,
+    steps_with_bad_paths,
+    steps_with_vague_detail,
+    steps_without_effort,
+    underspecified_steps,
 )
 from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
 from amussis.engine._plan.triage.review_coverage import open_review_ids_from_state
@@ -43,11 +43,11 @@ class SenseCheckStageDeps:
     default_triage_services: Callable[[], TriageServices] = default_triage_services
     print_cascade_clear_feedback: Callable[[list[str], dict], None] = print_cascade_clear_feedback
     get_project_root: Callable[[], Path] | None = None
-    underspecified_steps: Callable[[dict], list[tuple[str, int, int]]] = _underspecified_steps
-    steps_missing_issue_refs: Callable[[dict], list[tuple[str, int, int]]] = _steps_missing_issue_refs
-    steps_with_bad_paths: Callable[[dict, Path], list[tuple[str, int, list[str]]]] = _steps_with_bad_paths
-    steps_with_vague_detail: Callable[[dict, Path], list[tuple[str, int, str]]] = _steps_with_vague_detail
-    steps_without_effort: Callable[[dict], list[tuple[str, int, int]]] = _steps_without_effort
+    underspecified_steps: Callable[[dict], list[tuple[str, int, int]]] = underspecified_steps
+    steps_missing_issue_refs: Callable[[dict], list[tuple[str, int, int]]] = steps_missing_issue_refs
+    steps_with_bad_paths: Callable[[dict, Path], list[tuple[str, int, list[str]]]] = steps_with_bad_paths
+    steps_with_vague_detail: Callable[[dict, Path], list[tuple[str, int, str]]] = steps_with_vague_detail
+    steps_without_effort: Callable[[dict], list[tuple[str, int, int]]] = steps_without_effort
 
 
 def _sense_check_report(
@@ -252,8 +252,6 @@ def cmd_stage_sense_check(
 ) -> None:
     """Public entrypoint for sense-check stage recording."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         run_stage_sense_check(args, services=resolved_services)
 

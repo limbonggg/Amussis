@@ -47,11 +47,9 @@ def test_marker_only_target_is_refused_and_blames_neither_language_nor_score(tmp
             prepare_scan_runtime(_scan_args(tmp_path))
 
     message = str(excinfo.value)
-    # AC2: the user can tell the marker was seen and the files were not.
     assert "No python source files under" in message
     assert str(tmp_path) in message
     assert "marker files" in message
-    # AC3: a refused precondition, identical to --by-language.
     assert excinfo.value.exit_code == EXIT_BLOCKED
     assert isinstance(excinfo.value, ScanStateContractError)
 
@@ -83,15 +81,11 @@ def test_bad_path_stays_a_usage_error(tmp_path):
         with pytest.raises(ScanStateContractError) as excinfo:
             prepare_scan_runtime(_scan_args(target))
 
-    # Malformed input is genuinely a usage error; only a well-formed but empty
-    # target earns EXIT_BLOCKED.
     assert not isinstance(excinfo.value, ScanTargetUnscannableError)
     assert getattr(excinfo.value, "exit_code", 2) == 2
 
 
 def test_language_without_a_file_finder_is_not_refused(tmp_path):
-    # Emptiness cannot be proved without a finder; refusing would reject the
-    # target on a fact that was never established.
     _refuse_when_target_has_no_source_files(SimpleNamespace(name="python"), tmp_path)
 
 
@@ -116,7 +110,6 @@ def test_cli_refuses_marker_only_target_without_writing_state(
 
     assert excinfo.value.code == EXIT_BLOCKED
     printed = capsys.readouterr().out
-    # AC1: no score, no header, no "target reached".
     assert "100.0" not in printed
     assert "target 85.0 reached" not in printed
     assert not (tmp_path / ".amussis").exists()

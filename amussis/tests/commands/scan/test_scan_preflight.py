@@ -19,13 +19,9 @@ def _plan_status(plan=None, *, degraded=False, error_kind=None):
     return SimpleNamespace(plan=plan, degraded=degraded, error_kind=error_kind)
 
 
-# ── CI profile bypass ───────────────────────────────────────
-
-
 def test_ci_profile_always_passes():
     """CI profile bypasses the gate entirely."""
     args = SimpleNamespace(profile="ci", force_rescan=False)
-    # Should not raise or exit
     scan_queue_preflight(args)
 
 
@@ -58,9 +54,6 @@ def test_ci_profile_force_rescan_with_attest_passes():
     )
 
 
-# ── No plan = no gate ───────────────────────────────────────
-
-
 def test_no_plan_file_passes():
     """When no plan exists, scan is allowed."""
     args = SimpleNamespace(profile=None, force_rescan=False)
@@ -79,9 +72,6 @@ def test_plan_without_start_scores_passes():
         return_value=_plan_status({}),
     ):
         scan_queue_preflight(args)
-
-
-# ── Queue clear = scan allowed ──────────────────────────────
 
 
 def test_queue_clear_allows_scan():
@@ -116,7 +106,6 @@ def test_queue_drained_with_non_scan_lifecycle_allows_scan():
 
     args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
     plan = {"plan_start_scores": {"strict": 80.0}}
-    # lifecycle_phase stuck on "review" even though queue_total is 0
     breakdown = QueueBreakdown(queue_total=0, workflow=0, lifecycle_phase="review")
     with (
         patch(
@@ -135,9 +124,6 @@ def test_queue_drained_with_non_scan_lifecycle_allows_scan():
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
         scan_queue_preflight(args)
-
-
-# ── Queue remaining = gate ──────────────────────────────────
 
 
 def test_queue_remaining_blocks_scan():
@@ -183,7 +169,7 @@ def test_queue_with_only_subjective_items_blocks_scan():
     args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
     plan = {"plan_start_scores": {"strict": 80.0}, "queue_order": ["subjective::dim1", "subjective::dim2"]}
     breakdown = QueueBreakdown(queue_total=20, subjective=20, workflow=0)
-    assert breakdown.objective_actionable == 0  # precondition
+    assert breakdown.objective_actionable == 0
     with (
         patch(
             "amussis.app.commands.scan.preflight.resolve_plan_load_status",
@@ -218,7 +204,7 @@ def test_queue_with_only_workflow_items_blocks_scan():
     args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
     plan = {"plan_start_scores": {"strict": 80.0}, "queue_order": ["workflow::communicate-score"]}
     breakdown = QueueBreakdown(queue_total=1, workflow=1)
-    assert breakdown.objective_actionable == 0  # precondition
+    assert breakdown.objective_actionable == 0
     with (
         patch(
             "amussis.app.commands.scan.preflight.resolve_plan_load_status",
@@ -337,9 +323,6 @@ def test_scan_preflight_uses_configured_target_for_queue_context():
     mock_context.assert_called_once_with(state, config=config, plan=plan)
 
 
-# ── --force-rescan ──────────────────────────────────────────
-
-
 def test_force_rescan_without_attest_exits():
     """--force-rescan without proper attestation is rejected as bad input."""
     args = SimpleNamespace(profile=None, force_rescan=True, attest=None)
@@ -363,13 +346,7 @@ def test_force_rescan_with_valid_attest_passes(capsys):
         force_rescan=True,
         attest="I understand this is not the intended workflow",
     )
-    # Preflight no longer clears plan_start_scores — mid-cycle detection is
-    # preserved so the reconciliation that still runs can skip cluster
-    # regeneration while resetting the queue cycle.
     scan_queue_preflight(args)
-    # The message must describe the reconciliation that DOES run: claiming the
-    # destructive steps are skipped was the defect (they run; only cluster
-    # regeneration is skipped).
     out = capsys.readouterr().out
     assert "Queue reconciliation still runs." in out
     assert "will be skipped" not in out
@@ -389,22 +366,6 @@ def test_force_rescan_tolerates_missing_plan():
         scan_queue_preflight(args)
 
 
-# ── Mode-table blast radius ─────────────────────────────────
-
-# ``score_display_mode`` is shared with the status banner, so a change to it
-# moves this gate.  This matrix runs the REAL breakdown and the REAL mode
-# table -- only the plan and state are stubbed -- so the gate's verdict for
-# each postflight plan shape is pinned rather than asserted through a mocked
-# ``QueueBreakdown``.
-#
-# The verdict column is the *contract*, not a replay of what the code happens
-# to do: a queue whose only item is ``workflow::run-scan`` resolves to phase
-# ``scan`` and is allowed at the LIVE early return, and every other shape that
-# still has an objective backlog, unassessed subjective dimensions, or pending
-# workflow steps is refused.  The ``checkpoint``/``import-scores``/``
-# ``empty-order`` rows used to observe False because ``live_planned_queue_empty``
-# asked "is the planned queue empty" -- workflow ids are synthetic and an
-# empty order has no ids at all -- instead of "is there anything to act on".
 _PREFLIGHT_MATRIX = [
     ("run-scan-only", ["workflow::run-scan"], False),
     ("run-scan-plus-stale", ["workflow::run-scan", "unused::src/gone.py::Y"], False),
@@ -500,8 +461,6 @@ def test_initial_review_with_open_work_blocks_scan():
     plan = {
         "plan_start_scores": {"strict": 75.0},
         "skipped": {},
-        # An ordered objective item is what makes the live planned queue
-        # non-empty, so the gate cannot escape through that hatch.
         "queue_order": ["unused::src/t0.py::X", "subjective::design_coherence"],
     }
     args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")

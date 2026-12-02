@@ -136,8 +136,6 @@ def test_auto_detect_lang_refuses_a_tie_with_no_source_files(monkeypatch, tmp_pa
 
     assert lang_resolution_mod.auto_detect_lang(tmp_path) is None
 
-    # Same registry, one real source file: the count decides, so the refusal
-    # above is about absent evidence and not about giving up on ties.
     cfg_by_name["typescript"].file_finder = lambda _root: ["index.ts"]
     assert lang_resolution_mod.auto_detect_lang(tmp_path) == "typescript"
 
@@ -175,7 +173,6 @@ def test_auto_detect_lang_real_registry_acceptance_cases(tmp_path):
         assert payload["detected"] == expected, label
 
         if label == "Cargo.toml alone":
-            # The static shortcut: exactly one plugin imported, not all 31.
             assert payload["keys"] == 1, label
 
 def test_auto_detect_lang_markerless_fallback(monkeypatch, tmp_path):

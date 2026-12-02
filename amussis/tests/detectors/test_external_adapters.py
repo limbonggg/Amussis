@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ── Knip adapter ────────────────────────────────────────────────────────────
 from amussis.languages.typescript.detectors.knip_adapter import (
     detect_with_knip_status,
 )
@@ -98,8 +97,6 @@ class TestKnipAdapter:
         assert status.refusal_reason() is None
 
     def test_issue_exit_code_still_counts_as_a_measured_run(self, tmp_path):
-        # knip sets exit 1 when it *found* dead exports; that is a report, not
-        # a failed run.
         stdout = self._report(
             tmp_path, exports=[{"name": "unused", "line": 1, "col": 0}]
         )
@@ -108,9 +105,6 @@ class TestKnipAdapter:
         assert [entry["name"] for entry in entries] == ["unused"]
 
     def test_could_not_run_exit_code_refuses_even_with_a_parsable_report(self, tmp_path):
-        # knip writes its JSON before setting the failure code, so a report can
-        # arrive alongside exit 2 ("could not run"). Reading that empty issues
-        # list would print "No dead exports found." over an unanalyzed tree.
         entries, status = self._run_detect(
             tmp_path,
             json.dumps({"issues": []}),
@@ -139,8 +133,6 @@ class TestKnipAdapter:
         assert "Could not resolve entry" in reason
 
     def test_parses_dead_exports(self, tmp_path):
-        # Current knip shape: line/col/pos are flat on the symbol and ``pos``
-        # is a character offset, so it must not be read as the line number.
         stdout = self._report(
             tmp_path, exports=[{"name": "unused", "line": 1, "col": 7, "pos": 42}]
         )
@@ -182,8 +174,6 @@ class TestKnipAdapter:
         assert entries == []
 
     def test_missing_scan_path_refuses_and_names_an_existing_tree(self, tmp_path):
-        # The CLI invents ``<root>/src``; a flat project has no src, and
-        # scoping the report to it used to drop every file and print "clean".
         entries, status = self._run_detect(
             tmp_path / "src", install_root=tmp_path
         )
@@ -193,8 +183,6 @@ class TestKnipAdapter:
         assert "is not a directory" in reason
         assert f"--path {tmp_path}" in reason
 
-# ── Ruff smells adapter ──────────────────────────────────────────────────────
-
 
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells  # noqa: E402,I001
 
@@ -203,9 +191,6 @@ class TestRuffSmellsAdapter:
     def _run_detect(self, stdout: str, *, returncode: int = 0):
         mock_result = MagicMock()
         mock_result.stdout = stdout
-        # ruff check exits 0 for "no violations" and 1 for "violations found";
-        # the detector refuses to read anything else as a result, so the mock
-        # has to name the exit code the way a real run does.
         mock_result.returncode = returncode
 
         with patch("subprocess.run", return_value=mock_result):
@@ -302,7 +287,7 @@ class TestRuffSmellsAdapter:
     def test_groups_multiple_matches_by_code(self):
         diagnostics = [
             {
-                "code": "B907",  # unknown — should be skipped
+                "code": "B907",
                 "filename": "/project/x.py",
                 "message": "unknown",
                 "location": {"row": 1, "column": 0},
@@ -323,7 +308,7 @@ class TestRuffSmellsAdapter:
         result = self._run_detect(stdout=json.dumps(diagnostics))
         assert result is not None
         none_entries = [e for e in result if e["id"] == "none_comparison"]
-        assert len(none_entries) == 1  # grouped under one code
+        assert len(none_entries) == 1
         assert len(none_entries[0]["matches"]) == 2
 
     def test_unknown_codes_are_skipped(self):
@@ -357,9 +342,6 @@ class TestRuffSmellsAdapter:
         assert isinstance(entry["matches"], list)
 
 
-# ── Bandit adapter ───────────────────────────────────────────────────────────
-
-
 from amussis.languages.python.detectors.bandit_adapter import (  # noqa: E402
     _to_security_entry,
     detect_with_bandit,
@@ -373,7 +355,7 @@ class TestBanditAdapter:
     def _run_detect(self, stdout: str, tmp_path=None):
         mock_result = MagicMock()
         mock_result.stdout = stdout
-        mock_result.returncode = 0  # a subprocess.run double must carry a real exit code
+        mock_result.returncode = 0
         path = tmp_path or Path("/fake/project")
 
         with patch("subprocess.run", return_value=mock_result):
@@ -525,7 +507,6 @@ class TestBanditAdapter:
         stdout = self._bandit_result([], metrics=metrics)
         result = self._run_detect(stdout=stdout)
         files_scanned = result.files_scanned
-        # _totals should be excluded; 2 actual files
         assert files_scanned == 2
 
     def test_exclude_dirs_passed_to_subprocess(self):
@@ -599,12 +580,8 @@ class TestBanditExcludeIntegration:
             config.detect_lang_security_detailed(files, zone_map=None)
 
         exclude_dirs = captured_kwargs.get("exclude_dirs", [])
-        # Should pass through whatever collect_exclude_dirs returns.
         assert exclude_dirs == fake_exclude_dirs
         assert captured_kwargs["files"] == files
-
-
-# ── jscpd adapter ────────────────────────────────────────────────────────────
 
 
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
@@ -678,8 +655,6 @@ class TestJscpdAdapter:
             killed = False
 
             def kill(self):
-                # Production falls back to proc.kill() when the process-group
-                # path is unavailable (which is always, on Windows).
                 self.killed = True
                 self.returncode = -9
 
@@ -691,9 +666,6 @@ class TestJscpdAdapter:
                 return "", ""
 
         fake_proc = FakeProc()
-        # os.getpgid/killpg do not exist on Windows. create=True installs the
-        # attribute for the patch's duration; without it the patch itself
-        # raises AttributeError during setup and the test never runs.
         with patch(
             "amussis.engine.detectors.jscpd_adapter.subprocess.Popen",
             return_value=fake_proc,
@@ -705,9 +677,6 @@ class TestJscpdAdapter:
             "amussis.engine.detectors.jscpd_adapter.os.killpg",
             create=True,
         ) as killpg, patch(
-            # signal.SIGKILL is POSIX-only too; without it the call at
-            # jscpd_adapter.py:209 raises AttributeError before killpg is
-            # reached, so the process-group path is never exercised.
             "amussis.engine.detectors.jscpd_adapter.signal.SIGKILL",
             create=True,
             new=9,
@@ -786,7 +755,7 @@ class TestJscpdAdapter:
             ]
         }
         result = _parse_jscpd_report(report, tmp_path)
-        assert len(result) == 1  # Clustered into one entry
+        assert len(result) == 1
         assert result[0]["distinct_files"] == 3
 
     def test_distinct_files_counted_correctly(self, tmp_path):
@@ -951,9 +920,6 @@ class TestJscpdAdapter:
         assert result == []
 
 
-# ── Extended ruff smells adapter ─────────────────────────────────────────────
-
-
 class TestRuffSmellsAdapterExtended:
     """Tests for the 7 new ruff rules added in Migration 2."""
 
@@ -1043,19 +1009,12 @@ class TestRuffSmellsAdapterExtended:
         assert any(e["id"] == "star_import" for e in result)
 
 
-# ── import-linter adapter ────────────────────────────────────────────────────
-
-
 from amussis.languages.python.detectors.import_linter_adapter import (  # noqa: E402
     detect_with_import_linter,
 )
 
 
 class TestImportLinterAdapter:
-    # These tests used to assert ``is None`` for "tool absent" and "timeout".
-    # That conflation was the bug: the phase turned it into a clean ``[], {}``.
-    # Each outcome now has its own status so the phase can record why the layer
-    # contracts were not checked.
     def _write_config(self, tmp_path):
         (tmp_path / ".importlinter").write_text("[importlinter]\nroot_package=foo\n")
 
@@ -1089,7 +1048,6 @@ class TestImportLinterAdapter:
         assert result.status.state == "missing_tool"
 
     def test_reports_no_config_without_a_coverage_gap(self, tmp_path):
-        # No .importlinter file anywhere in the path hierarchy (tmp_path has no .git)
         result = detect_with_import_linter(tmp_path)
         assert result.entries == []
         assert result.status.state == "no_config"
@@ -1317,7 +1275,6 @@ class TestImportLinterAdapter:
             value = str(entry[field])
             for control in ("\x1b", "\x07", "\u202e"):
                 assert control not in value, (field, repr(control), repr(value))
-        # The finding itself survives: the contract is neutralised, not dropped.
         assert "pkg.engine.core -> pkg.ui" in entry["summary"]
         assert "Layers" in entry["summary"]
 
@@ -1397,9 +1354,6 @@ class TestImportLinterAdapter:
                 ).resolve()
             ),
         ]
-        # Every reported file must be a real path: these become issue links.
-        # Absolute input is what keeps them anchored when the config root is a
-        # subdirectory of the project root.
         for entry in result.entries:
             assert Path(entry["file"]).is_absolute()
             assert Path(entry["file"]).is_file(), entry["file"]
@@ -1471,13 +1425,10 @@ class TestImportLinterAdapter:
         ) as run_mock:
             result = detect_with_import_linter(tmp_path)
         assert result.status.state == "ran"
-        # The tool must never execute with the repository as its cwd: it
-        # prepends the cwd to sys.path and imports contract_types from it.
         command = run_mock.call_args.args[0]
         kwargs = run_mock.call_args.kwargs
         assert kwargs["cwd"] != tmp_path
         assert Path(kwargs["cwd"]).is_absolute()
-        # The adapter resolves the hit and executes the resolved spelling.
         assert command[0] == str(Path("/usr/bin/lint-imports").resolve())
         assert command[1].endswith("setup.cfg")
         assert command[-1] == "--no-cache"
@@ -1541,7 +1492,6 @@ class TestImportLinterAdapter:
             ("other", "pkg.mid"),
             ("mid", "pkg.ui"),
         ]
-        # The extra-tail line must never become a self-loop.
         assert not any(src == "ui" for src, _target in pairs)
 
     def test_reports_timeout_distinctly_from_missing_tool(self, tmp_path):
@@ -1735,10 +1685,6 @@ class TestImportLinterAdapter:
         """PATH is rebuilt from absolute out-of-tree entries only (F4 arm)."""
         self._write_config(tmp_path)
         seen: dict[str, str | None] = {}
-        # An absolute directory outside the scanned tree. The test used to
-        # spell it ``/usr/bin``, which ``os.path.isabs`` rejects on Windows
-        # (absolute there means drive-qualified), so the entry was dropped as
-        # relative and the assertion failed for the host's reason.
         outside = tmp_path.parent / "system-bin"
         fake_tool = str(Path(outside) / "lint-imports")
 
@@ -1766,15 +1712,10 @@ class TestImportLinterAdapter:
         assert (seen["path"] or "").split(os.pathsep) == [str(outside)]
 
 
-# ── collect_exclude_dirs ─────────────────────────────────────────────────────
-
-
 from amussis.base.discovery.source import collect_exclude_dirs  # noqa: E402
 
 
 def test_collect_exclude_dirs_resolves_relative_scan_root(tmp_path, monkeypatch):
-    # get_project_root() reads AMUSSIS_ROOT before it ever looks at cwd, so an
-    # inherited value would silently point this at an unrelated directory.
     monkeypatch.delenv("AMUSSIS_ROOT", raising=False)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "archive").mkdir()
@@ -1857,7 +1798,6 @@ class TestCollectExcludeDirs:
             "amussis.base.discovery.source.get_exclusions", return_value=()
         ):
             result = collect_exclude_dirs(tmp_path)
-        # *.egg-info and .venv* are glob patterns and should be excluded
         assert not any("*" in p for p in result)
 
     def test_includes_runtime_exclusions(self, tmp_path):
@@ -1876,7 +1816,6 @@ class TestCollectExcludeDirs:
             return_value=("vendor/**",),
         ):
             result = collect_exclude_dirs(tmp_path)
-        # glob pattern should not appear
         assert not any("vendor" in p for p in result)
 
     def test_returns_absolute_paths_for_relative_scan_root(self, monkeypatch, tmp_path):

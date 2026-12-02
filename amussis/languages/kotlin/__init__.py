@@ -22,7 +22,6 @@ _config = generic_tool_lang(
     depth="shallow",
     detect_markers=["build.gradle.kts", "build.gradle"],
     dep_graph_builder=build_kotlin_dep_graph,
-    # Gradle build scripts are run by Gradle, never imported.
     entry_patterns=[".gradle.kts"],
     zone_rules=KOTLIN_ZONE_RULES,
 )

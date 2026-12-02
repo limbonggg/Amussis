@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import amussis.engine._plan.triage.snapshot as snapshot_mod
-from amussis.engine._plan.triage.lifecycle import ensure_active_triage_issue_ids
 
 
 def test_normalized_issue_id_list_filters_invalid_values() -> None:
@@ -24,7 +23,6 @@ def test_cluster_issue_ids_uses_issue_ids_only() -> None:
         ],
     }
 
-    # action_steps issue_refs are traceability metadata, not membership
     assert snapshot_mod._cluster_issue_ids(cluster) == [
         "review::a",
         "review::b",

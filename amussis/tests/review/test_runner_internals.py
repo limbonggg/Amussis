@@ -23,7 +23,7 @@ from amussis.app.commands.review.runner_process_impl.attempts import (
 from amussis.app.commands.review.runner_process_impl.io import (
     _check_stall,
     extract_text_from_opencode_json_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
     _output_file_status_text,
     extract_payload_from_log,
 )
@@ -31,9 +31,6 @@ from amussis.app.commands.review.runner_process_impl.types import (
     CodexBatchRunnerDeps,
     _ExecutionResult,
 )
-
-
-# ── Helpers ──────────────────────────────────────────────────────
 
 
 def _make_deps(**overrides) -> CodexBatchRunnerDeps:
@@ -57,11 +54,6 @@ def _make_deps(**overrides) -> CodexBatchRunnerDeps:
     return CodexBatchRunnerDeps(**defaults)
 
 
-# ═══════════════════════════════════════════════════════════════════
-# runner_process_impl.io.py
-# ═══════════════════════════════════════════════════════════════════
-
-
 class TestOutputFileStatusText:
     """_output_file_status_text: describes a file's state for log snapshots."""
 
@@ -80,30 +72,30 @@ class TestOutputFileStatusText:
 
 
 class TestOutputFileHasJsonPayload:
-    """_output_file_has_json_payload: validates JSON dict output files."""
+    """output_file_has_json_payload: validates JSON dict output files."""
 
     def test_missing_file(self, tmp_path):
-        assert _output_file_has_json_payload(tmp_path / "missing.json") is False
+        assert output_file_has_json_payload(tmp_path / "missing.json") is False
 
     def test_valid_json_dict(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text('{"assessments": {}}')
-        assert _output_file_has_json_payload(p) is True
+        assert output_file_has_json_payload(p) is True
 
     def test_json_array_rejected(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("[1, 2, 3]")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
     def test_invalid_json(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("not json at all")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
     def test_empty_file(self, tmp_path):
         p = tmp_path / "out.json"
         p.write_text("")
-        assert _output_file_has_json_payload(p) is False
+        assert output_file_has_json_payload(p) is False
 
 
 class TestExtractPayloadFromLog:
@@ -115,7 +107,6 @@ class TestExtractPayloadFromLog:
         logs_dir.mkdir(parents=True, exist_ok=True)
         log_file = logs_dir / f"batch-{batch_index + 1}.log"
         log_file.write_text(content)
-        # raw_path must be in subagents/raw/ so that parent.parent / "logs" works
         raw_dir = tmp_path / "subagents" / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         return raw_dir / f"batch-{batch_index + 1}.json"
@@ -235,26 +226,26 @@ class TestCheckStall:
         )
         assert stalled is False
         assert sig is None
-        assert stable == now  # baseline set to now
+        assert stable == now
 
     def test_no_output_file_never_stalls(self, tmp_path):
         """Missing output file never triggers stall — the real timeout handles it."""
         output_file = tmp_path / "nope.json"
         baseline = 1000.0
-        now = 1050.0  # 50s later, well past threshold
-        last_activity = 1010.0  # 40s idle
+        now = 1050.0
+        last_activity = 1010.0
         stalled, sig, stable = _check_stall(
             output_file, None, baseline, now, last_activity, threshold=30
         )
         assert stalled is False
-        assert stable == baseline  # baseline preserved
+        assert stable == baseline
 
     def test_no_output_file_not_stalled_when_stream_active(self, tmp_path):
         """Missing output but recent stream activity — still no stall."""
         output_file = tmp_path / "nope.json"
         baseline = 1000.0
         now = 1050.0
-        last_activity = 1040.0  # only 10s idle
+        last_activity = 1040.0
         stalled, sig, stable = _check_stall(
             output_file, None, baseline, now, last_activity, threshold=30
         )
@@ -266,7 +257,6 @@ class TestCheckStall:
         output_file.write_text('{"a": 1}')
         stat = output_file.stat()
         current_sig = (int(stat.st_size), int(stat.st_mtime))
-        # Different previous signature => file changed
         old_sig = (0, 0)
         now = 2000.0
         stalled, new_sig, new_stable = _check_stall(
@@ -274,7 +264,7 @@ class TestCheckStall:
         )
         assert stalled is False
         assert new_sig == current_sig
-        assert new_stable == now  # reset to now
+        assert new_stable == now
 
     def test_file_stable_stalls_after_threshold(self, tmp_path):
         """File exists with same signature for longer than threshold => stall."""
@@ -283,8 +273,8 @@ class TestCheckStall:
         stat = output_file.stat()
         sig = (int(stat.st_size), int(stat.st_mtime))
         stable_since = 1000.0
-        now = 1050.0  # 50s stable
-        last_activity = 1010.0  # 40s stream idle
+        now = 1050.0
+        last_activity = 1010.0
         stalled, new_sig, new_stable = _check_stall(
             output_file, sig, stable_since, now, last_activity, threshold=30
         )
@@ -299,7 +289,7 @@ class TestCheckStall:
         stat = output_file.stat()
         sig = (int(stat.st_size), int(stat.st_mtime))
         stable_since = 1000.0
-        now = 1020.0  # only 20s
+        now = 1020.0
         last_activity = 1000.0
         stalled, new_sig, new_stable = _check_stall(
             output_file, sig, stable_since, now, last_activity, threshold=30
@@ -319,18 +309,13 @@ class TestCheckStall:
         assert new_stable is None
 
 
-# ═══════════════════════════════════════════════════════════════════
-# runner_process_impl.attempts.py
-# ═══════════════════════════════════════════════════════════════════
-
-
 class TestResolveRetryConfig:
     """resolve_retry_config: normalizes deps into _RetryConfig."""
 
     def test_defaults(self):
         deps = _make_deps()
         cfg = resolve_retry_config(deps)
-        assert cfg.max_attempts == 1  # 0 retries => 1 attempt
+        assert cfg.max_attempts == 1
         assert cfg.retry_backoff_seconds == 0.0
         assert cfg.live_log_interval == 5.0
         assert cfg.stall_seconds == 90
@@ -339,7 +324,7 @@ class TestResolveRetryConfig:
     def test_retries_become_attempts(self):
         deps = _make_deps(max_retries=3)
         cfg = resolve_retry_config(deps)
-        assert cfg.max_attempts == 4  # 3 retries + 1 initial
+        assert cfg.max_attempts == 4
 
     def test_negative_retries_clamped_to_zero(self):
         deps = _make_deps(max_retries=-5)
@@ -364,7 +349,7 @@ class TestResolveRetryConfig:
     def test_live_log_interval_zero_uses_default(self):
         deps = _make_deps(live_log_interval_seconds=0)
         cfg = resolve_retry_config(deps)
-        assert cfg.live_log_interval == 5.0  # fallback
+        assert cfg.live_log_interval == 5.0
 
     def test_stall_seconds_custom(self):
         deps = _make_deps(stall_after_output_seconds=120)
@@ -384,7 +369,7 @@ class TestResolveRetryConfig:
     def test_use_popen_true_without_callable(self):
         deps = _make_deps(use_popen_runner=True, subprocess_popen=None)
         cfg = resolve_retry_config(deps)
-        assert cfg.use_popen is False  # no callable => disabled
+        assert cfg.use_popen is False
 
     def test_non_numeric_retries_defaults_to_zero(self):
         deps = _make_deps(max_retries="abc")
@@ -443,7 +428,7 @@ class TestHandleTimeoutOrStall:
             log_sections=log_sections,
             stall_seconds=90,
         )
-        assert ret == 0  # recovered
+        assert ret == 0
 
     def test_timeout_without_output_returns_124(self, tmp_path):
         result = _ExecutionResult(
@@ -544,7 +529,7 @@ class TestHandleSuccessfulAttempt:
             deps=_make_deps(),
             log_sections=[],
         )
-        assert ret is None  # not handled by this function
+        assert ret is None
 
     def test_success_with_valid_output(self, tmp_path):
         output_file = tmp_path / "out.json"
@@ -649,7 +634,7 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=[],
         )
-        assert ret == 1  # non-transient => immediate return
+        assert ret == 1
 
     def test_transient_failure_retries(self, tmp_path):
         """Transient phrase in output + attempts remaining => returns None (retry)."""
@@ -669,8 +654,8 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=log_sections,
         )
-        assert ret is None  # signals retry
-        deps.sleep_fn.assert_called_once_with(2.0)  # 2.0 * 2^(1-1) = 2.0
+        assert ret is None
+        deps.sleep_fn.assert_called_once_with(2.0)
         assert any("retrying" in s.lower() for s in log_sections)
 
     def test_transient_failure_last_attempt_returns_code(self, tmp_path):
@@ -690,7 +675,7 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=[],
         )
-        assert ret == 1  # last attempt, no more retries
+        assert ret == 1
 
     def test_backoff_exponential(self, tmp_path):
         """Backoff delay doubles per attempt."""
@@ -700,7 +685,6 @@ class TestHandleFailedAttempt:
             stderr_text="connection refused",
         )
         deps = _make_deps(max_retries=3, sleep_fn=MagicMock())
-        # attempt=2, backoff=1.0 => delay = 1.0 * 2^(2-1) = 2.0
         handle_failed_attempt(
             result=result,
             deps=deps,
@@ -733,7 +717,7 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=log_sections,
         )
-        assert ret == 1  # aborted
+        assert ret == 1
         assert any("aborting" in s.lower() for s in log_sections)
 
     def test_zero_backoff_skips_sleep(self, tmp_path):
@@ -753,7 +737,6 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=[],
         )
-        # delay_seconds = 0.0 * 2^0 = 0.0 => condition `delay_seconds > 0` is False
         deps.sleep_fn.assert_not_called()
 
     def test_transient_phrase_case_insensitive(self, tmp_path):
@@ -773,14 +756,7 @@ class TestHandleFailedAttempt:
             log_file=tmp_path / "log.txt",
             log_sections=[],
         )
-        assert ret is None  # recognized as transient
-
-
-# ═══════════════════════════════════════════════════════════════════
-# runner_parallel.execution.py
-# ═══════════════════════════════════════════════════════════════════
-
-
+        assert ret is None
 
 
 class TestExtractTextFromOpenCodeJsonStream:

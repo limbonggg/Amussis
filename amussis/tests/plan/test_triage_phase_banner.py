@@ -63,6 +63,4 @@ def test_banner_progress_when_stages_in_progress_and_no_objective_backlog():
     state = {"issues": {"review-1": {"status": "open", "detector": "review"}}}
 
     banner = triage_phase_banner(plan, state)
-    # Two recorded stages, not three: the stage view no longer synthesizes a
-    # phantom "legacy" strategize, so the banner counts only what actually ran.
     assert "TRIAGE MODE (2/7 stages recorded)" in banner

@@ -18,11 +18,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The god-class record shares the registered ``structural`` detector id (the
-# File health scoring key) with the complexity record in
-# ``shared_phases_structural``, so the two merge into one ``detector_coverage``
-# entry. Its identity is therefore this reason, and its impact text names only
-# the findings it lost.
 _GOD_CLASS_GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable_god_class_extraction"
 
 
@@ -186,15 +181,9 @@ def _extract_ts_classes(path, treesitter_spec, file_finder, lang=None):
 
         return classes
     except ImportError as exc:
-        # The tree-sitter package itself is absent: the plugin's structural
-        # phase still has its non-tree-sitter signals, so degrade quietly.
         logger.debug("tree-sitter class extraction unavailable: %s", exc)
         return []
     except GrammarUnavailable as error:
-        # A grammar the pack does not ship, or a binding that fails to load:
-        # a genuine parse-init failure. Record it (when a runtime is available)
-        # and degrade loudly; anything else propagates, because a ValueError or
-        # RuntimeError inside extraction is a bug, not a degraded host.
         if lang is not None:
             from amussis.languages._framework.base.shared_phases_helpers import (
                 _record_detector_coverage,

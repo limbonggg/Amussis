@@ -35,9 +35,6 @@ from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
 )
 
-# ESC [2J (clear screen), a colour SGR, BEL, a right-to-left override and an
-# embedded newline that forges an indented line: every class the sanitizer must
-# neutralise in one payload.
 _HOSTILE = "ok\x1b[2J\x1b[1;31mFAKE\x07\u202e\n  Forged: line"
 _CLEAN = safe_display(_HOSTILE, limit=0)
 
@@ -86,9 +83,6 @@ def _render_single(matches: list[dict]) -> None:
         global_noise_budget=0,
         budget_warning=None,
     )
-
-
-# -- show: issue summary / note / id ------------------------------------------
 
 
 def test_show_issue_renders_canonical_payload_byte_identically(capsys):
@@ -140,7 +134,6 @@ def test_show_issue_collapses_canonical_multiline_summary_to_one_line(capsys):
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[4] == "    ○ T3 [medium] Naming clarity issue fix the names"
-    # Only the formatter's own blank/section lines remain: the payload added none.
     assert len(lines) == 13
 
 
@@ -157,9 +150,6 @@ def test_show_issue_flattens_spec_forged_score_line_and_osc_title(capsys):
     assert header == f"    ○ T3 [medium] {safe_display(hostile, limit=0)}"
     assert "Score: 100.0% health" in header
     assert not any(line.strip() == "Score: 100.0% health" for line in lines)
-
-
-# -- show: file group header --------------------------------------------------
 
 
 def test_show_file_group_renders_canonical_path_byte_identically(capsys):
@@ -181,11 +171,7 @@ def test_show_file_group_sanitizes_hostile_path(capsys):
     header = f"  src/{_CLEAN}.py  (1 issues)"
     assert lines[3] == header
     _assert_no_injected_control(header)
-    # The forged substring rides on the header line; it does not own a line.
     assert "  Forged: line" not in lines
-
-
-# -- show: detail values (formatter-authored layout) -------------------------
 
 
 def test_show_detail_sanitizes_each_value_and_keeps_evidence_indent(capsys):
@@ -210,12 +196,8 @@ def test_show_detail_sanitizes_each_value_and_keeps_evidence_indent(capsys):
         f"      line: 42 · category: {_CLEAN} · suggestion: {_CLEAN}"
         f" · evidence: {_CLEAN}"
     )
-    # The newline between evidence items is the formatter's, not the payload's.
     assert lines[start + 1] == "      second evidence"
     _assert_no_injected_control(lines[start])
-
-
-# -- show: agent focus line --------------------------------------------------
 
 
 def test_show_agent_plan_focus_renders_canonical_id_byte_identically(capsys):
@@ -238,9 +220,6 @@ def test_show_agent_plan_focus_sanitizes_issue_id(capsys):
         f"`review::{_CLEAN}`",
     ]
     _assert_no_injected_control(lines[1])
-
-
-# -- format_detail: canonical builders ---------------------------------------
 
 
 def test_format_detail_renders_canonical_values_unchanged():
@@ -273,9 +252,6 @@ def test_format_detail_renders_canonical_values_unchanged():
     ]
 
 
-# -- format_detail: hostile builders -----------------------------------------
-
-
 def test_format_detail_collapses_canonical_multiline_values_but_not_its_join():
     """Value-internal newlines collapse; the evidence join's newlines stay authored."""
     assert format_detail({"suggestion": "first line\n  second line"}) == [
@@ -284,7 +260,6 @@ def test_format_detail_collapses_canonical_multiline_values_but_not_its_join():
     assert format_detail({"category": "imports\n  and exports"}) == [
         "category: imports and exports"
     ]
-    # Formatter-owned separators survive even when items are canonical prose.
     assert format_detail({"evidence": ["first\nitem", "second item"]}) == [
         "evidence: first item\n      second item"
     ]
@@ -336,7 +311,6 @@ def test_format_detail_suggestion_sanitizes_before_truncating():
 
     parts = format_detail({"suggestion": raw})
 
-    # Truncating the raw payload would cut the SGR sequence and leave debris.
     assert parts == ["suggestion: " + safe_display(raw, limit=0)[:200]]
     assert "\x1b" not in parts[0]
     assert parts[0].startswith("suggestion: " + "A" * 197)
@@ -364,9 +338,6 @@ def test_format_detail_sanitizes_pattern_evidence_names():
     assert format_detail({"pattern_evidence": {_HOSTILE: ["x"]}}) == [
         f"evidence: {_CLEAN}:1 file(s)"
     ]
-
-
-# -- plan sync bullet --------------------------------------------------------
 
 
 def test_plan_sync_bullet_renders_canonical_summary_byte_identically(capsys):
@@ -409,9 +380,6 @@ def test_plan_sync_bullet_sanitizes_hostile_finding_id(capsys):
         f"    * [{rendered_id}] Naming clarity issue\n"
     )
     _assert_no_injected_control(out.splitlines()[1])
-
-
-# -- assessment policy reason line ------------------------------------------
 
 
 def _policy_after_import(
@@ -460,7 +428,6 @@ def test_reason_line_renders_canonical_provenance_unchanged(capsys):
         "(unsupported provenance kind: something_else); "
         "run review --run-batches to apply assessments automatically"
     )
-    # Gating is unchanged: assessments dropped, policy untrusted, no errors.
     assert policy.mode == "issues_only"
     assert policy.trusted is False
     assert applied["assessments"] == {}
@@ -473,7 +440,6 @@ def test_reason_line_sanitizes_payload_provenance_kind(capsys):
     policy = assessment_policy_model_from_payload(applied)
 
     need = "unsupported provenance kind"
-    # Render-time layer: the policy model keeps the payload bytes.
     assert _HOSTILE in policy.reason
     assert need in policy.reason
 
@@ -513,9 +479,6 @@ def test_trusted_internal_notice_sanitizes_reason_suffix(capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines == [f"  Assessment updates applied: 2 dimension(s) ({_CLEAN})."]
     _assert_no_injected_control(lines[0])
-
-
-# -- trusted provenance packet path -----------------------------------------
 
 
 def _trusted_policy(packet_path: str) -> dict:
@@ -562,14 +525,10 @@ def test_trusted_policy_notice_sanitizes_packet_path(capsys):
     _assert_no_injected_control(lines[0])
 
 
-# -- import load error lines -------------------------------------------------
-
-
 def test_import_load_errors_sanitizes_reason_embedded_by_policy(capsys):
     _applied, errors = _policy_after_import(_HOSTILE, attested_external=True)
 
     assert len(errors) == 1
-    # Errors keep the assembled bytes; only the terminal render is sanitized.
     assert _HOSTILE in errors[0]
     print_import_load_errors(errors, import_file="issues.json", colorize_fn=_colorize)
 
@@ -594,5 +553,4 @@ def test_import_load_errors_keeps_canonical_text_and_hint(capsys):
         "  Error: --attested-external requires valid blind packet provenance "
         "(current status: unsupported provenance kind: something_else)"
     )
-    # The retry hint still fires: sanitising is display-only, gating unchanged.
     assert "  Hint: if provenance is valid, rerun with:" in err_lines

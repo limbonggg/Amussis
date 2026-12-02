@@ -68,11 +68,6 @@ def _split_for(state: dict) -> str:
     return split
 
 
-# ---------------------------------------------------------------------------
-# The guide is derived from the engine's real split
-# ---------------------------------------------------------------------------
-
-
 class TestObjectiveOnlyTruthfulness:
     def test_objective_only_state_never_claims_the_fixed_split(self, capsys) -> None:
         """On an objective-only project the guide must NOT print 25/75."""
@@ -133,11 +128,6 @@ class TestWorkflowGuide:
         assert "Score recipe" in guide
 
 
-# ---------------------------------------------------------------------------
-# Help / requirements strings match their enforcing constants
-# ---------------------------------------------------------------------------
-
-
 class TestAttestationHelp:
     def test_help_states_the_enforced_minimum(self, capsys) -> None:
         """The help must name MIN_ATTESTATION_LEN, not a stale number."""
@@ -146,9 +136,6 @@ class TestAttestationHelp:
             parser.parse_args(["plan", "triage", "--help"])
 
         out = capsys.readouterr().out
-        # argparse wraps the help text, so the minimum may sit on the next
-        # line: match "min <N> <wrap> chars" wherever the wrap lands. The <N>
-        # is MIN_ATTESTATION_LEN itself, so changing the constant fails here.
         pattern = rf"min {MIN_ATTESTATION_LEN}\s+chars"
         assert re.search(pattern, out), out
         assert "min 30" not in out
@@ -162,8 +149,6 @@ class TestShowRequirements:
         listed = listed.split("\n", 1)[0]
         values = [v.strip() for v in listed.split(",")]
 
-        # Derive the accepted set from the validator's own source, the way it
-        # enforces it: the literal set in the ``score_trend`` membership test.
         import ast
         import inspect
 

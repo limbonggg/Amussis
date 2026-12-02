@@ -26,7 +26,6 @@ from amussis.base.runtime_state import (
     resolve_runtime_context,
 )
 
-# Directories that are never useful to scan — always pruned during traversal.
 DEFAULT_EXCLUSIONS = frozenset(
     {
         "node_modules",
@@ -49,9 +48,6 @@ DEFAULT_EXCLUSIONS = frozenset(
         "*.egg-info",
         ".svn",
         ".hg",
-        # Agent/runtime trees that can live inside a scanned project but are
-        # never part of it: scanning them would attribute thousands of foreign
-        # files to the repository under review.
         ".hermes",
         ".omh",
     }
@@ -111,8 +107,6 @@ def enable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
 def disable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
     """End the scan-scoped cache pass and free cached state."""
     resolved_runtime = resolve_runtime_context(runtime)
-    # Lower the flag first: once it is False discovery stops consulting the
-    # cache, so clearing afterwards cannot race a reader into stale data.
     resolved_runtime.cache_enabled = False
     resolved_runtime.file_text_cache.disable()
     resolved_runtime.source_file_cache.clear()
@@ -195,21 +189,12 @@ def collect_exclude_dirs(
         if "*" not in pat:
             patterns.add(pat)
     patterns.update(p for p in resolved_exclusions if p and "*" not in p)
-    # Normalise exactly the way ``matches_exclusion`` does, then anchor each
-    # pattern where that grammar says it points. A leading "/" or a
-    # project-absolute path must name the same directory here as it does
-    # internally, instead of being forwarded as a filesystem path the external
-    # tool honours and discovery ignores.
     external: set[str] = set()
     for raw in patterns:
         pattern = _normalize_exclusion(raw)
         if not pattern or "*" in pattern:
             continue
         if Path(raw).is_absolute():
-            # A real absolute target (``amussis exclude /abs/path``) is what
-            # the caller asked the external tool to skip. Re-anchoring it and
-            # joining it onto a subdirectory scan root would double-prefix it
-            # (``<root>/src/src/legacy``) and the tool would ignore it.
             try:
                 resolved = Path(raw).resolve()
                 resolved.relative_to(project_root.resolve())
@@ -219,14 +204,8 @@ def collect_exclude_dirs(
                 external.add(str(resolved))
                 continue
         if "/" in pattern:
-            # A pattern with a separator is project-root relative in
-            # ``matches_exclusion``; joining it onto the scan root would prefix
-            # the scan root twice when the scan targets a subdirectory.
             external.add(str(project_root / pattern))
         else:
-            # A bare name matches at any depth internally; the concrete
-            # directory handed to the external tool is the one under its scan
-            # target.
             external.add(str(root / pattern))
     return sorted(external)
 
@@ -272,10 +251,6 @@ def _find_source_files_cached(
     root = Path(path)
     if not root.is_absolute():
         root = resolved_project_root / root
-    # Only trust the ambient cache inside an explicit scan pass. The key holds
-    # the absolute scan root as well as the project root because results are
-    # relative to the latter: two scans of different roots in one process must
-    # never share an entry.
     cache = resolved_options.source_file_cache
     if cache is None and resolved_runtime.cache_enabled:
         cache = resolved_runtime.source_file_cache

@@ -11,9 +11,6 @@ from amussis.base.exception_sets import PlanGateBlockedError, TriageValidationEr
 
 
 def test_ensure_stage_is_confirmable_guards_missing_and_already_confirmed(capsys) -> None:
-    # A stage that was never recorded is a workflow gate: re-running --confirm
-    # cannot clear it, so the guard raises (exit 3) instead of printing prose
-    # and returning False on exit 0.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         shared_mod.ensure_stage_is_confirmable({}, stage="observe")
     assert excinfo.value.exit_code == 3
@@ -22,8 +19,6 @@ def test_ensure_stage_is_confirmable_guards_missing_and_already_confirmed(capsys
     assert 'Run: amussis plan triage --stage observe --report "..."' in missing
     assert "not recorded" not in capsys.readouterr().out
 
-    # Already confirmed is NOT a refusal: confirming twice is idempotent, so it
-    # stays an exit-0 no-op reported on stdout and returns False.
     stages = {"observe": {"confirmed_at": "2026-01-01T00:00:00Z"}}
     assert shared_mod.ensure_stage_is_confirmable(stages, stage="observe") is False
     confirmed_out = capsys.readouterr().out
@@ -36,8 +31,6 @@ def test_ensure_stage_is_confirmable_accepts_unconfirmed_stage() -> None:
 
 
 def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
-    # With --confirm the attestation IS the argument, so a too-short one is a
-    # usage refusal (exit 2): rewrite the argument and the same command works.
     logged: list[tuple] = []
     saved: list[dict] = []
     services = SimpleNamespace(
@@ -67,7 +60,6 @@ def test_finalize_stage_confirmation_rejects_short_attestation(capsys) -> None:
     assert "If satisfied, confirm" in message
     assert "amussis plan triage --confirm observe ..." in message
     assert "Re-run observe first." in message
-    # The refusal precedes the write: nothing logged, nothing saved, no state.
     assert "confirmed_at" not in stages["observe"]
     assert logged == []
     assert saved == []

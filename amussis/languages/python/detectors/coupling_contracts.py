@@ -62,7 +62,6 @@ def _collect_self_attrs(node: ast.ClassDef) -> tuple[set[str], set[str]]:
                     elif isinstance(child.ctx, _STORE_OR_DEL_NODES):
                         writes.add(child.attr)
             elif isinstance(child, ast.Call):
-                # setattr(self, "name", value) defines contract attributes too.
                 if (
                     isinstance(child.func, ast.Name)
                     and child.func.id == "setattr"
@@ -89,7 +88,6 @@ def detect_implicit_mixin_contracts(
             content = full.read_text()
             tree = parse_python_ast(content, filename=str(full))
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
-            # Preserve parse/read context while intentionally skipping broken files.
             _ = (full, exc)
             continue
 

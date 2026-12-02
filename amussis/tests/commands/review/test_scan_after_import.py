@@ -97,8 +97,8 @@ def _install_stubs(monkeypatch, tmp_path: Path, runtime: SimpleNamespace):
     )
     monkeypatch.setattr(
         cmd_mod,
-        "run_followup_scan",
-        lambda **kwargs: (scan_calls.append(kwargs), 0)[1],
+        "run_followup_scan_or_raise",
+        lambda **kwargs: scan_calls.append(kwargs) or None,
         raising=False,
     )
     monkeypatch.setattr(
@@ -124,7 +124,6 @@ def test_scan_after_import_runs_followup_scan(tmp_path, monkeypatch):
     scan_kwargs = scan_calls[0]
     assert scan_kwargs["lang_name"] == "python"
     assert scan_kwargs["scan_path"] == "."
-    # The rescan must be pinned to the same state file the import wrote.
     assert scan_kwargs["state_file"] == tmp_path / "state.json"
     assert scan_kwargs["state_file"] == import_calls[0][0][3]
     deps = scan_kwargs["deps"]
@@ -166,8 +165,15 @@ def test_failed_followup_scan_maps_to_exit_1_with_child_code(tmp_path, monkeypat
     """
     runtime = _fake_runtime(tmp_path)
     _install_stubs(monkeypatch, tmp_path, runtime)
+    def _raise_child_failure(**_kwargs):
+        raise CommandError(
+            "Error: follow-up scan failed with exit code 7.",
+            exit_code=EXIT_FAILURE,
+            details={"child_exit_code": 7},
+        )
+
     monkeypatch.setattr(
-        cmd_mod, "run_followup_scan", lambda **kwargs: 7, raising=False
+        cmd_mod, "run_followup_scan_or_raise", _raise_child_failure, raising=False
     )
     args = _review_args(tmp_path, "--scan-after-import")
 

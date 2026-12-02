@@ -25,7 +25,6 @@ def detect_prop_interface_bloat(
     """
     entries = []
     total_interfaces = 0
-    # Match interface blocks — Props, Context, State, and related suffixes
     _BLOAT_SUFFIXES = r"(?:Props|Context|ContextValue|ContextType|State|StateValue)\w*"
     interface_re = re.compile(
         rf"(?:export\s+)?(?:interface|type)\s+(\w+{_BLOAT_SUFFIXES})\s*(?:=\s*)?{{",
@@ -44,7 +43,6 @@ def detect_prop_interface_bloat(
                 total_interfaces += 1
                 name = m.group(1)
                 start = m.end()
-                # Count properties by issue the closing brace
                 brace_depth = 1
                 pos = start
                 prop_count = 0
@@ -55,7 +53,6 @@ def detect_prop_interface_bloat(
                     elif ch == "}":
                         brace_depth -= 1
                     elif ch == "\n" and brace_depth == 1:
-                        # Count non-empty, non-comment lines as properties
                         line_start = pos + 1
                         line_end = content.find("\n", line_start)
                         if line_end == -1:

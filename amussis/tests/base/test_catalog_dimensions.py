@@ -22,8 +22,6 @@ from amussis.languages._framework.registry.discovery import load_all
 
 @pytest.fixture(scope="module", autouse=True)
 def _registry_loaded():
-    # Language plugins re-register detectors and may change their metadata, so
-    # check the merged registry, not just the base catalog.
     load_all()
 
 
@@ -45,6 +43,5 @@ def test_every_detector_names_a_known_dimension():
 
 
 def test_known_dimensions_is_not_empty():
-    # Guards the assertion above from passing vacuously if both sources move.
     known = known_dimensions()
     assert {"Code quality", "Security", "File health", "Duplication", "Test health"} <= known

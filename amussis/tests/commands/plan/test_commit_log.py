@@ -12,10 +12,6 @@ from amussis.base.exception_sets import UsageError
 import amussis.app.commands.plan.commit_log.dispatch as commit_log_mod
 
 
-# ---------------------------------------------------------------------------
-# Helpers — realistic plan/state builders
-# ---------------------------------------------------------------------------
-
 def _git_context(
     *,
     available: bool = True,
@@ -72,10 +68,6 @@ def _history_args(*, top: int = 10) -> argparse.Namespace:
     return argparse.Namespace(top=top)
 
 
-# ---------------------------------------------------------------------------
-# cmd_commit_log_dispatch
-# ---------------------------------------------------------------------------
-
 def test_dispatch_warns_when_disabled(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "load_config", lambda: {"commit_tracking_enabled": False})
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
@@ -122,10 +114,6 @@ def test_dispatch_routes_record_action(monkeypatch, capsys) -> None:
     assert saved
     assert len(saved) == 1
 
-
-# ---------------------------------------------------------------------------
-# _cmd_commit_log_status
-# ---------------------------------------------------------------------------
 
 def test_status_shows_git_info(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
@@ -189,10 +177,6 @@ def test_status_empty_shows_hint(monkeypatch, capsys) -> None:
     assert "No commit tracking data yet" in out
 
 
-# ---------------------------------------------------------------------------
-# _cmd_commit_log_record — plan mutation
-# ---------------------------------------------------------------------------
-
 def test_record_all_uncommitted(monkeypatch, capsys) -> None:
     """Record without --only moves all uncommitted issues to commit_log."""
     plan = _base_plan(uncommitted=["a::1", "b::2", "c::3"])
@@ -209,7 +193,6 @@ def test_record_all_uncommitted(monkeypatch, capsys) -> None:
     assert "Recorded commit" in out
     assert "3 issue(s)" in out
 
-    # Plan was actually mutated by record_commit
     assert len(plan["commit_log"]) == 1
     assert plan["uncommitted_issues"] == []
     assert set(plan["commit_log"][0]["issue_ids"]) == {"a::1", "b::2", "c::3"}
@@ -232,7 +215,6 @@ def test_record_with_only_filter(monkeypatch, capsys) -> None:
     out = capsys.readouterr().out
     assert "2 issue(s)" in out
 
-    # Verify plan mutation: only smells issues recorded
     assert plan["uncommitted_issues"] == ["unused::b.py::x"]
     assert len(plan["commit_log"]) == 1
     assert set(plan["commit_log"][0]["issue_ids"]) == {"smells::a.py::fn", "smells::c.py::g"}
@@ -334,10 +316,6 @@ def test_record_no_git_no_sha_raises_usage_error(monkeypatch, capsys) -> None:
     assert plan["commit_log"] == []
 
 
-# ---------------------------------------------------------------------------
-# _cmd_commit_log_history
-# ---------------------------------------------------------------------------
-
 def test_history_empty(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
 
@@ -391,20 +369,13 @@ def test_history_top_limits(monkeypatch, capsys) -> None:
     commit_log_mod._cmd_commit_log_history(_history_args(top=2), plan)
 
     out = capsys.readouterr().out
-    # Only last 2 shown (SHAs truncated to 7 chars)
     lines = out.strip().split("\n")
-    # Should contain records for index 3 and 4, not 0-2
-    # SHAs are "sha0000000003" -> "sha0000" (7 chars), etc.
     issue_lines = [l for l in lines if "x::" in l]
     assert len(issue_lines) == 2
     assert "x::4" in out
     assert "x::3" in out
     assert "x::0" not in out
 
-
-# ---------------------------------------------------------------------------
-# _cmd_commit_log_pr — PR body generation
-# ---------------------------------------------------------------------------
 
 def test_pr_body_no_commits(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "load_state", lambda: {"issues": {}})

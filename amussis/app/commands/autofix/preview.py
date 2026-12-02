@@ -19,7 +19,6 @@ def show_fix_dry_run_samples(entries: list[dict], results: list[dict]) -> None:
     if any("removed" in result for result in results):
         print(colorize("\n  ── Sample changes (before → after) ──", "cyan"))
     else:
-        # Tool-backed fixers rewrite files themselves; only the flagged lines are known.
         print(colorize("\n  ── Sample flagged lines (the tool decides the rewrite) ──", "cyan"))
     for result in results[:5]:
         _print_fix_file_sample(result, entries)

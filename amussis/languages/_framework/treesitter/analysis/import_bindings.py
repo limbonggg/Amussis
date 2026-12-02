@@ -75,8 +75,6 @@ def luau_import_binding(import_node: Any) -> ImportBinding | None:
     if targets is None:
         return None
 
-    # `local a, b = require(x), require(y)` pairs targets with values by
-    # position, so the binding for this call is the target at its own index.
     values = _named_children(expression_list)
     index = next(
         (i for i, value in enumerate(values) if value.id == import_node.id), None
@@ -92,14 +90,9 @@ def luau_import_binding(import_node: Any) -> ImportBinding | None:
     if name is None:
         return None
 
-    # A leading underscore is the Lua convention for a binding kept on purpose
-    # and knowingly not referenced — selene's unused_variable rule reads it the
-    # same way — so reporting one would contradict a deliberate annotation.
     if name.startswith("_"):
         return None
 
-    # `local x = require(...)` wraps the assignment in a variable_declaration;
-    # a plain reassignment does not. Exclude the outermost of the two.
     statement = assignment
     if (
         assignment.parent is not None
@@ -110,8 +103,6 @@ def luau_import_binding(import_node: Any) -> ImportBinding | None:
     return ImportBinding(name, statement)
 
 
-# Lua/Luau statement containers. A call sitting directly in one of these is a
-# call *statement*; anywhere else its value is handed to something else.
 _LUA_STATEMENT_CONTAINERS = frozenset({"chunk", "block"})
 
 
@@ -143,11 +134,6 @@ def lua_import_binding(import_node: Any) -> ImportBinding | None:
     return None
 
 
-# Node types a Ruby ``require`` can bind to. Only word-character names: the
-# detector searches ``\bname\b``, which can never match an ``@ivar`` or
-# ``$gvar`` (a leading ``@``/``$`` is a non-word character, so the boundary
-# assertion fails), and reporting a binding the search cannot see would be a
-# guaranteed false "unused". Such assignments fall back to the module path.
 _RUBY_BINDING_TARGET_TYPES = frozenset({"identifier", "constant"})
 
 
@@ -196,22 +182,11 @@ def ruby_import_binding(import_node: Any) -> ImportBinding | None:
             )
             if name:
                 return ImportBinding(name, parent)
-    # Observed in the ruby grammar (dumped, not assumed): `require "mods/#{name}"`
-    # parses the path as (string (string_content) (interpolation "#{") (identifier)
-    # (string_content "}") ...), so ``interpolation`` is a DESCENDANT of the call
-    # rather than a direct child — hence the recursive walk. A static
-    # `require "helper"` has no ``interpolation`` in its subtree at all.
     if _contains_node_type(import_node, "interpolation"):
         return None
     return ImportBinding(None, import_node)
 
 
-# A camelised spelling is only worth searching if it could be a Ruby identifier.
-# ``require "open-uri"`` camelises to ``Open-uri``, which the hyphen makes
-# unrepresentable, so that candidate can never match real code — it is noise
-# that could suppress a genuine finding if the text appeared in a string or
-# comment. Hyphenated stdlib paths are the spec's ``implicit_import_uses``
-# table's job (``open-uri`` → ``OpenURI``).
 _RUBY_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 

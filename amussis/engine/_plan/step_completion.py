@@ -59,7 +59,6 @@ def auto_complete_steps(
             if open_refs is not None:
                 all_fixed = all(ref not in open_refs for ref in refs)
             else:
-                # Match by suffix: ref "abc123" matches "review::path::abc123".
                 all_fixed = all(
                     any(
                         issue_id.endswith(ref) or issue_id == ref

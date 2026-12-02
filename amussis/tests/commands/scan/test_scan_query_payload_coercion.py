@@ -61,7 +61,6 @@ def test_null_optional_mappings_stay_none() -> None:
             "zone_distribution": None,
         }
     )
-    # None means "not captured"; it must survive as None, not become {}.
     for key in (
         "dimension_scores",
         "subjective_integrity",

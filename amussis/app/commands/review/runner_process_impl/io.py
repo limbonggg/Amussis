@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import signal
@@ -10,134 +9,30 @@ import subprocess  # nosec
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 from amussis.base.output.fallbacks import log_best_effort_failure
 
+from .runner_streams import (
+    OpencodeJsonStreamExtractor,
+    RovodevJsonObjectScanner,
+    _output_file_status_text,
+    extract_payload_from_log,
+    extract_text_from_opencode_json_stream,
+    output_file_has_json_payload,
+)
 from .types import _AttemptContext, _RunnerState
 
 logger = logging.getLogger(__name__)
 
-#: How long one terminate/kill escalation waits for the runner to disappear.
 _TERMINATE_GRACE_SECONDS = 3.0
 
-#: Runners started by any worker thread, so an interrupted run can stop them.
 _ACTIVE_RUNNER_PROCESSES: dict[int, subprocess.Popen[str]] = {}
 _ACTIVE_RUNNER_PROCESSES_LOCK = threading.Lock()
 
-# Windows has no SIGKILL, and process-group signalling is POSIX-only anyway.
 _SIG_TERM = getattr(signal, "SIGTERM", None)
 _SIG_KILL = getattr(signal, "SIGKILL", None)
 
-
-def _output_file_status_text(output_file: Path) -> str:
-    """Describe output file state for live log snapshots."""
-    if not output_file.exists():
-        return f"{output_file} (missing)"
-    try:
-        stat = output_file.stat()
-    except OSError as exc:
-        return f"{output_file} (exists; stat failed: {exc})"
-    modified_at = datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(
-        timespec="seconds"
-    )
-    return f"{output_file} (exists; bytes={stat.st_size}; modified={modified_at})"
-
-
-def _output_file_has_json_payload(output_file: Path) -> bool:
-    """Return True when the output file contains a valid JSON object."""
-    if not output_file.exists():
-        return False
-    try:
-        payload = json.loads(output_file.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return isinstance(payload, dict)
-
-
-
-def _live_stdout_text(log_text: str) -> str:
-    """Rebuild the stdout stream from a live log's interleaved chunks.
-
-    The append-only live writer emits ``STDOUT (live):`` blocks separated by
-    status blocks, so a payload split across ticks has status text injected
-    mid-JSON.  Splitting on the marker and cutting each chunk at the next status
-    line recovers the contiguous stream the payload extractor expects.
-    """
-    marker = "STDOUT (live):\n"
-    if marker not in log_text:
-        return ""
-    chunks: list[str] = []
-    cursor = 0
-    while True:
-        start = log_text.find(marker, cursor)
-        if start == -1:
-            break
-        start += len(marker)
-        next_status = log_text.find("\nSTATUS: running", start)
-        next_stdout = log_text.find(marker, start)
-        next_stderr = log_text.find("\n\nSTDERR (live):\n", start)
-        next_note = log_text.find("\n\nRUNNER NOTE: ", start)
-        ends = [
-            value
-            for value in (next_status, next_stdout, next_stderr, next_note)
-            if value != -1
-        ]
-        end = min(ends) if ends else len(log_text)
-        chunks.append(log_text[start:end])
-        cursor = end
-    return "".join(chunks)
-
-
-def extract_payload_from_log(
-    batch_index: int,
-    raw_path: Path,
-    extract_fn,
-) -> dict[str, object] | None:
-    """Try to recover a batch payload from the runner log file."""
-    log_path = raw_path.parent.parent / "logs" / f"batch-{batch_index + 1}.log"
-    if not log_path.exists():
-        return None
-    try:
-        log_text = log_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-
-    stdout_marker = "\nSTDOUT:\n"
-    stderr_marker = "\n\nSTDERR:\n"
-    stdout_start = log_text.rfind(stdout_marker)
-    if stdout_start == -1 and log_text.startswith("STDOUT:\n"):
-        stdout_start = 0
-        stdout_offset = len("STDOUT:\n")
-    elif stdout_start >= 0:
-        stdout_offset = len(stdout_marker)
-    else:
-        stdout_offset = 0
-    if stdout_start >= 0:
-        start_idx = stdout_start + stdout_offset
-        stdout_end = log_text.find(stderr_marker, start_idx)
-        stdout_text = (
-            log_text[start_idx:] if stdout_end == -1 else log_text[start_idx:stdout_end]
-        )
-        payload = extract_fn(stdout_text)
-        if payload is not None:
-            return payload
-        # If the batch log has a concrete STDOUT section but it contains no parseable
-        # payload, do not fallback to parsing the whole log. Full logs include the
-        # prompt template (often with JSON examples), which can hide true STDERR failures.
-        return None
-
-    # A live-only log interleaves status blocks between stdout chunks.  Rebuild the
-    # stdout stream before the parse so a payload split across ticks is still
-    # recoverable; otherwise the raw text would carry status lines inside the JSON.
-    live_stdout = _live_stdout_text(log_text)
-    if live_stdout:
-        live_payload = extract_fn(live_stdout)
-        if live_payload is not None:
-            return live_payload
-
-    return extract_fn(log_text)
 
 
 def runner_spawn_kwargs() -> dict[str, object]:
@@ -173,7 +68,7 @@ def _runner_process_group(process: subprocess.Popen[str]) -> int | None:
     which is this process and its shell job.
     """
     getpgid = getattr(os, "getpgid", None)
-    if getpgid is None:  # Windows
+    if getpgid is None:
         return None
     try:
         pgid = int(getpgid(process.pid))
@@ -269,7 +164,6 @@ def terminate_active_runner_processes(
         if process.poll() is None:
             processes.append(process)
         else:
-            # Exited on its own between spawn and sweep; drop the stale slot.
             _unregister_runner_process(process)
     if not processes:
         return 0
@@ -346,7 +240,12 @@ def _drain_stream(
             new_text = "".join(sink[seen:cursor])
             try:
                 stdout_text_observer(new_text)
-            except (OSError, RuntimeError, TypeError, ValueError):
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                if not state.stdout_observer_error_logged:
+                    state.stdout_observer_error_logged = True
+                    log_best_effort_failure(
+                        logger, "forward review runner stdout chunk to observer", exc
+                    )
                 continue
     except (OSError, ValueError) as exc:  # pragma: no cover - defensive boundary
         with state.lock:
@@ -356,15 +255,15 @@ def _drain_stream(
             stream.close()
         except (OSError, ValueError) as exc:
             log_best_effort_failure(logger, "close review batch stream", exc)
-        # Exactly one EOF chunk per drain, whether or not any bytes arrived.
-        # ``cursor`` is advanced in lockstep with ``state.stdout_observer_cursor``
-        # inside the loop, so it can never prove "the stream ended" -- the end of
-        # the loop is the signal, not a cursor comparison.
         if stdout_text_observer is not None:
             try:
                 stdout_text_observer("")
-            except (OSError, RuntimeError, TypeError, ValueError):
-                pass
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                if not state.stdout_observer_error_logged:
+                    state.stdout_observer_error_logged = True
+                    log_best_effort_failure(
+                        logger, "flush review runner stdout observer", exc
+                    )
 
 
 def _live_status_lines(ctx: _AttemptContext, note: str) -> list[str]:
@@ -439,7 +338,6 @@ def _ensure_live_log_file(ctx: _AttemptContext) -> None:
         pass
 
 
-
 def _truncate_live_log(log_file: Path) -> None:
     """Empty *log_file* in place, ignoring a file that does not exist yet."""
     try:
@@ -462,10 +360,6 @@ def _write_live_snapshot(state: _RunnerState, ctx: _AttemptContext) -> None:
     salvage the retry's payload.  A status block is written on *every* tick so
     ELAPSED keeps advancing while the runner is quiet, as it did before.
     """
-    # One lock covers cursor read -> append -> cursor commit, so the writer
-    # thread and the synchronous final snapshot cannot append chunks out of
-    # order.  Cursors advance only after a successful append, so a failed write
-    # does not permanently drop that tick's bytes.
     with state.lock:
         stdout_new = "".join(state.stdout_chunks[state.live_stdout_cursor :])
         stderr_new = "".join(state.stderr_chunks[state.live_stderr_cursor :])
@@ -530,9 +424,6 @@ def _check_stall(
     except OSError:
         current_signature = None
     if current_signature is None:
-        # No output file yet — the batch hasn't started writing.  Never
-        # declare a stall in this state; just carry forward the baseline
-        # timestamp so that once the file *does* appear, we start fresh.
         baseline = prev_stable if isinstance(prev_stable, int | float) else now
         return False, None, baseline
     if current_signature != prev_sig:
@@ -546,240 +437,13 @@ def _check_stall(
     return False, prev_sig, prev_stable
 
 
-class OpencodeJsonStreamExtractor:
-
-    """Incrementally extract assistant text from OpenCode NDJSON stdout.
-
-    OpenCode emits newline-delimited JSON events.  Text content lives in events
-    where ``event["type"] == "text"`` under ``event["part"]["text"]``.  Only
-    completed assistant steps are returned; earlier planning, pre-tool text, or
-    any other in-progress step content must not be mixed into the final payload,
-    because downstream JSON extraction accepts the first matching review object.
-
-    The live observer feeds one chunk at a time, so the parser state lives here
-    rather than in a re-join of the whole buffer: each ``feed`` costs O(chunk).
-    A line split across two chunks is buffered in ``_partial`` until its
-    newline arrives.
-    """
-
-    def __init__(self) -> None:
-        self._partial = ""
-        self._saw_step_events = False
-        self._saw_tool_calls_step = False
-        self._step_in_progress = False
-        self._current_step_parts: list[str] = []
-        self._last_completed_step_text = ""
-        self._final_step_text = ""
-        self._fallback_text = ""
-
-    def feed(self, chunk: str) -> None:
-        """Consume one stdout chunk, parsing every complete line it completes."""
-        if not chunk:
-            return
-        buffer = self._partial + chunk
-        lines = buffer.split("\n")
-        self._partial = lines.pop()
-        for raw_line in lines:
-            self._consume_line(raw_line)
-
-    def flush(self) -> None:
-        """Consume a trailing unterminated line (the stream's last chunk)."""
-        if self._partial:
-            self._consume_line(self._partial)
-            self._partial = ""
-
-    def _consume_line(self, raw_line: str) -> None:
-        line = raw_line.strip()
-        if not line:
-            return
-        try:
-            event = json.loads(line)
-        except (json.JSONDecodeError, ValueError):
-            return
-        if not isinstance(event, dict):
-            return
-        event_type = str(event.get("type", "")).strip()
-        part = event.get("part")
-        part_dict = part if isinstance(part, dict) else {}
-
-        if event_type == "step_start":
-            self._saw_step_events = True
-            self._step_in_progress = True
-            self._current_step_parts = []
-            return
-        if event_type == "text":
-            text_value = str(part_dict.get("text", ""))
-            self._fallback_text += text_value
-            self._current_step_parts.append(text_value)
-            return
-        if event_type != "step_finish":
-            return
-
-        self._saw_step_events = True
-        self._step_in_progress = False
-        current_step_text = "".join(self._current_step_parts)
-        reason = str(part_dict.get("reason", "")).strip()
-        if reason == "tool-calls":
-            self._saw_tool_calls_step = True
-            self._current_step_parts = []
-            return
-        self._last_completed_step_text = current_step_text
-        self._current_step_parts = []
-        if reason == "stop":
-            self._final_step_text = current_step_text
-
-    def text(self) -> str:
-        """Return the extracted assistant text for the events seen so far."""
-        if self._final_step_text:
-            return self._final_step_text
-        if self._saw_tool_calls_step or self._step_in_progress:
-            return ""
-        if self._saw_step_events:
-            return self._last_completed_step_text
-        return self._fallback_text
-
-
-def extract_text_from_opencode_json_stream(raw: str) -> str:
-    """Extract assistant text from a complete OpenCode NDJSON stdout string."""
-    extractor = OpencodeJsonStreamExtractor()
-    extractor.feed(raw)
-    extractor.feed("\n")
-    return extractor.text()
-
-
-class RovodevJsonObjectScanner:
-    """Incrementally find the last balanced JSON object in a text stream.
-
-    Rovo Dev narrates around its payload, so the observer feeds one chunk at a
-    time.  A chunk boundary can land inside a string, an escape, or an object,
-    so the scanner carries that state instead of re-scanning the accumulated
-    text on every chunk: each character is consumed once per object, and only a
-    completed object is parsed.
-    """
-
-    def __init__(self) -> None:
-        self._pending = ""
-        self._scan_from = 0
-        self._object_start: int | None = None
-        self._in_string = False
-        self._escape = False
-        self._last_object: str | None = None
-
-    def feed(self, chunk: str) -> None:
-        """Consume one stdout chunk."""
-        if not chunk:
-            return
-        self._pending += chunk
-        self._scan()
-
-    def _scan(self) -> None:
-        """Consume the buffer, emitting every object it completes.
-
-        Object-to-object transitions loop here instead of recursing: one
-        ``feed`` of N adjacent objects must cost O(text), and N is unbounded
-        (a single chunk can hold thousands of objects).
-        """
-        text = self._pending
-        while True:
-            if self._object_start is not None:
-                if not self._resume_object(text):
-                    return
-                continue
-            if not self._find_object_start(text):
-                return
-
-    def _find_object_start(self, text: str) -> bool:
-        """Advance to the next ``{`` outside a string; return whether one exists."""
-        length = len(text)
-        index = self._scan_from
-        in_string = self._in_string
-        escape = self._escape
-        while index < length:
-            char = text[index]
-            if in_string:
-                if escape:
-                    escape = False
-                elif char == "\\":
-                    escape = True
-                elif char == '"':
-                    in_string = False
-                index += 1
-                continue
-            if char == '"':
-                in_string = True
-                index += 1
-                continue
-            if char == "{":
-                self._in_string = False
-                self._escape = False
-                self._object_start = index
-                return True
-            index += 1
-        self._in_string = in_string
-        self._escape = escape
-        self._scan_from = index
-        return False
-
-    def _resume_object(self, text: str) -> bool:
-        """Match the open object at ``_object_start``.
-
-        Returns True when the object closed (and was emitted), False when the
-        text ended mid-object.
-        """
-        start = self._object_start
-        assert start is not None
-        depth = 0
-        index = start
-        length = len(text)
-        in_string = False
-        escape = False
-        while index < length:
-            char = text[index]
-            if in_string:
-                if escape:
-                    escape = False
-                elif char == "\\":
-                    escape = True
-                elif char == '"':
-                    in_string = False
-                index += 1
-                continue
-            if char == '"':
-                in_string = True
-            elif char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-                if depth == 0:
-                    candidate = text[start : index + 1]
-                    try:
-                        parsed = json.loads(candidate)
-                    except (json.JSONDecodeError, ValueError):
-                        parsed = None
-                    if isinstance(parsed, dict):
-                        self._last_object = candidate
-                    self._object_start = None
-                    self._scan_from = index + 1
-                    self._in_string = False
-                    self._escape = False
-                    return True
-            index += 1
-        # Chunk ended mid-object; keep the cursor and the string state.
-        self._in_string = in_string
-        self._escape = escape
-        return False
-
-    def last_object(self) -> str | None:
-        """Return the last balanced object seen, if any."""
-        return self._last_object
-
 
 __all__ = [
     "OpencodeJsonStreamExtractor",
     "RovodevJsonObjectScanner",
     "_check_stall",
     "_drain_stream",
-    "_output_file_has_json_payload",
+    "output_file_has_json_payload",
     "_output_file_status_text",
     "_register_runner_process",
     "_start_live_writer",

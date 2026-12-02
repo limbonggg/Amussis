@@ -12,9 +12,6 @@ from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
     issues = {}
@@ -133,10 +130,6 @@ def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
     monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
 
 
-# ---------------------------------------------------------------------------
-# Tests: jump-back reflect with new report
-# ---------------------------------------------------------------------------
-
 class TestJumpBackReflect:
     def test_rerun_reflect_with_new_report_clears_organize_confirmation(self, monkeypatch, capsys):
         """Re-running reflect with --report clears organize's confirmed_at."""
@@ -156,11 +149,8 @@ class TestJumpBackReflect:
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Reflect should have new report
         assert stages["reflect"]["report"] == new_report
-        # Reflect's own confirmation should be cleared (new data)
         assert stages["reflect"].get("confirmed_at") is None
-        # Organize's confirmation should be cleared (cascade)
         assert stages["organize"].get("confirmed_at") is None
 
     def test_rerun_reflect_without_report_reuses_data(self, monkeypatch, capsys):
@@ -171,11 +161,10 @@ class TestJumpBackReflect:
 
         _patch_triage(monkeypatch, plan, state)
 
-        args = _fake_args(stage="reflect")  # No --report
+        args = _fake_args(stage="reflect")
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Report should be preserved
         assert stages["reflect"]["report"] == original_report
         out = capsys.readouterr().out
         assert "preserved" in out.lower()
@@ -188,16 +177,12 @@ class TestJumpBackReflect:
 
         _patch_triage(monkeypatch, plan, state)
 
-        args = _fake_args(stage="reflect")  # No --report (reuse)
+        args = _fake_args(stage="reflect")
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
         assert stages["reflect"].get("confirmed_at") == original_confirmed
 
-
-# ---------------------------------------------------------------------------
-# Tests: jump-back observe cascades to reflect and organize
-# ---------------------------------------------------------------------------
 
 class TestJumpBackObserve:
     def test_rerun_observe_cascades_to_reflect_and_organize(self, monkeypatch, capsys):
@@ -244,17 +229,11 @@ class TestJumpBackObserve:
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Observe should have new data, confirmation cleared
         assert stages["observe"]["report"] == new_report
         assert stages["observe"].get("confirmed_at") is None
-        # Reflect and organize confirmations should be cleared
         assert stages["reflect"].get("confirmed_at") is None
         assert stages["organize"].get("confirmed_at") is None
 
-
-# ---------------------------------------------------------------------------
-# Tests: jump-back then fold-confirm forward
-# ---------------------------------------------------------------------------
 
 class TestJumpBackThenFoldConfirm:
     def test_jump_back_then_fold_confirm_forward(self, monkeypatch, capsys):
@@ -266,17 +245,13 @@ class TestJumpBackThenFoldConfirm:
 
         _patch_triage(monkeypatch, plan, state)
 
-        # Step 1: Jump back to reflect (reuse) — this clears organize's confirmation
         args = _fake_args(stage="reflect")
         triage_mod.cmd_plan_triage(args)
 
         stages = plan["epic_triage_meta"]["triage_stages"]
-        # Reflect confirmation preserved (reuse), organize confirmation cleared
         assert stages["reflect"].get("confirmed_at") is not None
         assert stages["organize"].get("confirmed_at") is None
 
-        # Step 2: Re-run organize with attestation to fold-confirm reflect
-        # Since reflect is still confirmed from reuse, this should work directly
         organize_report = (
             "Re-organized after reviewing. The fix-naming cluster structure "
             "is still valid. Priority ordering unchanged. This cluster "
@@ -297,10 +272,6 @@ class TestJumpBackThenFoldConfirm:
         assert "organize" in stages
         assert stages["organize"]["report"] == organize_report
 
-
-# ---------------------------------------------------------------------------
-# Tests: complete shows jump-back guidance
-# ---------------------------------------------------------------------------
 
 class TestCompleteJumpBackGuidance:
     def test_complete_shows_jump_back_guidance(self, monkeypatch, capsys):
@@ -327,35 +298,24 @@ class TestCompleteJumpBackGuidance:
         assert "--stage" in out
 
 
-# ---------------------------------------------------------------------------
-# Tests: rerun stage without prior data still requires report
-# ---------------------------------------------------------------------------
-
 class TestRerunWithoutPriorData:
     def test_rerun_stage_without_prior_data_still_requires_report(self, monkeypatch, capsys):
         """When stage has no existing data and no --report, error as before."""
         plan = _plan_with_stages("observe", confirmed=True)
-        # No reflect stage data exists
         state = _state_with_issues("r1", "r2", "r3")
 
         _patch_triage(monkeypatch, plan, state)
 
-        args = _fake_args(stage="reflect")  # No --report, no prior data
+        args = _fake_args(stage="reflect")
         with pytest.raises(TriageValidationError) as excinfo:
             triage_mod.cmd_plan_triage(args)
 
         assert excinfo.value.exit_code == 2
         assert "--report is required" in str(excinfo.value)
-        # The requirement is a raised refusal now, not stdout prose.
         assert "--report is required" not in capsys.readouterr().out
-        # Reflect should NOT be in stages
         stages = plan["epic_triage_meta"]["triage_stages"]
         assert "reflect" not in stages
 
-
-# ---------------------------------------------------------------------------
-# Tests: stage progress shows needs confirm after cascade-clear
-# ---------------------------------------------------------------------------
 
 class TestStageProgressShowsNeedsConfirm:
     def test_stage_progress_shows_needs_confirm(self, monkeypatch, capsys):
@@ -367,7 +327,6 @@ class TestStageProgressShowsNeedsConfirm:
 
         _patch_triage(monkeypatch, plan, state)
 
-        # Jump back to reflect with new report — clears organize confirmation
         new_report = (
             "Revised strategy for r1 r2 r3 r4 r5: after further analysis, the naming issues "
             "have a deeper root cause than initially thought. Need to "
@@ -375,9 +334,8 @@ class TestStageProgressShowsNeedsConfirm:
         )
         args = _fake_args(stage="reflect", report=new_report)
         triage_mod.cmd_plan_triage(args)
-        capsys.readouterr()  # discard first output
+        capsys.readouterr()
 
-        # Now run triage with no args to see the dashboard
         args2 = _fake_args()
         triage_mod.cmd_plan_triage(args2)
         out = capsys.readouterr().out

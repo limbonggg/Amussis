@@ -152,8 +152,6 @@ def test_a_real_lock_path_still_acquires_and_releases(tmp_path: Path) -> None:
         assert lock_path.is_file()
         assert not lock_path.is_symlink()
 
-    # Released by the context manager: a second acquire is immediate, not a
-    # timeout (a stranded descriptor would still be locked).
     with exclusive_file_lock(lock_path, timeout=1.0, label="state"):
         pass
 

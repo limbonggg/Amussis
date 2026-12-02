@@ -30,10 +30,6 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 
-# ===========================================================================
-# Module import
-# ===========================================================================
-
 
 class TestModuleImport:
     def test_module_importable(self):
@@ -98,11 +94,6 @@ class TestInstalledPackageCheckoutWarning:
         assert "python -m amussis" in err
 
 
-# ===========================================================================
-# create_parser — argument parsing
-# ===========================================================================
-
-
 class TestCreateParser:
     @pytest.fixture()
     def parser(self):
@@ -146,9 +137,6 @@ class TestCreateParser:
         assert args.lang == "python"
 
     def test_scan_accepts_subcommand_lang_position(self, parser):
-        # ``--lang`` is accepted by the scan subcommand itself: a reader of
-        # the global help writes ``amussis scan --lang python``, and the
-        # flag used to be rejected there with "unrecognized arguments".
         args = parser.parse_args(["scan", "--lang", "python"])
         assert args.lang == "python"
 
@@ -614,11 +602,6 @@ class TestCreateParser:
             parser.parse_args(["resolve", "invalid_status", "id1"])
 
 
-# ===========================================================================
-# _get_detector_names (lazy)
-# ===========================================================================
-
-
 class TestDetectorNames:
     def test_is_non_empty_list(self):
         names = _get_detector_names()
@@ -653,25 +636,17 @@ class TestDetectorNames:
             assert cli_mod._get_detector_names_cached.cache_info().currsize == 0
             assert test_detector in _get_detector_names()
         finally:
-            # Cleanup dynamic detector mutation for test isolation.
             unregister_detector(test_detector)
-
-
-# ===========================================================================
-# state_path
-# ===========================================================================
 
 
 class TestStatePath:
     def test_auto_detects_lang_when_no_state_or_lang(self):
         """state_path auto-detects language and returns lang-specific path."""
         args = SimpleNamespace()
-        # When auto_detect_lang finds a language, state_path returns lang-specific path
         with patch("amussis.app.commands.helpers.state.auto_detect_lang_name", return_value="python"):
             result = state_path(args)
             assert result is not None
             assert "state-python.json" in str(result)
-        # When auto_detect_lang finds nothing, state_path returns None
         with patch("amussis.app.commands.helpers.state.auto_detect_lang_name", return_value=None), \
              patch("amussis.app.commands.helpers.state._sole_existing_lang_state_file", return_value=None):
             result = state_path(args)
@@ -721,8 +696,6 @@ class TestStatePath:
         )
 
         for name in ("state.json", "state-python.json"):
-            # A directory of its own per name, so the second iteration's
-            # "nothing was written beside it" is not polluted by the first.
             home = tmp_path / f"home-{name}"
             home.mkdir()
             victim = home / name
@@ -735,7 +708,6 @@ class TestStatePath:
             assert excinfo.value.exit_code == EXIT_USAGE
             assert excinfo.value.code == "usage"
             assert victim.read_text(encoding="utf-8") == "my notes, not a state file\n"
-            # Nothing was written beside it either: a refusal is not a write.
             assert {entry.name for entry in home.iterdir()} == {name}
 
     def test_returns_lang_based_path_when_lang_set(self):
@@ -851,9 +823,8 @@ class TestResolveDefaultPath:
         """Regression test for issue #127: review --prepare should use last scan path."""
         project_root = tmp_path / "myproject"
         project_root.mkdir()
-        # Simulate a project with files at the root (no src/ subdir)
         (project_root / "server.ts").write_text("export {}")
-        saved_state = {"scan_path": "."}  # scan was run with --path .
+        saved_state = {"scan_path": "."}
 
         monkeypatch.setattr(cli_mod, "get_project_root", lambda: project_root)
         monkeypatch.setattr(
@@ -931,7 +902,7 @@ class TestResolveDefaultPath:
         ):
             mock_lang.return_value = SimpleNamespace(default_src="src")
             args = SimpleNamespace(command="review", path=None)
-            _resolve_default_path(args)  # must not raise
+            _resolve_default_path(args)
 
         assert args.path == str(project_root / "src")
 
@@ -988,7 +959,6 @@ class TestResolveLang:
     def test_auto_detect_uses_path_when_it_looks_like_project_root(
         self, tmp_path, monkeypatch
     ):
-        # CWD-style project root is python.
         cwd_root = tmp_path / "cwd_project"
         cwd_root.mkdir()
         (cwd_root / "pyproject.toml").write_text("[tool.pytest]\n")
@@ -996,7 +966,6 @@ class TestResolveLang:
         py_src.mkdir()
         (py_src / "main.py").write_text("print('x')\n")
 
-        # Target --path root is typescript.
         target_root = tmp_path / "target_project"
         target_root.mkdir()
         (target_root / "package.json").write_text('{"name": "target"}\n')
@@ -1062,13 +1031,11 @@ class TestResolveLang:
     def test_auto_detect_walks_up_from_external_subdir_path(
         self, tmp_path, monkeypatch
     ):
-        # CWD-style project root is python.
         cwd_root = tmp_path / "cwd_project"
         cwd_root.mkdir()
         (cwd_root / "pyproject.toml").write_text("[tool.pytest]\n")
         (cwd_root / "local.py").write_text("print('local')\n")
 
-        # External target is typescript, and --path points to target/src.
         target_root = tmp_path / "target_project"
         target_root.mkdir()
         (target_root / "package.json").write_text('{"name":"target"}\n')
@@ -1162,7 +1129,6 @@ class TestResolveLang:
         root = tmp_path / "project"
         root.mkdir()
 
-        # No marker files anywhere in this repo-style tree.
         ts_dir = root / "web"
         ts_dir.mkdir()
         for i in range(3):
@@ -1175,8 +1141,6 @@ class TestResolveLang:
 
         monkeypatch.setattr(lang_helpers_mod, "get_project_root", lambda: root)
 
-        # Path points to python subtree; detection should use this subtree first,
-        # not the entire repo where TypeScript files are more numerous.
         args = SimpleNamespace(lang=None, path=str(py_dir))
         lang = resolve_lang(args)
         assert lang is not None
@@ -1303,11 +1267,6 @@ class TestResolveLang:
         assert resolved == worktree
 
 
-# ===========================================================================
-# _project_root_from_state_path
-# ===========================================================================
-
-
 class TestProjectRootFromStatePath:
     """Infer project root from an explicit --state path."""
 
@@ -1362,9 +1321,6 @@ class TestProjectRootFromStatePath:
 
         assert _project_root_from_state_path(str(sf)) is None
 
-# ===========================================================================
-# Curated help blocks must list the commands the parser registers
-# ===========================================================================
 
 def _subparser_choices(parser) -> dict:
     """Map every registered subcommand name to its parser."""

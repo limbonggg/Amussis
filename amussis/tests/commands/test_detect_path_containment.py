@@ -37,12 +37,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 from amussis.base.exception_sets import EXIT_USAGE
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child imports this
-#: checkout rather than whatever ``amussis`` happens to be installed.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -85,8 +82,6 @@ def _invoke(*argv: str, cwd: Path, operator_config: Path) -> subprocess.Complete
     env["PYTHONPATH"] = str(REPO_ROOT)
     env["NO_COLOR"] = "1"
     env["AMUSSIS_ROOT"] = str(cwd)
-    # The operator config lives outside the project so nothing the child does
-    # can read or write a developer's real operator settings.
     env["AMUSSIS_OPERATOR_CONFIG"] = str(operator_config)
     return subprocess.run(
         [sys.executable, "-m", "amussis", *argv],

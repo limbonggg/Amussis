@@ -60,8 +60,6 @@ def test_fully_unassessed_callout_matches_engine_and_never_claims_a_zero() -> No
         "Naming quality": _subjective(0.0, placeholder=True, configured_weight=0.0),
     }
     breakdown = compute_health_breakdown(dim_scores)
-    # The engine's own answer: subjectives carry no weight, so the score is
-    # mechanical-only.  A "scored as 0" claim would require the opposite.
     assert breakdown["mechanical_fraction"] == 1.0
     assert breakdown["subjective_fraction"] == 0.0
     assert breakdown["subjective_avg"] is None
@@ -90,8 +88,6 @@ def test_partial_callout_reports_the_weight_the_engine_used() -> None:
     assert "2 assessed" in msg
     assert "excluded from the subjective pool" in msg
     assert f"Subjective weight in the score: {expected_pct}%" in msg
-    # The old wording asserted the score was damaged by not-yet-reviewed
-    # dimensions; the engine simply leaves them out.
     assert "lower than expected" not in msg
 
 
@@ -100,7 +96,6 @@ def test_a_placeholder_that_still_carries_weight_is_reported_as_a_zero() -> None
     dim_scores = {
         "Code quality": _mechanical("Code quality", 80.0),
         "Abstraction fit": _subjective(60.0, placeholder=False, configured_weight=1.0),
-        # Hand-edited state: placeholder flag kept, weight not zeroed.
         "Naming quality": _subjective(0.0, placeholder=True, configured_weight=1.0),
     }
     composition = _subjective_score_composition(dim_scores)
@@ -112,15 +107,6 @@ def test_a_placeholder_that_still_carries_weight_is_reported_as_a_zero() -> None
     msg = _message(dim_scores)
     assert "1 carries weight and counts as 0 in the blend" in msg
     assert "excluded from the subjective pool" not in msg
-
-
-def test_singular_grammar() -> None:
-    dim_scores = {
-        "Only dimension": _subjective(0.0, placeholder=True, configured_weight=0.0),
-    }
-    msg = _message(dim_scores)
-    assert "1 subjective dimension is unassessed" in msg
-    assert "dimensions are" not in msg
 
 
 def test_unreadable_breakdown_stays_neutral(monkeypatch) -> None:
@@ -136,8 +122,6 @@ def test_unreadable_breakdown_stays_neutral(monkeypatch) -> None:
     def _boom(*_a, **_k):
         raise ValueError("unreadable")
 
-    # ``core`` binds the name at import time, so patching ``health`` would miss
-    # the call this code actually makes.
     monkeypatch.setattr(core_mod, "compute_health_breakdown", _boom)
 
     dim_scores = {

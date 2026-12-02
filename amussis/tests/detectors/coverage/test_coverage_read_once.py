@@ -35,7 +35,7 @@ from amussis.engine.detectors.test_coverage.io import (
     track_coverage_read_loss,
 )
 
-PROD_CONTENT = "def main():\n    pass\n" + "# code\n" * 13  # 15 lines
+PROD_CONTENT = "def main():\n    pass\n" + "# code\n" * 13
 
 
 def _make_zone_map(file_list: list[str]) -> FileZoneMap:
@@ -80,8 +80,6 @@ def read_counter(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
-# ── One pass, one read (detector level) ────────────────────────────────────
-
 def test_a_no_tests_pass_reads_each_production_file_once(
     project: Path, read_counter: list[str]
 ) -> None:
@@ -94,7 +92,6 @@ def test_a_no_tests_pass_reads_each_production_file_once(
 
     app_reads = Counter(read_counter)[str(project / "app.py")]
     assert app_reads == 1, f"expected 1 read of app.py, saw {app_reads}"
-    # Results are preserved: the file still scores and reports as untested.
     assert potential == 4
     assert [e["detail"]["kind"] for e in entries] == ["untested_module"]
 
@@ -127,7 +124,6 @@ def test_a_pass_with_tests_reads_production_and_test_files_once_each(
     test_reads = counts[str(project / test_rel)]
     assert app_reads == 1, f"expected 1 read of app.py, saw {app_reads}"
     assert test_reads == 1, f"expected 1 read of test_app.py, saw {test_reads}"
-    # Results are preserved: the direct test still clears the untested finding.
     assert potential == 4
     assert [
         e for e in entries if e["detail"]["kind"] in ("untested_module", "untested_critical")
@@ -152,13 +148,10 @@ def test_a_file_rewritten_between_passes_is_reread(
 
     assert first_potential == 4
     assert first_reads == 1
-    # A fresh store per pass: the rewrite is observed, at the same budget.
     assert second_potential == 6
     assert second_entries[0]["detail"]["loc"] == 40
     assert second_reads == 1, f"expected 1 re-read of app.py, saw {second_reads}"
 
-
-# ── Failure semantics survive the store ────────────────────────────────────
 
 def test_invalid_utf8_fails_the_pass_and_lowers_read_loss_confidence(
     project: Path, read_counter: list[str]
@@ -217,8 +210,6 @@ def test_a_stored_failure_still_logs_and_warns_for_every_context(
 
     assert len(read_counter) == 1, "a stored failure must not re-read the file"
 
-
-# ── Store mechanics ────────────────────────────────────────────────────────
 
 def test_reads_inside_a_pass_scope_hit_the_store(project: Path, read_counter) -> None:
     """One file, several heuristic asks, one physical read."""
@@ -280,7 +271,6 @@ def test_the_pass_scope_is_released_when_the_body_raises(project: Path) -> None:
 
     assert io_mod._ACTIVE_READ_STORE.get() is None
 
-# ── Language hooks must route their reads through the pass ─────────────────
 
 def _reads_of(counts: Counter[str], rel: str) -> int:
     """Count physical reads whose recorded path ends with the relative name."""
@@ -339,7 +329,6 @@ def test_a_package_import_pass_reads_each_file_once(
     assert mod_reads == 1, f"expected 1 read of pkg/mod.py, saw {mod_reads}"
     assert _reads_of(counts, test_rel_1) == 1
     assert _reads_of(counts, test_rel_2) == 1
-    # Results preserved: the import-mapped module still clears the finding.
     assert potential == 4
     assert [
         e for e in entries if e["detail"]["kind"] in ("untested_module", "untested_critical")
@@ -526,7 +515,6 @@ def test_gdscript_class_index_is_scoped_to_the_injected_reader(
     assert resolved == str(hero)
     assert reads_one == [str(hero)]
 
-    # Same reader (same pass): the index holds, the file is not re-read.
     gds_tc.resolve_import_spec(
         "Hero",
         str(tmp_path / "test_hero.gd"),
@@ -535,7 +523,6 @@ def test_gdscript_class_index_is_scoped_to_the_injected_reader(
     )
     assert reads_one == [str(hero)]
 
-    # A new reader (new pass) re-reads: a rewritten class_name is observed.
     hero.write_text("class_name Villain\nextends Node\n", encoding="utf-8")
     reads_two: list[str] = []
     resolved = gds_tc.resolve_import_spec(

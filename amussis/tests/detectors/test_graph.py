@@ -22,13 +22,11 @@ def _make_graph(edges: dict[str, set[str]]) -> dict:
             "importer_count": 0,
         }
 
-    # Populate importers
     for node, targets in edges.items():
         for target in targets:
             if target in graph:
                 graph[target]["importers"].add(node)
 
-    # Compute counts
     for v in graph.values():
         v["import_count"] = len(v["imports"])
         v["importer_count"] = len(v["importers"])
@@ -94,7 +92,6 @@ class TestDetectCycles:
         entries, total = detect_cycles(graph)
         assert len(entries) == 2
         assert total == 5
-        # Cycles sorted by length descending (both length 2 here)
         cycle_sets = [set(e["files"]) for e in entries]
         assert {"a.py", "b.py"} in cycle_sets
         assert {"c.py", "d.py"} in cycle_sets
@@ -110,7 +107,6 @@ class TestDetectCycles:
             }
         )
         entries, total = detect_cycles(graph)
-        # Self-loop creates a component of size 1 — Tarjan's only reports size >= 2
         assert entries == []
         assert total == 1
 
@@ -136,7 +132,6 @@ class TestDetectCycles:
                 "b.py": {"a.py"},
             }
         )
-        # Mark b.py -> a.py as deferred
         graph["b.py"]["deferred_imports"] = {"a.py"}
 
         entries, total = detect_cycles(graph, skip_deferred=True)
@@ -164,7 +159,6 @@ class TestDetectCycles:
                 "b.py": {"a.py"},
             }
         )
-        # Remove external.py from graph to simulate it not being a tracked file
         del graph["external.py"]
 
         entries, total = detect_cycles(graph)

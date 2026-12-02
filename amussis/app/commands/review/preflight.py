@@ -125,8 +125,6 @@ def _objective_and_subjective_backlog(
         ctx.snapshot.all_postflight_review_items,
         blocking_dims=blocking_dims,
     ))
-    # Assessment postflight parks objective work deliberately, so it must not
-    # block a reassessment rerun; elsewhere all in-scope objective work gates it.
     objective_total = (
         0
         if getattr(ctx.snapshot, "phase", None) == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
@@ -176,8 +174,6 @@ def _print_backlog_blocked_message(
         )
     print("", file=sys.stderr)
     if dimensions is not None:
-        # State can carry a pre-rename spelling; compare canonically so the
-        # tip does not point at a dimension the run already targets.
         blocking_canonical = {_normalize_dimension_key(dim) for dim in blocking_dims}
         unscored = sorted(
             {
@@ -226,7 +222,6 @@ def review_rerun_preflight(
         else None
     )
 
-    # --force-review-rerun bypasses the gate
     if getattr(args, "force_review_rerun", False):
         print(
             colorize(
@@ -237,15 +232,12 @@ def review_rerun_preflight(
             file=sys.stderr,
         )
     else:
-        # Only gate dimensions that are actually targeted by this review run.
         blocking_dims = _blocking_scored_dimensions(
             state,
             dimensions=dimensions,
             normalized_dimensions=normalized_dimensions,
         )
 
-        # No gate when none of the targeted dimensions have prior scores —
-        # this is a first run for these dimensions, not a rerun.
         if blocking_dims:
             objective_total, subjective_total = _objective_and_subjective_backlog(
                 state,
@@ -264,7 +256,6 @@ def review_rerun_preflight(
                     f"subjective: {subjective_total})"
                 )
 
-    # Gate passed — clear stale for targeted dims
     cleared = clear_stale_subjective_entries(state, dimensions=dimensions)
     if cleared and state_file:
         save_fn(state, state_file)

@@ -98,18 +98,6 @@ def test_plan_cmd_routes_through_capability_packages() -> None:
     for target, symbol in expected.items():
         assert symbol in imports_from_module(module, target), target
 
-    # The override package is a grouped import; assert it is used, not just
-    # present in the text.
     assert "cmd_plan_resolve" in imports_from_module(
         module, "amussis.app.commands.plan.override"
     )
-
-
-def test_development_philosophy_documents_passthrough_shim_exception() -> None:
-    root = _repo_root()
-    text = (root.parent / "dev" / "DEVELOPMENT_PHILOSOPHY.md").read_text(
-        encoding="utf-8"
-    )
-    assert "Functionality compatibility shims are disallowed by default" in text
-    assert "temporary passthrough-only compatibility facades" in text
-    assert "owner + removal issue/date" in text

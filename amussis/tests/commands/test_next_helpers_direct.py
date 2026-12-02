@@ -73,11 +73,9 @@ def test_flow_helpers_focus_context_and_safe_merge(monkeypatch) -> None:
     assert flow_helpers_mod.resolve_cluster_focus(plan, cluster_arg=None, scope=None) == "auto/test"
     assert flow_helpers_mod.resolve_cluster_focus(plan, cluster_arg="manual", scope=None) == "manual"
 
-    # A persisted focus the plan no longer carries is dropped, not reported.
     stale = {"active_cluster": "ghost", "clusters": {"auto/test": {"issue_ids": ["a"]}}}
     assert flow_helpers_mod.resolve_cluster_focus(stale, cluster_arg=None, scope=None) is None
 
-    # A user-typed cluster that names no cluster is bad input, never "no filter".
     with pytest.raises(UsageError, match="typo"):
         flow_helpers_mod.resolve_cluster_focus(plan, cluster_arg="typo", scope=None)
 

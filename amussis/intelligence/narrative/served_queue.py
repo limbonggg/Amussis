@@ -50,8 +50,6 @@ def served_queue_head(
         return None
     active_cluster = plan.get("active_cluster")
     if isinstance(active_cluster, str) and active_cluster:
-        # A known focus filters; a stale one is dropped by ``next`` without
-        # falling back to the collapsed view, so mirror both branches.
         if cluster_exists(plan, active_cluster):
             items = filter_cluster_focus(items, plan, active_cluster)
     else:

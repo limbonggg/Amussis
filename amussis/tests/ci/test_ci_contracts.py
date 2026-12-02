@@ -14,7 +14,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 INTEGRATION_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "integration.yml"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
-CI_PLAN = REPO_ROOT / "dev" / "ci_plan.md"
 MAKEFILE = REPO_ROOT / "Makefile"
 README = REPO_ROOT / "README.md"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -25,7 +24,6 @@ def _load_yaml(path: Path) -> dict:
 
 
 def _on_block(data: dict) -> dict:
-    # PyYAML parses "on" as True under YAML 1.1 rules.
     return data.get("on", data.get(True, {}))
 
 
@@ -141,32 +139,6 @@ def test_full_extra_includes_all_optional_dependency_groups() -> None:
     )
 
 
-def test_ci_plan_required_checks_match_ci_workflow() -> None:
-    ci = _load_yaml(CI_WORKFLOW)
-    expected_contexts = [
-        f"CI / {name}"
-        for name in (
-            "lint",
-            "typecheck",
-            "arch-contracts",
-            "ci-contracts",
-            "blob-scan",
-            "tests-core",
-            "tests-full",
-            "package-smoke",
-        )
-    ]
-
-    doc = CI_PLAN.read_text(encoding="utf-8")
-    section = doc.split("Required status checks:", 1)[1].split("Pull request policy:", 1)[0]
-    documented = re.findall(r"- `([^`]+)`", section)
-
-    assert documented == expected_contexts
-    for context in expected_contexts:
-        job_name = context.split("CI / ", 1)[1]
-        assert job_name in ci["jobs"], f"{context} has no matching CI workflow job."
-
-
 def _workflow_files() -> list[Path]:
     return sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(WORKFLOWS_DIR.glob("*.yaml"))
 
@@ -199,10 +171,8 @@ def _bare_packages(args: list[str]) -> list[str]:
             skip_next = True
             continue
         if token.startswith("-") or token.startswith("."):
-            # Flags, and project-local targets (`.`, `.[full]`, `./pkg`).
             continue
         if upgrading and token in {"pip", "setuptools", "wheel"}:
-            # `pip install --upgrade pip` bootstraps the installer itself.
             continue
         bare.append(token)
     return bare

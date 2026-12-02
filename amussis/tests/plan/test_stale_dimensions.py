@@ -6,9 +6,6 @@ from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_queue(*ids: str) -> dict:
     plan = empty_plan()
@@ -129,10 +126,6 @@ def _state_with_mixed_dimensions(
     return state
 
 
-# ---------------------------------------------------------------------------
-# Unscored dimension sync
-# ---------------------------------------------------------------------------
-
 def test_unscored_injected_at_back():
     """Unscored IDs are appended after existing items."""
     plan = _plan_with_queue("some_issue::file.py::abc123")
@@ -140,7 +133,6 @@ def test_unscored_injected_at_back():
 
     result = sync_subjective_dimensions(plan, state)
     assert len(result.injected) == 2
-    # Existing item keeps its position; unscored dims appended at back
     assert plan["queue_order"][0] == "some_issue::file.py::abc123"
     assert plan["queue_order"][1].startswith("subjective::")
     assert plan["queue_order"][2].startswith("subjective::")
@@ -157,7 +149,7 @@ def test_unscored_injection_unconditional():
     result = sync_subjective_dimensions(plan, state)
     assert len(result.injected) == 1
     assert plan["queue_order"][-1] == "subjective::design_coherence"
-    assert len(plan["queue_order"]) == 3  # 2 existing + 1 unscored
+    assert len(plan["queue_order"]) == 3
 
 
 def test_unscored_pruned_after_review():
@@ -167,7 +159,6 @@ def test_unscored_pruned_after_review():
         "subjective::error_consistency",
         "some_issue::file.py::abc123",
     )
-    # Only error_consistency is still unscored; design_coherence was scored
     state = _state_with_unscored_dimensions("error_consistency")
 
     result = sync_subjective_dimensions(plan, state)
@@ -179,8 +170,8 @@ def test_unscored_pruned_after_review():
 def test_stale_sync_does_not_prune_unscored_ids():
     """Stale sync must not remove IDs that are still unscored."""
     plan = _plan_with_queue(
-        "subjective::design_coherence",  # unscored
-        "subjective::error_consistency",  # stale
+        "subjective::design_coherence",
+        "subjective::error_consistency",
     )
     state = _state_with_mixed_dimensions(
         unscored=["design_coherence"],
@@ -188,7 +179,6 @@ def test_stale_sync_does_not_prune_unscored_ids():
     )
 
     result = sync_subjective_dimensions(plan, state)
-    # design_coherence is unscored (not stale), but stale sync should NOT prune it
     assert "subjective::design_coherence" not in result.pruned
     assert "subjective::design_coherence" in plan["queue_order"]
     assert "subjective::error_consistency" in plan["queue_order"]
@@ -197,8 +187,8 @@ def test_stale_sync_does_not_prune_unscored_ids():
 def test_unscored_sync_does_not_prune_stale_ids():
     """Unscored sync must not remove IDs that are stale."""
     plan = _plan_with_queue(
-        "subjective::design_coherence",  # unscored
-        "subjective::error_consistency",  # stale
+        "subjective::design_coherence",
+        "subjective::error_consistency",
     )
     state = _state_with_mixed_dimensions(
         unscored=["design_coherence"],
@@ -255,10 +245,6 @@ def test_unscored_sync_repairs_skipped_overlap():
     assert "subjective::design_coherence" not in plan["skipped"]
 
 
-# ---------------------------------------------------------------------------
-# Injection: empty queue + stale dimensions
-# ---------------------------------------------------------------------------
-
 def test_injects_when_queue_empty():
     plan = _plan_with_queue()
     state = _state_with_stale_dimensions("design_coherence", "error_consistency")
@@ -273,7 +259,6 @@ def test_injects_when_queue_empty():
 def test_stale_always_injected_with_objective_backlog():
     plan = _plan_with_queue("some_issue::file.py::abc123")
     state = _state_with_stale_dimensions("design_coherence")
-    # Add an actual open objective issue to state (source of truth)
     state["work_items"]["some_issue::file.py::abc123"] = {
         "id": "some_issue::file.py::abc123",
         "status": "open",
@@ -395,16 +380,11 @@ def test_no_injection_when_no_dimension_scores():
     assert result.pruned == []
 
 
-# ---------------------------------------------------------------------------
-# Cleanup: prune resolved stale IDs
-# ---------------------------------------------------------------------------
-
 def test_prunes_resolved_dimension_ids():
     plan = _plan_with_queue(
         "subjective::design_coherence",
         "subjective::error_consistency",
     )
-    # Only design_coherence is still stale; error_consistency was refreshed
     state = _state_with_stale_dimensions("design_coherence")
 
     result = sync_subjective_dimensions(plan, state)
@@ -417,17 +397,12 @@ def test_prune_does_not_touch_real_issue_ids():
         "structural::file.py::abc123",
         "subjective::design_coherence",
     )
-    # design_coherence is no longer stale
     state = {"issues": {}, "scan_count": 5, "dimension_scores": {}}
 
     result = sync_subjective_dimensions(plan, state)
     assert "subjective::design_coherence" in result.pruned
     assert plan["queue_order"] == ["structural::file.py::abc123"]
 
-
-# ---------------------------------------------------------------------------
-# Full lifecycle: inject → refresh → prune → re-inject
-# ---------------------------------------------------------------------------
 
 def test_full_lifecycle():
     plan = _plan_with_queue("some_issue::file.py::abc123")
@@ -439,7 +414,6 @@ def test_full_lifecycle():
         "detector": "smells",
     }
 
-    # 1. Mid-cycle objective backlog does not block stale dims.
     r1 = sync_subjective_dimensions(plan, state)
     assert len(r1.injected) == 2
     assert plan["queue_order"] == [
@@ -448,7 +422,6 @@ def test_full_lifecycle():
         "some_issue::file.py::abc123",
     ]
 
-    # 2. One dimension refreshes: it now follows under-target deferral rules.
     state["subjective_assessments"]["design_coherence"]["needs_review_refresh"] = False
 
     r2 = sync_subjective_dimensions(plan, state)
@@ -456,7 +429,6 @@ def test_full_lifecycle():
     assert "subjective::design_coherence" not in plan["queue_order"]
     assert "subjective::error_consistency" in plan["queue_order"]
 
-    # 3. Raising both above target clears subjective entries but leaves objective work.
     state["subjective_assessments"]["error_consistency"]["needs_review_refresh"] = False
     for key in ("design_coherence", "error_consistency"):
         state["dimension_scores"][key]["score"] = 100.0
@@ -468,7 +440,6 @@ def test_full_lifecycle():
     assert plan["queue_order"] == ["some_issue::file.py::abc123"]
     assert r3.injected == []
 
-    # 4. A new mechanical change makes one dimension stale again.
     state["dimension_scores"]["design_coherence"]["score"] = 50.0
     state["dimension_scores"]["design_coherence"]["strict"] = 50.0
     state["subjective_assessments"]["design_coherence"]["score"] = 50.0
@@ -482,10 +453,6 @@ def test_full_lifecycle():
     ]
 
 
-# ---------------------------------------------------------------------------
-# Reconcile must not supersede synthetic IDs
-# ---------------------------------------------------------------------------
-
 def test_reconcile_ignores_synthetic_ids():
     """Reconciliation must not treat subjective::* IDs as dead issues."""
     plan = _plan_with_queue("subjective::design_coherence")
@@ -497,10 +464,6 @@ def test_reconcile_ignores_synthetic_ids():
     assert "subjective::design_coherence" not in plan.get("superseded", {})
 
 
-# ---------------------------------------------------------------------------
-# Injection: only subjective items in queue (relaxed condition)
-# ---------------------------------------------------------------------------
-
 def test_injection_when_only_subjective_in_queue():
     """New stale dims are injected when only subjective IDs remain in queue."""
     plan = _plan_with_queue("subjective::design_coherence")
@@ -508,16 +471,12 @@ def test_injection_when_only_subjective_in_queue():
 
     result = sync_subjective_dimensions(plan, state)
     assert "subjective::error_consistency" in result.injected
-    assert "subjective::design_coherence" not in result.injected  # already there
+    assert "subjective::design_coherence" not in result.injected
     assert set(plan["queue_order"]) == {
         "subjective::design_coherence",
         "subjective::error_consistency",
     }
 
-
-# ---------------------------------------------------------------------------
-# Auto-clustering of stale subjective dimensions
-# ---------------------------------------------------------------------------
 
 def test_stale_cluster_created():
     """When >=2 stale dims exist, auto_cluster_issues creates a cluster."""
@@ -557,11 +516,9 @@ def test_stale_cluster_deleted_when_fresh():
     )
     state = _state_with_stale_dimensions("design_coherence", "error_consistency")
 
-    # Create the cluster
     auto_cluster_issues(plan, state)
     assert "auto/stale-review" in plan["clusters"]
 
-    # Now remove subjective IDs from queue (simulating refresh + prune)
     plan["queue_order"] = []
 
     auto_cluster_issues(plan, state)
@@ -584,7 +541,6 @@ def test_stale_cluster_updated():
         "subjective::error_consistency",
     }
 
-    # A third dimension becomes stale — must also appear in state
     plan["queue_order"].append("subjective::convention_drift")
     state2 = _state_with_stale_dimensions(
         "design_coherence", "error_consistency", "convention_drift",
@@ -606,15 +562,11 @@ def test_single_stale_dim_no_cluster():
     assert "auto/stale-review" not in plan["clusters"]
 
 
-# ---------------------------------------------------------------------------
-# Category preservation: under_target kept when not evicting
-# ---------------------------------------------------------------------------
-
 def test_under_target_preserved_when_no_backlog():
     """Under-target IDs are preserved when no objective backlog exists."""
     plan = _plan_with_queue(
-        "subjective::design_coherence",   # unscored
-        "subjective::naming_quality",     # under_target
+        "subjective::design_coherence",
+        "subjective::naming_quality",
     )
     state = _state_with_mixed_dimensions(
         unscored=["design_coherence"],
@@ -631,10 +583,10 @@ def test_under_target_preserved_when_no_backlog():
 def test_under_target_evicted_mid_cycle_with_objective_backlog():
     """Mid-cycle with objective backlog, under_target IDs are evicted."""
     plan = _plan_with_queue(
-        "subjective::naming_quality",     # under_target
-        "some_issue::file.py::abc123",    # objective (makes it mid-cycle)
+        "subjective::naming_quality",
+        "some_issue::file.py::abc123",
     )
-    plan["plan_start_scores"] = {"strict": 50.0}  # mark as mid-cycle
+    plan["plan_start_scores"] = {"strict": 50.0}
     state = _state_with_mixed_dimensions(
         unscored=[],
         stale=[],
@@ -651,10 +603,6 @@ def test_under_target_evicted_mid_cycle_with_objective_backlog():
     assert "subjective::naming_quality" not in plan["queue_order"]
 
 
-# ---------------------------------------------------------------------------
-# Regression: full evict → clear backlog → re-injection cycle
-# ---------------------------------------------------------------------------
-
 def test_under_target_reinjected_after_objective_backlog_clears():
     """Under-target IDs evicted mid-cycle must reappear when objective backlog clears."""
     plan = _plan_with_queue("some_issue::file.py::abc123")
@@ -670,22 +618,18 @@ def test_under_target_reinjected_after_objective_backlog_clears():
         "detector": "smells",
     }
 
-    # Step 1: objective backlog → under_target not injected
     r1 = sync_subjective_dimensions(plan, state)
     assert r1.injected == []
     assert "subjective::naming_quality" not in plan["queue_order"]
 
-    # Step 2: objective backlog clears
     state["work_items"]["some_issue::file.py::abc123"]["status"] = "done"
 
-    # Step 3: under_target IDs injected
     r2 = sync_subjective_dimensions(plan, state)
     assert "subjective::naming_quality" in r2.injected
     assert "subjective::error_handling" in r2.injected
     assert "subjective::naming_quality" in plan["queue_order"]
     assert "subjective::error_handling" in plan["queue_order"]
 
-    # Step 4: idempotent — no double-injection
     r3 = sync_subjective_dimensions(plan, state)
     assert "subjective::naming_quality" not in r3.pruned
     assert "subjective::naming_quality" in plan["queue_order"]
@@ -694,7 +638,7 @@ def test_under_target_reinjected_after_objective_backlog_clears():
 def test_escalation_mid_cycle_reinserts_evicted_ids():
     """After 3 deferred scans mid-cycle, escalation force-promotes previously-evicted IDs."""
     plan = _plan_with_queue("some_issue::file.py::abc123")
-    plan["plan_start_scores"] = {"strict": 50.0}  # mid-cycle
+    plan["plan_start_scores"] = {"strict": 50.0}
     state = _state_with_under_target_dimensions("naming_quality")
     state["work_items"] = {
         "some_issue::file.py::abc123": {
@@ -706,19 +650,16 @@ def test_escalation_mid_cycle_reinserts_evicted_ids():
     state["scan_count"] = 1
     state["last_scan"] = "2026-03-01T00:00:00+00:00"
 
-    # Scan 1: evicted, defer_count=1
     sync_subjective_dimensions(plan, state)
     assert "subjective::naming_quality" not in plan["queue_order"]
     assert plan["subjective_defer_meta"]["defer_count"] == 1
 
-    # Scan 2: still evicted, defer_count=2
     state["scan_count"] = 2
     state["last_scan"] = "2026-03-02T00:00:00+00:00"
     sync_subjective_dimensions(plan, state)
     assert "subjective::naming_quality" not in plan["queue_order"]
     assert plan["subjective_defer_meta"]["defer_count"] == 2
 
-    # Scan 3: escalation — naming_quality force-promoted ahead of objective work
     state["scan_count"] = 3
     state["last_scan"] = "2026-03-03T00:00:00+00:00"
     sync_subjective_dimensions(plan, state)

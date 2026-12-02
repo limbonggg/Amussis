@@ -25,7 +25,8 @@ TS_IMPORT_RE = re.compile(
     re.MULTILINE,
 )
 TS_REEXPORT_RE = re.compile(
-    r"""^export\s+(?:\{[^}]*\}|\*)\s+from\s+['\"]([^'\"]+)['\"]""", re.MULTILINE
+    r"""^\s*export\s+(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s+['\"]([^'\"]+)['\"]""",
+    re.MULTILINE,
 )
 
 ASSERT_PATTERNS = [
@@ -96,7 +97,7 @@ def has_testable_logic(filepath: str, content: str) -> bool:
         return False
 
     in_block_comment = False
-    brace_context = False  # True when inside type/interface/import/export braces
+    brace_context = False
     brace_depth = 0
 
     for line in content.splitlines():
@@ -185,7 +186,6 @@ def resolve_import_spec(
         ):
             base = resolve_alias(spec, load_tsconfig_paths(config_root), config_root)
         elif spec.startswith(("@/", "~/")):
-            # Preserve the legacy source-root convention for projects without config.
             base = get_src_path() / spec[2:]
         else:
             base = None
@@ -215,7 +215,7 @@ def resolve_import_spec(
     return None
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract import specs from TypeScript test content."""
     return [m.group(1) for m in TS_IMPORT_RE.finditer(content) if m.group(1)]
 
@@ -226,26 +226,43 @@ def resolve_barrel_reexports(
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
 ) -> set[str]:
-    """Resolve one-hop TypeScript barrel re-exports to concrete production files."""
-    if read_text_fn is not None:
-        content = read_text_fn(filepath)
-        if content is None:
-            return set()
-    else:
+    """Resolve TypeScript barrel re-export chains to concrete production files.
+
+    Monorepo barrels chain (``index.ts`` -> ``feature/index.ts`` ->
+    implementation), and the engine expands barrels from a single scan, so a
+    one-hop resolver credits only the intermediate barrel and leaves the
+    implementation modules behind it flagged ``transitive_only``. Every hop
+    here follows an explicit ``export ... from`` statement, so the closure
+    stays limited to modules the importing test genuinely reaches.
+    """
+
+    def _read(source: str) -> str | None:
+        if read_text_fn is not None:
+            return read_text_fn(source)
         try:
-            content = Path(filepath).read_text()
+            return Path(source).read_text()
         except (OSError, UnicodeDecodeError) as exc:
             log_best_effort_failure(
-                logger, f"read barrel re-export source {filepath}", exc
+                logger, f"read barrel re-export source {source}", exc
             )
-            return set()
+            return None
 
-    results = set()
-    for match in TS_REEXPORT_RE.finditer(content):
-        spec = match.group(1)
-        resolved = resolve_import_spec(spec, filepath, production_files)
-        if resolved:
+    results: set[str] = set()
+    visited = {filepath}
+    pending = [filepath]
+    while pending:
+        current = pending.pop()
+        content = _read(current)
+        if content is None:
+            continue
+        for match in TS_REEXPORT_RE.finditer(strip_c_style_comments(content)):
+            resolved = resolve_import_spec(match.group(1), current, production_files)
+            if not resolved:
+                continue
             results.add(resolved)
+            if os.path.basename(resolved) in BARREL_BASENAMES and resolved not in visited:
+                visited.add(resolved)
+                pending.append(resolved)
     return results
 
 
@@ -280,10 +297,6 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if dir_basename == "__tests__" and parent:
         candidates.append(os.path.join(parent, basename))
 
-    # Exact-path candidates win; they derive from the test's own directory and
-    # so do not depend on set iteration order. Scanning ``production_set`` by
-    # basename first let hash order choose a same-named file from an unrelated
-    # package.
     for c in candidates:
         if c in production_set:
             return c

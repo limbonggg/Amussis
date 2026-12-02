@@ -292,8 +292,6 @@ def test_detect_with_bandit_discovered_files_retains_completed_batches_on_timeou
     assert result.files_scanned == 1
     assert len(result.entries) == 1
 
-    # Batch 1 was scanned and its finding survived; the coverage text must say
-    # incomplete, not "checks were skipped this scan".
     assert result.status.partial is True
     coverage = result.status.coverage()
     assert coverage is not None
@@ -381,7 +379,6 @@ def test_partial_bandit_run_reports_incomplete_coverage_not_skipped(
     assert "partial" in coverage.summary
     assert "file error(s)" in coverage.summary
 
-    # A run that produced nothing keeps the full-failure wording.
     failed = adapter_mod.BanditRunStatus(
         state="error", detail="bandit exited with status 1"
     )
@@ -441,7 +438,6 @@ def test_recursive_run_with_status_one_and_no_output_is_not_clean(monkeypatch):
 
     assert result.status.state == "error"
     assert result.status.detail == "bandit exited with status 1"
-    # An uninstalled tool must not report the tree as clean.
     assert result.status.coverage() is not None
 
 
@@ -538,7 +534,7 @@ def test_detect_python_security_keeps_targets_under_similarly_named_dirs(monkeyp
     ``<root>/build_tools/mod.py``, so bandit drops that target and omits it
     from ``metrics`` — which the adapter then reports as reduced coverage.
     """
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_cache import (
         _security_result_is_complete,
     )
 
@@ -589,7 +585,6 @@ def test_detect_python_security_keeps_targets_under_similarly_named_dirs(monkeyp
         result = _security.detect_python_security(["app.py", "build_tools/mod.py"], None)
 
     assert "build_tools/mod.py" in {entry["file"] for entry in result.entries}
-    # The adapter signals full coverage by returning no coverage object at all.
     assert _security_result_is_complete(result)
     assert result.coverage is None or result.coverage.status == "full"
     assert result.files_scanned == 2
@@ -610,19 +605,11 @@ def test_exclude_argument_adds_separator_only_where_substring_match_needs_it(tmp
     assert rendered == [
         f"{tmp_path / 'dist'}{os.sep}",
         f"{existing_dir}{os.sep}",
-        str(existing_file),  # a separator would stop it matching the file itself
-        ".venv*",  # a separator would stop the glob fnmatching
+        str(existing_file),
+        ".venv*",
         "",
     ]
 
-
-# ── bandit's project-level .bandit discovery ───────────────────────────────
-#
-# Without ``--ini`` bandit walks every scan *directory* for files named
-# ``.bandit`` and applies their options (skips, tests-include-list, exclude,
-# level, confidence, aggregate) -- or exits 2 when a tree holds two of them.
-# All of that is repository-authored, so the adapter pins ``--ini`` at a stub it
-# owns.
 
 _BANDIT_INSTALLED = importlib.util.find_spec("bandit") is not None
 needs_bandit = pytest.mark.skipif(not _BANDIT_INSTALLED, reason="bandit not installed")
@@ -655,7 +642,6 @@ def test_repo_dot_bandit_skips_cannot_silence_a_finding(tmp_path: Path):
 
     assert recursive.status.state == "ok"
     assert {entry["detail"]["kind"] for entry in recursive.entries} == {"B324"}
-    # File targets never hit bandit's walker; pinned so that stays true.
     assert {entry["detail"]["kind"] for entry in discovered.entries} == {"B324"}
 
 

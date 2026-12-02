@@ -69,14 +69,6 @@ _TRIAGE_SKIP_ATTEST_EXAMPLE = (
     "I have reviewed this triage skip against the code and I am not gaming "
     "the score by suppressing a real defect."
 )
-#: Phrases a *temporary* skip must carry in ``--attest`` once the caller has
-#: passed ``--confirm``. Compared normalized -- lowercased, whitespace-collapsed
-#: -- so the check is on the words and not on the casing the shell preserved.
-#: ``plan skip --help`` quotes these same phrases in its requirements list; keep
-#: the two in step. The help used to advertise only the >5-items rule while
-#: enforcement also demanded ``--reason`` plus this attestation, so every
-#: ``--confirm`` invocation the help promised was refused with a requirement
-#: found nowhere in the documentation.
 _TEMPORARY_SKIP_ATTESTATION_PHRASES = ("i have actually reflected", "not deferring")
 _TEMPORARY_SKIP_ATTEST_EXAMPLE = (
     "I have actually reflected and I am not deferring this for lazy reasons."
@@ -155,10 +147,6 @@ def _validate_temporary_skip_confirmation(
     if not confirm or kind != "temporary":
         return
     if not reason:
-        # Name the whole coupling, not just the first missing half. The refusal
-        # used to mention only ``--reason``, so the caller added it and walked
-        # straight into a second refusal for the attestation -- two round trips
-        # to learn one rule.
         raise CommandError(
             "--confirm on a temporary skip requires both --reason and --attest.\n"
             f'  --reason "why this is being deferred"\n'
@@ -291,28 +279,19 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
     plan_file = _plan_file_for_state(state_file)
     plan = load_plan(plan_file)
     issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
-    # Cluster membership can retain resolved history even though normal issue
-    # patterns target open work. Never overwrite completed fixes with a skip.
     inventory = work_items_of(state) or coerce_mapping(state.get("issues"))
     issue_ids = [issue_id for issue_id in issue_ids
                  if inventory.get(issue_id, {}).get("status") not in {"fixed", "auto_resolved"}]
     if not issue_ids:
-        # Fail loudly (#674): a zero-match skip is indistinguishable from a
-        # successful skip at exit 0, so scripting a triage stage can silently
-        # drop coverage. Callers relying on `set -e` need the nonzero exit.
         raise CommandError(
             "No matching issues found for pattern(s): "
             + ", ".join(patterns) +
             ". Nothing was skipped.",
-            # The caller's pattern matched nothing: fix the pattern, not the tool.
             exit_code=EXIT_USAGE,
         )
     try:
         protected_set = require_protected_review_issue_ids(plan)
     except ProtectedIdsCorrupt as exc:
-        # A gate refusal, not a success: exit 3 with the recovery detail in
-        # the exception message. Printing to stdout and returning exited 0,
-        # indistinguishable from a real skip.
         raise PlanGateBlockedError(
             "Cannot skip protected review item(s): "
             f"{protection_refusal_detail(exc.detail)}"
@@ -507,8 +486,6 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
         plan: PlanModel,
     ) -> tuple[list[str], list[str], str | None]:
         removed = backlog_items(plan, issue_ids)
-        # Reopen issues whose state status was set by the skip (deferred/triaged_out)
-        # so they don't get stranded with a non-open status while untracked by plan.
         _BACKLOG_REOPEN_STATUSES = {"deferred", "triaged_out"}
         issues = work_items_of(state)
         reopen_ids = [

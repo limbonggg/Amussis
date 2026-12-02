@@ -199,7 +199,6 @@ def test_mutate_plan_quarantines_a_corrupt_plan_once(tmp_path: Path) -> None:
     quarantined = _quarantined(tmp_path)
     assert len(quarantined) == 1, quarantined
     assert quarantined[0].read_text(encoding="utf-8") == "{ not json"
-    # The good backup survived the rotation refusal.
     assert json.loads(backup.read_text(encoding="utf-8")) == good
     written = json.loads(path.read_text(encoding="utf-8"))
     assert "review::d.py::issue-4" in written["queue_order"]

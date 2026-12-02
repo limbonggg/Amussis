@@ -32,8 +32,6 @@ class _DimensionRow(TypedDict, total=False):
     sample_factor: float | None
     configured_weight: float
     effective_weight: float
-    #: Written by ``_categorize_dimension_row`` for both pools; ``status`` is
-    #: the ``"carried_forward"`` token and is present only on a carried row.
     carried_forward: bool
     status: str
 
@@ -44,8 +42,6 @@ class HealthBreakdownEntry(TypedDict):
     name: str
     pool: str
     score: float
-    #: ``None`` means the sample size is unknown — the row is still scored, at
-    #: full weight, so a display must render it as ``n/a`` rather than 0.
     checks: float | None
     sample_factor: float | None
     configured_weight: float
@@ -54,13 +50,7 @@ class HealthBreakdownEntry(TypedDict):
     overall_per_point: float
     overall_contribution: float
     overall_drag: float
-    #: Whether this row's score is a prior-scan value rather than a measurement
-    #: from this scan. Always present, so a consumer can tell a carried
-    #: dimension from a fresh one without cross-referencing ``dimension_scores``.
     carried_forward: bool
-    #: The stable ``"carried_forward"`` token, written together with the boolean
-    #: above and absent on a measured row — the same pair, with the same
-    #: presence rules, as ``DimensionScore`` in the persisted state.
     status: NotRequired[str]
 
 
@@ -149,11 +139,6 @@ def _dimension_checks(data: dict) -> float | None:
     perfect headline with nothing on screen to explain it.
     """
     checks = coerce_number(data.get("checks"))
-    # A *real* zero is a real zero and stays one. A negative count is corrupt
-    # input — no dimension has -5 checks — so it is treated like an unreadable
-    # one and the potentials below get the chance to supply the sample size.
-    # Accepting it as "0 checks" silently dropped the dimension's weight to 0.0
-    # and lifted the headline for a dimension nobody could measure.
     if checks is not None and checks >= 0:
         return checks
     detectors = data.get("detectors")
@@ -164,32 +149,16 @@ def _dimension_checks(data: dict) -> float | None:
     for detector_meta in detectors.values():
         if not isinstance(detector_meta, dict):
             continue
-        # Same read as ``checks`` above, and as ``_carried_forward_checks``: a
-        # persisted ``"400"`` is the count it spells, so a legacy payload
-        # cannot get two answers from one recovery rule.
         potential = coerce_number(detector_meta.get("potential"))
-        # A negative potential is corrupt for the same reason a negative
-        # ``checks`` is: it is not a measurement of zero, it is not a
-        # measurement at all. Counting it as one would put the dimension back
-        # on the weightless path this function exists to close.
         if potential is not None and potential >= 0:
             found = True
             total += potential
-    # No detector recorded a potential either, so the sample size is unknown
-    # rather than empty.
     return total if found else None
 
 def _mechanical_row(name: str, score: float, data: dict) -> _DimensionRow:
     checks = _dimension_checks(data)
     configured = max(0.0, _mechanical_dimension_weight(name))
     if checks is None:
-        # An unknown sample size cannot be damped for sample size, and it must
-        # not be dropped either: dropping it left the pool weightless, which
-        # made ``_pool_average`` answer its empty-pool default of 100.0 for a
-        # pool that did contain a 40% dimension. Full weight is the only
-        # non-arbitrary reading of "no damping applies", and for a below-100
-        # score it is the conservative one — the headline moves toward the
-        # measurement instead of away from it.
         sample_factor: float | None = None
         effective = configured
     else:
@@ -225,16 +194,6 @@ def _categorize_dimension_row(
     *,
     score_key: str,
 ) -> tuple[str, _DimensionRow]:
-    # An absent score is 0.0 (the documented absent default); a corrupt one is
-    # not a number the score can use, so it reads as absent too. Without this,
-    # ``"40"`` scored 40.0 and ``None`` raised TypeError — three surfaces, three
-    # answers for one dimension.
-    #
-    # A value outside the documented 0-100 domain is corrupt for the same
-    # reason, so it takes the same absent default. It must NOT clamp to 100.0:
-    # presenting a persisted ``500`` as a perfect dimension is the failure this
-    # guard exists to stop — a perfect score is the one number nobody
-    # investigates. Falling to the absent default can only over-flag.
     score = coerce_percent(data.get(score_key, data.get("score", 0.0)))
     score = 0.0 if score is None else score
     if "subjective_assessment" in coerce_mapping(data.get("detectors")):
@@ -242,10 +201,6 @@ def _categorize_dimension_row(
         pool, row = "subjective", _subjective_row(name, score, configured)
     else:
         pool, row = "mechanical", _mechanical_row(name, score, data)
-    # The carried mark must survive into the breakdown entry: the aggregate
-    # counts a carried dimension at full weight, so an entry without the mark
-    # is weight without disclosure — the failure the dimension table's carried
-    # suffix exists to prevent, repeated on the second field of the payload.
     row["carried_forward"] = _dimension_carried_forward(data)
     if row["carried_forward"]:
         row["status"] = "carried_forward"

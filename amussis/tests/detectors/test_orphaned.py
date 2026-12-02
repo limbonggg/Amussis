@@ -19,10 +19,6 @@ from amussis.languages.python.detectors.deps_dynamic import (
     find_python_dynamic_imports,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _graph_entry(
     *,
@@ -43,11 +39,6 @@ def _write_file(path: Path, lines: int = 20) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(f"line {i}" for i in range(lines)))
     return path
-
-
-# ===================================================================
-# _is_dynamically_imported
-# ===================================================================
 
 
 class TestIsDynamicallyImported:
@@ -112,7 +103,6 @@ class TestIsDynamicallyImported:
         filepath = "/project/src/deep/nested/widget.ts"
         mock_rel.return_value = "src/deep/nested/widget.ts"
         targets = {"components/widget"}
-        # stem "widget" == target ending "widget" after split
         assert _is_dynamically_imported(filepath, targets) is True
 
     @patch("amussis.engine.detectors.orphaned.rel")
@@ -122,11 +112,6 @@ class TestIsDynamicallyImported:
         mock_rel.return_value = "src/utils/helpers.ts"
         targets = {"stuff/helpers.ts"}
         assert _is_dynamically_imported(filepath, targets) is True
-
-
-# ===================================================================
-# detect_orphaned_files
-# ===================================================================
 
 
 class TestDetectOrphanedFiles:
@@ -428,7 +413,7 @@ class TestDetectOrphanedFiles:
             entries, total = detect_orphaned_files(tmp_path, graph, [".py"])
 
         assert total == 1
-        assert entries == []  # suppressed because loc=0 < 10
+        assert entries == []
 
     def test_dynamic_finder_with_alias_resolver(self, tmp_path):
         """Dynamic import finder + alias resolver together exclude files."""
@@ -459,7 +444,7 @@ class TestDetectOrphanedFiles:
             )
 
         assert total == 1
-        assert entries == []  # excluded by dynamic import with alias resolution
+        assert entries == []
 
     def test_no_dynamic_finder_skips_check(self, tmp_path):
         """When dynamic_import_finder is None, dynamic check is skipped entirely."""
@@ -563,14 +548,7 @@ class TestDetectOrphanedFiles:
         ):
             entries, total = detect_orphaned_files(tmp_path, graph, [".py"])
 
-        # The regex requires __all__ at the start of a line, so a comment line
-        # starting with # won't match.
         assert len(entries) == 1
-
-
-# ===================================================================
-# _has_dunder_all unit tests
-# ===================================================================
 
 
 class TestHasDunderAll:
@@ -595,8 +573,6 @@ class TestHasDunderAll:
         """__all__ inside a string on its own line still matches (acceptable)."""
         f = tmp_path / "mod.py"
         f.write_text('"""\n__all__ = ["x"]\n"""\n')
-        # This is a known acceptable false-negative (would suppress orphan
-        # detection), but in practice __all__ in a docstring is extremely rare.
         assert _has_dunder_all(str(f)) is True
 
     def test_nonexistent_file(self, tmp_path):
@@ -607,11 +583,6 @@ class TestHasDunderAll:
         f = tmp_path / "mod.py"
         f.write_text("x = __all__\n")
         assert _has_dunder_all(str(f)) is False
-
-
-# ===================================================================
-# Next.js App Router framework awareness
-# ===================================================================
 
 
 class TestDetectNextjsProject:
@@ -775,11 +746,6 @@ class TestNextjsIntegration:
         assert len(entries) == 1
 
 
-# ===================================================================
-# React Router / Remix framework awareness
-# ===================================================================
-
-
 class TestDetectReactRouterProject:
     """Unit tests for _detect_react_router_project."""
 
@@ -792,8 +758,6 @@ class TestDetectReactRouterProject:
         assert _detect_react_router_project(tmp_path) is True
 
     def test_dependency_in_package_json(self, tmp_path):
-        # The framework template ships a Vite config rather than a
-        # react-router.config file, so the dependency is the reliable signal.
         (tmp_path / "package.json").write_text(
             '{"dependencies": {"@react-router/node": "^7.0.0"}}'
         )
@@ -829,14 +793,12 @@ class TestIsReactRouterConventionEntry:
         assert _is_react_router_convention_entry("app/root.jsx") is True
 
     def test_server_entry(self):
-        # `.stem` strips only the last suffix, so this stems to "entry.server".
         assert _is_react_router_convention_entry("app/entry.server.jsx") is True
 
     def test_client_entry(self):
         assert _is_react_router_convention_entry("app/entry.client.tsx") is True
 
     def test_ordinary_module_is_not_an_entry(self):
-        # The whole point: a genuinely orphaned file must still be reported.
         assert _is_react_router_convention_entry("app/db.server.js") is False
 
     def test_a_file_merely_named_root_deeper_in_the_tree(self):

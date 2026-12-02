@@ -6,6 +6,13 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
+from amussis.languages._framework.base.pattern_smells import (
+    SEVERITY_ORDER,
+    build_sorted_entries,
+    line_number,
+    line_preview,
+    scan_pattern_smells,
+)
 from amussis.languages.rust.support import (
     describe_rust_file,
     find_rust_files,
@@ -17,10 +24,9 @@ from ._shared import (
     _UTF8_RATIONALE_RE,
     _has_local_safety_rationale,
     _is_runtime_source_file,
-    _line_number,
     _looks_like_repr_transparent_cast,
 )
-from .smells_catalog import RUST_SMELL_CHECKS, SEVERITY_ORDER
+from .smells_catalog import RUST_SMELL_CHECKS
 
 _ALLOW_ATTR_RE = re.compile(r"(?m)^[ \t]*#\[\s*allow\s*\(")
 _ALLOW_WORKAROUND_RE = re.compile(
@@ -52,49 +58,13 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
         stripped = strip_rust_comments(content, preserve_lines=True)
         normalized_file = rel(absolute)
 
-        _scan_pattern_smells(normalized_file, content, stripped, smell_counts)
+        scan_pattern_smells(RUST_SMELL_CHECKS, normalized_file, content, stripped, smell_counts)
         _detect_string_error_results(normalized_file, content, stripped, smell_counts)
         _detect_allow_attrs(normalized_file, content, stripped, smell_counts)
         _detect_undocumented_unsafe(normalized_file, content, stripped, smell_counts)
 
-    entries: list[dict] = []
-    for check in RUST_SMELL_CHECKS:
-        matches = smell_counts[check["id"]]
-        if not matches:
-            continue
-        entries.append(
-            {
-                "id": check["id"],
-                "label": check["label"],
-                "severity": check["severity"],
-                "count": len(matches),
-                "files": len({match["file"] for match in matches}),
-                "matches": matches[:50],
-            }
-        )
-    entries.sort(key=lambda entry: (SEVERITY_ORDER.get(entry["severity"], 9), -entry["count"]))
+    entries = build_sorted_entries(RUST_SMELL_CHECKS, smell_counts, SEVERITY_ORDER)
     return entries, total_files
-
-
-def _scan_pattern_smells(
-    filepath: str,
-    raw_content: str,
-    stripped_content: str,
-    smell_counts: dict[str, list[dict]],
-) -> None:
-    for check in RUST_SMELL_CHECKS:
-        pattern = check.get("pattern")
-        if pattern is None:
-            continue
-        for match in re.finditer(pattern, stripped_content):
-            line = _line_number(stripped_content, match.start())
-            smell_counts[check["id"]].append(
-                {
-                    "file": filepath,
-                    "line": line,
-                    "content": _line_preview(raw_content, line),
-                }
-            )
 
 
 def _detect_string_error_results(
@@ -114,12 +84,12 @@ def _detect_string_error_results(
         if len(args) != 2:
             continue
         if _is_string_error_type(args[1]):
-            line = _line_number(stripped_content, match.start())
+            line = line_number(stripped_content, match.start())
             smell_counts[_STRING_ERROR_SMELL_ID].append(
                 {
                     "file": filepath,
                     "line": line,
-                    "content": _line_preview(raw_content, line),
+                    "content": line_preview(raw_content, line),
                 }
             )
 
@@ -184,12 +154,12 @@ def _detect_undocumented_unsafe(
         for match in pattern.finditer(stripped_content):
             if _has_unsafe_justification(raw_content, match.start()):
                 continue
-            line = _line_number(stripped_content, match.start())
+            line = line_number(stripped_content, match.start())
             smell_counts[_UNSAFE_SMELL_ID].append(
                 {
                     "file": filepath,
                     "line": line,
-                    "content": _line_preview(raw_content, line),
+                    "content": line_preview(raw_content, line),
                 }
             )
 
@@ -206,12 +176,12 @@ def _detect_allow_attrs(
     for match in _ALLOW_ATTR_RE.finditer(raw_content):
         if _is_allow_attr_noise(raw_content, match.start()):
             continue
-        line = _line_number(raw_content, match.start())
+        line = line_number(raw_content, match.start())
         smell_counts[_ALLOW_ATTR_SMELL_ID].append(
             {
                 "file": filepath,
                 "line": line,
-                "content": _line_preview(raw_content, line),
+                "content": line_preview(raw_content, line),
             }
         )
 
@@ -277,13 +247,6 @@ def _looks_like_import_allow_attr(content: str, offset: int) -> bool:
             continue
         return stripped.startswith("use ")
     return False
-
-
-def _line_preview(content: str, line_number: int) -> str:
-    lines = content.splitlines()
-    if 1 <= line_number <= len(lines):
-        return lines[line_number - 1].strip()[:100]
-    return ""
 
 
 __all__ = ["detect_smells"]

@@ -17,7 +17,7 @@ def test_parse_test_import_specs_extracts_res_paths():
         'var helper = preload("res://src/helper.gd")\n'
         'var enemy = load("res://src/enemy.gd")\n'
     )
-    specs = gd_cov.parse_test_import_specs(content)
+    specs = gd_cov.parse_test_import_specs(content, "")
     assert "res://tests/base_test.gd" in specs
     assert "res://src/helper.gd" in specs
     assert "res://src/enemy.gd" in specs

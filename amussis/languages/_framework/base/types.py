@@ -29,9 +29,6 @@ from amussis.languages._framework.base.types_shared import (
 if TYPE_CHECKING:
     from amussis.engine.contracts.zones import FileZoneMap, ZoneRule
 
-# ---------------------------------------------------------------------------
-# Type aliases for complex Callable signatures used in LangConfig fields
-# ---------------------------------------------------------------------------
 DepGraphBuilder = Callable[[Path], dict[str, dict[str, Any]]]
 FunctionExtractor = Callable[[Path], list[FunctionInfo]]
 FileFinder = Callable[[Path], list[str]]
@@ -117,59 +114,43 @@ class LangConfig:
     name: str
     extensions: list[str]
     exclusions: list[str]
-    default_src: str  # relative to PROJECT_ROOT
+    default_src: str
 
-    # Dep graph builder (language-specific import parsing)
     build_dep_graph: DepGraphBuilder
 
-    # Entry points (not orphaned even with 0 importers)
     entry_patterns: list[str]
     barrel_names: set[str]
 
-    # Detector phases (ordered)
     phases: list[DetectorPhase] = field(default_factory=list)
 
-    # Fixer registry
     fixers: dict[str, FixerConfig] = field(default_factory=dict)
 
-    # Area classification (project-specific grouping)
     get_area: Callable[[str], str] | None = None
 
-    # Commands for `detect` subcommand (language-specific overrides)
-    # Keys serve as the valid detector name list.
     detect_commands: dict[str, Callable[..., Any]] = field(default_factory=dict)
 
-    # Function extractor (for duplicate detection). Returns a list of FunctionInfo items.
     extract_functions: FunctionExtractor | None = None
 
-    # Coupling boundaries (optional, project-specific)
     boundaries: list[BoundaryRule] = field(default_factory=list)
 
-    # Unused detection tool command (for post-fix checklist)
     typecheck_cmd: str = ""
 
-    # File finder: (path) -> list[str]
     file_finder: FileFinder | None = None
 
-    # Structural analysis thresholds
     large_threshold: int = 500
     complexity_threshold: int = 15
     props_threshold: int = 14
     boilerplate_min_lines: int = 4
     default_scan_profile: str = "full"
 
-    # Language-specific persisted settings and per-run runtime options.
     setting_specs: dict[str, LangValueSpec] = field(default_factory=dict)
     runtime_option_specs: dict[str, LangValueSpec] = field(default_factory=dict)
 
-    # Project-level files that indicate this language is present
     detect_markers: list[str] = field(default_factory=list)
 
-    # External test discovery (outside scanned path)
     external_test_dirs: list[str] = field(default_factory=lambda: ["tests", "test"])
     test_file_extensions: list[str] = field(default_factory=list)
 
-    # Review-context language hooks
     review_module_patterns_fn: Callable[[str], list[str]] | None = None
     review_api_surface_fn: Callable[[dict[str, str]], dict] | None = None
     review_guidance: dict = field(default_factory=dict)
@@ -179,14 +160,10 @@ class LangConfig:
     )
     migration_mixed_extensions: set[str] = field(default_factory=set)
 
-    # Zone classification rules
     zone_rules: list[ZoneRule] = field(default_factory=list)
 
-    # Integration depth: "full" | "standard" | "shallow" | "minimal"
     integration_depth: str = "full"
 
-    # Optional declaration-only input for signature analysis. Other function
-    # consumers retain extract_functions and its callback/body semantics.
     extract_signature_functions: FunctionExtractor | None = None
 
     @staticmethod

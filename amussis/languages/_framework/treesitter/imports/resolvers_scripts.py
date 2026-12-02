@@ -85,7 +85,6 @@ def _read_composer_psr4(scan_path: str) -> dict[str, str]:
         for section in ("autoload", "autoload-dev"):
             psr4 = data.get(section, {}).get("psr-4", {})
             for prefix, dirs in psr4.items():
-                # dirs can be a string or list of strings
                 if isinstance(dirs, str):
                     mappings[prefix] = dirs
                 elif isinstance(dirs, list) and dirs:
@@ -106,27 +105,22 @@ def resolve_php_import(import_text: str, source_file: str, scan_path: str) -> st
     Maps ``App\\Models\\User`` -> ``app/Models/User.php``.
     """
     del source_file
-    # Strip leading backslash from FQNs (e.g. ``\App\Traits\HasRoles``).
     import_text = import_text.lstrip("\\")
 
     parts = import_text.replace("\\", "/").split("/")
 
-    # Bare name (e.g. trait ``use HasUuid;``) — search common dirs.
     if len(parts) < 2:
         name = parts[0] if parts else ""
         if not name or not name[0].isupper():
             return None
         return _find_php_file(name + ".php", scan_path)
 
-    # Try composer.json PSR-4 mappings first.
     psr4 = _read_composer_psr4(scan_path)
     if psr4:
-        # Reconstruct backslash-separated namespace for prefix matching.
         ns = import_text.replace("/", "\\")
         ns_lookup = ns
 
         for prefix, directory in sorted(psr4.items(), key=lambda x: -len(x[0])):
-            # Normalize prefix: ensure trailing backslash
             norm_prefix = prefix.rstrip("\\") + "\\"
             if ns_lookup.startswith(norm_prefix) or ns_lookup + "\\" == norm_prefix:
                 remainder = ns_lookup[len(norm_prefix):]
@@ -138,7 +132,6 @@ def resolve_php_import(import_text: str, source_file: str, scan_path: str) -> st
                 if os.path.isfile(candidate):
                     return candidate
 
-    # Fallback: try common PSR-4 roots by stripping namespace prefixes.
     for prefix_len in range(1, min(3, len(parts))):
         rel_path = os.path.join(*parts[prefix_len:]) + ".php"
         for src_root in ["src", "app", "lib", "."]:
@@ -261,25 +254,6 @@ def resolve_r_import(import_text: str, source_file: str, scan_path: str) -> str 
             return candidate
     return None
 
-
-# --- Luau require-by-string -------------------------------------------------
-#
-# Luau's require-by-string (Roblox, Lune, and the standalone luau CLI) takes a
-# path string rather than a dotted module name:
-#
-#     require("./Sibling")            -- relative to the requiring file
-#     require("../Types")             -- parent-relative
-#     require("@self/Child")          -- the requiring module's own directory
-#     require("@alias/Some/Module")   -- a .luaurc alias, or a host-provided
-#                                        root such as Roblox's "@game"
-#
-# Host aliases such as "@game/ReplicatedStorage/Packages/Knit" address a runtime
-# instance tree rather than the filesystem, and the mapping lives in a build
-# manifest (a Rojo project file, for example) that is not part of the language.
-# Rather than parse every possible manifest, unresolved alias tails are matched
-# against an index of module paths under the scan root, longest tail first, and
-# accepted only when exactly one file matches. That keeps the dependency graph
-# free of guessed edges while still resolving the common case.
 
 _LUAU_EXTENSIONS: tuple[str, ...] = (".luau", ".lua")
 
@@ -406,7 +380,6 @@ def _luau_module_index(scan_path: str) -> dict[str, list[str]]:
             abs_path = os.path.join(dirpath, filename)
             rel = os.path.relpath(abs_path, normalized).replace(os.sep, "/")
             module_path = _strip_luau_extension(rel)
-            # An init module is addressed by its directory, never by "init".
             if module_path.rsplit("/", 1)[-1] == "init":
                 module_path = module_path.rpartition("/")[0]
             if not module_path:
@@ -444,11 +417,6 @@ def _resolve_luau_alias_tail(
             continue
         if len(matches) == 1:
             return matches[0]
-        # Several files answer to the same tail — a duplicated tree, a vendored
-        # copy, one app per directory in a monorepo. Prefer the copy nearest
-        # the requiring file, and give up when even that is tied rather than
-        # inventing an edge. A shorter tail would only be less specific, so
-        # stop here instead of widening the search.
         ranked = sorted(
             matches,
             key=lambda candidate: _shared_prefix_length(candidate, source_file),
@@ -506,9 +474,6 @@ def resolve_luau_import(import_text: str, source_file: str, scan_path: str) -> s
             if resolved:
                 return resolved
 
-        # "@self" addresses the requiring module's own directory. For an init
-        # file that is the directory it initialises, which is also its parent,
-        # so dirname() is correct either way.
         if alias == "self":
             return _luau_module_file(os.path.join(source_dir, *tail)) if tail else None
 
@@ -523,7 +488,6 @@ def resolve_luau_import(import_text: str, source_file: str, scan_path: str) -> s
             os.path.join(scan_path, *segments)
         ) or _resolve_luau_alias_tail(segments, scan_path, source_file)
 
-    # Bare name: a sibling module first, then anything uniquely named below root.
     return _luau_module_file(
         os.path.join(source_dir, segments[0])
     ) or _resolve_luau_alias_tail(segments, scan_path, source_file)

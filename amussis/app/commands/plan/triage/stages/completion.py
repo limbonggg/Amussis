@@ -44,7 +44,7 @@ from ..validation.refusals import (
     refuse_blocked,
     refuse_usage,
 )
-from amussis.engine._plan.triage.validation.enrich_checks import _underspecified_steps
+from amussis.engine.plan_triage import underspecified_steps
 from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope, triage_scoped_plan
 from amussis.engine._plan.triage.stages.records import record_confirm_existing_completion
 from .rendering import _print_complete_summary
@@ -321,11 +321,6 @@ def _cmd_triage_complete(
     stages = coerce_mapping(meta.get("triage_stages"))
 
     if not has_triage_in_queue(plan):
-        # An empty queue is ambiguous: ``apply_completion`` purges TRIAGE_IDS,
-        # so the same state means "already completed" for a finished run and
-        # "never started" for a premature one. Only the first is a benign no-op;
-        # refusing the second is what stops an agent driver from reading a
-        # printed line at exit 0 as a completed triage.
         if meta.get("last_triage") or stages:
             print(colorize("  No planning stages in the queue — nothing to complete.", "yellow"))
             return
@@ -342,7 +337,6 @@ def _cmd_triage_complete(
         else triage_scope
     )
 
-    # Organize gate
     _run_refusing_gate(
         lambda: _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages),
         refuse_blocked,
@@ -357,8 +351,7 @@ def _cmd_triage_complete(
         "Cannot complete: the organize stage could not be confirmed.",
     )
 
-    # Enrich gate — compute underspecified steps once, share across require + confirm
-    underspec = _underspecified_steps(triage_scoped_plan(plan, state))
+    underspec = underspecified_steps(triage_scoped_plan(plan, state))
     _run_refusing_gate(
         lambda: _require_enrich_stage_for_complete(
             plan=plan, meta=meta, stages=stages, underspec=underspec,
@@ -375,7 +368,6 @@ def _cmd_triage_complete(
         "Cannot complete: the enrich stage could not be confirmed.",
     )
 
-    # Sense-check gate
     _run_refusing_gate(
         lambda: _require_sense_check_stage_for_complete(plan=plan, meta=meta, stages=stages),
         refuse_blocked,
@@ -390,9 +382,6 @@ def _cmd_triage_complete(
         "Cannot complete: the sense-check stage could not be confirmed.",
     )
 
-    # The evaluator renders its cluster/disposition guidance through the peer's
-    # ``render_decision_message`` emit, so it is captured here and put on the
-    # refusal instead of reaching stdout at exit 0.
     readiness, captured = _capture_stdout_verbatim(
         evaluate_completion_readiness,
         plan,
@@ -401,18 +390,7 @@ def _cmd_triage_complete(
     )
     if not readiness.ok:
         if readiness.stage_gate_failed:
-            # The stage gate emits no guidance of its own, so the message is
-            # the whole refusal: ``PlanGateBlockedError`` reaches stderr with
-            # ``EXIT_BLOCKED`` (3), matching what the runner's
-            # ``validate_completion`` already enforces for the same plan.
-            # Before this, the manual path asked for ``False`` — the only
-            # six-stage enforcement in the product was switched off exactly
-            # where a user could see the result, so ``--complete`` finalized
-            # plans the runner rejected.
             raise refuse_blocked(readiness.message)
-        # The disposition/cluster gates are a workflow refusal too, but the
-        # missing-disposition set is a legitimate side effect the recovery
-        # guidance reads back, so it is persisted FIRST and then refused.
         _record_incomplete_recovery(
             plan=plan,
             state=state,
@@ -425,9 +403,6 @@ def _cmd_triage_complete(
             or "Cannot complete: triage validation failed."
         )
 
-    # The evaluator emits only on its refusal branches, so a passing
-    # readiness captures nothing — but replay rather than discard keeps the
-    # capture non-destructive if that ever changes.
     if captured.strip():
         sys.stdout.write(captured)
 
@@ -453,7 +428,6 @@ def _cmd_triage_complete(
         "Cannot complete: the strategy is too short.",
     )
 
-    # Show summary
     _print_complete_summary(plan, stages)
 
     organized, total, _ = triage_coverage(plan, open_review_ids=review_ids)
@@ -494,9 +468,6 @@ def _cmd_confirm_existing(
     stages = coerce_mapping(meta.get("triage_stages"))
 
     if not has_triage_in_queue(plan):
-        # Same ambiguity as --complete: a purged queue means "already done"
-        # only if triage actually ran. Otherwise this is a first run with no
-        # stages, and a printed line at exit 0 hides it.
         if meta.get("last_triage") or stages:
             print(colorize("  No planning stages in the queue — nothing to confirm.", "yellow"))
             return
@@ -505,7 +476,6 @@ def _cmd_confirm_existing(
             "Run: amussis plan triage --stage strategize --report \"...\""
         )
 
-    # Require a prior completed triage — can't skip the full flow on first run
     _run_refusing_gate(
         lambda: _require_prior_strategy_for_confirm(meta),
         refuse_blocked,
@@ -538,7 +508,6 @@ def _cmd_confirm_existing(
         has_only_additions=has_only_additions,
     )
 
-    # Record organize as confirmed-existing and complete
     plan["epic_triage_meta"] = meta
     stages = coerce_mapping(meta.get("triage_stages"))
     meta["triage_stages"] = stages
@@ -579,8 +548,6 @@ def cmd_triage_complete(
 ) -> None:
     """Public entrypoint for triage completion."""
     resolved_services = services or default_triage_services()
-    # Completion saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         _cmd_triage_complete(args, services=resolved_services)
 

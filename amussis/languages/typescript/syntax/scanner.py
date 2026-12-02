@@ -33,7 +33,6 @@ def scan_code(
         elif ch == "/" and i + 1 < limit and text[i + 1] in "/*":
             close = "\n" if text[i + 1] == "/" else "*/"
             stop = text.find(close, i + 2, limit)
-            # A line comment ends before its newline; a block comment includes "*/".
             stop = limit if stop == -1 else (stop if close == "\n" else stop + 2)
             while i < stop:
                 yield (i, text[i], True)

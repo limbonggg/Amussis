@@ -70,11 +70,29 @@ from amussis.engine._plan.triage.protection import (
     REVIEW_PROTECTION_PREFIXES,
     ProtectedIdsCorrupt,
     clear_protected_triage_artifacts,
+    protected_review_issue_ids,
     protection_refusal_detail,
     protection_state,
     require_protected_review_issue_ids,
 )
+from amussis.engine._plan.triage.validation.enrich_checks import (
+    cluster_file_overlaps,
+    clusters_with_directory_scatter,
+    clusters_with_high_step_ratio,
+    steps_missing_issue_refs,
+    steps_referencing_skipped_issues,
+    steps_with_bad_paths,
+    steps_with_vague_detail,
+    steps_without_effort,
+    strip_line_suffix,
+    underspecified_steps,
+)
+from amussis.engine._plan.refresh_lifecycle import (
+    carry_forward_subjective_review,
+    current_lifecycle_phase,
+)
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
+from amussis.engine._plan.sync.dimensions import current_unscored_ids
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
 
 
@@ -174,6 +192,7 @@ __all__ = [
     "ProtectedIdsCorrupt",
     "REVIEW_PROTECTION_PREFIXES",
     "clear_protected_triage_artifacts",
+    "current_unscored_ids",
     "TriageProgress",
     "TriageSnapshot",
     "active_triage_issue_ids",
@@ -183,6 +202,9 @@ __all__ = [
     "TriageInput",
     "build_triage_snapshot",
     "build_triage_prompt",
+    "cluster_file_overlaps",
+    "clusters_with_directory_scatter",
+    "clusters_with_high_step_ratio",
     "collect_triage_input",
     "compute_triage_progress",
     "confirmed_triage_stage_names",
@@ -191,13 +213,22 @@ __all__ = [
     "detect_recurring_patterns",
     "extract_issue_citations",
     "find_cluster_for",
+    "is_mid_cycle",
     "live_active_triage_issue_ids",
     "manual_clusters_with_issues",
     "plan_review_ids",
+    "protected_review_issue_ids",
     "protection_refusal_detail",
     "protection_state",
     "recorded_unconfirmed_triage_stage_names",
     "require_protected_review_issue_ids",
+    "steps_missing_issue_refs",
+    "steps_referencing_skipped_issues",
+    "steps_with_bad_paths",
+    "steps_with_vague_detail",
+    "steps_without_effort",
+    "strip_line_suffix",
+    "underspecified_steps",
     "triage_coverage",
     "triage_phase_banner",
     "triage_manual_stage_command",
@@ -205,3 +236,4 @@ __all__ = [
     "triage_runner_commands",
     "undispositioned_triage_issue_ids",
 ]
+

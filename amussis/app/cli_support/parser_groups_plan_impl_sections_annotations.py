@@ -6,7 +6,6 @@ import argparse
 
 
 def _add_annotation_subparsers(plan_sub) -> None:
-    # plan describe <patterns> "<text>"
     p_describe = plan_sub.add_parser("describe", help="Set augmented description")
     p_describe.add_argument(
         "patterns", nargs="+", metavar="PATTERN",
@@ -14,7 +13,6 @@ def _add_annotation_subparsers(plan_sub) -> None:
     )
     p_describe.add_argument("text", type=str, help="Description text")
 
-    # plan note <patterns> "<text>"
     p_note = plan_sub.add_parser("note", help="Set note on issues")
     p_note.add_argument(
         "patterns", nargs="+", metavar="PATTERN",
@@ -24,7 +22,6 @@ def _add_annotation_subparsers(plan_sub) -> None:
 
 
 def _add_skip_subparsers(plan_sub) -> None:
-    # plan skip <patterns> [--reason] [--review-after N] [--permanent] [--false-positive] [--note] [--attest]
     p_skip = plan_sub.add_parser(
         "skip",
         help="Skip issues: temporary (default), --permanent (wontfix), or --false-positive",
@@ -88,7 +85,6 @@ examples:
         ),
     )
 
-    # plan unskip <patterns>
     p_unskip = plan_sub.add_parser(
         "unskip", help="Bring skipped issues back to queue (reopens permanent/fp in state)"
     )
@@ -101,7 +97,6 @@ examples:
         help="Also unskip protected items (permanent/false_positive with notes)",
     )
 
-    # plan protect <patterns>
     p_protect = plan_sub.add_parser(
         "protect",
         help="Hold review items out of automated triage (user-owned exclusion)",
@@ -111,7 +106,6 @@ examples:
         help="Review issue ID(s), detector, file path, glob, or cluster name",
     )
 
-    # plan unprotect <patterns>
     p_unprotect = plan_sub.add_parser(
         "unprotect",
         help="Release held review items back to automated triage",
@@ -121,7 +115,6 @@ examples:
         help="Held review issue ID(s), or a glob matching them",
     )
 
-    # plan backlog <patterns>
     p_backlog = plan_sub.add_parser(
         "backlog",
         help="Move deferred items to backlog (remove from plan tracking entirely)",
@@ -133,7 +126,6 @@ examples:
 
 
 def _add_resolve_subparser(plan_sub) -> None:
-    # plan reopen <patterns>
     p_reopen = plan_sub.add_parser(
         "reopen", help="Reopen resolved issues and move back to queue"
     )
@@ -142,7 +134,6 @@ def _add_resolve_subparser(plan_sub) -> None:
         help="Issue ID(s), detector, file path, glob, or cluster name",
     )
 
-    # plan resolve <patterns> --attest [--note]
     p_resolve = plan_sub.add_parser(
         "resolve",
         help=(

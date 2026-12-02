@@ -64,18 +64,9 @@ _POSTFLIGHT_SCAN_KEY = "postflight_scan_completed_at_scan_count"
 _SUBJECTIVE_REVIEW_KEY = "subjective_review_completed_at_scan_count"
 _LIFECYCLE_PHASE_KEY = "lifecycle_phase"
 
-# ── Display-only constants ──────────────────────────────────────────
-# These are SHORT display names used by snapshot.py, pipeline.py, and
-# consumers for phase-gated rendering.  They are NEVER persisted.
-# Canonical definitions live in ``_plan/lifecycle/constants.py`` and are
-# imported above; they stay exported here so the ~30 existing references
-# (snapshot.py, policy.py, review/preflight.py) keep working.
 
-# Only these two values are persisted in refresh_state["lifecycle_phase"].
 _VALID_PHASES = frozenset({"plan", "execute"})
 
-# Data migration: ALL old phase names (fine-grained and coarse) map to a
-# persisted mode.  This is the ONLY place legacy names are tolerated.
 _LEGACY_PHASE_TO_MODE: dict[str, str] = {
     "review_initial": "plan",
     "assessment_postflight": "plan",
@@ -131,10 +122,6 @@ def _touches_objective_issue(
         if counts_toward_objective_backlog(issue):
             objective_seen = True
     return objective_seen
-
-
-# ``user_facing_mode`` moved to ``_plan/lifecycle/phase.py`` and is imported
-# above; it stays exported here for ``_work_queue/policy.py`` and pipeline.
 
 
 def migrate_legacy_phase(plan: PlanModel) -> bool:

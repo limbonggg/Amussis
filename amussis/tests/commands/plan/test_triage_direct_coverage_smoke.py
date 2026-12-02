@@ -26,11 +26,8 @@ def test_triage_helper_modules_direct_coverage_smoke() -> None:
 
     services = triage_services_mod.default_triage_services()
     assert isinstance(services, triage_services_mod.TriageServices)
-    # The service object is what the workflow actually calls; a `callable()`
-    # check would pass for a stub that raises when invoked.
     assert services.load_plan is not None and services.save_plan is not None
 
-    # parse_only_stages is the one helper here with a pure input/output.
     assert triage_orchestrator_mod.parse_only_stages("observe,reflect") == [
         "observe",
         "reflect",

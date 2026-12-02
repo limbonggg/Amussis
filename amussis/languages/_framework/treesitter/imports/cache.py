@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.runtime_state import resolve_runtime_context
 
 if TYPE_CHECKING:
@@ -15,46 +15,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: ``read_failures()`` kind recorded when a resolved path lies outside the
-#: tree being scanned. It is not an exception name like the other kinds; it
-#: names the refusal so ``_record_parse_read_failures`` publishes the escape
-#: attempt as a coverage gap instead of dropping it.
 CONTAINMENT_REFUSAL_KIND = "outside_scan_root"
 
 
 def _resolved_boundary(root: Path | str) -> Path:
     """Resolve the scan root once, when it is bound.
 
-    The predicate resolves both sides anyway; pre-resolving here keeps a
-    symlinked scan root stable for the whole pass. A root that cannot be
-    resolved is kept lexical so the predicate fails closed for every read.
+    The containment check resolves both sides anyway; pre-resolving here
+    keeps a symlinked scan root stable for the whole pass. A root that cannot
+    be resolved is kept lexical so containment fails closed for every read.
     """
     try:
         return Path(root).resolve()
     except (OSError, RuntimeError):
         return Path(root)
 
-
-def _is_within_resolved(candidate: str, root: Path) -> bool:
-    """Return whether *candidate* lies inside *root*, resolved on both sides.
-
-    Import text is repository-controlled (``require_relative "../../../x"``,
-    ``source /etc/passwd.sh``), so a resolver can answer with a path outside
-    the tree being scanned. Comparing a resolved target against a lexical root
-    would refuse legitimate projects whose root is reached through a symlink,
-    so both sides are resolved first; a path that cannot be resolved cannot be
-    proven inside and is refused.
-    """
-    try:
-        resolved_candidate = Path(candidate).resolve()
-        resolved_root = Path(root).resolve()
-    except (OSError, RuntimeError):
-        return False
-    try:
-        resolved_candidate.relative_to(resolved_root)
-    except ValueError:
-        return False
-    return True
 
 class ParseTreeCache:
     """Cache parsed tree-sitter trees during a scan.
@@ -149,15 +124,18 @@ class ParseTreeCache:
         the refusal must surface as a coverage gap rather than as a clean file.
         """
         resolved = self.resolve(filepath)
-        # Key on the resolved path: callers spell the same file both ways
-        # (``graph.py`` absolute, ``smells.py`` relative), and two spellings
-        # must not mean two parses.
         key = (resolved, grammar)
         if self._enabled and key in self._trees:
             return self._trees[key]
 
         boundary = self._containment_root()
-        if not _is_within_resolved(resolved, boundary):
+        # Resolution stays caller-side and fails closed: a boundary that
+        # cannot be resolved cannot prove a read inside, so it refuses.
+        try:
+            contained = is_within(Path(resolved).resolve(), Path(boundary).resolve())
+        except (OSError, RuntimeError):
+            contained = False
+        if not contained:
             self._record_read_failure(
                 resolved,
                 CONTAINMENT_REFUSAL_KIND,

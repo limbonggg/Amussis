@@ -22,9 +22,6 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_source_files, read_file_text
 
-# ---------------------------------------------------------------------------
-# Project detection
-# ---------------------------------------------------------------------------
 
 _NUXT_CONFIG_NAMES: frozenset[str] = frozenset(
     {
@@ -36,12 +33,7 @@ _NUXT_CONFIG_NAMES: frozenset[str] = frozenset(
     }
 )
 
-# ---------------------------------------------------------------------------
-# Convention directories and files
-# ---------------------------------------------------------------------------
 
-# Auto-registered directories under the Nuxt srcDir (``app/`` in Nuxt 4,
-# the project root in Nuxt 3).
 _NUXT_APP_DIRS: frozenset[str] = frozenset(
     {
         "pages",
@@ -52,7 +44,6 @@ _NUXT_APP_DIRS: frozenset[str] = frozenset(
     }
 )
 
-# File-routed or auto-registered directories under the Nitro ``server/`` dir.
 _NUXT_SERVER_DIRS: frozenset[str] = frozenset(
     {
         "api",
@@ -63,7 +54,6 @@ _NUXT_SERVER_DIRS: frozenset[str] = frozenset(
     }
 )
 
-# Root-level convention files, by stem.
 _NUXT_ROOT_CONVENTIONS: frozenset[str] = frozenset(
     {
         "nuxt.config",
@@ -74,15 +64,9 @@ _NUXT_ROOT_CONVENTIONS: frozenset[str] = frozenset(
     }
 )
 
-# Segments a source path may start with before the conventions begin.
 _NUXT_SRC_DIRS: frozenset[str] = frozenset({"app", "src"})
 
-# ---------------------------------------------------------------------------
-# Auto-import surfaces
-# ---------------------------------------------------------------------------
 
-# Directories whose files are registered globally by name. Values say how the
-# registered name is derived: component naming, or the module's exports.
 _COMPONENT_SURFACE = "component"
 _EXPORT_SURFACE = "export"
 
@@ -166,7 +150,6 @@ def is_nuxt_convention_entry(rel_path: str) -> bool:
 
     inner = _strip_src_prefix(parts)
 
-    # ``nuxt.config.ts`` at the root, ``app.vue`` at the root or in the srcDir.
     if len(inner) == 1:
         return _MODE_SUFFIX_RE.sub("", Path(inner[0]).stem) in _NUXT_ROOT_CONVENTIONS
 

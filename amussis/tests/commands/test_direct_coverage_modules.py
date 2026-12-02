@@ -35,6 +35,7 @@ import amussis.languages.gdscript.review as gdscript_review
 import amussis.languages.python.detectors.private_imports as private_imports
 import amussis.languages.python.phases as py_phases
 import amussis.languages.rust.detectors._shared as rust_shared_mod
+import amussis.languages.rust.detectors.cargo_policy as rust_cargo_policy_mod
 import amussis.languages.rust.move as rust_move_mod
 import amussis.languages.rust.phases_smells as rust_phases_smells_mod
 import amussis.languages.typescript.detectors.smells.helpers as ts_smell_helpers_mod
@@ -46,11 +47,6 @@ from amussis.languages.csharp import review as csharp_review
 from amussis.languages.typescript import review as ts_review
 
 
-# Every module below is covered only transitively elsewhere, so a silent
-# removal or a re-export that drifts to a different definer would otherwise go
-# unnoticed. Each row is (module path, attribute name, defining module). The
-# defining module is pinned because that is what distinguishes a real entry
-# point from a re-export that quietly changed owner; `callable()` could not.
 COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.config", "cmd_config", "amussis.app.commands.config"),
     ("amussis.app.commands.plan.cmd", "cmd_plan_output", "amussis.app.commands.plan.cmd"),
@@ -63,7 +59,7 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.scan.artifacts", "emit_scorecard_badge", "amussis.app.commands.scan.artifacts"),
     ("amussis.app.commands.scan.workflow", "prepare_scan_runtime", "amussis.app.commands.scan.workflow"),
     ("amussis.app.commands.scan.workflow", "run_scan_generation", "amussis.app.commands.scan.workflow"),
-    ("amussis.app.commands.scan.workflow", "merge_scan_results", "amussis.app.commands.scan.workflow"),
+    ("amussis.app.commands.scan.workflow", "merge_scan_results", "amussis.app.commands.scan.workflow_reporting"),
     ("amussis.app.commands.next.output", "serialize_item", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.output", "build_query_payload", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.render_support", "render_queue_header", "amussis.app.commands.next.render_support"),
@@ -75,7 +71,6 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.runner.codex_batch", "run_codex_batch", "amussis.app.commands.runner.codex_batch"),
     ("amussis.app.commands.review.runtime.setup", "setup_lang", "amussis.app.commands.review.runtime.setup"),
     ("amussis.app.commands.status.cmd", "cmd_status", "amussis.app.commands.status.cmd"),
-    # Deliberate re-export: `status.render` forwards the table renderer.
     ("amussis.app.commands.status.render", "show_tier_progress_table", "amussis.app.commands.status.render_io"),
     ("amussis.app.commands.status.summary", "score_summary_lines", "amussis.app.commands.status.summary"),
     ("amussis.app.commands.scan.reporting.presentation", "show_score_model_breakdown", "amussis.app.commands.scan.reporting.presentation"),
@@ -100,8 +95,6 @@ ENGINE_ENTRY_POINTS = (
     ("amussis.languages.python.detectors.smells_ast._source_detectors", "detect_duplicate_constants", "amussis.languages.python.detectors.smells_ast._source_detectors"),
     ("amussis.languages.python.detectors.smells_ast._source_detectors", "detect_vestigial_parameter", "amussis.languages.python.detectors.smells_ast._source_detectors"),
     ("amussis.languages.python.detectors.smells_ast._tree_context_paths", "_detect_hardcoded_path_sep", "amussis.languages.python.detectors.smells_ast._tree_context_paths"),
-    # The split modules re-export the shared implementation; that ownership is
-    # the property being pinned.
     ("amussis.languages.python.detectors.smells_ast._tree_quality_detectors", "_detect_optional_param_sprawl", "amussis.languages.python.detectors.smells_ast._tree_quality_detectors_types"),
     ("amussis.languages.python.detectors.smells_ast._tree_quality_detectors_types", "_detect_optional_param_sprawl", "amussis.languages.python.detectors.smells_ast._tree_quality_detectors_types"),
     ("amussis.languages.python.detectors.smells_ast._tree_safety_detectors", "_detect_silent_except", "amussis.languages.python.detectors.smells_ast._tree_safety_detectors_runtime"),
@@ -143,7 +136,6 @@ INTELLIGENCE_ENTRY_POINTS = (
     ("amussis.intelligence.review._context.structure", "compute_structure_context", "amussis.intelligence.review._context.structure"),
     ("amussis.intelligence.review.dimensions.validation", "parse_dimensions_payload", "amussis.intelligence.review.dimensions.validation"),
     ("amussis.intelligence.integrity", "subjective_review_open_breakdown", "amussis.intelligence.integrity"),
-    # `draw` composes the two panels; only the right panel is defined there.
     ("amussis.app.output.scorecard_parts.draw", "draw_left_panel", "amussis.app.output.scorecard_parts.left_panel"),
     ("amussis.app.output.scorecard_parts.draw", "draw_right_panel", "amussis.app.output.scorecard_parts.draw"),
     ("amussis.app.output.scorecard_parts.draw", "draw_ornament", "amussis.app.output.scorecard_parts.ornaments"),
@@ -314,8 +306,6 @@ def test_work_queue_split_modules_have_direct_behavior(monkeypatch):
     )
     assert selected == [{"id": "backlog::1", "kind": "issue"}]
 
-    # A plan that tracks nothing must fall back to the execution partition;
-    # a plan that tracks work must not, or the execution head is duplicated.
     empty_backlog = SimpleNamespace(
         backlog_items=(),
         execution_items=[{"id": "exec::1", "kind": "issue"}],
@@ -355,7 +345,6 @@ def test_smoke_lang_plugins(tmp_path):
     ``test_public_entry_points_resolve_to_their_defining_module``; the rest of
     this test exercises the per-plugin move/review/phase behaviour.
     """
-    # csharp
     assert isinstance(csharp_move.VERIFY_HINT, str)
     assert "dotnet build" in csharp_move.VERIFY_HINT
     assert csharp_move.find_replacements("a.cs", "b.cs", {}) == {}
@@ -369,11 +358,9 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(csharp_review.module_patterns("public class A {}"), list)
     assert csharp_review.api_surface({"A.cs": "public class A {}"}) == {}
 
-    # typescript
     assert isinstance(ts_review.module_patterns("export default function A() {}"), list)
     assert ts_review.api_surface({"a.ts": "export function f() {}"}) == {}
 
-    # dart
     assert isinstance(dart_move.get_verify_hint(), str)
     assert dart_move.find_replacements("a.dart", "b.dart", {}) == {}
     assert dart_move.find_self_replacements("a.dart", "b.dart", {}) == []
@@ -389,7 +376,6 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(dart_review.HOLISTIC_REVIEW_DIMENSIONS, list)
     assert dart_review.api_surface({"a.dart": "class A {}"})["public_types"] == ["A"]
 
-    # gdscript
     assert isinstance(gdscript_move.get_verify_hint(), str)
     assert gdscript_move.find_replacements("a.gd", "b.gd", {}) == {}
     assert gdscript_move.find_self_replacements("a.gd", "b.gd", {}) == []
@@ -404,8 +390,6 @@ def test_smoke_lang_plugins(tmp_path):
     assert isinstance(gdscript_phases.GDSCRIPT_COMPLEXITY_SIGNALS, list)
     assert isinstance(gdscript_review.HOLISTIC_REVIEW_DIMENSIONS, list)
 
-    # Both plugins' structural/coupling phases must run against a real lang
-    # object; `callable()` could not tell a wired phase from a stub that raises.
     for plugin_name, phases_mod, extension, body in (
         ("dart", dart_phases, ".dart", "void main() {}\n"),
         ("gdscript", gdscript_phases, ".gd", "extends Node\n"),
@@ -486,7 +470,7 @@ tokio = { version = "1", optional = true }
 """.strip()
         + "\n"
     )
-    assert rust_shared_mod._declared_features(manifest) == {"serde", "tokio"}
+    assert rust_cargo_policy_mod._declared_features(manifest) == {"serde", "tokio"}
 
     public_fns = rust_shared_mod._iter_public_functions(
         "#[inline]\npub fn run(&self, value: i32) -> i32 {\n    value + 1\n}\n"
@@ -547,7 +531,6 @@ def test_smoke_intelligence():
     )
     assert structure == {"directory_profiles": {}}
 
-    # A malformed payload must be rejected; a stub would silently accept it.
     with pytest.raises(ValueError, match="missing="):
         review_dimensions_validation.parse_dimensions_payload({}, context_prefix="ctx")
 
@@ -562,11 +545,6 @@ def test_smoke_intelligence():
             "children": [{"name": "a", "value": 2}, {"name": "b", "value": 3}],
         }
     ) == {"files": 2, "loc": 0, "issues": 0, "max_coupling": 0}
-
-
-# ---------------------------------------------------------------------------
-# Behavioral tests for key functions (beyond assert callable)
-# ---------------------------------------------------------------------------
 
 
 def test_noise_budget_defaults():
@@ -586,7 +564,7 @@ def test_noise_settings_invalid_config():
     per, glob, warning = noise.resolve_issue_noise_settings(
         {"issue_noise_budget": "bad"}
     )
-    assert per == 10  # default
+    assert per == 10
     assert warning is not None
     assert "Invalid" in warning
 
@@ -610,7 +588,6 @@ def test_serialize_item_minimal():
     assert result["detector"] == "smells"
     assert result["file"] == "foo.py"
     assert "explain" not in result
-    # Non-workflow items omit blocked_by/is_blocked
     assert "blocked_by" not in result
     assert "is_blocked" not in result
 
@@ -725,6 +702,4 @@ def test_command_registry_has_core_commands():
     handlers = cmd_registry.get_command_handlers()
     for cmd in ("scan", "status", "next", "plan"):
         assert cmd in handlers, f"Missing command handler: {cmd}"
-        # A stub would also be callable; the handler must come from the
-        # command module that owns that verb.
         assert handlers[cmd].__module__ == f"amussis.app.commands.{cmd}", cmd

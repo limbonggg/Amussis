@@ -35,10 +35,6 @@ from amussis.engine._scoring.state_integration import (
 from amussis.engine._state.persistence import save_state
 from amussis.engine._state.schema import empty_state, ensure_state_defaults
 
-# A prior cycle that measured File health at 40% lenient / 30% strict / 25%
-# verified-strict over 400 checks.  The three channels are deliberately
-# different so a carry that silently substituted one channel for another is
-# visible.
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,
     "strict": 30.0,
@@ -69,9 +65,6 @@ def _state_with_prior_file_health(potentials: dict) -> dict:
     return state
 
 
-# --- 36: a persisted ``scan_path`` is persisted input, not a string ----------
-
-
 @pytest.mark.parametrize("scan_path", [7, ["src"], {"prefix": "src"}, True, 3.5])
 def test_recompute_stats_tolerates_a_non_string_scan_path(scan_path):
     """Every save path forwards the persisted scope; a non-string must not raise.
@@ -91,7 +84,6 @@ def test_recompute_stats_tolerates_a_non_string_scan_path(scan_path):
 
     recompute_stats(state, scan_path=state["scan_path"])
 
-    # The corrupt scope is read as "all findings", like ``scan_path_of`` reads it.
     assert state["stats"]["total"] == 1
     assert "Code quality" in state["dimension_scores"]
 
@@ -112,9 +104,6 @@ def test_recompute_stats_scope_filter_still_applies_a_real_string():
     recompute_stats(state, scan_path=state["scan_path"])
 
     assert state["stats"]["total"] == 1
-
-
-# --- 37: a non-finite potential is absent, not a crash ----------------------
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
@@ -156,14 +145,9 @@ def test_rebuild_strict_dimension_payload_tolerates_a_non_finite_potential(
         for key, value in stored.items()
         if key not in ("strict_failing", "strict_detectors")
     }
-    # A non-finite potential contributes no denominator, so the rebuilt strict
-    # count cannot reproduce the stored score and the caller keeps its channel.
     legacy["detectors"] = {"unused": {"potential": potential}}
 
     assert rebuild_strict_dimension_payload(state, legacy) is None
-
-
-# --- 38: every "nothing measured" exit must mark what it re-reports ---------
 
 
 @pytest.mark.parametrize("potentials", [{"python": {"unused": 0}}, {"python": {}}])
@@ -183,8 +167,6 @@ def test_both_nothing_measured_exits_mark_prior_scores_carried(potentials):
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
     assert carried["score"] == 40.0
-    # The three channels are distinct in the fixture, so a carry that borrowed
-    # one channel's number for another is visible here.
     assert state["overall_score"] == 40.0
     assert state["strict_score"] == 30.0
     assert state["verified_strict_score"] == 25.0
@@ -302,9 +284,6 @@ def test_every_empty_potential_spelling_reaches_the_carry_path(potentials):
     assert state["overall_score"] == 40.0
 
 
-# --- 39: ``_pool_fractions`` takes only what it reads ------------------------
-
-
 def test_pool_fractions_signature_has_no_dead_weight_parameter():
     """``subjective_weight`` never changed an output; the parameter is gone."""
     assert _pool_fractions(1.0, None) == (1.0, 0.0)
@@ -313,9 +292,6 @@ def test_pool_fractions_signature_has_no_dead_weight_parameter():
         MECHANICAL_WEIGHT_FRACTION,
         SUBJECTIVE_WEIGHT_FRACTION,
     )
-
-
-# --- save-path pin: the coercion lives at the write choke point -------------
 
 
 def test_save_state_tolerates_a_non_string_scan_path(tmp_path):

@@ -40,7 +40,7 @@ def test_strip_test_markers_for_cxx():
 
 def test_parse_test_import_specs_extracts_includes():
     content = '#include "widget.hpp"\n#include <gtest/gtest.h>\n'
-    assert cxx_cov.parse_test_import_specs(content) == ["widget.hpp", "gtest/gtest.h"]
+    assert cxx_cov.parse_test_import_specs(content, "") == ["widget.hpp", "gtest/gtest.h"]
 
 
 def test_parse_test_import_specs_extracts_cmake_sources():
@@ -51,7 +51,7 @@ add_executable(WidgetBehaviorTest
     ../src/widget.hpp
 )
 """
-    assert cxx_cov.parse_test_import_specs(content) == [
+    assert cxx_cov.parse_test_import_specs(content, "") == [
         "widget_behavior.cpp",
         "../src/widget.cpp",
         "../src/widget.hpp",
@@ -66,7 +66,7 @@ qt_add_executable(WidgetBehaviorTest
 )
 qt6_add_library(WidgetFixture STATIC ../src/widget_fixture.cpp)
 """
-    assert cxx_cov.parse_test_import_specs(content) == [
+    assert cxx_cov.parse_test_import_specs(content, "") == [
         "widget_behavior.cpp",
         "../src/widget.cpp",
         "../src/widget_fixture.cpp",

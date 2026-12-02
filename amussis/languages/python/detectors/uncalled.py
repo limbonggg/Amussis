@@ -11,7 +11,6 @@ across the entire codebase. Only flags high-confidence cases:
 from __future__ import annotations
 
 import ast
-import os
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
@@ -23,9 +22,8 @@ from amussis.languages.python._ast_cache import (
     parse_python_ast,
     walk_nodes,
 )
+from amussis.languages.python._zones import is_test_file
 
-# Entry-point files where unused private functions are expected.
-# Subset of PY_ENTRY_PATTERNS from phases.py (can't import — circular).
 _ENTRY_PATTERNS = [
     "__main__.py",
     "conftest.py",
@@ -35,17 +33,6 @@ _ENTRY_PATTERNS = [
     "wsgi.py",
     "asgi.py",
 ]
-
-
-def _is_test_file(filepath: str) -> bool:
-    """True when a file path clearly points to test code."""
-    normalized = filepath.replace("\\", "/")
-    basename = os.path.basename(normalized)
-    if basename.startswith("test_") or basename.endswith("_test.py"):
-        return True
-    markers = ("/tests/", "/test/", "/__tests__/", "/fixtures/")
-    padded = f"/{normalized}/"
-    return any(marker in padded for marker in markers)
 
 
 def _is_entry_file(filepath: str) -> bool:
@@ -81,7 +68,6 @@ def detect_uncalled_functions(
         return [], 0
 
     refs: set[str] = set()
-    # (rel_path, name, lineno, loc) for each candidate
     candidates: list[tuple[str, str, int, int]] = []
 
     for filepath in project_files:
@@ -94,7 +80,6 @@ def detect_uncalled_functions(
             _ = exc
             continue
 
-        # Collect all references from this file
         for node in walk_nodes(tree):
             if isinstance(node, ast.Name):
                 refs.add(node.id)
@@ -104,15 +89,13 @@ def detect_uncalled_functions(
                 for alias in node.names or []:
                     refs.add(alias.name)
 
-        # Collect candidates (only from non-test, non-entry files)
-        if _is_test_file(filepath) or _is_entry_file(filepath):
+        if is_test_file(filepath) or _is_entry_file(filepath):
             continue
         for node in ast.iter_child_nodes(tree):
             if _is_candidate(node):
                 loc = (node.end_lineno or node.lineno) - node.lineno + 1
                 candidates.append((rel_to_project(filepath), node.name, node.lineno, loc))
 
-    # Filter candidates against reference index
     entries = [
         {"file": rfile, "name": name, "line": line, "loc": loc}
         for rfile, name, line, loc in candidates

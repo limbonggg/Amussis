@@ -24,10 +24,6 @@ from .parser_groups_plan_impl_sections_triage_commit_scan import (
 )
 
 
-#: The plan subcommands whose stdout is a document, so ``--output`` has
-#: something to write. Kept in sync with ``plan.cmd``'s ``_PLAN_OUTPUT_ACTIONS``
-#: / ``_PLAN_OUTPUT_CLUSTER_ACTIONS`` by
-#: ``tests/commands/plan/test_plan_output_and_capabilities.py``.
 _PLAN_OUTPUT_SUBCOMMANDS = ("queue", "show")
 _PLAN_OUTPUT_NESTED_SUBCOMMANDS = (("cluster", "export"),)
 
@@ -71,9 +67,6 @@ def _wire_trailing_output_flag(plan_sub: argparse._SubParsersAction) -> None:
         targets.append(parser)
     for parser in targets:
         if parser is None:
-            # A renamed subcommand must not take the whole CLI down at
-            # parser-build time; the drift is caught by the contract test
-            # that pins these names against plan.cmd's output-capable sets.
             continue
         parser.add_argument(
             "--output", type=str, metavar="FILE",
@@ -143,12 +136,10 @@ subcommands:
 
     plan_sub = p_plan.add_subparsers(dest="plan_action")
 
-    # plan show
     plan_sub.add_parser("show", help="Show plan metadata summary")
 
     _add_queue_subparser(plan_sub)
 
-    # plan reset
     plan_sub.add_parser("reset", help="Reset plan to empty")
 
     _add_promote_subparser(plan_sub)

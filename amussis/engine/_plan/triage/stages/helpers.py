@@ -31,8 +31,6 @@ def active_triage_issue_scope(
     if not isinstance(meta, dict) or "active_triage_issue_ids" not in meta:
         return None
     raw = meta.get("active_triage_issue_ids")
-    # Malformed legacy values mean "no frozen scope", not an empty one. An
-    # explicit empty list is a real workflow-only triage scope.
     if not isinstance(raw, list) or any(
         not isinstance(item, str) or not item.strip() for item in raw
     ):
@@ -55,9 +53,6 @@ def scoped_manual_clusters_with_issues(
         return names
     raw_scope = (coerce_mapping(plan.get("epic_triage_meta")) or {}).get("active_triage_issue_ids")
     if not scope and isinstance(raw_scope, list) and not raw_scope:
-        # A workflow-only triage still validates its current manual work,
-        # without retroactively enriching completed historical clusters or
-        # re-opening review packets frozen out of this cycle.
         return [
             name
             for name in names
@@ -148,9 +143,6 @@ def unclustered_review_issues(plan: dict, state: dict | None = None) -> list[str
     protected_ids = protected_review_issue_ids(plan)
 
     if state is not None:
-        # Only count review-type issues for ledger purposes — mechanical
-        # defects are covered by cluster-level backlog decisions, not
-        # per-item ledger entries.
         review_ids = [
             fid for fid, finding in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
             if finding.get("status") == "open"

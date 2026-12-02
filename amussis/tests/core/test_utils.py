@@ -40,9 +40,6 @@ def patch_project_root(monkeypatch):
     return _patch
 
 
-# ── rel() ────────────────────────────────────────────────────
-
-
 def test_rel_absolute_under_project_root(monkeypatch):
     """Absolute path under PROJECT_ROOT is converted to relative."""
     root = paths_api_mod.get_project_root()
@@ -54,18 +51,13 @@ def test_rel_path_outside_project_root(tmp_path, monkeypatch):
     """Path outside PROJECT_ROOT is returned as a relative path from PROJECT_ROOT."""
     outside = str(tmp_path / "unrelated" / "file.py")
     result = rel(outside)
-    # Path outside PROJECT_ROOT should be normalized to a relative path
     try:
         expected = os.path.relpath(outside, str(paths_api_mod.get_project_root())).replace(
             "\\", "/"
         )
     except ValueError:
-        # Windows cross-drive fallback: rel() should return absolute normalized path.
         expected = str(Path(outside).resolve()).replace("\\", "/")
     assert result == expected
-
-
-# ── resolve_path() ───────────────────────────────────────────
 
 
 def test_resolve_path_relative():
@@ -82,9 +74,6 @@ def test_resolve_path_absolute(tmp_path):
     result = resolve_path(abs_path)
     assert os.path.isabs(result)
     assert result == str(tmp_path / "bar.py")
-
-
-# ── matches_exclusion() ─────────────────────────────────────
 
 
 def test_matches_exclusion_component_prefix():
@@ -147,9 +136,6 @@ def test_matches_exclusion_hidden_dir_globs_preserve_leading_dot():
     assert matches_exclusion(".cache/subdir/file.py", ".cache/**") is True
 
 
-# ── find_source_files() ─────────────────────────────────────
-
-
 def test_find_source_files_extensions(tmp_path, patch_project_root):
     """Only files with matching extensions are returned."""
     patch_project_root(tmp_path)
@@ -163,7 +149,6 @@ def test_find_source_files_extensions(tmp_path, patch_project_root):
     files = find_source_files(str(src), [".py"])
     assert len(files) == 2
     assert all(f.endswith(".py") for f in files)
-    # Verify no .txt files
     assert not any(f.endswith(".txt") for f in files)
 
 
@@ -227,23 +212,15 @@ def test_find_source_files_excludes_prefixed_virtualenv_dirs(tmp_path, patch_pro
     assert files == ["src/keep.py"]
 
 
-# ── set_exclusions() ─────────────────────────────────────────
-
-
 def test_set_exclusions(monkeypatch):
     """set_exclusions() updates the runtime context exclusion config."""
-    # Save original
     original = get_exclusions()
     try:
         set_exclusions(["vendor", "third_party"])
         assert get_exclusions() == ("vendor", "third_party")
     finally:
-        # Restore
         set_exclusions(list(original))
         clear_source_file_cache_for_tests()
-
-
-# ── grep_files() ─────────────────────────────────────────────
 
 
 def test_grep_files(tmp_path, patch_project_root):
@@ -287,9 +264,6 @@ def test_grep_files_multiple_matches(tmp_path, patch_project_root):
     assert results[1][1] == 3
 
 
-# ── grep_files_containing() ─────────────────────────────────
-
-
 def test_grep_files_containing(tmp_path, patch_project_root):
     """grep_files_containing maps names to sets of files containing them."""
     patch_project_root(tmp_path)
@@ -318,7 +292,6 @@ def test_grep_files_containing_word_boundary(tmp_path, patch_project_root):
     f1.write_text("foobar\n")
 
     result = grep_files_containing({"foo"}, [str(f1)])
-    # "foo" should NOT match "foobar" with word boundary
     assert "foo" not in result
 
 
@@ -326,9 +299,6 @@ def test_grep_files_containing_empty_names(tmp_path, monkeypatch):
     """Empty names set returns empty dict."""
     result = grep_files_containing(set(), [])
     assert result == {}
-
-
-# ── grep_count_files() ──────────────────────────────────────
 
 
 def test_grep_count_files(tmp_path, patch_project_root):
@@ -349,28 +319,17 @@ def test_grep_count_files(tmp_path, patch_project_root):
     assert str(f2) not in result
 
 
-# ── compute_tool_hash() ─────────────────────────────────────
-
-
 def test_compute_tool_hash_format():
     """compute_tool_hash returns a 12-char hex string."""
     h = compute_tool_hash()
     assert isinstance(h, str)
     assert len(h) == 12
-    # Must be valid hex
     int(h, 16)
 
 
 def test_compute_tool_hash_deterministic():
     """Calling compute_tool_hash twice returns the same value."""
     assert compute_tool_hash() == compute_tool_hash()
-
-
-# ── check_tool_staleness() ──────────────────────────────────
-#
-# ``deep=True`` is the hash-based check used by ``scan``; the default
-# ``deep=False`` path only compares recorded versions so ``status``/``next`` can
-# call it without hashing ~1600 source files.
 
 
 def test_check_tool_staleness_matches():
@@ -464,9 +423,6 @@ def test_check_tool_staleness_reports_unreadable_files(tmp_path, monkeypatch):
     assert "unreadable file" in result
 
 
-# ── read_code_snippet() ────────────────────────────────────
-
-
 def test_read_code_snippet_basic(tmp_path, patch_project_root):
     """Returns lines around target with arrow marker."""
     f = tmp_path / "test.py"
@@ -538,3 +494,61 @@ def test_utils_text_read_code_snippet_absolute_path(tmp_path):
     )
     assert result is not None
     assert "alpha" in result
+
+def test_strip_c_style_comments_preserves_length_and_line_structure():
+    """Comments are blanked in place: same length, same newline positions."""
+    source = "a/*x*/b\nkeep(); // tail\nc\n"
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert len(stripped) == len(source)
+    assert stripped.count("\n") == source.count("\n")
+    assert "/*" not in stripped and "*/" not in stripped and "//" not in stripped
+    assert stripped.splitlines()[0].strip() == "a     b"
+
+def test_strip_c_style_comments_preserves_string_literals():
+    source = 'x = "a /* not a comment */ b"; // real\n'
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert '"a /* not a comment */ b"' in stripped
+    assert len(stripped) == len(source)
+
+def test_strip_c_style_comments_unterminated_block_preserves_line_count():
+    """An unterminated /* blanks to end of text instead of truncating it."""
+    source = "keep();\n/* dangling\nmore\n"
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert len(stripped) == len(source)
+    assert stripped.count("\n") == source.count("\n")
+    assert stripped.startswith("keep();\n")
+
+def test_strip_c_style_comments_skips_raw_and_verbatim_strings():
+    """Raw/verbatim string contents cannot open or close comments."""
+    source = (
+        'p = R"(he said "hi" /* nope */ end)";\n'
+        'q = @"say ""hi"" // nope";\n'
+        "real_strcpy(a, b);\n"
+    )
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert stripped.splitlines()[2].strip() == "real_strcpy(a, b);"
+    assert len(stripped) == len(source)
+
+def test_strip_c_style_comments_multiline_verbatim_keeps_line_alignment():
+    source = 'var q = @"first\nsecond ""x"" /* nope */";\nreal_strcpy(a, b);\n'
+    stripped = utils_text_mod.strip_c_style_comments(source)
+    assert stripped.splitlines()[2].strip() == "real_strcpy(a, b);"
+    assert stripped.count("\n") == source.count("\n")
+
+def test_raw_string_end_matcher_shape_rules():
+    assert utils_text_mod._raw_string_end('R"(x)"', 1) == 6
+    assert utils_text_mod._raw_string_end('R"d(x)d"', 1) == 8
+    assert utils_text_mod._raw_string_end('"plain"', 0) is None
+    assert utils_text_mod._raw_string_end('R " (x)"', 2) is None
+    assert utils_text_mod._raw_string_end('R"x"', 1) is None
+    assert utils_text_mod._raw_string_end('R"a b(x)a b"', 1) is None
+    assert utils_text_mod._raw_string_end('R"' + "a" * 17 + "(x)" + "a" * 17 + '"', 1) is None
+    assert utils_text_mod._raw_string_end('R"delim(x)"', 1) is None
+
+def test_verbatim_string_end_matcher_shape_rules():
+    assert utils_text_mod._verbatim_string_end('@"a""b"', 1) == 7
+    assert utils_text_mod._verbatim_string_end('$@"x"', 2) == 5
+    assert utils_text_mod._verbatim_string_end('@$"x"', 2) == 5
+    assert utils_text_mod._verbatim_string_end('"plain"', 0) is None
+    assert utils_text_mod._verbatim_string_end('@" unterminated', 1) is None
+    assert utils_text_mod._verbatim_string_end('$"not verbatim"', 2) is None

@@ -42,8 +42,6 @@ def test_build_score_checkpoint_item_includes_strict_delta(monkeypatch) -> None:
         "plan_start_scores": {"strict": 75.0},
     }
 
-    # A score is a scan metric: the item only states a number for a state that
-    # records a scan. ``{}`` means "never scanned", so it has no score to show.
     item = workflow_mod.build_score_checkpoint_item(plan, {"last_scan": "2026-01-01"})
 
     assert item is not None
@@ -264,7 +262,6 @@ def test_build_deferred_disposition_item_counts_clusters_and_individuals() -> No
     assert item["detail"]["deferred_individual_count"] == 1
 
 
-# Test from @ryexLLC PR #485: synthetic IDs should not create phantom deferred loops.
 def test_build_deferred_disposition_item_ignores_synthetic_skip_ids() -> None:
     item = workflow_mod.build_deferred_disposition_item(
         {

@@ -44,9 +44,6 @@ class GenericLangOptions:
     external_test_dirs: list[str] | None = None
     test_file_extensions: list[str] | None = None
     custom_phases: list[DetectorPhase] | None = None
-    # Whole-graph builder (path, files) -> dep graph, for languages whose
-    # references cannot be resolved one import at a time (e.g. Kotlin packages).
-    # Takes precedence over the tree-sitter import query when set.
     dep_graph_builder: Callable[[Path, list[str]], dict[str, dict[str, Any]]] | None = None
 
 
@@ -108,16 +105,9 @@ def _resolve_generic_extractors(
     has_treesitter = True
     extract_fn = make_ts_extractor(ts_spec, file_finder)
     if dep_graph_fn is empty_dep_graph and ts_spec.import_query and ts_spec.resolve_import:
-        # Pull the framework source-extension list from the FrameworkSpec
-        # registry — adding a new framework (e.g. Qwik, Solid, Marko) is one
-        # spec file with ``source_extensions=(...)`` and zero edits here.
         framework_extensions = (
             framework_source_extensions(ecosystem="node") if frameworks else None
         )
-        # Build a framework-scoped file finder that respects the same
-        # ``opts.exclude`` as the host language finder, so framework files in
-        # user-excluded directories (e.g. ``examples/``, ``e2e/``) don't
-        # contribute spurious importer edges.
         framework_file_finder = (
             make_file_finder(list(framework_extensions), opts.exclude)
             if framework_extensions

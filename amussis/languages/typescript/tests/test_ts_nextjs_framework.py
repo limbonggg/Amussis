@@ -132,6 +132,33 @@ def test_use_server_in_client_ignores_comments_and_string_literals(tmp_path: Pat
     assert not entries
 
 
+def test_use_server_not_first_reports_true_line_after_block_comment(tmp_path: Path):
+    """Comment lines must not shift the reported directive line."""
+    _write(tmp_path, "package.json", '{"dependencies": {"next": "14.0.0"}}\n')
+    _write(
+        tmp_path,
+        "app/misplaced-after-comment.ts",
+        (
+            "/*\n"
+            " * Module docs spanning\n"
+            " * three comment lines.\n"
+            " */\n"
+            "import fs from 'node:fs'\n"
+            "'use server'\n"
+            "export async function action(){ return 1 }\n"
+        ),
+    )
+
+    info = nextjs_info_from_evidence(
+        {"marker_dir_hits": ["app"]},
+        package_root=tmp_path.resolve(),
+        package_json_relpath="package.json",
+    )
+    entries, _ = scan_nextjs_use_server_not_first(tmp_path, info)
+    assert [(Path(e["file"]).name, e["line"]) for e in entries] == [
+        ("misplaced-after-comment.ts", 6)
+    ]
+
 def test_server_navigation_apis_in_client_only_flags_not_found(tmp_path: Path):
     _write(tmp_path, "package.json", '{"dependencies": {"next": "14.0.0"}}\n')
     _write(

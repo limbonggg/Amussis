@@ -199,9 +199,6 @@ def _build_schema_drift_issues(clusters: list[list[dict]]) -> list[dict]:
 
         for member in cluster:
             outlier_keys = member["keys"] - consensus
-            # A set difference iterates in hash order, so two outlier keys on
-            # the same file:line were emitted in an order that changed between
-            # runs and churned the persisted work_items key order.
             for outlier_key in sorted(outlier_keys):
                 close_match = _closest_consensus_key(outlier_key, consensus)
                 present = key_freq[outlier_key]

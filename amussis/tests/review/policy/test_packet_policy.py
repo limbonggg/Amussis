@@ -8,8 +8,6 @@ from amussis.intelligence.review.packet.policy import (
     redacted_review_config,
 )
 
-# ── redacted_review_config ──────────────────────────────────
-
 
 def test_redacted_strips_target_strict_score():
     config = {"target_strict_score": 90, "review_batch_max_files": 80, "other": "val"}
@@ -30,9 +28,6 @@ def test_redacted_returns_empty_for_non_dict():
 def test_redacted_passes_through_config_without_target():
     config = {"review_batch_max_files": 100, "x": "y"}
     assert redacted_review_config(config) == config
-
-
-# ── coerce_review_batch_file_limit ──────────────────────────
 
 
 def test_coerce_returns_configured_value():

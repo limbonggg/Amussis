@@ -97,9 +97,6 @@ def remove_rule(policy: dict[str, Any], index: int) -> str | None:
     return None
 
 
-#: Fence origin for the policy rules. ``.amussis/project_policy.json`` lives
-#: inside the scanned tree, so a rule's text is repository-controlled input --
-#: not prompt structure -- even though the section heading around it is ours.
 _POLICY_ORIGIN = "project_policy"
 
 def _render_rule_text(rule: object) -> str:

@@ -74,8 +74,6 @@ def test_scope_helpers_filter_and_break_down_open_issues() -> None:
     assert scope_mod.issue_in_scan_scope("src/app.py", "src")
     assert scope_mod.issue_in_scan_scope(".", "src")
     assert not scope_mod.issue_in_scan_scope("tests/test_app.py", "src")
-    # A persisted scan_path can be any JSON value; the status/next render
-    # path reads it directly, so a non-string degrades to "all findings".
     for bad in (7, ["src"], {"p": 1}, True):
         assert scope_mod.issue_in_scan_scope("tests/x.py", bad)
         assert scope_mod.path_scoped_issues(issues, bad) == issues

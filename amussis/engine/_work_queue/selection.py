@@ -134,9 +134,6 @@ def filter_snapshot_items(
             and not (has_objective_issue and is_review_work_item(item))
         ]
     if opts.scope:
-        # Workflow transitions remain in the unfiltered queue so a global
-        # empty boundary can still surface the required postflight scan. A
-        # scoped view only displays a transition when it matches that scope.
         filtered = [
             item for item in filtered
             if item.get("kind")

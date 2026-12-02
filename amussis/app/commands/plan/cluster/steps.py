@@ -11,7 +11,6 @@ _DETAIL_MAX_LINES = 4
 
 def _truncate_detail(detail: str) -> list[str]:
     """Wrap and truncate detail to a readable block."""
-    # Wrap long single-line details, then cap total lines
     wrapped = textwrap.wrap(detail, width=_DETAIL_WIDTH)
     if not wrapped:
         return []

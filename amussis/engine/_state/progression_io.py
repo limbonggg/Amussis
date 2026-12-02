@@ -1,0 +1,226 @@
+"""Progression log I/O — load, append, and trim under the advisory file lock.
+
+Owns the concurrency seam of the progression log: every write to
+``progression.jsonl`` acquires the advisory lock here, torn tails are
+repaired before appending, and the trim policy lives beside the lock it
+serializes on.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from amussis.base.coercions import coerce_sequence
+from amussis.base.discovery.file_paths import safe_write_text
+from amussis.engine._state.schema import get_state_dir
+
+logger = logging.getLogger(__name__)
+
+def progression_path() -> Path:
+    """Return the canonical progression log path."""
+    return get_state_dir() / "progression.jsonl"
+
+
+def load_progression(path: Path | None = None) -> list[dict[str, Any]]:
+    """Read all events from the progression log.
+
+    Unparseable and non-object lines are skipped with a warning — the file is
+    never erased, and only JSON objects are returned.
+    """
+    target = path or progression_path()
+    if not target.exists():
+        return []
+    events: list[dict[str, Any]] = []
+    try:
+        with open(target, encoding="utf-8", errors="replace") as fh:
+            for lineno, raw_line in enumerate(fh, 1):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except (json.JSONDecodeError, ValueError):
+                    logger.warning(
+                        "progression.jsonl line %d corrupt — skipped", lineno
+                    )
+                    continue
+                if not isinstance(event, dict):
+                    logger.warning(
+                        "progression.jsonl line %d is not a JSON object — skipped",
+                        lineno,
+                    )
+                    continue
+                events.append(event)
+    except OSError as exc:
+        logger.warning("Could not read progression log: %s", exc)
+    return events
+
+
+def last_plan_checkpoint_timestamp(path: Path | None = None) -> str | None:
+    """Return the most recent plan-checkpoint timestamp from the progression log."""
+    for event in reversed(load_progression(path)):
+        if event.get("event_type") != "plan_checkpoint":
+            continue
+        timestamp = event.get("timestamp")
+        if isinstance(timestamp, str):
+            return timestamp
+    return None
+
+
+def append_progression_event(
+    event: dict[str, Any],
+    *,
+    path: Path | None = None,
+) -> None:
+    """Append a single event to the progression log with advisory file lock."""
+    target = path or progression_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(event, separators=(",", ":"), default=str) + "\n"
+
+    lock_fd: int | None = None
+    lock_path = target.with_suffix(".jsonl.lock")
+    try:
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+        _acquire_lock(lock_fd)
+    except Exception:
+        if lock_fd is not None:
+            _safe_close(lock_fd)
+            lock_fd = None
+        logger.warning(
+            "Could not acquire progression lock for %s — appending without lock",
+            event.get("event_type", "unknown"),
+        )
+
+    try:
+        with open(target, "a+b") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() > 0:
+                fh.seek(-1, os.SEEK_END)
+                if fh.read(1) != b"\n":
+                    fh.write(b"\n")
+            fh.write(line.encode("utf-8"))
+    except OSError as exc:
+        logger.warning("Failed to append progression event: %s", exc)
+    finally:
+        if lock_fd is not None:
+            _release_lock(lock_fd)
+            _safe_close(lock_fd)
+
+    scan_count = event.get("scan_count")
+    if isinstance(scan_count, int) and scan_count > 0 and scan_count % 50 == 0:
+        _trim_if_needed(target)
+
+
+_MAX_LINES = 2000
+
+
+def _trim_if_needed(path: Path, max_lines: int = _MAX_LINES) -> None:
+    """Keep the last *max_lines* when the file grows too large.
+
+    The read-modify-write runs under the same advisory lock as
+    ``append_progression_event``, so a concurrent append is serialized rather
+    than overwritten, and the rewrite goes through ``safe_write_text``
+    (temp file + ``os.replace``), so an interrupted write cannot truncate the
+    log.  ``OSError`` propagates to the caller instead of being swallowed.
+    """
+    lock_fd = os.open(str(path.with_suffix(".jsonl.lock")), os.O_CREAT | os.O_RDWR)
+    try:
+        _acquire_lock(lock_fd)
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()
+        if len(lines) <= max_lines:
+            return
+        safe_write_text(path, "".join(lines[-max_lines:]))
+    except OSError as exc:
+        logger.warning("Progression trim failed: %s", exc)
+        raise
+    finally:
+        _release_lock(lock_fd)
+        _safe_close(lock_fd)
+
+
+_LOCK_TIMEOUT = 2.0
+
+
+_LOCK_RETRY_ERRNOS = frozenset({
+    getattr(__import__("errno"), "EACCES", 13),
+    getattr(__import__("errno"), "EAGAIN", 11),
+    getattr(__import__("errno"), "EDEADLK", 35),
+})
+
+
+def _acquire_lock(lock_fd: int) -> None:
+    deadline = time.monotonic() + _LOCK_TIMEOUT
+    while True:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                msvcrt.locking(lock_fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as exc:
+            if exc.errno not in _LOCK_RETRY_ERRNOS:
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Could not acquire progression lock within {_LOCK_TIMEOUT}s"
+                ) from None
+            time.sleep(0.05)
+
+
+def _release_lock(lock_fd: int) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _safe_close(fd: int) -> None:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def execution_log_ids_since(
+    plan: dict[str, Any],
+    since: str | None,
+) -> tuple[list[str], list[str]]:
+    """Extract resolved and skipped issue IDs from execution log since *since*."""
+    resolved: list[str] = []
+    skipped: list[str] = []
+    for entry in coerce_sequence(plan.get("execution_log")):
+        if not isinstance(entry, dict):
+            continue
+        ts = entry.get("timestamp", "")
+        if since and isinstance(ts, str) and ts < since:
+            continue
+        action = entry.get("action", "")
+        ids = coerce_sequence(entry.get("issue_ids"))
+        if action in ("resolve", "done") and ids:
+            resolved.extend(ids)
+        elif action == "skip" and ids:
+            skipped.extend(ids)
+    return resolved, skipped
+
+
+__all__ = [
+    "append_progression_event",
+    "execution_log_ids_since",
+    "last_plan_checkpoint_timestamp",
+    "load_progression",
+    "progression_path",
+]

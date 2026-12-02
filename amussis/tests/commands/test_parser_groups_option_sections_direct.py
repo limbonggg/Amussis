@@ -367,17 +367,6 @@ def test_plan_cluster_triage_commit_and_scan_gate_subparsers() -> None:
     assert scan_gate.note.startswith("Skipping scan gate")
 
 
-# ---------------------------------------------------------------------------
-# --path help text
-# ---------------------------------------------------------------------------
-# Every target-taking command resolves a missing --path through
-# cli._resolve_default_path, so the help text is the only thing telling an
-# operator which directory a bare invocation will name.  It used to claim
-# "auto-detected project root" in seven parsers, which is true for the 23
-# languages declaring default_src="." and false for the other 8.  These guards
-# keep the wording single-sourced and keep its data honest; neither pins prose.
-
-
 def _walk_path_actions(parser: argparse.ArgumentParser) -> dict[str, str | None]:
     """Map every ``--path`` in the parser tree to the help string it carries.
 
@@ -426,8 +415,6 @@ def test_every_path_option_shares_one_of_two_constants() -> None:
         "these --path options do not begin with a shared constant, so they restate "
         f"the default and will drift: {bespoke}"
     )
-    # Both constants are actually reachable, so the guard cannot pass on a tree
-    # where one of them simply went unused.
     assert any(text == TARGET_PATH_HELP for text in helps.values())
     assert any(text == REVIEW_PATH_HELP for text in helps.values())
 
@@ -454,8 +441,6 @@ def test_path_help_families_match_registry() -> None:
         "the help enumerates a different set of source directories than the "
         f"registry declares: help={declared} registry={registry}"
     )
-    # The '.' family is described as "most languages", so it only has to be the
-    # majority — the absolute claim the old wording got backwards.
     root_family = registry.get(".", set())
     enumerated = {name for group in declared.values() for name in group}
     assert len(root_family) > len(enumerated), (

@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
+import amussis.languages._framework.base.shared_phases_cache as cache_mod
+import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
 import amussis.languages._framework.base.shared_phases_structural as structural_mod
 import amussis.languages._framework.generic_support.structural as generic_structural_mod
 from amussis.engine.contracts.zones import Zone
@@ -168,7 +170,12 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
         file_finder=lambda _path: ["src/a.py"],
     )
 
-    monkeypatch.setattr(review_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(
+        prefetch_mod,
+        "detect_with_jscpd",
+        lambda _path: (calls.__setitem__("count", calls["count"] + 1), entries)[1],
+    )
     monkeypatch.setattr(
         review_mod,
         "detect_with_jscpd",
@@ -176,7 +183,7 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
     )
     monkeypatch.setattr(review_mod, "_filter_boilerplate_entries_by_zone", lambda items, _zone, **_kwargs: items)
 
-    review_mod.prewarm_review_phase_detectors(
+    prefetch_mod.prewarm_review_phase_detectors(
         tmp_path,
         lang,
         [SimpleNamespace(label="Boilerplate duplication", run=review_mod.phase_boilerplate_duplication)],
@@ -186,7 +193,6 @@ def test_phase_boilerplate_duplication_uses_prefetched_result(monkeypatch, tmp_p
     assert calls["count"] == 1
     assert len(issues) == 1
     assert potentials == {"boilerplate_duplication": 2}
-
 
 
 def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasured(
@@ -216,14 +222,19 @@ def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasur
         file_finder=lambda _path: ["src/a.py"],
     )
 
-    monkeypatch.setattr(review_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(
+        prefetch_mod,
+        "detect_with_jscpd",
+        lambda _path: (calls.__setitem__("count", calls["count"] + 1), None)[1],
+    )
     monkeypatch.setattr(
         review_mod,
         "detect_with_jscpd",
         lambda _path: (calls.__setitem__("count", calls["count"] + 1), None)[1],
     )
 
-    review_mod.prewarm_review_phase_detectors(
+    prefetch_mod.prewarm_review_phase_detectors(
         tmp_path,
         lang,
         [
@@ -233,16 +244,13 @@ def test_phase_boilerplate_duplication_runs_jscpd_once_when_prefetch_is_unmeasur
             )
         ],
     )
-    assert calls["count"] == 1  # the prefetch ran
+    assert calls["count"] == 1
     issues, potentials = review_mod.phase_boilerplate_duplication(tmp_path, lang)
 
     assert calls["count"] == 1
     assert issues == []
-    # "Nothing measured" is not "zero duplicates": nothing is charged...
     assert potentials == {}
-    # ...and nothing is cached, so the next scan measures again instead of
-    # replaying an empty result.
-    cache = review_mod._boilerplate_cache(lang.review_cache, "python")
+    cache = cache_mod._boilerplate_cache(lang.review_cache, "python")
     assert cache == {}
 
 def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
@@ -282,7 +290,7 @@ def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
         calls["count"] += 1
         return entries
 
-    monkeypatch.setattr(review_mod, "_PREFETCH_EXECUTOR", _FailingExecutor())
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _FailingExecutor())
     monkeypatch.setattr(review_mod, "detect_with_jscpd", _fake_detect)
     monkeypatch.setattr(
         review_mod,
@@ -290,7 +298,7 @@ def test_phase_boilerplate_duplication_runs_jscpd_when_prefetch_failed(
         lambda items, _zone, **_kwargs: items,
     )
 
-    review_mod.prewarm_review_phase_detectors(
+    prefetch_mod.prewarm_review_phase_detectors(
         tmp_path,
         lang,
         [
@@ -313,7 +321,7 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
     (src / "a.py").write_text("print('a')\n")
 
     calls = {"fingerprint": 0}
-    real_fingerprint = review_mod._file_fingerprint
+    real_fingerprint = cache_mod._file_fingerprint
 
     def _counting_fingerprint(*args, **kwargs):
         calls["fingerprint"] += 1
@@ -330,7 +338,7 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
             entries=[], files_scanned=0
         ),
     )
-    monkeypatch.setattr(review_mod, "_file_fingerprint", _counting_fingerprint)
+    monkeypatch.setattr(prefetch_mod, "_file_fingerprint", _counting_fingerprint)
     monkeypatch.setattr(
         review_mod,
         "_filter_boilerplate_entries_by_zone",
@@ -345,7 +353,7 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
             run=review_mod.phase_boilerplate_duplication,
         ),
     ]
-    review_mod.prewarm_review_phase_detectors(tmp_path, lang, phases)
+    prefetch_mod.prewarm_review_phase_detectors(tmp_path, lang, phases)
     assert calls["fingerprint"] == 2, "prewarm hashes each detector once"
 
     review_mod.phase_security(
@@ -354,8 +362,8 @@ def test_prewarm_inputs_are_reused_by_phases(monkeypatch, tmp_path) -> None:
     review_mod.phase_boilerplate_duplication(tmp_path, lang)
 
     assert calls["fingerprint"] == 2, "phases must reuse the prewarm fingerprint"
-    assert not hasattr(lang, review_mod._PREFETCH_INPUTS_ATTR)
-    review_mod.clear_review_phase_prefetch(lang)
+    assert not hasattr(lang, prefetch_mod._PREFETCH_INPUTS_ATTR)
+    prefetch_mod.clear_review_phase_prefetch(lang)
 
 def test_phase_security_records_default_coverage_when_missing(monkeypatch) -> None:
     lang = SimpleNamespace(
@@ -485,7 +493,7 @@ def test_phase_security_reuses_lang_security_cache(monkeypatch, tmp_path) -> Non
 
 
 def test_security_cache_rejects_previous_detector_version() -> None:
-    cached = review_mod._load_cached_security_result(
+    cached = cache_mod._load_cached_security_result(
         {
             "version": 1,
             "fingerprint": "same",
@@ -524,12 +532,12 @@ def test_phase_security_uses_prefetched_lang_result(monkeypatch, tmp_path) -> No
         )[1],
     )
 
-    monkeypatch.setattr(review_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
+    monkeypatch.setattr(prefetch_mod, "_PREFETCH_EXECUTOR", _ImmediateExecutor())
     monkeypatch.setattr(review_mod, "filter_entries", lambda _zones, entries, _detector: entries)
     monkeypatch.setattr(review_mod, "_entries_to_issues", lambda *_a, **_k: [])
     monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
 
-    review_mod.prewarm_review_phase_detectors(
+    prefetch_mod.prewarm_review_phase_detectors(
         tmp_path,
         lang,
         [SimpleNamespace(label="Security", run=review_mod.phase_security)],
@@ -652,18 +660,17 @@ def test_phase_subjective_review_normalizes_cache_shape(monkeypatch) -> None:
     )
 
     monkeypatch.setattr(
-        "amussis.base.subjective_dimensions.default_dimension_keys_for_lang",
+        "amussis.base.subjective_dimensions_metadata.default_dimension_keys_for_lang",
         lambda _lang_name: ("naming_quality", "logic_clarity"),
     )
     monkeypatch.setattr(
-        "amussis.base.subjective_dimensions.dimension_display_name",
+        "amussis.base.subjective_dimensions_metadata.dimension_display_name",
         lambda dim_key, lang_name=None: dim_key.replace("_", " ").title(),
     )
     monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
 
     issues, potentials = review_mod.phase_subjective_review(Path("."), lang)
 
-    # Both dimensions unassessed → 2 issues
     assert len(issues) == 2
     assert potentials == {"subjective_review": 2}
     assert all(issue["detector"] == "subjective_review" for issue in issues)

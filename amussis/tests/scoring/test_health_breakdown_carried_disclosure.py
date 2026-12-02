@@ -15,8 +15,6 @@ from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
 
-# A prior cycle that measured File health at 40% over 400 checks.  Its
-# detectors are absent from this scan's potentials, so it is carried forward.
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,
     "strict": 40.0,
@@ -67,14 +65,11 @@ def test_breakdown_entry_marks_carried_like_dimension_scores():
     entry = _entry(breakdown, "File health")
     measured = _entry(breakdown, "Code quality")
 
-    # The entry tells the same story the dimension payload tells.
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
     assert entry["carried_forward"] is True
     assert entry["status"] == "carried_forward"
-    # The mark is disclosure, not a discount: the weight is untouched.
     assert entry["effective_weight"] == 2.0
-    # A measured row is plainly not carried — the same pair, negated.
     assert "carried_forward" not in state["dimension_scores"]["Code quality"]
     assert measured["carried_forward"] is False
     assert "status" not in measured

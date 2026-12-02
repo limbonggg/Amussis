@@ -29,11 +29,6 @@ def subjective_at_target_dimensions(
     for entry in scorecard_subjective_entries_fn(state, dim_scores=dim_scores):
         if entry.get("placeholder"):
             continue
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score); a present-but-corrupt
-        # one projects as ``None``, is not borrowable from lenient (strict <=
-        # lenient) nor rankable as a number, so the row is skipped rather than
-        # flagged against a fabricated measurement.
         strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
         strict_val = coerce_percent(strict_raw)
         if strict_val is None:

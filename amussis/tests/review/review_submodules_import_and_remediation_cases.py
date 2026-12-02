@@ -41,14 +41,13 @@ class TestImportReviewIssues:
         ]
         diff = import_review_issues(_as_review_payload(data), empty_state, "typescript")
         assert diff.get("skipped", 0) == 0
-        # Issue should be in state
         assert any(
             f.get("detector") == "review"
             for f in empty_state.get("work_items", {}).values()
         )
 
     def test_skips_missing_fields(self, empty_state):
-        data = [{"file": "src/foo.ts"}]  # Missing dimension, identifier, etc.
+        data = [{"file": "src/foo.ts"}]
         diff = import_review_issues(_as_review_payload(data), empty_state, "typescript")
         assert diff.get("skipped", 0) == 1
 
@@ -102,7 +101,6 @@ class TestImportReviewIssues:
         assert cache["src/reviewed.ts"]["issue_count"] == 0
 
     def test_auto_resolves_missing_issues(self, empty_state):
-        # Pre-existing review issue for src/foo.ts
         old = make_issue(
             detector="review",
             file="src/foo.ts",
@@ -114,7 +112,6 @@ class TestImportReviewIssues:
         )
         old["lang"] = "typescript"
         empty_state["work_items"][old["id"]] = old
-        # Import new issues for same file, but different issue
         data = [
             {
                 "file": "src/foo.ts",
@@ -125,7 +122,6 @@ class TestImportReviewIssues:
             }
         ]
         _ = import_review_issues(_as_review_payload(data), empty_state, "typescript")
-        # Old issue should be marked fixed by the explicit import.
         assert empty_state["work_items"][old["id"]]["status"] == "fixed"
 
 

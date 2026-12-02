@@ -89,7 +89,6 @@ def _resolve_single_pattern(
         _append_unique(pattern, seen, result)
         return queue_ids
 
-    # An ineligible exact state ID must not expand into a plan/queue sibling.
     if pattern in state["work_items"]:
         return queue_ids
 

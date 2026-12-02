@@ -15,7 +15,7 @@ class TestNoBudgetFlag:
             for i in range(50)
         ]
         surfaced, hidden, budget, global_budget, warning = resolve_noise(
-            {},  # empty config — would normally produce a low budget
+            {},
             matches,
             no_budget=True,
         )
@@ -42,12 +42,9 @@ class TestNoBudgetFlag:
             {"id": f"f{i}", "detector": "review", "summary": f"issue {i}"}
             for i in range(50)
         ]
-        # With default no_budget=False, budget is applied
         surfaced, hidden, budget, global_budget, warning = resolve_noise(
             {},
             matches,
         )
-        # Normal path: budget may reduce the surfaced count
-        # (exact behaviour depends on defaults in resolve_issue_noise_settings)
         assert isinstance(surfaced, list)
         assert isinstance(hidden, dict)

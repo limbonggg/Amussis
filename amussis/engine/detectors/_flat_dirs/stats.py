@@ -60,10 +60,6 @@ def build_dir_stats(
             logger.debug("Skipping unresolvable file %s", file_path)
             continue
 
-        # Keys are composed with the resolved root and never re-resolved: a
-        # lexical fallback names a directory *inside* the scan root, and
-        # ``.resolve()`` would follow the escaping symlink straight back out of
-        # it, filing the file under a directory the scan never covered.
         parent = str(root_abs / parent_rel)
         dir_counts[parent] += 1
         parts = parent_rel.parts

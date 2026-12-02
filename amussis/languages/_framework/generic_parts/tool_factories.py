@@ -208,9 +208,6 @@ def make_generic_fixer(
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
-        # The fix command's exit code is not a failure signal: formatters such as
-        # ktlint exit non-zero when violations they cannot fix remain. Re-run the
-        # check instead, and claim nothing when it cannot be read.
         recheck = run_tool_result(tool["cmd"], path, parser, run_subprocess=run_subprocess)
         if recheck.status == "error":
             return FixResult(entries=[], skip_reasons={"recheck_failed": len(entries)})

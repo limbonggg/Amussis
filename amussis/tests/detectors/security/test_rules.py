@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import amussis.base.text_utils as utils_text_mod
 from amussis.engine.detectors.patterns.security import (
     _looks_like_non_secret_value,
     is_placeholder,
@@ -83,6 +84,78 @@ def test_insecure_random_entries_require_security_context():
     assert len(issues) == 1
     assert issues[0]["detail"]["kind"] == "insecure_random"
 
+def test_insecure_random_entries_ignore_calls_in_string_literals():
+    """A remediation message mentioning rand() is prose, not a random call."""
+    line = (
+        '    "insecure_random": '
+        '"Use a cryptographic RNG instead of rand() for secrets or tokens.",'
+    )
+    assert rules_mod._insecure_random_entries(
+        filepath="src/security_tools.py", line_num=64, line=line
+    ) == []
+
+    interpolated = rules_mod._insecure_random_entries(
+        filepath="src/auth.py", line_num=7, line='token = f"{rand(secret)}"'
+    )
+    assert len(interpolated) == 1
+
+
+def test_insecure_random_entries_string_context_word_still_fires():
+    """Context words in string literals are genuine signals, not prose."""
+    issues = rules_mod._insecure_random_entries(
+        filepath="src/auth.py", line_num=3, line='cfg["secret"] = rand(x)'
+    )
+    assert len(issues) == 1
+    assert issues[0]["detail"]["kind"] == "insecure_random"
+
+
+def test_mask_string_literals_handles_continuations_and_prose():
+    """Line-bound masking honors escaped newlines; prose quotes stay raw."""
+    mask = utils_text_mod.mask_string_literals
+    # Escaped newline: the string continues, contents masked on both lines.
+    continued = mask('s = "foo \\\nrand() for secrets"\n')
+    assert "rand()" not in continued
+    assert "\n" in continued
+    # A real escaped newline inside a string does not mask following code.
+    code_after = mask('x = "a\\nb" ; y = rand(secret)\n')
+    assert "rand(secret)" in code_after
+    # Prose with an unmatched quote is not a string.
+    prose = mask("// don't mask me; rand() for secrets\n")
+    assert prose == "// don't mask me; rand() for secrets\n"
+    # Triple-quoted multi-line strings are masked, newlines preserved.
+    triple = mask('M = """Use rand() for secrets\nand tokens."""\n')
+    assert "rand()" not in triple
+    assert triple.count("\n") == 2
+
+
+def test_mask_string_literals_masks_raw_and_verbatim_strings():
+    """Raw/verbatim string contents are prose; outer real calls still fire."""
+    mask = utils_text_mod.mask_string_literals
+
+    raw = mask('p = R"(use rand() "here")"; system(cmd);')
+    assert "rand()" not in raw
+    assert "system(cmd)" in raw
+
+    ver = mask('s = @"use rand() ""ok"""; rand(x);')
+    assert "rand()" not in ver
+    assert "rand(x)" in ver
+
+def test_mask_string_literals_restores_interpolated_verbatim_spans():
+    """``$``-family and f-prefixed literals keep their ``{...}`` code visible."""
+    mask = utils_text_mod.mask_string_literals
+
+    interpolated = mask('$"nonce {new Random().Next()} done"')
+    assert "new Random().Next()" in interpolated
+
+    for literal in ('$@"x {new Random().Next()} y"', '@$"x {new Random().Next()} y"'):
+        restored = mask(literal)
+        assert "new Random().Next()" in restored, literal
+
+    f_decorated = mask('msg = f"@{rand(secret)}"')
+    assert "rand(secret)" in f_decorated
+
+    plain_verbatim = mask('s = @"{not code}"')
+    assert "{not code}" not in plain_verbatim
 
 def test_weak_crypto_entries_detect_verify_false():
     issues = rules_mod._weak_crypto_entries(
@@ -115,9 +188,6 @@ def test_sensitive_log_entries_ignore_noncredential_token_vocabulary():
     )
 
     assert issues == []
-
-
-# ── _looks_like_non_secret_value heuristic ────────────────
 
 
 class TestLooksLikeNonSecretValue:
@@ -158,9 +228,6 @@ class TestLooksLikeNonSecretValue:
         assert _looks_like_non_secret_value("auth:token_key") is True
 
 
-# ── is_placeholder integration with new heuristic ─────────
-
-
 class TestIsPlaceholderNonSecretValues:
     """Issue #496: is_placeholder should catch non-secret field names."""
 
@@ -192,9 +259,6 @@ class TestIsPlaceholderNonSecretValues:
     def test_short_values_still_skipped(self):
         assert is_placeholder("abc") is True
         assert is_placeholder("1234567") is True
-
-
-# ── _secret_name_entries with false-positive values ───────
 
 
 class TestSecretNameFalsePositives:
@@ -271,8 +335,6 @@ def test_two_secret_formats_on_one_line_become_two_distinct_entries():
     assert "AWS access key" in summaries
     assert "GitHub token" in summaries
 
-    # The issue ID is ``<detector>::<file>::<name>``; distinct names are what
-    # keeps both findings in the store instead of the second replacing the first.
     issues = _entries_to_issues("security", entries, include_zone=False)
     assert len({issue["id"] for issue in issues}) == 2
     issue_summaries = " | ".join(issue["summary"] for issue in issues)

@@ -201,7 +201,7 @@ def _workspace_package_index_for(manifest_dir: Path) -> dict[str, Path]:
     return build_workspace_package_index(find_workspace_root(manifest_dir))
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract Rust test import specs from source text."""
     return iter_use_specs(content)
 

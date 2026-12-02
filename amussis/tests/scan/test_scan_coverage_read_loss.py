@@ -17,7 +17,6 @@ reported the confidence of one that measured all of it.
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -43,9 +42,6 @@ def _lang(**overrides) -> SimpleNamespace:
 
 def _loss(attempted: set[str], failures: dict[str, str]) -> CoverageReadLoss:
     return CoverageReadLoss(attempted=attempted, failures=failures)
-
-
-# ── The drain ──────────────────────────────────────────────────────────────
 
 
 def test_a_clean_scan_records_nothing() -> None:
@@ -77,12 +73,9 @@ def test_the_loss_becomes_a_reduced_test_coverage_record() -> None:
     record = lang.detector_coverage["test_coverage"]
     assert record["status"] == "reduced"
     assert record["reason"] == "unreadable_files"
-    # 1 of 3 read.
     assert record["confidence"] == pytest.approx(0.33)
     assert "2 files could not be read for test coverage" in record["summary"]
-    # The kinds are sorted, so the summary does not depend on read order.
     assert "FileNotFoundError, UnicodeDecodeError" in record["summary"]
-    # The summary names one path so the operator has somewhere to start.
     assert "/p/bad.py" in record["summary"]
 
 
@@ -154,9 +147,6 @@ def test_a_runtime_without_the_attribute_is_left_alone() -> None:
 
     assert lang.detector_coverage is None
     assert lang.coverage_warnings == []
-
-
-# ── Downstream: persistence and the printed report ─────────────────────────
 
 
 def test_the_record_survives_persist_scan_coverage() -> None:

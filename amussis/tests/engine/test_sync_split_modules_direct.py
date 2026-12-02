@@ -219,7 +219,6 @@ def test_reconcile_review_import_refreshes_cluster_description_after_prune() -> 
     assert result.stale_pruned_from_queue == [stale]
     cluster = plan["clusters"]["auto/initial-review"]
     assert cluster["issue_ids"] == [live]
-    # The stale "2" is refreshed to the live member count.
     assert cluster["description"] == "Initial review of 1 unscored subjective dimensions"
     plan_schema_mod.validate_plan(plan)
 
@@ -346,10 +345,7 @@ def test_reconcile_review_import_prunes_only_review_ids_not_open_mechanical() ->
     )
 
     assert result is not None
-    # Only the genuinely dead review id is pruned...
     assert result.stale_pruned_from_queue == ["review::src/dead.py::holistic"]
-    # ...the open mechanical id and the live review id keep their queue slots,
-    # and the newly imported review id is appended after them.
     assert plan["queue_order"] == [
         "unused::src/a.py::X",
         "review::src/live.py::holistic",
@@ -895,7 +891,6 @@ def test_sync_import_scores_updates_metadata_on_consecutive_issues_only_import()
         ]
     }
 
-    # First issues_only import injects the workflow item with v1 metadata
     r1 = sync_workflow_mod.sync_import_scores_needed(
         plan,
         state,
@@ -910,7 +905,6 @@ def test_sync_import_scores_updates_metadata_on_consecutive_issues_only_import()
     assert r1.injected == ["workflow::import-scores"]
     assert plan["refresh_state"]["pending_import_scores"]["packet_sha256"] == "hash-v1"
 
-    # Second issues_only import with updated data should update metadata
     state["assessment_import_audit"].append(
         {
             "timestamp": "2026-03-10T10:10:00+00:00",
@@ -930,7 +924,7 @@ def test_sync_import_scores_updates_metadata_on_consecutive_issues_only_import()
         },
     )
     assert r2.changes == 1
-    assert r2.injected == []  # not re-injected, just updated
+    assert r2.injected == []
     assert r2.resurfaced == ["workflow::import-scores"]
     meta = plan["refresh_state"]["pending_import_scores"]
     assert meta["import_file"] == "/tmp/review-v2.json"
@@ -1091,7 +1085,6 @@ def test_subjective_integrity_helpers_disabled_policy() -> None:
     )
     assert meta["status"] == "disabled"
     assert meta["reset_dimensions"] == []
-    # Scores are preserved — no penalty applied
     assert adjusted["naming_quality"]["score"] == 95
     assert adjusted["design_coherence"]["score"] == 96
 
@@ -1428,8 +1421,6 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
         assessment_with_review_snapshot.phase
         == refresh_lifecycle_mod.LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     )
-    # Subjective dimension item is suppressed when review issues cover the
-    # same dimension — the assessment request alone surfaces.
     assert [item["id"] for item in assessment_with_review_snapshot.execution_items] == [
         "subjective_review::naming_quality",
     ]
@@ -1514,10 +1505,6 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
     assessment_beats_workflow_snapshot = snapshot_mod.build_queue_snapshot(
         assessment_state,
         plan={
-            # A real reconcile queues stale dimensions (they are
-            # non-deferrable), so the fixture queues the dimension too: phases
-            # are queue-backed, and an unqueued partition must not drive the
-            # display phase (it would serve work absent from queue_order).
             "queue_order": [
                 "subjective::naming_quality",
                 "workflow::communicate-score",
@@ -1529,9 +1516,6 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
             },
         },
     )
-    # Assessment comes before workflow in the postflight sequence, so when
-    # both assessment items and non-pre-review workflow items are present,
-    # assessment wins the display phase.
     assert (
         assessment_beats_workflow_snapshot.phase
         == refresh_lifecycle_mod.LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT

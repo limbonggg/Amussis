@@ -17,7 +17,7 @@ def test_parse_test_import_specs_extracts_imports():
         "import 'package:app/service.dart';\n"
         "import '../helpers/mock.dart';\n"
     )
-    specs = dart_cov.parse_test_import_specs(content)
+    specs = dart_cov.parse_test_import_specs(content, "")
     assert specs == ["package:app/service.dart", "../helpers/mock.dart"]
 
 

@@ -49,7 +49,6 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.coercions import rename_key
 
 
-
 def _default_config_file() -> Path:
     """Resolve config path from the active runtime project root."""
     return get_project_root() / ".amussis" / "config.json"
@@ -58,17 +57,6 @@ def _default_config_file() -> Path:
 logger = logging.getLogger(__name__)
 
 
-#: ``(resolved config path, sha256 of the primary's bytes, sha256 of the
-#: backup's bytes)`` triples already warned about, so one corrupt file does
-#: not re-warn on every load. Same lifecycle and semantics as
-#: :data:`_OPERATOR_SCOPE_WARNED`: ``load_config`` runs a dozen times per
-#: scan, and the file is deliberately never rewritten, so without this every
-#: command would repeat the warning for bytes the operator has already been
-#: told about. Keyed on content, not just the path: fixing the file and
-#: breaking it differently is new corruption and must re-warn, and so is a
-#: backup changing under a corrupt primary, which moves the load between
-#: "recovered" and "defaults". ``None`` is "no backup"; ``""`` is a file
-#: that could not be read twice.
 _CORRUPT_CONFIG_WARNED: set[tuple[str, str, str | None]] = set()
 
 
@@ -106,9 +94,6 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
         try:
             return _load_config_json(path)
         except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
-            # Dedupe the emission, never the quarantine or the fallback (same
-            # shape as ``_OPERATOR_SCOPE_WARNED``): one corrupt file warns
-            # once per unique corrupted content per process.
             warned = _corrupt_config_cache_key(path)
             emit = warned not in _CORRUPT_CONFIG_WARNED
             if emit:
@@ -161,10 +146,6 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
                     ex,
                 )
                 print(f"  ⚠ Config file corrupted ({ex}). Using defaults.", file=sys.stderr)
-            # Preserve the bytes beside the file under a collision-free name,
-            # and leave the file itself where its owner left it: nothing here
-            # established that this tool wrote it, and `_load_config_payload`
-            # is reachable with an arbitrary path via ``load_config(path=...)``.
             try:
                 preserved = quarantine_copy(path)
                 logger.debug("Preserved corrupted config bytes at %s", preserved)
@@ -175,7 +156,6 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
                     quarantine_ex,
                 )
             return {}
-    # First run — try migrating from state files
     return _migrate_from_state_files(path)
 
 
@@ -209,25 +189,12 @@ def _fill_project_scoped_defaults(config: dict[str, Any]) -> None:
     schema default.
     """
     for key, schema in CONFIG_SCHEMA.items():
-        # Operator-scoped keys never live in the project file: filling their
-        # defaults here would write them back on the next save and re-create
-        # the artifact-controlled input this scope split removes.
         if key in OPERATOR_SCOPE_KEYS:
             continue
         if key not in config:
             config[key] = copy.deepcopy(schema.default)
 
 
-#: ``(resolved project-config path, ignored key names)`` pairs already warned
-#: about, so a per-scan call site does not spam the log. Same lifecycle and
-#: semantics as :data:`amussis.base.config.operator._CONTAINMENT_WARNED`.
-#:
-#: Keyed on the key set as well as the path, not the path alone: the same file
-#: can gain an operator-scoped key between two loads (an editor, another
-#: process), and a path-only key would suppress that new warning for the rest of
-#: the process -- the one case where repeating ourselves is the correct answer.
-#: The set is a tuple so it stays hashable; ``sorted`` order makes an identical
-#: key set from a different insertion order collapse onto the same entry.
 _OPERATOR_SCOPE_WARNED: set[tuple[str, tuple[str, ...]]] = set()
 
 
@@ -330,17 +297,10 @@ def _ignore_operator_scope_keys(config: dict[str, Any], path: Path) -> list[str]
     present = _operator_scope_setting_keys(config)
     if not present:
         return []
-    # Dedupe the emission, never the decision: the caller still gets the key
-    # names on every call, so every effective config is still built without the
-    # repository's values.
     warned = (str(path.resolve()), tuple(present))
     if warned in _OPERATOR_SCOPE_WARNED:
         return present
     _OPERATOR_SCOPE_WARNED.add(warned)
-    # Grouped by route, not one clause per key: several keys share a route (both
-    # plugin keys are granted by `plugins trust`; `ignore` and
-    # `ignore_metadata` are written by `suppress`), so all eight keys cost six
-    # clauses. Insertion order follows ``present``, so it is deterministic.
     routes: dict[str, list[str]] = {}
     for key in present:
         routes.setdefault(MIGRATION_REFUSED_REMEDIES[key], []).append(key)
@@ -378,19 +338,9 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     config = _load_config_payload(p)
     _ignored = _ignore_operator_scope_keys(config, p)
 
-    # A load never rewrites the project file -- not for absent-key defaults,
-    # not for a retired key spelling. Both are resolved in the dict this
-    # function returns, and the rename reaches disk with the next explicit
-    # write. A self-healing write is still a write: no read -- including
-    # ``config migrate --operator-scope``'s dry run -- may make one.
     _migrate_legacy_noise_keys(config)
     _fill_project_scoped_defaults(config)
 
-    # Operator-scoped keys are never persisted into the project file, but the
-    # returned dict *is* the effective configuration. Values that came from the
-    # scanned repository must be discarded outright -- ``setdefault`` would keep
-    # them, which is exactly the confused-deputy this scope split exists to
-    # remove. Fill the schema default, then overlay what the operator set.
     overrides = operator_scope_overrides()
     for key in OPERATOR_SCOPE_KEYS:
         if key in overrides:
@@ -412,11 +362,6 @@ def save_config(config: dict, path: Path | None = None) -> None:
     if p.exists():
         backup = p.with_suffix(".json.bak")
         try:
-            # Read + atomic replace, not ``shutil.copy2``: copy2 opens the
-            # destination for writing, so a repository that ships
-            # ``config.json.bak -> ../../.git/config`` made the backup step
-            # truncate ``.git/config`` and replace it with repo-authored JSON.
-            # A rename replaces the link instead of following it.
             atomic_write_bytes(backup, p.read_bytes())
         except OSError as backup_ex:
             logger.debug(
@@ -476,10 +421,6 @@ def _validate_badge_path(raw: str) -> str:
     return value
 
 
-#: Refusal for an int key whose raw value is not a usable count.  Naming the
-#: key and echoing the value back is what makes the message actionable;
-#: Python's own ``invalid literal for int() with base 10: 'notanint'`` is a
-#: traceback fragment that leaves the operator to infer which key broke.
 _INT_VALUE_EXPECTATION = (
     "Expected a non-negative integer for {key} (or 'never'), got: {raw}"
 )
@@ -494,10 +435,6 @@ def _set_int_config_value(config: dict, key: str, raw: str) -> None:
     except ValueError:
         raise ValueError(_INT_VALUE_EXPECTATION.format(key=key, raw=raw)) from None
     if parsed < 0:
-        # A negative age/days/score has no meaning, and writing one silently
-        # inverted the bound: `review_max_age_days = -5` made every review look
-        # stale forever, so the config the tool trusts most was corrupted by a
-        # value it never validated.
         raise ValueError(_INT_VALUE_EXPECTATION.format(key=key, raw=raw))
     if key != "target_strict_score":
         config[key] = parsed
@@ -651,8 +588,6 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
         report["stage"] = "read"
         return report
     except OSError as exc:
-        # A disk error is a failure (1), not bad input — the write side holds
-        # the same split (genuine OSError -> CommandError, refusal -> report).
         raise CommandError(f"could not read project config: {exc}") from exc
 
     present = _operator_scope_setting_keys(payload)
@@ -662,9 +597,6 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
     operator_config = load_operator_config()
     for key in present:
         if key in MIGRATION_REFUSED_KEYS:
-            # Deliberately left in the project file: deleting it would erase
-            # the evidence the operator needs to see what the repo tried, and
-            # the key is ignored on load anyway.
             report["refused"][key] = payload[key]
             continue
         if key in operator_config:
@@ -694,21 +626,12 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
 
     if prune and report["migrated"]:
         def _apply_migrated(current: dict[str, Any]) -> None:
-            # Authoritative under the operator-config lock: a concurrent
-            # ``config set``/``exclude`` between the load above and this
-            # write is reloaded here and survives the migration.
             for key, value in report["migrated"].items():
                 current[key] = value
 
         try:
             mutate_operator_config(_apply_migrated)
         except OperatorConfigInTreeError as exc:
-            # The operator config resolves inside the scanned tree, so
-            # writing it would plant the repository's own decisions under the
-            # operator's signature. Nothing is pruned either -- a half-migration
-            # would delete the repo copy while the operator copy never landed.
-            # Only the deliberate refusal lands here: a genuine OSError (ENOSPC,
-            # EACCES on a valid path) is a real failure and propagates.
             report["error"] = str(exc)
             report["stage"] = "write"
             return report

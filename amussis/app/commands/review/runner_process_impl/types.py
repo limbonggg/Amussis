@@ -70,6 +70,7 @@ class _RunnerState:
     lock: threading.Lock = field(default_factory=threading.Lock)
     stop_event: threading.Event = field(default_factory=threading.Event)
     stdout_observer_cursor: int = 0
+    stdout_observer_error_logged: bool = False
     live_stdout_cursor: int = 0
     live_stderr_cursor: int = 0
     live_header_written: bool = False

@@ -25,9 +25,6 @@ def _make_args(path="/tmp/test", top=20, json_flag=False):
     return SimpleNamespace(path=path, top=top, json=json_flag)
 
 
-# ── make_cmd_large ───────────────────────────────────────────
-
-
 class TestMakeCmdLarge:
     @patch("amussis.languages._framework.commands.base.display_entries")
     def test_calls_detect_large_files(self, mock_display):
@@ -46,16 +43,13 @@ class TestMakeCmdLarge:
     def test_uses_default_threshold(self, mock_display):
         """Command uses the factory-provided default threshold."""
         cmd = make_cmd_large(file_finder=lambda p: [], default_threshold=300)
-        args = SimpleNamespace(path="/tmp/test")  # no threshold attr
+        args = SimpleNamespace(path="/tmp/test")
 
         with patch(
             "amussis.engine.detectors.large.detect_large_files", return_value=([], 0)
         ) as mock_detect:
             cmd(args)
             assert mock_detect.call_args.kwargs["threshold"] == 300
-
-
-# ── make_cmd_complexity ──────────────────────────────────────
 
 
 class TestMakeCmdComplexity:
@@ -98,9 +92,6 @@ class TestMakeCmdComplexity:
             mock_display.assert_called_once()
 
 
-# ── make_cmd_single_use ──────────────────────────────────────
-
-
 class TestMakeCmdSingleUse:
     @patch("amussis.languages._framework.commands.base.display_entries")
     def test_calls_detect_single_use(self, mock_display):
@@ -118,9 +109,6 @@ class TestMakeCmdSingleUse:
             mock_display.assert_called_once()
 
 
-# ── make_cmd_passthrough ─────────────────────────────────────
-
-
 class TestMakeCmdPassthrough:
     @patch("amussis.languages._framework.commands.base.display_entries")
     def test_calls_detect_fn(self, mock_display):
@@ -135,9 +123,6 @@ class TestMakeCmdPassthrough:
         cmd(_make_args())
         mock_detect.assert_called_once()
         mock_display.assert_called_once()
-
-
-# ── make_cmd_naming ──────────────────────────────────────────
 
 
 class TestMakeCmdNaming:
@@ -174,9 +159,6 @@ class TestMakeCmdNaming:
             assert call_kwargs["skip_dirs"] == {"__pycache__"}
 
 
-# ── make_cmd_facade ──────────────────────────────────────────
-
-
 class TestMakeCmdFacade:
     def test_json_output(self, capsys):
         """With json=True, outputs JSON."""
@@ -206,9 +188,6 @@ class TestMakeCmdFacade:
 
         captured = capsys.readouterr()
         assert "No re-export facades found" in captured.out
-
-
-# ── make_cmd_smells ──────────────────────────────────────────
 
 
 class TestMakeCmdSmells:

@@ -35,11 +35,6 @@ _TRIAGE_FORCE_VISIBLE_KEY = "triage_force_visible"
 _WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def _new_review_ids_since_triage(
     plan: PlanModel,
     state: StateModel,
@@ -290,11 +285,6 @@ def _sync_hash_change(
     return QueueSyncResult()
 
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
 def compute_open_issue_ids(state: StateModel) -> set[str]:
     """Return the set of currently-open review/concerns issue IDs."""
     return stale_policy_mod.open_review_ids(state)
@@ -351,7 +341,6 @@ def sync_triage_needed(
             return QueueSyncResult(injected=injected)
         _store_triage_meta(plan, meta)
 
-    # Check if any triage stage is already in queue
     already_present = any(sid in order for sid in TRIAGE_IDS)
 
     current_hash = stale_policy_mod.triage_review_issue_snapshot_hash(plan, state)

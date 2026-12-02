@@ -107,7 +107,6 @@ def warn_plan_load_degraded_once(
     return warning
 
 
-
 __all__ = [
     "DegradedPlanWarning",
     "DegradedPlanWarningState",

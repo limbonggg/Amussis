@@ -10,14 +10,13 @@ import pytest
 
 from amussis.engine.detectors.base import FunctionInfo
 from amussis.engine.detectors.signature import detect_signature_variance
+from amussis.languages._framework.base import shared_phases_cache
 from amussis.languages._framework.base import shared_phases_review
 from amussis.languages._framework.base.types import SignatureExtractionUnavailable
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.dart import DartConfig, signatures
 from amussis.languages.dart.extractors import extract_functions
 
-# The parse cache confines reads to the scanned tree; the fixture tree is that
-# tree here, exactly as it is for a real scan.
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
 
@@ -224,8 +223,8 @@ def test_signature_hook_does_not_populate_or_replace_general_function_cache(
         lambda functions, **_kwargs: (seen.append(functions) or [], len(functions)),
     )
 
-    assert shared_phases_review._resolve_review_functions(tmp_path, lang) is general
+    assert shared_phases_cache._resolve_review_functions(tmp_path, lang) is general
     shared_phases_review.phase_signature(tmp_path, lang)
 
     assert seen == [declarations]
-    assert shared_phases_review._resolve_review_functions(tmp_path, lang) is general
+    assert shared_phases_cache._resolve_review_functions(tmp_path, lang) is general

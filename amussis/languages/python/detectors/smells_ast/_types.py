@@ -17,7 +17,6 @@ class SmellMatch(TypedDict):
 
 SmellCounts: TypeAlias = dict[str, list[SmellMatch]]
 
-# Return-based detector contracts used by dispatch registries.
 NodeCollector: TypeAlias = Callable[[str, ast.AST, ast.Module], list[SmellMatch]]
 TreeCollector: TypeAlias = Callable[
     [str, ast.Module, tuple[ast.AST, ...] | None], list[SmellMatch]

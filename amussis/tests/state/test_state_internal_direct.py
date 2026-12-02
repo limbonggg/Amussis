@@ -299,12 +299,10 @@ def test_resolve_fixed_review_marks_assessment_stale_preserves_score():
 
     naming = state["subjective_assessments"]["naming_quality"]
     logic = state["subjective_assessments"]["logic_clarity"]
-    # Score preserved (not zeroed) — only a fresh review changes scores.
     assert naming["score"] == 82
     assert naming["needs_review_refresh"] is True
     assert naming["refresh_reason"] == "review_issue_fixed"
     assert naming["stale_since"] is not None
-    # Untouched dimension is unchanged.
     assert logic["score"] == 74
     assert "needs_review_refresh" not in logic
 

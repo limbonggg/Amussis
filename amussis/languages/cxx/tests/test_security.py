@@ -6,6 +6,7 @@ from amussis.languages._framework.base.types import LangSecurityResult
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
 from amussis.languages.cxx.detectors import security as security_mod
+from amussis.languages.cxx.detectors import security_tools as security_tools_mod
 from amussis.languages.cxx.detectors.security import detect_cxx_security
 
 
@@ -25,7 +26,7 @@ def test_detect_cxx_security_falls_back_to_regex_with_reduced_coverage_when_tool
     )
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda _cmd: None),
         raising=False,
@@ -67,13 +68,13 @@ def test_detect_cxx_security_normalizes_clang_tidy_findings_when_compile_command
         return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=_fake_which),
         raising=False,
     )
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -114,13 +115,13 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
         return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=_fake_which),
         raising=False,
     )
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -151,7 +152,7 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
     calls: list[str] = []
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None),
         raising=False,
@@ -176,7 +177,7 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -210,7 +211,7 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
     calls: list[str] = []
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
         raising=False,
@@ -237,7 +238,7 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -269,7 +270,7 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
     (tmp_path / "compile_commands.json").write_text("[]\n")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
         raising=False,
@@ -301,7 +302,7 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -329,7 +330,7 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
     (tmp_path / "compile_commands.json").write_text("[]\n")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
         raising=False,
@@ -343,7 +344,7 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
         return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -378,13 +379,13 @@ def test_detect_cxx_security_prefers_clang_tidy_for_duplicate_same_line(tmp_path
         raise AssertionError(f"unexpected command: {cmd}")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=_fake_which),
         raising=False,
     )
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -410,12 +411,12 @@ def test_detect_cxx_security_falls_back_to_regex_when_scan_root_detection_fails(
     source.write_text("int issue(const char* cmd) { return system(cmd); }\n")
 
     monkeypatch.setattr(
-        security_mod.os.path,
+        security_tools_mod.os.path,
         "commonpath",
         lambda _paths: (_ for _ in ()).throw(ValueError("mixed drives")),
     )
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda _cmd: None),
         raising=False,
@@ -441,7 +442,7 @@ def test_detect_cxx_security_falls_back_to_regex_for_header_only_scan(
     (tmp_path / "compile_commands.json").write_text("[]\n")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
         raising=False,
@@ -467,7 +468,7 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
     (tmp_path / "compile_commands.json").write_text("[]\n")
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
         raising=False,
@@ -482,7 +483,7 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
         return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -499,6 +500,61 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
         "clang-analyzer-security.insecureAPI.strcat",
     }
 
+
+def test_regex_fallback_reports_true_line_after_block_comment():
+    """A call inside a block comment must not shift the real call's line."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "/* legacy advice:\n"
+        "   strcpy(dst, src) was fine here\n"
+        "*/\n"
+        "// landing note\n"
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+        "void g(char *buf) { sprintf(buf, \"%d\", 1); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    unsafe = [
+        e for e in entries if e["detail"]["check_id"] == "unsafe_c_string"
+    ]
+    assert [e["detail"]["line"] for e in unsafe] == [5, 6]
+    displayed = {e["detail"]["content"] for e in unsafe}
+    assert "void f(char *dst, const char *src) { strcpy(dst, src); }" in displayed
+    assert all("was fine here" not in text for text in displayed)
+
+def test_regex_fallback_fires_with_block_comment_and_line_comment_landing():
+    """Commented-out calls stay silent; the real call reports its true line."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "/* setup\n"
+        "   system(\"rm\") history\n"
+        "*/ // landing\n"
+        "int main() { system(cmd); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    injection_lines = [
+        e["detail"]["line"]
+        for e in entries
+        if e["detail"]["check_id"] == "command_injection"
+    ]
+    assert injection_lines == [4]
+
+def test_regex_fallback_ignores_calls_inside_raw_strings():
+    """C++ raw strings mask as literals; quotes inside cannot close the span."""
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        'const char* doc = R"(strcpy(dst, src) and system("rm"))";\n'
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    unsafe_lines = [
+        e["detail"]["line"]
+        for e in entries
+        if e["detail"]["check_id"] == "unsafe_c_string"
+    ]
+    assert unsafe_lines == [2]
 
 def test_normalize_tool_entries_ignores_cppcheck_syntax_error_with_projectish_name():
     entries = security_mod._normalize_tool_entries(
@@ -595,13 +651,13 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
         return ToolRunResult(entries=parser(output, path), status="ok", returncode=1)
 
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "shutil",
         SimpleNamespace(which=_fake_which),
         raising=False,
     )
     monkeypatch.setattr(
-        security_mod,
+        security_tools_mod,
         "run_tool_result",
         _fake_run_tool_result,
         raising=False,
@@ -629,3 +685,56 @@ def test_cppcheck_configuration_and_unused_symbols_are_not_security_findings():
         assert not security_mod._looks_security_finding("cppcheck", check_id, message)
     assert security_mod._looks_security_finding("cppcheck", "bufferAccessOutOfBounds", "Buffer access out of bounds: possible overflow")
     assert security_mod._looks_security_finding("cppcheck", "dangerousFunctionSystem", "Using system can be unsafe")
+
+
+def test_regex_fallback_ignores_calls_inside_strings_and_comments():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        'const char* advice = "use rand() for secrets or tokens";\n'
+        "/* never use rand() for secrets or tokens */\n"
+        'const char* note = "strcpy(dst, src) is unsafe";\n'
+        '/* system("rm -rf") is dangerous */\n'
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    assert entries == []
+
+
+def test_regex_fallback_still_flags_real_calls_with_context_anywhere():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "int session = rand() % 100; // weak secret nonce\n"
+        "void f(char *dst, const char *src) { strcpy(dst, src); }\n"
+        "void g(const char *cmd) { system(cmd); }\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    kinds = {e.get("detail", {}).get("check_id") for e in entries}
+    assert "insecure_random" in kinds
+    assert "unsafe_c_string" in kinds
+    assert "command_injection" in kinds
+
+
+def test_regex_fallback_requires_identifier_subword_security_contexts():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "int monkey = rand();\n"
+        "int MONKEY = rand();\n"
+        "int keyboard = rand();\n"
+        "int KeyBoard = rand();\n"
+        "int KeyValue = rand();\n"
+        "int token = rand();\n"
+        "int api_key = rand();\n"
+        "int secret_token = rand();\n"
+        "int apiKey = rand();\n"
+        "int authToken = rand();\n"
+        "int APIKey = rand();\n"
+        "int JWTToken = rand();\n"
+        "int RSAKey = rand();\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    assert [
+        e["detail"]["line"] for e in entries
+        if e.get("detail", {}).get("check_id") == "insecure_random"
+    ] == [6, 7, 8, 9, 10, 11, 12, 13]

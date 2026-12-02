@@ -32,7 +32,6 @@ class TestHashSuffixMatching:
     def test_short_hex_not_treated_as_hash(self):
         """7-char hex falls through to other matching (not hash suffix)."""
         item = _item(id="smells::a.py::1497da0")
-        # 7-char hex is too short for hash matching
         assert scope_matches(item, "1497da0") is False
 
     def test_detector_name_still_works(self):
@@ -67,9 +66,7 @@ class TestNullPersistedFields:
         assert scope_matches(self._null_item(kind=""), "*.py") is False
 
     def test_subjective_dimension_scope_does_not_crash(self):
-        # 'zzz' appears in no field, so the dimension/summary lower() calls run.
         assert scope_matches(self._null_item(), "zzz") is False
 
     def test_exact_detector_scope_does_not_crash(self):
-        # Reaches the final branch, which compares detector and file exactly.
         assert scope_matches(self._null_item(kind=""), "zzz") is False

@@ -22,7 +22,6 @@ from .shared import (
 )
 from ..validation.refusals import refuse_blocked
 
-# Observe verdicts that trigger auto-skip on confirmation
 _AUTO_SKIP_VERDICTS = frozenset({"false positive", "exaggerated"})
 
 
@@ -201,7 +200,6 @@ def _apply_observe_auto_skips(
         verdict = disp.get("verdict", "")
         if verdict not in _AUTO_SKIP_VERDICTS:
             continue
-        # Don't double-skip
         if issue_id in skipped:
             continue
         skipped[issue_id] = {
@@ -212,13 +210,11 @@ def _apply_observe_auto_skips(
             "created_at": utc_now(),
             "skipped_at_scan": 0,
         }
-        # Update disposition with auto-skip decision
         disp["decision"] = "skip"
         disp["target"] = verdict
         disp["decision_source"] = "observe_auto"
         count += 1
 
-    # Remove auto-skipped IDs from queue_order
     if count:
         auto_skipped_ids = {
             issue_id for issue_id, disp in dispositions.items()
@@ -251,14 +247,10 @@ def _undo_observe_auto_skips(plan: dict, meta: dict) -> int:
     queue_order = coerce_sequence(plan.get("queue_order"))
     count = 0
 
-    # Find all entries with decision_source == "observe_auto"
     auto_skipped_ids = {
         issue_id for issue_id, disp in dispositions.items()
         if coerce_mapping(disp).get("decision_source") == "observe_auto"
     }
-    # ``sorted`` is load-bearing: the restored ids are appended to
-    # ``queue_order``, so iterating the set in hash order would persist a
-    # queue whose order varies with PYTHONHASHSEED.
     for issue_id in sorted(auto_skipped_ids):
         if issue_id in protected_ids:
             continue
@@ -270,9 +262,6 @@ def _undo_observe_auto_skips(plan: dict, meta: dict) -> int:
             count += 1
 
     if count:
-        # ``coerce_mapping``/``coerce_sequence`` hand back a fresh container
-        # when the persisted one is corrupt or absent, so the write-back is
-        # what makes the restore visible. A no-op undo leaves the plan alone.
         plan["skipped"] = skipped
         plan["queue_order"] = queue_order
     return count
@@ -288,8 +277,6 @@ def confirm_observe(
 ) -> None:
     """Show observe summary and record confirmation if attestation is valid."""
     resolved_services = services or default_triage_services()
-    # Refuse before the confirmation save: the auto-skip write below keys off
-    # the protection record, and an unreadable one would skip protected items.
     require_readable_protection(plan)
     if not ensure_stage_is_confirmable(stages, stage="observe"):
         return
@@ -301,9 +288,6 @@ def confirm_observe(
 
     by_dim = coerce_mapping(obs.get("dimension_counts"))
     dim_names = coerce_sequence(obs.get("dimension_names")) or sorted(by_dim)
-    # ``obs`` is the persisted observe-stage record. ``int()`` raised
-    # ``ValueError``/``OverflowError`` on a corrupt count, killing the
-    # confirmation before it printed anything.
     observe_count = coerce_count(obs.get("issue_count"))
     issue_count = 0 if observe_count is None else observe_count
     print(f"  Your analysis covered {issue_count} issues across {len(by_dim)} dimensions:")
@@ -340,7 +324,6 @@ def confirm_observe(
         services=resolved_services,
     )
 
-    # Auto-skip false-positive/exaggerated issues on observe confirmation
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     auto_skipped = _apply_observe_auto_skips(plan, meta, resolved_services)
     if auto_skipped:

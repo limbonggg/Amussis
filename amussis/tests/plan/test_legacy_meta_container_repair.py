@@ -13,16 +13,12 @@ import json
 import pytest
 
 from amussis.base.repair import RepairReport, discarded_shape
-from amussis.engine._plan.schema.normalize import (
-    ensure_container_types,
-    normalize_cluster_defaults,
-)
+from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.schema.version_upgrades import (
     migrate_synthesis_to_triage,
 )
 from amussis.engine.plan_state import load_plan
 
-#: The id-list keys the legacy (pre-v6) container can carry.
 LEGACY_META_ID_LIST_KEYS = (
     "synthesized_ids",
     "dismissed_ids",
@@ -30,7 +26,6 @@ LEGACY_META_ID_LIST_KEYS = (
     "undispositioned_issue_ids",
 )
 
-#: Shapes a hand-edited or truncated payload can leave behind.
 CORRUPT_CONTAINERS = (
     pytest.param(None, id="null"),
     pytest.param(42, id="number"),
@@ -38,23 +33,11 @@ CORRUPT_CONTAINERS = (
     pytest.param({"review::a.py::x": True}, id="object"),
 )
 
-#: The same shapes minus ``object``: where the valid type *is* a mapping (the
-#: top-level legacy meta and both stage-map spellings), a dict is the
-#: structurally correct container, so it is not a repair case. The positive
-#: half -- a dict at each of those three levels is untouched and unreported --
-#: is pinned by ``test_mapping_shaped_containers_are_valid_and_not_reported``
-#: rather than skipped inside the corrupt-shape parameters. An id-list key is
-#: still a list: a dict there is corrupt, and that stays in the full set.
 NON_DICT_CORRUPT_CONTAINERS = CORRUPT_CONTAINERS[:3]
 
 
 def _write(path, payload: dict) -> None:
     path.write_text(json.dumps(payload))
-
-
-# ---------------------------------------------------------------------------
-# The normalizer repairs the legacy container and records it
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("corrupt", CORRUPT_CONTAINERS)
@@ -95,11 +78,6 @@ def test_a_valid_legacy_container_is_untouched_and_not_reported() -> None:
     assert not report.changed()
 
 
-# ---------------------------------------------------------------------------
-# The load boundary makes the loss visible
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("corrupt", CORRUPT_CONTAINERS)
 def test_a_corrupt_legacy_container_loads_and_the_repair_is_visible(
     tmp_path, capsys, corrupt
@@ -116,9 +94,7 @@ def test_a_corrupt_legacy_container_loads_and_the_repair_is_visible(
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
     assert "dismissed_ids" in stderr
-    # The pre-repair bytes are preserved beside the plan.
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
-    # The corrupt value is gone from the loaded plan.
     assert plan["epic_triage_meta"]["dismissed_ids"] == []
 
 
@@ -139,12 +115,6 @@ def test_a_valid_legacy_container_loads_without_a_repair_warning(
     assert not list(tmp_path.glob("plan.json.corrupted*"))
 
 
-# ---------------------------------------------------------------------------
-# S2 — a hostile cluster name must not reach stderr/logs through report keys
-# ---------------------------------------------------------------------------
-
-#: A repo-controlled cluster name carrying a newline and an ANSI escape: the
-#: sort of payload that forges terminal output when echoed raw.
 HOSTILE_CLUSTER_NAME = "evil\nname\x1b[31m"
 
 
@@ -196,11 +166,6 @@ def test_a_hostile_cluster_name_repair_warns_without_control_chars(
     assert "evil\nname" not in stderr
 
 
-# ---------------------------------------------------------------------------
-# S3 — a non-dict top-level ``epic_synthesis_meta`` must be dropped loudly
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("corrupt", NON_DICT_CORRUPT_CONTAINERS)
 def test_a_non_dict_top_level_legacy_meta_is_replaced_and_reported(corrupt) -> None:
     """``{"epic_synthesis_meta": corrupt}`` is a recorded repair, not a
@@ -228,13 +193,7 @@ def test_a_non_dict_top_level_legacy_meta_loads_with_a_warning(
     assert "epic_synthesis_meta" in stderr
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
     assert "epic_synthesis_meta" not in plan
-    # The legacy container is not the protection record: no fail-closed marker.
     assert "epic_triage_meta_corrupt" not in plan
-
-
-# ---------------------------------------------------------------------------
-# N1 — the fold's container shapes are guarded and its repairs are recorded
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("corrupt", NON_DICT_CORRUPT_CONTAINERS)
@@ -312,8 +271,6 @@ def test_the_fold_reports_repairs_when_given_a_report() -> None:
     ``dismissed_ids`` the promote path — one record each pins both.
     """
     report = RepairReport()
-    # A legacy meta that passes the pre-pass shape-guard (it is a dict) but
-    # whose guarded values are corrupt.
     plan = {
         "epic_synthesis_meta": {
             "triage_stages": "corrupt",
@@ -327,8 +284,6 @@ def test_the_fold_reports_repairs_when_given_a_report() -> None:
     meta = plan["epic_triage_meta"]
     assert "epic_synthesis_meta" not in plan
     assert meta["dismissed_ids"] == []
-    # A corrupt union side contributes nothing: the fold must not write a
-    # shape the readers cannot index, and the loss is recorded.
     assert "triage_stages" not in meta
     assert (
         report.replaced["epic_synthesis_meta[triage_stages]"]

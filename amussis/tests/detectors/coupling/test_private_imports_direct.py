@@ -5,13 +5,14 @@ from __future__ import annotations
 import amussis.languages.python.detectors.private_imports as private_imports_mod
 
 
-def test_resolve_import_target_matches_import_graph_fragments():
+def test_resolve_import_target_matches_module_components():
     source_file = "src/main.py"
     dep_graph = {
         source_file: {
             "imports": {
                 "pkg/internal.py",
                 "pkg/public.py",
+                "pkg/internal_extra.py",
             }
         }
     }
@@ -19,11 +20,58 @@ def test_resolve_import_target_matches_import_graph_fragments():
     matches = private_imports_mod._resolve_import_target(
         source_file,
         "pkg.internal",
+        0,
+        ["_hidden"],
         set(dep_graph[source_file]["imports"]),
         dep_graph,
     )
-    assert "pkg/internal.py" in matches
-    assert "pkg/public.py" not in matches
+    assert matches["_hidden"] == ["pkg/internal.py"]
+
+
+def test_resolve_import_target_ignores_substring_decoys():
+    source_file = "pkg/a.py"
+    dep_graph = {
+        source_file: {
+            "imports": {
+                "pkg/io.py",
+                "pkg/state_io.py",
+                "pkg/exception_sets.py",
+                "pkg/coercions.py",
+            }
+        }
+    }
+
+    matches = private_imports_mod._resolve_import_target(
+        source_file,
+        "io",
+        1,
+        ["_x"],
+        set(dep_graph[source_file]["imports"]),
+        dep_graph,
+    )
+    assert matches["_x"] == ["pkg/io.py"]
+
+
+def test_resolve_import_target_resolves_relative_level():
+    source_file = "pkg/sub/a.py"
+    dep_graph = {
+        source_file: {
+            "imports": {
+                "pkg/io.py",
+                "pkg/sub/io.py",
+            }
+        }
+    }
+
+    matches = private_imports_mod._resolve_import_target(
+        source_file,
+        "io",
+        2,
+        ["_x"],
+        set(dep_graph[source_file]["imports"]),
+        dep_graph,
+    )
+    assert matches["_x"] == ["pkg/io.py"]
 
 
 def test_detect_private_imports_reports_cross_module_private_symbols(tmp_path):

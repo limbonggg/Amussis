@@ -14,7 +14,6 @@ legitimate when the tool could have written it, which is the name conjunct
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -123,10 +122,8 @@ def test_a_local_state_file_does_not_disable_the_target_check(tmp_path):
     message = str(excinfo.value)
     assert str(sibling.resolve()) in message
     assert str(root.resolve()) in message
-    # Exit 2: the invocation is malformed in intent, not blocked by a gate.
     assert excinfo.value.exit_code == EXIT_USAGE
     assert excinfo.value.code == "usage"
-    # The remedy must not be "pass --state" -- that is what was just passed.
     assert f"AMUSSIS_ROOT={sibling.resolve()}" in message
 
 
@@ -194,26 +191,21 @@ def test_the_two_gates_compose_into_one_door(tmp_path, monkeypatch):
         "amussis.app.commands.helpers.state.get_project_root", lambda: project
     )
 
-    # Gate 1 defers on an external ``--state``, so it refuses nothing here.
     with runtime_scope(RuntimeContext(project_root=project)):
         refuse_target_outside_state_root(
             _args(state=str(tmp_path / "elsewhere.json")), other, command="scan"
         )
 
-    # Gate 2 is what bounds it.  A non-state name outside the project:
     with pytest.raises(TargetOutsideProjectError) as non_state:
         refuse_state_path_outside_project(
             tmp_path / "elsewhere.json", command="scan"
         )
     assert non_state.value.exit_code == EXIT_USAGE
 
-    # ...and a state-shaped name that is not in a state directory -- the shape
-    # the name-only gate used to wave through.
     with pytest.raises(TargetOutsideProjectError) as wrong_home:
         refuse_state_path_outside_project(other / "state.json", command="scan")
     assert wrong_home.value.exit_code == EXIT_USAGE
 
-    # The one path both gates accept: the target tree's own state file.
     target_state = other / ".amussis" / "state.json"
     target_state.parent.mkdir()
     save_state(empty_state(), target_state)
@@ -247,21 +239,18 @@ def test_the_two_conjuncts_are_judged_on_the_same_resolved_path(tmp_path):
     state_dir = project / ".amussis"
     state_dir.mkdir(parents=True)
 
-    # dir conjunct holds, name conjunct fails.
     config = state_dir / "config.json"
     config.write_text("{}", encoding="utf-8")
     link_to_config = state_dir / "state.json"
     link_to_config.symlink_to(config)
     assert is_addressable_state_path(link_to_config) is False
 
-    # a chain whose middle hop is state-shaped.
     middle = state_dir / "state-python.json"
     middle.symlink_to(config)
     chained = state_dir / "state-typescript.json"
     chained.symlink_to(middle)
     assert is_addressable_state_path(chained) is False
 
-    # name conjunct holds, dir conjunct fails.
     elsewhere = tmp_path / "outside"
     elsewhere.mkdir()
     real_state = elsewhere / "state.json"
@@ -270,15 +259,12 @@ def test_the_two_conjuncts_are_judged_on_the_same_resolved_path(tmp_path):
     escaping.symlink_to(real_state)
     assert is_addressable_state_path(escaping) is False
 
-    # and the door both conjuncts open: a real state file in the state dir.
     honest = state_dir / "state-fr.json"
     honest.write_text("{}", encoding="utf-8")
     assert is_addressable_state_path(honest) is True
 
 
 def test_symlink_inside_the_root_pointing_out_is_refused(tmp_path):
-    # A link is not a subdirectory: resolve() follows it before the comparison,
-    # so this cannot be used to reach a tree outside the project.
     root, outside = tmp_path / "root", tmp_path / "outside"
     root.mkdir()
     outside.mkdir()
@@ -319,7 +305,6 @@ def test_autofix_refuses_before_detecting_or_editing(tmp_path):
         with pytest.raises(TargetOutsideProjectError):
             cmd_autofix(args)
 
-    # The refusal must precede detection, so the external file is untouched.
     assert source.read_text(encoding="utf-8") == "import os\n"
     assert not (root / ".amussis").exists()
 
@@ -358,7 +343,6 @@ def test_autofix_refuses_a_local_state_with_an_external_target(tmp_path):
 
     assert excinfo.value.exit_code == EXIT_USAGE
     assert source.read_text(encoding="utf-8") == "import os\n"
-    # No findings were recorded into the root's state either.
     assert not local_state.exists()
 
 
@@ -403,8 +387,6 @@ def test_review_refuses_before_loading_state(tmp_path):
     root.mkdir()
     sibling.mkdir()
 
-    # Only `path` is supplied: reaching anything past the guard would fail with
-    # AttributeError, so this shape proves the refusal comes first.
     with runtime_scope(RuntimeContext(project_root=root)):
         with pytest.raises(TargetOutsideProjectError):
             cmd_review(SimpleNamespace(path=str(sibling), state=None))
@@ -449,8 +431,6 @@ def test_cli_refuses_empty_path_or_state(tmp_path, monkeypatch, capsys, flag):
 
 
 def test_by_language_message_does_not_offer_an_unusable_flag(tmp_path):
-    # ``--by-language`` rejects ``--state`` outright, so advertising it as a
-    # remedy would send the user into a second usage error.
     root, sibling = tmp_path / "root", tmp_path / "sibling"
     root.mkdir()
     sibling.mkdir()
@@ -467,8 +447,6 @@ def test_by_language_message_does_not_offer_an_unusable_flag(tmp_path):
 
 
 def test_scan_refuses_before_the_queue_preflight(tmp_path):
-    # The preflight can raise a gate or append a progression event under this
-    # project; either would happen before the real reason for the refusal.
     from unittest.mock import MagicMock, patch
 
     from amussis.app.commands.scan.cmd import cmd_scan

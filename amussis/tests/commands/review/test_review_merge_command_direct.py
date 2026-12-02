@@ -101,8 +101,6 @@ def test_do_merge_marks_duplicates_and_persists_state(
     state = state_mod.empty_state()
     state["work_items"] = {first["id"]: first, second["id"]: second}
     runtime = _runtime_with_state(state, tmp_path / "state.json")
-    # The merge commits the document the locked door loads, so the fixture must
-    # live on disk to be seen; a purely in-memory state is not the persisted one.
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
 
@@ -137,22 +135,17 @@ def test_do_merge_marks_duplicates_and_persists_state(
     assert primary["detail"]["merged_from"] == [duplicate["id"]]
 
 
-# ---------------------------------------------------------------------------
-# --similarity range
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("value", [5.0, -3.0, 1.5, -0.5])
 def test_merge_similarity_outside_zero_one_is_a_usage_error(value: float) -> None:
     """The help advertises a 0-1 threshold, so outside it is a refusal.
 
-    ``_similarity_threshold`` used to clamp with ``max(0.0, min(1.0, ...))``,
+    ``similarity_threshold`` used to clamp with ``max(0.0, min(1.0, ...))``,
     which turned ``--similarity 5`` into "merge everything" and ``-3`` into
     "merge nothing" -- an answer to a question the user did not ask, with exit
     code 0 to say it went as intended.
     """
     with pytest.raises(UsageError) as exc_info:
-        merge_decision._similarity_threshold(argparse.Namespace(similarity=value))
+        merge_decision.similarity_threshold(argparse.Namespace(similarity=value))
     assert exc_info.value.exit_code == EXIT_USAGE
     assert f"--similarity must be between 0 and 1, got: {value}" in (
         exc_info.value.message
@@ -164,7 +157,7 @@ def test_merge_similarity_within_zero_one_is_accepted(value: float) -> None:
     """Both endpoints are meaningful: 1.0 merges only exact duplicates is the
     far one, 0.0 merges everything is the other; neither is a typo."""
     assert (
-        merge_decision._similarity_threshold(argparse.Namespace(similarity=value))
+        merge_decision.similarity_threshold(argparse.Namespace(similarity=value))
         == value
     )
 
@@ -190,9 +183,6 @@ def test_merge_validates_similarity_before_touching_runtime(
     assert exc_info.value.exit_code == EXIT_USAGE
     assert not (tmp_path / "state.json").exists(), "the merge wrote state"
 
-# ---------------------------------------------------------------------------
-# Regression: distinct holistic concepts merged at --similarity 1.0
-# ---------------------------------------------------------------------------
 
 def _pipeline_holistic_issue(
     *,
@@ -242,8 +232,6 @@ def test_merge_similarity_one_keeps_distinct_holistic_concepts_apart(
     state = state_mod.empty_state()
     state["work_items"] = {first["id"]: first, second["id"]: second}
     runtime = _runtime_with_state(state, tmp_path / "state.json")
-    # The merge commits the document the locked door loads, so the fixture
-    # must live on disk to be seen (same contract as the persisting test).
     state_mod.save_state(state, runtime.state_path)
     query_payloads: list[dict] = []
 
@@ -268,9 +256,6 @@ def test_merge_similarity_one_keeps_distinct_holistic_concepts_apart(
     )
     assert query_payloads == [], "a non-merge was reported as merged duplicates"
 
-# ---------------------------------------------------------------------------
-# Regression: a scan re-report of an issue_merge duplicate
-# ---------------------------------------------------------------------------
 
 _MERGE_TIMESTAMP = "2026-03-10T12:00:00+00:00"
 _RESCAN_TIMESTAMP = "2026-03-11T00:00:00+00:00"
@@ -305,8 +290,6 @@ def _merged_duplicate_fixture() -> tuple[dict, str, str, dict]:
     assert len(merged_pairs) == 1, "the fixture pair did not merge"
     primary_id, duplicate_ids = merged_pairs[0]
     duplicate_id = duplicate_ids[0]
-    # The state a merge persists: the duplicate carries the issue_merge
-    # resolution, the primary carries merged_from.
     existing = {first["id"]: first, second["id"]: second}
     duplicate = existing[duplicate_id]
     assert duplicate["status"] == "auto_resolved"
@@ -333,9 +316,6 @@ def test_upsert_keeps_merged_duplicate_resolved_until_primary_disappears() -> No
     assert existing[duplicate_id]["resolution_attestation"]["kind"] == "issue_merge"
     assert existing[primary_id]["status"] == "open"
 
-    # Once the primary is gone the duplicate stands alone again: the scan's
-    # re-report must reopen it, so a kept resolution can never hide a live
-    # finding behind a merge whose primary no longer exists.
     (
         existing_alone,
         primary_id_alone,

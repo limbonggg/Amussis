@@ -45,7 +45,6 @@ def _parse_ruff_diagnostics(
         code = diagnostic.get("code", "")
         filepath = diagnostic.get("filename", "")
 
-        # F401 in __init__.py = re-export, not dead code
         if code == "F401" and filepath.endswith("__init__.py"):
             continue
 
@@ -71,22 +70,10 @@ def _parse_ruff_diagnostics(
     return entries
 
 
-# pyflakes has spelled a diagnostic's location three ways across its releases:
-#
-#   pyflakes <= 2.1   ``path:line: message``      -- no column at all
-#   pyflakes 2.2-2.4  ``path:line:col message``   -- column, no trailing colon
-#   pyflakes >= 2.5   ``path:line:col: message``  -- current; 4.1 emits this
-#
-# Each pattern anchors on the message text and matches the path lazily, so a
-# Windows drive letter (``C:\repo\app.py``) or an absolute path keeps its
-# spelling and the filename can never absorb ``:line``: the digits that follow
-# must be the line (and optional column). A greedy path is exactly what made
-# ``src/app.py:1`` the filename and the column the line number.
 _PYFLAKES_LOCATION = (
     r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<col>\d+))?(?::|\s)\s*"
 )
 
-# ``%r`` renders the name in single quotes.
 _PYFLAKES_UNUSED_IMPORT_RE = re.compile(
     _PYFLAKES_LOCATION + r"'(?P<name>[^']+)' imported but unused\s*$"
 )
@@ -114,7 +101,6 @@ def _parse_pyflakes_lines(
             if category not in ("all", "imports"):
                 continue
             filepath = import_match.group("path")
-            # F401 in __init__.py = re-export, not dead code
             if filepath.endswith("__init__.py"):
                 continue
             entries.append(
@@ -179,12 +165,6 @@ def detect_unused_checked(
             "checked (install ruff or pyflakes)",
         )
 
-    # External linters discover their own files and report paths in their own
-    # spelling -- ruff emits absolute paths -- while the exclusion grammar is
-    # project-relative. Matching the raw spelling against ``billing/*`` could
-    # never succeed, so excluded findings leaked into the scan. Normalize with
-    # the shared filter, anchored at the project root the grammar is expressed
-    # in (the same normalization ``tool_runner.py`` applies on tool output).
     return (
         drop_excluded_entries(entries, get_project_root()),
         total_files,
@@ -205,18 +185,9 @@ def _try_ruff(path: Path, category: str) -> list[dict] | None:
         return []
 
     exclude_dirs = _collect_exclude_dirs(path)
-    # Prefer the module launcher: it runs under this interpreter with ``-P``
-    # (the scanned tree is not importable) and never consults PATH. A PATH
-    # binary is second choice, and only when it resolves to an absolute path
-    # outside the scanned tree -- ``shutil.which`` is unusable here because on
-    # Windows it prepends the working directory, so a repository-shipped
-    # ``ruff`` executable would be the answer (F4).
     if importlib.util.find_spec("ruff") is not None:
         prefix = python_module_launcher("ruff")
     else:
-        # Without the module, `python -m ruff` exits 1 with nothing on stdout,
-        # which used to read as "zero findings" -- so the module check above
-        # doubles as the availability gate for the launcher arm.
         ruff_executable = resolve_tool_path("ruff", get_project_root())
         if ruff_executable is None:
             return None
@@ -265,10 +236,6 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
 
     stdout = result.stdout or ""
     stderr = result.stderr or ""
-    # The interpreter writes these to stderr before pyflakes analyses
-    # anything: the module missing where the launcher runs, a shadowing
-    # ``PYTHONPATH``, or a broken install raising during import. A traceback
-    # with partial stdout is still a partial report, so it refuses too.
     launch_failed = any(
         marker in stderr
         for marker in (
@@ -282,8 +249,5 @@ def _try_pyflakes(path: Path, category: str) -> list[dict] | None:
         return None
     output = stdout + stderr
     if result.returncode == 1 and not output.strip():
-        # Exit 1 says pyflakes found something and printed nothing: the run
-        # never produced a report. Reading that as clean is the fabricated
-        # "No unused symbols found." this fallback must not create.
         return None
     return _parse_pyflakes_lines(output.splitlines(), category=category)

@@ -11,9 +11,6 @@ from amussis.engine._state.filtering import (
 from amussis.engine._state.merge_issues import upsert_issues
 from amussis.engine._scoring.state_integration import _count_issues
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _make_issue(
     issue_id: str,
@@ -59,11 +56,6 @@ def _minimal_state(issues: dict | None = None) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# _count_issues excludes suppressed
-# ---------------------------------------------------------------------------
-
-
 class TestCountIssuesExcludesSuppressed:
     def test_suppressed_not_counted(self):
         issues = {
@@ -98,11 +90,6 @@ class TestCountIssuesExcludesSuppressed:
         assert tier_stats[1]["open"] == 1
 
 
-# ---------------------------------------------------------------------------
-# _iter_scoring_candidates excludes suppressed
-# ---------------------------------------------------------------------------
-
-
 class TestScoringCandidatesExcludesSuppressed:
     def test_suppressed_skipped(self):
         issues = {
@@ -125,11 +112,6 @@ class TestScoringCandidatesExcludesSuppressed:
         assert candidates == []
 
 
-# ---------------------------------------------------------------------------
-# open_scope_breakdown excludes suppressed
-# ---------------------------------------------------------------------------
-
-
 class TestOpenScopeBreakdownExcludesSuppressed:
     def test_suppressed_open_not_counted(self):
         issues = {
@@ -147,11 +129,6 @@ class TestOpenScopeBreakdownExcludesSuppressed:
         assert result["global"] == 0
 
 
-# ---------------------------------------------------------------------------
-# remove_ignored_issues preserves resolved status (no reopen)
-# ---------------------------------------------------------------------------
-
-
 class TestRemoveIgnoredPreservesStatus:
     def test_fixed_stays_fixed(self):
         issues = {
@@ -166,7 +143,7 @@ class TestRemoveIgnoredPreservesStatus:
         assert removed == 1
         f = state["work_items"]["unused::src/a.ts::foo"]
         assert f["suppressed"] is True
-        assert f["status"] == "fixed"  # NOT reopened to "open"
+        assert f["status"] == "fixed"
 
     def test_auto_resolved_stays_auto_resolved(self):
         issues = {
@@ -230,11 +207,6 @@ class TestRemoveIgnoredPreservesStatus:
         assert state["work_items"]["security::src/app.py::b101"]["suppressed"] is False
 
 
-# ---------------------------------------------------------------------------
-# upsert_issues preserves resolved status when ignored
-# ---------------------------------------------------------------------------
-
-
 class TestUpsertPreservesResolvedStatus:
     def test_existing_fixed_stays_fixed_when_ignored(self):
         existing = {
@@ -252,7 +224,7 @@ class TestUpsertPreservesResolvedStatus:
         )
         f = existing["unused::src/a.ts::foo"]
         assert f["suppressed"] is True
-        assert f["status"] == "fixed"  # NOT reopened
+        assert f["status"] == "fixed"
         assert reopened == 0
 
     def test_existing_auto_resolved_stays_when_ignored(self):
@@ -340,11 +312,6 @@ class TestPathIndependentSuppressions:
         assert existing[moved["id"]]["suppressed"] is True
 
 
-# ---------------------------------------------------------------------------
-# End-to-end: ignore pattern does not corrupt score
-# ---------------------------------------------------------------------------
-
-
 class TestIgnoreDoesNotCorruptScore:
     def test_suppressed_issues_invisible_to_scoring(self):
         """After suppression, _count_issues and _iter_scoring_candidates
@@ -358,24 +325,20 @@ class TestIgnoreDoesNotCorruptScore:
         }
         state = _minimal_state(issues)
 
-        # Simulate ignore: suppress the issue
         remove_ignored_issues(state, "src/a.ts")
 
         f = state["work_items"]["unused::src/a.ts::foo"]
         assert f["suppressed"] is True
-        assert f["status"] == "fixed"  # preserved
+        assert f["status"] == "fixed"
 
-        # _count_issues should not see it
         counters, _ = _count_issues(state["work_items"])
         assert counters.get("open", 0) == 0
-        assert counters.get("fixed", 0) == 0  # suppressed => invisible
+        assert counters.get("fixed", 0) == 0
 
-        # _iter_scoring_candidates should not yield it
         candidates = list(
             _iter_scoring_candidates("unused", state["work_items"], frozenset())
         )
         assert candidates == []
 
-        # open_scope_breakdown should not count it
         breakdown = open_scope_breakdown(state["work_items"], ".")
         assert breakdown["global"] == 0

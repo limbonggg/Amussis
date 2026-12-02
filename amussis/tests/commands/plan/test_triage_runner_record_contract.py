@@ -242,7 +242,6 @@ class TestParallelRecordRefusal:
         assert any(line.startswith("stage-record-failed stage=observe") for line in run_log)
 
     def test_a_clean_parallel_record_still_reports_ready(self, tmp_path: Path) -> None:
-        recorded = {"epic_triage_meta": {"triage_stages": {"observe": {"report": "done"}}}}
         run_log: list[str] = []
         handler = StageHandler(
             run_parallel=lambda _context: codex_runner_mod.TriageStageRunResult(
@@ -254,7 +253,6 @@ class TestParallelRecordRefusal:
             self._parallel_context(tmp_path, run_log),
             handlers={"observe": handler},
             dependencies=_dependencies(tmp_path),
-            # the parallel path never re-reads the plan, so no load_plan assertion here
         )
 
         assert result.status == "ready"

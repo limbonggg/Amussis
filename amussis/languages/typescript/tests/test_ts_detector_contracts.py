@@ -79,6 +79,5 @@ def test_cmd_deprecated_emits_the_structured_result_as_json(tmp_path, capsys):
 
     payload = json.loads(capsys.readouterr().out)
     assert payload["count"] == 1
-    # `population_size` only exists on the structured DetectorResult.
     assert payload["population_size"] == 1
     assert [entry["symbol"] for entry in payload["entries"]] == ["oldOne"]

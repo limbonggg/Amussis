@@ -34,17 +34,8 @@ from amussis.languages._framework.treesitter import (
     make_unused_imports_phase,
 )
 
-# The parse cache confines reads to the project root; the fixture tree is that
-# root here, exactly as it is for a real scan.
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
-# The degradation path is profile-independent (it patches the grammar getter),
-# so it runs in both profiles -- including ``pytest-core``, where a missing
-# grammar is the real condition. Only tests whose premise is "a grammar is
-# present" need the pack; the CI core job installs no extras, so those skip
-# rather than fail there, and each nodeid is registered in dev/expected_skips.toml.
-# ``test_structural_phase_reports_missing_grammar`` is not one of them: it forces
-# ``is_available()`` on, so it exercises the failure path in either profile.
 _REQUIRES_PACK = pytest.mark.skipif(
     not is_available(), reason="tree-sitter-language-pack not installed"
 )
@@ -71,7 +62,6 @@ def _write(path: Path, text: str) -> str:
     path.write_text(text, encoding="utf-8")
     return str(path)
 
-# ── fixtures ────────────────────────────────────────────────────────────────
 
 def _smelly_js(tmp_path: Path) -> list[str]:
     return [
@@ -133,7 +123,6 @@ def _coverage_records(lang: _Lang, detector: str) -> list[dict]:
         if warning.get("detector") == detector
     ]
 
-# ── the analysis modules themselves ─────────────────────────────────────────
 
 _ANALYSIS_CALLS = {
     "smells": (smells_mod, lambda files: smells_mod.detect_empty_catches(files, JS_SPEC)),
@@ -188,7 +177,6 @@ def test_grammar_unavailable_is_outside_parse_init_errors() -> None:
     assert not issubclass(GrammarUnavailable, PARSE_INIT_ERRORS)
     assert not issubclass(GrammarUnavailable, RuntimeError)
 
-# ── AST smells phase ────────────────────────────────────────────────────────
 
 def test_ast_smells_phase_reports_missing_grammar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -218,7 +206,6 @@ def test_ast_smells_phase_keeps_findings_when_grammar_present(tmp_path: Path) ->
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
 
-# ── cohesion phase ──────────────────────────────────────────────────────────
 
 def test_cohesion_phase_reports_missing_grammar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -248,7 +235,6 @@ def test_cohesion_phase_keeps_findings_when_grammar_present(tmp_path: Path) -> N
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
 
-# ── unused imports phase ────────────────────────────────────────────────────
 
 def test_unused_imports_phase_reports_missing_grammar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -280,22 +266,14 @@ def test_unused_imports_phase_keeps_findings_when_grammar_present(
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
 
-# ── structural phase ────────────────────────────────────────────────────────
 
 def test_structural_phase_reports_missing_grammar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # ``_make_structural_phase`` only wires the tree-sitter computes inside
-    # ``if is_available():``, so force that branch on: this test is about a
-    # grammar failing, not about whether the pack happens to be installed.
     monkeypatch.setattr(
         "amussis.languages._framework.treesitter.is_available", lambda: True
     )
     monkeypatch.setattr(complexity_shared_mod, "_get_parser", _raise_grammar_error)
-    # The same phase also runs the god-class extractor, which parses with its own
-    # unguarded ``_get_parser`` call and swallows a missing grammar into ``[]``
-    # (a separate residual defect). Stub it out so this test isolates the
-    # complexity-signal path it is named for instead of depending on that swallow.
     monkeypatch.setattr(
         "amussis.languages._framework.generic_support.structural._make_god_extractor",
         lambda *_args: (lambda _path: []),
@@ -346,7 +324,6 @@ def test_structural_phase_with_native_signals_never_touches_the_grammar(
     assert issues[0]["detail"]["complexity_signals"] == ["25 TODOs"]
     assert lang.detector_coverage == {}
 
-# ── detect_complexity is a public contract ──────────────────────────────────
 
 def _raising_signal() -> ComplexitySignal:
     def _compute(_content, _lines, *, _filepath: str = ""):
@@ -461,7 +438,6 @@ def test_record_marks_the_scoring_dimension_reduced(
     assert "javascript" in smells["coverage_summary"]
     assert dimension_scores["Code quality"]["coverage_status"] == "reduced"
 
-# ── a clean scan stays quiet ────────────────────────────────────────────────
 
 @pytest.mark.parametrize(
     "factory",

@@ -25,12 +25,6 @@ def _render_evidence(value: object) -> str:
     return safe_display(value, limit=0)[:200]
 
 
-#: ``(detail key, label, renderer)``.  A renderer receives one payload value
-#: and must return a single line; ``None`` renders the scalar value itself.
-#: Payload prose is repository-controlled, so every branch sanitises through
-#: ``safe_display`` before any formatter-authored join.  Deliberate per-site
-#: caps (suggestion 200, review 80, previews) are applied after cleaning so a
-#: truncated payload can never leave half an escape sequence behind.
 DETAIL_DISPLAY: list[tuple[str, str, DetailFormatter | None]] = [
     ("line", "line", None),
     ("lines", "lines", lambda v: _safe_join(v, cap=5)),
@@ -104,8 +98,6 @@ def format_detail(detail: object) -> list[str]:
     for key, label, formatter in DETAIL_DISPLAY:
         value = detail.get(key)
         if key == "lines":
-            # Persisted coordinates are input: a scalar, dict, or bool must
-            # read as a list here, never reach ``_safe_join``'s ``islice``.
             value = coerce_line_numbers(value) or None
         if value is None or value == 0:
             if key == "importers" and value is not None:

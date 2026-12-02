@@ -21,8 +21,6 @@ the help instead of quietly making it false.
 
 from __future__ import annotations
 
-#: ``default_src`` -> the languages that declare it.  ``"."`` (the project root
-#: itself) is the common case and is described in prose rather than enumerated.
 SOURCE_DIR_FAMILIES: dict[str, tuple[str, ...]] = {
     "src": ("gdscript", "javascript", "luau", "rust", "typescript"),
     "lib": ("dart", "ruby"),
@@ -33,14 +31,11 @@ _FAMILY_TEXT = ", ".join(
     f"{src} for {'/'.join(langs)}" for src, langs in sorted(SOURCE_DIR_FAMILIES.items())
 )
 
-#: For ``scan``, ``detect``, ``tree``, ``zone``, ``autofix``, ``viz``.
 TARGET_PATH_HELP = (
     "Directory to scan (default: <project root>/<language source dir> — the "
     f"project root itself for most languages, and {_FAMILY_TEXT})"
 )
 
-#: ``review`` alone reuses the previous scan's scope, so a bare invocation can
-#: target a different tree than a bare ``scan`` in the same checkout.
 REVIEW_PATH_HELP = (
     "Directory to scan (default: the path the last scan used, else <project "
     "root>/<language source dir> — the project root itself for most languages)"

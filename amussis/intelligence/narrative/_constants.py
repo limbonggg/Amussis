@@ -22,20 +22,17 @@ def _refresh_detector_tools() -> None:
     DETECTOR_TOOLS.update(_detector_tools())
 
 
-# Auto-refresh when new detectors are registered at runtime.
 on_detector_registered(_refresh_detector_tools)
 
 
-# Structural sub-detectors that merge under "structural"
 STRUCTURAL_MERGE = {"large", "complexity", "gods", "concerns"}
 
-# Detector-level cascade: fixing one detector may auto-resolve issues in another.
 _DETECTOR_CASCADE = {
     "logs": ["unused"],
     "smells": ["unused"],
 }
 
-_REMINDER_DECAY_THRESHOLD = 3  # Suppress after this many occurrences
+_REMINDER_DECAY_THRESHOLD = 3
 
 _FEEDBACK_URL = "https://github.com/limbonggg/Amussis/issues"
 

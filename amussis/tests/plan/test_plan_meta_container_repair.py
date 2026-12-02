@@ -30,8 +30,6 @@ from amussis.engine._plan.sync.triage_start_policy import decide_triage_start
 from amussis.engine._plan.triage.prompt import collect_triage_input
 from amussis.engine.plan_state import load_plan, resolve_plan_load_status
 
-#: The id-list containers nested under ``epic_triage_meta`` that the raw
-#: readers hash or iterate. Mirrors ``normalize._META_ID_LISTS``.
 META_ID_LIST_KEYS = (
     "triaged_ids",
     "synthesized_ids",
@@ -40,7 +38,6 @@ META_ID_LIST_KEYS = (
     "undispositioned_issue_ids",
 )
 
-#: Shapes a hand-edited or truncated payload can leave behind.
 CORRUPT_CONTAINERS = (
     pytest.param(None, id="null"),
     pytest.param(42, id="number"),
@@ -73,11 +70,6 @@ def _load(tmp_path, payload: dict) -> dict:
     path = tmp_path / "plan.json"
     _write(path, payload)
     return load_plan(path)
-
-
-# ---------------------------------------------------------------------------
-# The normalizer repairs the container and records it
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("corrupt", CORRUPT_CONTAINERS)
@@ -126,11 +118,6 @@ def test_an_absent_id_list_key_is_not_invented() -> None:
     assert not report.changed()
 
 
-# ---------------------------------------------------------------------------
-# The load path repairs it, says so, and keeps a pre-repair copy
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("corrupt", CORRUPT_CONTAINERS)
 def test_a_corrupt_container_loads_and_the_repair_is_visible(
     tmp_path, capsys, corrupt
@@ -147,7 +134,6 @@ def test_a_corrupt_container_loads_and_the_repair_is_visible(
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
     assert "triaged_ids" in stderr
-    # The pre-repair bytes are preserved beside the plan.
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
 
 
@@ -164,11 +150,6 @@ def test_a_valid_container_loads_without_a_repair_warning(tmp_path, capsys) -> N
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::x"]
     assert "repaired" not in capsys.readouterr().err.lower()
     assert not list(tmp_path.glob("plan.json.corrupted*"))
-
-
-# ---------------------------------------------------------------------------
-# The readers that used to raise TypeError now run
-# ---------------------------------------------------------------------------
 
 
 def test_the_stale_policy_reader_survives_the_repaired_container(tmp_path) -> None:

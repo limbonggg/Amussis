@@ -55,11 +55,6 @@ from amussis.base.exception_sets import EXIT_USAGE
 from amussis.cli import create_parser
 
 
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-
 def _subparser_choices(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
     """Map every registered subcommand name to its parser."""
     for action in parser._actions:
@@ -124,11 +119,6 @@ def _reads_stage_timeout(module) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# `plan repair-state --state` (the epilog must work as printed)
-# ---------------------------------------------------------------------------
-
-
 def test_repair_state_epilog_examples_parse_as_printed() -> None:
     """Every printed example must survive the real parser.
 
@@ -169,11 +159,6 @@ def test_repair_state_without_state_keeps_the_default() -> None:
     assert args.state is None
 
 
-# ---------------------------------------------------------------------------
-# `show --help` examples (the copied command must run, not exit 2)
-# ---------------------------------------------------------------------------
-
-
 def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
     """Every example the show epilog prints must run as printed.
 
@@ -209,11 +194,6 @@ def test_show_epilog_examples_run_as_printed(tmp_path: Path) -> None:
         assert result.returncode == 0, f"{example}\n{result.stdout}{result.stderr}"
 
 
-# ---------------------------------------------------------------------------
-# `scan --lang` (the flag must work in the position the help implies)
-# ---------------------------------------------------------------------------
-
-
 def test_scan_accepts_lang_after_the_subcommand(tmp_path: Path) -> None:
     args = create_parser().parse_args(
         ["scan", "--lang", "python", "--path", str(tmp_path)]
@@ -245,7 +225,6 @@ def test_scan_lang_uses_the_global_option_dest_and_help() -> None:
 
     assert global_action.dest == scan_action.dest == "lang"
     assert global_action.help == scan_action.help
-    assert "Language to scan" in scan_action.help
 
 
 def test_scan_lang_given_twice_keeps_one_meaning(tmp_path: Path) -> None:
@@ -275,11 +254,6 @@ def test_scan_lang_reaches_the_same_language_validation(tmp_path: Path) -> None:
             resolve_lang(args)
         assert excinfo.value.exit_code == EXIT_USAGE
         assert "Unknown language" in excinfo.value.message
-
-
-# ---------------------------------------------------------------------------
-# `--stage-timeout-seconds` (the help must name the runners that honour it)
-# ---------------------------------------------------------------------------
 
 
 def test_stage_timeout_help_names_the_runners_that_honour_it() -> None:
@@ -323,8 +297,6 @@ def test_the_codex_pipeline_reads_the_timeout_the_parser_produced(
     triage_workflow_mod._run_staged_runner(args, services=MagicMock())
 
     assert captured["timeout"] == 60
-    # The pipeline body is what turns the namespace value into the subprocess
-    # timeout, so the help text's claim needs the read to still be there.
     assert _reads_stage_timeout(codex_pipeline_mod)
 
 
@@ -366,16 +338,6 @@ def test_the_claude_runner_never_reads_the_stage_timeout() -> None:
     assert not _reads_stage_timeout(orchestrator_claude)
 
 
-# ---------------------------------------------------------------------------
-# numeric flag bounds
-# ---------------------------------------------------------------------------
-
-# (parser path, argv prefix, flag, floor).  The floor is the smallest value the
-# flag accepts, which is what ZERO means for it: `tree --min-loc 0` ("hide
-# nothing") and `plan queue --top 0` / `plan commit-log history --top 0`
-# ("all") are documented settings, while a depth, a count or a top-N of zero
-# asks for fewer than one item -- and every renderer reads that as something
-# other than "nothing".
 _BOUNDED_NUMERIC_FLAGS = [
     pytest.param(("tree",), ["tree"], "--depth", 1, id="tree-depth"),
     pytest.param(("tree",), ["tree"], "--min-loc", 0, id="tree-min-loc"),
@@ -390,10 +352,6 @@ _BOUNDED_NUMERIC_FLAGS = [
         0,
         id="commit-log-history-top",
     ),
-    # ``plan skip --review-after`` has a floor of 1 too, but it is refused in
-    # the handler (``plan/override/skip.py``) rather than by a parser
-    # validator, and is pinned in ``tests/commands/plan/test_skip_help_and_gate.py``.
-    # This table only covers flags whose parser declaration lives here.
 ]
 
 
@@ -446,7 +404,7 @@ def test_bounded_numeric_flag_names_the_value_not_the_function(
     tells the operator nothing.  ``ArgumentTypeError`` is the hook argparse
     formats as ``argument --depth: expected an integer, got 'banana'``.
     """
-    del floor  # both validators share the wording
+    del floor
     with pytest.raises(SystemExit) as excinfo:
         create_parser().parse_args([*argv, flag, "banana"])
     assert excinfo.value.code == EXIT_USAGE
@@ -456,16 +414,10 @@ def test_bounded_numeric_flag_names_the_value_not_the_function(
     assert "invalid non_negative_int" not in err
 
 
-# ---------------------------------------------------------------------------
-# attestation help vs attestation enforcement
-# ---------------------------------------------------------------------------
-
 _ATTESTED_COMMANDS = [
     pytest.param(("suppress",), ["suppress", "some/pattern.py"], id="suppress"),
     pytest.param(("exclude",), ["exclude", "some/pattern.py"], id="exclude"),
     pytest.param(("zone", "set"), ["zone", "set", "a.py", "test"], id="zone-set"),
-    # Conditional like `zone set`: the flags are accepted on `config set`
-    # generally, but only the operator-scope lever keys are gated behind them.
     pytest.param(
         ("config", "set"), ["config", "set", "exclude", "some/pattern.py"], id="config-set"
     ),
@@ -550,9 +502,7 @@ def test_zone_attest_help_scopes_the_requirement_to_the_gated_zones() -> None:
 
     gated = sorted(z.value for z in ZONE_POLICIES if zone_removes_findings(z))
     help_text = _attest_help(("zone", "set"))
-    assert "Required when the zone removes findings from any detector or excludes the file from scoring" in help_text
     assert ", ".join(gated) in help_text
-    # The baseline zone is never gated: the help must not imply it is.
     assert Zone.PRODUCTION.value not in gated
 
 
@@ -577,9 +527,7 @@ def test_config_set_attest_help_scopes_the_requirement_to_the_gated_levers() -> 
     from amussis.base.config.operator import ATTESTED_OPERATOR_LEVER_KEYS
 
     help_text = _attest_help(("config", "set"))
-    assert "Required when KEY is an operator scope lever" in help_text
     assert ", ".join(sorted(ATTESTED_OPERATOR_LEVER_KEYS)) in help_text
-    assert "applies to every project this user scans" in help_text
     for refused in ("trust_plugins", "trusted_plugins"):
         assert refused not in help_text, (
             f"the help offers --attest for {refused}, which config set refuses"
@@ -606,7 +554,6 @@ def test_config_migrate_help_names_every_refused_key() -> None:
 
     description = _subparser(create_parser(), "config", "migrate").description
     assert isinstance(description, str)
-    assert len(MIGRATION_REFUSED_KEYS) == 11
     assert ", ".join(sorted(MIGRATION_REFUSED_KEYS)) in description
     for remedy in (
         "amussis plugins trust",

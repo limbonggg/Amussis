@@ -24,7 +24,6 @@ from amussis.intelligence.narrative.dimensions import (
     _analyze_dimensions,
 )
 
-# A dimension with real headroom: 30 of 400 checks failing across two detectors.
 DIM_SCORES = {
     "Code quality": {
         "score": 92.5,
@@ -133,6 +132,4 @@ def test_narrative_overall_gap_matches_the_aggregate_scores():
     )
 
     assert _analyze_debt(DIM_SCORES, {}, [])["overall_gap"] == expected
-    # A tier-weighted average (both dimensions are tier 3) would give 2.2,
-    # so this pins the pool-weighted model the overall score uses.
     assert expected != 2.2

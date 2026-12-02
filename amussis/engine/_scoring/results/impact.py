@@ -53,13 +53,6 @@ def compute_score_impact(
     detectors = coerce_mapping(dim_data).get("detectors")
     if not isinstance(detectors, dict):
         return 0.0
-    # ``channel_scoring_view`` hands the strict channel a dimension's lenient
-    # ``detectors`` when ``strict_detectors`` was never persisted (legacy state,
-    # or a carried-forward dimension whose rebuild only covers the lowest one).
-    # Strict weighted failures count findings lenient does not, so scoring those
-    # weights against the strict ``score`` fabricates a strict delta. Refuse the
-    # estimate instead: 0.0 is this function's documented "no estimate" answer,
-    # and a caller must never read it as a strict number.
     if score_key == "strict" and not isinstance(
         coerce_mapping(dim_data).get("strict_detectors"), dict
     ):
@@ -75,18 +68,7 @@ def compute_score_impact(
     if failing is None or failing <= 0:
         failing = coerce_number(coerce_mapping(det_data).get("count"))
     if failing is None or failing <= 0:
-        # No readable failing count means the average weight per failing issue
-        # is unknown, and the estimate cannot be built. Substituting ``1.0``
-        # made one issue appear to carry *every* weighted failure: a dimension
-        # at 40% over 400 checks with ``weighted_failures: 240`` and no
-        # ``failing`` reported the whole headroom, "+60.0 pts", for fixing one
-        # issue, against a true "+0.2". That is the largest number the UI can
-        # print, fabricated from the one field the payload never recorded.
-        # Same rule as the partial-entry guard below: report no estimate rather
-        # than one built from a payload that does not describe the dimension.
         return 0.0
-    # The count is a sample size, so it is truncated the way it always was; a
-    # fractional persisted value must not change the weight per issue.
     sample = float(int(failing))
     avg_weight = old_weighted / max(1.0, sample)
     new_weighted = max(0.0, old_weighted - issues_to_fix * avg_weight)
@@ -100,8 +82,6 @@ def compute_score_impact(
         det_potential = coerce_number(coerce_mapping(det_values).get("potential"))
         det_weighted = coerce_number(coerce_mapping(det_values).get("weighted_failures"))
         if det_potential is None or det_weighted is None:
-            # A partial entry cannot be scored; report no estimate instead of a
-            # delta built from a payload that does not describe the dimension.
             return 0.0
         total_potential += det_potential
         if det == detector:

@@ -44,7 +44,6 @@ def test_corrupt_container_is_repaired_reported_and_preserved(tmp_path, capsys) 
     assert not status.degraded
     assert status.plan is not None
     assert status.plan["queue_order"] == []
-    # The original bytes stay in place; a copy is preserved aside.
     assert json.loads(path.read_text())["queue_order"] == "not-a-list"
     copies = list(tmp_path.glob("plan.json.corrupted*"))
     assert len(copies) == 1
@@ -101,7 +100,6 @@ def test_non_object_cluster_values_are_dropped_and_reported(tmp_path, capsys) ->
     assert "bad" not in plan["clusters"]
     assert plan["clusters"]["good"]["issue_ids"] == ["i1"]
     assert all(isinstance(cluster, dict) for cluster in plan["clusters"].values())
-    # The original bytes stay in place; a copy is preserved aside.
     assert json.loads(path.read_text())["clusters"]["bad"] == "not-a-dict"
     copies = list(tmp_path.glob("plan.json.corrupted*"))
     assert len(copies) == 1
@@ -137,10 +135,8 @@ def test_non_object_superseded_values_are_dropped_and_reported(tmp_path, capsys)
     assert "bad" not in plan["superseded"]
     assert plan["superseded"]["good"]["original_summary"] == "gone"
     assert all(isinstance(entry, dict) for entry in plan["superseded"].values())
-    # Both readers that dereferenced the value now work.
     assert any("good" in line for line in plan_superseded_section(plan))
     assert _prune_old_superseded(plan, datetime.now(UTC)) == []
-    # The original bytes stay in place; a copy is preserved aside.
     assert json.loads(path.read_text())["superseded"]["bad"] == "junk"
     copies = list(tmp_path.glob("plan.json.corrupted*"))
     assert len(copies) == 1
@@ -193,10 +189,6 @@ def test_cluster_readers_survive_a_non_object_value(tmp_path, monkeypatch) -> No
         ops_display._load_cluster_or_raise("bad")
 
     monkeypatch.setattr(stage_policy, "observe_dimension_breakdown", lambda _t: ({}, []))
-    # The recorded reflect report is empty, so the auto-confirm refuses: a
-    # workflow-gate failure (exit 3), not a bad argument. Readers surviving the
-    # non-object cluster value is what this test pins — the refusal must be a
-    # raised gate, never a TypeError on the repaired document.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         stage_policy.auto_confirm_reflect_for_organize(
             args=SimpleNamespace(),
@@ -255,7 +247,6 @@ def test_user_modified_cluster_with_corrupt_issue_ids_is_preserved(
 
     assert changes == 0
     assert "mine" in plan["clusters"]
-    # The preservation is warned, not silent.
     assert "issue_ids" in caplog.text and "corrupt" in caplog.text
 
 
@@ -361,7 +352,6 @@ def test_a_pathologically_nested_plan_degrades_instead_of_crashing(
     assert status.degraded is True
     assert status.recovery == "fresh_start"
     assert status.error_kind == "RecursionError"
-    # The fresh start is a usable plan, so downstream commands keep working.
     assert status.plan is not None
     assert status.plan["queue_order"] == []
     assert "degraded" in capsys.readouterr().err.lower()
@@ -399,14 +389,8 @@ def test_unusable_protection_record_in_a_failing_payload_keeps_the_gate_closed(
     assert state.ids == frozenset()
     assert state.corrupt is True
     if isinstance(meta, dict):
-        # Carried verbatim under the canonical key: the unusable value itself
-        # is what the gate reads, and it is still on disk to be repaired.
         assert plan["epic_triage_meta"] == meta
     else:
-        # Normalisation already replaced the non-dict meta with ``{}`` plus the
-        # top-level marker, and the salvage reads the normalized payload — so
-        # the marker is the surviving evidence, exactly as in a non-degraded
-        # load of the same document.
         assert plan["epic_triage_meta_corrupt"] == type(meta).__name__
 
     from amussis.base.exception_sets import PlanGateBlockedError
@@ -529,8 +513,6 @@ def test_non_string_id_entries_are_dropped_instead_of_crashing_the_load(
     stderr = capsys.readouterr().err
     assert "queue_order" in stderr and "deferred" in stderr
 
-    # The amplifier: a state load next to that plan used to raise the same
-    # TypeError out of ``_saved_plan_load_status``.
     state_path = tmp_path / "state-typescript.json"
     _write(state_path, empty_state())
     loaded = load_state(state_path)
@@ -572,12 +554,10 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     assert plan["epic_triage_meta"]["active_triage_issue_ids"] == []
     assert plan["epic_triage_meta"]["dismissed_ids"] == []
     assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == []
-    # The reader that used to raise now runs.
     assert isinstance(compute_new_issue_ids(plan, empty_state()), set)
     stderr = capsys.readouterr().err
     assert "triaged_ids" in stderr
 
-    # A mixed protection record still fails closed rather than being filtered.
     guarded = tmp_path / "plan.json"
     _write(
         guarded,
@@ -647,7 +627,6 @@ def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> N
 
     steps = plan["clusters"]["c"]["action_steps"]
     assert steps == [{"title": "kept"}, {"title": "legacy text"}]
-    # The crash class itself: every remaining step is addressable.
     assert all(step.get("title") for step in steps)
     assert "action_steps" in capsys.readouterr().err
 
@@ -663,19 +642,15 @@ def test_unreadable_version_field_does_not_kill_the_load(tmp_path, capsys) -> No
     """
     path = tmp_path / "plan.json"
 
-    # Spelled-out numbers are the value they spell -- no warning, no upgrade.
     _write(path, {"version": "8", "queue_order": ["a"]})
     plan = load_plan(path)
     assert plan["version"] == 8
     assert "Warning" not in capsys.readouterr().err
 
-    # A version from the future still warns, even written as a string: reading
-    # it as v1 would silently downgrade a file this build does not understand.
     _write(path, {"version": "99", "queue_order": ["a"]})
     assert load_plan(path)["version"] == 8
     assert "99" in capsys.readouterr().err
 
-    # Unreadable: say so, then upgrade. Silently assuming v1 is the hazard.
     _write(path, {"version": None, "queue_order": ["a"]})
     plan = load_plan(path)
     assert plan["version"] == 8
@@ -698,16 +673,12 @@ def test_newer_plan_warns_at_load_and_refuses_to_save(tmp_path, capsys) -> None:
 
     plan = load_plan(path)
 
-    # In memory the document is still normalised (read-only semantics — the
-    # operator can inspect it), and the file on disk is untouched.
     assert plan["version"] == PLAN_VERSION
     assert "99" in capsys.readouterr().err
     assert json.loads(path.read_text())["version"] == 99
 
     with pytest.raises(ValueError, match="newer amussis version"):
         save_plan(plan, path)
-    # The refusal happened before any write: declared version and unknown
-    # fields are still exactly what the operator's newer tool wrote.
     on_disk = json.loads(path.read_text())
     assert on_disk["version"] == 99
     assert on_disk["future_field"] == {"kept": True}
@@ -733,8 +704,6 @@ def test_save_plan_never_serializes_the_runtime_marker() -> None:
     on_disk = json.loads(serialized)
     assert "_forward_incompatible" not in on_disk
     assert on_disk["version"] == PLAN_VERSION
-    # The caller's document keeps its marker: the in-memory verdict is not
-    # erased by a write.
     assert plan["_forward_incompatible"] == 99
 
 
@@ -756,11 +725,9 @@ def test_stale_marker_on_a_current_plan_is_refused_not_silently_stripped(tmp_pat
 
     with pytest.raises(ValueError, match="file declared version 12"):
         save_plan(plan, path)
-    # Nothing was written, and the caller's document is untouched.
     assert not path.exists()
     assert plan["_forward_incompatible"] == 12
 
-    # The explicit release: the operator (or caller) takes responsibility.
     del plan["_forward_incompatible"]
     save_plan(plan, path)
     assert json.loads(path.read_text())["version"] == PLAN_VERSION

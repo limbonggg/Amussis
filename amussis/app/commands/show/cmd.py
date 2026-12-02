@@ -118,10 +118,6 @@ def _active_plan_or_none() -> dict | None:
 
 def cmd_show(args: argparse.Namespace) -> None:
     """Show all issues for a file, directory, detector, or pattern."""
-    # Validate the invocation before touching state or printing diagnostics:
-    # a missing pattern is a usage error in every environment, and nothing may
-    # reach stdout ahead of it (the skill/config/guardrail warnings below print
-    # there, and check_skill_version scans the user's global skill installs).
     pattern, status_filter, scope = resolve_show_scope(args)
 
     runtime = command_runtime(args)
@@ -139,8 +135,6 @@ def cmd_show(args: argparse.Namespace) -> None:
     if config_warning:
         emit_warning(config_warning)
 
-    # With ``--output`` the payload goes to a file and stdout stays empty, so
-    # the advisory belongs on stderr, like the diagnostics above it.
     print_triage_guardrail_info(
         state=state, stream=sys.stderr if opts.output_file else None
     )

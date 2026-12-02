@@ -12,15 +12,11 @@ from amussis.languages._framework.treesitter.analysis.unused_imports import (
 from amussis.languages._framework.treesitter.imports.graph import ts_build_dep_graph
 from amussis.languages._framework.treesitter.specs.compiled import DART_SPEC
 
-# A module-scope ``importorskip`` hid these tests behind a collection skip; a
-# per-test skip keeps them counted and names the missing package.
 pytestmark = [
     pytest.mark.skipif(
         not is_available(),
         reason="tree_sitter_language_pack not installed (grammars come from the pack, not tree_sitter)",
     ),
-    # The parse cache confines reads to the project root; the fixture tree is
-    # that root here, exactly as it is for a real scan.
     pytest.mark.usefixtures("set_project_root"),
 ]
 
@@ -65,8 +61,6 @@ def test_dart_unused_imports_require_native_semantic_analysis(tmp_path, source) 
         "extension StringTools on String { int customLength() => length; }\n"
     )
 
-    # The analyzer declines Dart outright, so the population is 0 — not a clean
-    # check per file. ``potentials`` stays empty downstream for the same reason.
     assert detect_unused_imports([str(path)], DART_SPEC) == ([], 0)
 
 

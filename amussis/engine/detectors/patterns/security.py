@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-# Secret format patterns (high-confidence format-based detection).
 SECRET_FORMAT_PATTERNS: list[tuple[str, re.Pattern[str], str, str]] = [
     (
         "AWS access key",
@@ -50,7 +49,6 @@ SECRET_FORMAT_PATTERNS: list[tuple[str, re.Pattern[str], str, str]] = [
     ),
 ]
 
-# Secret variable-name + literal patterns.
 SECRET_NAME_RE = re.compile(
     r"""(?:^|[\s,;(])          # start of line or delimiter
     (?:const|let|var|export)?  # optional JS/TS keyword
@@ -89,7 +87,6 @@ PLACEHOLDER_VALUES = {
 
 PLACEHOLDER_PREFIXES = ("your-", "your_", "<", "${", "{{")
 
-# Environment lookups are not hardcoded secrets.
 ENV_LOOKUPS = (
     "os.environ",
     "os.getenv",
@@ -97,7 +94,6 @@ ENV_LOOKUPS = (
     "import.meta.env",
     "os.environ.get(",
     "os.environ[",
-    # PHP
     "env(",
     "getenv(",
     "$_ENV[",
@@ -105,7 +101,6 @@ ENV_LOOKUPS = (
     "config(",
 )
 
-# Insecure random usage near security-sensitive contexts.
 RANDOM_CALLS = re.compile(
     r"(?:Math\.random|random\.random|random\.randint"
     r"|(?<!\w)rand|(?<!\w)mt_rand|(?<!\w)array_rand)\s*\("
@@ -114,7 +109,6 @@ SECURITY_CONTEXT_WORDS = re.compile(
     r"(?i)(?:token|key|nonce|session|salt|secret|password|otp|csrf|auth)",
 )
 
-# Weak crypto / TLS configuration patterns.
 WEAK_CRYPTO_PATTERNS: list[tuple[re.Pattern[str], str, str, str]] = [
     (
         re.compile(r"verify\s*=\s*False"),
@@ -142,7 +136,6 @@ WEAK_CRYPTO_PATTERNS: list[tuple[re.Pattern[str], str, str, str]] = [
     ),
 ]
 
-# Sensitive values leaking into log calls.
 LOG_CALLS = re.compile(
     r"(?:console\.(?:log|warn|error|info|debug)|"
     r"log(?:ger)?\.(?:info|debug|warning|error|critical)|"
@@ -179,11 +172,8 @@ def is_env_lookup(line: str) -> bool:
     return any(lookup in line for lookup in ENV_LOOKUPS)
 
 
-# Field-name pattern: lowercase words joined by underscores.
-# e.g. "token_usage", "transition_token", "some_config_key"
 _FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
 
-# Non-alphanumeric separators that indicate a label/prefix, not a secret.
 _HAS_LABEL_SEPARATORS_RE = re.compile(r"[@:/\s]")
 
 
@@ -198,18 +188,12 @@ def _looks_like_non_secret_value(value: str) -> bool:
     if not stripped:
         return True
 
-    # Pure field-name pattern: lowercase words joined by underscores.
-    # e.g. "token_usage", "transition_token"
     if _FIELD_NAME_RE.match(stripped):
         return True
 
-    # Contains spaces — likely a sentinel/label, not a secret.
-    # e.g. " flow ticket_flow start "
     if " " in stripped:
         return True
 
-    # Contains label-like separators (@, :, /) and is all lowercase.
-    # e.g. "agent_workspace@", "redis://localhost"
     if _HAS_LABEL_SEPARATORS_RE.search(stripped) and stripped == stripped.lower():
         return True
 
@@ -225,7 +209,6 @@ def is_placeholder(value: str) -> bool:
         return True
     if len(value) < 8:
         return True
-    # Heuristic: non-secret-looking values (field names, identifiers, etc.)
     if _looks_like_non_secret_value(value):
         return True
     return False

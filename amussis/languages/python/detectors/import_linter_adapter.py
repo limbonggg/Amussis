@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from amussis.base.discovery.paths import is_within
 from amussis.base.output.terminal import (
     safe_block,
     safe_display,
@@ -65,17 +66,8 @@ logger = logging.getLogger(__name__)
 _IMPORT_LINTER_TIMEOUT_SECONDS = 60
 _DETAIL_LIMIT = 160
 
-# Rich renders the report at the console width and wraps mid-token, which would
-# split a module path across lines. A wide COLUMNS keeps one import per line.
 _IMPORT_LINTER_COLUMNS = "10000"
 
-#: Contract types shipped with import-linter itself. Anything else in a
-#: contract's ``type`` — or any ``contract_types`` registration, which can
-#: also *replace* a builtin name — makes the tool ``import_module`` a
-#: repository-controlled module *before* its issubclass check. Measured on
-#: import-linter 2.17 (``cli.py:248`` prepends the cwd to ``sys.path``,
-#: ``application/use_cases.py:696`` imports): keep in sync with that file's
-#: ``_get_built_in_contract_types``.
 _BUILTIN_CONTRACT_TYPES = frozenset({
     "forbidden",
     "layers",
@@ -85,20 +77,12 @@ _BUILTIN_CONTRACT_TYPES = frozenset({
     "acyclic_siblings",
 })
 
-#: Module names the interpreter imports from ``sys.path`` at startup. The
-#: scanned tree is appended to ``sys.path`` only *after* startup (see
-#: ``_staging_hook_source``), so these are inert by construction; refusing
-#: them anyway is the backstop if that ordering ever regresses.
 _STARTUP_HOOK_MODULES = ("sitecustomize", "usercustomize")
 
-#: Prefix for the operator-owned staging directory each run executes in.
 _STAGING_PREFIX = "amussis-import-linter-"
 
-#: Name of the generated startup hook inside the staging directory.
 _SITE_HOOK_FILENAME = "sitecustomize.py"
 
-#: What a completed run still exposes. Carried on
-#: ``ImportLinterResult.residual_risks`` whenever the tool executed.
 _RESIDUAL_RISKS = (
     "grimp walks package directories with followlinks=True (read-only: "
     "outside-tree modules may appear in the graph; a symlink loop surfaces "
@@ -107,7 +91,6 @@ _RESIDUAL_RISKS = (
     "resolves to the installed copy rather than the scanned tree",
 )
 
-#: Remediation per ``refused_*`` coverage reason.
 _REFUSED_REMEDIATIONS = {
     "refused_custom_contract": (
         "Remove `contract_types` and custom contract `type` values from the "
@@ -130,33 +113,16 @@ _REFUSED_REMEDIATIONS = {
     ),
 }
 
-# Rich styles headings and errors; a caller with a forced terminal (FORCE_COLOR,
-# a pty-capturing harness) would otherwise feed escape codes into the parser.
-# Captured output is parsed only after ``strip_terminal_controls`` has removed
-# the whole escape class (a CSI-only strip left OSC, charset selection, DEL,
-# C1 and bidi bytes to ride into persisted entries); ``safe_block`` then
-# neutralises anything else invisible, for text this module stores.
 
-# Heading underline: `-------` (import-linter's level-2/level-3 rules).
 _RULE_RE = re.compile(r"^-{3,}$")
 
-# Report section titles that are underlined like a contract name but are not one.
 _NON_CONTRACT_HEADINGS = frozenset({"Contracts", "Broken contracts"})
 
-# Legacy (import-linter 1.x) marker naming the contract.
 _BROKEN_CONTRACT_RE = re.compile(r"Broken contract '([^']+)'")
 
-# Legacy (import-linter 1.x) violation body, indented under that marker and
-# carrying no line number:
-#   "    foo.engine.a imports foo.languages.b"
-#   "    foo.engine.a -> foo.languages.b"
 _LEGACY_IMPORTS_RE = re.compile(r"^\s+(\S+)\s+imports\s+(\S+)\s*$")
 _LEGACY_ARROW_RE = re.compile(r"^\s+(\S+)\s+->\s+(\S+)\s*$")
 
-# One hop of a broken chain, as import-linter 2.x renders it:
-#   "-   pkg.engine.core -> pkg.ui (l.1)"          first hop of a chain
-#   "    pkg.engine.core -> pkg.ui (l.1, l.4)"     later hop / multiple lines
-#   "  & pkg.engine.core -> pkg.ui (l.?)"          collapsed chain
 _VIOLATION_HOP_RE = re.compile(
     r"^\s*(?:[-&]\s+)?"
     r"(?P<importer>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
@@ -165,23 +131,12 @@ _VIOLATION_HOP_RE = re.compile(
     r"\s+\((?P<lines>l\.[^)]*)\)\s*$"
 )
 
-# A chain's first link when the chain has several heads: the line names only
-# the importer, so the target comes from the enclosing "X is not allowed to
-# import Y:" header.
-#
-# Only the leading "- " form qualifies. import-linter also renders bare
-# "& <module> (l.N)" lines (contracts/_common.py `_render_direct_import`): for
-# extra heads and, critically, for extra *tails* — modules the chain imports
-# *into*, including the forbidden target itself. Mapping those to
-# "<module> -> <current target>" invents hops, and a tail equal to the target
-# becomes a `pkg.ui -> pkg.ui` self-loop shipped as an open issue.
 _VIOLATION_IMPORTER_ONLY_RE = re.compile(
     r"^\s*-\s+"
     r"(?P<importer>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)"
     r"\s+\((?P<lines>l\.[^)]*)\)\s*$"
 )
 
-# "pkg.engine is not allowed to import pkg.ui:" — the broken contract's pair.
 _FORBIDDEN_HEADER_RE = re.compile(
     r"^(?P<downstream>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*) is not allowed to import "
     r"(?P<upstream>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):\s*$"
@@ -258,13 +213,10 @@ def _find_importlinter_root(path: Path) -> Path | None:
     for directory in [candidate, *candidate.parents]:
         if _directory_has_importlinter_config(directory):
             return directory
-        # Stop at project root boundaries
         if (directory / ".git").exists() or directory.parent == directory:
             break
     return None
 
-#: Where a root package's code may live, in resolution order. ``src`` covers the
-#: common src-layout where ``root_packages = pkg`` maps to ``src/pkg/``.
 _PACKAGE_ROOTS = ("", "src")
 
 def _module_to_file(module: str, config_dir: Path | None = None) -> str:
@@ -292,16 +244,7 @@ def _module_to_file(module: str, config_dir: Path | None = None) -> str:
             as_package = base / module_path / "__init__.py"
             if as_package.is_file():
                 return str(as_package.resolve())
-    # Unresolvable name: keep a plausible path rather than dropping the finding.
     return f"{module_path}.py"
-
-def _is_within(path: Path, root: Path) -> bool:
-    """Whether ``path`` is ``root`` or a directory below it (both resolved)."""
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
 
 
 def _resolve_import_linter_command(scan_root: Path) -> str | None:
@@ -328,12 +271,10 @@ def _resolve_import_linter_command(scan_root: Path) -> str | None:
             resolved_entry = candidate.resolve()
         except OSError:
             continue
-        if _is_within(resolved_entry, root):
+        if is_within(resolved_entry, root):
             continue
         entries.append(str(candidate))
     if not entries:
-        # Never call which() with an empty path: it would fall back to a
-        # cwd-relative lookup, which is exactly the arm being closed.
         return None
     found = shutil.which("lint-imports", path=os.pathsep.join(entries))
     if found is None:
@@ -342,7 +283,7 @@ def _resolve_import_linter_command(scan_root: Path) -> str | None:
         resolved_tool = Path(found).resolve()
     except OSError:
         return None
-    if _is_within(resolved_tool, root):
+    if is_within(resolved_tool, root):
         return None
     return str(resolved_tool)
 
@@ -361,7 +302,7 @@ def _lint_imports_blocked_inside_scan_root(scan_root: Path) -> bool:
     if found is None:
         return False
     try:
-        return _is_within(Path(found).resolve(), root)
+        return is_within(Path(found).resolve(), root)
     except OSError:
         return False
 
@@ -461,8 +402,6 @@ def _toml_config_hazard(text: str, filename: str) -> tuple[str, str] | None:
     section = tool.get("importlinter")
     if not isinstance(section, dict) or not section:
         return None
-    # Any truthy `contract_types` — string, list, or table — reaches the
-    # tool's import loop; only the empty value iterates zero times.
     if section.get("contract_types"):
         return (
             "refused_custom_contract",
@@ -545,7 +484,7 @@ def _refusal_cause(
             continue
         raw = _read_config_bytes(candidate)
         if raw is None:
-            continue  # Unreadable sibling: the tool only sees the staged copy.
+            continue
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -582,9 +521,6 @@ class ImportLinterRunStatus:
     state: ImportLinterRunState
     detail: str = ""
     tool: str = "import-linter"
-    # Machine-readable coverage reason for a ``refused`` run (``refused_*``).
-    # Only ``refused`` sets it; every other state maps to its reason in
-    # ``coverage()`` directly.
     reason: str = ""
 
     @property
@@ -692,8 +628,6 @@ class ImportLinterResult:
 
     entries: list[dict]
     status: ImportLinterRunStatus
-    # What the run still exposed (see ``_RESIDUAL_RISKS``). Populated only
-    # when the tool executed; empty for every non-run outcome.
     residual_risks: tuple[str, ...] = ()
 
 def _first_line_number(lines_field: str) -> int:
@@ -744,10 +678,7 @@ def _is_contract_heading(lines: list[str], index: int) -> bool:
     if index + 1 >= len(lines) or not _RULE_RE.match(lines[index + 1].strip()):
         return False
     if index > 0 and _RULE_RE.match(lines[index - 1].strip()):
-        return False  # overline+underline: a section heading, not a contract
-    # Summary lines that never name a contract. Matching the section titles
-    # exactly (not a prefix) keeps a contract legitimately named
-    # "Contracts cannot import X" from being swallowed as a heading.
+        return False
     if text in _NON_CONTRACT_HEADINGS or text.startswith("Analyzed "):
         return False
     if text.endswith((" BROKEN", " KEPT")):
@@ -770,11 +701,6 @@ def _parse_violations(output: str, config_dir: Path | None = None) -> list[dict]
     driven by whichever marker appears so a hybrid capture still parses. Every
     hop is reported because each names a distinct offending file.
     """
-    # Split the raw capture first: line breaks are structure, and doing it
-    # after the strip would let ``splitlines`` treat a surviving C1 (``\x85``)
-    # as one. Each line is then stripped of the whole terminal-control class so
-    # the report's own decoration cannot hide or corrupt a token, and
-    # neutralised so nothing invisible can reach an entry built from it.
     lines = [
         safe_block(strip_terminal_controls(raw)).rstrip()
         for raw in output.splitlines()
@@ -834,8 +760,6 @@ def _parse_violations(output: str, config_dir: Path | None = None) -> list[dict]
             )
             continue
 
-        # Legacy body lines are only meaningful under a contract we have seen;
-        # a stray "x imports y" elsewhere in the report is not a violation.
         if legacy_body and contract:
             legacy_pair = _LEGACY_IMPORTS_RE.match(line) or _LEGACY_ARROW_RE.match(line)
             if legacy_pair:
@@ -872,12 +796,9 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
 
     config_file = _select_config_file(config_dir)
     if config_file is None:
-        # Unreachable: the directory qualified via one of these files.
         logger.debug("import-linter: config vanished between discovery and read")
         return ImportLinterResult([], ImportLinterRunStatus("no_config"))
 
-    # The single read whose bytes are both validated and staged: validating
-    # one read while the tool parses another would leave a mutation gap.
     config_bytes = _read_config_bytes(config_file)
     if config_bytes is None:
         return ImportLinterResult(
@@ -940,9 +861,6 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
                 ),
             )
 
-        # import-linter renders through rich, which wraps at the console width
-        # and will split a long module path across two lines, hiding the
-        # violation.
         env = {**os.environ, "COLUMNS": _IMPORT_LINTER_COLUMNS}
         existing_pythonpath = os.environ.get("PYTHONPATH", "")
         env["PYTHONPATH"] = str(stage_dir) + (
@@ -987,8 +905,6 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
     output = result.stdout + result.stderr
     entries = _parse_violations(output, config_dir)
     if entries:
-        # A non-zero exit with parsed violations is a successful check that
-        # found breaks; that is the detector working, not failing.
         return ImportLinterResult(
             entries, ImportLinterRunStatus("ran"), _RESIDUAL_RISKS
         )

@@ -24,11 +24,6 @@ class TestConstants:
         assert "d3" in D3_CDN_URL
 
 
-# ===========================================================================
-# load_cmd_context
-# ===========================================================================
-
-
 class TestLoadCmdContext:
     def test_uses_preloaded_state_when_available(self, monkeypatch):
         sentinel_state = {"issues": {"x": 1}}
@@ -74,7 +69,7 @@ class TestLoadCmdContext:
             lang=None,
             runtime=CommandRuntime(
                 config={},
-                state=None,  # force fallback load via state_path
+                state=None,
                 state_path=sentinel_path,
             ),
         )

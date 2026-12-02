@@ -38,7 +38,7 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
     save_plan(empty_plan(), plan_path)
     monkeypatch.setattr(reconcile_mod, "_PLAN_LOCK_TIMEOUT", 0.2)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: tmp_path / "progression.jsonl",
     )
 
@@ -47,7 +47,6 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
             reconcile_mod.reconcile_plan_post_scan(_runtime(tmp_path))
     assert excinfo.value.exit_code == EXIT_FAILURE
 
-    # A failed acquisition must not strand the lock for the next invocation.
     with plan_lock(plan_path, timeout=1.0):
         pass
 
@@ -89,9 +88,6 @@ def test_the_lock_path_follows_the_state_file(tmp_path: Path) -> None:
     assert reconcile_mod._plan_path_for_runtime(_runtime(nested)) == expected
     assert reconcile_mod._plan_path_for_runtime(SimpleNamespace(state_path=None)) is None
 
-# ---------------------------------------------------------------------------
-# An unusable lock file is a CLI error, not a traceback
-# ---------------------------------------------------------------------------
 
 def test_an_unopenable_plan_lock_fails_the_reconcile_with_the_lock_path(
     tmp_path: Path,
@@ -115,10 +111,6 @@ def test_an_unopenable_plan_lock_fails_the_reconcile_with_the_lock_path(
     assert excinfo.value.exit_code == EXIT_FAILURE
     assert str(lock_path) in message, message
     assert "delete it" in message, message
-    # The root cause survives so the report is not a lossy restatement. The
-    # class is platform-specific -- POSIX gives EISDIR/``IsADirectoryError``,
-    # Windows gives EACCES/``PermissionError`` for a directory -- so pin the
-    # contract: an ``OSError`` that is not lock contention.
     assert isinstance(excinfo.value.__cause__, OSError)
     assert not isinstance(excinfo.value.__cause__, TimeoutError)
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -10,6 +9,12 @@ from amussis.base.discovery.file_paths import resolve_path
 
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
+    collapse_body_lines,
+    iter_param_tokens,
+    make_function_info,
+)
 
 GDSCRIPT_FILE_EXCLUSIONS = [
     ".godot",
@@ -33,10 +38,7 @@ def find_gdscript_files(path: Path | str) -> list[str]:
 
 def _extract_params(raw_params: str) -> list[str]:
     names: list[str] = []
-    for chunk in raw_params.split(","):
-        token = chunk.strip().split("=")[0].strip()
-        if not token:
-            continue
+    for token in iter_param_tokens(raw_params):
         token = token.split(":")[0].strip()
         if token and re.fullmatch(r"[A-Za-z_]\w*", token):
             names.append(token)
@@ -44,9 +46,7 @@ def _extract_params(raw_params: str) -> list[str]:
 
 
 def _normalize_body(body: str) -> str:
-    stripped = _COMMENT_RE.sub("", body)
-    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
-    return "\n".join(lines)
+    return collapse_body_lines(_COMMENT_RE.sub("", body))
 
 
 def _block_end_line(lines: list[str], start_index: int, base_indent: int) -> int:
@@ -82,20 +82,15 @@ def extract_gdscript_functions(filepath: str) -> list[FunctionInfo]:
         end_line = end_index + 1
         body = "\n".join(lines[start_index : end_index + 1])
         normalized = _normalize_body(body)
-        body_hash = hashlib.md5(
-            normalized.encode("utf-8"),
-            usedforsecurity=False,
-        ).hexdigest()[:12]
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=name,
                 file=resolve_path(filepath),
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=body_hash,
+                body_hash=body_digest(normalized, size=12),
                 params=params,
             )
         )

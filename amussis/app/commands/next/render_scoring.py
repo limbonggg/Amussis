@@ -55,28 +55,12 @@ def render_dimension_context(
     )
     if dimension is None or not isinstance(dimension_score, dict) or not dimension_score:
         return
-    # ``dimension_scores`` is persisted input: ``f"{score:.1f}"`` raised
-    # ``ValueError`` for a string and ``TypeError`` for ``null``, and a
-    # ``{"score": 500}`` printed a 500% dimension. Reading through the same
-    # helpers as every other table keeps one answer per value; an absent key is
-    # simply unknown here rather than a ``KeyError``.
     score_val = coerce_percent(dimension_score.get("score"))
-    # Absent ``strict`` takes the stored convention (the health score); a
-    # present-but-corrupt one stays unknown instead of borrowing the other
-    # channel's number.
     strict_val = coerce_percent(
         dimension_score.get("strict", dimension_score.get("score"))
     )
     failing = format_count_cell(dimension_score.get("failing"))
     checks = format_count_cell(dimension_score.get("checks"))
-    # The trailing count is the health channel's, matching the unlabelled
-    # percentage in front of it — but it sits right after a *labelled* strict
-    # percentage, so when the two channels disagree about how much work is left
-    # the count reads as the strict one. Two open plus three wontfixed findings
-    # printed "80.0% (strict: 50.0%) (2 of 10 checks failing)": the strict view
-    # has five failing checks, so the count understated the work in the channel
-    # the user tracks. Name the channel whenever the numbers differ, using the
-    # same "health view" wording as ``status``'s focus line.
     lenient_count = coerce_count(dimension_score.get("failing"))
     strict_count = coerce_count(dimension_score.get("strict_failing"))
     view_str = ""
@@ -124,11 +108,6 @@ def render_detector_impact_estimate(
         )
         if dimension is None or not isinstance(dimension_score, dict):
             return
-        # ``failing`` is persisted input. A stored string raised ``TypeError`` on
-        # the comparison and a ``NaN`` passed ``<= 1`` (every comparison with
-        # ``NaN`` is false), so the count reached the estimator as
-        # ``issues_to_fix`` and ``max(0.0, nan)`` turned it into "fix
-        # everything". An unreadable count is not evidence of work.
         issues = coerce_count(dimension_score.get("failing"))
         if issues is None or issues <= 1:
             return
@@ -234,12 +213,6 @@ def render_item_explain(
             get_dimension_for_detector_fn=get_dimension_for_detector_fn,
         )
         if dimension is not None and isinstance(ds, dict):
-            # ``ds`` is persisted input. ``ds["score"]`` raised ``KeyError`` when
-            # the field was absent and ``f"{None:.1f}"`` raised ``TypeError``
-            # when it was null — inside ``--explain``, the command a user runs
-            # *because* something looked wrong. A carried dimension drops an
-            # unreadable count, and ``ds.get("failing", 0)`` turned that
-            # absence into a confident "0 open issues".
             ds_score = format_percent_cell(ds.get("score"), width=0)
             ds_failing = format_count_cell(ds.get("failing"))
             parts.append(

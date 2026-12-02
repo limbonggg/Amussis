@@ -70,10 +70,8 @@ def test_migrate_from_state_files_migrates_project_keys_and_refuses_operator_key
         save_config_fn=_save_config,
     )
 
-    # Operator-scoped keys are refused, never merged.
     assert "ignore" not in result
     assert "exclude" not in result
-    # Project-scoped keys still migrate; unknown keys are dropped.
     assert result["review_max_age_days"] == 14
     assert "unknown_key" not in result
     assert captured and captured[0][1] == config_path

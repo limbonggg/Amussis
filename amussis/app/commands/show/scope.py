@@ -24,11 +24,11 @@ from amussis.engine._work_queue.ranking import build_issue_items
 class ResolvedEntity:
     """Classifies what the user's show pattern refers to."""
 
-    kind: str  # "dimension", "special_view", "file_or_pattern"
-    pattern: str  # Original user pattern
-    display_name: str  # Human-readable label
-    detectors: tuple[str, ...] = ()  # Detector names (for dimension kind)
-    is_subjective: bool = False  # Whether this is a subjective dimension
+    kind: str
+    pattern: str
+    display_name: str
+    detectors: tuple[str, ...] = ()
+    is_subjective: bool = False
 
 
 def _resolve_special_view(pattern: str, lowered: str) -> ResolvedEntity | None:
@@ -98,22 +98,18 @@ def resolve_entity(pattern: str, state: StateModel) -> ResolvedEntity:
     """
     lowered = pattern.strip().lower().replace(" ", "_")
 
-    # 1. Special views
     special_view = _resolve_special_view(pattern, lowered)
     if special_view is not None:
         return special_view
 
-    # 2. Mechanical dimension (via DIMENSIONS list)
     mechanical = _resolve_mechanical_dimension(pattern, lowered)
     if mechanical is not None:
         return mechanical
 
-    # 3. Subjective dimension (via DISPLAY_NAMES or dimension_scores)
     subjective = _resolve_subjective_dimension(pattern, lowered, state)
     if subjective is not None:
         return subjective
 
-    # 4. Everything else
     return ResolvedEntity(
         kind="file_or_pattern",
         pattern=pattern,
@@ -127,15 +123,12 @@ def _build_dimension_lookup() -> dict[str, list[str]]:
     for dim in DIMENSIONS:
         detectors = list(dim.detectors) if hasattr(dim, "detectors") else []
         lookup[dim.name.lower()] = detectors
-        # Also index by underscore key: "file_health" -> detectors
         key = dim.name.lower().replace(" ", "_")
         if key not in lookup:
             lookup[key] = detectors
-    # Also add DISPLAY_NAMES reverse lookup (e.g. "abstraction_fit" -> "Abstraction Fit")
     for key, display in DISPLAY_NAMES.items():
         normalized_key = key.lower().replace(" ", "_")
         normalized_display = display.lower()
-        # Find which dimension this belongs to via get_dimension_for_detector or direct name match
         for dim in DIMENSIONS:
             dim_lower = dim.name.lower()
             if normalized_display == dim_lower or normalized_key == dim_lower.replace(" ", "_"):

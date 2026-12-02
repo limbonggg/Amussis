@@ -24,10 +24,6 @@ from amussis.state import (
     merge_scan as _merge_scan,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def merge_scan(state, current_issues, *args, **kwargs):
     options = kwargs.pop("options", None)
@@ -76,11 +72,6 @@ def _make_raw_issue(
     return f
 
 
-# ---------------------------------------------------------------------------
-# apply_issue_noise_budget
-# ---------------------------------------------------------------------------
-
-
 class TestApplyIssueNoiseBudget:
     def test_budget_zero_keeps_all(self):
         issues = [
@@ -127,11 +118,6 @@ class TestApplyIssueNoiseBudget:
         assert detectors.count("unused") == 2
         assert detectors.count("smells") == 1
         assert hidden == {"smells": 1, "unused": 1}
-
-
-# ---------------------------------------------------------------------------
-# resolve_issue_noise_budget
-# ---------------------------------------------------------------------------
 
 
 class TestResolveIssueNoiseBudget:
@@ -186,11 +172,6 @@ class TestResolveIssueNoiseSettings:
         assert "issue_noise_global_budget" in warning
 
 
-# ---------------------------------------------------------------------------
-# make_issue
-# ---------------------------------------------------------------------------
-
-
 class TestMakeIssue:
     """make_issue creates a normalised issue dict with a stable ID."""
 
@@ -243,18 +224,13 @@ class TestMakeIssue:
         assert f["origin"] == SCAN_ORIGIN
 
 
-# ---------------------------------------------------------------------------
-# _empty_state
-# ---------------------------------------------------------------------------
-
-
 class TestEmptyState:
     def test_structure(self):
         s = empty_state()
         assert s["version"] == CURRENT_VERSION
         assert s["last_scan"] is None
         assert s["scan_count"] == 0
-        assert "config" not in s  # config moved to config.json
+        assert "config" not in s
         assert s["overall_score"] == 0
         assert s["objective_score"] == 0
         assert s["strict_score"] == 0
@@ -262,11 +238,6 @@ class TestEmptyState:
         assert s["issues"] == {}
         assert s["subjective_integrity"] == {}
         assert "created" in s
-
-
-# ---------------------------------------------------------------------------
-# load_state
-# ---------------------------------------------------------------------------
 
 
 class TestLoadState:
@@ -285,7 +256,6 @@ class TestLoadState:
 
     def test_legacy_payload_gets_normalized(self, tmp_path):
         p = tmp_path / "state.json"
-        # Legacy/minimal state payload with missing keys.
         p.write_text(
             json.dumps({"version": 1, "issues": {"x": {"id": "x", "tier": 3}}})
         )
@@ -341,11 +311,6 @@ class TestLoadState:
         assert s["issues"] == {}
 
 
-# ---------------------------------------------------------------------------
-# save_state
-# ---------------------------------------------------------------------------
-
-
 class TestSaveState:
     def test_creates_file_and_writes_valid_json(self, tmp_path):
         p = tmp_path / "sub" / "state.json"
@@ -359,20 +324,16 @@ class TestSaveState:
 
     def test_creates_backup_of_previous(self, tmp_path):
         p = tmp_path / "state.json"
-        # First save
         st = empty_state()
         save_state(st, p)
         original_content = p.read_text()
 
-        # Second save with different data
         st["scan_count"] = 42
         save_state(st, p)
 
         backup = tmp_path / "state.json.bak"
         assert backup.exists()
         backup_data = json.loads(backup.read_text())
-        # Backup should be the *previous* save (before scan_count=42 was added
-        # but after _recompute_stats ran on the first save).
         original_data = json.loads(original_content)
         assert backup_data["version"] == original_data["version"]
 
@@ -385,7 +346,7 @@ class TestSaveState:
         st["custom_path"] = Path("/tmp/hello")
         save_state(st, p)
         loaded = json.loads(p.read_text())
-        assert loaded["custom_set"] == [1, 2, 3]  # sorted
+        assert loaded["custom_set"] == [1, 2, 3]
         assert loaded["custom_path"] == "/tmp/hello"
         assert "work_items" in loaded
 
@@ -399,20 +360,14 @@ class TestSaveState:
         assert loaded["work_items"]["x"]["status"] == "open"
 
 
-# ---------------------------------------------------------------------------
-# _upsert_issues
-# ---------------------------------------------------------------------------
-
-
 class TestUpsertIssues:
     """_upsert_issues merges a scan's issues into existing state."""
 
     def _call(self, existing, current, *, ignore=None, lang=None):
         now = "2025-06-01T00:00:00+00:00"
         result = upsert_issues(existing, current, ignore or [], now, lang=lang)
-        return result[:5]  # backward compat — omit changed_detectors
+        return result[:5]
 
-    # -- new issues --
 
     def test_new_issue_gets_added(self):
         existing = {}
@@ -423,7 +378,6 @@ class TestUpsertIssues:
         assert reopened == 0
         assert "det::a.py::fn" in ids
 
-    # -- existing open issue --
 
     def test_existing_open_issue_updated_last_seen(self):
         old = _make_raw_issue("det::a.py::fn", detector="det", file="a.py")
@@ -439,7 +393,6 @@ class TestUpsertIssues:
         assert existing["det::a.py::fn"]["last_seen"] == "2025-06-01T00:00:00+00:00"
         assert existing["det::a.py::fn"]["summary"] == "updated summary"
 
-    # -- resolved issue gets reopened --
 
     def test_resolved_issue_gets_reopened(self):
         old = _make_raw_issue(
@@ -481,7 +434,6 @@ class TestUpsertIssues:
         self._call(existing, [current])
         assert existing["det::a.py::fn"]["reopen_count"] == 3
 
-    # -- wontfix issue is NOT reopened --
 
     def test_wontfix_issue_not_reopened(self):
         old = _make_raw_issue(
@@ -494,7 +446,6 @@ class TestUpsertIssues:
         assert reopened == 0
         assert existing["det::a.py::fn"]["status"] == "wontfix"
 
-    # -- zone propagation --
 
     def test_zone_propagated_on_existing(self):
         old = _make_raw_issue("det::a.py::fn", detector="det", file="a.py")
@@ -506,7 +457,6 @@ class TestUpsertIssues:
         self._call(existing, [current])
         assert existing["det::a.py::fn"]["zone"] == "production"
 
-    # -- ignored issues --
 
     def test_ignored_issue_not_added(self):
         existing = {}
@@ -519,7 +469,6 @@ class TestUpsertIssues:
         assert existing["det::a.py::fn"]["status"] == "open"
         assert ignored == 1
 
-    # -- lang tagging --
 
     def test_lang_set_on_new_issue(self):
         existing = {}
@@ -527,7 +476,6 @@ class TestUpsertIssues:
         self._call(existing, [f], lang="python")
         assert existing["det::a.py::fn"]["lang"] == "python"
 
-    # -- by_detector counting --
 
     def test_by_detector_counts(self):
         f1 = _make_raw_issue("det_a::a.py::x", detector="det_a", file="a.py")
@@ -536,7 +484,6 @@ class TestUpsertIssues:
         _, _, _, by_det, _ign = self._call({}, [f1, f2, f3])
         assert by_det == {"det_a": 2, "det_b": 1}
 
-    # -- subjective_review reopen guard (#158 / #156) --
 
     def test_subjective_review_import_fixed_not_reopened(self):
         """subjective_review fixed by import stays fixed when scan echoes it."""
@@ -613,11 +560,6 @@ class TestUpsertIssues:
         assert existing["unused::a.py::x"]["status"] == "open"
 
 
-# ---------------------------------------------------------------------------
-# Integration: _upsert_issues used via merge_scan resolves missing issues
-# ---------------------------------------------------------------------------
-
-
 class TestMissingIssuesResolved:
     """Issues present in state but absent from scan stay user-controlled."""
 
@@ -670,11 +612,6 @@ class TestMissingIssuesResolved:
         assert st["issues"]["det::a.py::fn"]["resolution_kind"] == "scan_corroborated"
         assert st["issues"]["det::a.py::fn"]["resolution_attestation"]["scan_verified"] is True
         assert "scan_verified_at" in st["issues"]["det::a.py::fn"]["resolution_attestation"]
-
-
-# ---------------------------------------------------------------------------
-# Detector semantic corrections
-# ---------------------------------------------------------------------------
 
 
 class TestDetectorSemanticCorrections:
@@ -814,18 +751,12 @@ class TestDetectorSemanticCorrections:
         assert "resolution_attestation" not in issue
 
 
-# ---------------------------------------------------------------------------
-# #53: Wontfix auto-resolution via potentials (ran_detectors)
-# ---------------------------------------------------------------------------
-
-
 class TestWontfixAutoResolution:
     """Wontfix issues stay authoritative when the detector produces no findings."""
 
     def test_wontfix_stays_wontfix_when_detector_ran(self):
         """Wontfix issues stay wontfix and gain scan verification."""
         st = empty_state()
-        # Pre-populate 3 open + 2 wontfix test_coverage issues
         for i in range(3):
             f = _make_raw_issue(
                 f"test_coverage::mod{i}.py::untested_module",
@@ -844,8 +775,6 @@ class TestWontfixAutoResolution:
             )
             st["issues"][f["id"]] = f
 
-        # Simulate: user wrote tests for ALL files → 0 issues
-        # test_coverage ran (in potentials) but found nothing
         diff = merge_scan(
             st, [], MergeScanOptions(lang="python", potentials={"test_coverage": 50, "smells": 100})
         )
@@ -870,7 +799,6 @@ class TestWontfixAutoResolution:
     def test_wontfix_not_resolved_when_detector_suspect(self):
         """Wontfix issues survive when detector didn't run (not in potentials)."""
         st = empty_state()
-        # 4 open issues (>=3 triggers suspect detection)
         for i in range(4):
             f = _make_raw_issue(
                 f"test_coverage::mod{i}.py::untested_module",
@@ -879,7 +807,6 @@ class TestWontfixAutoResolution:
                 lang="python",
             )
             st["issues"][f["id"]] = f
-        # 1 wontfix issue
         wf = _make_raw_issue(
             "test_coverage::mod4.py::untested_module",
             detector="test_coverage",
@@ -889,7 +816,6 @@ class TestWontfixAutoResolution:
         )
         st["issues"][wf["id"]] = wf
 
-        # test_coverage NOT in potentials → suspect → wontfix preserved
         diff = merge_scan(st, [], MergeScanOptions(lang="python", potentials={"smells": 100}))
         assert "test_coverage" in diff["suspect_detectors"]
         assert (
@@ -963,7 +889,6 @@ class TestWontfixAutoResolution:
     def test_wontfix_stays_wontfix_when_some_issues_remain(self):
         """Wontfix issues stay wontfix even when other issues remain open."""
         st = empty_state()
-        # 2 wontfix + 2 open
         for i in range(2):
             f = _make_raw_issue(
                 f"test_coverage::mod{i}.py::untested_module",
@@ -982,7 +907,6 @@ class TestWontfixAutoResolution:
             )
             st["issues"][f["id"]] = f
 
-        # User wrote tests for wontfix files only — 2 issues remain (open ones)
         current = [
             _make_raw_issue(
                 f"test_coverage::mod{i}.py::untested_module",
@@ -992,7 +916,6 @@ class TestWontfixAutoResolution:
             for i in range(2, 4)
         ]
         _ = merge_scan(st, current, MergeScanOptions(lang="python", potentials={"test_coverage": 50}))
-        # The 2 wontfix issues stay wontfix and become scan-verified.
         assert (
             st["issues"]["test_coverage::mod0.py::untested_module"]["status"]
             == "wontfix"
@@ -1005,7 +928,6 @@ class TestWontfixAutoResolution:
             st["issues"]["test_coverage::mod0.py::untested_module"]["resolution_attestation"]["scan_verified"]
             is True
         )
-        # The 2 open issues should still be open (they were re-emitted)
         assert (
             st["issues"]["test_coverage::mod2.py::untested_module"]["status"]
             == "open"
@@ -1020,17 +942,13 @@ class TestWontfixAutoResolution:
         should not mark detectors suspect just because dict is falsy."""
         from amussis.state import find_suspect_detectors
 
-        # Build a state with 3 open issues for a detector
         existing = {}
         for i in range(3):
             f = _make_raw_issue(
                 f"det::mod{i}.py::x", detector="det", file=f"mod{i}.py"
             )
             existing[f["id"]] = f
-        # Empty potentials {} — ran_detectors should be set() not None
         suspect = find_suspect_detectors(existing, {}, False, ran_detectors=set())
-        # det had 3 open, returned 0, but set() means "ran" info was provided
-        # Since det is NOT in ran_detectors=set(), it IS suspect
         assert "det" in suspect
 
     def test_potentials_none_means_no_info(self):
@@ -1114,8 +1032,6 @@ class TestWontfixAutoResolution:
             MergeScanOptions(lang="typescript", potentials={"logs": 0, "unused": 0, "subjective_review": 0}, force_resolve=True),
         )
 
-        # Objective excludes subjective dimensions.
         assert st["objective_score"] == 100.0
-        # Overall/strict are dragged down by the low assessment score.
         assert st["overall_score"] < 100.0
         assert st["strict_score"] < 100.0

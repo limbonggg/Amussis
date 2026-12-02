@@ -148,7 +148,6 @@ def build_issue_history_context(
         if status == "open":
             dimension_open_counts[_issue_dimension(issue)] += 1
 
-    # Sort by last_seen descending, take the most recent N.
     sorted_issues = sorted(
         review_issues,
         key=lambda f: _timestamp_sort_key(f.get("last_seen")),

@@ -200,8 +200,6 @@ def triage_prompt_preamble(mode: PromptMode) -> str:
 
 def render_cli_reference(cli_command: str = "amussis") -> str:
     """Render the CLI reference with the exact command prefix to execute."""
-    # The prefix is interpolated into command lines the subagent copies, so it
-    # is rendered as one line even though we chose it ourselves.
     return _CLI_REFERENCE_TEMPLATE.format(cli_command=single_line(cli_command))
 
 

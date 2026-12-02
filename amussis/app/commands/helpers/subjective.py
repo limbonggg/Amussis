@@ -10,7 +10,7 @@ from amussis.base.output.terminal import colorize
 class SubjectiveFollowup(Protocol):
     """Contract for objects passed to print_subjective_followup."""
 
-    low_assessed: object  # falsy when no dimensions are below threshold
+    low_assessed: object
     threshold_label: str
     rendered: str
     command: str

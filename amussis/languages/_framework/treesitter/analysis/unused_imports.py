@@ -11,8 +11,6 @@ import os
 import re
 from typing import TYPE_CHECKING
 
-from amussis.base.discovery.file_paths import get_project_root, resolve_path
-
 from ..imports.cache import get_or_parse_tree
 from .extractors import (
     _get_parser,
@@ -23,55 +21,13 @@ from .extractors import (
     _unwrap_node,
 )
 from .kotlin_imports import collect_implicit_references
+from .unused_imports_bash import _bash_sourced_symbols
+from .unused_imports_ecmascript import _detect_unused_imports_ecmascript
 
 if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
 logger = logging.getLogger(__name__)
-
-_ECMASCRIPT_IMPORT_NODE_TYPE = "import_statement"
-
-# Symbols a sourced Bash file defines for the sourcing script: functions
-# (both `name() {}` and `function name {}` forms, global regardless of
-# nesting) and top-level variable assignments (including `export`/`declare`
-# wrappers). Function-local `local`/`declare` assignments are excluded.
-_BASH_DEFINITION_QUERY = """
-    (function_definition
-        name: (word) @name)
-    (program
-        (variable_assignment
-            name: (variable_name) @name))
-    (program
-        (declaration_command
-            (variable_assignment
-                name: (variable_name) @name)))
-"""
-
-# Identifier-ish nodes that represent a reference to a binding in JavaScript/TypeScript.
-# JSX tag names are typically represented as `identifier` in tree-sitter-javascript/tsx,
-# but we include `jsx_identifier` as well for compatibility with grammar variants.
-_ECMASCRIPT_REFERENCE_NODE_TYPES = frozenset({
-    "identifier",
-    "jsx_identifier",
-    "type_identifier",
-    "shorthand_property_identifier",
-})
-
-_ECMASCRIPT_ASSIGNMENT_PATTERN_NODE_TYPES = frozenset({
-    "assignment_pattern",
-    "object_assignment_pattern",
-    "array_assignment_pattern",
-})
-
-_ECMASCRIPT_DECLARATION_NAME_NODE_TYPES = frozenset({
-    # JS
-    "function_declaration",
-    "class_declaration",
-    # TS/TSX
-    "type_alias_declaration",
-    "interface_declaration",
-    "enum_declaration",
-})
 
 
 def _is_implicitly_used(name: str, body: str, spec: TreeSitterLangSpec) -> bool:
@@ -83,7 +39,6 @@ def _is_implicitly_used(name: str, body: str, spec: TreeSitterLangSpec) -> bool:
     A plain identifier search reports those as unused, and removing them breaks the
     build. ``spec.implicit_import_uses`` declares those conventions per language.
     """
-    # getattr keeps duck-typed spec stubs (used in tests) working.
     implicit_uses = getattr(spec, "implicit_import_uses", ())
     legacy_implicit_names = getattr(spec, "implicit_import_names", ())
     covered_by_patterns = any(
@@ -123,19 +78,11 @@ def detect_unused_imports(
     if not spec.import_query:
         return [], 0
 
-    # Dart import usage needs library resolution: URI basenames are not local
-    # bindings, and even prefixed imports can supply implicitly used extensions.
-    # Leave unused-import diagnostics to the native analyzer; keep import queries
-    # available independently for dependency graph construction. Declining is not
-    # a clean result either: the population is 0, so the phase publishes no
-    # ``unused`` denominator for a Dart project instead of a fabricated one.
     if spec.grammar == "dart":
         return [], 0
 
     parser, language = _require_parser(spec.grammar, _get_parser)
 
-    # JavaScript/JSX: extract imported *local bindings* and check whether each
-    # binding is referenced in the file body. This avoids module-path heuristics.
     if spec.grammar in ("javascript", "tsx"):
         return _detect_unused_imports_ecmascript(file_list, spec, parser, language)
 
@@ -149,19 +96,12 @@ def detect_unused_imports(
         if cached is None:
             continue
         source, tree = cached
-        # Counted here, before the per-file filters: a file with no import
-        # matches, or whose imports are all resolved, was still analysed and is
-        # a clean check. A file the cache could not read never reaches this
-        # line, so it charges nothing.
         checked += 1
 
         matches = _run_query(query, tree.root_node)
         if not matches:
             continue
 
-        # Operator names this file invokes through syntax alone. ``assign`` is the
-        # one the coarse ``implicit_import_names`` fallback does not cover, so
-        # without this a Gradle-DSL style import is reported unused.
         implicit_names = (
             collect_implicit_references(tree.root_node)
             if spec.grammar == "kotlin"
@@ -179,43 +119,24 @@ def detect_unused_imports(
 
             binding_name: str | None = None
 
-            # Go blank (`_ "pkg"`) and dot (`. "pkg"`) imports are never
-            # "unused" by design: blank imports exist purely for their
-            # init() side effects, and dot imports inject every exported
-            # name into scope with no single identifier to search for.
             if spec.grammar == "go" and _is_go_blank_or_dot_import(import_node):
                 continue
 
-            # Language-specific import bindings (Luau require, etc.) give the
-            # real local name instead of a module-path guess.
             import_binding = getattr(spec, "import_binding", None)
             if import_binding is not None:
                 binding = import_binding(import_node)
                 if binding is None:
                     continue
                 binding_name = binding.name
-                # Search outside the binding statement, not merely outside the
-                # call: the declaration contains the name and would match it.
                 import_node = binding.statement
 
-            # Get the import statement's line range so we can exclude it
-            # from the search.
             import_start = import_node.start_byte
             import_end = import_node.end_byte
 
-            # Build text without the import statement itself. The offsets come
-            # from tree-sitter and are byte offsets into the parsed bytes, so
-            # the cut happens on the byte string: slicing the decoded text
-            # instead misaligns every offset by the extra width of each
-            # multi-byte character ahead of it — a UTF-8 BOM is three bytes but
-            # one character, so a BOM'd file lost the first two characters of
-            # the line after the import (`He` of `Helper`) and reported a used
-            # import as unused.
             rest = (source[:import_start] + source[import_end:]).decode(
                 "utf-8", errors="replace"
             )
 
-            # Handle grouped/braced imports (e.g. Rust `use crate::module::{A, B}`).
             grouped_names = (
                 [] if binding_name else _extract_grouped_import_names(raw_path)
             )
@@ -233,15 +154,8 @@ def detect_unused_imports(
                     })
                 continue
 
-            # Check for alias (e.g. PHP ``use Foo as Bar``, Python ``import X as Y``).
-            # When an alias is present, search for the alias name instead.
             alias_name = _extract_alias(import_node)
 
-            # Extract the imported name from the path. Go's in-code package
-            # identifier comes from the package clause, not necessarily the
-            # last path segment (versioned modules, gopkg.in-style versioning,
-            # hyphenated repo names), so it gets its own conservative resolver
-            # instead of the generic path-segment heuristic used elsewhere.
             if alias_name is None and spec.grammar == "go":
                 name = _extract_go_package_name(raw_path)
             else:
@@ -249,11 +163,6 @@ def detect_unused_imports(
             if not name or name in implicit_names:
                 continue
 
-            # A path-derived name is a guess at the identifier the import
-            # introduces; a language whose convention renames it (Ruby's
-            # ``require "helper"`` defining ``Helper``) declares the other
-            # spellings to search. An explicit binding or alias is already the
-            # exact identifier, so it is searched alone.
             candidates = [name]
             if binding_name is None and alias_name is None:
                 variants = getattr(spec, "import_name_variants", None)
@@ -262,10 +171,6 @@ def detect_unused_imports(
                         if variant and variant not in candidates:
                             candidates.append(variant)
 
-            # Bash `source`/`.` loads a library whose *defined* functions and
-            # variables are what the sourcing script uses — the sourced file's
-            # basename almost never reappears in the script body. Treat the
-            # import as used when any symbol the library defines is referenced.
             if spec.grammar == "bash":
                 symbols = _bash_sourced_symbols(
                     raw_path, filepath, spec, parser, language,
@@ -278,7 +183,6 @@ def detect_unused_imports(
                 ):
                     continue
 
-            # Check if any spelling appears in the rest of the file.
             if (
                 not any(
                     re.search(r'\b' + re.escape(c) + r'\b', rest)
@@ -297,346 +201,6 @@ def detect_unused_imports(
     return entries, checked
 
 
-def _bash_sourced_symbols(
-    raw_path: str,
-    filepath: str,
-    spec: TreeSitterLangSpec,
-    parser,
-    language,
-    cache: dict[str, frozenset[str]],
-    *,
-    scan_path: str | os.PathLike[str] | None = None,
-) -> frozenset[str]:
-    """Extract the function/variable names a sourced Bash file defines.
-
-    Resolves ``raw_path`` relative to the sourcing script. Returns an empty
-    set when the sourced file cannot be resolved (variable-based paths,
-    missing files) so the caller falls back to the basename heuristic.
-    """
-    resolver = spec.resolve_import
-    if resolver is None:
-        return frozenset()
-    # The resolver contract takes an *absolute* source file: resolvers probe
-    # candidates with ``os.path.isfile``, which is anchored at the process CWD.
-    # The import graph builder resolves the key first for exactly this reason
-    # (``imports/graph.py`` ``_source_path`` -> ``resolve_scan_file``).
-    # ``filepath`` here is a project-root-relative discovery key, so passing it
-    # through made every candidate check look in the CWD instead of the
-    # project: the sourced library was never found, and a used ``source``
-    # directive was reported as unused whenever the process ran from anywhere
-    # but the project root.
-    #
-    # ``scan_path`` is the scan root the ``source``/``.`` fallback resolves
-    # against (``resolve_bash_source`` tries ``dirname(source_file)`` first,
-    # then the scan root). Passing ``dirname(source_path)`` here was a no-op —
-    # it duplicated the resolver's own first probe, so the root fallback could
-    # never fire and ``source lib/...`` from a subdirectory script was falsely
-    # reported unused.
-    source_path = resolve_path(filepath)
-    try:
-        resolved = resolver(
-            raw_path, source_path, str(scan_path or get_project_root())
-        )
-    except (OSError, ValueError):
-        return frozenset()
-    if not resolved:
-        return frozenset()
-
-    # Belt and braces for a resolver that answers with a relative path: anchor
-    # it at the project root rather than the CWD, the same rule the parse cache
-    # applies to every key it is handed.
-    resolved = resolve_path(resolved)
-    cached_symbols = cache.get(resolved)
-    if cached_symbols is not None:
-        return cached_symbols
-
-    symbols: frozenset[str] = frozenset()
-    parsed = get_or_parse_tree(resolved, parser, spec.grammar)
-    if parsed is not None:
-        _source, tree = parsed
-        definition_query = _make_query(language, _BASH_DEFINITION_QUERY)
-        names: set[str] = set()
-        for _pattern_idx, captures in _run_query(definition_query, tree.root_node):
-            name_node = _unwrap_node(captures.get("name"))
-            if name_node is None:
-                continue
-            text = _node_text(name_node)
-            if text:
-                names.add(text)
-        symbols = frozenset(names)
-
-    cache[resolved] = symbols
-    return symbols
-
-
-def _detect_unused_imports_ecmascript(
-    file_list: list[str],
-    spec: TreeSitterLangSpec,
-    parser,
-    language,
-) -> tuple[list[dict], int]:
-    """Binding-aware unused import detection for JavaScript/TypeScript (JSX/TSX).
-
-    Emits one entry per unused imported local binding:
-    {file, line, name, symbol}
-
-    Side-effect-only imports (e.g. `import "x"`) are ignored. Returns
-    ``(entries, checked)`` with the same population contract as
-    :func:`detect_unused_imports`.
-    """
-    query = _make_query(language, f"({_ECMASCRIPT_IMPORT_NODE_TYPE}) @import")
-    entries: list[dict] = []
-    checked = 0
-
-    for filepath in file_list:
-        cached = get_or_parse_tree(filepath, parser, spec.grammar)
-        if cached is None:
-            continue
-        source, tree = cached
-        # Counted on a successful read, before the NUL repair and the errorful
-        # tree bail: the file was parsed either way, so it charges a check, and
-        # only an unreadable file charges none.
-        checked += 1
-
-        # Some real-world repos contain stray NUL bytes (e.g. broken fixtures).
-        # Tree-sitter can treat these as parse-stopping errors, leading to false
-        # positives due to missing references. Replace NUL with space (same length)
-        # and re-parse for analysis.
-        if b"\x00" in source:
-            source = source.replace(b"\x00", b" ")
-            tree = parser.parse(source)
-
-        # If the parse is still errorful, be conservative and skip this file to
-        # avoid false positives from incomplete trees.
-        if getattr(tree.root_node, "has_error", False):
-            continue
-
-        matches = _run_query(query, tree.root_node)
-        if not matches:
-            continue
-
-        referenced = _collect_ecmascript_references(tree.root_node)
-
-        for _pattern_idx, captures in matches:
-            import_node = _unwrap_node(captures.get("import"))
-            if not import_node:
-                continue
-
-            bindings = _extract_ecmascript_import_bindings(import_node)
-            if not bindings:
-                # Side-effect import (`import "x"`) or empty named import (`import {} from "x"`).
-                continue
-
-            line = import_node.start_point[0] + 1
-            for symbol in bindings:
-                if symbol not in referenced:
-                    entries.append({
-                        "file": filepath,
-                        "line": line,
-                        "name": symbol,
-                        "symbol": symbol,
-                    })
-
-    return entries, checked
-
-
-def _extract_ecmascript_import_bindings(import_node) -> list[str]:
-    """Extract local binding names from an ECMAScript import_statement node."""
-    import_clause = None
-    for child in import_node.named_children:
-        if child.type == "import_clause":
-            import_clause = child
-            break
-    if import_clause is None:
-        return []
-
-    bindings: list[str] = []
-    seen: set[str] = set()
-
-    def add(name: str | None) -> None:
-        if not name or name in seen:
-            return
-        seen.add(name)
-        bindings.append(name)
-
-    for child in import_clause.named_children:
-        # Default import: `import Foo from "x"`
-        if child.type == "identifier":
-            add(_node_text(child))
-            continue
-
-        # Namespace import: `import * as ns from "x"`
-        if child.type == "namespace_import":
-            for grand in child.named_children:
-                if grand.type == "identifier":
-                    add(_node_text(grand))
-                    break
-            continue
-
-        # Named imports: `import { a, b as c } from "x"`
-        if child.type == "named_imports":
-            for spec in child.named_children:
-                if spec.type != "import_specifier":
-                    continue
-                alias = spec.child_by_field_name("alias")
-                name = spec.child_by_field_name("name")
-                add(_node_text(alias) if alias is not None else _node_text(name))
-            continue
-
-    return bindings
-
-
-def _collect_ecmascript_references(root_node) -> set[str]:
-    """Collect identifier-like references outside ECMAScript import statements."""
-    referenced: set[str] = set()
-    stack = [root_node]
-
-    while stack:
-        node = stack.pop()
-        if node.type in _ECMASCRIPT_REFERENCE_NODE_TYPES and not _has_ancestor_type(
-            node, {_ECMASCRIPT_IMPORT_NODE_TYPE}
-        ):
-            if not _is_ecmascript_declaration_occurrence(node):
-                text = _node_text(node)
-                if text:
-                    referenced.add(text)
-
-        for child in reversed(node.named_children):
-            stack.append(child)
-
-    return referenced
-
-
-def _has_ancestor_type(node, ancestor_types: set[str]) -> bool:
-    parent = node.parent
-    while parent is not None:
-        if parent.type in ancestor_types:
-            return True
-        parent = parent.parent
-    return False
-
-
-def _is_ecmascript_declaration_occurrence(node) -> bool:
-    """Return True when `node` appears in a declaration/binding position.
-
-    This prevents counting declarations as references (e.g. destructuring patterns,
-    parameter names, catch parameters, type names).
-
-    Not a full scope resolver; it is a conservative structural filter.
-    """
-    # If we're on the right side of an assignment pattern, treat as an expression reference.
-    if _is_within_assignment_pattern_right(node):
-        return False
-
-    cur = node
-    while cur is not None:
-        # Variable declarators: `const foo = ...`, `const {a: b} = ...`
-        if cur.type == "variable_declarator":
-            name = cur.child_by_field_name("name")
-            if name is not None and _is_descendant(name, node):
-                return True
-
-        # TS/TSX params: `required_parameter` / `optional_parameter` pattern field.
-        if cur.type in ("required_parameter", "optional_parameter"):
-            pattern = cur.child_by_field_name("pattern")
-            if pattern is not None and _is_descendant(pattern, node):
-                return True
-
-        # JS params: patterns live directly under `formal_parameters`.
-        if cur.type == "formal_parameters":
-            param_root = _direct_child_under(cur, node)
-            if param_root is not None:
-                # TS/TSX wraps params in required/optional_parameter; handled above.
-                if param_root.type not in ("required_parameter", "optional_parameter"):
-                    if _is_param_binding_occurrence(param_root, node):
-                        return True
-
-        # Catch binding: `catch (e) { ... }`
-        if cur.type == "catch_clause":
-            param = cur.child_by_field_name("parameter")
-            if param is not None and _is_descendant(param, node):
-                return True
-
-        # Declaration names (function/class/type/interface/enum)
-        if cur.type in _ECMASCRIPT_DECLARATION_NAME_NODE_TYPES:
-            name = cur.child_by_field_name("name")
-            if name is not None and _is_descendant(name, node):
-                return True
-
-        # `for (const x of xs)` / `for (let x in xs)` binding.
-        if cur.type == "for_in_statement":
-            left = cur.child_by_field_name("left")
-            if left is not None and _is_descendant(left, node):
-                # Only treat as a declaration if preceded by a declaration keyword.
-                prev = left.prev_sibling
-                if prev is not None and prev.type in ("const", "let", "var"):
-                    return True
-
-        cur = cur.parent
-
-    return False
-
-
-def _is_within_assignment_pattern_right(node) -> bool:
-    """Return True if node appears within the `right` field of an assignment pattern."""
-    cur = node
-    while cur is not None:
-        parent = cur.parent
-        if parent is None:
-            return False
-        if parent.type in _ECMASCRIPT_ASSIGNMENT_PATTERN_NODE_TYPES:
-            right = parent.child_by_field_name("right")
-            if right is not None and _is_descendant(right, node):
-                return True
-        cur = parent
-    return False
-
-
-def _is_descendant(ancestor, node) -> bool:
-    cur = node
-    while cur is not None:
-        if cur == ancestor:
-            return True
-        cur = cur.parent
-    return False
-
-
-def _direct_child_under(ancestor, node):
-    """Return the direct child of `ancestor` that contains `node`, if any."""
-    cur = node
-    while cur is not None and cur.parent is not None and cur.parent != ancestor:
-        cur = cur.parent
-    if cur is not None and cur.parent == ancestor:
-        return cur
-    return None
-
-
-def _is_param_binding_occurrence(param_root, node) -> bool:
-    """Return True if `node` is part of the parameter binding pattern.
-
-    `param_root` is the direct child of `formal_parameters` that contains `node`.
-    """
-    if _is_within_assignment_pattern_right(node):
-        return False
-
-    # `x` in `(x)` or `...rest` in `(...rest)` are bindings.
-    if param_root.type in ("identifier", "rest_pattern"):
-        return True
-
-    # `x=Default` binds `x` on the left; right side is an expression.
-    if param_root.type == "assignment_pattern":
-        left = param_root.child_by_field_name("left")
-        if left is not None and _is_descendant(left, node):
-            return True
-        return False
-
-    # Destructuring patterns (object/array) bind identifiers inside them.
-    if param_root.type in ("object_pattern", "array_pattern", "pair_pattern"):
-        return True
-
-    return False
-
-
 def _extract_alias(import_node) -> str | None:
     """Extract alias name from import nodes.
 
@@ -647,20 +211,17 @@ def _extract_alias(import_node) -> str | None:
 
     Returns the alias text or None.
     """
-    # Go-style named imports: alias is a package_identifier child.
     for i in range(import_node.child_count):
         child = import_node.children[i]
         if child.type == "package_identifier":
             return _node_text(child)
 
-    # "as"-style aliases (Python, PHP, etc.)
     found_as = False
     for child in _iter_children(import_node):
         text = _node_text(child)
         if text == "as":
             found_as = True
             continue
-        # The node immediately after "as" is the alias name.
         if found_as and child.type in (
             "name", "identifier", "namespace_name", "type_identifier",
         ):
@@ -676,7 +237,6 @@ def _iter_children(node):
     """
     for i in range(node.child_count):
         child = node.children[i]
-        # Yield leaf-like nodes (keywords, identifiers).
         if child.child_count == 0:
             yield child
         elif child.type in (
@@ -710,7 +270,6 @@ def _extract_grouped_import_names(import_path: str) -> list[str] | None:
         segment = segment.strip()
         if not segment or segment == "self":
             continue
-        # Handle aliases: ``Foo as Bar`` → use ``Bar``
         if " as " in segment:
             segment = segment.split(" as ", 1)[1].strip()
         if segment:
@@ -759,22 +318,14 @@ def _extract_go_package_name(import_path: str) -> str | None:
 
     candidate = segments[-1]
 
-    # Go modules major-version suffix (e.g. ".../v2", ".../v10"): the version
-    # is its own path segment and is never part of the package identifier.
     if len(segments) > 1 and _GO_MAJOR_VERSION_SEGMENT_RE.match(candidate):
         candidate = segments[-2]
 
-    # gopkg.in-style versioning embeds the version in the segment itself
-    # (e.g. "yaml.v3", "mgo.v2") instead of as a separate path segment.
     versioned = _GO_VERSIONED_SEGMENT_RE.match(candidate)
     if versioned:
         candidate = versioned.group(1)
 
     if not _GO_VALID_IDENTIFIER_RE.match(candidate):
-        # e.g. "anthropic-sdk-go": hyphens can't appear in a Go identifier,
-        # so the path base can't be the identifier either. The real package
-        # name lives in the dependency's package clause, which isn't
-        # available here -- don't guess.
         return None
 
     return candidate

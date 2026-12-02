@@ -47,17 +47,14 @@ _REQUIRED_STRING_FIELDS = (
     "sense_check_guidance",
 )
 
-# Minimum content lengths ``_parse_briefing`` enforces. The requirements text
-# in ``app/runners/triage/stage_prompts_validation.py`` imports these so the
-# printed contract cannot drift from what the gate accepts.
-_MIN_EXECUTIVE_SUMMARY_LEN = 100
-_MIN_GUIDANCE_LEN = 50
-_GUIDANCE_FIELDS = tuple(
+MIN_EXECUTIVE_SUMMARY_LEN = 100
+MIN_GUIDANCE_LEN = 50
+GUIDANCE_FIELDS = tuple(
     field for field in _REQUIRED_STRING_FIELDS if field.endswith("_guidance")
 )
-_MIN_FIELD_LENGTHS = {
-    "executive_summary": _MIN_EXECUTIVE_SUMMARY_LEN,
-    **{field: _MIN_GUIDANCE_LEN for field in _GUIDANCE_FIELDS},
+MIN_FIELD_LENGTHS = {
+    "executive_summary": MIN_EXECUTIVE_SUMMARY_LEN,
+    **{field: MIN_GUIDANCE_LEN for field in GUIDANCE_FIELDS},
 }
 
 
@@ -83,7 +80,7 @@ def _parse_briefing(report: str) -> dict:
     if missing:
         raise refuse_usage(f"Strategize report missing required fields: {', '.join(missing)}")
     too_short = []
-    for field, minimum in _MIN_FIELD_LENGTHS.items():
+    for field, minimum in MIN_FIELD_LENGTHS.items():
         length = len(briefing[field].strip())
         if length < minimum:
             too_short.append(f"{field} is {length} chars, needs {minimum}+")
@@ -215,8 +212,6 @@ def _create_strategic_work_items(
         if issue_id not in queue_order:
             new_ids.append(issue_id)
 
-    # Insert strategy IDs at the front of queue, before other non-synthetic items
-    # but after workflow/triage synthetics
     if new_ids:
         non_strategy = [fid for fid in queue_order if not fid.startswith("strategy::")]
         queue_order[:] = new_ids + non_strategy
@@ -305,8 +300,6 @@ def _commit_strategize_stage(
 
     if not strategic_issues:
         def _apply_plan(current_plan: dict) -> _StrategizeCommit:
-            # No state change to commit, so the plan is the only document to
-            # lock; the state returned here is the one already in memory.
             return _apply(getattr(runtime, "state", None) or {}, current_plan)
 
         return mutate_plan(_apply_plan, plan_path)
@@ -328,15 +321,9 @@ def cmd_stage_strategize(
     runtime = resolved_services.command_runtime(args)
     state = runtime.state
 
-    # Auto-start saves the plan it was handed, so the load + start must be one
-    # locked read-modify-write. The stage's own commit re-loads under a separate
-    # lock below; flock is not reentrant, so this scope must not extend that far.
     with plan_lock_scope(resolved_services):
         plan = resolved_services.load_plan()
         if not has_triage_in_queue(plan):
-            # ``ensure_triage_started`` renders its guard guidance to stdout; the
-            # refusal reason must reach stderr instead, so the start notice is
-            # printed here and the guard text is captured for the exception.
             start_outcome, blocked_reason = captured_stdout(
                 ensure_triage_started,
                 plan,
@@ -359,9 +346,6 @@ def cmd_stage_strategize(
 
     report, is_reuse = resolve_reusable_report(report, existing_stage)
     if not report:
-        # Missing required *input*, so usage (exit 2) -- the same class as the
-        # observe/reflect requirement refusals. Printing this and returning left
-        # the command at exit 0, which a driver read as a cleared gate.
         raise refuse_usage(
             "--report is required for --stage strategize.\n"
             "  Provide the strategist JSON briefing payload."
@@ -369,11 +353,8 @@ def cmd_stage_strategize(
 
     progression_events = load_progression()
     strategist_input = collect_strategist_input(state, plan, progression_events=progression_events)
-    # _parse_briefing raises on every rejection path, so there is no None to
-    # branch on here.
     briefing = _parse_briefing(report)
 
-    # --- Fix 1: Validate trends against computed data ---
     computed_score_trend = strategist_input.score_trajectory.trend
     briefing_score_trend = briefing.get("score_trend", "stable")
     if briefing_score_trend != computed_score_trend:
@@ -394,7 +375,6 @@ def cmd_stage_strategize(
         ))
         briefing["debt_trend"] = computed_debt_trend
 
-    # --- Fix 3b: Parse and validate strategic_issues ---
     strategic_issues = _parse_strategic_issues(briefing)
     commit = _commit_strategize_stage(
         resolved_services=resolved_services,
@@ -446,4 +426,10 @@ def cmd_stage_strategize(
         print(colorize(f"  Warning: data shows rework loops ({dims}) but briefing has no anti_patterns.", "yellow"))
 
 
-__all__ = ["cmd_stage_strategize"]
+__all__ = [
+    "GUIDANCE_FIELDS",
+    "MIN_EXECUTIVE_SUMMARY_LEN",
+    "MIN_FIELD_LENGTHS",
+    "MIN_GUIDANCE_LEN",
+    "cmd_stage_strategize",
+]

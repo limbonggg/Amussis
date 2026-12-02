@@ -40,17 +40,8 @@ from __future__ import annotations
 import ast
 from functools import lru_cache
 
-# Kept equal on purpose -- see "Capacity invariant" above.
 _CACHE_MAXSIZE = 4096
 
-# Shared node-group tuples for ``isinstance`` checks inside AST walks.
-#
-# Writing the union inline (``isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)``)
-# rebuilds a ``types.UnionType`` on *every* evaluation: ~1.1 us versus ~25 ns for a
-# tuple, a 45x difference measured on CPython 3.14. These checks run once per AST
-# node per detector, so a real corpus evaluates them millions of times. Hoisting
-# each group to one module-level tuple keeps every check at tuple speed and gives
-# the groups a single definition, so the member sets cannot drift between modules.
 FUNCTION_NODES: tuple[type[ast.AST], ...] = (ast.FunctionDef, ast.AsyncFunctionDef)
 FUNCTION_OR_CLASS_NODES: tuple[type[ast.AST], ...] = (
     ast.FunctionDef,

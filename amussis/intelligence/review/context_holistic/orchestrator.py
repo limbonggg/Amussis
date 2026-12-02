@@ -117,7 +117,6 @@ def _build_holistic_context_inner(
 
     context.codebase_stats = _codebase_stats(file_contents)
 
-    # Enrich with aggregated mechanical detector evidence.
     evidence = gather_mechanical_evidence(state, allowed_files=allowed_rel_files)
     if evidence:
         context.scan_evidence = evidence

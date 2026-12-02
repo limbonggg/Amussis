@@ -145,8 +145,6 @@ def test_deferred_scan_after_import_records_no_scan(tmp_path, capsys) -> None:
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         _import_payload(state_path, state, payload)
-        # The import itself must not have moved the ledger before the scan
-        # decision is even made.
         assert _ledger(load_state(state_path)) == before
         code = run_followup_scan(
             lang_name="python",
@@ -160,7 +158,6 @@ def test_deferred_scan_after_import_records_no_scan(tmp_path, capsys) -> None:
     assert "deferred" in capsys.readouterr().out.lower()
     after = load_state(state_path)
     assert _ledger(after) == before
-    # The import still applied its assessment; only the ledger is frozen.
     assert after["subjective_assessments"]["naming_quality"]["score"] == 100.0
 
 
@@ -204,7 +201,6 @@ def test_executed_scan_after_import_adds_exactly_one_scan_row(tmp_path) -> None:
 
     assert code == 0
     assert len(calls) == 1
-    # The child scan must be pinned to the state file the import wrote.
     assert "--state" in calls[0]
     assert str(state_path.resolve()) in calls[0]
     after = load_state(state_path)
@@ -213,8 +209,6 @@ def test_executed_scan_after_import_adds_exactly_one_scan_row(tmp_path) -> None:
     entry = after["scan_history"][-1]
     assert entry["timestamp"] == after["last_scan"]
     assert entry["lang"] == "python"
-    # The row describes the real scan's merge, not the import.
     assert entry["diff_new"] == 1
     assert "unused::src/app.py::os" in after["work_items"]
-    # The import's own work survived alongside the scan row.
     assert after["subjective_assessments"]["naming_quality"]["score"] == 100.0

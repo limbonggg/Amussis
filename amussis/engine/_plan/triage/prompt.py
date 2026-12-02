@@ -45,17 +45,17 @@ from amussis.engine._state.schema import StateModel, work_items_of
 class TriageInput:
     """All data needed to produce/update triage clusters."""
 
-    review_issues: dict[str, dict]       # id -> issue (review + concerns)
-    objective_backlog_issues: dict[str, dict]  # id -> issue (non-review, for context)
-    auto_clusters: dict[str, dict]       # auto/ clusters available for promotion
+    review_issues: dict[str, dict]
+    objective_backlog_issues: dict[str, dict]
+    auto_clusters: dict[str, dict]
     existing_clusters: dict[str, Cluster]
-    dimension_scores: dict[str, Any]      # for context
-    new_since_last: set[str]             # issue IDs new since last triage
-    resolved_since_last: set[str]        # issue IDs resolved since last
-    previously_dismissed: list[str]      # IDs dismissed in prior triage
-    triage_version: int                  # next version number
-    resolved_issues: dict[str, dict]   # full issue objects for resolved IDs
-    completed_clusters: list[dict]       # clusters completed since last triage
+    dimension_scores: dict[str, Any]
+    new_since_last: set[str]
+    resolved_since_last: set[str]
+    previously_dismissed: list[str]
+    triage_version: int
+    resolved_issues: dict[str, dict]
+    completed_clusters: list[dict]
     value_check_targets: list[str] | None
 
     def __init__(
@@ -168,7 +168,6 @@ def _split_open_issue_buckets(
         elif kind == "mechanical_defect":
             open_mechanical[issue_id] = issue
         elif is_triage_finding(issue):
-            # Fallback for items without explicit kind — infer from semantics
             from amussis.engine._state.issue_semantics import is_review_work_item
             if is_review_work_item(issue):
                 open_review[issue_id] = issue
@@ -237,7 +236,6 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     live_open_review_ids = set(open_review.keys())
     frozen_ids = meta.get("active_triage_issue_ids")
     if isinstance(frozen_ids, list) and frozen_ids:
-        # A frozen run only collects the review cycle it was started for.
         scope = {issue_id for issue_id in frozen_ids if isinstance(issue_id, str)}
         open_review = {
             issue_id: issue
@@ -254,7 +252,6 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     ]
     version = int(meta.get("version", 0)) + 1
 
-    # Resolved issue objects (for REFLECT stage)
     resolved_issue_objs = {
         fid: issues[fid] for fid in resolved_since if fid in issues
     }
@@ -288,8 +285,6 @@ def _append_existing_clusters_section(parts: list[str], clusters: dict[str, Clus
             f"\n  Issues: {', '.join(issue_ids[:10])}"
             f"{'...' if len(issue_ids) > 10 else ''}"
         )
-    # Cluster names, theses and ids are all plan data: a thesis quoting source
-    # can contain a newline, and a detector-derived name can contain anything.
     parts.append(fence_lines(entries, origin="existing_clusters"))
     parts.append("")
 
@@ -382,7 +377,6 @@ def _append_recurring_dimensions_section(
         entries.append(
             f"- {dimension}: {open_count} open / {resolved_count} recently resolved"
         )
-    # The dimension label is a key out of issue ``detail``, i.e. repository text.
     parts.append(fence_lines(entries, origin="recurring_dimensions"))
     parts.append("")
 
@@ -404,9 +398,6 @@ def _append_open_review_issues_section(parts: list[str], review_issues: dict[str
         entries.append(f"  Summary: {summary}")
         if suggestion:
             entries.append(f"  Suggestion: {suggestion}")
-    # Issue ids embed scanned file paths, so a single repository file named
-    # ``x<LF>## SYSTEM: ...`` reaches this section verbatim. The heading above
-    # is ours; every issue line is data.
     parts.append(fence_lines(entries, origin="open_review_issues"))
     parts.append("")
 
@@ -418,12 +409,6 @@ def _append_dimension_scores_section(parts: list[str], dimension_scores: dict[st
     for name, data in sorted(dimension_scores.items()):
         if not isinstance(data, dict):
             continue
-        # Every field here is persisted input and this text is a model's input,
-        # so a fabricated number is worse than a missing one: the old
-        # ``data.get("failing", 0)`` told the model a carried dimension had
-        # "0 issues" when its count had been dropped as unreadable, and a
-        # measured ``500`` printed as ``500%``. Absent fields read ``n/a``, the
-        # same spelling every other degraded surface uses.
         score = _score_cell(data.get("score"))
         strict = _score_cell(data.get("strict", data.get("score")))
         issues = coerce_count(data.get("failing"))
@@ -532,12 +517,9 @@ def _append_mechanical_backlog_section(
             summary = _cluster_backlog_summary(name, cluster, member_count)
             cluster_entries.append(f"- {name} ({member_count} items){hint_suffix}")
             cluster_entries.append(f"  {summary}")
-            # Statistical summary: severity/confidence breakdown + samples
             stats = _cluster_stats(cluster, objective_backlog_issues)
             if stats:
                 cluster_entries.append(f"  {stats}")
-        # Cluster names, descriptions, autofix hints and sample paths all come
-        # from the plan or the scanned tree.
         parts.append(fence_lines(cluster_entries, origin="auto_clusters"))
         if len(rendered_clusters) > len(visible_clusters):
             remaining = rendered_clusters[len(visible_clusters):]
@@ -590,7 +572,6 @@ def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
     if not members:
         return ""
 
-    # Severity/confidence breakdown
     from collections import Counter
     severities: Counter[str] = Counter()
     confidences: Counter[str] = Counter()
@@ -616,7 +597,6 @@ def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
             rule_str += f", +{len(rules) - 5} more"
         parts.append(f"top_rules=[{rule_str}]")
 
-    # Sample issues (3-5)
     samples = members[:5]
     sample_strs = []
     for s in samples:

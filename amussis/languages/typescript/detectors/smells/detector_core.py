@@ -144,14 +144,10 @@ def _extract_function_body(
             bracket_depth -= 1
         elif character == "{" and paren_depth == 0 and bracket_depth == 0:
             if not parameters_closed:
-                # Generic constraints can contain object types before the parameter list.
-                # They cannot be executable bodies for the function shapes detected here.
                 pass
             elif signature_brace_depth > 0:
                 signature_brace_depth += 1
             elif previous_code_character in ":<|&,(=[":
-                # Object-shaped parameter/return types are part of the signature, not
-                # the executable function body. Keep scanning after their matching brace.
                 signature_brace_depth = 1
             else:
                 body_start = index

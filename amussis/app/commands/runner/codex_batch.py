@@ -25,13 +25,13 @@ from amussis.app.commands.review.runner_process_impl.types import (
     FollowupScanDeps,
 )
 from amussis.app.commands.scan.preflight import scan_queue_preflight
-from amussis.base.exception_sets import ScanQueueBlockedError
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError, ScanQueueBlockedError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
 _PROMPT_ARG_MAX_CHARS = 16_000
 
 
-def _resolve_executable(name: str) -> list[str]:
+def resolve_executable(name: str) -> list[str]:
     """Resolve an executable, handling Windows .cmd/.bat wrappers.
 
     On Windows, npm-installed CLIs are ``.cmd`` batch scripts that cannot be
@@ -50,14 +50,12 @@ def _resolve_executable(name: str) -> list[str]:
         if resolved is not None:
             if resolved.lower().endswith((".cmd", ".bat")):
                 return ["cmd", "/c", resolved]
-            # .exe or extensionless — invoke directly, no cmd /c wrapper
             return [resolved]
-        # shutil.which missed it — let cmd.exe resolve .cmd/.bat wrappers
         return ["cmd", "/c", name]
     return [resolved or name]
 
 
-def _wrap_cmd_c(cmd: list[str]) -> list[str]:
+def wrap_cmd_c(cmd: list[str]) -> list[str]:
     """Collapse a ``cmd /c <exe> <args...>`` list into proper form.
 
     ``cmd /c`` concatenates everything after ``/c`` into a single string and
@@ -96,12 +94,11 @@ def codex_batch_command(*, prompt: str, repo_root: Path, output_file: Path) -> l
     sandbox = os.environ.get("AMUSSIS_CODEX_SANDBOX", "workspace-write").strip().lower()
     if sandbox not in {"read-only", "workspace-write", "danger-full-access"}:
         sandbox = "workspace-write"
-    prefix = _resolve_executable("codex")
+    prefix = resolve_executable("codex")
     cmd = [
         *prefix,
         "exec",
         "--ephemeral",
-        # Scans also support source archives and directories without Git metadata.
         "--skip-git-repo-check",
         "-C",
         str(repo_root),
@@ -115,7 +112,7 @@ def codex_batch_command(*, prompt: str, repo_root: Path, output_file: Path) -> l
         str(output_file),
         "-" if _prompt_via_stdin(prompt) else prompt,
     ]
-    return _wrap_cmd_c(cmd)
+    return wrap_cmd_c(cmd)
 
 
 def _command_reads_prompt_from_stdin(cmd: list[str]) -> bool:
@@ -176,8 +173,7 @@ def run_codex_batch(
         )
         if timeout_or_stall is not None:
             if timeout_or_stall == 0:
-                return 0  # recovered from timeout/stall
-            # Non-recovered timeout/stall: retry if attempts remain
+                return 0
             if attempt < config.max_attempts:
                 delay = config.retry_backoff_seconds * (2 ** (attempt - 1))
                 log_sections.append(
@@ -307,12 +303,38 @@ def run_followup_scan(
         return 1
     return int(getattr(result, "returncode", 0) or 0)
 
+def run_followup_scan_or_raise(
+    *,
+    lang_name: str,
+    scan_path: str,
+    state_file: str | Path | None,
+    deps: FollowupScanDeps,
+    error_message: str,
+    force_queue_bypass: bool = False,
+) -> None:
+    """Run the post-import follow-up scan; raise CommandError on child failure."""
+    code = run_followup_scan(
+        lang_name=lang_name,
+        scan_path=scan_path,
+        state_file=state_file,
+        deps=deps,
+        force_queue_bypass=force_queue_bypass,
+    )
+    if code != 0:
+        raise CommandError(
+            error_message.format(code=code),
+            exit_code=EXIT_FAILURE,
+            details={"child_exit_code": code},
+        )
 
 __all__ = [
     "CodexBatchRunnerDeps",
     "FollowupScanDeps",
-    "extract_payload_from_log",
     "codex_batch_command",
+    "extract_payload_from_log",
+    "resolve_executable",
     "run_codex_batch",
     "run_followup_scan",
+    "run_followup_scan_or_raise",
+    "wrap_cmd_c",
 ]

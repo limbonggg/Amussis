@@ -79,8 +79,6 @@ def _usable_assessment_dimensions(
         dimension = normalize_dimension_name(raw_dimension)
         if dimension not in valid_dimensions:
             continue
-        # ``store_assessments`` rejects a value without a numeric score, so a
-        # dimension counted here is one the importer can actually score.
         if coerce_assessment_score(value) is None:
             continue
         dimensions.add(dimension)

@@ -9,22 +9,11 @@ from amussis.base.config import save_config
 from amussis.base.exception_sets import CommandError, EXIT_USAGE
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 
-# The blind packet's path is run-scoped and published by ``review --prepare``
-# (it prints ``Blind packet: <path>``), so the example directive names the
-# command that prints it rather than a file that moves between runs. Kept
-# quote-free of backticks and double quotes: ``directives show`` prints this
-# string inside a copy-pasteable ``amussis directives set review "..."`` line.
 _REVIEW_EXAMPLE_DIRECTIVE = (
     "Score from the blind packet 'amussis review --prepare' prints."
     " Never read prior scores or targets."
 )
 
-# Every phase a directive can hook: the display phases the lifecycle engine
-# derives (engine._plan.lifecycle.constants) plus the ``postflight`` catch-all
-# the transition emitter falls back to for any non-execute/scan transition
-# without an exact match. Single source of truth: ``set``/``unset`` accept
-# exactly these names and ``show`` renders exactly these entries.
-# Each has: short description, when it fires, example use case.
 _PHASES: list[tuple[str, str, str, str]] = [
     (
         "execute",
@@ -213,8 +202,6 @@ def _directives_unset(args: argparse.Namespace) -> None:
         messages = {}
 
     if phase not in messages:
-        # The requested end state already holds, so this is a no-op, not a
-        # failure -- the same answer ``config unset`` gives for an unset key.
         print(colorize(f"  No directive set for {phase}", "yellow"))
         return
 

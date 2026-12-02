@@ -33,11 +33,8 @@ def test_coerce_mapping_returns_the_dict_or_empty() -> None:
 
 def test_coerce_optional_mapping_preserves_absence_but_degrades_corruption() -> None:
     payload = {"unused": {"potential": 4}}
-    # A dict reads through by identity; None means "not captured" and must NOT
-    # collapse to {} (which would assert "captured, and empty").
     assert coerce_optional_mapping(payload) is payload
     assert coerce_optional_mapping(None) is None
-    # A corrupt value degrades to an empty mapping rather than reaching .get.
     assert coerce_optional_mapping([]) == {}
     assert coerce_optional_mapping("unused") == {}
     assert coerce_optional_mapping(3) == {}
@@ -86,8 +83,6 @@ def test_coerce_number_tolerates_a_numeric_string(value: str, expected: float) -
     [None, True, False, "", "  ", "abc", [], {}, object(), b"85", (), 1j],
 )
 def test_coerce_number_rejects_non_numbers_and_bools(value: object) -> None:
-    # ``True`` is an int subclass, but a persisted ``true`` is a corrupt field,
-    # not a measurement. Bytes are not a persisted JSON number either.
     assert coerce_number(value) is None
     assert coerce_number(value, default=7.5) == 7.5
 
@@ -162,8 +157,6 @@ def test_coerce_percent_requires_the_documented_domain() -> None:
         ("7", 7),
         ("3.9", 3),
         ("0", 0),
-        # A count past 2**53 must survive exactly. Routing it through
-        # ``coerce_number``'s float path would return 9007199254740992.
         (2**53 + 1, 2**53 + 1),
         (10**40, 10**40),
     ],

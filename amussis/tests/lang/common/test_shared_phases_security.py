@@ -9,7 +9,7 @@ from amussis.languages._framework.base.types import LangSecurityResult
 
 
 def test_security_cache_rejects_results_before_absolute_exclusions():
-    from amussis.languages._framework.base.shared_phases_review import (
+    from amussis.languages._framework.base.shared_phases_cache import (
         _load_cached_security_result,
         _store_cached_security_result,
     )
@@ -69,7 +69,7 @@ def test_phase_security_records_reduced_coverage_for_unreadable_files(
     """
     from amussis.engine.detectors.security.detector import detect_security_issues
 
-    (tmp_path / "blocked.py").mkdir()  # read_text() raises IsADirectoryError
+    (tmp_path / "blocked.py").mkdir()
     lang = _lang_stub(files_scanned=0)
     lang.file_finder = lambda _path: ["blocked.py"]
 
@@ -82,11 +82,9 @@ def test_phase_security_records_reduced_coverage_for_unreadable_files(
     coverage = lang.detector_coverage["security"]
     assert coverage["status"] != "full"
     assert coverage["reason"] == "unreadable_files"
-    # The warning channel carries one copy of the same reduced record.
     assert lang.coverage_warnings == [coverage]
     err = capsys.readouterr().err
     assert "1 unreadable file" in err
-    # The all-unreadable case used to print "security: clean (0 files scanned)".
     assert "clean (" not in err
 
 def test_phase_security_partial_skip_lowers_coverage_confidence(tmp_path, capsys):
@@ -151,6 +149,5 @@ def test_phase_security_stays_full_when_every_file_was_read(tmp_path, capsys):
     assert issues == []
     coverage = lang.detector_coverage["security"]
     assert coverage["status"] == "full"
-    # A full record is not a gap: it appears only in the canonical map.
     assert lang.coverage_warnings == []
     assert "unreadable" not in capsys.readouterr().err

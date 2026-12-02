@@ -71,9 +71,6 @@ def clean_contract_registries():
         tool_labels.update(tools)
 
 
-# ── L1: the contract is keyed on the spec object ────────────────
-
-
 @pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
 def test_borrowed_spec_plugin_reports_its_phases_on_a_bare_host(monkeypatch):
     """A plugin named ``myrust`` borrowing ``RUST_SPEC`` must not look clean."""
@@ -152,14 +149,9 @@ def test_cxx_declares_its_surface_by_spec_identity():
     assert declaration.phases == cap.treesitter_phase_labels_for_spec(
         CPP_SPEC, exclude=(cap.UNUSED_IMPORTS_LABEL,)
     )
-    # The borrowed C spec contributes nothing the plugin does not already
-    # register; the declaration is the union of both specs' labels.
     assert declaration.phases == cap.treesitter_phase_labels_for_spec(
         C_SPEC, exclude=(cap.UNUSED_IMPORTS_LABEL,)
     )
-
-
-# ── L4: depth and the tool/custom-detector split ────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry", "clean_contract_registries")
@@ -242,9 +234,6 @@ def test_framework_tool_phases_are_reported_as_linting():
     assert "Next.js lint" in _get_tool_labels(cfg)
 
 
-# ── L5: one implicit_import_uses field with pattern semantics ────
-
-
 def test_implicit_import_uses_is_declared_once_with_pattern_semantics():
     import ast
     from pathlib import Path
@@ -287,18 +276,12 @@ def test_implicit_import_uses_is_declared_once_with_pattern_semantics():
     assert _is_implicitly_used("getValue", "val x = 1", spec) is False
 
 
-# ── L6: callerless helpers stay deleted ─────────────────────────
-
-
 def test_callerless_treesitter_helpers_stay_deleted():
     import amussis.languages._framework.base.phase_registry as phase_registry
 
     for module in (cap, phase_registry):
         assert not hasattr(module, "reset_treesitter_declarations")
         assert not hasattr(module, "registered_spec_names")
-
-
-# ── PARSE_INIT_ERRORS: no runtime catch-all ─────────────────────
 
 
 def test_structural_extraction_does_not_swallow_runtime_errors(monkeypatch):

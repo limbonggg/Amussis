@@ -34,7 +34,6 @@ def test_godot_suites_are_test_zone(rel_path: str) -> None:
 @pytest.mark.parametrize(
     "rel_path",
     [
-        # Builds an in-game scene; `test_` is not a Godot test convention.
         "Game/Scripts/test_scene_builder.gd",
         "Game/Scripts/Audio/spatial_audio_emitter.gd",
     ],
@@ -80,13 +79,15 @@ class TestClassNameCoverageMapping:
         specs = parse_test_import_specs(
             'extends Node\n'
             'const P = preload("res://Scripts/other.gd")\n'
-            'var e := Emitter.new()\n'
+            'var e := Emitter.new()\n',
+            "",
         )
         assert "res://Scripts/other.gd" in specs
         assert "Emitter" in specs
 
     def test_class_named_only_in_a_comment_or_string_is_not_a_spec(self) -> None:
         specs = parse_test_import_specs(
-            'extends Node\n# Emitter is discussed here\nvar s := "Emitter"\n'
+            'extends Node\n# Emitter is discussed here\nvar s := "Emitter"\n',
+            "",
         )
         assert "Emitter" not in specs

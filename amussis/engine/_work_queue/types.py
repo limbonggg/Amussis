@@ -51,7 +51,6 @@ class QueueItemCommon(QueueItemBase, total=False):
     suppressed: bool
     lang: str
 
-    # Ranking + policy metadata
     is_review: bool
     is_subjective: bool
     review_weight: float | None
@@ -63,7 +62,6 @@ class QueueItemCommon(QueueItemBase, total=False):
     execution_status: str
     explain: dict[str, Any]
 
-    # Plan-order metadata
     _plan_position: int | None
     _is_new: bool
     queue_position: int
@@ -74,7 +72,6 @@ class QueueItemCommon(QueueItemBase, total=False):
     plan_skip_kind: str
     plan_skip_reason: str
 
-    # Optional passthrough keys observed in queue item payloads
     active_cluster: str | None
     auto: bool
     cluster: str

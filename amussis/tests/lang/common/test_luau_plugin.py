@@ -12,8 +12,6 @@ from amussis.languages._framework.treesitter.imports.resolvers_scripts import (
     resolve_luau_import,
 )
 
-# The parse cache confines reads to the project root; the fixture tree is that
-# root here, exactly as it is for a real scan.
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
 
@@ -69,11 +67,9 @@ def test_directory_require_resolves_to_init_module(project: Path):
 def test_init_file_relative_require_accepts_either_interpretation(project: Path):
     """Runtimes disagree on the base directory for a relative require in init."""
     source = str(project / "src/Server/Services/DataService/init.luau")
-    # Resolves as if init were the file it is (sibling Types.luau).
     assert resolve_luau_import("./Types", source, str(project)) == str(
         project / "src/Server/Services/DataService/Types.luau"
     )
-    # And as if init stood for its own directory (one level up).
     _write(project / "src" / "Server" / "Services" / "Registry.luau")
     assert resolve_luau_import("./Registry", source, str(project)) == str(
         project / "src/Server/Services/Registry.luau"
@@ -150,7 +146,6 @@ def test_module_index_cache_is_scoped_to_scan_path(project: Path):
     assert resolve_luau_import("@game/Tools/GameClock", source, str(project))
 
     _write(project / "src" / "Client" / "Tools" / "GameClock.luau")
-    # Still cached, so the new duplicate is invisible until the cache is reset.
     assert resolve_luau_import("@game/Tools/GameClock", source, str(project))
 
     reset_luau_import_caches(str(project))
@@ -158,8 +153,6 @@ def test_module_index_cache_is_scoped_to_scan_path(project: Path):
 
 
 def test_luau_plugin_is_registered_with_its_own_grammar():
-    # Read through the already-loaded registry rather than re-discovering: a
-    # destructive reload would drop spec-only languages like luau entirely.
     from amussis.languages import available_langs, get_lang
 
     assert "luau" in available_langs()

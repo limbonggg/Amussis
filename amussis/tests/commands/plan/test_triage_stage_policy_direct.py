@@ -51,9 +51,6 @@ def test_confirm_stage_records_confirmation(monkeypatch) -> None:
 
 
 def test_compute_triage_progress_blocks_sense_check_until_enrich_confirmed() -> None:
-    # strategize is recorded and confirmed for real: the stage view no longer
-    # synthesizes a phantom "legacy" strategize, so a fixture that wants to
-    # exercise a later gate must carry the earlier stages itself.
     stages = {
         "strategize": {"report": "brief", "confirmed_at": "2026-03-12T11:00:00Z"},
         "observe": {"report": "obs", "confirmed_at": "2026-03-12T12:00:00Z"},

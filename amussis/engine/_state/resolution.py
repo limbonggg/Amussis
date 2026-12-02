@@ -21,23 +21,10 @@ from amussis.engine._state.issue_semantics import is_review_finding
 from amussis.engine._state.schema import (
     StateModel,
     ensure_state_defaults,
+    preserve_integrity_target,
     utc_now,
     validate_state_invariants,
 )
-
-
-def _preserve_integrity_target(state: StateModel) -> float | None:
-    """Extract the current subjective integrity target so recompute doesn't erase it."""
-    integrity = state.get("subjective_integrity")
-    if not isinstance(integrity, dict):
-        return None
-    raw = integrity.get("target_score")
-    if raw is None:
-        return None
-    try:
-        return max(0.0, min(100.0, float(raw)))
-    except (TypeError, ValueError):
-        return None
 
 
 def coerce_assessment_score(value: object) -> float | None:
@@ -94,12 +81,6 @@ def _mark_stale_assessments_on_review_resolve(
             payload["refresh_reason"] = f"review_issue_{status}"
             payload["stale_since"] = now
         else:
-            # Legacy non-dict payload: persisted input, so read it with the
-            # domain rule (``coerce_percent``), not ``... or 0.0``. The old
-            # fallback wrote a *measured* 0.0 for an unreadable value and for
-            # a genuine zero alike, with no ``placeholder`` marker — a corrupt
-            # assessment became a live 0.0 verdict. Out-of-domain values
-            # (``500``, ``-5``) are corrupt too: no clamping into a score.
             score = coerce_percent(payload)
             stale: dict[str, object] = {
                 "score": 0.0 if score is None else score,
@@ -266,10 +247,6 @@ def _resolve_matches(
             "suppressed_at": None,
             "suppression_pattern": None,
             "resolution_attestation": resolution_attestation,
-            # A person's disposition replaces whatever the scan recorded, so
-            # the scan's reason for the previous resolution does not carry
-            # over: the evidence for this one is the attestation alone (and a
-            # later scan either corroborates it or does not).
             "resolution_kind": None,
         }
         updates.update(extra_updates)
@@ -288,7 +265,7 @@ def _resolve_matches(
     _recompute_stats(
         state,
         scan_path=state.get("scan_path"),
-        subjective_integrity_target=_preserve_integrity_target(state),
+        subjective_integrity_target=preserve_integrity_target(state),
     )
     validate_state_invariants(state)
     return resolved

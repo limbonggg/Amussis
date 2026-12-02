@@ -101,9 +101,6 @@ def cmd_plan_reorder(args: argparse.Namespace) -> None:
             f"Example: plan reorder <pat> {position} -t 3",
         )
 
-    # Load and save under one lock: a scan's post-scan reconcile rewrites the
-    # same file, and saving a plan loaded before it drops the reconciled queue
-    # and the cycle baseline (``plan_start_scores``) it just wrote.
     with plan_lock():
         plan = load_plan()
 
@@ -152,8 +149,6 @@ def cmd_plan_promote(args: argparse.Namespace) -> None:
             f"Example: plan promote <pat> {position} -t <id>",
         )
 
-    # Same lock as ``cmd_plan_reorder``: the queue is shared with the scan's
-    # post-scan reconcile, so the read and the write must be one critical section.
     with plan_lock():
         plan = load_plan()
         raw_target = target

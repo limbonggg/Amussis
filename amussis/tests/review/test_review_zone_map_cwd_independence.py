@@ -46,12 +46,9 @@ def test_review_zone_override_applies_from_foreign_cwd(project, monkeypatch):
         PythonConfig(), project.root, {"zone_overrides": dict(OVERRIDES)}
     )
 
-    # Discovery hands back project-root-relative keys even though the process
-    # CWD is elsewhere; those are the keys the override map is written in.
     assert "src/real.py" in files
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    # Files the override does not name keep their rule-derived zone.
     assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
 
 

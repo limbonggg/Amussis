@@ -17,13 +17,6 @@ def resolve_fixer_config(args, fixer_name: str) -> tuple[LangConfig, FixerConfig
     lang = resolve_lang(args)
     if not lang:
         raise UsageError("Could not detect language. Use --lang to specify.")
-    # The name is validated before the language's fixer availability. That
-    # order used to be reversed, so one and the same bad invocation -- a fixer
-    # that does not exist -- exited ``2`` on typescript and ``1`` on python
-    # (which ships no fixers), and the python message never named the fixer the
-    # user typed. An unknown enum value is ``2`` per the taxonomy, whatever the
-    # language, and the sibling ``detect <kind> --fix`` already refuses a
-    # no-fixer language with ``2`` and the same "fix these by hand" remedy.
     if fixer_name not in lang.fixers:
         if not lang.fixers:
             raise UsageError(

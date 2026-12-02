@@ -27,9 +27,6 @@ def _pad_lines(content: str, target: int = 110) -> str:
     return "\n".join(lines)
 
 
-# ── detect_mixed_concerns ────────────────────────────────────
-
-
 class TestDetectMixedConcerns:
     def test_detects_mixed_jsx_fetch_transforms(self, tmp_path):
         """File with JSX + data fetching + data transforms is flagged."""
@@ -154,12 +151,11 @@ class TestDetectMixedConcerns:
         _write(tmp_path, "service.ts", content)
 
         entries, total = concerns_detector_mod.detect_mixed_concerns(tmp_path)
-        assert total == 0  # .ts files are not found by find_tsx_files
+        assert total == 0
 
     def test_results_sorted_by_concern_count(self, tmp_path):
         """Results are sorted by concern_count in descending order."""
 
-        # File with 3 concerns
         content3 = _pad_lines(
             "import { useQuery } from 'react-query';\n"
             "function A() {\n"
@@ -168,7 +164,6 @@ class TestDetectMixedConcerns:
             "  return (<div>{x}</div>);\n"
             "}\n"
         )
-        # File with 4+ concerns
         handlers4 = "\n".join(
             f"const handle{n} = () => {{}};" for n in ["A", "B", "C", "D", "E"]
         )

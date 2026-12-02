@@ -8,9 +8,6 @@ from amussis.intelligence.review.dimensions.holistic import (
     DIMENSIONS,
 )
 
-# ---------------------------------------------------------------------------
-# normalize_dimension_name
-# ---------------------------------------------------------------------------
 
 def test_normalize_simple_snake_case():
     assert normalize_dimension_name("naming_quality") == "naming_quality"
@@ -42,9 +39,6 @@ def test_normalize_idempotent():
     for name in ["naming_quality", "custom_foo", "cross_module_architecture"]:
         assert normalize_dimension_name(normalize_dimension_name(name)) == name
 
-# ---------------------------------------------------------------------------
-# prompt/default data sanity (dimensions/holistic.py)
-# ---------------------------------------------------------------------------
 
 def test_dimension_prompts_is_nonempty():
     """Sanity check: there should be at least a few dimension prompts."""

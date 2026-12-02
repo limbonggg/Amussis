@@ -7,9 +7,6 @@ from amussis.engine._plan.policy.subjective import (
     compute_subjective_visibility,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _issue(fid: str, detector: str = "unused", status: str = "open",
              suppressed: bool = False) -> dict:
@@ -87,10 +84,6 @@ def _under_target_state(*dim_keys: str, score: float = 70.0) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Factory: basic counting
-# ---------------------------------------------------------------------------
-
 def test_empty_state_has_no_backlog():
     policy = compute_subjective_visibility({})
     assert policy.has_objective_backlog is False
@@ -104,7 +97,7 @@ def test_objective_issues_counted():
     state = _state_with_issues(
         _issue("u1", "unused"),
         _issue("u2", "unused"),
-        _issue("r1", "review"),  # non-objective
+        _issue("r1", "review"),
     )
     policy = compute_subjective_visibility(
         state,
@@ -152,10 +145,6 @@ def test_non_objective_detectors_excluded():
     assert policy.objective_count == 0
 
 
-# ---------------------------------------------------------------------------
-# Factory: subjective ID sets
-# ---------------------------------------------------------------------------
-
 def test_unscored_ids_populated():
     state = _unscored_state("design_coherence", "error_consistency")
     policy = compute_subjective_visibility(state)
@@ -174,10 +163,6 @@ def test_under_target_ids_populated():
     policy = compute_subjective_visibility(state, target_strict=95.0)
     assert "subjective::design_coherence" in policy.under_target_ids
 
-
-# ---------------------------------------------------------------------------
-# should_inject_to_plan / should_evict_from_plan
-# ---------------------------------------------------------------------------
 
 def test_inject_unscored_always():
     policy = SubjectiveVisibility(
@@ -237,10 +222,6 @@ def test_unknown_id_never_injected_or_evicted():
     assert policy.should_evict_from_plan("subjective::unknown") is False
 
 
-# ---------------------------------------------------------------------------
-# backlog_blocks_rerun
-# ---------------------------------------------------------------------------
-
 def test_backlog_blocks_rerun():
     with_backlog = SubjectiveVisibility(
         has_objective_backlog=True, objective_count=3,
@@ -257,19 +238,11 @@ def test_backlog_blocks_rerun():
     assert without_backlog.backlog_blocks_rerun is False
 
 
-# ---------------------------------------------------------------------------
-# sync_dimensions does not re-export subjective policy internals
-# ---------------------------------------------------------------------------
-
 def test_non_objective_detectors_not_reexported_from_sync_dimensions():
     import amussis.engine._plan.sync.dimensions as sync_mod
 
     assert not hasattr(sync_mod, "NON_OBJECTIVE_DETECTORS")
 
-
-# ---------------------------------------------------------------------------
-# Frozen dataclass
-# ---------------------------------------------------------------------------
 
 def test_policy_is_frozen():
     import dataclasses

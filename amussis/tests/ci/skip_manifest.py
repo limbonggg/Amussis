@@ -33,17 +33,8 @@ from pathlib import Path
 CONDITION_KEYS = frozenset({"missing", "present", "tool", "env", "grammar", "platform", "command"})
 KEY_FIELDS = frozenset({"nodeid", "module"})
 ENTRY_FIELDS = KEY_FIELDS | CONDITION_KEYS | {"reason"}
-# ``condition_holds`` matches a ``platform`` condition with ``startswith``, so a
-# prefix is the unit of meaning -- and ``""`` is a prefix of every platform.
-# The allowlist is the set of prefixes this repo actually means when it says
-# "windows"; it is deliberately short rather than exhaustive of ``sys.platform``.
 PLATFORM_PREFIXES = frozenset({"win32", "linux", "darwin"})
 COMMAND_PROBE_ALLOWLIST = frozenset({"cargo"})
-# First tokens a ``command`` condition may invoke. The probe RUNS the command
-# on every manifest check, including untrusted-PR CI runners where the toml
-# diff is the only review the invocation gets: without this allowlist one
-# line of toml is arbitrary code execution. Extend only with tool binaries
-# the probe may safely exec (``name --version``-shaped, read-only).
 FULL_EXTRA = (
     "defusedxml",
     "tree-sitter",
@@ -103,11 +94,6 @@ class SkipReport:
         return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# Manifest loading
-# ---------------------------------------------------------------------------
-
-
 def load_manifest(path: Path) -> list[SkipEntry]:
     """Load and validate ``dev/expected_skips.toml``.
 
@@ -146,7 +132,6 @@ def load_manifest(path: Path) -> list[SkipEntry]:
                 raise ValueError(
                     f"skip[{index}] command {command!r} does not parse: {exc}"
                 ) from exc
-            # Basename so ``/usr/bin/cargo`` counts as ``cargo``; .exe for Windows.
             tool_name = (
                 parts[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".exe")
             )
@@ -198,11 +183,6 @@ def load_manifest(path: Path) -> list[SkipEntry]:
     return entries
 
 
-# ---------------------------------------------------------------------------
-# Host probes
-# ---------------------------------------------------------------------------
-
-
 def dist_installed(name: str) -> bool:
     try:
         importlib.metadata.version(name)
@@ -249,9 +229,6 @@ def command_succeeds(command: str) -> bool:
     """
     try:
         result = subprocess.run(
-            # POSIX-mode shlex eats the backslashes in a Windows path like
-            # ``C:\Python\python.exe``; the suite collects this test on
-            # windows-latest, so split the way the host platform parses.
             shlex.split(command, posix=os.name != "nt"),
             capture_output=True,
             timeout=15,
@@ -326,11 +303,6 @@ def condition_holds(
         if name == "platform" and not platform.startswith(value):
             return False
     return True
-
-
-# ---------------------------------------------------------------------------
-# Checking
-# ---------------------------------------------------------------------------
 
 
 def check(
@@ -409,11 +381,6 @@ def format_suite_report(
         f"{collected} collected / {executed} executed / {skipped} skipped "
         f"@ install profile: {install_profile}"
     )
-
-
-# ---------------------------------------------------------------------------
-# CLI gate
-# ---------------------------------------------------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:

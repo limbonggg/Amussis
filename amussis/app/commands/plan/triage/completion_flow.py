@@ -245,8 +245,6 @@ def apply_completion(
         plan=plan,
         state=state,
     )
-    # Completing triage hands off the board: stale synthetic planning residue
-    # (subjective::/strategy:: markers) must not keep polluting the queue.
     remove_queue_entries(
         plan,
         [
@@ -263,7 +261,6 @@ def apply_completion(
         )
     resolved_services.save_plan(plan)
 
-    # --- Progression: triage_complete ---
     try:
         append_progression_event(
             build_triage_complete_event(
@@ -275,6 +272,7 @@ def apply_completion(
                 total=total,
                 clusters=clusters,
                 phase_before=phase_before,
+                phase_after=current_lifecycle_phase(plan),
             )
         )
     except Exception:

@@ -172,7 +172,6 @@ def render_historical_focus(batch: PromptBatchPayload) -> str:
         "If several past issues share a root cause, call that out.",
     ]
 
-    # Group issues by status category
     grouped: dict[str, list[dict]] = {}
     for entry in issues:
         if not isinstance(entry, dict):
@@ -188,21 +187,15 @@ def render_historical_focus(batch: PromptBatchPayload) -> str:
         body = f"{prefix}{summary}"
         if note:
             body += f" (note: {note})"
-        # `status`, `summary` and `note` all come from the issue record, so all
-        # three live inside the fence. `status` used to be interpolated as a
-        # `[status]` prefix *outside* the block, which let a status string end
-        # the line and open a section in our voice.
         fenced = _fence_repository_text(body, origin="historical_issue")
         return indent_fenced_block(fenced, body_prefix="      ")
 
-    # Render active groups first (open, deferred, triaged_out)
     for status_key, group_label in _HISTORICAL_STATUS_GROUPS:
         group = grouped.pop(status_key, [])
         if group:
             lines.append(f"\n  {group_label} ({len(group)}):")
             lines.extend(_render_entry(e) for e in group)
 
-    # Render resolved group (all remaining resolved statuses)
     resolved: list[dict] = []
     for status_key in list(grouped):
         if status_key in _HISTORICAL_RESOLVED_STATUSES:
@@ -211,9 +204,6 @@ def render_historical_focus(batch: PromptBatchPayload) -> str:
         lines.append(f"\n  {_HISTORICAL_RESOLVED_GROUP} ({len(resolved)}):")
         lines.extend(_render_entry(e) for e in resolved)
 
-    # Any unknown statuses. The key is a status enum value, so it gets the
-    # identifier allowlist: a status is a single token, and a heading is prompt
-    # structure -- a raw key could end the heading line and open a section.
     for status_key, group in grouped.items():
         if group:
             lines.append(f"\n  {_safe_identifier(status_key)} ({len(group)}):")
@@ -415,7 +405,6 @@ def render_findings_exploration_section(batch: PromptBatchPayload) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-# Keep the old name as an alias so existing callers don't break.
 render_judgment_findings_section = render_findings_exploration_section
 
 

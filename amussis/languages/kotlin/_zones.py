@@ -13,9 +13,6 @@ from __future__ import annotations
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 
 KOTLIN_ZONE_RULES = [
-    # Gradle/KMP test source sets: src/test/, src/androidTest/, src/commonTest/,
-    # src/jvmTest/, src/iosTest/, src/androidUnitTest/, src/nativeTest/, ...
-    # The pattern has no leading "." / trailing "_" so it matches as a path substring.
     ZoneRule(
         Zone.TEST,
         [

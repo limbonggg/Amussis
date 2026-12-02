@@ -14,6 +14,7 @@ from amussis.engine._work_queue.core import (
 )
 from amussis.engine._work_queue.issues import (
     list_open_review_issues,
+    mark_stale_holistic,
     update_investigation,
 )
 from amussis.engine._work_queue.plan_order import (
@@ -37,5 +38,6 @@ __all__ = [
     "filter_cluster_focus",
     "group_queue_items",
     "list_open_review_issues",
+    "mark_stale_holistic",
     "update_investigation",
 ]

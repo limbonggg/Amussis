@@ -35,8 +35,6 @@ def has_objective_backlog(
     if policy is not None:
         return policy.has_objective_backlog
 
-    # Accept either full state payload (`{"work_items": ...}`) or a raw
-    # work-item mapping, with legacy ``issues`` as a fallback alias.
     issues = state_or_issues
     if isinstance(state_or_issues, dict):
         maybe_issues = state_or_issues.get("work_items")

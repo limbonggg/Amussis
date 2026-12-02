@@ -47,7 +47,6 @@ def _compute_method_count(content: str, _lines: list[str]):
 
 
 def _compute_long_methods(content: str, _lines: list[str]):
-    # Heuristic: count methods with >= 60 logical lines.
     blocks = re.findall(
         r"(?ms)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|"
         r"sealed|partial|async|extern|unsafe|new|required)\s+)+"

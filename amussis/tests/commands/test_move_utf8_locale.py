@@ -35,9 +35,6 @@ import pytest
 
 import amussis.app.commands.move.apply as move_apply_mod
 
-# ── Payloads ────────────────────────────────────────────────────────────────
-# Non-ASCII content that survives a correct move byte-for-byte; only the ASCII
-# import lines are rewritten.
 
 FILE_SOURCE = (
     "# Café module — naïve notes ✓\n"
@@ -80,7 +77,6 @@ DIR_EXTERNAL_CHANGE = ("from pkg.a import run", "from new_pkg.a import run")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Worker source is ASCII-only; the payload files carry the bytes under test.
 _WORKER = '''
 """Run a move under the ambient process locale; report outcome as JSON."""
 import base64
@@ -149,8 +145,6 @@ def _run_c_locale_worker(mode: str, tmp: Path) -> dict:
         "LC_ALL": "C",
         "LANG": "C",
         "LANGUAGE": "C",
-        # Defeat PEP 538 C-locale coercion and PEP 540 UTF-8 mode so the real
-        # locale codec (ANSI_X3.4-1968) is what read_text() resolves to.
         "PYTHONUTF8": "0",
         "PYTHONCOERCECLOCALE": "0",
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -167,9 +161,6 @@ def _run_c_locale_worker(mode: str, tmp: Path) -> dict:
     )
     assert proc.returncode == 0, f"worker exited {proc.returncode}:\n{proc.stderr}"
     return json.loads(proc.stdout.strip().splitlines()[-1])
-
-
-# ── Silent re-encode corruption (latin-1 style locale codec) ───────────────
 
 
 def test_apply_file_move_preserves_utf8_bytes_under_non_utf8_locale(
@@ -217,13 +208,9 @@ def test_apply_directory_move_preserves_utf8_bytes_under_non_utf8_locale(
         "moved module was re-encoded through the locale codec; "
         f"got {(dest / 'a.py').read_bytes()!r}"
     )
-    # Untouched files must not be round-tripped through any text codec.
     assert (dest / "b.py").read_bytes() == DIR_B.encode("utf-8")
     assert (dest / "__init__.py").read_bytes() == DIR_INIT.encode("utf-8")
     assert importer.read_bytes() == _expected(DIR_IMPORTER, DIR_EXTERNAL_CHANGE)
-
-
-# ── Hard failure under a real C locale (subprocess, no monkeypatch) ────────
 
 
 def test_apply_file_move_survives_c_locale_subprocess(tmp_path: Path) -> None:
@@ -252,7 +239,6 @@ def test_apply_directory_move_survives_c_locale_subprocess(tmp_path: Path) -> No
     assert report["error"] is None, (
         f"apply_directory_move crashed under a C locale: {report['error']}"
     )
-    dest = tmp_path / "new_pkg"
     assert base64.b64decode(report["a"]) == _expected(DIR_A, DIR_INTERNAL_CHANGE)
     assert base64.b64decode(report["b"]) == DIR_B.encode("utf-8")
     assert base64.b64decode(report["init"]) == DIR_INIT.encode("utf-8")

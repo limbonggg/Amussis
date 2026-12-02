@@ -43,8 +43,8 @@ class TestTriageCoverage:
         plan = _plan_with_queue(
             "review::test.py::naming_issue",
             "review::test.py::coupling_issue",
-            "naming-convention::test.py",  # mechanical — should be excluded
-            "unused-import::test.py",       # mechanical — should be excluded
+            "naming-convention::test.py",
+            "unused-import::test.py",
             clustered=["review::test.py::naming_issue"],
         )
         organized, total, _ = triage_coverage(
@@ -54,7 +54,7 @@ class TestTriageCoverage:
                 "review::test.py::coupling_issue",
             ),
         )
-        assert total == 2  # only review issues
+        assert total == 2
         assert organized == 1
 
     def test_coverage_counts_review_issues_only(self):
@@ -74,12 +74,12 @@ class TestTriageCoverage:
                 "review::c.py::issue3",
             ),
         )
-        assert total == 3  # 2 review + 1 concerns
+        assert total == 3
         assert organized == 2
 
     def test_coverage_empty_queue(self):
         """Empty queue returns (0, 0, clusters)."""
-        plan = _plan_with_queue()  # only triage stage IDs
+        plan = _plan_with_queue()
         organized, total, clusters = triage_coverage(
             plan, open_review_ids=set(),
         )
@@ -94,7 +94,7 @@ class TestTriageCoverage:
             plan,
             open_review_ids=_review_ids("review::test.py::issue1"),
         )
-        assert total == 1  # triage stages excluded
+        assert total == 1
 
     def test_coverage_uses_provided_ids_not_queue(self):
         """open_review_ids overrides queue_order for total count.
@@ -103,9 +103,7 @@ class TestTriageCoverage:
         has 3 open review issues. Coverage should be 2/3 (not 1/1).
         """
         plan = empty_plan()
-        # queue_order only has 1 review item
         plan["queue_order"] = [*TRIAGE_STAGE_IDS, "review::a.py::issue1"]
-        # But two of the three are clustered
         plan["clusters"]["my-cluster"] = {
             "name": "my-cluster",
             "issue_ids": [
@@ -116,7 +114,6 @@ class TestTriageCoverage:
             "action_steps": ["step 1"],
             "auto": False,
         }
-        # State has 3 open review issues
         open_ids = _review_ids(
             "review::a.py::issue1",
             "review::b.py::issue2",
@@ -133,7 +130,6 @@ class TestTriageCoverage:
             "unused-import::test.py",
             clustered=["review::test.py::issue1"],
         )
-        # No open_review_ids — uses queue_order
         organized, total, _ = triage_coverage(plan)
         assert total == 1
         assert organized == 1

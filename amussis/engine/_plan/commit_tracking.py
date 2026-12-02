@@ -108,7 +108,6 @@ def record_commit(
     commit_log: list[CommitRecord] = plan.setdefault("commit_log", [])
     commit_log.append(record)
 
-    # Remove recorded IDs from uncommitted
     recorded_set = set(ids_to_record)
     plan["uncommitted_issues"] = [fid for fid in uncommitted if fid not in recorded_set]
 
@@ -156,15 +155,10 @@ def _score_delta_line(plan: dict[str, Any], state: StateModel) -> str:
     if not start or not current_dim:
         return ""
 
-    # plan_start_scores is persisted input: a hand-edited or corrupted
-    # plan.json can carry a non-numeric strict, and `current - start` then
-    # raises TypeError in what is only a display path. Coerce through the
-    # same percent reader the score getters use; corrupt means "no line".
     start_strict = coerce_percent(start.get("strict"))
     if start_strict is None:
         return ""
 
-    # Compute current strict from dimension_scores.
     try:
         from amussis.engine._scoring.results.core import compute_health_score
 
@@ -231,7 +225,6 @@ def suggest_commit_message(
     if not uncommitted:
         return ""
 
-    # Extract common detector/category
     detectors: set[str] = set()
     dirs: set[str] = set()
     for fid in uncommitted:

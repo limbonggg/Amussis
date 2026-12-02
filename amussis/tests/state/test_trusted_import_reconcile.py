@@ -76,7 +76,6 @@ def do_trusted_import(monkeypatch, tmp_path):
         )
         return state
 
-    # Retain the real persistence behavior, redirected to isolated files.
     original_persist = cmd._persist_import_state
 
     def persist(**kwargs):

@@ -154,7 +154,6 @@ def test_a_contended_plan_lock_degrades_the_sync_instead_of_crashing(
     assert outcome.status == "degraded"
     assert outcome.message is not None and "lock" in outcome.message
     assert "Plan sync degraded" in capsys.readouterr().out
-    # The lock must not be stranded by the failed acquisition.
     with plan_lock(plan_path, timeout=1.0):
         pass
     assert load_plan(plan_path)["queue_order"] == ["review::a.py::issue-1"]
@@ -170,7 +169,6 @@ def test_a_concurrent_writer_is_not_lost(
     release_sync = threading.Event()
 
     def _append_log_entry(*_args, **_kwargs) -> None:
-        # Runs under the lock, after the plan was loaded and mutated.
         at_save_window.set()
         assert release_sync.wait(10), "the sync was never released"
 
@@ -210,8 +208,6 @@ def test_a_concurrent_writer_is_not_lost(
         name="concurrent-writer",
     )
     writer_thread.start()
-    # A locked sync blocks the writer here; an unlocked one lets the writer
-    # save immediately and then overwrites it with the stale document.
     assert not writer_done.wait(0.5), "the concurrent writer did not wait for the lock"
 
     release_sync.set()

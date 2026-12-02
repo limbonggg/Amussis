@@ -22,8 +22,6 @@ def _write_config(tmp_path) -> None:
     (tmp_path / ".importlinter").write_text("[importlinter]\nroot_package=foo\n")
 
 def _lang(*, files: tuple[str, ...] = ("a.py",)) -> SimpleNamespace:
-    # ``zone_map`` is part of LangRuntimeContract and every phase in this module
-    # reads it: the denominator is the zone-adjusted file count.
     return SimpleNamespace(
         name="python",
         detector_coverage={},
@@ -46,7 +44,6 @@ def test_missing_tool_records_coverage_naming_the_tool(tmp_path):
     with patch(_WHICH, return_value=None):
         issues, signals = phase_layer_violation(tmp_path, lang)
 
-    # The phase still reports nothing to fix -- it must not fail the scan.
     assert issues == []
     assert signals == {}
 
@@ -74,7 +71,6 @@ def test_timeout_records_a_distinct_reason_from_absent(tmp_path):
 
     record = lang.detector_coverage["layer_violation"]
     assert record["reason"] == "timeout"
-    # A timeout is a different failure for the user than an uninstalled tool.
     assert record["reason"] != "missing_dependency"
     assert record["tool"] == "import-linter"
     assert "timed out" in record["summary"]
@@ -111,7 +107,6 @@ def test_real_violations_are_still_reported(tmp_path):
     assert issues[0]["detail"]["source_pkg"] == "engine"
     assert issues[0]["detail"]["target_pkg"] == "foo.ui"
     assert signals == {"layer_violation": 1}
-    # A completed check is full coverage even when it found breaks.
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
 

@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 import amussis.languages.typescript.detectors.unused as ts_unused_mod
-from amussis.base.exception_sets import CommandError
 from amussis.languages.typescript.detectors.unused import (
     TS6133_RE,
     TS6192_RE,
@@ -68,9 +67,6 @@ class TestErrorRegex:
         assert m is None
 
 
-# ── _categorize_unused ───────────────────────────────────────
-
-
 class TestCategorizeUnused:
     def test_import_line(self, tmp_path):
         """Lines starting with 'import' are categorized as imports."""
@@ -106,7 +102,6 @@ class TestCategorizeUnused:
         """Names within multi-line import blocks are categorized as imports."""
 
         _write(tmp_path, "app.ts", ("import {\n  foo,\n  bar,\n} from './utils';\n"))
-        # Line 3 is 'bar,' which is inside a multi-line import
         result = _categorize_unused(str(tmp_path / "app.ts"), 3)
         assert result == "imports"
 

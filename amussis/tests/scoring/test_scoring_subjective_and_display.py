@@ -64,7 +64,6 @@ class TestSubjectiveScoring:
         result = compute_dimension_scores({}, {}, subjective_assessments=assessments)
         assert "Naming quality" in result
         dim = result["Naming quality"]
-        # Assessment score drives dimension score directly.
         assert dim["score"] == 75.0
         assert dim["tier"] == 4
         assert dim["checks"] == SUBJECTIVE_CHECKS
@@ -91,8 +90,6 @@ class TestSubjectiveScoring:
             allowed_subjective_dimensions={"naming_quality"},
         )
         assert "Naming quality" in result
-        # Explicit assessment for custom_domain_fit still counts even though
-        # it is not in the allowed set.
         assert "Custom Domain Fit" in result
         assert result["Custom Domain Fit"]["score"] == 60.0
 
@@ -114,21 +111,17 @@ class TestSubjectiveScoring:
             HOLISTIC_DIMENSIONS_BY_LANG,
         )
 
-        # The full scorecard must be a superset of every curated subset
         for lang_name, curated in HOLISTIC_DIMENSIONS_BY_LANG.items():
             full_dims, _, _ = load_dimensions_for_lang(lang_name)
             missing = set(curated) - set(full_dims)
             assert not missing, (
                 f"{lang_name}: curated dims {missing} not in full scorecard"
             )
-            # Full scorecard must be strictly larger than curated subset
             assert len(full_dims) > len(curated), (
                 f"{lang_name}: full scorecard ({len(full_dims)}) should be "
                 f"larger than curated subset ({len(curated)})"
             )
 
-        # A scorecard dimension the curated subset omits must still be scored
-        # when it carries an assessment.
         full_dims, _, _ = load_dimensions_for_lang("python")
         curated = set(HOLISTIC_DIMENSIONS_BY_LANG["python"])
         outside_curated = sorted(set(full_dims) - curated)
@@ -157,7 +150,6 @@ class TestSubjectiveScoring:
         result = compute_dimension_scores({}, {}, subjective_assessments=assessments)
         assert "Naming quality" in result
         assert "Error Handling" in result
-        # Assessment scores drive dimension scores directly.
         assert result["Naming quality"]["score"] == 80.0
         assert result["Error Handling"]["score"] == 60.0
 
@@ -221,8 +213,6 @@ class TestSubjectiveScoring:
 
     def test_assessment_in_objective_score(self):
         """Subjective dimensions feed into compute_health_score correctly."""
-        # All default subjective dimensions appear; naming_quality assessed at 50%, rest at 0%.
-        # No mechanical dims → pure subjective pool average.
         assessments = {"naming_quality": {"score": 50}}
         result = compute_dimension_scores({}, {}, subjective_assessments=assessments)
         score = compute_health_score(result)
@@ -239,9 +229,7 @@ class TestSubjectiveScoring:
         """
         from amussis.engine._scoring.policy.core import SUBJECTIVE_WEIGHT_FRACTION
 
-        # Build a full-weight mechanical dimension alongside subjective assessments
-        potentials = {"unused": MIN_SAMPLE}  # full weight: tier 3, sample_factor 1.0
-        # Set ALL default dimensions to 0 so we can predict the outcome
+        potentials = {"unused": MIN_SAMPLE}
         from amussis.intelligence.review import DIMENSIONS as REVIEW_DIMS
 
         assessments = {d: {"score": 0} for d in REVIEW_DIMS}
@@ -249,9 +237,6 @@ class TestSubjectiveScoring:
             {}, potentials, subjective_assessments=assessments
         )
 
-        # Mechanical pool: Code quality at 100% (only mechanical dim)
-        # Subjective pool: all assessments at 0 → subj_avg = 0.0
-        # Budget blend: 100.0 * 0.4 + 0.0 * 0.6 = 40.0
         score = compute_health_score(result)
         expected = 100.0 * (1 - SUBJECTIVE_WEIGHT_FRACTION) + 0.0 * SUBJECTIVE_WEIGHT_FRACTION
         assert score == pytest.approx(round(expected, 1), abs=0.2)
@@ -270,10 +255,9 @@ class TestSubjectiveScoring:
             issues, {}, subjective_assessments=assessments
         )
         dim = result["Naming quality"]
-        assert dim["failing"] == 2  # only the 2 open ones tracked
+        assert dim["failing"] == 2
         det = dim["detectors"]["subjective_assessment"]
         assert det["failing"] == 2
-        # Score driven by assessment (70), not issue count
         assert det["pass_rate"] == 0.7
         assert dim["score"] == 70.0
 
@@ -330,7 +314,7 @@ class TestSubjectiveScoring:
             issues, {}, subjective_assessments=assessments
         )
         dim = result["Naming quality"]
-        assert dim["failing"] == 0  # smells detector, not "review"
+        assert dim["failing"] == 0
 
     def test_compute_score_impact_returns_zero_for_subjective(self):
         """compute_score_impact returns 0.0 for subjective dimensions."""
@@ -339,7 +323,6 @@ class TestSubjectiveScoring:
             {}, {}, subjective_assessments=assessments
         )
         potentials = {}
-        # "subjective_assessment" is not a detector in static DIMENSIONS
         impact = compute_score_impact(
             dim_scores, potentials, "subjective_assessment", 5
         )
@@ -374,11 +357,6 @@ class TestConstants:
                 seen.add(det)
 
 
-# ===================================================================
-# Subjective dimension name collision
-# ===================================================================
-
-
 class TestSubjectiveDimensionCollision:
     """Ensure subjective dimensions don't overwrite mechanical dimensions."""
 
@@ -393,11 +371,8 @@ class TestSubjectiveDimensionCollision:
         result = compute_dimension_scores(
             issues, potentials, subjective_assessments=assessments
         )
-        # Mechanical dimension should exist
         assert "Security" in result
-        # Assessment should get the (subjective) suffix
         assert "Security (subjective)" in result
-        # Both should have different data
         assert result["Security"]["detectors"].get("security")
         assert result["Security (subjective)"]["detectors"].get("subjective_assessment")
 
@@ -432,11 +407,6 @@ class TestSubjectiveDimensionCollision:
         assert "Test Health (subjective)" in result
 
 
-# ===================================================================
-# DISPLAY_NAMES coverage and length
-# ===================================================================
-
-
 class TestDisplayNames:
     def test_display_names_cover_all_review_dimensions(self):
         """DISPLAY_NAMES covers all review dimensions."""
@@ -445,8 +415,6 @@ class TestDisplayNames:
         for dim in REVIEW_DIMS:
             if dim in DISPLAY_NAMES:
                 continue
-            # Dimensions without an entry use the fallback .replace("_", " ").title()
-            # which is fine as long as it fits
 
     def test_display_names_fit_scorecard(self):
         """All display names are at most 18 chars (fits ~120px monospace column)."""

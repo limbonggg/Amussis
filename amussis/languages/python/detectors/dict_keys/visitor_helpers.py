@@ -135,6 +135,53 @@ def dict_source_provenance(
     return None
 
 
+def _record_provenance_writes(
+    tracked: TrackedDict,
+    provenance: tuple[list[str], bool] | None,
+    lineno: int,
+) -> None:
+    """Copy source-key writes into *tracked*; mark the keyset open on unknown."""
+    if provenance is None:
+        tracked.keyset_is_open = True
+        return
+    source_keys, source_is_open = provenance
+    for key in source_keys:
+        tracked.writes[key].append(lineno)
+    tracked.keyset_is_open |= source_is_open
+
+
+def _track_read_key_call(
+    tracked: TrackedDict, node: ast.Call, *, record_write: bool = False
+) -> None:
+    """Record a read (and optionally a write) for a string-key method call."""
+    if not node.args:
+        return
+    key = _get_str_key(node.args[0])
+    if not key:
+        tracked.has_dynamic_key = True
+        if record_write:
+            tracked.keyset_is_open = True
+        return
+    tracked.reads[key].append(node.lineno)
+    if record_write:
+        tracked.writes[key].append(node.lineno)
+
+
+def _track_update_call(visitor, tracked: TrackedDict, node: ast.Call) -> None:
+    """Record writes from ``d.update(...)`` positional and keyword arguments."""
+    if node.args:
+        _record_provenance_writes(
+            tracked, dict_source_provenance(visitor, node.args[0]), node.lineno
+        )
+    for kw in node.keywords:
+        if kw.arg:
+            tracked.writes[kw.arg].append(node.lineno)
+        else:
+            _record_provenance_writes(
+                tracked, dict_source_provenance(visitor, kw.value), node.lineno
+            )
+
+
 def record_call_interactions(visitor, node: ast.Call) -> None:
     """Update tracked dict read/write metadata from a call expression."""
     if isinstance(node.func, ast.Attribute):
@@ -144,43 +191,11 @@ def record_call_interactions(visitor, node: ast.Call) -> None:
             tracked = visitor._get_tracked(name)
             if tracked:
                 if method in ("get", "pop", "__getitem__", "__contains__"):
-                    if node.args:
-                        key = _get_str_key(node.args[0])
-                        if key:
-                            tracked.reads[key].append(node.lineno)
-                        else:
-                            tracked.has_dynamic_key = True
+                    _track_read_key_call(tracked, node)
                 elif method == "setdefault":
-                    if node.args:
-                        key = _get_str_key(node.args[0])
-                        if key:
-                            tracked.reads[key].append(node.lineno)
-                            tracked.writes[key].append(node.lineno)
-                        else:
-                            tracked.has_dynamic_key = True
-                            tracked.keyset_is_open = True
+                    _track_read_key_call(tracked, node, record_write=True)
                 elif method == "update":
-                    if node.args:
-                        provenance = dict_source_provenance(visitor, node.args[0])
-                        if provenance is None:
-                            tracked.keyset_is_open = True
-                        else:
-                            source_keys, source_is_open = provenance
-                            for key in source_keys:
-                                tracked.writes[key].append(node.lineno)
-                            tracked.keyset_is_open |= source_is_open
-                    for kw in node.keywords:
-                        if kw.arg:
-                            tracked.writes[kw.arg].append(node.lineno)
-                        else:
-                            provenance = dict_source_provenance(visitor, kw.value)
-                            if provenance is None:
-                                tracked.keyset_is_open = True
-                            else:
-                                source_keys, source_is_open = provenance
-                                for key in source_keys:
-                                    tracked.writes[key].append(node.lineno)
-                                tracked.keyset_is_open |= source_is_open
+                    _track_update_call(visitor, tracked, node)
                 elif method in _BULK_READ_METHODS:
                     tracked.bulk_read = True
 

@@ -32,13 +32,8 @@ from amussis.app.commands.review.runner_process_impl.types import (
     _RunnerState,
 )
 
-# Comfortably larger than a Linux pipe buffer (64 KiB) so the write cannot be
-# absorbed by the kernel unless the child actually reads it.
 _PIPE_FILLING_SIZE = 200_000
 
-# Hard ceiling for a run that must not deadlock.  A deadlocked run is killed and
-# reported as a failure instead of hanging the suite (pytest-timeout is not a
-# dependency here).
 _DEADLINE_SECONDS = 20.0
 
 
@@ -107,8 +102,6 @@ def _run_with_deadline(
     elapsed = time.monotonic() - started
 
     if worker.is_alive():
-        # Break the deadlock so the abandoned worker and child can go away, then
-        # fail loudly: this is the pre-fix behaviour the tests exist to catch.
         for process in spawned:
             if process.poll() is None:
                 process.kill()
@@ -407,8 +400,6 @@ def test_partial_drain_start_failure_stops_child_and_joins_started_drain(
     state = _RunnerState(last_stream_activity=time.monotonic())
     _StartFailingThread.starts = 0
     _StartFailingThread.created = []
-    # Patch the module's threading handle, not the real ``threading`` module, so
-    # the rest of the process keeps spawning real threads.
     monkeypatch.setattr(
         attempts_mod,
         "threading",
@@ -419,8 +410,6 @@ def test_partial_drain_start_failure_stops_child_and_joins_started_drain(
         with pytest.raises(RuntimeError, match="can't start new thread"):
             attempts_mod._start_stream_threads(process, state)
 
-        # Asserted *before* any test-side cleanup: the production code itself
-        # must have stopped the child and waited for the drain it started.
         assert process.poll() is not None
         assert _StartFailingThread.created[0].is_alive() is False
     finally:

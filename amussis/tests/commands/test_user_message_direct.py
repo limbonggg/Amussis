@@ -23,9 +23,7 @@ def test_print_user_message_wraps_long_text(capsys) -> None:
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.strip().startswith("│")]
 
-    # Includes one blank padding line at top and bottom plus content lines.
     assert len(lines) >= 4
-    # Content should be present but split across multiple rows.
     assert "deliberately long sentence" in out
     assert "bordered user message" in out
     assert "box." in out

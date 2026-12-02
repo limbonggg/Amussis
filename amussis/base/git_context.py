@@ -77,8 +77,6 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
         git_path = shutil.which("git")
         if not git_path:
             raise FileNotFoundError("git not found")
-        # NUL-separated bytes: text mode would send "\r\n" on Windows, and
-        # git would then look up "path\r".
         result = subprocess.run(  # nosec B603
             [git_path, "-C", cwd, "check-ignore", "--stdin", "-z"],
             input="\0".join(paths).encode("utf-8") + b"\0",
@@ -88,7 +86,6 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
         logger.debug("git check-ignore unavailable: %s", exc)
         return set()
-    # Exit 1 means none ignored; 128 means not a repository.
     if result.returncode != 0:
         return set()
     ignored = set(result.stdout.decode("utf-8", errors="replace").split("\0"))

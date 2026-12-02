@@ -11,7 +11,6 @@ import amussis.languages._framework.base.shared_phases as shared_phases_mod
 class TestFindExternalTestFiles:
     def test_finds_test_files_outside_scanned_path(self, tmp_path):
         """Test files in PROJECT_ROOT/tests/ are discovered."""
-        # Set up project structure
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         tests_dir = tmp_path / "tests"

@@ -120,8 +120,6 @@ def test_reflect_still_blocks_a_missing_in_scope_issue(capsys) -> None:
     plan, state = _frozen_cycle()
     original_state = deepcopy(state)
 
-    # The frozen cycle omits an in-scope issue from THIS command's report, so
-    # the refusal is a usage error (exit 2) on the exception, not stdout prose.
     with pytest.raises(TriageValidationError) as excinfo:
         _reflect(plan, state, ["review::aaaa1111"])
 

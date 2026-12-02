@@ -38,8 +38,6 @@ def test_colorize_gates_on_the_stream_being_written(monkeypatch) -> None:
     assert terminal.colorize("x", "red", stream=_FakeStream(True)) == "\x1b[31mx\x1b[0m"
     assert terminal.colorize("x", "red", stream=_FakeStream(False)) == "x"
 
-    # The default stream is stdout for backwards compatibility with the
-    # ~120 stdout-facing call sites.
     monkeypatch.setattr(terminal.sys, "stdout", _FakeStream(True))
     assert terminal.colorize("x", "red") == "\x1b[31mx\x1b[0m"
 
@@ -49,8 +47,6 @@ def test_log_and_emit_error_pass_stderr_to_the_tty_gate(monkeypatch) -> None:
     from amussis.base.output import emit
 
     monkeypatch.delenv("NO_COLOR", raising=False)
-    # stderr is a TTY, stdout is piped: both emitters must still colour.
-    # (Gating on stdout, the pre-fix behaviour, loses the ANSI codes here.)
     fake_out = _FakeStream(False)
     fake_err = _FakeStream(True)
     monkeypatch.setattr(terminal.sys, "stdout", fake_out)
@@ -105,18 +101,12 @@ def test_strip_terminal_controls_removes_the_whole_escape_class() -> None:
     )
     cleaned = terminal.strip_terminal_controls(hostile)
     assert cleaned == "LayerFAKE kept"
-    # Nothing invisible is left for the display sanitiser to catch either.
     assert terminal.safe_block(cleaned) == cleaned
-    # Layout is structure: the whitespace characters a parser may rely on
-    # survive, and canonical text comes back byte-identical.
     assert terminal.strip_terminal_controls("a\n\tb") == "a\n\tb"
     assert (
         terminal.strip_terminal_controls("pkg.engine.core -> pkg.ui (l.1)")
         == "pkg.engine.core -> pkg.ui (l.1)"
     )
-    # An unterminated string sequence loses only its introducer. With an
-    # optional terminator the OSC arm would swallow the newline and every
-    # following line -- a hostile capture could hide a whole finding that way.
     assert terminal.strip_terminal_controls("a\x1b]0;title\nb") == "a0;title\nb"
     assert terminal.strip_terminal_controls("a\x9d0;t\nb") == "a0;t\nb"
 
@@ -134,6 +124,5 @@ def test_format_name_list_caps_entries_and_per_item_length() -> None:
     assert "\x1b" not in rendered
     assert len(rendered) == 10
 
-    # ``limit=0`` is the no-cap sentinel, matching ``safe_display``.
     many = [f"dim_{index}" for index in range(8)]
     assert terminal.format_name_list(many, limit=0) == ", ".join(many)

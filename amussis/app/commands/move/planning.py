@@ -6,8 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from amussis.base.discovery.paths import is_within
 from amussis.app.commands.helpers.state import (
-    is_within,
     refuse_move_source_outside_source_dir,
 )
 
@@ -69,8 +69,6 @@ def collect_source_files(source_path: Path, extensions: list[str]) -> list[str]:
     collected: list[str] = []
     for ext in extensions:
         for filepath in source_path.rglob(f"*{ext}"):
-            # ``is_file`` follows links and is False for a dangling link or a
-            # symlink loop, so those never reach the resolve below.
             if not filepath.is_file():
                 continue
             resolved = filepath.resolve()

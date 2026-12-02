@@ -33,8 +33,6 @@ TEST_COVERAGE_CONSTANTS = (
     "BARREL_BASENAMES",
 )
 
-# Each language names its tests differently; the pair below is
-# (language, test file name, the production file it must map to).
 TEST_FILE_CONVENTIONS = (
     ("csharp", "FooTest.cs", "Foo.cs"),
     ("cxx", "foo_test.cpp", "foo.cpp"),
@@ -46,9 +44,6 @@ TEST_FILE_CONVENTIONS = (
     ("typescript", "foo.test.ts", "foo.ts"),
 )
 
-# Rust resolves `tests/<name>.rs` to `src/<name>.rs`, so the mapping case uses
-# the same basename on both sides; every other plugin keeps the test marker in
-# the mapping case.
 MAPPING_FILE_CONVENTIONS = tuple(
     ("rust", "foo.rs", "foo.rs") if case[0] == "rust" else case
     for case in TEST_FILE_CONVENTIONS
@@ -59,9 +54,6 @@ def test_each_language_has_standard_top_level_modules():
     for lang in full_langs():
         for module_name in TOP_LEVEL_MODULES:
             mod = importlib.import_module(f"amussis.languages.{lang}.{module_name}")
-            # import_module raises on failure, so "is not None" asserted nothing.
-            # A module that resolves but defines no public name is a stub, and that
-            # is a real regression this contract is meant to catch.
             public_names = [name for name in vars(mod) if not name.startswith("_")]
             assert public_names, f"amussis.languages.{lang}.{module_name} defines nothing"
 
@@ -71,8 +63,6 @@ def test_each_language_review_module_contract():
         mod = importlib.import_module(f"amussis.languages.{lang}.review")
         for const_name in REVIEW_CONSTANTS:
             assert hasattr(mod, const_name), f"{lang}.review missing {const_name}"
-        # A stub returning the wrong shape would still be `callable`; the
-        # contract the callers rely on is list/dict.
         assert isinstance(mod.module_patterns(""), list), lang
         assert isinstance(mod.api_surface({}), dict), lang
 
@@ -113,8 +103,6 @@ def test_each_language_override_prompt_key_is_a_shipped_prompt():
             payload.get("dimension_prompts_remove") or ()
         )
 
-    # Every full-depth plugin ships an override (pinned above), so requiring
-    # those files keeps the subset check from passing vacuously.
     assert set(full_langs()) <= set(declared)
     assert any(declared.values()), "no override declares a rubric — check is vacuous"
 

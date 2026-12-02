@@ -9,8 +9,6 @@ from amussis.languages.python.detectors.smells_ast._source_detectors import (
     collect_module_constants,
 )
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     """Write a Python file and return the directory containing it."""
@@ -32,9 +30,6 @@ def _find_smell(entries: list[dict], smell_id: str) -> dict | None:
     return None
 
 
-# ── Multi-line string filtering ──────────────────────────
-
-
 class TestBuildStringLineSet:
     def test_triple_quote_lines_excluded(self):
         lines = [
@@ -44,13 +39,13 @@ class TestBuildStringLineSet:
             'eval("real")',
         ]
         string_lines = smells_mod.build_string_line_set(lines)
-        assert 1 in string_lines  # inside triple-quote
-        assert 3 not in string_lines  # outside triple-quote
+        assert 1 in string_lines
+        assert 3 not in string_lines
 
     def test_same_line_triple_quote(self):
         lines = ['x = """hello"""', 'eval("real")']
         string_lines = smells_mod.build_string_line_set(lines)
-        assert 0 not in string_lines  # closed on same line
+        assert 0 not in string_lines
         assert 1 not in string_lines
 
 
@@ -67,9 +62,6 @@ class TestMatchIsInString:
         line = "x = 1  # eval(x)"
         idx = line.index("eval")
         assert smells_mod.match_is_in_string(line, idx)
-
-
-# ── Clean code produces no high-severity smells ──────────
 
 
 class TestCleanCode:
@@ -96,9 +88,6 @@ class TestCleanCode:
         high = [e for e in entries if e["severity"] == "high"]
         assert len(high) == 0
         assert count == 1
-
-
-# ── Duplicate constants (cross-file) ─────────────────────
 
 
 class TestDuplicateConstants:
@@ -297,9 +286,6 @@ class TestCallableDefaultProviders:
         )
 
 
-# ── star_import_no_all ───────────────────────────────────
-
-
 class TestStarImportNoAll:
     def test_star_import_target_without_all(self, tmp_path):
         """from .helper import * where helper.py has no __all__ -> flagged."""
@@ -344,9 +330,6 @@ class TestStarImportNoAll:
         entries, _ = detect_smells(pkg)
 
         assert "star_import_no_all" in _smell_ids(entries)
-
-
-# ── Output structure ─────────────────────────────────────
 
 
 class TestOutputStructure:

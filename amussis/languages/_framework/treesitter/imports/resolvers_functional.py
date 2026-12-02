@@ -24,36 +24,28 @@ def resolve_elixir_import(import_text: str, source_file: str, scan_path: str) ->
     if len(parts) < 2:
         return None
 
-    # Convert CamelCase parts to snake_case for file path.
     snake_parts = [_camel_to_snake(part) for part in parts]
 
-    # 1. Direct path: lib/my_app/module/sub.ex
     rel_path = os.path.join(*snake_parts) + ".ex"
     candidate = os.path.join(scan_path, "lib", rel_path)
     if os.path.isfile(candidate):
         return candidate
 
-    # 2. Without the app-level prefix: lib/my_app/module/sub.ex
     if len(snake_parts) > 1:
         rel_path = os.path.join(*snake_parts[1:]) + ".ex"
         candidate = os.path.join(scan_path, "lib", snake_parts[0], rel_path)
         if os.path.isfile(candidate):
             return candidate
 
-    # 3. Phoenix Web convention: MyAppWeb.FooController → lib/my_app_web/controllers/foo_controller.ex
-    #    (handled by the snake_case conversion above in most cases)
 
-    # 4. Umbrella apps: apps/<app>/lib/<app>/module.ex
     apps_dir = os.path.join(scan_path, "apps")
     if os.path.isdir(apps_dir):
-        # Try each umbrella app
         rel_path = os.path.join(*snake_parts) + ".ex"
         try:
             for app in os.listdir(apps_dir):
                 candidate = os.path.join(apps_dir, app, "lib", rel_path)
                 if os.path.isfile(candidate):
                     return candidate
-                # Also try without top-level prefix inside app
                 if len(snake_parts) > 1:
                     inner_rel = os.path.join(*snake_parts[1:]) + ".ex"
                     candidate = os.path.join(
@@ -208,18 +200,15 @@ def resolve_julia_include(import_text: str, source_file: str, scan_path: str) ->
     if not text.endswith(".jl"):
         return None
 
-    # 1. Relative to the source file's directory.
     base = os.path.dirname(source_file)
     candidate = os.path.normpath(os.path.join(base, text))
     if os.path.isfile(candidate):
         return candidate
 
-    # 2. Relative to src/.
     candidate = os.path.join(scan_path, "src", text)
     if os.path.isfile(candidate):
         return candidate
 
-    # 3. Relative to scan root.
     candidate = os.path.join(scan_path, text)
     return candidate if os.path.isfile(candidate) else None
 

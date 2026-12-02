@@ -109,7 +109,6 @@ def filter_batches_to_dimensions(
         filtered.append({**batch, "dimensions": batch_dims})
         covered.update(batch_dims)
 
-    # Create empty batches for dimensions not covered by existing batches
     missing = [dim for dim in selected if dim not in covered]
     for dim in missing:
         filtered.append(
@@ -189,8 +188,6 @@ def batch_concerns(
             signal["finding_ids"] = list(source_issues)
         concern_signals.append(signal)
 
-    # Build per-detector judgment finding counts by extracting the detector name
-    # from each source issue ID (format: "detector::file::detail").
     detector_counts: dict[str, int] = {}
     seen_source_ids: set[str] = set()
     for concern in concerns:

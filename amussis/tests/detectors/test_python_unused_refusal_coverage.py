@@ -32,7 +32,6 @@ from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.phases import phase_unused
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
-#: The refusal sentence ``detect_unused_checked`` returns when no linter ran.
 _REFUSAL = (
     "neither ruff nor pyflakes could run, so unused symbols were never checked "
     "(install ruff or pyflakes)"
@@ -109,9 +108,6 @@ def _pyflakes_run(
     )
 
 
-# ── The refusal record ────────────────────────────────────────────────────
-
-
 def test_a_refused_scan_records_one_reduced_unused_record(tmp_path, monkeypatch):
     """No linter answering is a gap, not a clean detector at 100% confidence."""
     _stub_checked(monkeypatch, ([], 3, _REFUSAL))
@@ -124,14 +120,12 @@ def test_a_refused_scan_records_one_reduced_unused_record(tmp_path, monkeypatch)
     assert list(lang.detector_coverage) == ["unused"]
     record = lang.detector_coverage["unused"]
     assert record["status"] == "reduced"
-    # Nothing was measured, so nothing may be claimed.
     assert record["confidence"] == 0.0
     assert record["reason"] == "detector_unavailable"
     assert record["tool"] == "ruff/pyflakes"
     assert "unused" in record["summary"]
     assert "3" in record["summary"]
     assert record["impact"]
-    # The operator needs a way out: install one of the tools, then verify it.
     assert "pip install ruff" in record["remediation"]
     assert "pip install pyflakes" in record["remediation"]
     assert "ruff check" in record["remediation"]
@@ -163,9 +157,6 @@ def test_an_empty_tree_stays_quiet(tmp_path, monkeypatch):
     assert potentials == {}
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
-
-
-# ── Completed runs keep today's behaviour ─────────────────────────────────
 
 
 def test_a_completed_clean_run_keeps_the_denominator(tmp_path, monkeypatch):
@@ -208,9 +199,6 @@ def test_a_completed_finding_run_keeps_findings_and_potential(tmp_path, monkeypa
     assert potentials == {"unused": 4}
     assert lang.detector_coverage == {}
     assert lang.coverage_warnings == []
-
-
-# ── The phase's contribution to the merge ─────────────────────────────────
 
 
 def test_an_open_unused_issue_survives_a_refused_scan(tmp_path, monkeypatch):
@@ -288,9 +276,6 @@ def test_the_phase_seam_is_the_checked_detector(tmp_path, monkeypatch):
     phase_unused(tmp_path, _lang())
 
     assert seen == [(tmp_path, "all")]
-
-
-# ── The pyflakes fallback cannot fake a clean run ─────────────────────────
 
 
 def test_a_missing_pyflakes_module_is_a_refusal_not_a_clean_run(

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from amussis.base.discovery.file_paths import rel_to_project
+from amussis.base.text_utils import mask_string_literals
 from amussis.engine.detectors.patterns.security import LOG_CALLS as _LOG_CALLS
 from amussis.engine.detectors.patterns.security import RANDOM_CALLS as _RANDOM_CALLS
 from amussis.engine.detectors.patterns.security import (
@@ -74,10 +75,6 @@ def make_security_entry(
     occurrence: str | None = None,
 ) -> dict[str, Any]:
     """Build a security issue entry dict."""
-    # ``filepath`` is a discovery key (or an absolute path) from the scan's file
-    # list. Its ID segment must be anchored at the project root: anchoring at
-    # the CWD would rewrite "app/x.py" as "../elsewhere/app/x.py" and churn the
-    # issue ID between runs started from different directories.
     rel_path = rel_to_project(filepath)
     name = f"security::{rule.check_id}::{rel_path}::{line}"
     if occurrence:
@@ -172,8 +169,22 @@ def _insecure_random_entries(
     filepath: str,
     line_num: int,
     line: str,
+    code_line: str | None = None,
 ) -> list[dict[str, Any]]:
-    if not (_RANDOM_CALLS.search(line) and _SECURITY_CONTEXT_WORDS.search(line)):
+    """Flag a random call in a security context, never prose inside a string.
+
+    The rule looks for a dangerous *call*, so its match must see code with
+    string contents blanked. The entry's ``detail.content`` still shows the
+    original line. ``code_line`` lets callers supply a whole-file masked view
+    (so multi-line strings are handled); the single-line fallback covers direct
+    rule callers.
+    """
+    code = mask_string_literals(line) if code_line is None else code_line
+    # The call must be executable code, but the security context may be a
+    # string literal (e.g. cfg["secret"] or os.environ["AUTH_TOKEN"]). Only
+    # the call side gets the masked view; loosening neither side changes
+    # sensitivity for genuine findings.
+    if not (_RANDOM_CALLS.search(code) and _SECURITY_CONTEXT_WORDS.search(line)):
         return []
     return [
         make_security_entry(

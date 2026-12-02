@@ -85,7 +85,7 @@ def resolve_barrel_reexports(_filepath: str, _production_files: set[str]) -> set
     return set()
 
 
-def parse_test_import_specs(_content: str) -> list[str]:
+def parse_test_import_specs(_content: str, _test_path: str = "") -> list[str]:
     return []
 
 

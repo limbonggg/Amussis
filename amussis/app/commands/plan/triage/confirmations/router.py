@@ -41,8 +41,6 @@ def cmd_confirm_stage(
     if handler is None:
         return
 
-    # Every handler saves the plan document loaded here, so the load and the
-    # write are one critical section against the scan's post-scan reconcile.
     with plan_lock_scope(resolved_services):
         plan = resolved_services.load_plan()
         meta = ensure_triage_meta(plan)

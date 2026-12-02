@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ── 1. resolve/render.py ────────────────────────────────────────────────────
 from amussis.app.commands.resolve.render import (
     _print_next_command,
     _print_resolve_summary,
@@ -40,7 +39,6 @@ class TestPrintResolveSummary:
         _print_resolve_summary(status="fixed", all_resolved=ids)
         out = capsys.readouterr().out
         assert "... and 5 more" in out
-        # The 21st item should NOT be individually listed
         assert "issue-20" not in out
 
 
@@ -109,8 +107,6 @@ class TestPrintSubjectiveResetHint:
         assert "Subjective scores unchanged" in out
         assert "Code quality" in out
 
-
-# ── 2. status_parts/strict_target.py ────────────────────────────────────────
 
 from amussis.app.commands.status.strict_target import (  # noqa: E402
     format_strict_target_progress,
@@ -206,7 +202,6 @@ class TestFormatStrictTargetProgress:
         line = lines[0][0]
         assert "currently 99.9/100" in line
         assert "currently 100.0" not in line
-        # The gap follows the displayed value, so the verdict is not stale.
         assert "(0.1 below target)" in line
         assert gap == 0.1
 
@@ -224,8 +219,6 @@ class TestFormatStrictTargetProgress:
         assert "below target" in line
         assert gap == 0.1
 
-
-# ── 3. autofix/preview.py ──────────────────────────────────────────────────
 
 from amussis.app.commands.autofix.preview import (  # noqa: E402
     _print_fix_file_sample,
@@ -259,7 +252,7 @@ class TestShowFixDryRunSamples:
     @patch("amussis.app.commands.autofix.preview._print_fix_file_sample")
     def test_skip_note_when_entries_exceed_removed(self, mock_print_sample, _mock_colorize, capsys):
         entries = [{"file": "a.py", "name": "x"}, {"file": "b.py", "name": "y"}]
-        results = [{"file": "a.py", "removed": ["x"]}]  # 1 removed, 2 entries
+        results = [{"file": "a.py", "removed": ["x"]}]
         show_fix_dry_run_samples(entries, results)
         out = capsys.readouterr().out
         assert "1 of 2 entries were skipped" in out
@@ -285,7 +278,6 @@ class TestPrintFixFileSample:
         result = {"file": "/nonexistent/path.py", "removed": ["x"]}
         entries = [{"file": "/nonexistent/path.py", "name": "x", "line": 1}]
         _print_fix_file_sample(result, entries)
-        # Should not crash, just return silently
         assert capsys.readouterr().out == ""
 
     @patch("amussis.app.commands.autofix.preview.colorize", side_effect=lambda t, _c: t)
@@ -302,13 +294,10 @@ class TestPrintFixFileSample:
         ]
         _print_fix_file_sample(result, entries)
         out = capsys.readouterr().out
-        # Should show v1 and v2, not v3 (capped at 2)
         assert "v1" in out
         assert "v2" in out
         assert "v3" not in out
 
-
-# ── 4. viz.py ────────────────────────────────────────────────────────────────
 
 from amussis.app.commands import viz as viz_cmd  # noqa: E402
 from amussis.app.commands.viz import cmd_tree, cmd_viz  # noqa: E402
@@ -330,8 +319,6 @@ class TestVizCmd:
     def test_module_all(self):
         assert set(viz_cmd.__all__) == {"cmd_tree", "cmd_viz"}
 
-
-# ── 5. review/cmd.py ────────────────────────────────────────────────────────
 
 from amussis.app.commands.review.cmd import cmd_review  # noqa: E402
 
@@ -578,8 +565,6 @@ class TestCmdReviewEntrypoint:
         assert "--lang" in exc_info.value.message
 
 
-# ── 6. update_skill.py ──────────────────────────────────────────────────────
-
 from amussis.app.commands.update_skill import (  # noqa: E402
     _build_section,
     _replace_section,
@@ -703,7 +688,6 @@ class TestCmdUpdateSkill:
     @patch("amussis.app.commands.update_skill.resolve_interface", return_value=None)
     def test_no_interface_found(self, _mock_resolve, _mock_colorize, capsys):
         args = argparse.Namespace(interface=None)
-        # Nothing installed: exit 0 would report success for a no-op.
         with pytest.raises(CommandError) as excinfo:
             cmd_update_skill(args)
         assert excinfo.value.exit_code == 2
@@ -796,7 +780,6 @@ class TestUpdateInstalledSkill:
             "WINDSURF.md": "windsurf overlay",
         }[f]
 
-        # Pre-create the target file with some existing content
         agents_file = tmp_path / "AGENTS.md"
         agents_file.write_text("# My Project\nExisting content.\n")
 

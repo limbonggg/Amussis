@@ -73,11 +73,6 @@ def detect_single_use_abstractions(
             loc = count_lines(p)
             if loc < 20 or loc > 300:
                 continue
-            # ``importer`` comes from the dependency graph, so it is a discovery
-            # key stated relative to the project root (or an absolute path).
-            # Anchoring it at the CWD rewrites ``app/main.py`` as
-            # ``../elsewhere/app/main.py``: the stored path escapes the project
-            # and the importer's area is classified from the wrong file.
             sole_importer = rel_to_project(importer)
             entries.append(
                 {
@@ -95,9 +90,6 @@ def detect_single_use_abstractions(
                 exc,
             )
             continue
-    # ``-loc`` alone is not total: equal-sized candidates tie and the tie fell
-    # back to graph insertion order. Break it on the path so the order does not
-    # depend on how the graph was built.
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), total_candidates
 
 

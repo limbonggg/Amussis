@@ -29,18 +29,12 @@ from amussis.app.commands.scan.reporting.summary import (
 )
 from amussis.base.exception_sets import CommandError
 
-# ---------------------------------------------------------------------------
-# Execution
-# ---------------------------------------------------------------------------
-
 
 class TestCmdScanExecution:
     """cmd_scan should execute the scan workflow, not just helpers."""
 
     @pytest.fixture(autouse=True)
     def _chdir_to_active_root(self, tmp_path, monkeypatch):
-        # ``path="."`` means "the active root"; the state sandbox pins that root
-        # to this test's tmp_path, so the cwd must follow it.
         monkeypatch.chdir(tmp_path)
 
     def test_cmd_scan_runs_pipeline_and_writes_query(self, monkeypatch):
@@ -399,7 +393,6 @@ class TestScorecardBadgeContract:
             message="boom",
             error_kind="badge_generation_error",
         )
-        # No explicit request: the scan succeeded, so a badge failure is not fatal.
         scan_artifacts_mod.enforce_explicit_badge_request(args, {}, result)
 
     def test_default_configured_badge_path_is_not_an_explicit_request(self):
@@ -496,11 +489,6 @@ class TestCmdScanTargetValidation:
         preflight.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# profile helpers
-# ---------------------------------------------------------------------------
-
-
 class TestScanProfiles:
     def test_csharp_defaults_to_objective(self):
         lang = SimpleNamespace(default_scan_profile="objective")
@@ -517,11 +505,6 @@ class TestScanProfiles:
     def test_ci_forces_slow_off(self):
         assert effective_include_slow(True, "ci") is False
         assert effective_include_slow(False, "ci") is False
-
-
-# ---------------------------------------------------------------------------
-# format_delta
-# ---------------------------------------------------------------------------
 
 
 class TestFormatDelta:
@@ -552,11 +535,6 @@ class TestFormatDelta:
         delta_str, color = format_score_delta(70.5, 70.0)
         assert "+0.5" in delta_str
         assert color == "green"
-
-
-# ---------------------------------------------------------------------------
-# show_diff_summary
-# ---------------------------------------------------------------------------
 
 
 class TestShowDiffSummary:
@@ -603,10 +581,6 @@ class TestShowDiffSummary:
         assert "unused" in out
 
 
-# ---------------------------------------------------------------------------
-# show_score_delta
-# ---------------------------------------------------------------------------
-
 class TestShowScoreDelta:
     def test_marks_delta_non_comparable(self, capsys):
         state = {
@@ -627,10 +601,6 @@ class TestShowScoreDelta:
         assert "Δ non-comparable" in out
         assert "tool code changed" in out
 
-
-# ---------------------------------------------------------------------------
-# show_strict_target_progress
-# ---------------------------------------------------------------------------
 
 class TestShowStrictTargetProgress:
     def test_below_default_target(self, capsys):
@@ -677,11 +647,6 @@ class TestShowStrictTargetProgress:
         assert "current strict score unavailable" in out
 
 
-# ---------------------------------------------------------------------------
-# audit_excluded_dirs
-# ---------------------------------------------------------------------------
-
-
 class TestAuditExcludedDirs:
     """audit_excluded_dirs checks for stale --exclude directories."""
 
@@ -703,7 +668,6 @@ class TestAuditExcludedDirs:
         """A dir that exists but has no references should produce a issue."""
         stale_dir = tmp_path / "old_lib"
         stale_dir.mkdir()
-        # Create a scanned file that does not reference 'old_lib'
         src = tmp_path / "main.py"
         src.write_text("print('hello')\n")
 
@@ -736,11 +700,6 @@ class TestAuditExcludedDirs:
         assert [issue["summary"].split("'")[1] for issue in result] == ["old_lib"]
 
 
-# ---------------------------------------------------------------------------
-# collect_codebase_metrics
-# ---------------------------------------------------------------------------
-
-
 class TestCollectCodebaseMetrics:
     """collect_codebase_metrics computes LOC/file/dir counts."""
 
@@ -754,7 +713,6 @@ class TestCollectCodebaseMetrics:
         assert collect_codebase_metrics(FakeLang(), "/tmp") is None
 
     def test_counts_files(self, tmp_path):
-        # Create some test files
         (tmp_path / "a.py").write_text("line1\nline2\n")
         (tmp_path / "b.py").write_text("line1\n")
         sub = tmp_path / "sub"
@@ -772,8 +730,8 @@ class TestCollectCodebaseMetrics:
         result = collect_codebase_metrics(FakeLang(), tmp_path)
         assert result is not None
         assert result["total_files"] == 3
-        assert result["total_loc"] == 6  # 2 + 1 + 3
-        assert result["total_directories"] == 2  # tmp_path and sub
+        assert result["total_loc"] == 6
+        assert result["total_directories"] == 2
 
     def test_uses_precomputed_file_list_when_provided(self, tmp_path):
         file_path = tmp_path / "a.py"
@@ -808,11 +766,6 @@ class TestCollectCodebaseMetrics:
         assert result is not None
         assert result["total_files"] == 1
         assert result["total_loc"] == 2
-
-
-# ---------------------------------------------------------------------------
-# warn_explicit_lang_with_no_files
-# ---------------------------------------------------------------------------
 
 
 class TestWarnExplicitLangWithNoFiles:
@@ -859,6 +812,3 @@ class TestWarnExplicitLangWithNoFiles:
         assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# show_post_scan_analysis
-# ---------------------------------------------------------------------------

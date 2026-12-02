@@ -35,7 +35,6 @@ def fix_dead_useeffect(
             for idx in range(line_idx, end + 1):
                 lines_to_remove.add(idx)
 
-            # Remove preceding comment if orphaned
             if line_idx > 0 and lines[line_idx - 1].strip().startswith("//"):
                 lines_to_remove.add(line_idx - 1)
 

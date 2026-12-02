@@ -86,8 +86,6 @@ def _sync_request(**kwargs) -> object:
 
 
 def test_plan_sync_uses_narrow_plan_facades() -> None:
-    # The request object is the contract: frozen, and carrying exactly the
-    # inputs the sync needs (no implicit globals).
     params = plan_sync_mod.PlanImportSyncRequest.__dataclass_params__
     assert params.frozen is True
     assert list(plan_sync_mod.PlanImportSyncRequest.__dataclass_fields__) == [
@@ -102,8 +100,6 @@ def test_plan_sync_uses_narrow_plan_facades() -> None:
 
 
 def test_flags_validation_and_assessment_state_helpers() -> None:
-    # Flag-conflict rules live in parse.py (one owner); flags.py only carries
-    # the CLI-injected vs operator-typed attestation marker through.
     injected = flags_mod.build_import_load_config(
         lang_name="python",
         import_config=flags_mod.ReviewImportConfig(
@@ -327,7 +323,7 @@ def test_sync_plan_after_import_emits_plan_checkpoint_when_subjective_review_cle
     monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(
@@ -428,7 +424,7 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_boundary_not_
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(
@@ -486,7 +482,7 @@ def test_sync_plan_after_import_does_not_emit_plan_checkpoint_when_already_resol
     monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
     monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
     monkeypatch.setattr(
-        "amussis.engine._state.progression.progression_path",
+        "amussis.engine._state.progression_io.progression_path",
         lambda: progression_file,
     )
     monkeypatch.setattr(
@@ -836,8 +832,6 @@ def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> No
     )
 
     assert "subjective::naming_quality" not in plan["queue_order"]
-    # The shrunken cluster keeps its rendered description in sync (2 members
-    # remain), so `plan queue` never says "3 unscored" for a 2-member cluster.
     cluster = plan["clusters"]["auto/initial-review"]
     assert cluster["issue_ids"] == [
         "subjective::design_coherence",
@@ -1210,31 +1204,5 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
 
     out = capsys.readouterr().out
     assert "manual override assessments are provisional" in out
-
-
-# `test_plan_sync_source_preserves_scoped_sync_pipeline_contract` and
-# `test_results_source_preserves_query_and_narrative_contract` used to live here.
-# Both asserted on ~31 literal lines of source text. They were deleted rather
-# than rewritten, because they defended nothing a behavioural test cannot:
-# they failed whenever a line was reformatted, renamed, or re-ordered — the
-# exact refactors a healthy codebase needs — and they passed when the pipeline
-# was reordered as long as the same substrings still appeared somewhere in the
-# function body, which is precisely the bug class (wrong ordering, wrong early
-# return) they claimed to guard.
-#
-# The behaviour is covered directly instead:
-#   * `sync_plan_after_import` — 20 tests in this module, including the
-#     no-living-plan skip, state-file scoping, plan-checkpoint emission and its
-#     three suppression cases, degraded handling on plan exceptions, covered-id
-#     pruning, and pre-import boundary use for reconcile;
-#   * `report_review_import_outcome` — `test_report_review_import_outcome_writes_query_payload`
-#     (asserts the written query payload) and
-#     `test_report_review_import_outcome_reports_provisional_warning`
-#     (asserts the warning on stdout).
-
-
-
-
-
 
 

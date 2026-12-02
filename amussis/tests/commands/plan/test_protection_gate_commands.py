@@ -51,8 +51,6 @@ def _seed_state() -> tuple[dict, str]:
 def _corrupt_plan(issue_id: str) -> dict:
     plan = empty_plan()
     plan["queue_order"] = [issue_id]
-    # Persisted as a non-list: protection state is unknowable, so enforcement
-    # must refuse rather than treat the set as empty.
     plan["epic_triage_meta"] = {"protected_review_issue_ids": "corrupt"}
     return plan
 
@@ -86,13 +84,10 @@ def test_cmd_plan_skip_refuses_on_corrupt_protection_record(
             )
         )
 
-    # The refusal is a gate (3), carried on stderr via the exception message;
-    # stdout stays empty so it is not mistaken for a successful skip.
     assert excinfo.value.exit_code == 3
     assert "Cannot skip protected review item(s)" in excinfo.value.message
     assert "protected_review_issue_ids" in excinfo.value.message
     assert capsys.readouterr().out == ""
-    # Nothing was skipped: neither the state status nor the plan containers.
     assert state_mod.load_state(state_file)["work_items"][issue_id]["status"] == "open"
     assert load_plan(plan_file)["skipped"] == {}
 
@@ -175,8 +170,6 @@ def test_cmd_plan_reopen_refuses_on_corrupt_protection_record(
     )
 
     def _transaction(fn, **_kwargs):
-        # Mirrors plan_state_transaction: run the body; if it raises, nothing
-        # (in-memory or on disk) is committed.
         return fn(state_data, plan)
 
     monkeypatch.setattr(override_misc_mod, "plan_state_transaction", _transaction)
@@ -184,7 +177,6 @@ def test_cmd_plan_reopen_refuses_on_corrupt_protection_record(
     with pytest.raises(PlanGateBlockedError):
         override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["held"]))
 
-    # The reopen wrote nothing: the corrupt record must not unqueue anything.
     assert "queue_order" not in plan
 
 
@@ -223,17 +215,12 @@ def test_a_degraded_load_still_holds_the_protected_ids_against_skip(
     initial_state, issue_id = _seed_state()
     state_mod.save_state(initial_state, state_file)
 
-    # Well-formed protection, plus one unrelated invariant violation: the same
-    # id may not sit in both queue_order and skipped. Written as raw JSON
-    # because `save_plan` validates, and the point is a plan that reached disk
-    # in a shape the loader must reject.
     plan = empty_plan()
     plan["queue_order"] = [issue_id]
     plan["skipped"] = {issue_id: {"kind": "intentional_debt"}}
     plan["epic_triage_meta"] = {"protected_review_issue_ids": [issue_id]}
     plan_file.write_text(json.dumps(plan))
 
-    # The load degrades rather than raising, and carries the record out.
     loaded = load_plan(plan_file)
     assert loaded["queue_order"] == [], "a rejected payload must not half-load"
     assert loaded["epic_triage_meta"] == {

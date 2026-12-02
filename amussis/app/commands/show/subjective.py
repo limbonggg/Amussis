@@ -74,9 +74,6 @@ def _open_subjective_review_ids(state: dict) -> list[str]:
         dimension = normalize_dimension_name(raw_dimension)
         if not dimension:
             continue
-        # ``detail.dimension`` is canonical snake_case for imported findings,
-        # but a finding written with a display spelling is still this
-        # dimension; ``dimension_cli_key`` resolves both catalog aliases.
         aliases = {dimension, dimension_cli_key(raw_dimension)}
         if dim_scores and not aliases & subjective_keys:
             continue
@@ -107,8 +104,6 @@ def _show_subjective_view(state: dict, config: dict, lowered: str) -> None:
         state, scope="subjective_review", status_filter="open", chronic=False
     )
     if lowered == "subjective":
-        # The wider view also surfaces open review findings on subjective
-        # dimensions; the narrow view shows only the assessment requests.
         by_id = {item.get("id"): item for item in matches}
         for issue_id in _open_subjective_review_ids(state):
             if issue_id not in by_id:

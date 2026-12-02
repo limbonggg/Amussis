@@ -78,9 +78,6 @@ class AssessmentImportPolicyModel:
         attest = data.get("attest")
         return cls(
             assessments_present=bool(data.get("assessments_present", False)),
-            # The import policy arrives as CLI/file JSON. ``int()`` raised
-            # ``ValueError`` on ``"abc"``/``NaN`` and ``OverflowError`` on
-            # ``inf``; a negative count was passed through. Unreadable reads 0.
             assessment_count=_assessment_count(data.get("assessment_count")),
             trusted=bool(data.get("trusted", False)),
             mode=str(data.get("mode", "none") or "none"),

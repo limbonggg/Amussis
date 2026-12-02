@@ -48,7 +48,6 @@ def test_review_issue_uses_natural_tier():
         tier=2,
         detail={"dimension": "naming_quality"},
     )
-    # Review is non-objective — when no objective items exist, it surfaces.
     state = _state(
         [review],
         dimension_scores={
@@ -59,7 +58,6 @@ def test_review_issue_uses_natural_tier():
     queue = build_work_queue(state, count=None, include_subjective=False)
     by_id = {item["id"]: item for item in queue["items"] if item["kind"] == "issue"}
     assert "review::src/a.py::naming" in by_id
-    # Verify tier preserved
     assert by_id["review::src/a.py::naming"]["tier"] == 2
 
 
@@ -83,7 +81,6 @@ def test_review_items_postflight_when_objective_exists():
 
     queue = build_work_queue(state, count=None, include_subjective=False)
     ids = {item["id"] for item in queue["items"]}
-    # Review is non-objective — filtered when objective items exist
     assert "security::src/a.py::x" in ids
     assert "review::src/a.py::naming" not in ids
 
@@ -112,7 +109,6 @@ def test_review_items_sort_by_issue_weight_within_tier():
     )
 
     queue = build_work_queue(state, count=None, include_subjective=False)
-    # Within same tier and confidence, holistic (higher review_weight) sorts first
     assert [item["id"] for item in queue["items"][:2]] == [
         "review::src/a.py::logic",
         "review::src/a.py::naming",
@@ -120,7 +116,6 @@ def test_review_items_sort_by_issue_weight_within_tier():
 
 
 def test_queue_contains_mechanical_and_synthetic_subjective_items():
-    # When no objective backlog exists, stale subjective items appear alongside mechanical.
     state = _state(
         [],
         dimension_scores={
@@ -155,9 +150,7 @@ def test_subjective_items_do_not_starve_objective_queue_head():
 
     queue = build_work_queue(state, count=None, include_subjective=True)
     ids = [item["id"] for item in queue["items"]]
-    # Objective items present
     assert "security::src/a.py::x" in ids
-    # Subjective items blocked while objective backlog exists
     assert not any(item_id.startswith("subjective::") for item_id in ids)
 
 
@@ -337,9 +330,6 @@ def test_holistic_subjective_review_issue_points_to_holistic_refresh():
     assert item["primary_command"] == "amussis review --prepare"
 
 
-# ── QueueBuildOptions defaults ────────────────────────────
-
-
 def test_queue_build_options_defaults():
     opts = QueueBuildOptions()
     assert opts.count == 1
@@ -351,9 +341,6 @@ def test_queue_build_options_defaults():
     assert opts.subjective_threshold == 100.0
     assert opts.chronic is False
     assert opts.explain is False
-
-
-# ── Invalid status raises ValueError ─────────────────────
 
 
 def test_invalid_status_raises_value_error():
@@ -380,9 +367,6 @@ def test_legacy_string_detail_does_not_crash_queue_build():
     assert "responsibility_cohesion::src/a.py::legacy" in ids
 
 
-# ── Subjective threshold clamping ─────────────────────────
-
-
 def test_subjective_threshold_clamped_to_valid_range():
     """Threshold values outside [0, 100] are clamped, not rejected."""
     state = _state(
@@ -391,22 +375,17 @@ def test_subjective_threshold_clamped_to_valid_range():
             "Naming quality": {"score": 50.0, "strict": 50.0, "failing": 1, "stale": True},
         },
     )
-    # threshold=-10 clamps to 0.0 -> score 50 >= 0 -> item excluded
     queue = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=-10
     )
     subj_items = [item for item in queue["items"] if item["kind"] == "subjective_dimension"]
     assert subj_items == []
 
-    # threshold=200 clamps to 100.0 -> score 50 < 100 -> item included
     queue2 = build_work_queue(
         state, count=None, include_subjective=True, subjective_threshold=200
     )
     subj_items2 = [item for item in queue2["items"] if item["kind"] == "subjective_dimension"]
     assert len(subj_items2) >= 1
-
-
-# ── Count limiting ────────────────────────────────────────
 
 
 def test_count_limits_returned_items():
@@ -442,16 +421,10 @@ def test_default_count_is_1():
     assert len(queue["items"]) == 1
 
 
-# ── Empty state ───────────────────────────────────────────
-
-
 def test_empty_state_returns_empty_queue():
     queue = build_work_queue({}, count=None, include_subjective=False)
     assert queue["items"] == []
     assert queue["total"] == 0
-
-
-# ── Grouped output ────────────────────────────────────────
 
 
 def test_grouped_output_groups_by_item():
@@ -464,11 +437,7 @@ def test_grouped_output_groups_by_item():
 
     queue = build_work_queue(state, count=None, include_subjective=False)
     grouped = queue["grouped"]
-    # Default grouping is "item", which groups by file
     assert isinstance(grouped, dict)
-
-
-# ── Status filter ─────────────────────────────────────────
 
 
 def test_status_filter_fixed():
@@ -496,9 +465,6 @@ def test_status_filter_all():
     assert len(queue["items"]) == 2
 
 
-# ── Chronic mode ──────────────────────────────────────────
-
-
 def test_chronic_mode_filters_reopened_issues():
     issues = [
         {**_issue("chronic_one"), "reopen_count": 3},
@@ -514,9 +480,6 @@ def test_chronic_mode_filters_reopened_issues():
     assert "once_reopened" not in ids
 
 
-# ── Subjective exclusion from chronic mode ────────────────
-
-
 def test_chronic_mode_excludes_subjective_items():
     state = _state(
         [],
@@ -530,9 +493,6 @@ def test_chronic_mode_excludes_subjective_items():
     )
     subj_items = [item for item in queue["items"] if item["kind"] == "subjective_dimension"]
     assert subj_items == []
-
-
-# ── Subjective items appear alongside mechanical ──────────
 
 
 def test_stale_subjective_gated_when_objective_backlog_exists():
@@ -566,9 +526,8 @@ def test_stale_subjective_gated_when_objective_backlog_exists():
     ids = [item["id"] for item in queue["items"]]
     subj_ids = [i for i in ids if i.startswith("subjective::")]
 
-    # Stale subjective items are gated when objective backlog > 0
     assert len(subj_ids) == 0
-    assert len(ids) == 4  # 4 objective only
+    assert len(ids) == 4
 
 
 def test_stale_subjective_appear_when_no_objective_backlog():
@@ -681,13 +640,9 @@ def test_unassessed_subjective_visible_with_objective_backlog():
     ids = [item["id"] for item in queue["items"]]
     subj_ids = [i for i in ids if i.startswith("subjective::")]
 
-    # Initial reviews gate: only subjective items visible, objective hidden
     assert len(subj_ids) == 1
     assert "subjective::naming_quality" in ids
-    assert len(ids) == 1  # only initial review — objective items hidden
-
-
-# ── Impact-based ordering ──────────────────────────────────
+    assert len(ids) == 1
 
 
 def test_high_impact_subjective_before_low_impact_mechanical():
@@ -731,7 +686,6 @@ def test_high_impact_subjective_before_low_impact_mechanical():
 
     enrich_with_impact([subj_item, mech_item], dimension_scores)
 
-    # Naming quality has much more headroom (57) than Code quality (3)
     assert subj_item["estimated_impact"] > mech_item["estimated_impact"]
     assert item_sort_key(subj_item) < item_sort_key(mech_item)
 
@@ -761,11 +715,7 @@ def test_impact_fallback_when_no_dimension_scores():
     enrich_with_impact(items, {})
 
     assert all(item["estimated_impact"] == 0.0 for item in items)
-    # High confidence sorts before medium when impact is equal
     assert item_sort_key(items[0]) < item_sort_key(items[1])
-
-
-# ── Evidence-only filtering ──────────────────────────────
 
 
 def test_low_confidence_props_excluded_from_queue():
@@ -811,9 +761,7 @@ def test_evidence_only_issue_still_in_state():
     """Evidence-only issues are filtered from queue but remain in state (scoring intact)."""
     issues = [_issue("props::src/a.tsx::big", detector="props", confidence="low")]
     state = _state(issues)
-    # Issue exists in state
     assert "props::src/a.tsx::big" in state["work_items"]
-    # But not in queue
     queue = build_work_queue(state, count=None, include_subjective=False)
     assert len(queue["items"]) == 0
 
@@ -825,7 +773,6 @@ def test_evidence_only_items_dont_block_subjective():
     filters. If evidence-only items are the only objective issues and they get
     filtered out, subjective items surface because nothing objective remains.
     """
-    # All issues are low-confidence smells (below standalone_threshold)
     issues = [
         _issue(f"smells::src/{c}.py::x", detector="smells", confidence="low")
         for c in "abcd"
@@ -842,8 +789,6 @@ def test_evidence_only_items_dont_block_subjective():
         item["id"] for item in queue["items"]
         if item["kind"] == "subjective_dimension"
     ]
-    # Evidence-only items filtered before lifecycle → no objective items remain
-    # → subjective items surface
     assert len(subj_ids) == 1
 
 

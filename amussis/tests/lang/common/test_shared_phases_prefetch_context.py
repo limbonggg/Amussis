@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.discovery.source import get_exclusions, set_exclusions
 from amussis.base.runtime_state import runtime_scope
-from amussis.languages._framework.base.shared_phases_review import (
+from amussis.languages._framework.base.shared_phases_prefetch import (
     _submit_with_context,
 )
 

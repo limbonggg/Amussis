@@ -46,8 +46,6 @@ def same_cycle_assessment_coverage(
         ),
         default="",
     )
-    # Review imports also call merge_scan. Exclude those history entries when
-    # locating the last real scan, including untrusted/manual review imports.
     import_scans = {
         entry.get("scan_timestamp") or entry["timestamp"]
         for entry in all_audits
@@ -75,7 +73,6 @@ def same_cycle_assessment_coverage(
         and last_scan > latest_audit["timestamp"]
         and not review_completed_this_scan
     ):
-        # A new scan also expires coverage before its postflight log is appended.
         boundary = max(boundary, last_scan)
 
     covered: dict[str, set[str]] = {}

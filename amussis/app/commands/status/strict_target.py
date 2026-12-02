@@ -32,13 +32,6 @@ def format_strict_target_progress(
         )
         return lines, target_f, None
 
-    # `current` is a persisted measurement, so it displays through the shared
-    # rounding; `target` is an operator setting and is shown as written. The
-    # gap -- and with it the below/above/on-target verdict -- is derived from
-    # the displayed value, not taken from the payload: a stored
-    # ``gap=0.0, state="below"`` would otherwise print
-    # "currently 99.9 (0.0 below target)", and a stored `gap` for a score that
-    # has since been rewritten is stale by definition.
     current_f = display_score(float(current))
     gap_f = round(target_f - current_f, 1)
     if gap_f > 0:

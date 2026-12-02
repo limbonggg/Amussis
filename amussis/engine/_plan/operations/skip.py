@@ -135,8 +135,6 @@ def unskip_items(
     need_reopen: list[str] = []
     protected_kept: list[str] = []
     skipped: dict[str, SkipEntry] = plan["skipped"]
-    # The loop below only ever pops ids it was handed, so ``issue_ids`` is
-    # already the full set of ids this call can remove.
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     for fid in issue_ids:
         if fid in protected_ids:
@@ -195,11 +193,6 @@ def backlog_items(plan: PlanModel, issue_ids: list[str]) -> list[str]:
     """
     ensure_plan_defaults(plan)
     clear_protected_triage_artifacts(plan)
-    # Backlogging drops the skip entry, so it is a persisted plan write. The
-    # cleanup above already strips protected skips from a readable record and
-    # no-ops on a corrupt one, so on its own it let the loop below pop
-    # review-shaped entries. This gate is the only protection on this path:
-    # the ``plan backlog`` command does not call the strict accessor.
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     removed: list[str] = []
     for fid in issue_ids:

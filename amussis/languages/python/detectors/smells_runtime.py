@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import ast
+import logging
 import re
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
+from amussis.languages._framework.base.pattern_smells import (
+    SEVERITY_ORDER,
+    build_sorted_entries,
+)
 from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages.python.detectors.smells_ast._dispatch import (
@@ -20,6 +25,8 @@ from amussis.languages.python.detectors.smells_ast._source_detectors import (
     detect_star_import_no_all,
     detect_vestigial_parameter,
 )
+
+logger = logging.getLogger(__name__)
 
 CallableDefaultProvider = tuple[str, str]
 LoadedSmellSource = tuple[str, str, list[str]]
@@ -298,7 +305,12 @@ def _collect_callable_default_return_none_providers(
     for filepath, content, _lines in loaded_files:
         try:
             parsed_files[filepath] = parse_python_ast(content, filename=filepath)
-        except SyntaxError:
+        except SyntaxError as exc:
+            logger.debug(
+                "Skipping unparseable python file %s in callable-default provider scan: %s",
+                filepath,
+                exc,
+            )
             continue
         source_filepaths[_resolve_smell_source_path(filepath)] = filepath
 
@@ -400,34 +412,6 @@ def _run_semantic_detectors(
     collect_module_constants(filepath, content, constants_by_key)
 
 
-def _build_sorted_entries(
-    *,
-    smell_checks: list[dict],
-    smell_counts: dict[str, list[dict]],
-) -> list[dict]:
-    """Build sorted smell output entries from aggregate counts."""
-    severity_order = {"high": 0, "medium": 1, "low": 2}
-    entries: list[dict] = []
-    for check in smell_checks:
-        matches = smell_counts[check["id"]]
-        if not matches:
-            continue
-        entries.append(
-            {
-                "id": check["id"],
-                "label": check["label"],
-                "severity": check["severity"],
-                "count": len(matches),
-                "files": len(set(match["file"] for match in matches)),
-                "matches": matches[:50],
-            }
-        )
-    entries.sort(
-        key=lambda entry: (severity_order.get(entry["severity"], 9), -entry["count"])
-    )
-    return entries
-
-
 def detect_smells_runtime(
     path: Path,
     *,
@@ -473,10 +457,7 @@ def detect_smells_runtime(
         )
 
     detect_duplicate_constants(constants_by_key, smell_counts)
-    entries = _build_sorted_entries(
-        smell_checks=smell_checks,
-        smell_counts=smell_counts,
-    )
+    entries = build_sorted_entries(smell_checks, smell_counts, SEVERITY_ORDER)
     return entries, len(files)
 
 

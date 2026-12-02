@@ -14,8 +14,6 @@ from amussis.engine.detectors.security.detector import detect_security_issues
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages.typescript.detectors.security.detector import detect_ts_security
 
-# ── Helpers ──────────────────────────────────────────────────
-
 
 def _write_temp_file(content: str, suffix: str = ".py", dir_prefix: str = "") -> str:
     """Write content to a temp file and return its path."""
@@ -39,11 +37,6 @@ def _detect_ts_security(
 ) -> tuple[list[dict], int]:
     result = detect_ts_security(files, zone_map)
     return result.entries, result.population_size
-
-
-# ═══════════════════════════════════════════════════════════
-# Cross-Language Detector Tests
-# ═══════════════════════════════════════════════════════════
 
 
 class TestCrossLangSecretFormats:
@@ -213,6 +206,32 @@ class TestCrossLangInsecureRandom:
         finally:
             os.unlink(path)
 
+    def test_insecure_random_ignores_remediation_string_literal(self):
+        """The detector's own advice text must not flag as insecure random."""
+        content = textwrap.dedent('''\
+            REMEDIATION = "Use a cryptographic RNG instead of rand() for secrets or tokens."
+            token = random.random()
+        ''')
+        path = _write_temp_file(content)
+        try:
+            entries, _ = detect_security_issues([path], None, "python")
+            insecure = [e for e in entries if e["detail"]["kind"] == "insecure_random"]
+            assert len(insecure) == 1
+            assert "token = random.random()" in insecure[0]["detail"]["content"]
+        finally:
+            os.unlink(path)
+
+    def test_insecure_random_string_literal_context_still_fires(self):
+        """Masking must not drop genuine context words in string literals."""
+        path = _write_temp_file('cfg["secret"] = random.random()\n')
+        try:
+            entries, _ = detect_security_issues([path], None, "python")
+            assert any(
+                e["detail"]["kind"] == "insecure_random" for e in entries
+            )
+        finally:
+            os.unlink(path)
+
     def test_insecure_random_js(self):
         content = textwrap.dedent("""\
             const nonce = Math.random();
@@ -234,10 +253,6 @@ class TestCrossLangInsecureRandom:
         try:
             entries, _ = detect_security_issues([path], None, "typescript")
             insecure = [e for e in entries if e["detail"]["kind"] == "insecure_random"]
-            # "session" is on the same line, so this WILL flag
-            # But it should NOT flag if the context is just an ID:
-            # Actually session IS a security context word, so this legitimately flags.
-            # The key distinction is: random near "session" on the same line is flagged.
             assert len(insecure) >= 1
         finally:
             os.unlink(path)
@@ -381,15 +396,6 @@ class TestCrossLangZoneFiltering:
             assert scanned == 0
         finally:
             os.unlink(path)
-
-
-# Python-specific security checks removed — now handled by bandit_adapter.py.
-# See tests/detectors/test_external_adapters.py :: TestBanditAdapter.
-
-
-# ═══════════════════════════════════════════════════════════
-# TypeScript-Specific Detector Tests
-# ═══════════════════════════════════════════════════════════
 
 
 class TestTsReadFailures:

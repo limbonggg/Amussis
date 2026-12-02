@@ -10,7 +10,7 @@ from amussis.base.exception_sets import (
     TargetOutsideProjectError,
     UsageError,
 )
-from amussis.base.discovery.paths import get_project_root
+from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.engine._state.persistence import is_addressable_state_path
 from amussis.engine._state.schema import (
     scan_inventory_available,
@@ -31,9 +31,7 @@ def _sole_existing_lang_state_file() -> Path | None:
 
 def _allow_lang_state_fallback(args: argparse.Namespace) -> bool:
     """Whether command can safely fallback to the sole existing lang state file."""
-    # Scan should always honor detected/explicit language mapping to avoid cross-lang merges.
     return getattr(args, "command", None) != "scan"
-
 
 
 def refuse_empty_target_args(args: argparse.Namespace) -> None:
@@ -90,13 +88,6 @@ def state_path(args: argparse.Namespace) -> Path | None:
             return fallback
     return None
 
-
-def is_within(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
 
 
 def _outside_project(path: Path | str) -> tuple[bool, Path, Path]:
@@ -263,8 +254,6 @@ def refuse_target_outside_state_root(
     """
     state_arg = getattr(args, "state", None)
     if state_arg:
-        # Containment, not truthiness: an external state is a destination the
-        # caller chose, a local one is the destination we are guarding.
         inside, _, _ = _outside_project(state_arg)
         if not inside:
             return
@@ -319,7 +308,6 @@ def require_scan_metrics(state: dict) -> None:
 
 
 __all__ = [
-    "is_within",
     "refuse_empty_target_args",
     "refuse_move_path_outside_project",
     "refuse_move_source_outside_source_dir",

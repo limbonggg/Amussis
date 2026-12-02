@@ -6,12 +6,6 @@ from .types import FrameworkSpec
 
 FRAMEWORK_SPECS: dict[str, FrameworkSpec] = {}
 
-# Per-ecosystem cache for ``framework_source_extensions``. Invalidated by any
-# registry mutation (``register_framework_spec``). Keyed by the normalized
-# ecosystem string ("" for the unfiltered query) so each call shape gets its
-# own slot. In production the registry is immutable after startup, so this
-# caches a single tuple per ecosystem for the process lifetime; in tests the
-# fixture-driven mutations invalidate it cleanly.
 _EXTENSIONS_CACHE: dict[str, tuple[str, ...]] = {}
 
 

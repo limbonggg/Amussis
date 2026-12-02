@@ -85,7 +85,6 @@ def test_active_strategy_workflow_still_requires_enrichment_in_empty_review_scop
     }
     assert scoped_manual_clusters_with_issues(plan, state) == ["current"]
     assert [name for name, _ in unenriched_clusters(plan, state)] == ["current"]
-    # An active strategy cluster still needs enrichment: a raised exit-3 gate.
     with pytest.raises(PlanGateBlockedError) as excinfo:
         _clusters_enriched_or_error(plan, state)
     assert excinfo.value.exit_code == 3

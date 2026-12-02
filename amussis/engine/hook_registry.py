@@ -56,8 +56,6 @@ def register_lang_hooks(
     )
 
 
-#: Languages whose bootstrap has already been reported, so a per-file caller
-#: cannot turn one broken plugin into one WARNING per file.
 _BOOTSTRAP_FAILURES_LOGGED: set[str] = set()
 
 
@@ -121,7 +119,6 @@ def resolve_lang_hook(
     if hook is not None:
         return HookResolution(hook, "ok", lang_name, hook_name)
 
-    # Lazy bootstrap: import the language module and run its registration.
     error = _bootstrap_language_hooks(lang_name)
     if error is not None:
         return HookResolution(None, "unavailable", lang_name, hook_name, error=error)
@@ -148,8 +145,6 @@ def get_lang_hook(
 def clear_lang_hooks() -> None:
     """Clear registered language hooks."""
     registry_state.clear_hooks()
-    # The failure cache is process-lifetime state; a test that forces a broken
-    # language would otherwise silence the WARNING for every later test.
     _BOOTSTRAP_FAILURES_LOGGED.clear()
 
 

@@ -94,7 +94,6 @@ def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
 
     serialized = _serialize_issue_item_base(item)
 
-    # Workflow state
     blocked_by = item.get("blocked_by")
     if blocked_by:
         serialized["blocked_by"] = blocked_by
@@ -104,7 +103,6 @@ def serialize_item(item: WorkQueueItem) -> SerializedQueueItem:
     if explain is not None:
         serialized["explain"] = explain
 
-    # Plan metadata
     for key in ("queue_position", "plan_description", "plan_note", "plan_cluster"):
         value = item.get(key)
         if value:

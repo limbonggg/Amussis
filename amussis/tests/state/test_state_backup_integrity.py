@@ -59,7 +59,6 @@ def test_recovery_preserves_the_corrupt_primary(tmp_path: Path) -> None:
     quarantined = _quarantined(tmp_path)
     assert quarantined
     assert quarantined[0].read_text() == "{ not json"
-    # Recovery must not cost the backup it just read.
     assert json.loads(backup.read_text()) == good
 
 
@@ -72,7 +71,6 @@ def test_write_after_recovery_keeps_the_good_backup(tmp_path: Path) -> None:
 
     assert json.loads(backup.read_text()) == good
     assert json.loads(path.read_text())["work_items"]["a"]["id"] == "a"
-    # The same corrupt bytes are preserved once, not once per observation.
     assert len(_quarantined(tmp_path)) == 1
 
 

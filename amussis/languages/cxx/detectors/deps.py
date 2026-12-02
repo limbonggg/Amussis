@@ -80,7 +80,6 @@ def _expand_response_tokens(
         try:
             nested = _split_command(response.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeError, ValueError):
-            # Preserve unresolved arguments without inventing include paths.
             expanded.append(token)
             continue
         expanded.extend(_expand_response_tokens(nested, directory, active | {response}))
@@ -97,7 +96,7 @@ def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
     ``compile_commands.json`` cannot disagree again.
     """
     from amussis.languages.cxx.compile_commands import (
-        _split_command as _split_shared,
+        split_command as _split_shared,
     )
 
     return _split_shared(command, windows=windows)
@@ -222,7 +221,6 @@ def _build_from_compile_commands(
         tokens = _parse_command_tokens(entry)
         if not tokens:
             continue
-        # Translation units named by a compilation database are build roots, not include-imported files.
         if Path(source).suffix.lower() in _TRANSLATION_UNIT_SUFFIXES:
             graph[source]["is_entry_point"] = True
         include_dirs = _extract_include_dirs(tokens, directory)

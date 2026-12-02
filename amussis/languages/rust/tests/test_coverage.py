@@ -79,5 +79,5 @@ def test_resolve_barrel_reexports_expands_pub_use(tmp_path):
 
 def test_parse_test_import_specs_expands_grouped_use():
     content = "use demo_app::{api::Client, util::{self, parse}};\n"
-    specs = rust_cov.parse_test_import_specs(content)
+    specs = rust_cov.parse_test_import_specs(content, "")
     assert specs == ["demo_app::api::Client", "demo_app::util", "demo_app::util::parse"]

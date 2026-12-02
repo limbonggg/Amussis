@@ -26,11 +26,6 @@ def _low_subjective_dimensions(
     for entry in _scorecard_subjective(state, dim_scores):
         if entry.get("placeholder"):
             continue
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score), exactly as the
-        # projection does; a present-but-corrupt one projects as ``None`` and is
-        # skipped, because ranking it would either borrow the lenient score
-        # (raising a channel that must never exceed it) or fabricate a number.
         strict_raw = entry["strict"] if "strict" in entry else entry.get("score")
         strict_val = coerce_percent(strict_raw)
         if strict_val is None:

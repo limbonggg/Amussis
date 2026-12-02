@@ -117,10 +117,6 @@ def test_resolve_commit_preserves_a_concurrent_scan_write(
     real_resolve = resolve_mod._resolve_all_patterns
 
     def _signal_then_resolve(state, args, **kwargs):
-        # Between load and commit in both versions of the command. Tell the
-        # child to write, then give it a bounded window to finish. Post-fix it
-        # only finishes after the locked door releases (the window expires);
-        # pre-fix it finishes inside the gap and the stale save clobbers it.
         ready.write_text("ready")
         _wait_for(done, timeout=2.0)
         return real_resolve(state, args, **kwargs)
@@ -166,10 +162,8 @@ def test_resolve_commit_preserves_a_concurrent_scan_write(
         child.wait(timeout=30)
 
     disk = load_state(state_file)
-    # The concurrent scan's update must survive the resolve's commit.
     assert disk["scan_count"] == 101
     assert "scan::concurrent" in disk["work_items"]
-    # And the resolve itself must still have applied.
     assert disk["work_items"]["smells::a.py::hot"]["status"] == "fixed"
 
 
@@ -249,7 +243,6 @@ def test_strategize_commit_preserves_a_concurrent_scan_write(
     disk = load_state(state_file)
     assert disk["scan_count"] == 101
     assert "scan::concurrent" in disk["work_items"]
-    # And the stage's own commit still landed.
     assert "strategy::dup_check" in disk["work_items"]
     persisted_plan = load_plan(plan_path)
     assert persisted_plan["epic_triage_meta"]["triage_stages"]["strategize"]["confirmed_at"]

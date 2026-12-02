@@ -34,10 +34,8 @@ def _validate_strategize_attestation(
 ) -> Diagnostic | None:
     """Attestation must reference at least one dimension or the score trend."""
     text = attestation.lower()
-    # Check score trend reference
     if score_trend and score_trend.lower() in text:
         return None
-    # Check dimension references
     if dimensions:
         for dim in dimensions:
             if dim.lower().replace("_", " ") in text or dim.lower() in text:
@@ -71,10 +69,6 @@ def confirm_strategize(
             "Cannot confirm: strategize stage not recorded.\n"
             '  Run: amussis plan triage --stage strategize --report "{...}"'
         )
-    # Re-confirming a stage that already carries a human attestation is a
-    # no-op, not a refusal: the same command cannot make it clearer, and
-    # exiting non-zero here would read as a failure to a caller that has
-    # nothing left to fix.
     if strat.get("confirmed_at") and strat.get("confirmed_text", "") != "auto-confirmed":
         print(colorize("  Strategize stage already confirmed with attestation.", "green"))
         return

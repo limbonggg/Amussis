@@ -175,18 +175,17 @@ def _cmd_test_hermes() -> None:
     import random
     import time
 
-    from amussis.app.commands.helpers.transition_messages import (
-        _hermes_available,
-        _hermes_get,
-        _hermes_send_message,
+    from amussis.app.commands.helpers.hermes import (
+        hermes_available,
+        hermes_get,
+        hermes_send_message,
     )
 
-    if not _hermes_available():
+    if not hermes_available():
         print(colorize('Hermes not enabled. Set "hermes_enabled": true in config.json', "yellow"))
         return
 
-    # Get current model
-    info = _hermes_get("/sessions/_any")
+    info = hermes_get("/sessions/_any")
     if "error" in info:
         print(colorize(f"Cannot reach Hermes: {info['error']}", "red"))
         return
@@ -195,7 +194,6 @@ def _cmd_test_hermes() -> None:
     original_provider = info.get("provider", "unknown")
     print(f"  Current model: {original_provider}:{original_model}")
 
-    # Pick a random test model
     test_models = [
         ("openrouter", "google/gemini-2.5-flash"),
         ("openrouter", "meta-llama/llama-4-scout"),
@@ -203,18 +201,16 @@ def _cmd_test_hermes() -> None:
     ]
     test_provider, test_model = random.choice(test_models)
 
-    # Switch to test model
     print(f"  Switching to: {test_provider}:{test_model}")
-    result = _hermes_send_message(f"/model {test_provider}:{test_model}", mode="queue")
+    result = hermes_send_message(f"/model {test_provider}:{test_model}", mode="queue")
     if not result.get("success"):
         print(colorize(f"  Switch failed: {result.get('error', '?')}", "red"))
         return
     print(colorize("  ✓ Switch command sent", "green"))
 
-    # Wait a moment, then switch back
     time.sleep(2)
     print(f"  Switching back to: {original_provider}:{original_model}")
-    result = _hermes_send_message(f"/model {original_provider}:{original_model}", mode="queue")
+    result = hermes_send_message(f"/model {original_provider}:{original_model}", mode="queue")
     if not result.get("success"):
         print(colorize(f"  Switch-back failed: {result.get('error', '?')}", "red"))
         return

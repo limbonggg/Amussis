@@ -66,7 +66,6 @@ _FAILURE_HINT_BY_CATEGORY = {
 
 
 def _is_runner_missing(text: str) -> bool:
-    # Rovo Dev's binary is ``acli``; treat both names as runner candidates.
     for runner_name in ("codex", "opencode", "acli"):
         if f"{runner_name} not found" in text:
             return True

@@ -77,14 +77,12 @@ def _compact_issue_summary(triage_input: TriageInput) -> str:
         f"Open review issues: {len(review_issues)}",
     ]
     if dims:
-        # Dimension labels come out of issue ``detail``, i.e. repository text.
         parts.append(f"Open dimensions: {single_line(dims)}")
     if triage_input.new_since_last:
         parts.append(f"New since last triage: {len(triage_input.new_since_last)}")
     if triage_input.resolved_since_last:
         parts.append(f"Resolved since last triage: {len(triage_input.resolved_since_last)}")
 
-    # Cluster summary if clusters exist
     existing = triage_input.existing_clusters or {}
     if existing:
         parts.append("")
@@ -128,9 +126,6 @@ def _enrich_active_scope_block(plan: dict | None, state: dict | None) -> str:
     if not isinstance(frozen_issue_ids, list) or not frozen_issue_ids:
         return ""
 
-    # ``scoped_manual_clusters_with_issues`` intentionally falls back to all
-    # manual clusters when its live scope is empty. A frozen session whose
-    # issues have all gone stale must instead name no mutation targets.
     live_scope = active_triage_issue_scope(plan, state)
     cluster_names = (
         scoped_manual_clusters_with_issues(plan, state) if live_scope is not None else []
@@ -140,8 +135,6 @@ def _enrich_active_scope_block(plan: dict | None, state: dict | None) -> str:
         "Mutate ONLY the named active clusters below for this enrich run.",
     ]
     if cluster_names:
-        # Cluster names come from the plan (and from detector output), and this
-        # block tells a write-capable subagent what it may mutate.
         lines.append(fence_lines([f"- `{name}`" for name in cluster_names], origin="enrich_scope"))
     else:
         lines.append("- No live manual clusters match the frozen triage issues; do not mutate any cluster.")
@@ -171,10 +164,6 @@ def _issue_context_for_stage(
         ]
         if stage == "reflect":
             issue_tokens = _required_issue_tokens(triage_input)
-            # The tokens are issue ids, which embed scanned file paths. They
-            # must stay verbatim (the ledger check matches them exactly), so
-            # they are fenced rather than escaped: a newline-bearing id keeps
-            # its text but can no longer start a prompt line.
             tokens_block = (
                 fence_lines(issue_tokens, origin="required_issue_tokens")
                 if issue_tokens
@@ -226,12 +215,9 @@ def _format_assessments_table(assessments: list[dict]) -> str:
         h = a.get("hash", "?")
         v = a.get("verdict", "?")
         r = a.get("recommendation", "")
-        # Truncate recommendation for table readability
         if len(r) > 80:
             r = r[:77] + "..."
         rows.append(f"| {h} | {v} | {r} |")
-    # The rows are a previous model's report over repository text, so they are
-    # data: fenced, with our heading outside.
     lines.append(fence_lines(rows, origin="observe_assessments"))
     return "\n".join(lines)
 
@@ -254,7 +240,6 @@ def _format_disposition_table(
     genuine: list[dict] = []
     actionability: list[dict] = []
 
-    # Build from assessments for hash display, enriched by dispositions
     for a in assessments:
         h = a.get("hash", "?")
         v = a.get("verdict", "?")
@@ -325,7 +310,6 @@ def _format_assessment_file_evidence(assessments: list[dict]) -> str:
             evidence_lines.append(f"  verdict_reasoning: {reasoning}")
         if recommendation:
             evidence_lines.append(f"  recommendation: {recommendation}")
-    # File paths and reasoning come from a previous model's report.
     lines.append(fence_lines(evidence_lines, origin="observe_file_evidence"))
     return "\n".join(lines)
 
@@ -345,15 +329,10 @@ def _relevant_prior_reports(
     }.get(stage, tuple(prior_reports))
     result = [(name, prior_reports[name]) for name in wanted if name in prior_reports]
 
-    # Append structured observe assessments / disposition table for downstream stages
     if stage in {"reflect", "organize", "sense-check"} and stages_data:
         observe_data = coerce_mapping(stages_data.get("observe"))
         assessments = observe_data.get("assessments", [])
 
-        # Use disposition table when dispositions exist, fall back to assessments table.
-        # Note: stages_data is the triage_stages dict; dispositions are on
-        # epic_triage_meta which we don't have here. Use assessments to build
-        # the partitioned view since the verdict info is the same.
         if assessments:
             disp_table = _format_disposition_table({}, assessments)
             if disp_table:
@@ -554,8 +533,6 @@ def build_stage_prompt(
 
     parts: list[str] = [render_untrusted_data_notice()]
 
-    # Preamble. ``repo_root`` is a directory name, so it is rendered as one line
-    # before it reaches the template; a POSIX name may contain U+2028.
     parts.append(
         triage_prompt_preamble(mode).format(
             stage=single_line(stage.upper()),
@@ -564,8 +541,6 @@ def build_stage_prompt(
         )
     )
 
-    # Prior stage reports are a previous model's output, which quotes the
-    # repository. They are fenced as data rather than spliced into the frame.
     relevant_prior_reports = _relevant_prior_reports(stage, prior_reports, stages_data)
     if relevant_prior_reports:
         parts.append("## Prior Stage Reports\n")
@@ -587,27 +562,20 @@ def build_stage_prompt(
         elif stage == "sense-check":
             parts.append(_format_strategist_for_sense_check(briefing))
 
-    # Issue data / summary
     parts.append(_issue_context_for_stage(stage, triage_input, mode))
 
-    # A recovered/current triage session can coexist with many historical
-    # clusters.  Make its frozen ownership explicit before enrich instructions
-    # tell a subprocess to mutate plan state.
     if stage == "enrich":
         active_scope = _enrich_active_scope_block(plan, state)
         if active_scope:
             parts.append(active_scope)
 
-    # Stage-specific instructions
     instruction_fn = _STAGE_INSTRUCTIONS.get(stage)
     if instruction_fn:
         parts.append(instruction_fn(mode))
 
-    # CLI reference
     if mode == "self_record":
         parts.append(render_cli_reference(cli_command))
 
-    # Validation requirements
     parts.append(_validation_requirements(stage))
 
     return "\n\n".join(parts)
@@ -628,7 +596,6 @@ def cmd_stage_prompt(
     si = resolved_services.collect_triage_input(plan, state)
     repo_root = get_project_root()
 
-    # Extract real prior reports from plan.json
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
     prior_reports: dict[str, str] = {}

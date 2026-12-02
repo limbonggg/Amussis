@@ -29,11 +29,6 @@ UPDATE_SKILL_CMD = PACKAGE_ROOT / "app" / "commands" / "update_skill" / "cmd.py"
 NARRATIVE_CONSTANTS = PACKAGE_ROOT / "intelligence" / "narrative" / "_constants.py"
 RELEASE_NOTES_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
-# A link to *this* project on GitHub, in the web form or the raw form.  The
-# repository name has to be this project's own name, so links to third-party
-# projects (``github.com/kucherenko/jscpd``) never match.  GitHub paths are
-# case-insensitive, so the canonical spelling (``Amussis``) and a lowercase
-# spelling must both be checked rather than only the spelling used today.
 _SELF_REFERENCE = re.compile(
     r"https://(?:github\.com|raw\.githubusercontent\.com)/"
     r"(?P<owner>[A-Za-z0-9._-]+)/(?i:amussis)(?=/|\b)"
@@ -111,7 +106,7 @@ def _shipped_files() -> list[Path]:
     """Every source and document file the package ships, test trees excluded.
 
     Also walks ``dev/`` markdown: release-notes drafts/examples are published
-    docs, and four ``citizenadam`` mascot links there regressed unnoticed
+    docs, and four ``citizenadam`` image links there regressed unnoticed
     precisely because nothing covered ``dev/``.
     """
     files: list[Path] = []
@@ -159,8 +154,6 @@ def test_update_skill_installs_bundled_overlays_and_downloads_nothing() -> None:
             "out of the installed package, never fetched"
         )
 
-    # The bundled directory is what `make sync-docs` repopulates, so the
-    # resource package the constant names must actually hold the documents.
     bundled = PACKAGE_ROOT / "data" / "global"
     assert (bundled / "SKILL.md").is_file(), "the base skill document must ship"
     for overlay in ("AMP.md", "CLAUDE.md", "CODEX.md", "COPILOT.md", "CURSOR.md",
@@ -180,13 +173,13 @@ def test_feedback_url_points_at_the_canonical_issue_tracker() -> None:
     )
 
 
-def test_release_notes_template_mascot_comes_from_the_canonical_repo() -> None:
-    """The next release notes must embed this repository's mascot."""
+def test_release_notes_template_avatar_comes_from_the_canonical_repo() -> None:
+    """The next release notes must embed this repository's logo avatar."""
     canonical = _canonical_repo()
-    expected = f"{canonical.raw_base}/main/assets/mascot-no-bg.png"
+    expected = f"{canonical.raw_base}/main/assets/logo-avatar.svg"
     template = RELEASE_NOTES_TEMPLATE.read_text(encoding="utf-8")
     sources = re.findall(r'<img src="([^"]+)"', template)
-    assert sources, "the release-notes template must carry the mascot image"
+    assert sources, "the release-notes template must carry the logo image"
     assert sources == [expected], (
         f"the release-notes template embeds {sources}, "
         f"not the canonical {expected!r}"

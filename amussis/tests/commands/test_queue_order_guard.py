@@ -8,9 +8,6 @@ from unittest.mock import MagicMock
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
 
-# ---------------------------------------------------------------------------
-# Lazy import helper — avoids the circular import in resolve/render
-# ---------------------------------------------------------------------------
 
 def _import_guard():
     """Import _check_queue_order_guard, patching away the render dependency."""
@@ -23,7 +20,6 @@ def _get_guard_fn():
     try:
         return _import_guard()
     except ImportError:
-        # Fall back: patch the problematic render import chain
         import sys
         stub = MagicMock()
         modules_to_stub = [
@@ -36,12 +32,10 @@ def _get_guard_fn():
                 saved[mod_name] = sys.modules[mod_name]
             sys.modules[mod_name] = stub
 
-        # Force reimport
         import amussis.app.commands.resolve.cmd as cmd_mod
         importlib.reload(cmd_mod)
         fn = cmd_mod._check_queue_order_guard
 
-        # Restore
         for mod_name in modules_to_stub:
             if mod_name in saved:
                 sys.modules[mod_name] = saved[mod_name]
@@ -52,10 +46,6 @@ def _get_guard_fn():
 
 _check_queue_order_guard = _get_guard_fn()
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str) -> dict:
     work_items = {}
@@ -85,10 +75,6 @@ def _setup_plan(tmp_path, monkeypatch, queue_order: list[str], clusters: dict | 
     save_plan(plan, plan_file)
     monkeypatch.setattr(persist_mod, "PLAN_FILE", plan_file)
 
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 def test_guard_blocks_out_of_order(tmp_path, monkeypatch, capsys):
     """Resolving item #2 when item #1 is next should be blocked."""
@@ -140,7 +126,6 @@ def test_guard_allows_cluster_member(tmp_path, monkeypatch):
         },
     )
 
-    # "a" and "b" are in the cluster that should be at the front
     blocked_a = _check_queue_order_guard(state, ["a"], "fixed")
     assert blocked_a is False
 
@@ -167,7 +152,6 @@ def test_guard_blocks_item_behind_cluster(tmp_path, monkeypatch, capsys):
         },
     )
 
-    # "c" is behind the cluster
     blocked = _check_queue_order_guard(state, ["c"], "fixed")
     assert blocked is True
 
@@ -205,17 +189,11 @@ def test_guard_prints_reorganize_commands(tmp_path, monkeypatch, capsys):
     assert "next" in captured.out
 
 
-# ---------------------------------------------------------------------------
-# Stale issue ID tests (issue #182)
-# ---------------------------------------------------------------------------
-
 def test_guard_skips_stale_ids_in_queue_order(tmp_path, monkeypatch):
     """Stale IDs at the front of queue_order should not block live items."""
-    # "stale" is in queue_order but NOT in state issues at all
     state = _state_with_issues("b", "c")
     _setup_plan(tmp_path, monkeypatch, ["stale", "b", "c"])
 
-    # "b" should be treated as the effective front since "stale" is gone
     blocked = _check_queue_order_guard(state, ["b"], "fixed")
     assert blocked is False
 
@@ -223,18 +201,15 @@ def test_guard_skips_stale_ids_in_queue_order(tmp_path, monkeypatch):
 def test_guard_skips_resolved_ids_in_queue_order(tmp_path, monkeypatch):
     """Resolved (non-open) IDs at the front of queue_order should not block."""
     state = _state_with_issues("a", "b")
-    # Mark "a" as fixed — it's still in state but no longer open
     state["work_items"]["a"]["status"] = "fixed"
     _setup_plan(tmp_path, monkeypatch, ["a", "b"])
 
-    # "b" should be next since "a" is resolved
     blocked = _check_queue_order_guard(state, ["b"], "fixed")
     assert blocked is False
 
 
 def test_guard_cluster_with_stale_members(tmp_path, monkeypatch):
     """Cluster with stale members should not cause false queue-order violation."""
-    # "a" is alive, "stale_member" is not in state
     state = _state_with_issues("a", "c")
     _setup_plan(
         tmp_path, monkeypatch,
@@ -252,7 +227,6 @@ def test_guard_cluster_with_stale_members(tmp_path, monkeypatch):
         },
     )
 
-    # Resolving the cluster should not be blocked by its stale member
     blocked = _check_queue_order_guard(state, ["auto/unused"], "fixed")
     assert blocked is False
 
@@ -290,7 +264,6 @@ def test_guard_all_resolved_ids_stale(tmp_path, monkeypatch):
     state = _state_with_issues("a")
     _setup_plan(tmp_path, monkeypatch, ["stale_1", "stale_2", "a"])
 
-    # Trying to resolve only stale IDs → nothing to block
     blocked = _check_queue_order_guard(state, ["stale_1"], "fixed")
     assert blocked is False
 

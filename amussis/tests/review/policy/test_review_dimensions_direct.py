@@ -12,7 +12,7 @@ from amussis.base.exception_sets import ReviewDimensionDataError
 from amussis.base.text_utils import is_numeric
 import amussis.intelligence.review.dimensions.data as dimensions_data_mod
 import amussis.intelligence.review.dimensions.lang as dimensions_mod
-import amussis.base.subjective_dimensions as dimensions_metadata_mod
+import amussis.base.subjective_dimensions_metadata as dimensions_metadata_mod
 import amussis.intelligence.review.dimensions.selection as dimensions_selection_mod
 import amussis.intelligence.review.dimensions.validation as dimensions_validation_mod
 
@@ -163,7 +163,6 @@ def test_load_dimensions_for_lang_override_replaces_dimension_list(
         },
         "system_prompt": "s" * 120,
     }
-    # Override fully replaces the dimension list and removes the shared prompt entry.
     override_payload = {
         "default_dimensions": ["lang_dim"],
         "dimension_prompts": {
@@ -455,7 +454,7 @@ def test_scored_dimensions_for_lang_propagates_corrupt_payload(monkeypatch):
     monkeypatch.setattr(dimensions_data_mod, "_load_json_payload", _bad_payload)
     dimensions_data_mod.load_dimensions_for_lang.cache_clear()
     try:
-        with pytest.raises(ReviewDimensionDataError, match="missing prompts") as exc:
+        with pytest.raises(ReviewDimensionDataError, match="missing prompts"):
             dimensions_data_mod.scored_dimensions_for_lang("python")
     finally:
         dimensions_data_mod.load_dimensions_for_lang.cache_clear()
@@ -646,6 +645,4 @@ def test_dimension_metadata_can_override_weight_per_language():
             lang_name="python"
         )
     finally:
-        # reset_* also clears both metadata caches, so a later test cannot see
-        # this lambda through the global PROVIDER_STATE.
         dimensions_metadata_mod.reset_subjective_dimension_providers()

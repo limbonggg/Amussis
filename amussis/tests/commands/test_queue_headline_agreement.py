@@ -37,7 +37,6 @@ from amussis.engine._state.schema import empty_state
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: ``Queue: 5 items``, ``Queue: 5 items (5 planned)``, ``Queue: 1 of 5 items``.
 _QUEUE_LINE = re.compile(
     r"^\s*Queue: (?P<shown>\d+)(?: of (?P<available>\d+))? "
     r"(?:item|items)(?: \((?P<detail>[^)]*)\))?$"
@@ -171,7 +170,6 @@ def test_headline_agrees_across_status_plan_queue_and_next(
         "the JSON payload and the headline must describe the same queue"
     )
 
-    # ``next`` prints a pagination header and then the breakdown headline.
     next_lines = _queue_lines(next_out)
     assert next_lines, next_out
     assert next_lines[-1].group(0).strip() == status_headline

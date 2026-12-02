@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.constants import (
     TRIAGE_STAGE_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,
@@ -28,9 +28,6 @@ from amussis.engine._work_queue.core import (
     build_work_queue,
 )
 
-# ---------------------------------------------------------------------------
-# Dimensions we use throughout (3 is enough to be readable)
-# ---------------------------------------------------------------------------
 DIM_KEYS = ("naming_quality", "logic_clarity", "type_safety")
 DIM_DISPLAY = {k: DISPLAY_NAMES[k] for k in DIM_KEYS}
 
@@ -41,10 +38,6 @@ OBJECTIVE_ISSUES = [
      "tier": 3, "confidence": "medium"},
 ]
 
-
-# ---------------------------------------------------------------------------
-# State / plan helpers
-# ---------------------------------------------------------------------------
 
 def _placeholder_dim_entries(key: str) -> tuple[str, dict, dict]:
     """(display_name, dim_scores_entry, subjective_assessment) for a placeholder."""
@@ -83,9 +76,6 @@ def _build_state(
         "work_items": work_items,
         "issues": work_items,
         "scan_count": 1,
-        # _reconcile simulates a scan boundary, so the state's provenance is
-        # "scan"; without it measured_score_snapshot abstains and baselines
-        # never seed.
         "last_scan": "2026-03-08T00:00:00Z",
         "dimension_scores": {},
         "subjective_assessments": {},
@@ -154,10 +144,6 @@ def _add_review_issues(state: dict) -> None:
         }
 
 
-# ---------------------------------------------------------------------------
-# Test 1: Fresh scan — only initial reviews visible
-# ---------------------------------------------------------------------------
-
 class TestPhase1OnlyInitialReviews:
 
     def test_only_initial_reviews_visible(self, monkeypatch):
@@ -192,10 +178,6 @@ class TestPhase1OnlyInitialReviews:
         assert "obj-2" not in ids
 
 
-# ---------------------------------------------------------------------------
-# Test 2: Complete reviews (between scans) → objectives unlock immediately
-# ---------------------------------------------------------------------------
-
 class TestCompleteReviewsUnlocksObjectives:
 
     def test_objectives_visible_after_completing_reviews(self, monkeypatch):
@@ -203,22 +185,15 @@ class TestCompleteReviewsUnlocksObjectives:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        # Complete reviews: update state + purge subjective IDs
         subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
-        # No reconcile — just check the queue
         ids = _queue_ids(state, plan)
         assert "obj-1" in ids
         assert "obj-2" in ids
-        # communicate-score hasn't been injected yet (no scan since reviews)
         assert WORKFLOW_COMMUNICATE_SCORE_ID not in ids
 
-
-# ---------------------------------------------------------------------------
-# Test 3: Next scan after reviews → score checkpoint + create-plan
-# ---------------------------------------------------------------------------
 
 class TestScanAfterReviewsInjectsWorkflow:
 
@@ -231,12 +206,10 @@ class TestScanAfterReviewsInjectsWorkflow:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        # Complete reviews between scans
         subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
-        # --- Next scan (reconcile) ---
         plan = _reconcile(state, plan, monkeypatch)
 
         ids = _queue_ids(state, plan)
@@ -248,10 +221,6 @@ class TestScanAfterReviewsInjectsWorkflow:
         ids = _queue_ids(state, plan)
         assert "obj-1" in ids and "obj-2" in ids
 
-
-# ---------------------------------------------------------------------------
-# Phase-order contract: assessment -> score -> triage -> review (after objective drains)
-# ---------------------------------------------------------------------------
 
 class TestPhaseOrderInvariant:
 
@@ -271,14 +240,11 @@ class TestPhaseOrderInvariant:
             "triage::observe",
             "subjective::naming_quality",
         ]
-        # Mark postflight scan as done so it doesn't block
         plan["refresh_state"] = {"postflight_scan_completed_at_scan_count": 1}
 
-        # Subjective follow-up surfaces before workflow items.
         ids = _queue_ids(state, plan)
         assert ids == ["subjective::naming_quality"]
 
-        # After subjective follow-up completion, workflow appears.
         ids = _queue_ids(state, plan)
         state["subjective_assessments"]["naming_quality"]["needs_review_refresh"] = False
         state["subjective_assessments"]["naming_quality"]["score"] = 100.0
@@ -287,15 +253,10 @@ class TestPhaseOrderInvariant:
         ids = _queue_ids(state, plan)
         assert ids == [WORKFLOW_COMMUNICATE_SCORE_ID]
 
-        # After workflow completion, triage becomes visible.
         purge_ids(plan, [WORKFLOW_COMMUNICATE_SCORE_ID])
         ids = _queue_ids(state, plan)
         assert ids == ["triage::observe"]
 
-
-# ---------------------------------------------------------------------------
-# Test 4: Triage injected when review issues appear
-# ---------------------------------------------------------------------------
 
 class TestTriageInjectedOnScan:
 
@@ -304,12 +265,10 @@ class TestTriageInjectedOnScan:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = _reconcile(state, empty_plan(), monkeypatch)
 
-        # Complete reviews between scans
         subj_ids = [fid for fid in _queue_ids(state, plan) if fid.startswith("subjective::")]
         _spoof_reviews_complete(state)
         purge_ids(plan, subj_ids)
 
-        # Add review issues + scan
         _add_review_issues(state)
         plan = _reconcile(state, plan, monkeypatch)
 
@@ -318,16 +277,13 @@ class TestTriageInjectedOnScan:
         assert WORKFLOW_CREATE_PLAN_ID in ids
         assert WORKFLOW_COMMUNICATE_SCORE_ID not in ids
 
-        # Triage stages are still injected in plan order.
         assert all(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS)
 
-        # After completing workflow items, triage becomes visible before execute resumes.
         purge_ids(plan, [WORKFLOW_CREATE_PLAN_ID])
         ids = _queue_ids(state, plan)
         triage_ids = [fid for fid in ids if fid.startswith("triage::")]
         assert len(triage_ids) == len(TRIAGE_STAGE_IDS), ids
 
-        # After triage completes for the live review issue set, the findings surface.
         triage_meta = plan.setdefault("epic_triage_meta", {})
         triage_meta["triaged_ids"] = sorted(
             fid for fid in state["work_items"] if state["work_items"][fid].get("detector") == "review"
@@ -342,10 +298,6 @@ class TestTriageInjectedOnScan:
         assert len(review_ids) > 0, f"Expected review issues after triage: {ids}"
 
 
-# ---------------------------------------------------------------------------
-# Test 5: Full lifecycle golden path
-# ---------------------------------------------------------------------------
-
 class TestFullLifecycleGoldenPath:
 
     def test_golden_path(self, monkeypatch):
@@ -353,49 +305,40 @@ class TestFullLifecycleGoldenPath:
         state = _build_state(OBJECTIVE_ISSUES, [_placeholder_dim_entries(k) for k in DIM_KEYS])
         plan = empty_plan()
 
-        # ── Scan 1: initial reviews ──
         plan = _reconcile(state, plan, monkeypatch)
         ids = _queue_ids(state, plan)
         assert all(fid.startswith("subjective::") for fid in ids), f"Scan 1: {ids}"
         assert len(ids) == len(DIM_KEYS)
 
-        # ── Between scans: complete reviews ──
         _spoof_reviews_complete(state)
         purge_ids(plan, [fid for fid in ids if fid.startswith("subjective::")])
 
         ids = _queue_ids(state, plan)
-        # Objectives unlocked immediately, no workflow items yet
         assert "obj-1" in ids, f"Post-reviews (no scan): {ids}"
         assert WORKFLOW_COMMUNICATE_SCORE_ID not in ids, f"Post-reviews (no scan): {ids}"
 
-        # ── Scan 2: score checkpoint auto-resolves and planning surfaces ──
         plan = _reconcile(state, plan, monkeypatch)
         ids = _queue_ids(state, plan)
         assert WORKFLOW_CREATE_PLAN_ID in ids, f"Scan 2: {ids}"
         assert WORKFLOW_COMMUNICATE_SCORE_ID not in ids, f"Scan 2: {ids}"
 
-        # ── Complete workflow items; clear cycle baseline so execute resumes ──
         purge_ids(plan, [WORKFLOW_CREATE_PLAN_ID])
         plan["plan_start_scores"] = {}
         ids = _queue_ids(state, plan)
         assert "obj-1" in ids and "obj-2" in ids, f"Post-workflow: {ids}"
 
-        # ── Scan 3: add review issues + reopen objectives for mid-cycle test ──
         state["work_items"]["obj-1"]["status"] = "open"
         state["work_items"]["obj-2"]["status"] = "open"
-        # Place objectives in queue_order so the plan is mid-cycle (non-empty).
         plan["queue_order"] = ["obj-1", "obj-2"]
         _add_review_issues(state)
         plan = _reconcile(state, plan, monkeypatch)
         ids = _queue_ids(state, plan)
-        # Mid-cycle guard: triage NOT injected while objective work remains
         assert not any(fid.startswith("triage::") for fid in ids), f"Scan 3: {ids}"
         assert not any(sid in plan["queue_order"] for sid in TRIAGE_STAGE_IDS), (
             f"Triage should be deferred mid-cycle: {plan['queue_order']}"
         )
         assert "obj-1" in ids and "obj-2" in ids, f"Scan 3: {ids}"
 
-        # ── Complete objective queue → rescan injects triage directly ──
         del state["work_items"]["obj-1"]
         del state["work_items"]["obj-2"]
         plan = _reconcile(state, plan, monkeypatch)
@@ -406,7 +349,6 @@ class TestFullLifecycleGoldenPath:
             "triage_recommended should be cleared after injection"
         )
 
-        # ── Complete triage → review findings finally become executable ──
         triage_meta = plan.setdefault("epic_triage_meta", {})
         triage_meta["triaged_ids"] = sorted(
             fid for fid in state["work_items"] if state["work_items"][fid].get("detector") == "review"

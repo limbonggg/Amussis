@@ -183,23 +183,31 @@ def make_cmd_cycles(
 
 def make_cmd_orphaned(
     *,
-    build_dep_graph_fn,
+    build_dep_graph_fn: Callable[..., Any],
     extensions: list[str],
-    extra_entry_patterns: list[str],
-    extra_barrel_names: set[str],
+    extra_entry_patterns: list[str] | None = None,
+    extra_barrel_names: set[str] | None = None,
+    options_kwargs: dict[str, Any] | None = None,
+    build_kwargs_fn: Callable[[argparse.Namespace], dict[str, Any]] | None = None,
+    show_remaining: bool = False,
+    widths: list[int] | None = None,
     module_name: str | None = None,
 ) -> Callable[[argparse.Namespace], None]:
     """Build an orphaned-file command for language-specific roots/barrels."""
+    table_widths = widths or [85, 6]
 
     def cmd_orphaned(args: argparse.Namespace) -> None:
-        graph = build_dep_graph_fn(Path(args.path))
+        path = Path(args.path)
+        build_kwargs = build_kwargs_fn(args) if build_kwargs_fn else {}
+        graph = build_dep_graph_fn(path, **build_kwargs)
         entries, _ = detect_orphaned_files(
-            Path(args.path),
+            path,
             graph,
             extensions=extensions,
             options=OrphanedDetectionOptions(
-                extra_entry_patterns=extra_entry_patterns,
-                extra_barrel_names=extra_barrel_names,
+                extra_entry_patterns=extra_entry_patterns or [],
+                extra_barrel_names=extra_barrel_names or set(),
+                **(options_kwargs or {}),
             ),
         )
 
@@ -226,13 +234,18 @@ def make_cmd_orphaned(
         print(colorize(f"\nOrphaned files: {len(entries)} files, {total_loc} LOC\n", "bold"))
         top = getattr(args, "top", 20)
         rows = [[rel(entry["file"]), str(entry["loc"])] for entry in entries[:top]]
-        print_table(["File", "LOC"], rows, [85, 6])
+        print_table(["File", "LOC"], rows, table_widths)
+        if show_remaining and len(entries) > top:
+            print(f"\n  ... and {len(entries) - top} more")
 
     return _set_module(cmd_orphaned, module_name)
 
 
 def make_cmd_dupes(
-    *, extract_functions_fn, module_name: str | None = None
+    *,
+    extract_functions_fn: Callable[[Path], list[Any]],
+    group_near_duplicates: bool = False,
+    module_name: str | None = None,
 ) -> Callable[[argparse.Namespace], None]:
     """Build a duplicate-function command from an extractor."""
 
@@ -251,8 +264,44 @@ def make_cmd_dupes(
             print(colorize("No duplicate functions found.", "green"))
             return
 
-        print(colorize(f"\nDuplicate functions: {len(entries)} pairs\n", "bold"))
         top = getattr(args, "top", 20)
+        if group_near_duplicates:
+            exact = [entry for entry in entries if entry["kind"] == "exact"]
+            near = [entry for entry in entries if entry["kind"] == "near-duplicate"]
+            if exact:
+                print(colorize(f"\nExact duplicates: {len(exact)} pairs\n", "bold"))
+                rows = []
+                for entry in exact[:top]:
+                    fn_a, fn_b = entry["fn_a"], entry["fn_b"]
+                    rows.append(
+                        [
+                            f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
+                            f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
+                            str(fn_a["loc"]),
+                        ]
+                    )
+                print_table(["Function A", "Function B", "LOC"], rows, [50, 50, 5])
+            if near:
+                print(
+                    colorize(
+                        f"\nNear-duplicates (>={getattr(args, 'threshold', 0.8):.0%} similar): {len(near)} pairs\n",
+                        "bold",
+                    )
+                )
+                rows = []
+                for entry in near[:top]:
+                    fn_a, fn_b = entry["fn_a"], entry["fn_b"]
+                    rows.append(
+                        [
+                            f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
+                            f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
+                            f"{entry['similarity']:.0%}",
+                        ]
+                    )
+                print_table(["Function A", "Function B", "Sim"], rows, [50, 50, 5])
+            return
+
+        print(colorize(f"\nDuplicate functions: {len(entries)} pairs\n", "bold"))
         rows = []
         for entry in entries[:top]:
             fn_a, fn_b = entry["fn_a"], entry["fn_b"]

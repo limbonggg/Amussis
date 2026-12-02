@@ -77,7 +77,7 @@ def resolve_barrel_reexports(_filepath: str, _production_files: set[str]) -> set
     return set()
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract library/require names from test file content."""
     specs: list[str] = []
     for match in re.finditer(r"(?<!\w)(?:library|require)\s*\(\s*(\w[\w.]+)", content):
@@ -94,7 +94,7 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
     if not basename.startswith("test-") or not basename.endswith((".R", ".r")):
         return None
 
-    stem = basename[5:-2]  # strip "test-" prefix and ".R"/".r" suffix
+    stem = basename[5:-2]
     candidate = f"R/{stem}.R"
 
     normalized_production = {
@@ -128,8 +128,6 @@ def strip_comments(content: str) -> str:
     i = 0
     while i < len(content):
         ch = content[i]
-        nxt = content[i + 1] if i + 1 < len(content) else ""
-
         if in_string is not None:
             out.append(ch)
             if ch == "\\" and i + 1 < len(content):

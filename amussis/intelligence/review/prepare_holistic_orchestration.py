@@ -190,11 +190,6 @@ def prepare_holistic_review_payload(
         "dimensions": dim_ctx.dims,
         "dimension_prompts": selected_prompts,
         "lang_guidance": dim_ctx.lang_guide,
-        # Repository-derived evidence. It is embedded as JSON, never rendered as
-        # prompt text: json.dumps escapes newlines and quotes, so a value cannot
-        # forge a line or a fence, and the reviewer is told that packet content
-        # is data, never instructions (render_scan_evidence_note). Anything that
-        # later renders these values into a prompt must fence them first.
         "holistic_context": context.to_dict(),
         "review_context": deps.serialize_context_fn(review_ctx),
         "system_prompt": dim_ctx.system_prompt,
@@ -214,7 +209,6 @@ def prepare_holistic_review_payload(
         allowed_review_files,
     )
 
-    # Attach accumulated dimension contexts to each batch
     dim_contexts = coerce_mapping(state.get("dimension_contexts"))
     if isinstance(dim_contexts, dict) and dim_contexts:
         payload["dimension_contexts"] = _cap_packet_dimension_contexts(dim_contexts)
@@ -234,13 +228,6 @@ def prepare_holistic_review_payload(
     return payload
 
 
-#: Upper bound on accumulated dimension insights rendered into one prompt.
-#:
-#: Insights are persisted model output and re-rendered on every later review, so
-#: an unbounded list grows the prompt (and the persisted packet) without limit.
-#: The newest insights are kept -- they are the ones the model just produced --
-#: and the count of the omitted older ones is disclosed in the packet metadata
-#: rather than dropped silently.
 MAX_DIMENSION_INSIGHTS = 12
 
 

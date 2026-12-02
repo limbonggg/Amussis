@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.app.commands.scan import workflow
+from amussis.app.commands.scan import workflow_reporting
 from amussis.app.commands.scan.coverage import reduced_detector_ids
 from amussis.app.commands.scan.workflow import ScanRuntime, merge_scan_results
 from amussis.state import empty_state
@@ -68,18 +69,18 @@ def _capture_merge(monkeypatch, runtime):
             "suppressed_pct": 0.0,
         }
 
-    monkeypatch.setattr(workflow, "merge_scan", fake_merge_scan)
+    monkeypatch.setattr(workflow_reporting, "merge_scan", fake_merge_scan)
     monkeypatch.setattr(
-        workflow,
+        workflow_reporting,
         "mutate_state",
         lambda fn, path=None, **kwargs: fn(runtime.state),
     )
-    monkeypatch.setattr(workflow, "save_state", lambda *args, **kwargs: None)
-    monkeypatch.setattr(workflow, "_reconcile_plan_post_scan", lambda rt: None)
-    monkeypatch.setattr(workflow, "get_exclusions", lambda: ())
-    monkeypatch.setattr(workflow, "get_project_root", lambda: Path("/tmp/project"))
+    monkeypatch.setattr(workflow_reporting, "save_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(workflow_reporting, "_reconcile_plan_post_scan", lambda rt: None)
+    monkeypatch.setattr(workflow_reporting, "get_exclusions", lambda: ())
+    monkeypatch.setattr(workflow_reporting, "get_project_root", lambda: Path("/tmp/project"))
     monkeypatch.setattr(
-        workflow, "load_scan_false_positive_skip_ids", lambda path: frozenset()
+        workflow_reporting, "load_scan_false_positive_skip_ids", lambda path: frozenset()
     )
     return captured
 
@@ -89,7 +90,6 @@ def test_reduced_detector_ids_normalizes_status_and_confidence():
         {
             "unused": {"detector": "unused", "status": "reduced", "confidence": 0.0},
             "smells": {"detector": "smells", "status": "reduced", "confidence": 1.0},
-            # A confidence below 1.0 downgrades an otherwise "full" record.
             "security": {"detector": "security", "status": "full", "confidence": 0.4},
             "logs": {"detector": "logs", "status": "full", "confidence": 1.0},
             "cycles": "not-a-coverage-record",
@@ -100,8 +100,6 @@ def test_reduced_detector_ids_normalizes_status_and_confidence():
 
 
 def test_reduced_detector_ids_uses_the_mapping_key_as_the_registry_id():
-    # The mapping is keyed by the registry detector id; a phase label in the
-    # payload must not leak into the merge guard.
     lang = _FakeLang(
         {"unused": {"detector": "phase_unused", "status": "reduced", "confidence": 0.0}}
     )
@@ -126,10 +124,8 @@ def test_merge_scan_results_passes_normalized_reduced_ids(monkeypatch):
     merge_scan_results(runtime, [], {"unused": 0}, None)
 
     options = captured["options"]
-    assert isinstance(options, workflow.MergeScanOptions)
+    assert isinstance(options, workflow_reporting.MergeScanOptions)
     assert options.unconfirmed_detectors == frozenset({"unused", "security"})
-    # The persisted coverage channel must name the same reduced detectors the
-    # merge guard blocks.
     detectors = runtime.state["scan_coverage"]["python"]["detectors"]
     persisted_reduced = {
         detector
@@ -162,19 +158,15 @@ def test_merge_scan_results_without_a_language_run_passes_empty_set(monkeypatch)
 
 
 def test_reduced_detector_ids_tolerates_a_partial_language_run():
-    # Older fixtures model a LangRun with only name/zone_map. Missing coverage
-    # metadata means "no known gap", not an AttributeError.
     partial = SimpleNamespace(name="python", zone_map=None)
 
     assert reduced_detector_ids(partial) == frozenset()
 
 
 def test_merge_scan_results_tolerates_a_partial_language_run(monkeypatch):
-    # Mirrors tests/commands/test_app_canonical_skip_freshness.py, whose fake
-    # LangRun has no detector_coverage and which stubs _persist_scan_coverage.
     runtime = _runtime(lang=SimpleNamespace(name="python", zone_map=None))
     captured = _capture_merge(monkeypatch, runtime)
-    monkeypatch.setattr(workflow, "_persist_scan_coverage", lambda *args: None)
+    monkeypatch.setattr(workflow_reporting, "_persist_scan_coverage", lambda *args: None)
 
     merge_scan_results(runtime, [], {"orphaned": 10}, None)
 

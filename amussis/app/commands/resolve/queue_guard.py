@@ -20,7 +20,6 @@ from .plan_load import ResolvePlanAccess, load_resolve_plan_access
 
 _logger = logging.getLogger(__name__)
 
-# Backward-compatible test seam: queue-order enforcement now uses the execution queue.
 build_work_queue = build_execution_queue
 
 
@@ -151,9 +150,6 @@ def _check_queue_order_guard(
     if not queue_order:
         return False
 
-    # Resolve with the same configured threshold as ``amussis next``.
-    # Otherwise a project target below the default 95 can make resolve see
-    # synthetic re-review work while next correctly presents its planned packet.
     ctx = queue_context(state, plan=plan, config=load_config())
     result = build_work_queue(
         state,
@@ -191,9 +187,6 @@ def _check_queue_order_guard(
         if resolved_issue_ids <= planned_front_ids:
             return False
 
-    # Collect IDs from the first N queue positions where N is the
-    # number of items being resolved.  This allows batch-resolving
-    # a contiguous prefix (e.g. the first 9 items in one command).
     prefix_depth = max(len(resolved_ids), 1)
     front_ids: set[str] = set()
     front_id = items[0]["id"]

@@ -34,7 +34,7 @@ def stderr_best_effort(message: str) -> None:
     """
     try:
         print(message, file=sys.stderr)
-    except Exception as exc:  # emission failure is never a load failure
+    except Exception as exc:
         with contextlib.suppress(Exception):
             log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
 
@@ -43,7 +43,7 @@ def log_best_effort(logger: logging.Logger, level: int, message: str) -> None:
     """Log one diagnostic without letting a log handler decide the load."""
     try:
         logger.log(level, message)
-    except Exception as exc:  # emission failure is never a load failure
+    except Exception as exc:
         with contextlib.suppress(Exception):
             log_best_effort_failure(logger, "log a diagnostic", exc)
 

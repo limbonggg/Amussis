@@ -14,13 +14,13 @@ from .. import PARSE_INIT_ERRORS
 from ..imports.cache import get_or_parse_tree
 from ..imports.normalize import normalize_body
 from ..types import GrammarUnavailable
+from .query_helpers import _make_query, _node_text, _run_query, _unwrap_node
 
 if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
 logger = logging.getLogger(__name__)
 
-# Parameter list node types across languages.
 _PARAM_NODE_TYPES = frozenset({
     "parameters",
     "parameter_list",
@@ -32,7 +32,6 @@ _PARAM_NODE_TYPES = frozenset({
     "params",
 })
 
-# Identifier-like node types for parameter names.
 _IDENT_NODE_TYPES = frozenset({
     "identifier",
     "name",
@@ -42,7 +41,6 @@ _IDENT_NODE_TYPES = frozenset({
     "shorthand_field_identifier",
 })
 
-# Node types to skip when walking parameter lists (type annotations, etc.).
 _PARAM_SKIP_TYPES = frozenset({
     "type", "type_identifier", "type_annotation", "return_type",
     "default_value", "generic_type", "scoped_type_identifier",
@@ -50,7 +48,6 @@ _PARAM_SKIP_TYPES = frozenset({
     ":", "=", ",", "(", ")", "[", "]",
 })
 
-# Node types whose parent indicates the identifier is a type, not a param name.
 _TYPE_PARENT_TYPES = frozenset({
     "type", "type_identifier", "type_annotation", "return_type",
     "generic_type", "scoped_type_identifier", "constrained_type_parameter",
@@ -86,19 +83,6 @@ def _walk_params(node, params: list[str]) -> None:
         _walk_params(child, params)
 
 
-def _make_query(language, source: str):
-    """Create a tree-sitter Query."""
-    from tree_sitter import Query
-    return Query(language, source)
-
-
-def _run_query(query, root_node) -> list[tuple[int, dict]]:
-    """Run a query and return matches."""
-    from tree_sitter import QueryCursor
-    cursor = QueryCursor(query)
-    return cursor.matches(root_node)
-
-
 def _get_parser(grammar: str):
     """Get a tree-sitter parser and language for the given grammar."""
     from tree_sitter_language_pack import get_language, get_parser
@@ -107,13 +91,6 @@ def _get_parser(grammar: str):
     language = get_language(grammar)
     return parser, language
 
-# A grammar that exists in the pack but whose binding fails to load raises one of
-# ``PARSE_INIT_ERRORS``; a grammar *name* the pack does not ship raises
-# ``LookupError`` ("Could not find language library for X"), which is in none of
-# them. Both mean the same thing to a detector -- this grammar could not be
-# initialised -- so both are mapped onto :class:`GrammarUnavailable` here rather
-# than widening the shared tuple, which other callers (dart signatures, rust
-# extractors) handle under their own contracts.
 GRAMMAR_INIT_ERRORS: tuple[type[Exception], ...] = (*PARSE_INIT_ERRORS, LookupError)
 
 def _require_parser(grammar: str, get_parser=_get_parser):
@@ -130,26 +107,9 @@ def _require_parser(grammar: str, get_parser=_get_parser):
     try:
         return get_parser(grammar)
     except GrammarUnavailable:
-        # ``GrammarUnavailable`` is deliberately not a ``RuntimeError``; this
-        # clause keeps a future base-class change from swallowing it.
         raise
     except GRAMMAR_INIT_ERRORS as exc:
         raise GrammarUnavailable(grammar, exc) from exc
-
-
-def _unwrap_node(node):
-    """Unwrap a capture that may be a list of nodes."""
-    if isinstance(node, list):
-        return node[0] if node else None
-    return node
-
-
-def _node_text(node) -> str:
-    """Get text from a node as a str."""
-    text = node.text
-    if isinstance(text, bytes):
-        return text.decode("utf-8", errors="replace")
-    return str(text)
 
 
 def ts_extract_functions(
@@ -177,7 +137,7 @@ def ts_extract_functions(
 
             name_text = _node_text(name_node) if name_node else "<anonymous>"
 
-            line = func_node.start_point[0] + 1  # 1-indexed
+            line = func_node.start_point[0] + 1
             end_line = func_node.end_point[0] + 1
             loc = end_line - line + 1
 
@@ -186,7 +146,6 @@ def ts_extract_functions(
 
             normalized = normalize_body(source, func_node, spec)
 
-            # Skip tiny functions (< 3 meaningful lines).
             if len(normalized.splitlines()) < 3:
                 continue
 

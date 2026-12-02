@@ -51,14 +51,9 @@ def _load_import_payload(
 class TestImportReviewIssues:
     def test_import_valid_issues(self, empty_state, sample_issues_data):
         diff = import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
-        # The fixture's middle issue names ``comment_quality``, which is no
-        # longer a shipped dimension; it is skipped as an invalid dimension
-        # while the two shipped dimensions import.
         assert diff["new"] == 2
-        # Check issues were added to state
         issues = empty_state["work_items"]
         assert len(issues) == 2
-        # Check issue IDs follow the pattern
         ids = list(issues.keys())
         assert any("naming_quality" in fid for fid in ids)
         assert any("error_consistency" in fid for fid in ids)
@@ -70,9 +65,9 @@ class TestImportReviewIssues:
 
     def test_import_skips_malformed_issues(self, empty_state):
         data = [
-            {"file": "foo.ts"},  # Missing required fields
-            {"dimension": "naming_quality"},  # Missing file
-            {  # Valid
+            {"file": "foo.ts"},
+            {"dimension": "naming_quality"},
+            {
                 "file": "src/foo.ts",
                 "dimension": "naming_quality",
                 "identifier": "foo",
@@ -90,7 +85,7 @@ class TestImportReviewIssues:
                 "dimension": "naming_quality",
                 "identifier": "foo",
                 "summary": "test",
-                "confidence": "very_high",  # Invalid
+                "confidence": "very_high",
             }
         ]
         import_review_issues(_as_review_payload(data), empty_state, "typescript")
@@ -113,7 +108,6 @@ class TestImportReviewIssues:
     def test_import_updates_review_cache(
         self, empty_state, sample_issues_data, tmp_path
     ):
-        # Create actual files so hashing works
         (tmp_path / "src").mkdir(exist_ok=True)
         (tmp_path / "src" / "foo.ts").write_text("content")
         (tmp_path / "src" / "bar.ts").write_text("content")
@@ -124,15 +118,12 @@ class TestImportReviewIssues:
             project_root=tmp_path,
         )
         cache = empty_state.get("review_cache", {}).get("files", {})
-        assert len(cache) >= 1  # At least one file cached
+        assert len(cache) >= 1
 
     def test_import_merges_with_state(self, state_with_issues, sample_issues_data):
         diff = import_review_issues(_as_review_payload(sample_issues_data), state_with_issues, "typescript"
         )
-        # Original issues should still be there
         assert "unused::src/foo.ts::bar" in state_with_issues["issues"]
-        # The fixture's ``comment_quality`` issue has no shipped dimension, so
-        # only the two shipped-dimension issues are new.
         assert diff["new"] == 2
 
     def test_import_preserves_existing_mechanical_potentials(
@@ -147,19 +138,14 @@ class TestImportReviewIssues:
         assert pots.get("review", 0) > 0
 
     def test_import_preserves_wontfix_issues(self, empty_state, sample_issues_data):
-        # First import
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
-        # Mark one as wontfix
         for f in empty_state["work_items"].values():
             if "naming_quality" in f["id"]:
                 f["status"] = "wontfix"
                 f["note"] = "intentionally generic"
                 break
-        # Second import with same issues
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
-        # Wontfix should NOT be auto-resolved (it's still in current issues)
         assert any(f["status"] == "wontfix" for f in empty_state["work_items"].values())
-        # The issue still exists
         assert any(
             "naming_quality" in f["id"] for f in empty_state["work_items"].values()
         )
@@ -202,8 +188,6 @@ class TestImportReviewIssues:
             },
         ]
         diff = import_review_issues(_as_review_payload(data), empty_state, "typescript")
-        # Same file + dimension + identifier = same issue ID, even with different summaries.
-        # The second entry overwrites the first (last-writer wins during import).
         assert diff["new"] == 1
         assert len(empty_state["work_items"]) == 1
 
@@ -221,21 +205,15 @@ class TestImportReviewIssues:
         import_review_issues(_as_review_payload(data), empty_state, "typescript")
         ids_first = set(empty_state["work_items"].keys())
 
-        # Import again — should match same IDs (no new issues)
         diff = import_review_issues(_as_review_payload(data), empty_state, "typescript")
         assert diff["new"] == 0
         assert set(empty_state["work_items"].keys()) == ids_first
-
-
-# ── Scoring integration tests ─────────────────────────────────────
 
 
 class TestScoringIntegration:
     def test_review_issues_appear_in_scoring(self, empty_state, sample_issues_data):
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
 
-        # Assessment scores drive dimension scores directly.
-        # Review issues are tracked but don't affect the score.
         assessments = {
             "naming_quality": {"score": 75},
             "logic_clarity": {"score": 85},
@@ -253,7 +231,6 @@ class TestScoringIntegration:
     def test_review_issues_not_auto_resolved_by_scan(
         self, empty_state, sample_issues_data
     ):
-        # Import review issues
         import_review_issues(_as_review_payload(sample_issues_data), empty_state, "typescript")
         review_ids = {
             f["id"]
@@ -261,7 +238,6 @@ class TestScoringIntegration:
             if f["detector"] == "review"
         }
 
-        # Simulate a normal scan with no review detector in potentials
         merge_scan(
             empty_state,
             [],
@@ -271,7 +247,6 @@ class TestScoringIntegration:
             ),
         )
 
-        # Review issues should still be open (not auto-resolved)
         for fid in review_ids:
             if fid in empty_state["work_items"]:
                 assert empty_state["work_items"][fid]["status"] == "open"
@@ -284,12 +259,8 @@ class TestScoringIntegration:
         assert "Test health" in dim_names
         rc = [d for d in DIMENSIONS if d.name == "Test health"][0]
         assert rc.tier == 4
-        # subjective_review is now a non-objective detector, not in Test health
         assert "subjective_review" not in rc.detectors
         assert "test_coverage" in rc.detectors
-
-
-# ── Assessment import tests ────────────────────────────────────────
 
 
 class TestAssessmentImport:
@@ -316,9 +287,6 @@ class TestAssessmentImport:
         assert "logic_clarity" in assessments
         assert assessments["logic_clarity"]["score"] == 85
 
-        # A dimension the language does not score never reaches the store:
-        # the door refuses it, so the payload above can never gain a score
-        # that is persisted and then dropped by the scoring pool.
         with pytest.raises(ImportPayloadLoadError) as exc_info:
             _load_import_payload(
                 tmp_path,
@@ -342,12 +310,10 @@ class TestAssessmentImport:
         ]
         diff = import_review_issues(_as_review_payload(data), state, "typescript")
         assert diff["new"] == 1
-        # Legacy format: no assessments stored
         assert state.get("subjective_assessments", {}) == {}
 
     def test_holistic_assessment_overwrites_per_file(self):
         state = build_empty_state()
-        # Import per-file assessments first
         per_file_data = {
             "assessments": {"abstraction_fitness": 60},
             "issues": [],
@@ -355,13 +321,11 @@ class TestAssessmentImport:
         import_review_issues(_as_review_payload(per_file_data), state, "typescript")
         assert state["subjective_assessments"]["abstraction_fitness"]["score"] == 60
 
-        # Import holistic assessments for the same dimension with a different score
         holistic_data = {
             "assessments": {"abstraction_fitness": 40},
             "issues": [],
         }
         import_holistic_issues(_as_review_payload(holistic_data), state, "typescript")
-        # Holistic wins
         assert state["subjective_assessments"]["abstraction_fitness"]["score"] == 40
         assert (
             state["subjective_assessments"]["abstraction_fitness"]["source"]
@@ -370,7 +334,6 @@ class TestAssessmentImport:
 
     def test_per_file_does_not_overwrite_holistic(self):
         state = build_empty_state()
-        # Import holistic first
         holistic_data = {
             "assessments": {"abstraction_fitness": 40},
             "issues": [],
@@ -378,13 +341,11 @@ class TestAssessmentImport:
         import_holistic_issues(_as_review_payload(holistic_data), state, "typescript")
         assert state["subjective_assessments"]["abstraction_fitness"]["score"] == 40
 
-        # Import per-file for the same dimension
         per_file_data = {
             "assessments": {"abstraction_fitness": 80},
             "issues": [],
         }
         import_review_issues(_as_review_payload(per_file_data), state, "typescript")
-        # Holistic score should be preserved
         assert state["subjective_assessments"]["abstraction_fitness"]["score"] == 40
         assert (
             state["subjective_assessments"]["abstraction_fitness"]["source"]
@@ -424,7 +385,6 @@ class TestAssessmentImport:
         }
         diff = import_review_issues(_as_review_payload(data), state, "typescript")
         assert diff["new"] == 1
-        # No assessments key in import data, so nothing stored
         assert state.get("subjective_assessments", {}) == {}
 
 

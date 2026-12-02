@@ -59,7 +59,6 @@ def gather_ai_debt_signals(
         if signals:
             file_signals[rpath] = signals
 
-    # Top 20 by signal count
     top = dict(sorted(file_signals.items(), key=lambda item: -len(item[1]))[:20])
     avg_ratio = sum(all_ratios) / len(all_ratios) if all_ratios else 0.0
 

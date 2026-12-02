@@ -149,7 +149,6 @@ class TestScoreAntiGaming:
 
         assert reloaded["subjective_integrity"]["status"] == "disabled"
         assert reloaded["subjective_integrity"]["target_score"] == 95.0
-        # Scores are preserved — no penalty applied
         assert reloaded["dimension_scores"]["Naming quality"]["score"] == 95.0
         assert reloaded["dimension_scores"]["Logic clarity"]["score"] == 95.0
 
@@ -173,22 +172,15 @@ class TestScoreAntiGaming:
             note="removed symbol",
             attestation="I have actually fixed this and I am not gaming the score.",
         )
-        # strict_score improves (fixed is not a failure in strict mode).
         assert st["strict_score"] > before_strict
-        # A person's label is not evidence: the verification channel still
-        # charges the resolution until a scan confirms it. (The old contract
-        # charged it forever, so even corroborated work never improved it.)
         assert st["verified_strict_score"] == before_verified
 
-        # The scan covers the file, runs the detector and does not re-report
-        # the finding: that is corroboration, and the verified score follows it.
         merge_scan(
             st,
             [],
             MergeScanOptions(lang="python", potentials={"unused": 1}, force_resolve=True),
         )
         assert st["verified_strict_score"] > before_verified
-        # Both channels now treat the corroborated resolution as resolved.
         assert st["verified_strict_score"] == st["strict_score"]
         record = st["issues"]["unused::a.py::x"]
         assert record["status"] == "fixed"
@@ -211,7 +203,6 @@ class TestScoreAntiGaming:
         removed = remove_ignored_issues(st, "unused::*")
         assert removed == 1
         assert st["issues"]["unused::a.py::x"]["suppressed"] is True
-        # Suppressed issues are invisible to scoring — score should improve
         assert st["strict_score"] >= strict_before
 
     def test_resolve_preserves_subjective_integrity_target(self):

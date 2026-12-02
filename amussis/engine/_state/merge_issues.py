@@ -18,29 +18,9 @@ from amussis.engine._state.issue_semantics import (
 )
 from amussis.engine.contracts.zones import should_skip_issue
 
-# `resolution_kind` values for a finding a person resolved by hand. The merge
-# records what the scan observed about that disposition so the score reads
-# evidence instead of inferring it from status:
-#
-# * `scan_corroborated` — a confirmed detector covered the file and did not
-#   re-report the finding. Always stamped together with
-#   `resolution_attestation.scan_verified`.
-# * `scan_out_of_scope` — a narrowed scan (`--path`) never looked at the file,
-#   so nothing about the finding was checked. Deliberately not evidence;
-#   `_scoring.policy.core.SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS` keeps it that
-#   way even for a record whose stale flag says otherwise.
-#
-# `_ATTESTED_STATUSES` mirrors `_scoring.policy.core.ATTESTED_RESOLUTION_STATUSES`
-# and `_SCAN_OUT_OF_SCOPE_KIND` mirrors that module's
-# `SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS`. State must not import scoring (scoring
-# reads state), so the vocabulary is duplicated rather than imported:
-# the score is the authority, the merge writes the literals it is described by.
 _SCAN_CORROBORATED_KIND = "scan_corroborated"
 _SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"
 _ATTESTED_STATUSES = ("fixed", "false_positive")
-# The note older versions wrote for an out-of-scope absence. They also set
-# `scan_verified` on it; `_backfill_resolution_kinds` repairs that shape on the
-# next merge, which is why the text is still recognized here.
 _LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
 
 
@@ -74,8 +54,6 @@ def find_suspect_detectors(
         reported_detectors = {
             detector for detector, count in current_by_detector.items() if count > 0
         }
-        # Explicit detector inventory also protects manually resolved groups
-        # with no open rows, as occurs during review-only imports.
         suspect.update(existing_detectors - ran_detectors - reported_detectors)
         return suspect
 
@@ -214,9 +192,6 @@ def apply_semantic_corrections(
             status="false_positive",
             resolved_at=now,
             note=f"Detector semantic correction ({rule}): {evidence}",
-            # The correction replaces whatever resolution the record had
-            # carried; a stale absence reason (e.g. `scan_out_of_scope` from a
-            # narrowed scan) must not veto the detector's own evidence.
             resolution_kind=None,
             resolution_attestation={
                 "kind": "detector_semantic_correction",
@@ -328,6 +303,7 @@ def verify_disappeared(
     zone_map=None,
     confirmed_detectors: set[str] | None = None,
     semantic_correction_ids: set[str] | None = None,
+    import_merge: bool = False,
 ) -> tuple[int, int, int, set[str]]:
     """Update scan corroboration for issues absent from scan.
 
@@ -336,7 +312,17 @@ def verify_disappeared(
     exclusion now covers (see ``_attest_stranded_scan_exclusions``); those do
     not count toward ``resolved_count``. Queue-tracked work stays
     user-controlled unless the detector is known to
-    have run in the current scan or the source file no longer exists. Manually
+    have run in the current scan or the source file no longer exists.
+    Precedence is operator disposition > tree evidence > absence inference:
+    an excluded mechanical record is stamped by the exclusion branch (feeding
+    the ``scan_excluded`` -> ``excluded`` attestation chain) while
+    import-origin records stay with the import door and fall through to the
+    deletion probe, a deleted file's record resolves as ``file_deleted``
+    before the suspect wall and before narrowed-scope/zone-policy
+    dispositions, and only records whose file still exists fall through to the
+    suspect guard. A scan merge probes
+    every origin; an import merge (``import_merge``) leaves review records to
+    the import door's own disposition. Manually
     resolved items can be marked as scan-verified when they remain absent
     from a detector confirmed to have run in this scan — but only for files the
     scan actually covered. A narrowed ``scan_path`` that excludes the file
@@ -364,17 +350,87 @@ def verify_disappeared(
             skipped_other_lang += 1
             continue
 
-        # Suspect detectors (e.g. 'review') are import-only and must never
-        # be auto-resolved by a scan — check this BEFORE the scope filter
-        # so that review issues with file="." aren't wrongly resolved as
-        # "out of current scan scope".
+        # Operator disposition outranks everything for mechanical records: an
+        # excluded file is out of scan scope, so its finding's lifecycle
+        # belongs to the exclusion narrative — ``scan_excluded`` (strict still
+        # charges it) until an attested ``amussis exclude`` promotes it to
+        # ``excluded``. Claiming such a record as ``file_deleted`` would
+        # permanently break that promotion chain:
+        # ``_attest_stranded_scan_exclusions`` promotes only ``scan_excluded``.
+        #
+        # Import-origin records are exempt: their disposition belongs to the
+        # import door, and a scan-time exclusion must not auto-resolve
+        # user-held review work. They fall through to the deletion probe (a
+        # scan merge still resolves a gone file) and the suspect guard.
+        if (
+            previous_status == "open"
+            and not is_import_only_issue(previous)
+            and exclude
+            and any(matches_exclusion(previous["file"], ex) for ex in exclude)
+        ):
+            attested = any(
+                matches_exclusion(previous["file"], ex)
+                for ex in attested_excludes
+            )
+            previous["status"] = "auto_resolved"
+            previous["resolved_at"] = now
+            previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
+            previous["note"] = (
+                "Auto-resolved: file excluded from scan scope"
+                if attested
+                else "Auto-resolved: file excluded from scan scope "
+                "(scan-time exclude, not attested)"
+            )
+            resolved_detectors.add(previous.get("detector", "unknown"))
+            resolved += 1
+            continue
+
+        # Deletion evidence follows the operator-exclusion stamp (mechanical
+        # records only) and precedes the suspect wall. The suspect guard blocks
+        # *absence inference* — a detector that did not run proves nothing by
+        # staying silent. An os.path.exists probe is not absence inference: it
+        # is a tree fact checkable without reading any code, and a file that no
+        # longer exists cannot yield its finding again. Skipped slow phases
+        # (``--skip-slow``) and phases that crashed without a coverage record
+        # must not turn a deleted file's finding into an unmarked permanent
+        # open record.
+        #
+        # Deletion also outranks the narrowed-scope and zone-policy
+        # dispositions below: a gone file is out of every scope, and a zone
+        # policy about where live code belongs is moot once the file is gone.
+        # Exclusion is different — it is an operator disposition with its own
+        # promotion chain, which is why it runs first.
+        #
+        # Import merges leave review records alone: their disposition belongs
+        # to the import door (``preserve_open_issue_ids``,
+        # ``auto_resolve_review_issues``, stale-holistic bookkeeping), so an
+        # import never resolves user-held review work through this probe. A
+        # scan merge probes every origin: a file that no longer exists cannot
+        # yield its finding again for any detector.
+        if (
+            previous_status == "open"
+            and project_root
+            and not (import_merge and is_import_only_issue(previous))
+        ):
+            early_file_path = previous.get("file", "")
+            if (
+                early_file_path
+                and early_file_path != "."
+                and not os.path.exists(
+                    os.path.join(project_root, early_file_path)
+                )
+            ):
+                previous["status"] = "auto_resolved"
+                previous["resolved_at"] = now
+                previous["resolution_kind"] = "file_deleted"
+                previous["note"] = "Auto-resolved: source file no longer exists"
+                resolved_detectors.add(previous.get("detector", "unknown"))
+                resolved += 1
+                continue
+
         if previous.get("detector", "unknown") in suspect_detectors:
             continue
 
-        # Review imports and partial scans do not corroborate dispositions for
-        # detectors that did not run. Suspect detection alone is insufficient:
-        # it counts open issues, and a detector may have only resolved issues.
-        # Apply this before scope verification, which also records scan evidence.
         if previous_status != "open" and (
             confirmed_detectors is None
             or previous.get("detector", "unknown") not in confirmed_detectors
@@ -399,22 +455,11 @@ def verify_disappeared(
                         resolved_out_of_scope += 1
                 continue
 
+        # Non-open records (and the force-resolve case) still reach the
+        # exclusion guard here, after the narrowed-scope branch has had its
+        # chance to attest ``scan_out_of_scope``. An excluded file must never
+        # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
         if exclude and any(matches_exclusion(previous["file"], ex) for ex in exclude):
-            # The file left scan scope, so no future scan will ever corroborate
-            # this finding again. Leaving it ``open`` is the worst of both
-            # worlds: it sits in the queue as actionable work nobody can do,
-            # and it counts as a failure against a denominator that no longer
-            # contains its file. Resolve it the way a deleted file is resolved
-            # — the scope decision is a directly established fact, not an
-            # inference from absence — but only when the user has no
-            # disposition on it. A ``wontfix``/``fixed``/``false_positive``
-            # record on an excluded file stays exactly as the user left it.
-            #
-            # The verified exemption belongs to the ATTESTED exclusion alone.
-            # ``amussis exclude`` is a recorded operator judgment; a
-            # one-off ``--exclude`` flags nothing and decides nothing about
-            # the finding, so a record it strands leaves the queue but keeps
-            # failing strict as ``scan_excluded`` until the operator attests.
             if previous_status == "open":
                 attested = any(
                     matches_exclusion(previous["file"], ex)
@@ -434,17 +479,7 @@ def verify_disappeared(
             continue
 
         if previous_status == "open":
-            # If the source file no longer exists on disk, auto-resolve:
-            # the issue cannot be actionable for a deleted file.
             file_path = previous.get("file", "")
-            file_deleted = False
-            if project_root and file_path and file_path != ".":
-                file_deleted = not os.path.exists(
-                    os.path.join(project_root, file_path)
-                )
-            # Auto-resolve if zone policy now says this detector should be
-            # skipped for this file's zone (e.g. test_coverage on test files).
-            # Bug reported by @claytona500 in PR #478.
             detector = previous.get("detector", "")
             if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
                 previous["status"] = "auto_resolved"
@@ -452,14 +487,6 @@ def verify_disappeared(
                 previous["resolution_kind"] = "zone_policy"
                 previous["note"] = f"Auto-resolved: zone policy now skips {detector} for this file"
                 resolved_detectors.add(detector or "unknown")
-                resolved += 1
-                continue
-            if file_deleted:
-                previous["status"] = "auto_resolved"
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "file_deleted"
-                previous["note"] = "Auto-resolved: source file no longer exists"
-                resolved_detectors.add(previous.get("detector", "unknown"))
                 resolved += 1
                 continue
             if detector and confirmed_detectors is not None and detector in confirmed_detectors:
@@ -602,28 +629,18 @@ def upsert_issues(
         previous["suppressed_at"] = None
         previous["suppression_pattern"] = None
 
-        # A reappearing accepted finding ends its corroborated absence even
-        # when both scans share the same timestamp second.
         if previous["status"] == "wontfix":
             attestation = previous.get("resolution_attestation")
             if isinstance(attestation, dict):
                 attestation["scan_verified"] = False
 
         if previous["status"] in ("fixed", "auto_resolved", "false_positive"):
-            # Review-request issues are condition-based. When just
-            # completed by an agent import, skip reopening to avoid a
-            # resolve-then-reopen loop on the same scan cycle.
             if (
                 is_assessment_request(previous)
                 and previous["status"] in {"fixed", "auto_resolved"}
                 and (coerce_mapping(previous.get("resolution_attestation"))).get("kind") == "agent_import"
             ):
                 continue
-            # A duplicate resolved by an issue_merge stays resolved while the
-            # primary it was folded into still exists: a scan re-reporting it
-            # must not resurrect the duplicate the merge just removed. Once
-            # the primary is gone the finding stands on its own again and
-            # reopens like any other stale resolution.
             if previous["status"] == "auto_resolved":
                 primary_id = _merged_duplicate_primary_id(previous, existing)
                 if primary_id and primary_id != issue_id and primary_id in existing:
@@ -634,10 +651,6 @@ def upsert_issues(
             previous.update(
                 status="open",
                 resolved_at=None,
-                # A reopened finding has no resolution, so the old reason must
-                # not survive it. A stale `scan_out_of_scope` in particular
-                # would make a later detector correction look like an
-                # out-of-scope absence to the score.
                 resolution_kind=None,
                 note=(
                     f"Reopened (×{previous['reopen_count']}) "
@@ -645,8 +658,6 @@ def upsert_issues(
                 ),
             )
             reopened_count += 1
-            # Keep raw reopen semantics, while excluding only a same-ID
-            # false positive that canonical plan policy will restore.
             if (
                 previous_status != "false_positive"
                 or issue_id not in canonical_false_positive_ids

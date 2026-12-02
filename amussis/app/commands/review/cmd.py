@@ -15,7 +15,7 @@ from amussis.app.commands.helpers.state import (
 )
 from amussis.app.commands.runner.codex_batch import (
     FollowupScanDeps,
-    run_followup_scan,
+    run_followup_scan_or_raise,
 )
 from amussis.base.exception_sets import EXIT_FAILURE, EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
@@ -93,7 +93,6 @@ def _enable_live_review_output() -> None:
 def _require_lang(lang) -> None:
     if lang:
         return
-    # The caller fixes this by adding ``--lang``: bad invocation, not a failure.
     raise CommandError(
         "Could not detect language. Use --lang.", exit_code=EXIT_USAGE
     )
@@ -107,7 +106,7 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
     imported state file, and a child failure must never become ours — it
     surfaces as exit 1 with ``details.child_exit_code``.
     """
-    code = run_followup_scan(
+    run_followup_scan_or_raise(
         lang_name=lang.name,
         scan_path=scan_path,
         state_file=state_file,
@@ -119,15 +118,8 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
             timeout_error=subprocess.TimeoutExpired,
             colorize_fn=colorize,
         ),
+        error_message="Error: follow-up scan failed with exit code {code}.",
     )
-    if code != 0:
-        # A child's status must never become ours: it can be any value,
-        # including one this CLI uses for a different meaning.
-        raise CommandError(
-            f"Error: follow-up scan failed with exit code {code}.",
-            exit_code=EXIT_FAILURE,
-            details={"child_exit_code": code},
-        )
 
 
 def _mode_flags(opts: ReviewOptions) -> list[bool]:
@@ -152,7 +144,6 @@ def _validate_mode_selection(
         raise CommandError(
             "Error: choose one review mode per command "
             "(--merge | --run-batches | --import-run | --external-start | --external-submit | --import | --validate-import).",
-            # Mutually exclusive flags: the caller has to fix the invocation.
             exit_code=EXIT_USAGE,
         )
 
@@ -270,9 +261,6 @@ def _run_review_mode(
             ),
             dry_run=opts.dry_run,
         )
-        # The import succeeded (a refusal raises inside do_import), so a
-        # deferred badge failure must wait: the follow-up scan runs first,
-        # exactly like the --import-run and --external-submit paths.
         if opts.scan_after_import and not opts.dry_run:
             _run_followup_scan_after_import(
                 lang=lang,
@@ -294,13 +282,6 @@ def _run_review_mode(
 def cmd_review(args: argparse.Namespace) -> None:
     """Prepare or import subjective code review issues."""
     _enable_live_review_output()
-    # Every review mode writes into the cwd-rooted .amussis: --prepare writes
-    # query.json, the preflight may save state, --import and --merge mutate it,
-    # and --scan-after-import re-enters scan with --state pinned to this file.
-    # Aimed at another tree, all of that describes code this project never had.
-    # Checked before command_runtime so a refused target loads nothing. An
-    # absent path means "the active root", which is never external; only the
-    # CLI fills it, and it fills it from --path or the saved scan_path.
     target = getattr(args, "path", None)
     if target:
         refuse_target_outside_state_root(args, target, command="review")
@@ -317,8 +298,6 @@ def cmd_review(args: argparse.Namespace) -> None:
         mode_flags=mode_flags,
     )
 
-    # Default prepare and --run-batches need real scan-backed context rather
-    # than reconstructed plan inventory.
     if _is_default_prepare_mode(opts, mode_flags) or opts.run_batches:
         require_scan_metrics(state)
 

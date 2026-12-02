@@ -74,19 +74,8 @@ def scorecard_dimension_entries(
         detectors = coerce_mapping(data.get("detectors"))
         subjective_meta = subjective_by_name.get(name)
         is_subjective = subjective_meta is not None
-        # A percentage, or ``None`` when the persisted value is not one. An
-        # unreadable or out-of-domain score must not reach a consumer as a
-        # number: ``0.0`` would print a fabricated failure and ``500.0`` a
-        # number outside the documented domain. A present-but-corrupt ``strict``
-        # does not fall back to the lenient score — that is the channel mix this
-        # entry must not report.
         score = coerce_percent(data.get("score"))
         strict = coerce_percent(data.get("strict")) if "strict" in data else score
-        # An unreadable count stays ``None``: this entry is the display layer,
-        # and collapsing it to 0 would let a consumer print "0 checks / 0
-        # issues" for a dimension nobody could measure — the same
-        # fabricated-confidence failure as a clean 0% score. A negative count is
-        # corrupt input, so it degrades the same way.
         issues = _count_or_none(data.get("failing"))
         checks = _count_or_none(data.get("checks"))
         placeholder = bool(subjective_meta.get("placeholder")) if subjective_meta else False
@@ -117,9 +106,6 @@ def scorecard_dimension_entries(
                 "not_scanned": not_scanned,
                 "carried_forward": carried_forward,
                 "cli_keys": cli_keys,
-                # Aggregate rows (collapsed Elegance) name the dimensions
-                # they stand for; the suffix reports the count so a combined
-                # score is never an unexplained average.
                 "components": (
                     list(subjective_meta.get("components", []))
                     if subjective_meta
@@ -211,8 +197,6 @@ def _stale_subjective_followup(stale_keys: list[str], *, has_open: bool) -> str:
     if not stale_keys or has_open:
         return ""
     count = len(stale_keys)
-    # The flag value must remain copy-pasteable: sanitise every key but keep
-    # every key (a preview cap would emit an invalid --dimensions value).
     dims_arg = ",".join(safe_display(key) for key in stale_keys)
     return (
         f"  {count} stale subjective dimension{'s' if count != 1 else ''}"

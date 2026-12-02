@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.engine.hook_registry as registry_mod
+from amussis.engine.detectors.coverage.mapping_imports import _parse_test_imports
+from amussis.languages._framework.registry import state as registry_state
 from amussis.engine.hook_registry import (
     clear_lang_hooks_for_tests,
     get_lang_hook,
@@ -23,7 +28,6 @@ def test_get_lang_hook_lazy_loads_language_hooks() -> None:
 
 
 def test_get_lang_hook_bootstraps_after_test_clear_without_reload(monkeypatch) -> None:
-    # Ensure module is imported at least once.
     importlib.import_module("amussis.languages.python")
 
     clear_lang_hooks_for_tests()
@@ -58,9 +62,7 @@ def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
 
     monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
 
-    # First attempt fails (transient import error), hook returns None.
     assert get_lang_hook("retrylang", "test_coverage") is None
-    # Second attempt succeeds via lazy bootstrap.
     assert get_lang_hook("retrylang", "test_coverage") is sentinel
 
 
@@ -83,7 +85,6 @@ def test_register_lang_hooks_supports_module_register_entrypoint(monkeypatch) ->
 
     monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
 
-    # Lazy bootstrap should call register() which registers the hook.
     assert get_lang_hook("bootstraplang", "test_coverage") is sentinel
 
 
@@ -126,7 +127,6 @@ def test_resolve_lang_hook_reports_unavailable_on_bootstrap_failure(monkeypatch)
     assert resolution.status == "unavailable"
     assert resolution.degraded is True
     assert "boom" in resolution.error
-    # The retry contract is unchanged: get_lang_hook still returns None.
     assert get_lang_hook("brokenlang", "test_coverage") is None
 
 
@@ -136,3 +136,45 @@ def test_resolve_lang_hook_reports_no_language_without_a_name() -> None:
     assert resolution.status == "no_language"
     assert resolution.hook is None
     assert resolution.degraded is False
+
+
+def test_parse_test_import_specs_hook_contract_accepts_test_path() -> None:
+    """Every in-repo coverage hook accepts the engine's ``(content, test_path)`` call.
+
+    The engine calls the hook with both arguments unconditionally; a plugin
+    that still declares only ``content`` fails loudly rather than silently
+    degrading the import graph. The scaffold template must teach the same
+    signature so newly generated plugins start conforming.
+    """
+    languages = Path(__file__).resolve().parents[2] / "languages"
+    hooks = sorted(
+        entry.parent.name
+        for entry in languages.glob("*/test_coverage.py")
+    )
+    assert len(hooks) == 11
+
+    for language in hooks:
+        hook = importlib.import_module(f"amussis.languages.{language}.test_coverage")
+        specs = hook.parse_test_import_specs("from pkg import mod\n", "pkg/test_x.py")
+        assert isinstance(specs, list)
+
+    template = (
+        Path(__file__).resolve().parents[2]
+        / "app/commands/dev_scaffold_templates.py"
+    ).read_text()
+    assert "def parse_test_import_specs(_content: str, _test_path: str)" in template
+
+
+def test_legacy_parse_test_import_specs_hook_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin hook without the test-path parameter fails at the engine call."""
+    test_file = tmp_path / "test_x.py"
+    test_file.write_text("from mymod import func\n")
+    legacy_hooks: dict[str, object] = {
+        "test_coverage": SimpleNamespace(parse_test_import_specs=lambda content: [])
+    }
+    monkeypatch.setitem(registry_state._STATE.hooks, "legacyhooklang", legacy_hooks)
+
+    with pytest.raises(TypeError):
+        _parse_test_imports(str(test_file), set(), {}, "legacyhooklang")

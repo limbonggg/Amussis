@@ -28,8 +28,6 @@ from amussis.languages._framework.base.types import DetectorCoverageStatus
 
 logger = logging.getLogger(__name__)
 
-# The consequence a reader needs to act on: an empty exports result from a run
-# that did not happen is indistinguishable, in the score, from a clean tree.
 _EXPORTS_IMPACT = (
     "Dead exports are missing from this scan, so an empty exports result does "
     "not mean the tree's exports are all used."
@@ -75,10 +73,6 @@ class KnipRunStatus:
         if self.ran:
             return None
         if self.state == "scan_path_missing":
-            # Nothing is wrong with Knip here: the scan path is not a
-            # directory, so there was no tree to read. ``detail`` already names
-            # the path and what to pass instead, and the caller's "NOT a clean
-            # result" trailer carries the consequence.
             return self.detail
         return (
             "knip could not run, so this tree's exports were never checked "
@@ -236,8 +230,6 @@ def _run_knip(
             ),
             None,
         )
-    # Fast-fail when knip is not a local dependency — avoids npx interactive
-    # prompt that hangs forever when stdin is captured.
     run_root = _knip_install_root(path)
     if run_root is None:
         logger.debug("knip: not installed in node_modules, skipping")
@@ -294,8 +286,6 @@ def _run_knip(
             None,
         )
     if not isinstance(data, dict):
-        # A JSON scalar or array is not a knip report; reading it as "no issues
-        # found" would turn a broken invocation into a clean scan.
         return (
             None,
             KnipRunStatus(
@@ -306,16 +296,9 @@ def _run_knip(
         )
     returncode = getattr(result, "returncode", None)
     if isinstance(returncode, int) and returncode > 1:
-        # knip writes its report *before* setting a failure code, and exit 2
-        # means it could not run (bad input, a plugin/config load error, an
-        # internal error). Trusting the JSON would print "No dead exports
-        # found." over a tree knip never finished analyzing. Exit 1 just means
-        # "issues found", so only codes above 1 refuse.
         detail = f"knip exited with code {returncode}"
         stderr = getattr(result, "stderr", None)
         if isinstance(stderr, str):
-            # npx prefixes its own "npm notice run ..." chatter that would fill
-            # the whole 200-character window and hide knip's actual error.
             interesting = [
                 line.strip()
                 for line in stderr.splitlines()
@@ -350,17 +333,6 @@ def detect_with_knip_status(path: Path) -> tuple[list[dict] | None, KnipRunStatu
     ``[]`` when it ran and found nothing. Only the latter is a clean result.
     """
     if not path.is_dir():
-        # ``detect`` fills in the language's default source directory when
-        # ``--path`` is omitted, and a flat project (``index.ts`` beside
-        # ``package.json``) has no such directory. Scoping the report to a
-        # directory that does not exist dropped every reported file, so an
-        # unreadable tree printed "No dead exports found."
-        #
-        # The hint points at the nearest existing directory rather than always
-        # at the project root: for a nested layout (``--path apps/web`` with no
-        # ``apps/web/src``) the tree the user meant is next to the missing path,
-        # not at the monorepo root. For the CLI-invented ``<root>/src`` both
-        # answers are ``<root>``.
         suggestion = path.parent if path.parent.is_dir() else None
         if suggestion is None:
             root = get_project_root()

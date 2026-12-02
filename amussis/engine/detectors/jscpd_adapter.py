@@ -99,8 +99,6 @@ def _as_jscpd_globs(pattern: str) -> list[str]:
 def _jscpd_ignore_arg(scan_path: Path) -> str:
     """Build jscpd ignore globs from defaults + runtime excludes."""
     patterns = set(_BASE_IGNORES)
-    # Use collect_exclude_dirs for the directory-name portion, then convert
-    # the remaining runtime globs (patterns with '*') to jscpd format.
     for dirname in collect_exclude_dirs(scan_path):
         base = Path(dirname).name
         patterns.update(_as_jscpd_globs(base))
@@ -123,7 +121,6 @@ def _parse_jscpd_report(report: dict, scan_path: Path) -> list[dict]:
 
     path_resolved = scan_path.resolve()
 
-    # Cluster pairs by SHA256(fragment.strip()[:200])[:16]
     clusters: dict[str, dict] = {}
 
     for dup in duplicates:
@@ -267,7 +264,6 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                     "4",
                     "--min-tokens",
                     "50",
-                    # The report is the result; project thresholds must not hide it.
                     "--threshold",
                     "100",
                     "--ignore",
@@ -309,11 +305,6 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
 
         report_file = Path(tmpdir) / "jscpd-report.json"
         if not report_file.exists():
-            # Not evidence of zero duplicates: the consumer caches ``[]`` under
-            # the input fingerprint and replays it, so a single no-report run
-            # disabled boilerplate detection for that tree until the files
-            # changed. Every other failure path returns None ("nothing
-            # measured" — charge nothing, cache nothing).
             warn_best_effort(
                 "Boilerplate duplication detection skipped: jscpd produced no report."
             )

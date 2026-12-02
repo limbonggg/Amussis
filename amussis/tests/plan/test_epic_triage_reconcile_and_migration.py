@@ -39,7 +39,6 @@ class TestReconcileWithEpics:
             "auto": True,
             "cluster_key": "epic::epic/test",
         }
-        # r1 still alive, r2 gone
         state = _state_with_review_issues("r1")
         result = reconcile_plan_after_scan(plan, state)
         assert plan["clusters"]["epic/test"]["issue_ids"] == ["r1"]
@@ -73,18 +72,12 @@ class TestReconcileWithEpics:
             "auto": True,
             "cluster_key": "epic::epic/done",
         }
-        # r1 resolved, r2 still alive (dismissed)
         state = {"issues": {
             "r2": {"status": "open", "detector": "review"},
         }}
         reconcile_plan_after_scan(plan, state)
-        # r1 is gone → epic has no issue_ids → gets deleted
         assert "epic/done" not in plan["clusters"]
 
-
-# ---------------------------------------------------------------------------
-# Operations compatibility tests
-# ---------------------------------------------------------------------------
 
 class TestOperationsCompat:
     def test_create_cluster_rejects_epic_prefix(self):
@@ -114,10 +107,6 @@ class TestOperationsCompat:
         assert "epic/test" in plan["clusters"]
 
 
-# ---------------------------------------------------------------------------
-# Migration test (v3 epics → v4 clusters)
-# ---------------------------------------------------------------------------
-
 class TestEpicMigration:
     def test_migrates_epics_to_clusters(self):
         plan = {
@@ -144,9 +133,7 @@ class TestEpicMigration:
             },
         }
         ensure_plan_defaults(plan)
-        # Epics key should be removed entirely
         assert "epics" not in plan
-        # Epic should now be in clusters
         assert "epic/cleanup" in plan["clusters"]
         cluster = plan["clusters"]["epic/cleanup"]
         assert cluster["thesis"] == "Clean up dead code"
@@ -184,7 +171,6 @@ class TestEpicMigration:
         }
         ensure_plan_defaults(plan)
         assert "epics" not in plan
-        # Should keep existing cluster, not overwrite
         assert plan["clusters"]["epic/existing"]["thesis"] == "Already migrated"
 
     def test_triage_clusters_helper(self):

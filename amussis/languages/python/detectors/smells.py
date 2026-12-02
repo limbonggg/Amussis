@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from amussis.languages.python._zones import is_in_tests_dir
+
 from .smells_runtime import (
     build_string_line_set,
     match_is_in_string,
@@ -14,11 +16,6 @@ from .smells_runtime import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _is_test_path(filepath: str) -> bool:
-    normalized = filepath.replace("\\", "/")
-    return normalized.startswith("tests/") or "/tests/" in normalized
 
 
 def _smell(smell_id: str, label: str, severity: str, pattern: str | None = None) -> dict:
@@ -180,7 +177,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
     return _detect_smells_runtime(
         path,
         smell_checks=SMELL_CHECKS,
-        is_test_path_fn=_is_test_path,
+        is_test_path_fn=is_in_tests_dir,
         logger=logger,
     )
 

@@ -37,9 +37,6 @@ class DeadExportsResult(tuple):
         total_exports: int,
         status: KnipRunStatus | None = None,
     ) -> "DeadExportsResult":
-        # A tuple subclass cannot declare __slots__ (CPython rejects nonempty
-        # __slots__ for variable-length bases), so `status` lives in the
-        # instance __dict__ this class gets by default.
         obj = super().__new__(cls, (entries, total_exports))
         obj.status = status
         return obj
@@ -78,9 +75,6 @@ def cmd_exports(args: argparse.Namespace) -> None:
     print(colorize("Scanning exports via Knip...", "dim"), file=sys.stderr)
     entries, _, reason = detect_dead_exports_checked(Path(args.path))
     if reason is not None:
-        # Printing "No dead exports found." here read as a clean tree when Knip
-        # had never run. The scan keeps the tolerant return; only the explicit
-        # `detect` command refuses.
         raise CommandError(
             f"`detect exports` could not check this tree: {reason}.\n"
             "  This is NOT a clean result."

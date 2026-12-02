@@ -39,8 +39,8 @@ The scoring model and the core engine don't know about any specific language. La
 We keep a few rules concrete so the codebase stays workable as it grows:
 
 - Command entry files are thin orchestrators — behavior lives in focused modules underneath them
-- Dynamic imports only happen in designated extension points (`languages/__init__.py`, `hook_registry.py`)
-- Persisted state is owned by `state.py` and `engine/_state/` — command modules read and write through those APIs, they don't invent their own persisted fields
+- Prefer plain imports; dynamic imports are for genuinely dynamic targets such as plugin discovery and optional dependencies, not ordinary cycle avoidance
+- Persisted schemas are owned by `engine/_state/` and `engine/_plan/schema/`; root `state*.py` modules are compatibility facades, and command modules don't invent ad-hoc persisted fields
 - Major boundaries have regression tests so refactors don't silently break things
 
 ## Lifecycle phases
@@ -50,7 +50,7 @@ The work queue enforces a strict phase order. Items from later phases are hidden
 1. **Initial reviews** — Unscored subjective dimensions. The lifecycle filter blocks everything else until all placeholder dimensions are scored.
 2. **Communicate score** — `workflow::communicate-score` is injected once all initial reviews are done, and also after trusted score imports that materially refresh the live score. It must appear before planning and triage so the user sees the updated strict score first.
 3. **Create plan** — `workflow::create-plan` is injected when reviews are complete and objective backlog exists. It stays ahead of triage in the queue.
-4. **Triage** — 6 stages (`triage::observe` → `reflect` → `organize` → `enrich` → `sense-check` → `commit`) injected when the review-issue snapshot hash changes (new `review`/`concerns` detector issues appear).
+4. **Triage** — 7 stages (`triage::strategize` → `observe` → `reflect` → `organize` → `enrich` → `sense-check` → `commit`) injected when the review-issue snapshot hash changes (new `review`/`concerns` detector issues appear).
 5. **Objective work** — Mechanical issues ranked by dimension impact.
 
 Key constraint: full reconcile still only runs during `scan`. Review import is a narrower lifecycle entrypoint: it can add new review issues, queue workflow follow-up (`communicate-score`, `import-scores`, `create-plan`), and refresh the scorecard badge for trusted score imports, but it does not run the full post-scan reconcile/cluster regeneration path.

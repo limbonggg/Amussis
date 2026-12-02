@@ -25,7 +25,6 @@ def scanner():
     spec = importlib.util.spec_from_file_location("ci_scan_blobs", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # Dataclasses resolves annotations through sys.modules during exec.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -37,9 +36,6 @@ def _findings(scanner, path: str, data: bytes, mode: str = "100644", allowlist=N
 
 def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-# --- content rules -------------------------------------------------------
 
 
 def test_tracked_tree_is_clean(scanner) -> None:
@@ -74,8 +70,8 @@ def test_nul_after_byte_8192_is_still_binary(scanner) -> None:
 
 
 def test_registered_asset_is_accepted(scanner) -> None:
-    allowlist = {"assets/mascot.png": _hash(PNG)}
-    assert _findings(scanner, "assets/mascot.png", PNG, allowlist=allowlist) == []
+    allowlist = {"assets/logo.png": _hash(PNG)}
+    assert _findings(scanner, "assets/logo.png", PNG, allowlist=allowlist) == []
 
 
 def test_unregistered_asset_is_rejected_with_its_hash(scanner) -> None:
@@ -86,8 +82,8 @@ def test_unregistered_asset_is_rejected_with_its_hash(scanner) -> None:
 
 
 def test_changed_asset_breaks_its_registration(scanner) -> None:
-    allowlist = {"assets/mascot.png": _hash(PNG + b"tampered")}
-    findings = _findings(scanner, "assets/mascot.png", PNG, allowlist=allowlist)
+    allowlist = {"assets/logo.png": _hash(PNG + b"tampered")}
+    findings = _findings(scanner, "assets/logo.png", PNG, allowlist=allowlist)
     assert len(findings) == 1
     assert "no longer matches" in findings[0].reason
 
@@ -145,9 +141,6 @@ def test_symbolic_link_is_rejected(scanner) -> None:
 def test_invalid_utf8_is_rejected(scanner) -> None:
     findings = _findings(scanner, "amussis/data.txt", b"caf\xe9")
     assert len(findings) == 1
-
-
-# --- repository / diff rules ---------------------------------------------
 
 
 def _git_env() -> dict[str, str]:
@@ -230,8 +223,6 @@ def test_pull_request_cannot_approve_its_own_binary(scanner, repo: Path) -> None
     )
     head = _commit(repo, "register and add a binary")
 
-    # The gate reads the allowlist from the trusted base ref, so the entry the
-    # pull request added does not count.
     findings = scanner.scan(
         repo,
         rev=head,
@@ -248,7 +239,7 @@ def test_pull_request_cannot_approve_its_own_binary(scanner, repo: Path) -> None
 
 def test_allowlist_parser_rejects_malformed_lines(scanner) -> None:
     with pytest.raises(ValueError, match="expected"):
-        scanner.load_allowlist("not-a-hash  assets/mascot.png\n")
+        scanner.load_allowlist("not-a-hash  assets/logo.png\n")
 
 
 def test_working_tree_scan_rejects_a_tracked_broken_symlink(scanner, repo: Path) -> None:

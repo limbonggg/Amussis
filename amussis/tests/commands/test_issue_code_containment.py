@@ -27,8 +27,6 @@ from amussis.base.discovery.paths import (
 )
 from amussis.engine._state.schema import empty_state
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child CLI imports this
-#: checkout rather than any installed ``amussis``.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 SECRET_MARKER = "SECRET_HOST_FILE"
@@ -58,11 +56,6 @@ def _link_or_skip(link: Path, target: Path) -> None:
         link.symlink_to(target)
     except (NotImplementedError, OSError):
         pytest.skip("filesystem does not support symlinks")
-
-
-# ---------------------------------------------------------------------------
-# The contained helper: escapes refused, in-project reads unchanged
-# ---------------------------------------------------------------------------
 
 
 def test_relative_escape_is_refused(project) -> None:
@@ -150,13 +143,7 @@ def test_generic_absolute_path_contract_is_unchanged(project) -> None:
     )
     assert snippet is not None
     assert SECRET_MARKER in snippet
-    # ``discovery.paths`` re-exports the same generic contract.
     assert read_code_snippet(str(secret), 2, project_root=root) == snippet
-
-
-# ---------------------------------------------------------------------------
-# Real CLI: one crafted state with both escapes and a valid file, per command
-# ---------------------------------------------------------------------------
 
 
 def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
@@ -258,10 +245,8 @@ def test_show_code_cli_refuses_outside_paths_and_renders_inside(
     assert result.returncode == 0, result.stdout + result.stderr
     combined = result.stdout + result.stderr
     assert SECRET_MARKER not in combined
-    # The escaped issues were in scope and rendered; only their code was denied.
     assert f"unused::{relative_escape}::escaped" in result.stdout
     assert f"unused::{absolute_escape}::escaped" in result.stdout
-    # The in-project issue still shows its source line.
     assert IN_PROJECT_MARKER in result.stdout
 
 
@@ -289,8 +274,6 @@ def test_next_cli_refuses_outside_paths_and_renders_inside(
     assert result.returncode == 0, result.stdout + result.stderr
     combined = result.stdout + result.stderr
     assert SECRET_MARKER not in combined
-    # All three items were rendered: the escapes display their file/ID but the
-    # only code block belongs to the in-project issue.
     assert f"unused::{relative_escape}::escaped" in result.stdout
     assert f"unused::{absolute_escape}::escaped" in result.stdout
     assert result.stdout.count("Code:") == 1

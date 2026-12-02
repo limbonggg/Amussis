@@ -71,9 +71,6 @@ def _preserve_fresh_assessment_on_reconcile(
     """
     import_id = payload.get("assessment_import_id")
     if import_id:
-        # Imports perform their own merge and timestamp assessments before
-        # appending the audit. Bind the first follow-up scan to that exact
-        # import instead of depending on clock ordering between those writes.
         for entry in reversed((state or {}).get("assessment_import_audit", []) or []):
             if not isinstance(entry, dict) or entry.get("assessment_import_id") != import_id:
                 continue
@@ -121,8 +118,6 @@ def _mark_stale_on_mechanical_change(
         if dims:
             affected_dims.update(dims)
             continue
-        # Safety fallback for newly added "marks_dims_stale" detectors that
-        # have not declared fine-grained dimension mappings yet.
         affected_dims.update(
             dim
             for dim in assessments
@@ -139,7 +134,6 @@ def _mark_stale_on_mechanical_change(
         payload = assessments[dimension]
         if not isinstance(payload, dict):
             continue
-        # Don't overwrite if already stale
         if payload.get("needs_review_refresh"):
             continue
         if _preserve_fresh_assessment_on_reconcile(
@@ -181,9 +175,6 @@ class MergeScanOptions:
     force_resolve: bool = False
     canonical_false_positive_ids: frozenset[str] = frozenset()
     exclude: tuple[str, ...] = ()
-    # Operator-attested subset of ``exclude`` (patterns recorded by
-    # ``amussis exclude``). A file matching only a scan-time ``--exclude``
-    # still auto-resolves, but as ``scan_excluded`` — not a verified kind.
     attested_excludes: tuple[str, ...] = ()
     potentials: dict[str, int] | None = None
     merge_potentials: bool = False
@@ -195,18 +186,9 @@ class MergeScanOptions:
     project_root: str | None = None
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
-    # Detector ids whose coverage this scan reduced. A reduced detector did not
-    # produce a complete answer, so neither a current finding from another rule
-    # nor ``force_resolve`` may treat its silence as evidence of absence.
-    # Appended last so positional construction of the exported dataclass keeps
-    # its historical argument order.
     unconfirmed_detectors: frozenset[str] = frozenset()
-    # Review imports reuse this merge to upsert their findings, but an import
-    # is not a scan. Only a real scan may advance the scan ledger
-    # (``last_scan``, ``scan_count``, ``tool_hash``/``tool_version``,
-    # ``scan_path``, ``scan_completeness``) or append ``scan_history``.
-    # Import doors pass False; scan doors leave the default.
     record_scan: bool = True
+    import_merge: bool = False
 
 
 def merge_scan(
@@ -222,11 +204,6 @@ def merge_scan(
     resolved_options = options or MergeScanOptions()
 
     previous_last_scan = str(state.get("last_scan", "") or "")
-    # Attribution compares the pre-merge inventory with the post-merge one, so
-    # both "before" inputs are captured here: `_record_scan_metadata` overwrites
-    # `scan_path`, `_merge_scan_inputs` replaces the denominators, and the merge
-    # mutates the work items in place immediately afterwards. A merge that is
-    # not a scan records no history, so there is nothing to attribute.
     previous_items = (
         scoring_item_snapshot(
             path_scoped_issues(state["work_items"], scan_path_of(state))
@@ -237,18 +214,11 @@ def merge_scan(
     previous_potentials = (
         _snapshot_potentials(state) if resolved_options.record_scan else {}
     )
-    # The persisted dimension rows the previous scan published, carried ones
-    # included. A partial scan leaves the skipped dimensions in this map while
-    # `_recompute_stats` rebuilds only the measured ones, so attribution needs
-    # both sides' maps to keep the pool the published pair was computed from.
     previous_dimension_scores = (
         copy.deepcopy(state.get("dimension_scores"))
         if resolved_options.record_scan
         else None
     )
-    # The score the state displays right now. A scan that measures nothing
-    # carries it forward, so the next real scan must compare against this
-    # value, not against the unscanned default.
     previous_score = (
         state.get("objective_score") if resolved_options.record_scan else None
     )
@@ -302,13 +272,6 @@ def merge_scan(
         resolved_options.force_resolve,
         ran_detectors,
     )
-    # Reduced coverage is not a transient miss: the detector did not report a
-    # complete answer. It blocks absence inference (the ids are already out of
-    # ``confirmed_detectors``) and detector semantic corrections, but it must
-    # not veto independently established facts such as a deleted file, a zone
-    # policy, or an attested exclusion. ``verify_disappeared`` and the public
-    # diff's "returned 0 — likely transient" line therefore get the
-    # transient-only set; reduced coverage is explained by ``scan_coverage``.
     suspect_detectors = transient_suspect_detectors | unconfirmed_detectors
     diff_suspect_detectors = transient_suspect_detectors - unconfirmed_detectors
     semantic_correction_ids = apply_semantic_corrections(
@@ -334,9 +297,9 @@ def merge_scan(
         zone_map=resolved_options.zone_map,
         confirmed_detectors=confirmed_detectors,
         semantic_correction_ids=semantic_correction_ids,
+        import_merge=resolved_options.import_merge,
     )
 
-    # Mark subjective assessments stale when mechanical issues changed.
     changed_detectors = upsert_changed | resolve_changed
     if changed_detectors:
         _mark_stale_on_mechanical_change(
@@ -352,16 +315,8 @@ def merge_scan(
         subjective_integrity_target=resolved_options.subjective_integrity_target,
     )
     if resolved_options.record_scan:
-        # The pair and the dimension rows this scan published. Passing them
-        # keeps attribution on the numbers the entry beside it records:
-        # `_recompute_stats` carries dimensions a partial scan skipped, so
-        # re-deriving the pair from the current potentials alone would drop
-        # their weight and contradict the persisted `objective_score`.
         current_dimension_scores = copy.deepcopy(state.get("dimension_scores"))
         current_score = state.get("objective_score")
-        # Attribution explains a movement *between* scans. A first scan has no
-        # previous measurement to compare with -- the "movement" from the
-        # default 100 is the measurement itself -- so it records none.
         score_attribution = (
             compute_score_attribution(
                 previous_items,

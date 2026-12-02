@@ -86,9 +86,6 @@ def build_observe_batch_prompt(
     """
     parts: list[str] = [render_untrusted_data_notice()]
 
-    # Batch context header. The dimension group is a key out of the plan, so it
-    # goes through ``single_line``: it belongs inside our sentence but must not
-    # be able to end the line.
     dimensions_text = ", ".join(single_line(dim) for dim in dimension_group)
     parts.append(
         f"You are observe batch {batch_index}/{total_batches}.\n"
@@ -97,15 +94,11 @@ def build_observe_batch_prompt(
         f"Repo root: {single_line(repo_root)}"
     )
     if strategist_guidance:
-        # A strategist report is model output derived from repository history.
         parts.append(
             "## Strategic Context\n\n"
             + fence_lines(strategist_guidance.strip().splitlines(), origin="strategist_guidance")
         )
 
-    # Issue data — inline the subset directly, one fence per issue. The line
-    # layout is unchanged from before the fence was added; only the values are
-    # rendered inside a block instead of at column 0.
     parts.append("## Issues to Verify\n")
     for fid, f in sorted(issues_subset.items()):
         detail = f.get("detail", {}) if isinstance(f.get("detail"), dict) else {}
@@ -113,15 +106,6 @@ def build_observe_batch_prompt(
         title = f.get("summary", f.get("title", fid))
         file_path = f.get("file", detail.get("file_path", ""))
         description = detail.get("description", f.get("description", ""))
-        # The bracketed token is the handle the agent copies into the report's
-        # ``- hash:`` field, so it has to satisfy both gates that read that
-        # field: ``parse_observe_evidence`` (via ``build_short_id_maps``, keyed
-        # on the full ``::`` suffix) and the ``confirm observe`` citation gate
-        # (``extract_issue_citations``). Only the full issue ID clears both —
-        # ``detail["summary_hash"]`` is a sha256-of-summary token that neither
-        # gate indexes, so advertising it made the prompt's own template
-        # unparseable: every entry was dropped, the report read as "no
-        # verdicts", and the citation count stayed at zero.
         line = f"- [{fid}] ({dim}) **{title}**"
         if file_path:
             line += f" — `{file_path}`"
@@ -143,7 +127,6 @@ def build_observe_batch_prompt(
             line += f"\n  Suggestion: {suggestion}"
         parts.append(fence_lines(line.splitlines(), origin="observe_issue"))
 
-    # Batch-specific observe instructions (no subagent/CLI references)
     parts.append(_observe_batch_instructions(len(issues_subset), total_batches))
 
     return "\n\n".join(parts)

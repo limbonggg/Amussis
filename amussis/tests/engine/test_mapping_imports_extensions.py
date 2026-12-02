@@ -40,7 +40,6 @@ def test_fallback_never_routes_an_extension_to_a_non_owner() -> None:
     for ext, owners in sorted(_extension_owners().items()):
         routed = _routed_language(ext)
         if routed is None:
-            # The fallback table does not cover this extension at all.
             continue
         assert routed in owners, (
             f"{ext} is declared by {owners} but the coverage fallback routes "

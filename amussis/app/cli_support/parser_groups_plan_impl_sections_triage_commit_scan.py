@@ -8,12 +8,6 @@ from .arg_types import non_negative_int
 
 
 def _add_triage_subparser(plan_sub) -> None:
-    # The minimum is read from the module that enforces it.  A help string
-    # that retyped the number was a number that could drift from the check:
-    # the help said "min 30 chars" while the gate demanded 80, so an agent
-    # that believed the help wrote an attestation the command rejected.
-    # Imported here so the CLI does not pull the triage command chain into
-    # every invocation's import graph.
     from amussis.app.commands.plan.triage.confirmations.basic import (  # noqa: PLC0415
         MIN_ATTESTATION_LEN,
     )
@@ -102,7 +96,6 @@ examples:
         help="Print validation requirements for --stage, or all stages when --stage is omitted",
     )
 
-    # Subagent runner
     p_triage.add_argument(
         "--run-stages", action="store_true", default=False,
         help="Preferred: run triage stages via the codex/claude staged runner",
@@ -123,7 +116,6 @@ examples:
         help="Comma-separated list of stages to run (default: all)",
     )
 
-    # Stage prompt (raw for agent consumption, sanitized for human preview)
     stage_prompt_options = p_triage.add_mutually_exclusive_group()
     stage_prompt_options.add_argument(
         "--stage-prompt",
@@ -217,11 +209,6 @@ examples:
   amussis plan repair-state --state .amussis/state-typescript.json""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    # ``--state`` also exists on the parent ``plan`` parser, so the example
-    # above used to exit 2 with "unrecognized arguments".  The copy here makes
-    # the documented spelling work, and ``default=SUPPRESS`` keeps the parent's
-    # value when the flag is given before the subcommand -- one flag, one
-    # meaning, whichever position it is written in.
     p_repair.add_argument(
         "--state", type=str, default=argparse.SUPPRESS, help="Path to state file",
     )

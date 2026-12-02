@@ -16,8 +16,6 @@ from amussis.languages.python.detectors.deps_resolution import (
 from amussis.languages.python.source_roots import declared_source_roots
 from amussis.languages.python.test_coverage import resolve_import_spec
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _project(tmp_path: Path, pyproject: str, files: dict[str, str]) -> Path:
     (tmp_path / "pyproject.toml").write_text(textwrap.dedent(pyproject))
@@ -31,9 +29,6 @@ def _project(tmp_path: Path, pyproject: str, files: dict[str, str]) -> Path:
 
 def _use_root(monkeypatch, root: Path) -> None:
     monkeypatch.setenv("AMUSSIS_ROOT", str(root))
-
-
-# ── declared_source_roots ─────────────────────────────────
 
 
 class TestDeclaredSourceRoots:
@@ -94,9 +89,6 @@ class TestDeclaredSourceRoots:
         assert declared_source_roots(str(tmp_path)) == ()
 
 
-# ── resolve_absolute_import with declared roots ───────────
-
-
 class TestResolveAbsoluteImportSourceRoots:
     def test_resolves_module_under_declared_root(self, tmp_path, monkeypatch):
         root = _project(
@@ -138,9 +130,6 @@ class TestResolveAbsoluteImportSourceRoots:
         )
         _use_root(monkeypatch, root)
         assert resolve_absolute_import("missing.module", root) is None
-
-
-# ── test-coverage import-spec mapping with declared roots ─
 
 
 class TestResolveImportSpecSourceRoots:

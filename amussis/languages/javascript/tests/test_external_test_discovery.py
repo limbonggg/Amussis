@@ -73,8 +73,6 @@ def test_external_tests_map_to_javascript_without_expanding_production_scope(
         "root": Path("."),
         "absolute_root": tmp_path,
     }[scan_scope]
-    # Other registry tests reset hooks independently of cached language configs.
-    # Bootstrap the actual plugin so this integration fixture owns its setup.
     importlib.reload(javascript)
     cfg = get_lang("javascript")
     files = cfg.file_finder(scan_path)

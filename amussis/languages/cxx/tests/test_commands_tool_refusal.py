@@ -24,22 +24,17 @@ import pytest
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.languages.cxx.commands import cmd_clang_tidy, cmd_cppcheck
 
-#: label the refusal must name -> command callable. cppcheck needs no
-#: compilation database; it is told which files to check, or `.`.
 TOOL_COMMANDS = {
     "cppcheck": ("cppcheck", cmd_cppcheck),
     "clang_tidy": ("clang-tidy", cmd_clang_tidy),
 }
 
-#: What a real clang-tidy emits when `-p .` finds no database, split across the
-#: streams the way it really does.
 NO_DATABASE_STDERR = (
     "Error while trying to load a compilation database:\n"
     'Could not auto-detect compilation database for file "main.cpp"\n'
     "No compilation database found in /repo or any parent directory\n"
     "Running without flags.\n"
 )
-#: The parse errors a database-less run produces for a file with includes.
 NO_DATABASE_STDOUT = "main.cpp:1:10: error: 'string' file not found\n"
 
 def _fake_run(*, returncode=0, stdout="", stderr=""):
@@ -91,8 +86,6 @@ def test_missing_tool_refuses_and_names_it(tool, project, monkeypatch, capsys, j
     out = capsys.readouterr().out
     assert f"No {label} findings." not in out
     if json_flag:
-        # The machine channel keeps its structured shape; only the exit code
-        # and the stderr refusal say the check did not happen.
         assert json.loads(out)["error_kind"] == "tool_not_found"
 
 def test_tool_that_ran_and_found_nothing_is_clean(project, monkeypatch, capsys):

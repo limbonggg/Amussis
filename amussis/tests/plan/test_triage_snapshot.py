@@ -82,9 +82,6 @@ def test_build_triage_snapshot_tracks_undispositioned_and_coverage_consistently(
 
 
 def test_compute_triage_progress_blocks_enrich_until_organize_confirmed() -> None:
-    # strategize is recorded and confirmed for real: the stage view no longer
-    # synthesizes a phantom "legacy" strategize, so a fixture that wants to
-    # exercise a later gate must carry the earlier stages itself.
     progress = compute_triage_progress(
         {
             "strategize": {"report": "brief", "confirmed_at": "2026-03-12T09:00:00Z"},

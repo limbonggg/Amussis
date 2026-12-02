@@ -5,8 +5,6 @@ from pathlib import Path
 
 from amussis.languages.python.detectors.smells import detect_smells
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     """Write a Python file and return the directory containing it."""
@@ -18,9 +16,6 @@ def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
 def _smell_ids(entries: list[dict]) -> set[str]:
     """Extract the set of smell IDs from detect_smells output."""
     return {e["id"] for e in entries}
-
-
-# ── empty except ──────────────────────────────────────────
 
 
 class TestEmptyExcept:
@@ -51,9 +46,6 @@ class TestEmptyExcept:
         assert "empty_except" not in _smell_ids(entries)
 
 
-# ── swallowed error ───────────────────────────────────────
-
-
 class TestSwallowedError:
     def test_only_logging(self, tmp_path):
         path = _write_py(
@@ -81,9 +73,6 @@ class TestSwallowedError:
         )
         entries, _ = detect_smells(path)
         assert "swallowed_error" not in _smell_ids(entries)
-
-
-# ── optional parameter sprawl ─────────────────────────────
 
 
 class TestOptionalParamSprawl:
@@ -124,9 +113,6 @@ class TestOptionalParamSprawl:
         assert "optional_param_sprawl" not in _smell_ids(entries)
 
 
-# ── monster function ──────────────────────────────────────
-
-
 class TestMonsterFunction:
     def test_monster_detected(self, tmp_path):
         body = "\n".join(f"    x_{i} = {i}" for i in range(160))
@@ -145,9 +131,6 @@ class TestMonsterFunction:
         )
         entries, _ = detect_smells(path)
         assert "monster_function" not in _smell_ids(entries)
-
-
-# ── dead function ─────────────────────────────────────────
 
 
 class TestDeadFunction:
@@ -197,9 +180,6 @@ class TestDeadFunction:
         assert "dead_function" not in _smell_ids(entries)
 
 
-# ── deferred import ───────────────────────────────────────
-
-
 class TestDeferredImport:
     def test_import_inside_function(self, tmp_path):
         path = _write_py(
@@ -226,9 +206,6 @@ class TestDeferredImport:
         assert "deferred_import" not in _smell_ids(entries)
 
 
-# ── inline class ──────────────────────────────────────────
-
-
 class TestInlineClass:
     def test_class_inside_function(self, tmp_path):
         path = _write_py(
@@ -242,9 +219,6 @@ class TestInlineClass:
         )
         entries, _ = detect_smells(path)
         assert "inline_class" in _smell_ids(entries)
-
-
-# ── subprocess no timeout ────────────────────────────────
 
 
 class TestSubprocessNoTimeout:
@@ -286,9 +260,6 @@ class TestSubprocessNoTimeout:
         assert "subprocess_no_timeout" not in _smell_ids(entries)
 
 
-# ── unreachable code ──────────────────────────────────────
-
-
 class TestUnreachableCode:
     def test_code_after_return(self, tmp_path):
         path = _write_py(
@@ -315,12 +286,8 @@ class TestUnreachableCode:
         assert "unreachable_code" in _smell_ids(entries)
 
 
-# ── constant return ───────────────────────────────────────
-
-
 class TestConstantReturn:
     def test_always_returns_true(self, tmp_path):
-        # Needs >=4 LOC, >=2 returns, conditional logic
         path = _write_py(
             tmp_path,
             """\
@@ -468,9 +435,6 @@ class TestConstantReturn:
         assert not any("wrapper()" in content for content in contents)
 
 
-# ── unsafe file write ────────────────────────────────────
-
-
 class TestUnsafeFileWrite:
     def test_write_text_no_atomic(self, tmp_path):
         path = _write_py(
@@ -511,9 +475,6 @@ class TestUnsafeFileWrite:
         assert "unsafe_file_write" not in _smell_ids(entries)
 
 
-# ── vestigial parameter ──────────────────────────────────
-
-
 class TestVestigialParameter:
     def test_unused_comment_detected(self, tmp_path):
         path = _write_py(
@@ -550,9 +511,6 @@ class TestVestigialParameter:
         )
         entries, _ = detect_smells(path)
         assert "vestigial_parameter" not in _smell_ids(entries)
-
-
-# ── noop function ─────────────────────────────────────────
 
 
 class TestNoopFunction:
@@ -626,9 +584,6 @@ class TestNoopFunction:
         assert "noop_function" not in _smell_ids(entries)
 
 
-# ── stderr traceback ──────────────────────────────────────
-
-
 class TestStderrTraceback:
     def test_print_exc_detected(self, tmp_path):
         path = _write_py(
@@ -657,9 +612,6 @@ class TestStderrTraceback:
         )
         entries, _ = detect_smells(path)
         assert "stderr_traceback" not in _smell_ids(entries)
-
-
-# ── boundary purity ───────────────────────────────────────
 
 
 class TestBoundaryPurity:

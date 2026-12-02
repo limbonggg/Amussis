@@ -136,7 +136,7 @@ def test_draw_left_panel_project_pill_draws_box_and_text(monkeypatch) -> None:
 
     assert len(draw.rounded_rect_calls) == 1
     rect = draw.rounded_rect_calls[0]
-    assert rect["radius"] == 4  # scale(3) with monkeypatched scale
+    assert rect["radius"] == 4
     assert rect["fill"] == panel_mod.BG
     assert rect["outline"] == panel_mod.BORDER
     assert rect["width"] == 1

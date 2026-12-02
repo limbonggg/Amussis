@@ -40,9 +40,6 @@ class TestScoringIntegration:
         assert policy.file_based is True
 
 
-# ── Narrative integration tests ──────────────────────────
-
-
 @pytest.mark.usefixtures("clean_generic_registry")
 class TestNarrativeIntegration:
     def test_generic_detector_appears_in_detector_tools(self):
@@ -69,9 +66,6 @@ class TestNarrativeIntegration:
         )
         assert DETECTOR_TOOLS["test_narr_det_2"]["action_type"] == "auto_fix"
         assert "test-narr-det-2" in DETECTOR_TOOLS["test_narr_det_2"]["fixers"]
-
-
-# ── Shared phases tests ──────────────────────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry")
@@ -116,9 +110,6 @@ class TestSharedPhases:
         )
         labels = [p.label for p in cfg.phases]
         assert labels.index("mytool") < labels.index("Security")
-
-
-# ── Fixer tests ──────────────────────────────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry")
@@ -252,8 +243,6 @@ class TestFixers:
             {"file": "b.x", "line": 3},
         ]
         result = fixer.fix(entries, dry_run=False, path=Path("."))
-        # a.x still has a violation of the same (only) rule, so none of its
-        # issues can be named as fixed: lines move under a formatter.
         assert result.entries == [
             {"file": "a.x", "fixed": True, "fixed_count": 1, "summary": "1 fixed", "resolved": []},
             {
@@ -267,7 +256,6 @@ class TestFixers:
         from amussis.languages._framework.generic_parts import parsers
 
         def parse_ruled(output: str, scan_path: Path) -> list[dict]:
-            # Like ktlint's parser: the id names the rule, line and column.
             rows = [row.split(":") for row in output.splitlines() if row]
             return [
                 {"file": f, "line": int(n), "id": f"{rule}::{n}::{col}", "message": rule}
@@ -278,7 +266,6 @@ class TestFixers:
             "label": "t", "cmd": "lint", "fmt": "ruled",
             "id": "test_fixer_by_rule", "tier": 2, "fix_cmd": "lint --fix",
         }
-        # After the fix, only a long line remains in A.kt, now at line 12.
         outputs = [
             subprocess.CompletedProcess(args="fix", returncode=1, stdout="", stderr=""),
             subprocess.CompletedProcess(
@@ -314,9 +301,6 @@ class TestFixers:
         result = fixer.fix([{"file": "a.x", "line": 1}], dry_run=False, path=Path("."))
         assert result.entries == []
         assert result.skip_reasons == {"recheck_failed": 1}
-
-
-# ── Capability report tests ──────────────────────────────
 
 
 @pytest.mark.usefixtures("clean_generic_registry")

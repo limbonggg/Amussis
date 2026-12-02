@@ -58,8 +58,6 @@ def cmd_plan_describe(args: argparse.Namespace) -> None:
     patterns: list[str] = getattr(args, "patterns", [])
     text: str = getattr(args, "text", "")
 
-    # The description is written from a document loaded here, so the read and
-    # the write are one critical section against the scan's post-scan reconcile.
     with plan_lock():
         plan = load_plan()
         issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
@@ -107,10 +105,6 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
     )
     plan_file = _plan_file_for_state(state_file)
     plan = load_plan(plan_file)
-    # Resolve and match on the pre-loaded plan, then transact. A zero-match
-    # note must refuse before the transaction: ``mutate_state_and_plan`` saves
-    # both files unconditionally, so a post-transaction refusal would still
-    # stamp ``plan["updated"]`` and rotate ``plan.json.bak``.
     issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
     if not issue_ids:
         raise UsageError(
@@ -119,12 +113,6 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
         )
 
     def _apply_note(state_map: StateModel, plan_map: PlanModel) -> list[str]:
-        # Re-resolve against the documents the transaction loaded under the
-        # locks: the pre-check above ran on an unlocked read, and a concurrent
-        # scan/reconcile could have drained the match in between. Resolving
-        # here also means the ids mutated are exactly the ones live now. An
-        # empty result raises out of ``mutate_state_and_plan`` before its save
-        # block, so nothing is written.
         fresh_ids = resolve_ids_from_patterns(state_map, patterns, plan=plan_map)
         if not fresh_ids:
             raise UsageError(
@@ -139,8 +127,6 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
         for fid in fresh_ids:
             annotate_issue(plan_map, fid, text)
             item = work_items.get(fid)
-            # "Investigation" is a review concept: only a review work item has
-            # one. Everything else is covered by the plan note above.
             if text and isinstance(item, dict) and is_review_finding(item):
                 update_investigation(state_map, fid, text)
         append_log_entry(plan_map, "note", issue_ids=fresh_ids, actor="user", note=text)
@@ -172,8 +158,6 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
         reopened.extend(resolve_issues(state_data, pattern, "open"))
 
     if not reopened:
-        # A zero-match reopen is a usage refusal, not a success: exit 0 with a
-        # stdout line is indistinguishable from work done.
         raise UsageError("No resolved issues matching: " + " ".join(patterns))
 
     def _apply_reopen(
@@ -185,11 +169,6 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
         reopened: list[str] = []
         for pattern in patterns:
             reopened.extend(resolve_issues(state_map, pattern, "open"))
-        # The pre-check above read the state unlocked; a concurrent reopen
-        # could have drained the match by the time the locks are held. Refuse
-        # here too, before any artifact is cleared or a "Reopened 0" line is
-        # printed. Raising inside ``fn`` propagates out of
-        # ``mutate_state_and_plan`` before its save block.
         if not reopened:
             raise UsageError(
                 "No resolved issues matching: " + " ".join(patterns)
@@ -251,8 +230,6 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
 
 def cmd_plan_focus(args: argparse.Namespace) -> None:
     """Set or clear the active cluster focus."""
-    # Focus is written from a document loaded inside the body, so the read and
-    # the write are one critical section against the scan's post-scan reconcile.
     with plan_lock():
         _focus_locked(args)
 
@@ -292,8 +269,6 @@ def _focus_locked(args: argparse.Namespace) -> None:
 
 def cmd_plan_scan_gate(args: argparse.Namespace) -> None:
     """Check or skip the scan requirement for workflow items."""
-    # The gate flag is written from a document loaded inside the body, so the
-    # read and the write are one critical section.
     with plan_lock():
         _scan_gate_locked(args)
 
@@ -331,10 +306,6 @@ def _scan_gate_locked(args: argparse.Namespace) -> None:
         elif scan_skipped:
             print(colorize("  Scan gate: SKIPPED (manually)", "yellow"))
         else:
-            # A blocked gate is a refusal, not an answer: the operator asked
-            # whether the scan gate is open and it is not.  Exit 3 (blocked)
-            # with the remedy on stderr -- stdout stays empty so a wrapper can
-            # read the exit code instead of parsing prose.
             raise PlanGateBlockedError(
                 "Scan gate: BLOCKED.\n"
                 f"  Scans at cycle start: {scan_count_at_start}  Current: {current_scan_count}\n"
@@ -348,8 +319,6 @@ def _scan_gate_locked(args: argparse.Namespace) -> None:
         return
 
     if not note or len(note.strip()) < 50:
-        # The note is the caller's input and it is too short: the request is
-        # well formed but its payload is not, which is exit 2 (usage).
         raise UsageError(
             "--skip requires --note with at least 50 chars explaining why."
         )

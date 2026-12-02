@@ -47,8 +47,6 @@ from amussis.intelligence.review.importing.contracts_validation import (
 )
 
 HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
-# ``safe_display`` turns every non-printable character into a space and then
-# collapses whitespace, so the newline can no longer split the echoed line.
 _CLEAN_HOSTILE = "[2J [1;31mFAKE x"
 _CANONICAL = "naming_quality"
 _CORE_LOGGER = "amussis.intelligence.review.batch.core_normalize"
@@ -128,7 +126,6 @@ def test_assessment_outside_scope_warning_sanitizes_name(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=_CORE_LOGGER):
         assessments, *_ = _normalize_batch(payload)
 
-    # Both out-of-scope assessments are still dropped, as before the change.
     assert assessments == {}
     message = _warning_message(caplog, "dropping assessment")
     _assert_sanitized_echo(message)
@@ -149,7 +146,6 @@ def test_dimension_judgment_warning_sanitizes_name(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=_CORE_LOGGER):
         result = _normalize_batch(payload)
 
-    # The assessed dimension's judgment is kept; the others are still ignored.
     assert set(result[0]) == {_CANONICAL}
     assert set(result[3]) == {_CANONICAL}
     message = _warning_message(caplog, "ignoring dimension_judgment")
@@ -166,7 +162,6 @@ def test_context_updates_warning_sanitizes_name(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger=_CORE_LOGGER):
         result = _normalize_batch(payload)
 
-    # Out-of-scope context updates are still dropped entirely.
     assert result[5] == {}
     message = _warning_message(caplog, "ignoring context_updates")
     _assert_sanitized_echo(message)
@@ -187,11 +182,8 @@ def test_ensure_packet_dimensions_scored_sanitizes_stale_names() -> None:
     assert "\n" not in message
     _assert_sanitized_echo(message)
     assert f"{_CLEAN_HOSTILE}, logic_clarity" in message
-    # The scored set is package data and still renders byte-identically.
     assert "Valid dimensions: naming_quality" in message
 
-    # Same gate as before: a fully scored packet passes, --allow-partial opts
-    # out of the refusal.
     scope.ensure_packet_dimensions_scored(
         packet_dims=[_CANONICAL],
         scored_dims=[_CANONICAL],
@@ -258,7 +250,6 @@ def test_import_dimension_coverage_notice_sanitizes_names(capsys) -> None:
         scan_path=".",
         colorize_fn=_colorize,
     )
-    # The returned list is data, not a render: the raw spelling is preserved.
     assert missing == [HOSTILE, "logic_clarity"]
 
     out = capsys.readouterr().out
@@ -309,10 +300,8 @@ def test_trusted_import_coverage_gate_sanitizes_preview(capsys) -> None:
     err = capsys.readouterr().err
     _assert_sanitized_echo(err)
     assert f"Missing dimensions: {_CLEAN_HOSTILE}" in err
-    # The refusal itself is unchanged.
     assert "blocked due to incomplete selected-dimension coverage" in str(excinfo.value)
 
-    # --allow-partial still short-circuits the refusal.
     scope.enforce_trusted_import_coverage_gate(
         missing_dims=[HOSTILE],
         selected_dims=[HOSTILE],
@@ -360,7 +349,6 @@ def test_merge_results_unscored_warning_sanitizes_names(tmp_path, capsys) -> Non
     )
 
     assert merged_path == output
-    # Neither selected dimension is scored, so nothing is demanded (unchanged).
     assert missing == []
     coverage = json.loads(output.read_text(encoding="utf-8"))["assessment_coverage"]
     assert coverage["selected_dimensions"] == [HOSTILE, _CANONICAL]
@@ -370,11 +358,6 @@ def test_merge_results_unscored_warning_sanitizes_names(tmp_path, capsys) -> Non
     out = capsys.readouterr().out
     _assert_sanitized_echo(out)
     assert f"{_CLEAN_HOSTILE}, {_CANONICAL}. An assessment merged" in out
-
-
-# ---------------------------------------------------------------------------
-# Follow-up echo sites outside the batch modules.
-# ---------------------------------------------------------------------------
 
 
 def test_external_unknown_dimension_warning_sanitizes_names(
@@ -399,8 +382,6 @@ def test_external_unknown_dimension_warning_sanitizes_names(
     ]
     assert len(warning) == 1, err
     _assert_control_free(warning[0])
-    # normalize_dimension_name lowercases the hostile spelling and turns the
-    # newline into ``_``, so the sanitized echo keeps ``fake _x`` intact.
     assert "[2j [1;31mfake _x, comment_quality" in warning[0]
 
 
@@ -419,13 +400,11 @@ def test_run_batches_invalid_dimensions_refusal_sanitizes_names() -> None:
         orchestrator._load_or_prepare_packet(_packet_request(HOSTILE))
 
     message = str(excinfo.value)
-    # An unknown --dimensions value is bad input: exit 2 (usage).
     assert excinfo.value.exit_code == 2
     _assert_control_free(message)
     assert "\n" not in message
     assert "[2j [1;31mfake _x. Valid dimensions: " in message
 
-    # Canonical names still render byte-identically through --dimensions.
     with pytest.raises(CommandError) as canonical_exc:
         orchestrator._load_or_prepare_packet(
             _packet_request("custom_house_style")
@@ -456,7 +435,6 @@ def test_low_score_dimension_error_sanitizes_name() -> None:
         in str(canonical_exc.value)
     )
 
-    # Same condition: above the threshold nothing is required.
     assert (
         core_normalize._enforce_low_score_issues(
             assessments={_CANONICAL: 90.0}, issues=[]
@@ -492,7 +470,6 @@ def test_issue_validation_dimension_error_sanitizes_name() -> None:
         "issues[0].dimension 'logic_clarity' is not allowed"
     ]
 
-    # Same gate: an allowed dimension still validates and is returned.
     allowed_issue = {**issue, "dimension": _CANONICAL}
     allowed, allowed_errors = validate_review_issue_payload(
         allowed_issue, label="issues[0]", allowed_dimensions={_CANONICAL}
@@ -512,8 +489,6 @@ def test_import_feedback_missing_lists_sanitize_dimensions() -> None:
     assert "\n" not in low_score_errors[0]
     assert "[2j [1;31mfake _x (50.0)" in low_score_errors[0]
 
-    # 90.0 is above the low-score threshold but below the feedback threshold,
-    # so this exercises the second join in the same function.
     feedback_errors = importing_parse._validate_feedback_requirements(
         {"assessments": {HOSTILE: 90.0}, "issues": [], "dimension_notes": {}},
         override_enabled=False,
@@ -530,9 +505,6 @@ def test_import_feedback_missing_lists_sanitize_dimensions() -> None:
     )
     assert "Missing: naming_quality (90.0)" in canonical_errors[0]
 
-    # A name longer than the 60-char name cap is truncated, but the score
-    # suffix is not: the producer caps the name only and the join does not cap
-    # the assembled entry a second time.
     long_name = HOSTILE + "z" * 60
     long_errors = importing_parse._validate_feedback_requirements(
         {"assessments": {long_name: 50.0}, "issues": [], "dimension_notes": {}},
@@ -578,8 +550,6 @@ def test_skipped_validation_details_sanitize_identifier_and_errors(
     assert len(lines) == 1, out
     assert f"#0 ({_CLEAN_HOSTILE}): missing confidence; " in lines[0]
     assert f"invalid dimension: {_CLEAN_HOSTILE}" in lines[0]
-    # A diagnostic is a message, not a name: the 60-char name cap must not cut
-    # it, or the operator loses the field path the message exists to name.
     assert lines[0].endswith(long_error)
 
     canonical_diff = {
@@ -594,7 +564,6 @@ def test_skipped_validation_details_sanitize_identifier_and_errors(
     canonical_out = capsys.readouterr().out
     assert "#0 (abc): missing confidence" in canonical_out
 
-    # Same gate: nothing is printed when nothing was skipped.
     importing_output.print_skipped_validation_details(
         {**diff, "skipped": 0}, colorize_fn=_colorize
     )
@@ -627,7 +596,6 @@ def test_holistic_rejected_dismissals_warning_sanitizes_fingerprints(
             payload, state, "python", project_root=tmp_path
         )
 
-    # Both dismissals are still rejected: the gate is unchanged.
     assert [entry["fingerprint"] for entry in diff["rejected_dismissals"]] == [
         HOSTILE,
         "real_fingerprint",
@@ -692,8 +660,6 @@ def test_per_file_invalid_dimension_reason_sanitizes_name(
         payload, state, "python", project_root=tmp_path
     )
 
-    # The unknown dimension is still skipped, and the producer's own reason
-    # string (consumed by both output.py and cmd.py) is already sanitized.
     assert diff["skipped"] == 1
     [detail] = diff["skipped_details"]
     assert detail["index"] == 0
@@ -701,7 +667,6 @@ def test_per_file_invalid_dimension_reason_sanitizes_name(
     [reason] = detail["missing"]
     assert reason == f"invalid dimension: {_CLEAN_HOSTILE}"
 
-    # Same gate: a scored dimension is imported, not skipped.
     canonical_state: dict = {"issues": {}, "potentials": {}, "review_cache": {}}
     canonical_diff = per_file.import_review_issues(
         {
@@ -751,14 +716,11 @@ def test_partial_skip_error_sanitizes_details() -> None:
     assert lines[1] == (
         f"  #0 ({_CLEAN_HOSTILE}): invalid dimension: {_CLEAN_HOSTILE}; confidence"
     )
-    # A diagnostic is a message, not a name: the 60-char name cap must not cut
-    # it, or the operator loses the field path the message exists to name.
     assert lines[2] == f"  #1 (abc): {long_reason}"
     assert lines[-1] == (
         "Fix the payload and retry, or pass --allow-partial to override."
     )
 
-    # Same gate: no raise when partial imports are allowed or nothing skipped.
     assert importing_cmd._raise_on_partial_skip(diff, allow_partial=True) is None
     assert (
         importing_cmd._raise_on_partial_skip({"skipped": 0}, allow_partial=False)

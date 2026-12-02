@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from dataclasses import dataclass
 from functools import partial
 
@@ -125,7 +124,6 @@ def detect_ast_smells(
     except SyntaxError:
         return
 
-    # Build a single-walk context index for node-level detectors.
     all_nodes = walk_nodes(tree)
     fn_nodes = tuple(node for node in all_nodes if isinstance(node, FUNCTION_NODES))
 

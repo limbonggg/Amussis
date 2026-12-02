@@ -15,8 +15,6 @@ from amussis.intelligence.review import (
 )
 from amussis.intelligence.review import hash_file
 
-# ── Registry tests ────────────────────────────────────────────────
-
 
 class TestRegistry:
     def test_review_in_registry(self):
@@ -33,9 +31,6 @@ class TestRegistry:
             DETECTORS["_tmp"] = DETECTORS["review"]  # type: ignore[index]
 
 
-# ── Dimension prompts tests ───────────────────────────────────────
-
-
 class TestDimensionPrompts:
     def test_all_dimensions_have_prompts(self):
         for dim in REVIEW_DIMENSIONS:
@@ -47,9 +42,6 @@ class TestDimensionPrompts:
 
     def test_system_prompt_not_empty(self):
         assert len(REVIEW_SYSTEM_PROMPT) > 100
-
-
-# ── Hash tests ────────────────────────────────────────────────────
 
 
 class TestHashFile:
@@ -73,13 +65,9 @@ class TestHashFile:
         assert hash_file("/nonexistent/file.txt") == ""
 
 
-# ── CLI tests ─────────────────────────────────────────────────────
-
-
 class TestCLI:
     def test_review_parser_exists(self):
         parser = create_parser()
-        # Should parse without error
         args = parser.parse_args(["review", "--prepare"])
         assert args.command == "review"
         assert args.prepare is True
@@ -170,6 +158,4 @@ class TestCLI:
         assert args.dry_run is True
         assert args.only_batches == "1,3"
 
-
-# ── New dimension tests ──────────────────────────────────────────
 

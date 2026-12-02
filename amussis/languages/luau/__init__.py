@@ -10,9 +10,6 @@ degrade every AST-backed detector on an ordinarily-typed Luau codebase.
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
 
-# Roblox and Lune projects keep sources under src/ and vendor dependencies into
-# package directories a scan should read as vendor code. Storybook stories and
-# .spec files are test scaffolding rather than shipped behaviour.
 LUAU_ZONE_RULES = [
     ZoneRule(
         Zone.TEST,
@@ -26,16 +23,6 @@ LUAU_ZONE_RULES = [
     ZoneRule(Zone.VENDOR, ["/Packages/", "/ServerPackages/", "/DevPackages/"]),
 ] + COMMON_ZONE_RULES
 
-# A Roblox place has no single entry script. Rojo mounts whole directory trees,
-# and the runtime starts every Script (.server.luau) and LocalScript
-# (.client.luau) on its own, so nothing requires them — they are roots, not
-# orphans. Stories and specs are likewise loaded by a harness that discovers
-# them by name rather than by require.
-#
-# Controllers/ and Services/ are the Roblox equivalent of Godot autoloads: the
-# framework layer (Knit, and the same convention in its lookalikes) requires
-# every direct child of those folders at boot, so a zero-importer module there
-# is normal wiring rather than dead code.
 LUAU_ENTRY_PATTERNS = [
     ".client.luau",
     ".server.luau",

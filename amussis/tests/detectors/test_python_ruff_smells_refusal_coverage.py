@@ -36,12 +36,6 @@ from amussis.languages.python.phases_quality import phase_smells
 _RUN_CHECK = "amussis.languages.python.detectors.ruff_smells.ruff_cli.run_check"
 _DETECT_SMELLS = "amussis.languages.python.phases_quality.smells_detector_mod.detect_smells"
 
-# One construct per refusal status: the subprocess failure the real
-# ``ruff_cli.run_check`` classifier turns into that status, then the record the
-# mapper must produce. Pinning the reason *and* confidence per status rejects a
-# mapper that collapses two refusals into one record. These constructs cover a
-# launch that fails after the availability gate passed; the default-install
-# case (no ruff module) is the gate itself, pinned separately.
 _REFUSALS = (
     pytest.param(
         FileNotFoundError("ruff"),
@@ -120,8 +114,6 @@ def _ruff_module_present():
 
 
 def _lang() -> SimpleNamespace:
-    # ``zone_map`` is read by the phase denominator; the two coverage channels
-    # are the fields the phase is required to write.
     return SimpleNamespace(
         name="python",
         detector_coverage={},
@@ -151,16 +143,11 @@ def _ruff_diagnostic(tmp_path) -> dict:
 
 
 def _run_seam(path):
-    # Imported here so the phase regression tests still collect on the pre-fix
-    # tree and fail on their own assertions; only the seam itself is new API.
     from amussis.languages.python.detectors.ruff_smells import (
         detect_with_ruff_smells_status,
     )
 
     return detect_with_ruff_smells_status(path)
-
-
-# ── The seam: one run, entries plus the typed report ─────────────────────────
 
 
 def test_the_seam_runs_ruff_once_and_returns_the_typed_report(tmp_path):
@@ -213,9 +200,6 @@ def test_the_gate_treats_a_broken_spec_lookup_as_missing(tmp_path):
     assert run.call_count == 0
     assert result.report.status == "missing_tool"
     assert result.entries is None
-
-
-# ── The child interpreter's own missing-module refusal ──────────────────────
 
 
 @pytest.mark.parametrize(
@@ -326,9 +310,6 @@ def test_a_completed_run_records_no_gap_for_clean_or_finding(tmp_path):
     assert clean.coverage() is None
 
 
-# ── The tolerant public contract stays intact ────────────────────────────────
-
-
 @pytest.mark.parametrize(
     ("exc", "returncode", "stdout", "status", "reason", "confidence", "remediation"),
     _REFUSALS,
@@ -369,9 +350,6 @@ def test_tolerant_api_still_launches_when_the_ruff_module_is_missing(tmp_path):
     assert run.call_count == 1
 
 
-# ── The phase: record + sync, keep the custom work, merge only a real report ──
-
-
 @pytest.mark.parametrize(
     ("exc", "returncode", "stdout", "status", "reason", "confidence", "remediation"),
     _REFUSALS,
@@ -392,7 +370,6 @@ def test_ruff_refusal_records_one_matching_gap_and_keeps_custom_work(
     ):
         issues, potentials = phase_smells(tmp_path, lang)
 
-    # The custom detector ran: its finding and denominator survive the refusal.
     assert [issue["detail"]["smell_id"] for issue in issues] == ["long_function"]
     assert potentials == {"smells": 7}
 
@@ -404,7 +381,6 @@ def test_ruff_refusal_records_one_matching_gap_and_keeps_custom_work(
     assert "custom smell detectors still ran" in record["summary"]
     assert remediation in record["remediation"]
 
-    # Exactly one warning, byte-for-byte the detector record.
     assert lang.coverage_warnings == [record]
 
     state: dict = {}

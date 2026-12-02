@@ -184,7 +184,6 @@ def _affected_cluster_names(plan: dict, resolved_ids: list[str]) -> list[str]:
             and resolved_id in (coerce_sequence(cluster.get("issue_ids")))
         ]
         if not candidates:
-            # A purged member only survives in the packet's logged history.
             candidates = [
                 name
                 for name, members in history.items()
@@ -284,9 +283,6 @@ def update_living_plan_after_resolve(
         cluster_name=None, cluster_completed=False, cluster_remaining=0
     )
     try:
-        # The whole load -> mutate -> save runs under the plan lock. The scan's
-        # post-scan reconcile writes the same document, so an unlocked save
-        # here would clobber plan_start_scores, queue_order and the log.
         with plan_lock(plan_path):
             if not has_living_plan(plan_path):
                 return None, ctx
@@ -300,8 +296,6 @@ def update_living_plan_after_resolve(
             phase_before = current_lifecycle_phase(plan)
             purged = purge_ids(plan, all_resolved)
             if state is not None:
-                # Resolved members stay as the packet's history; the appended
-                # cluster_add entry keeps normalization from pruning them again.
                 _restore_resolved_cluster_members(plan, all_resolved)
                 _move_resolved_cluster_members_to_end(plan, all_resolved)
             append_log_entry(
@@ -328,11 +322,9 @@ def update_living_plan_after_resolve(
                         cluster_name=cluster_name,
                         actor="user",
                     )
-                    # Mark cluster as done so cluster_is_active() returns False
                     plan["clusters"][cluster_name]["execution_status"] = (
                         EXECUTION_STATUS_DONE
                     )
-                # Clear focus when the active cluster is done
                 if plan.get("active_cluster") in set(completed_clusters):
                     plan["active_cluster"] = None
             elif (
@@ -340,7 +332,6 @@ def update_living_plan_after_resolve(
                 and ctx.cluster_remaining > 0
                 and _cluster_has_open_member(plan, state, ctx.cluster_name)
             ):
-                # Auto-focus only while a state-open member remains in the cluster.
                 plan["active_cluster"] = ctx.cluster_name
             if args.status == "fixed":
                 add_uncommitted_issues(plan, all_resolved)
@@ -359,15 +350,10 @@ def update_living_plan_after_resolve(
             try:
                 save_plan(plan, plan_path)
             except (OSError, ValueError) as exc:
-                # A save failure is not a degraded load: state was already
-                # committed, so reporting "Resolved N" with a stale plan would
-                # claim a record that never reached disk. Fail loudly instead.
                 raise CommandError(
                     f"could not save plan {plan_path}: {exc}"
                 ) from exc
 
-        # --- Progression: execution_drain (only when queue actually drained)
-        #     + entered_planning_mode ---
         if queue_drained:
             try:
                 maybe_append_execution_drain(

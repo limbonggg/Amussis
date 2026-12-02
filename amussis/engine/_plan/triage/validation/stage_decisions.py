@@ -63,10 +63,6 @@ def require_prerequisite(
         if not isinstance(stage_record, dict) or needs_confirmation:
             pair = messages.get(prerequisite.stage_name)
             if pair is None:
-                # A caller that omits a key, or a prerequisite added to the
-                # table without its message, must still produce a gate refusal.
-                # Indexing ``messages`` here raised KeyError and the operator
-                # got a traceback where exit 3 belonged.
                 return _refuse(
                     f"  Cannot {flow_stage}: {prerequisite.stage_name} stage not complete.",
                     f"  Run: {triage_manual_stage_command(prerequisite.stage_name)}",
@@ -79,10 +75,6 @@ def require_prerequisite(
             f"  Run: {progress.next_command}" if progress.next_command else None,
         )
 
-    # Every declared prerequisite passed and the progress walk reported no block
-    # of its own, so the gap is a transitive prerequisite.  Reaching this point
-    # means ``current_stage != flow_stage`` (the guard above returned early
-    # otherwise), so a non-``None`` gap is always a different, incomplete stage.
     gap = progress.current_stage
     if gap is not None:
         return _refuse(
@@ -90,9 +82,6 @@ def require_prerequisite(
             f"  Run: {progress.next_command}" if progress.next_command else None,
         )
 
-    # Nothing left to name: every stage in the chain is recorded, so the flow's
-    # own record is the missing piece.  Report the block without blaming a
-    # stage that just passed.
     return _refuse(f"Cannot {flow_stage}: prerequisites are not satisfied.", None)
 
 

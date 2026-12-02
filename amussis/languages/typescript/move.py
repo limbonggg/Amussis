@@ -8,20 +8,10 @@ from pathlib import Path
 
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.paths import get_src_path
+from amussis.languages._framework.base.move_helpers import dedup_replacements
 
 VERIFY_HINT = "npx tsc --noEmit"
 logger = logging.getLogger(__name__)
-
-
-def _dedup(replacements: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Deduplicate replacement tuples while preserving order."""
-    seen: set[tuple[str, str]] = set()
-    result = []
-    for pair in replacements:
-        if pair not in seen:
-            seen.add(pair)
-            result.append(pair)
-    return result
 
 
 def _strip_ts_ext(path: str) -> str:
@@ -100,7 +90,7 @@ def find_replacements(
                     replacements.append((target, f"{quote}{new_spec}{quote}"))
 
         if replacements:
-            changes[importer] = _dedup(replacements)
+            changes[importer] = dedup_replacements(replacements)
 
     return changes
 
@@ -134,7 +124,7 @@ def find_self_replacements(
             if target in content:
                 replacements.append((target, f"{quote}{new_relative}{quote}"))
 
-    return _dedup(replacements)
+    return dedup_replacements(replacements)
 
 
 def filter_intra_package_importer_changes(

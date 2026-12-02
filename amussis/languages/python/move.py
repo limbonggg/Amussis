@@ -9,20 +9,12 @@ from pathlib import Path
 
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.discovery.paths import get_project_root
+from amussis.languages._framework.base.move_helpers import dedup_replacements
 
 VERIFY_HINT = ""
 logger = logging.getLogger(__name__)
 
 
-def _dedup(replacements: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Deduplicate replacement tuples while preserving order."""
-    seen: set[tuple[str, str]] = set()
-    result = []
-    for pair in replacements:
-        if pair not in seen:
-            seen.add(pair)
-            result.append(pair)
-    return result
 
 
 def _path_to_py_module(filepath: str, root: Path) -> str | None:
@@ -174,7 +166,7 @@ def find_replacements(
                             replacements.append((stripped, new_line))
 
         if replacements:
-            changes[importer] = _dedup(replacements)
+            changes[importer] = dedup_replacements(replacements)
 
     return changes
 
@@ -220,7 +212,7 @@ def find_self_replacements(
         if new_line != stripped:
             replacements.append((stripped, new_line))
 
-    return _dedup(replacements)
+    return dedup_replacements(replacements)
 
 
 def filter_intra_package_importer_changes(

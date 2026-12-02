@@ -38,7 +38,7 @@ from amussis.engine._plan.triage.stages.helpers import (
     unclustered_review_issues,
     unenriched_clusters,
 )
-from amussis.engine._plan.triage.validation.enrich_checks import _underspecified_steps
+from amussis.engine._plan.triage.validation.enrich_checks import underspecified_steps
 
 from .decision_messages import DecisionMessage
 
@@ -53,10 +53,6 @@ class CompletionReadiness:
     manual_clusters: tuple[str, ...] = ()
     organized: int = 0
     total: int = 0
-    #: True when the six-stage confirmation gate is what refused. That gate
-    #: reports only through ``message`` — it emits no rendered guidance — so a
-    #: caller that must turn the refusal into a non-zero exit can raise with
-    #: ``message`` without double-printing what the cluster gates already emit.
     stage_gate_failed: bool = False
 
 
@@ -548,7 +544,7 @@ def _require_enrich_stage_for_complete(
         return _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
 
     if underspec is None:
-        underspec = _underspecified_steps(plan)
+        underspec = underspecified_steps(plan)
     if underspec:
         emit(DecisionMessage(text="  Cannot complete: enrich stage not done.", color="red"))
         emit(
@@ -602,7 +598,7 @@ def _auto_confirm_enrich_for_complete(
         return False
 
     if underspec is None:
-        underspec = _underspecified_steps(plan)
+        underspec = underspecified_steps(plan)
     if underspec:
         total_bare = sum(n for _, n, _ in underspec)
         emit(

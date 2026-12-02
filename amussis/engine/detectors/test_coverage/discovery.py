@@ -11,8 +11,6 @@ from amussis.engine.contracts.zones import FileZoneMap, Zone
 from .heuristics import _has_testable_logic, _is_runtime_entrypoint
 from .metrics import _COMPLEXITY_TIER_UPGRADE, _MIN_LOC, _file_loc, _loc_weight
 
-# Max untested modules to report individually when there are zero tests;
-# the remaining tail is charged through one aggregate rollup entry.
 _MAX_NO_TESTS_ENTRIES = 50
 
 
@@ -128,12 +126,6 @@ def _no_tests_issues(
 ) -> list[dict]:
     """Generate issues when there are zero test files."""
     cmap = complexity_map or {}
-    # ``scorable`` is a set, so ``-loc`` alone let the tie between equal-sized
-    # files follow hash-seed set iteration. The slice below then reported a
-    # different *subset* of untested modules on each run. Break the tie on the
-    # path so the selection is the same on every run.
-    # ``_file_loc`` has no cache, so read every file once and reuse the map
-    # for the sort, the top-50 body, and the tail rollup.
     loc_by_file = {f: _file_loc(f) for f in scorable}
     by_loc = sorted(scorable, key=lambda f: (-loc_by_file[f], f))
     entries = []
@@ -156,12 +148,6 @@ def _no_tests_issues(
                         "kind": "runtime_entrypoint_no_direct_tests",
                         "loc": loc,
                         "importer_count": importer_count,
-                        # The file occupies real checks in the potential
-                        # (``_discover_scorable_and_tests`` sums ``_loc_weight``
-                        # over every scorable file), so its finding must charge
-                        # that same weight. A 0.0 here made an open entrypoint
-                        # read as a free pass: ``(potential - 0) / potential``
-                        # stayed 1.0 while the finding was still open.
                         "loc_weight": _loc_weight(loc),
                     },
                 }

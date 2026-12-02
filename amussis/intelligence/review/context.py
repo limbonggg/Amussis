@@ -32,8 +32,6 @@ from amussis.intelligence.review.context_builder import (
     build_review_context_inner,
 )
 
-# ── Shared helpers ────────────────────────────────────────────────
-
 
 def abs_path(filepath: str) -> str:
     """Resolve filepath to absolute using resolve_path."""
@@ -59,7 +57,6 @@ def dep_graph_lookup(
     entry = graph.get(resolved)
     if entry is not None:
         return entry
-    # Try relative path
     rpath = rel(filepath)
     entry = graph.get(rpath)
     if entry is not None:
@@ -73,9 +70,6 @@ def importer_count(entry: dict[str, Any]) -> int:
     if isinstance(importers, set):
         return len(importers)
     return entry.get("importer_count", 0)
-
-
-# ── Per-file review context builder ──────────────────────────────
 
 
 def build_review_context(

@@ -16,9 +16,13 @@ Two facts live here, both pushed by the tree-sitter package:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
 
-#: spec name (lowercase) -> phase labels, e.g. ``{"go": ("AST smells", ...)}``
+from amussis.base.output.fallbacks import log_best_effort_failure
+
+logger = logging.getLogger(__name__)
+
 _SPEC_PHASES: dict[str, tuple[str, ...]] = {}
 
 
@@ -28,10 +32,6 @@ def register_spec_phases(name: str, phases: Iterable[str]) -> None:
     if key:
         _SPEC_PHASES[key] = tuple(phases)
 
-#: Set by ``languages._framework.treesitter`` at import so the registry can ask
-#: for specs it has not seen yet. A callback rather than an import keeps the
-#: dependency one-directional: both sides import this module, neither imports
-#: the other.
 _PUBLISH: Callable[[], None] | None = None
 
 
@@ -56,18 +56,14 @@ def registered_spec_phase_labels(spec_name: str) -> tuple[str, ...] | None:
     if labels is None and _PUBLISH is not None:
         try:
             _PUBLISH()
-        except Exception:  # pragma: no cover - a broken publisher must not
-            pass  # break capability reporting
+        except Exception as exc:  # pragma: no cover - a broken publisher must not
+            log_best_effort_failure(
+                logger, "publish tree-sitter spec phase labels", exc
+            )
         labels = _SPEC_PHASES.get(key)
     return labels
 
 
-#: ``(usable, detail)`` for the tree-sitter extras, pushed by the package after
-#: its real import attempt. ``detail`` is the failure reason for a *broken*
-#: install (findable but unimportable) and ``None`` when the extras are merely
-#: absent, so reporting can say "installed but unusable" instead of asking for
-#: an install that already happened. ``None`` means the package has not been
-#: imported, so nothing has asked the only authority that can answer.
 _TREESITTER_EXTRAS: tuple[bool, str | None] | None = None
 
 

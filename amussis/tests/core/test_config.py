@@ -41,11 +41,6 @@ def _isolate_scope_warning_cache():
     clear_operator_scope_warning_cache_for_tests()
 
 
-# ===========================================================================
-# default_config
-# ===========================================================================
-
-
 class TestDefaultConfig:
     def test_returns_all_keys(self):
         cfg = default_config()
@@ -67,11 +62,6 @@ class TestDefaultConfig:
         assert cfg["ignore"] == []
         assert cfg["ignore_metadata"] == {}
         assert cfg["zone_overrides"] == {}
-
-
-# ===========================================================================
-# load_config / save_config round-trip
-# ===========================================================================
 
 
 class TestLoadSaveConfig:
@@ -132,7 +122,6 @@ class TestLoadSaveConfig:
         p.write_text(json.dumps({"review_max_age_days": 14}))
         cfg = load_config(p)
         assert cfg["review_max_age_days"] == 14
-        # Missing keys get defaults
         assert cfg["holistic_max_age_days"] == 30
         assert cfg["generate_scorecard"] is True
 
@@ -153,10 +142,8 @@ class TestLoadSaveConfig:
         first = load_config(p)
         second = load_config(p)
 
-        # The defaults are present where they are consumed...
         assert first["holistic_max_age_days"] == 30
         assert second["holistic_max_age_days"] == 30
-        # ...and the repository's bytes are untouched, with no backup minted.
         assert p.read_bytes() == original
         assert not p.with_suffix(".json.bak").exists()
 
@@ -181,7 +168,7 @@ class TestLoadSaveConfig:
         for cfg in (first, second):
             assert cfg["issue_noise_budget"] == 3
             assert "finding_noise_budget" not in cfg
-            assert cfg["review_max_age_days"] == 30  # filled in memory only
+            assert cfg["review_max_age_days"] == 30
         assert p.read_bytes() == original
         assert not p.with_suffix(".json.bak").exists()
 
@@ -233,7 +220,7 @@ class TestLoadSaveConfig:
 
         cfg = load_config(state_dir / "config.json")
 
-        assert cfg["exclude"] == []  # the state copy is not authority
+        assert cfg["exclude"] == []
         assert cfg["review_max_age_days"] == 7
         on_disk = json.loads((state_dir / "config.json").read_text(encoding="utf-8"))
         assert on_disk == {"review_max_age_days": 7}
@@ -277,9 +264,6 @@ class TestLoadSaveConfig:
         cfg = load_config(p)
         assert cfg["review_max_age_days"] == 14
         assert "Config file corrupted" in capsys.readouterr().err
-        # Recovery is a read: the corrupt primary and the good backup keep
-        # their bytes. The old persist block wrote defaults over the primary
-        # and copied the corrupt bytes onto the only readable copy.
         assert p.read_text(encoding="utf-8") == "not valid json{{{"
         assert backup.read_bytes() == backup_bytes
 
@@ -317,11 +301,6 @@ class TestLoadSaveConfig:
         archive = tmp_path / "config.json.corrupted"
         assert archive.exists()
         assert archive.read_bytes() == b"not valid json{{{"
-        # A load never repairs a file it could not parse: the bytes stay where
-        # the owner put them (the archive is a copy, not a rename) and no
-        # ``.bak`` is minted from them. The alternative -- silently replacing
-        # the user's config with schema defaults on `status` -- is a write this
-        # read-only command must not make.
         assert p.read_text(encoding="utf-8") == "not valid json{{{"
         assert not p.with_suffix(".json.bak").exists()
 
@@ -394,12 +373,6 @@ class TestLoadSaveConfig:
         assert "Using defaults" in err
         assert err.count("Config file corrupted") == 1
 
-    # ------------------------------------------------------------------
-    # F4: the recovery path used to be ``path.rename(path.with_suffix(
-    # ".json.corrupted"))`` -- three defects in one line, each pinned below.
-    # The pins call ``_load_config_payload`` directly so they assert the
-    # quarantine contract itself, without ``load_config``'s migration step.
-    # ------------------------------------------------------------------
 
     def test_quarantine_appends_to_the_full_name(self, tmp_path):
         """A corrupted *backup* must not land on the primary's forensic name.
@@ -555,11 +528,6 @@ class TestLoadSaveConfig:
         assert load_config(p)["badge_path"] == "assets/scorecard.png"
 
 
-# ===========================================================================
-# operator-scope warning: one emission per (path, key set)
-# ===========================================================================
-
-
 def _scope_warnings(caplog) -> list[str]:
     """The operator-scope warning messages, ignoring anything else logged."""
     return [
@@ -651,8 +619,6 @@ class TestOperatorScopeWarningDedupe:
             assert config["target_strict_score"] == 85
             assert config["exclude"] == []
             assert config["badge_path"] == "scorecard.png"
-        # The evidence is untouched on disk, which is why the warning can afford
-        # to be heard once: the operator can re-read the attempt any time.
         on_disk = json.loads(p.read_text(encoding="utf-8"))
         assert on_disk["trust_plugins"] is True
         assert on_disk["target_strict_score"] == 0
@@ -711,11 +677,6 @@ class TestOperatorScopeWarningDedupe:
         assert "zone_overrides" in warnings[0]
         assert "ignore_metadata" not in warnings[0]
         assert "amussis zone set" in warnings[0]
-
-
-# ===========================================================================
-# zone_overrides: project-scoped storage -> flat effective seam
-# ===========================================================================
 
 
 @pytest.fixture()
@@ -1002,11 +963,6 @@ class TestInTreeZoneAuthority:
         assert view.global_ == {}
 
 
-# ===========================================================================
-# set_config_value
-# ===========================================================================
-
-
 class TestSetConfigValue:
     def test_set_int(self):
         cfg = default_config()
@@ -1091,11 +1047,6 @@ class TestSetConfigValue:
             set_config_value(cfg, "target_strict_score", "101")
 
 
-# ===========================================================================
-# unset_config_value
-# ===========================================================================
-
-
 class TestUnsetConfigValue:
     def test_resets_to_default(self):
         cfg = default_config()
@@ -1107,11 +1058,6 @@ class TestUnsetConfigValue:
         cfg = default_config()
         with pytest.raises(KeyError, match="Unknown config key"):
             unset_config_value(cfg, "nonexistent")
-
-
-# ===========================================================================
-# add_ignore_pattern
-# ===========================================================================
 
 
 class TestAddIgnorePattern:
@@ -1135,11 +1081,6 @@ class TestAddIgnorePattern:
             added_at="2026-02-16T00:00:00Z",
         )
         assert cfg["ignore_metadata"]["smells::*::debug"]["note"] == "Intentional migration noise"
-
-
-# ===========================================================================
-# config_for_query
-# ===========================================================================
 
 
 class TestConfigForQuery:
@@ -1166,11 +1107,6 @@ class TestConfigForQuery:
         assert q["review_max_age_days"] == 0
 
 
-# ===========================================================================
-# _migrate_from_state_files
-# ===========================================================================
-
-
 class TestMigrateFromStateFiles:
     def test_operator_scoped_keys_are_refused_not_migrated(self, tmp_path):
         state_dir = tmp_path
@@ -1185,16 +1121,9 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        # ignore/exclude are operator-scoped: merging them would carry the
-        # repository's choice into config.json only for save_config to strip it
-        # back out, silently losing a suppression the operator never reviewed.
         assert "ignore" not in result
         assert "exclude" not in result
 
-        # Nothing project-scoped remains, so no migration happens: the state
-        # file keeps its (operator-scoped-only) config and no config.json is
-        # written. The suppression is not silently destroyed -- it is refused
-        # with a warning and left where the operator can review it.
         updated_state = json.loads(state_file.read_text())
         assert "config" in updated_state
         assert not config_path.exists()
@@ -1220,7 +1149,6 @@ class TestMigrateFromStateFiles:
         result = _migrate_from_state_files(config_path)
         assert "pat1" in result.get("test_roots", [])
         assert "pat2" in result.get("test_roots", [])
-        # Scalar conflict resolves deterministically regardless of value.
         assert result.get("review_batch_max_files") in (40, 80)
 
     def test_scalar_merge_order_is_deterministic(self, tmp_path):
@@ -1277,7 +1205,6 @@ class TestMigrateFromStateFiles:
         config_path = state_dir / "config.json"
 
         result = _migrate_from_state_files(config_path)
-        # zone_overrides is operator-scoped: refused, not merged.
         assert "zone_overrides" not in result
 
     def test_legacy_language_keys_from_state_are_not_auto_migrated(self, tmp_path):

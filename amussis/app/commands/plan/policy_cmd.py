@@ -50,10 +50,6 @@ def _cmd_policy_list(_args: argparse.Namespace) -> None:
     print(colorize("  Project Policy Rules", "bold"))
     print()
     for i, rule in enumerate(rules, 1):
-        # The policy file is persisted input: a rule may not be a mapping and
-        # may have no "text", which ``load_policy_result`` does not reject (it
-        # only validates that ``rules`` is a list). Read it defensively so
-        # ``policy list`` shows the rule instead of raising KeyError.
         print(f"  {i}. {coerce_mapping(rule).get('text', '')}")
     print()
     print(colorize(
@@ -65,18 +61,11 @@ def _cmd_policy_list(_args: argparse.Namespace) -> None:
 def _cmd_policy_remove(args: argparse.Namespace) -> None:
     index = getattr(args, "rule_index", None)
     if index is None:
-        # The subparser takes the rule number as a POSITIONAL argument, so
-        # this branch is unreachable from the CLI (argparse refuses the
-        # invocation first).  It stays for programmatic callers, and the
-        # message names the argument that actually exists instead of a flag
-        # the command never had.
         raise UsageError("rule number is required for remove.")
     result = load_policy_result()
     policy = result.policy
     removed = remove_rule(policy, index)
     if removed is None:
-        # A bad index on a malformed file must refuse with empty stdout —
-        # keep the load diagnostic inside the refusal instead of printing it.
         suffix = ""
         if not getattr(result, "ok", True):
             detail = getattr(result, "message", "") or "unknown error"

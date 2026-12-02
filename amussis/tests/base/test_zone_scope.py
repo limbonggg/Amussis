@@ -56,11 +56,6 @@ def _symlink_loop(tmp_path: Path) -> Path:
     return first
 
 
-# ===========================================================================
-# identity
-# ===========================================================================
-
-
 class TestCanonicalProjectKey:
     def test_resolves_dotdot_aliases_to_one_identity(self, projects):
         current, _other = projects
@@ -81,11 +76,6 @@ class TestCanonicalProjectKey:
         except (OSError, NotImplementedError):  # pragma: no cover - Windows ACLs
             pytest.skip("symlinks unavailable on this platform")
         assert canonical_project_key(link) == canonical_project_key(current)
-
-
-# ===========================================================================
-# reads
-# ===========================================================================
 
 
 class TestReadZoneOverrides:
@@ -113,7 +103,6 @@ class TestReadZoneOverrides:
         assert view.project == {}
         assert view.effective == raw
         assert view.malformed == {}
-        # Same document from the other checkout: still the same global answer.
         assert read_zone_overrides(raw, project_root=other).effective == raw
 
     def test_v2_project_entry_shadows_global_for_current_root(self, projects):
@@ -375,11 +364,6 @@ class TestReadZoneOverrides:
         }
 
 
-# ===========================================================================
-# writes
-# ===========================================================================
-
-
 class TestWriteZoneOverride:
     def test_legacy_document_is_normalised_without_rebinding(self, projects):
         current, _other = projects
@@ -571,11 +555,6 @@ class TestWriteZoneOverride:
             write_zone_override(None, key, zone, project_root=current)
 
 
-# ===========================================================================
-# removals
-# ===========================================================================
-
-
 class TestRemoveZoneOverride:
     def test_removing_project_entry_reveals_global(self, projects):
         current, _other = projects
@@ -667,7 +646,6 @@ class TestRemoveZoneOverride:
         assert removal.removed_global == "vendor"
         assert removal.remaining_global is None
         assert removal.document["global"] == {"src/b.py": "test"}
-        # The project's own shadow is a separate decision and stays.
         assert removal.document["projects"][canonical_project_key(current)] == {
             "src/a.py": "generated"
         }
@@ -744,11 +722,6 @@ class TestRemoveZoneOverride:
         assert removal.removed_global == "vendor"
         assert removal.document["global"] == {}
         assert removal.document["projects"] == {}
-
-
-# ===========================================================================
-# adopt
-# ===========================================================================
 
 
 class TestAdoptZoneOverride:
@@ -838,11 +811,6 @@ class TestAdoptZoneOverride:
             "src/a.py": "vendor",
         }
         assert document["global"] == {}
-
-
-# ===========================================================================
-# empty predicate and view contract
-# ===========================================================================
 
 
 class TestZoneOverridesEmpty:

@@ -22,9 +22,6 @@ from amussis.engine._plan.schema import (
     validate_plan,
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _plan_with_queue(*ids: str) -> dict:
     plan = empty_plan()
@@ -46,10 +43,6 @@ def _state_with_issues(*ids: str, status: str = "open") -> dict:
         }
     return {"issues": issues, "scan_count": 5}
 
-
-# ---------------------------------------------------------------------------
-# skip_items
-# ---------------------------------------------------------------------------
 
 def test_skip_temporary():
     plan = _plan_with_queue("a", "b", "c")
@@ -149,16 +142,12 @@ def test_skip_clears_focus_when_focused_cluster_has_no_queue_members():
     assert plan["active_cluster"] is None
 
 
-# ---------------------------------------------------------------------------
-# unskip_items
-# ---------------------------------------------------------------------------
-
 def test_unskip_temporary():
     plan = _plan_with_queue("a", "b", "c")
     skip_items(plan, ["b"], kind="temporary")
     count, need_reopen, protected = unskip_items(plan, ["b"])
     assert count == 1
-    assert need_reopen == ["b"]  # temporary skips now set state to deferred, so need reopen
+    assert need_reopen == ["b"]
     assert protected == []
     assert "b" in plan["queue_order"]
     assert "b" not in plan["skipped"]
@@ -223,16 +212,11 @@ def test_unskip_nonexistent():
     assert protected == []
 
 
-# ---------------------------------------------------------------------------
-# resurface_stale_skips
-# ---------------------------------------------------------------------------
-
 def test_resurface_stale_skips():
     plan = _plan_with_queue()
     skip_items(plan, ["a", "b"], kind="temporary", review_after=3, scan_count=5)
     skip_items(plan, ["c"], kind="temporary", review_after=10, scan_count=5)
 
-    # At scan 8 (5+3): a and b should resurface, c should not
     resurfaced = resurface_stale_skips(plan, 8)
     assert set(resurfaced) == {"a", "b"}
     assert "a" in plan["queue_order"]
@@ -242,7 +226,7 @@ def test_resurface_stale_skips():
 
 def test_resurface_no_review_after_stays():
     plan = _plan_with_queue()
-    skip_items(plan, ["a"], kind="temporary")  # review_after=None
+    skip_items(plan, ["a"], kind="temporary")
     resurfaced = resurface_stale_skips(plan, 100)
     assert resurfaced == []
     assert "a" in plan["skipped"]
@@ -255,10 +239,6 @@ def test_resurface_permanent_never_resurfaces():
     assert resurfaced == []
     assert "a" in plan["skipped"]
 
-
-# ---------------------------------------------------------------------------
-# purge_ids cleans skipped
-# ---------------------------------------------------------------------------
 
 def test_move_clears_skipped():
     plan = _plan_with_queue("a", "b", "c")
@@ -280,10 +260,6 @@ def test_purge_ids_cleans_skipped():
     assert "b" not in plan["skipped"]
 
 
-# ---------------------------------------------------------------------------
-# Migration: deferred → skipped
-# ---------------------------------------------------------------------------
-
 def test_migration_deferred_to_skipped():
     plan = empty_plan()
     plan["deferred"] = ["x", "y"]
@@ -301,14 +277,9 @@ def test_migration_deferred_does_not_overwrite_existing():
     plan["deferred"] = ["x"]
     plan["skipped"] = {"x": {"issue_id": "x", "kind": "permanent", "note": "existing"}}
     ensure_plan_defaults(plan)
-    # x was already in skipped, should keep existing entry
     assert plan["skipped"]["x"]["kind"] == "permanent"
     assert plan["deferred"] == []
 
-
-# ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
 
 def test_validate_no_overlap_queue_skipped():
     plan = empty_plan()
@@ -341,14 +312,9 @@ def test_validate_skip_entry_missing_kind():
         assert "missing required key 'kind'" in str(exc)
 
 
-# ---------------------------------------------------------------------------
-# Reconcile: superseded items in skipped
-# ---------------------------------------------------------------------------
-
 def test_reconcile_supersedes_skipped_items():
     plan = _plan_with_queue()
     skip_items(plan, ["gone"], kind="temporary")
-    # State where "gone" no longer exists
     state = _state_with_issues("alive")
 
     result = reconcile_plan_after_scan(plan, state)
@@ -361,7 +327,7 @@ def test_reconcile_resurfaced():
     plan = _plan_with_queue()
     skip_items(plan, ["a"], kind="temporary", review_after=2, scan_count=3)
     state = _state_with_issues("a")
-    state["scan_count"] = 5  # 3+2 = 5, should resurface
+    state["scan_count"] = 5
 
     result = reconcile_plan_after_scan(plan, state)
     assert "a" in result.resurfaced
@@ -369,39 +335,30 @@ def test_reconcile_resurfaced():
     assert "a" not in plan["skipped"]
 
 
-# ---------------------------------------------------------------------------
-# Full roundtrip
-# ---------------------------------------------------------------------------
-
 def test_skip_and_unskip_roundtrip():
     plan = _plan_with_queue("a", "b", "c")
 
-    # Skip temporary
     skip_items(plan, ["a"], kind="temporary", reason="later")
     assert "a" not in plan["queue_order"]
     assert plan["skipped"]["a"]["kind"] == "temporary"
 
-    # Skip permanent
     skip_items(plan, ["b"], kind="permanent", note="won't fix", attestation="attest")
     assert "b" not in plan["queue_order"]
     assert plan["skipped"]["b"]["kind"] == "permanent"
 
-    # Skip false positive
     skip_items(plan, ["c"], kind="false_positive", attestation="attest")
     assert plan["queue_order"] == []
     assert len(plan["skipped"]) == 3
 
-    # Unskip all — b is protected (permanent with note), c is not (fp without note)
     count, need_reopen, protected = unskip_items(plan, ["a", "b", "c"])
-    assert count == 2  # a (temporary) + c (fp without note)
-    assert set(need_reopen) == {"a", "c"}  # temporary skips now need reopen too (deferred→open)
+    assert count == 2
+    assert set(need_reopen) == {"a", "c"}
     assert protected == ["b"]
     assert "a" in plan["queue_order"]
-    assert "b" not in plan["queue_order"]  # protected
+    assert "b" not in plan["queue_order"]
     assert "c" in plan["queue_order"]
-    assert "b" in plan["skipped"]  # stayed
+    assert "b" in plan["skipped"]
 
-    # Force unskip to get b too
     count2, need_reopen2, protected2 = unskip_items(plan, ["b"], include_protected=True)
     assert count2 == 1
     assert need_reopen2 == ["b"]
@@ -409,10 +366,6 @@ def test_skip_and_unskip_roundtrip():
     assert "b" in plan["queue_order"]
     assert plan["skipped"] == {}
 
-
-# ---------------------------------------------------------------------------
-# purge_ids clears override cluster ref
-# ---------------------------------------------------------------------------
 
 def test_purge_ids_clears_override_cluster_ref():
     """purge_ids should clear the cluster field from overrides."""
@@ -425,7 +378,6 @@ def test_purge_ids_clears_override_cluster_ref():
 
     purged = purge_ids(plan, ["a"])
     assert purged == 1
-    # Override still exists (notes kept for history) but cluster cleared
     assert plan["overrides"]["a"]["cluster"] is None
 
 
@@ -490,10 +442,6 @@ def test_cluster_remove_survives_normalization_before_its_log_is_appended():
     assert plan["clusters"]["my-cluster"]["issue_ids"] == []
 
 
-# ---------------------------------------------------------------------------
-# append_log_entry
-# ---------------------------------------------------------------------------
-
 def test_append_log_entry_basic():
     plan = empty_plan()
     append_log_entry(plan, "done", issue_ids=["a", "b"], actor="user", note="test note")
@@ -519,7 +467,6 @@ def test_append_log_entry_caps_at_default(monkeypatch):
 
     log = plan["execution_log"]
     assert len(log) == cap
-    # Oldest entries should have been dropped
     assert log[0]["issue_ids"] == ["10"]
     assert log[-1]["issue_ids"] == [str(cap + 9)]
 

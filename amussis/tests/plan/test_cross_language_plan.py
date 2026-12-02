@@ -190,8 +190,6 @@ class TestCrossLanguagePlanReconcile:
             },
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PYTHON_ID],
         )
-        # The TypeScript id is alive in state-typescript.json; a Python scan
-        # must not move it to plan["superseded"] nor drop it from the queue.
         assert TYPESCRIPT_ID not in reconciled["superseded"]
         assert TYPESCRIPT_ID in reconciled["queue_order"]
 
@@ -212,7 +210,6 @@ class TestCrossLanguagePlanReconcile:
             },
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PYTHON_ID],
         )
-        # The dead id exists in no language state, so it is genuinely gone.
         assert DEAD_ID in reconciled["superseded"]
         assert DEAD_ID not in reconciled["queue_order"]
 
@@ -237,8 +234,6 @@ class TestCrossLanguagePlanReconcile:
                 "epic/dead": _epic_cluster("epic/dead", [DEAD_ID]),
             },
         )
-        # Cross-language membership survives; an epic whose members exist in
-        # no language state is still cleaned up.
         assert reconciled["clusters"]["epic/auth"]["issue_ids"] == [
             TYPESCRIPT_ID,
             PYTHON_ID,
@@ -261,19 +256,13 @@ class TestCrossLanguagePlanReconcile:
             sibling_documents={"typescript": "{ this is not json"},
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PY_RESOLVED_ID, PYTHON_ID],
         )
-        # Fail closed: the unreadable sibling may own any id absent from the
-        # scanned state, so neither the TypeScript id nor the dead id may be
-        # superseded this scan.
         assert TYPESCRIPT_ID not in reconciled["superseded"]
         assert TYPESCRIPT_ID in reconciled["queue_order"]
         assert DEAD_ID not in reconciled["superseded"]
         assert DEAD_ID in reconciled["queue_order"]
-        # Reconciliation of ids the scanned state owns continues: the Python
-        # id resolved in this state is still superseded as nonactionable.
         assert PY_RESOLVED_ID in reconciled["superseded"]
         assert PY_RESOLVED_ID not in reconciled["queue_order"]
         assert PYTHON_ID in reconciled["queue_order"]
-        # The failure is reported, not silent.
         warnings = [
             record.getMessage()
             for record in caplog.records
@@ -290,8 +279,6 @@ class TestCrossLanguagePlanReconcile:
             sibling_documents={"typescript": {"version": 3}},
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PYTHON_ID],
         )
-        # A sibling document with no issue mapping at all is malformed, not an
-        # empty state: it may own any id the scanned state lacks.
         assert TYPESCRIPT_ID not in reconciled["superseded"]
         assert TYPESCRIPT_ID in reconciled["queue_order"]
         assert DEAD_ID not in reconciled["superseded"]
@@ -314,8 +301,6 @@ class TestCrossLanguagePlanReconcile:
             },
             queue_ids=[TYPESCRIPT_ID, DEAD_ID, PYTHON_ID],
         )
-        # A valid state with an empty issue mapping is readable: it owns no
-        # id, so ids absent from every state are still superseded.
         assert TYPESCRIPT_ID in reconciled["superseded"]
         assert DEAD_ID in reconciled["superseded"]
         assert PYTHON_ID in reconciled["queue_order"]
@@ -347,11 +332,8 @@ class TestCrossLanguageForceRescanReviewQueue:
             },
             queue_ids=[REVIEW_TS_ID, REVIEW_DEAD_ID, PYTHON_ID],
         )
-        # The TypeScript review id is alive in state-typescript.json; even the
-        # force-rescan boundary reconcile must keep its queue placement.
         assert REVIEW_TS_ID in reconciled["queue_order"]
         assert REVIEW_TS_ID not in reconciled["superseded"]
-        # A review id no readable language state knows is genuinely stale.
         assert REVIEW_DEAD_ID not in reconciled["queue_order"]
         assert REVIEW_DEAD_ID in reconciled["superseded"]
 
@@ -365,8 +347,6 @@ class TestCrossLanguageForceRescanReviewQueue:
             sibling_documents={"typescript": "{ this is not json"},
             queue_ids=[REVIEW_TS_ID, REVIEW_DEAD_ID, PYTHON_ID],
         )
-        # Fail closed: the unreadable sibling may own either id, so the
-        # force-rescan queue prune keeps both.
         assert REVIEW_TS_ID in reconciled["queue_order"]
         assert REVIEW_DEAD_ID in reconciled["queue_order"]
         assert REVIEW_TS_ID not in reconciled["superseded"]
@@ -402,8 +382,6 @@ class TestCrossLanguageTombstoneSkips:
                 TYPESCRIPT_ID: _tombstone(TYPESCRIPT_ID, file="src/auth/session.ts")
             },
         )
-        # The deliberate disposition survives the non-owner-language scan and
-        # the now-stale tombstone is cleared, permitting owner-language re-entry.
         assert reconciled["skipped"][TYPESCRIPT_ID]["kind"] == "false_positive"
         assert TYPESCRIPT_ID not in reconciled["superseded"]
 
@@ -420,8 +398,6 @@ class TestCrossLanguageTombstoneSkips:
                 TYPESCRIPT_ID: _tombstone(TYPESCRIPT_ID, file="src/auth/session.ts")
             },
         )
-        # Fail closed: ownership is uncertain, so the tombstone may not eat
-        # the durable skip this scan either.
         assert reconciled["skipped"][TYPESCRIPT_ID]["kind"] == "false_positive"
         assert TYPESCRIPT_ID not in reconciled["superseded"]
 
@@ -444,7 +420,5 @@ class TestCrossLanguageTombstoneSkips:
             skipped={DEAD_ID: _durable_skip(DEAD_ID)},
             superseded={DEAD_ID: _tombstone(DEAD_ID, file="src/removed_module.py")},
         )
-        # An id dead in every readable state still follows existing tombstone
-        # cleanup: the skip is eaten and the tombstone remains until TTL.
         assert DEAD_ID not in reconciled["skipped"]
         assert DEAD_ID in reconciled["superseded"]

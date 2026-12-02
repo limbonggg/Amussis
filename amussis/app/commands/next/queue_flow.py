@@ -301,10 +301,6 @@ def _render_terminal_queue_view(
         opts.explain,
         snapshot=explain_snapshot,
         plan=plan_for_queue,
-        # With a cluster filter the view's population is the cluster, which
-        # ``queue["total"]`` already counts; ``display_total`` falls back to the
-        # whole queue when no persisted focus is set, which would print a
-        # fabricated "5 of 9" above a five-item drill-in.
         available_total=(
             None
             if cluster_filter
@@ -418,10 +414,6 @@ def _apply_queue_view_transforms(
     ):
         visible = collapse_clusters(visible, plan_for_queue)
 
-    # ``total`` is the post-filter, pre-truncation queue size: the number
-    # ``status`` reports and the JSON consumer compares against.  It must not
-    # become the page size, or ``next --count 1 --format json`` would claim a
-    # five-item queue has one item while the terminal says "1 of 5".
     queue["total"] = len(visible)
     if opts.count:
         visible = visible[: opts.count]

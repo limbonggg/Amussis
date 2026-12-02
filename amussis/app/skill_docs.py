@@ -8,11 +8,6 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 
-# Bump this integer whenever a bundled overlay doc (docs/*.md, mirrored into
-# amussis/data/global/ by `make sync-docs`) changes in a way agents should
-# pick up (new commands, changed workflows, removed sections, corrected rules).
-# `setup`/`update-skill` skip an install already stamped at this value, so an
-# unbumped overlay edit ships to nobody.
 SKILL_VERSION = 21
 
 SKILL_VERSION_RE = re.compile(r"<!--\s*amussis-skill-version:\s*(\d+)\s*-->")
@@ -21,7 +16,6 @@ SKILL_OVERLAY_RE = re.compile(r"<!--\s*amussis-overlay:\s*(\w+)\s*-->")
 SKILL_BEGIN = "<!-- amussis-begin -->"
 SKILL_END = "<!-- amussis-end -->"
 
-# Locations where the skill doc might be installed, relative to project root.
 SKILL_SEARCH_PATHS = (
     ".factory/skills/amussis/SKILL.md",
     ".agents/skills/amussis/SKILL.md",
@@ -35,12 +29,9 @@ SKILL_SEARCH_PATHS = (
     ".github/copilot-instructions.md",
 )
 
-# Interface name → (target file, overlay filename, dedicated).
-# Dedicated files are overwritten entirely; shared files get section replacement.
 SKILL_TARGETS: dict[str, tuple[str, str, bool]] = {
     "amp": (".agents/skills/amussis/SKILL.md", "AMP", True),
     "claude": (".claude/skills/amussis/SKILL.md", "CLAUDE", True),
-    # OpenCode support added with thanks to @H3xKatana.
     "opencode": (".opencode/skills/amussis/SKILL.md", "OPENCODE", True),
     "qwen": (".qwen/skills/amussis/SKILL.md", "QWEN", True),
     "codex": (".agents/skills/amussis/SKILL.md", "CODEX", True),
@@ -53,21 +44,6 @@ SKILL_TARGETS: dict[str, tuple[str, str, bool]] = {
     "hermes": ("AGENTS.md", "HERMES", False),
 }
 
-# Global (user-level) skill install targets.
-# Single source of truth — setup/cmd.py imports this.
-# interface -> (path relative to ~/, overlay name, tool config dir to check, dedicated)
-#
-# Verified against official docs (2026-03-22):
-#   claude:   code.claude.com/docs/en/skills
-#   codex:    developers.openai.com/codex/guides/agents-md
-#   gemini:   geminicli.com/docs/cli/skills/
-#   amp:      ampcode.com/news/agent-skills
-#   opencode: opencode.ai/docs/skills/
-#   qwen:     qwenlm.github.io/qwen-code-docs/en/users/features/skills/
-#   rovodev:  support.atlassian.com/rovo/docs/extend-rovo-dev-cli-with-agent-skills/
-#
-# Cursor is excluded — global rules are UI-only (cursor.com/docs/rules).
-# Copilot personal skills: docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills
 GLOBAL_TARGETS: dict[str, tuple[str, str, str, bool]] = {
     "claude": (".claude/skills/amussis/SKILL.md", "CLAUDE", ".claude", True),
     "codex": (".codex/AGENTS.md", "CODEX", ".codex", False),
@@ -163,7 +139,6 @@ def find_any_global_install() -> bool:
 
 def check_skill_version() -> str | None:
     """Return a warning if installed skill doc is outdated."""
-    # Per-project takes precedence (it's what the tool loads in-project).
     install = find_installed_skill()
     if install:
         if not install.stale:
@@ -173,7 +148,6 @@ def check_skill_version() -> str | None:
             f"(v{install.version}, current v{SKILL_VERSION}). "
             "Run: amussis update-skill"
         )
-    # Check global installs.
     stale_globals = find_stale_global_installs()
     if stale_globals:
         return (

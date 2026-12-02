@@ -24,7 +24,7 @@ because it appears in prose; match it to a row here.
 
 | Mechanism | Command | What it actually enforces | Where |
 | --- | --- | --- | --- |
-| import-linter | `make arch` | **One** contract: `app`, `base`, `engine`, `intelligence`, `languages` may not import `amussis.tests` | `.github/importlinter.ini` |
+| import-linter | `make arch` | **Three** contracts: runtime may not import `amussis.tests`; `engine` may not import `app`; `intelligence` may not import `app` | `.github/importlinter.ini` |
 | arch boundary ratchets | `make tests` (the file is in `pyproject.toml` `testpaths`) | the 7-layer model: no cross-layer runtime cycles, cycle budgets, ≤27 runtime upward edges, per-layer root-edge budgets, entry points pinned at L6 | `tools/arch/test_arch_boundaries.py` |
 | facade ratchet | `make tests` (`test_facade_bypass_ratchet`) | private packages are reachable only through their facades, with a baseline that may only shrink | `tools/arch/facade_lint.py`, `facade_baseline.json` |
 | targeted AST boundary tests | `make tests` | **zero tolerance** (no budget) for two specific directions: `engine/detectors/` never imports `amussis.languages`, and `engine/planning/` never imports `amussis.engine._plan` | `amussis/tests/lang/common/test_import_boundaries.py`, `amussis/tests/engine/test_planning_public_contract_direct.py` |
@@ -33,10 +33,10 @@ The layer model itself is defined in code, not in this file:
 `arch_graph.layer_of()` in `tools/arch/arch_graph.py`.
 If this document and that function disagree, **that function wins**.
 
-`make arch` is the weakest of the four. It sees one edge direction
-(runtime → tests). Layering, cycles, facades and the two zero-tolerance
-directions are held by pytest, which is why they run on every pull request
-through `make tests`.
+`make arch` is necessary but not sufficient: it enforces three explicit
+import prohibitions, not the seven-layer model, cycle budgets or facades.
+Those and the two zero-tolerance directions are held by pytest through
+`make tests`.
 
 ---
 
@@ -108,13 +108,14 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 
 ---
 
-## 3. Budgeted exceptions (measured, not aspirational)
+## 3. Budgeted exceptions and measured graph state
 
-`python tools/arch/arch_graph.py --scope runtime` prints
-this table. Measured state: **27** runtime upward edges, **0** cross-layer
-runtime SCCs, 4 runtime SCCs holding 13 modules (largest 6).
+`python tools/arch/arch_graph.py --scope runtime` prints the measurements;
+budgets are ceilings, not required counts. Current measurements: **24**
+runtime upward edges against the **27** ceiling, **0** cross-layer runtime
+SCCs, and 4 runtime SCCs holding 13 modules (largest 6).
 
-| Target | Edges | Why it exists |
+| Target | Ceiling | Why the direction is allowed |
 | --- | --- | --- |
 | `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
 | `engine.hook_registry` | 3 | detectors need language hooks; the registry is the documented seam |
@@ -126,13 +127,13 @@ runtime SCCs, 4 runtime SCCs holding 13 modules (largest 6).
 
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
-pinned **ceilings**; today's measured count equals each ceiling, so the table
-below is also the current measurement:
+pinned **ceilings**. Measured counts equal those ceilings; L6-to-root and
+root-to-root edges are deliberately unbudgeted.
 
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 13 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 13 | 56 | 3 |
+| measured now | 1 | 10 | 13 | 7 | 13 | 62 | 4 |
 
 L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
 the app layer wiring state is the designed direction, and budgeting it would
@@ -140,13 +141,18 @@ make every new command a policy edit. `"root"` is in
 `UNBUDGETED_ROOT_SOURCES` for the same reason — a shim importing a shim is not a
 layering decision.
 
-Cycles: a large **annotation-only** cycle remains in the static graph — 34
-modules across `engine`/`languages`/`base`/root, `TYPE_CHECKING` imports only,
-so nothing executes. The budget is 35
-(`MAX_STATIC_CROSS_LAYER_MODULES`), raised once deliberately to buy a lazily
-imported tree-sitter lookup in `generic_support.capabilities`. Removing the
-cycle needs the deferred domain relocation, not a type guard. At runtime the
-cross-layer cycle count is **0**.
+Cycles: a large **annotation-only** cycle remains in the static graph —
+`TYPE_CHECKING` imports only, so nothing executes. At runtime the cross-layer
+cycle count is **0**. The budget is 36
+(`MAX_STATIC_CROSS_LAYER_MODULES`). It measures **module count** inside the
+cycle, not coupling strength: it was raised once to buy a lazily imported
+tree-sitter lookup in `generic_support.capabilities`, and again to 36 when the
+scoring `state_integration` structural split spread the module's pre-existing
+in-cycle import edges across more nodes without adding a single new edge.
+Splitting an in-cycle module always inflates this metric; that is a known
+artifact, not new coupling. Actually shrinking it needs the deferred domain
+relocation (a dependency-direction refactor of the scoring layer), not file
+moves or type guards.
 
 ---
 
@@ -159,8 +165,8 @@ not real.
 
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
-| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 114 bypass pairs |
-| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 278 bypass pairs |
+| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
+| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 188 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
 `facade_lint.py --check` prints the current count beside each one and fails on
@@ -234,8 +240,11 @@ derived at import from `ZONE_POLICIES` via `zone_removes_findings`
 audit row name the same set — `production` alone removes nothing. Corruption
 quarantine has one owner too: `quarantine_copy` in
 `base/discovery/file_paths.py` (copy-not-rename, no-follow writes,
-collision-safe `.bak<N>` names), delegated to by the state, plan and config
-loaders.
+collision-safe `.bak<N>` names). The state and plan loaders delegate through
+`base/discovery/backup_rotation.py` (single-sourced rotation mechanics —
+parse guard, atomic backup write, fail-closed rotation — parameterized by
+predicate and label because L0 holds no product knowledge); the config
+loader uses the primitive directly.
 
 ### Guarantees
 
@@ -331,10 +340,11 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   Scoring computes lenient, strict and verified-strict modes from
   `_scoring/results/core.py` against policies registered in
   `_scoring/policy/core.py`.
-* **Persist, then reconcile.** `app/commands/scan/workflow.py` saves the raw
-  merge *before* plan reconciliation, so reopens and resolution evidence
-  survive even if reconciliation rewrites state. `reconcile_plan_post_scan`
-  then syncs queue, clusters, lifecycle phase and start scores.
+* **Persist, then reconcile.** `app/commands/scan/workflow_reporting.py` —
+  re-exported through `app/commands/scan/workflow.py` — saves the raw merge
+  *before* plan reconciliation, so reopens and resolution evidence survive
+  even if reconciliation rewrites state. `reconcile_plan_post_scan` then syncs
+  queue, clusters, lifecycle phase and start scores.
 * **Review.** `intelligence/review` builds packets and prompts; no LLM call
   happens in this package. Runner subprocesses live under
   `app/commands/review/runner_process_impl/`; imported issues re-enter through
@@ -357,9 +367,9 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
 | Claim in this file | Fails when stale because |
 | --- | --- |
 | layer membership per package | nothing checks this *document*. A new `engine/*` or `languages/*` package is classified automatically and its edges count against the budgets; a new **top-level** package is ROOT as a *source*, which no ratchet sees — placing it is a review-time obligation, and `test_entry_points_are_l6_and_root_still_means_unplaced` only pins `layer_of` |
-| 27 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
+| ≤27 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
 | facade budgets | `test_facade_bypass_ratchet` (`facade_lint.py --check`) |
-| runtime → tests is the only import-linter contract | `make arch` |
+| three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
 | 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |
 | `docs/*.md` are hand-authored sources bundled into `data/global/` | `amussis/tests/commands/test_bundled_sync.py` |

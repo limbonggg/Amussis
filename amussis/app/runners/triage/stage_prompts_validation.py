@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 from amussis.app.commands.plan.triage.stages.strategize import (
-    _GUIDANCE_FIELDS,
-    _MIN_EXECUTIVE_SUMMARY_LEN,
-    _MIN_GUIDANCE_LEN,
+    GUIDANCE_FIELDS,
+    MIN_EXECUTIVE_SUMMARY_LEN,
+    MIN_GUIDANCE_LEN,
 )
 
 _STAGES = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check")
 
-# The score/debt trend values the strategize gate accepts, in the order the
-# text lists them. They mirror inline sets inside ``_parse_briefing`` in
-# ``stages/strategize.py`` — that module exposes no shared constant for them,
-# so the duplication is real; the tests pin this whole requirements block to
-# the gate (the trend values are derived from the gate's own source, the
-# length minimums are imported from it), so the two cannot drift silently.
 _SCORE_TREND_VALUES = ("improving", "stable", "declining", "recovering")
 _DEBT_TREND_VALUES = ("growing", "stable", "shrinking")
 
@@ -25,8 +19,8 @@ def _validation_requirements(stage: str) -> str:
         return (
             "## Validation Requirements\n"
             "- Output must be valid JSON matching the StrategistBriefing schema\n"
-            f"- executive_summary must be {_MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
-            f"- {', '.join(_GUIDANCE_FIELDS)} must each be {_MIN_GUIDANCE_LEN}+ characters\n"
+            f"- executive_summary must be {MIN_EXECUTIVE_SUMMARY_LEN}+ characters\n"
+            f"- {', '.join(GUIDANCE_FIELDS)} must each be {MIN_GUIDANCE_LEN}+ characters\n"
             "- focus_dimensions must list at least 1 dimension\n"
             f"- score_trend must be one of: {', '.join(_SCORE_TREND_VALUES)}\n"
             f"- debt_trend must be one of: {', '.join(_DEBT_TREND_VALUES)}\n"

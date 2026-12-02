@@ -60,9 +60,6 @@ def _skip_entry(issue_id: str) -> dict:
         "skipped_at_scan": 0,
     }
 
-# ---------------------------------------------------------------------------
-# skip_items
-# ---------------------------------------------------------------------------
 
 def test_skip_items_readable_record_leaves_protected_id_alone() -> None:
     plan = _readable_plan()
@@ -77,12 +74,8 @@ def test_skip_items_corrupt_record_leaves_protected_id_alone() -> None:
 
     assert skip_items(plan, [PROTECTED], kind="temporary") == 0
     assert PROTECTED not in plan["skipped"]
-    # Nothing was touched at all: the id is still queued.
     assert PROTECTED in plan["queue_order"]
 
-# ---------------------------------------------------------------------------
-# unskip_items
-# ---------------------------------------------------------------------------
 
 def test_unskip_items_readable_record_keeps_protected_id_skipped() -> None:
     plan = _readable_plan()
@@ -105,15 +98,8 @@ def test_unskip_items_corrupt_record_keeps_protected_id_skipped() -> None:
     assert PROTECTED in plan["skipped"]
     assert PROTECTED not in plan["queue_order"]
 
-# ---------------------------------------------------------------------------
-# resurface_stale_skips
-# ---------------------------------------------------------------------------
 
 def test_resurface_stale_skips_readable_record_leaves_protected_id_alone() -> None:
-    # Cleanup already strips a readable record's protected skips before the
-    # loop, so the protected id's absence alone proves nothing. The unrelated
-    # stale skip makes this case meaningful: the readable gate must not
-    # over-block ids the record never named.
     plan = _readable_plan()
     plan["skipped"] = {
         PROTECTED: _skip_entry(PROTECTED),
@@ -132,14 +118,8 @@ def test_resurface_stale_skips_corrupt_record_leaves_protected_id_alone() -> Non
     assert PROTECTED in plan["skipped"]
     assert PROTECTED not in plan["queue_order"]
 
-# ---------------------------------------------------------------------------
-# backlog_items
-# ---------------------------------------------------------------------------
 
 def test_backlog_items_readable_record_leaves_protected_id_alone() -> None:
-    # Cleanup strips the readable record's protected skip first, so its
-    # absence is cleanup's doing, not the gate's. The unrelated id makes this
-    # meaningful: the readable gate must not over-block it.
     plan = _readable_plan()
     plan["skipped"] = {
         PROTECTED: _skip_entry(PROTECTED),
@@ -157,9 +137,6 @@ def test_backlog_items_corrupt_record_leaves_protected_id_alone() -> None:
     assert backlog_items(plan, [PROTECTED]) == []
     assert PROTECTED in plan["skipped"]
 
-# ---------------------------------------------------------------------------
-# queue.move_items
-# ---------------------------------------------------------------------------
 
 def test_move_items_readable_record_does_not_move_protected_id() -> None:
     plan = _readable_plan()
@@ -176,9 +153,6 @@ def test_move_items_corrupt_record_does_not_move_protected_id() -> None:
     assert plan["queue_order"] == ["z"]
     assert plan["promoted_ids"] == []
 
-# ---------------------------------------------------------------------------
-# cluster.add_to_cluster — only the queue_order append is gated
-# ---------------------------------------------------------------------------
 
 def test_add_to_cluster_readable_record_skips_queue_append_for_protected_id() -> None:
     plan = _readable_plan()
@@ -186,8 +160,6 @@ def test_add_to_cluster_readable_record_skips_queue_append_for_protected_id() ->
 
     add_to_cluster(plan, "manual/cleanup", [PROTECTED])
 
-    # Membership is the user's explicit request and stays unconditional; the
-    # derived queue entry and override ref are what protection holds back.
     assert PROTECTED in plan["clusters"]["manual/cleanup"]["issue_ids"]
     assert PROTECTED not in plan["queue_order"]
     assert PROTECTED not in plan["overrides"]
@@ -202,9 +174,6 @@ def test_add_to_cluster_corrupt_record_skips_queue_append_for_protected_id() -> 
     assert PROTECTED not in plan["queue_order"]
     assert PROTECTED not in plan["overrides"]
 
-# ---------------------------------------------------------------------------
-# cluster._upsert_cluster_override
-# ---------------------------------------------------------------------------
 
 def test_upsert_cluster_override_readable_record_skips_protected_id() -> None:
     plan = _readable_plan()
@@ -224,9 +193,6 @@ def test_upsert_cluster_override_corrupt_record_skips_protected_id() -> None:
 
     assert PROTECTED not in plan["overrides"]
 
-# ---------------------------------------------------------------------------
-# promoted_ids.add_promoted_ids
-# ---------------------------------------------------------------------------
 
 def test_add_promoted_ids_readable_record_skips_protected_id() -> None:
     plan = _readable_plan()
@@ -242,9 +208,6 @@ def test_add_promoted_ids_corrupt_record_skips_protected_id() -> None:
 
     assert plan["promoted_ids"] == []
 
-# ---------------------------------------------------------------------------
-# Over-approximation must not freeze unrelated work
-# ---------------------------------------------------------------------------
 
 def test_corrupt_record_still_writes_non_review_ids() -> None:
     plan = _corrupt_plan()
@@ -282,14 +245,8 @@ def test_corrupt_record_still_writes_non_review_ids() -> None:
     assert OTHER in plan["queue_order"]
     assert plan["overrides"][OTHER]["cluster"] == "manual/cleanup"
 
-# ---------------------------------------------------------------------------
-# The top-level marker is only visible through the strict state
-# ---------------------------------------------------------------------------
 
 def test_top_level_corruption_marker_also_gates_engine_writes() -> None:
-    # The loader writes this marker when ``epic_triage_meta`` was not an
-    # object. The lenient accessor cannot see it, so a site reading it would
-    # get an empty exclusion set and act on protected items.
     plan = _plan(epic_triage_meta_corrupt="list")
     assert protected_review_issue_ids(plan) == set()
 

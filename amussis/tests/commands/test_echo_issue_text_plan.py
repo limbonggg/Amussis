@@ -22,8 +22,6 @@ import amussis.app.commands.plan.triage.display.progress as progress_mod
 import amussis.app.commands.plan.triage.stages.rendering as stage_rendering_mod
 from amussis.base.output.terminal import safe_display
 
-# ESC [2J (clear screen), a colour code, BEL, a right-to-left override and an
-# embedded newline followed by a forged line: every class the sanitizer covers.
 _HOSTILE = "\x1b[2J\x1b[31mFAKE\x07\u202e\nFORGED"
 _CLEAN = safe_display(_HOSTILE, limit=0)
 _HOSTILE_FID = "review::FAKE" + _HOSTILE
@@ -93,11 +91,6 @@ def _stored(issue: dict) -> dict:
     return stored
 
 
-# ---------------------------------------------------------------------------
-# plan queue: collapsed-cluster banner (name, summary, command)
-# ---------------------------------------------------------------------------
-
-
 def _banner_item(**overrides) -> dict:
     item = {
         "id": "cluster::alpha",
@@ -158,11 +151,6 @@ def test_cluster_banner_canonical_output_byte_identical(monkeypatch, capsys) -> 
         ]
     ) + "\n"
     assert out == expected
-
-
-# ---------------------------------------------------------------------------
-# plan cluster show: one cluster member (id, file, summary, suggestion)
-# ---------------------------------------------------------------------------
 
 
 def test_cluster_member_sanitizes_id_file_summary_and_suggestion(monkeypatch, capsys) -> None:
@@ -253,11 +241,6 @@ def test_cluster_member_suggestion_cleans_before_200_cap(monkeypatch, capsys) ->
     assert "\x1b" not in line
 
 
-# ---------------------------------------------------------------------------
-# triage layout: dashboard header new-issue line (summary, dimension, id)
-# ---------------------------------------------------------------------------
-
-
 def _header_si(*, issue: dict, fid: str, new: set[str]) -> SimpleNamespace:
     return SimpleNamespace(
         review_issues={fid: issue},
@@ -316,11 +299,6 @@ def test_dashboard_header_no_new_issues_gate_unchanged(monkeypatch, capsys) -> N
     assert "Resolved since last triage: 1" in out
 
 
-# ---------------------------------------------------------------------------
-# triage layout: issues by dimension (dimension, summary, suggestion)
-# ---------------------------------------------------------------------------
-
-
 def test_issues_by_dimension_sanitizes_every_text_field(monkeypatch, capsys) -> None:
     monkeypatch.setattr(layout_mod, "colorize", _identity)
     issue = _hostile_issue()
@@ -364,11 +342,6 @@ def test_issues_by_dimension_suggestion_cleans_before_120_cap(monkeypatch, capsy
     )
     assert suggestion_line == "        \u2192 " + safe_display(suggestion, limit=0)[:120]
     assert "\x1b" not in suggestion_line
-
-
-# ---------------------------------------------------------------------------
-# triage layout: compact plan summary queue (summary, id fallback)
-# ---------------------------------------------------------------------------
 
 
 def test_show_plan_summary_sanitizes_queue_summary(monkeypatch, capsys) -> None:
@@ -417,11 +390,6 @@ def test_show_plan_summary_cleans_before_60_cap(monkeypatch, capsys) -> None:
     assert "\x1b" not in expected
 
 
-# ---------------------------------------------------------------------------
-# triage dashboard: unclustered issue list
-# ---------------------------------------------------------------------------
-
-
 def test_dashboard_unclustered_sanitizes_id_dimension_and_summary(monkeypatch, capsys) -> None:
     monkeypatch.setattr(dashboard_mod, "colorize", _identity)
     issue = _hostile_issue()
@@ -462,11 +430,6 @@ def test_dashboard_unclustered_counter_and_ten_item_cap_unchanged(monkeypatch, c
     assert "    ... and 1 more" in out
 
 
-# ---------------------------------------------------------------------------
-# triage dashboard: resolved-issue deltas
-# ---------------------------------------------------------------------------
-
-
 def test_resolved_deltas_sanitizes_id_dimension_and_summary(monkeypatch, capsys) -> None:
     monkeypatch.setattr(dashboard_mod, "colorize", _identity)
     issue = _hostile_issue()
@@ -497,11 +460,6 @@ def test_resolved_deltas_canonical_lines_byte_identical(monkeypatch, capsys) -> 
     lines = capsys.readouterr().out.splitlines()
     assert f"    [resolved] [{_CANONICAL_DIM}] {_CANONICAL_SUMMARY}" in lines
     assert f"      {_CANONICAL_FID}" in lines
-
-
-# ---------------------------------------------------------------------------
-# triage progress: unclustered issue list
-# ---------------------------------------------------------------------------
 
 
 def test_progress_unclustered_sanitizes_id_dimension_and_summary(monkeypatch, capsys) -> None:
@@ -540,11 +498,6 @@ def test_progress_unclustered_empty_gate_unchanged(monkeypatch, capsys) -> None:
     assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# triage stages: new issues since last triage
-# ---------------------------------------------------------------------------
-
-
 def test_stage_new_issues_sanitizes_id_and_summary(monkeypatch, capsys) -> None:
     monkeypatch.setattr(stage_rendering_mod, "colorize", _identity)
     issue = _hostile_issue()
@@ -579,11 +532,6 @@ def test_stage_new_issues_canonical_output_byte_identical(monkeypatch, capsys) -
         f"    * [{_CANONICAL_SHORT}] {_CANONICAL_SUMMARY}\n"
         "\n"
     )
-
-
-# ---------------------------------------------------------------------------
-# triage strategize stage: briefing focus names and strategic-issue summaries
-# ---------------------------------------------------------------------------
 
 
 def _strategize(tmp_path, monkeypatch, *, focus_name: str, issue_summary: str) -> dict:

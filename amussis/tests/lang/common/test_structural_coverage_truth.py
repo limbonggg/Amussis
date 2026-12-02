@@ -41,10 +41,6 @@ from amussis.languages._framework.generic_support.structural import (
 )
 from amussis.languages._framework.treesitter import JS_SPEC
 
-# Spec literals, not values recomputed from the recorders: each record must
-# publish its own reason, and the two must differ so a merged record names both
-# losses. ``structural`` stays the detector id because it is the registered
-# scoring key -- identity here comes from the reason, not the aggregation key.
 COMPLEXITY_REASON = "grammar_unavailable_complexity_signals"
 GOD_CLASS_REASON = "grammar_unavailable_god_class_extraction"
 STRUCTURAL_DETECTOR = "structural"
@@ -105,8 +101,6 @@ def test_double_loss_keeps_both_records_and_claims_nothing_unaffected(
 ) -> None:
     lang = _double_loss(tmp_path, monkeypatch)
 
-    # The detector id is the scoring/aggregation key; distinct identity must not
-    # move it, or File health stops matching the record.
     assert set(lang.detector_coverage) == {STRUCTURAL_DETECTOR}
     merged = lang.detector_coverage[STRUCTURAL_DETECTOR]
     assert merged["status"] == "reduced"
@@ -117,8 +111,6 @@ def test_double_loss_keeps_both_records_and_claims_nothing_unaffected(
     assert "god-class" in impact, merged["impact"]
     assert "complexity" in impact, merged["impact"]
 
-    # Neither record overwrote the other: both identities and both losses are
-    # published in the merged record.
     assert COMPLEXITY_REASON in merged["reason"], merged["reason"]
     assert GOD_CLASS_REASON in merged["reason"], merged["reason"]
     assert "complexity signals did not run" in merged["summary"], merged["summary"]
@@ -167,14 +159,10 @@ def test_a_single_loss_record_names_only_its_own_loss(
     assert record["reason"] == reason
     assert summary_token in record["summary"], record["summary"]
 
-    # A record may state only what IT lost. Naming any other finding class --
-    # to call it unaffected, still working, or anything else -- is the defect
-    # shape the merged double-loss record exposed.
     impact = record["impact"].lower()
     for token in forbidden:
         assert token not in impact, (token, record["impact"])
 
-    # One identity, one record on each channel.
     assert len(lang.detector_coverage) == 1
     assert len(lang.coverage_warnings) == 1, lang.coverage_warnings
     assert lang.coverage_warnings[0] == record
@@ -197,10 +185,6 @@ def test_both_channels_report_the_same_record_count_after_a_double_loss(
     assert COMPLEXITY_REASON in warning["reason"], warning["reason"]
     assert GOD_CLASS_REASON in warning["reason"], warning["reason"]
 
-    # The persisted block is what two readers consume: ``detectors`` feeds the
-    # post-scan report, while the runtime ``coverage_warnings`` list (persisted
-    # here under ``warnings``) is the preflight channel. They must agree on both
-    # the count and the record.
     state: dict = {}
     persist_scan_coverage(state, lang)
     persisted = state["scan_coverage"]["javascript"]
@@ -218,9 +202,6 @@ def test_file_health_annotation_carries_both_losses(
     state: dict = {"lang": "javascript"}
     persist_scan_coverage(state, lang)
 
-    # ``File health`` registers the ``structural`` detector id, so this row is
-    # where the two losses become visible to the score explanation. A second
-    # detector id would leave only the complexity summary on the row.
     dimensions = {"File health": {"detectors": {STRUCTURAL_DETECTOR: {}}}}
     apply_scan_coverage_to_dimension_scores(state, dimension_scores=dimensions)
 

@@ -76,7 +76,6 @@ def _build_actual_disposition_index(plan: dict) -> dict[str, ActualDisposition]:
         if not isinstance(fid, str):
             continue
         if isinstance(entry, dict) and entry.get("kind") == "temporary":
-            # Queue deferral does not undo the cluster selected during reflect.
             index.setdefault(fid, ActualDisposition(kind="deferred"))
         else:
             index[fid] = ActualDisposition(kind="skipped")
@@ -108,7 +107,6 @@ def validate_organize_against_dispositions(
     if not dispositions:
         return []
 
-    # Only validate entries that have a decision
     decided = [
         (issue_id, disp)
         for issue_id, disp in dispositions.items()
@@ -124,7 +122,6 @@ def validate_organize_against_dispositions(
     for issue_id, disp in decided:
         decision = disp["decision"]
         target = disp.get("target", "")
-        # Normalize to ReflectDisposition for the mismatch report
         reflect_decision = "permanent_skip" if decision == "skip" else decision
         intended = ReflectDisposition(
             issue_id=issue_id,
@@ -178,8 +175,6 @@ def validate_backlog_promotions_executed(
     if not promote_decisions:
         return []
 
-    # Check which promoted clusters actually got promoted (are in queue_order
-    # or have execution_status set to active).
     clusters = coerce_mapping(plan.get("clusters"))
     queue_order = plan.get("queue_order")
     queued_ids = {
@@ -195,11 +190,6 @@ def validate_backlog_promotions_executed(
             continue
         member_ids = set(cluster_issue_ids(cluster)) - protected_ids
         queued_members = bool(member_ids) and member_ids.issubset(queued_ids)
-        # `plan promote` expands a cluster into its member IDs in queue_order
-        # without necessarily setting its execution status. An empty cluster
-        # must not pass the queue-membership check via vacuous truth.
-        # Note: "in_progress" is a cluster *lifecycle* status (pending→in_progress→completed),
-        # not an execution status. The old check accepted it here by mistake.
         if not (cluster_is_active(cluster) or queued_members):
             warnings.append(
                 f"Reflect requested promoting {decision.cluster_name} "

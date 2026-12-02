@@ -75,7 +75,6 @@ def test_non_list_scan_history_is_reported_and_quarantined(tmp_path, capsys):
     state = load_state(path)
 
     assert state["scan_history"] == []
-    # The rest of the document survives; only the malformed key is replaced.
     assert "a" in state["work_items"]
     quarantined = _quarantined(tmp_path)
     assert quarantined
@@ -161,7 +160,6 @@ def test_persisted_attestation_log_dict_loads_and_accepts_an_append(
     assert state["attestation_log"] == []
     state.setdefault("attestation_log", []).append({"command": "suppress"})
     assert state["attestation_log"] == [{"command": "suppress"}]
-    # The rest of the document survives, and the repair is not silent.
     assert "a" in state["work_items"]
     assert "attestation_log" in capsys.readouterr().err
     assert _quarantined(tmp_path)

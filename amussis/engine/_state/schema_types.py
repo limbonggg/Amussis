@@ -28,17 +28,11 @@ from amussis.engine._state.schema_types_review import (
     SubjectiveIntegrity,
 )
 if TYPE_CHECKING:
-    # Annotation-only import: ``from __future__ import annotations`` keeps these
-    # as strings, so the engine layer never loads ``languages.framework`` at
-    # runtime.  Module-scope import here was one of the two edges holding the
-    # 39-module cross-layer cycle open.
     from amussis.languages.framework import ScanCoverageRecord
 
 
 class ScanMetadataModel(TypedDict, total=False):
     source: Required[str]
-    # Legacy persisted inputs may still include these derived flags. Canonical
-    # normalized payloads derive capabilities from ``source`` instead.
     inventory_available: NotRequired[bool]
     metrics_available: NotRequired[bool]
     plan_queue_available: bool

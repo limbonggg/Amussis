@@ -25,14 +25,14 @@ is still in the agent's reply).
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
+from amussis.app.commands.runner.batch_runner import run_payload_batch
 from amussis.app.commands.runner.codex_batch import (
     CodexBatchRunnerDeps,
-    _resolve_executable,
-    _wrap_cmd_c,
+    resolve_executable,
+    wrap_cmd_c,
 )
 
 from .runner_process_impl.attempts import (
@@ -43,7 +43,7 @@ from .runner_process_impl.attempts import (
     resolve_retry_config as _resolve_retry_config,
     run_batch_attempt as _run_batch_attempt,
 )
-from .runner_process_impl.io import RovodevJsonObjectScanner, _output_file_has_json_payload
+from .runner_process_impl.io import RovodevJsonObjectScanner, output_file_has_json_payload
 
 
 def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
@@ -74,9 +74,9 @@ def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
     surrounding ``run_batch_attempt`` infrastructure (Rovo Dev operates
     on the current working directory).
     """
-    del repo_root  # cwd is set by the caller via the deps subprocess machinery
+    del repo_root
     executable = os.environ.get("AMUSSIS_ROVODEV_EXECUTABLE", "").strip() or "acli"
-    prefix = _resolve_executable(executable)
+    prefix = resolve_executable(executable)
     cmd: list[str] = [*prefix, "rovodev", "run"]
     if os.environ.get("AMUSSIS_ROVODEV_NO_YOLO", "").strip() not in {"1", "true", "yes"}:
         cmd.append("--yolo")
@@ -89,7 +89,7 @@ def rovodev_batch_command(*, prompt: str, repo_root: Path) -> list[str]:
 
         cmd.extend(shlex.split(extra))
     cmd.append(prompt)
-    return _wrap_cmd_c(cmd)
+    return wrap_cmd_c(cmd)
 
 
 def _capture_rovodev_stdout_payload(
@@ -166,7 +166,7 @@ def _restore_rovodev_recoverable_payload(
     *, recoverable_text: str | None, output_file: Path, deps: CodexBatchRunnerDeps
 ) -> None:
     """Restore the last known-good Rovo Dev payload for downstream recovery."""
-    if not recoverable_text or _output_file_has_json_payload(output_file):
+    if not recoverable_text or output_file_has_json_payload(output_file):
         return
     try:
         deps.safe_write_text_fn(output_file, recoverable_text)
@@ -196,113 +196,22 @@ def run_rovodev_batch(
         prompt=prompt,
         repo_root=repo_root,
     )
-    config = _resolve_retry_config(deps)
-    log_sections: list[str] = []
-    recoverable_output_text: str | None = None
-
-    for attempt in range(1, config.max_attempts + 1):
-        try:
-            if output_file.exists():
-                output_file.unlink()
-        except OSError:
-            pass
-
-        stdout_text_observer = _build_live_rovodev_stdout_observer(
-            output_file=output_file,
-            deps=deps,
-        )
-
-        header, result = _run_batch_attempt(
-            cmd=cmd,
-            deps=deps,
-            output_file=output_file,
-            log_file=log_file,
-            log_sections=log_sections,
-            attempt=attempt,
-            max_attempts=config.max_attempts,
-            use_popen=config.use_popen,
-            live_log_interval=config.live_log_interval,
-            stall_seconds=config.stall_seconds,
-            stdout_text_observer=stdout_text_observer,
-        )
-        early_return = _handle_early_attempt_return(result)
-        if early_return is not None:
-            return early_return
-
-        current_payload_text = _capture_rovodev_stdout_payload(
-            result=result,
-            output_file=output_file,
-            deps=deps,
-        )
-        if current_payload_text is not None:
-            recoverable_output_text = current_payload_text
-
-        timeout_or_stall = _handle_timeout_or_stall(
-            header=header,
-            result=result,
-            deps=deps,
-            output_file=output_file,
-            log_file=log_file,
-            log_sections=log_sections,
-            stall_seconds=config.stall_seconds,
-        )
-        if timeout_or_stall is not None:
-            if timeout_or_stall == 0:
-                return 0
-            if attempt < config.max_attempts:
-                delay = config.retry_backoff_seconds * (2 ** (attempt - 1))
-                log_sections.append(
-                    f"Timeout/stall on attempt {attempt}/{config.max_attempts}; "
-                    f"retrying in {delay:.1f}s."
-                )
-                if delay > 0:
-                    deps.sleep_fn(delay)
-                continue
-            _restore_rovodev_recoverable_payload(
-                recoverable_text=recoverable_output_text,
-                output_file=output_file,
-                deps=deps,
-            )
-            return timeout_or_stall
-
-        log_sections.append(
-            f"{header}\n\nSTDOUT:\n{result.stdout_text}\n\nSTDERR:\n{result.stderr_text}\n"
-        )
-
-        success_code = _handle_successful_attempt(
-            result=result,
-            output_file=output_file,
-            log_file=log_file,
-            deps=deps,
-            log_sections=log_sections,
-        )
-        if success_code is not None:
-            return success_code
-
-        failure_code = _handle_failed_attempt(
-            result=result,
-            deps=deps,
-            attempt=attempt,
-            max_attempts=config.max_attempts,
-            retry_backoff_seconds=config.retry_backoff_seconds,
-            log_file=log_file,
-            log_sections=log_sections,
-        )
-        if failure_code is not None:
-            _restore_rovodev_recoverable_payload(
-                recoverable_text=recoverable_output_text,
-                output_file=output_file,
-                deps=deps,
-            )
-            return failure_code
-
-    _restore_rovodev_recoverable_payload(
-        recoverable_text=recoverable_output_text,
+    return run_payload_batch(
+        cmd=cmd,
         output_file=output_file,
+        log_file=log_file,
         deps=deps,
+        stdin_text=None,
+        build_stdout_observer=_build_live_rovodev_stdout_observer,
+        capture_stdout_payload=_capture_rovodev_stdout_payload,
+        restore_recoverable_payload=_restore_rovodev_recoverable_payload,
+        resolve_retry_config=_resolve_retry_config,
+        run_batch_attempt=_run_batch_attempt,
+        handle_early_attempt_return=_handle_early_attempt_return,
+        handle_timeout_or_stall=_handle_timeout_or_stall,
+        handle_successful_attempt=_handle_successful_attempt,
+        handle_failed_attempt=_handle_failed_attempt,
     )
-    deps.safe_write_text_fn(log_file, "\n\n".join(log_sections))
-    return 1
 
 
 __all__ = [

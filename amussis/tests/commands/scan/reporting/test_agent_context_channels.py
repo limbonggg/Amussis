@@ -22,8 +22,6 @@ from amussis.app.commands.scan.reporting import presentation as presentation_mod
 from amussis.app.commands.show import render as show_render
 from amussis.base.output.terminal import safe_display
 
-# ESC [2J (clear screen), a colour code, BEL, a right-to-left override and an
-# embedded newline: every class of character the sanitiser must neutralise.
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
 _CLEAN = safe_display(_HOSTILE, limit=0)
 
@@ -35,13 +33,6 @@ def _assert_neutralised(text: str) -> None:
     assert "\x07" not in text
     for line in text.splitlines():
         assert all(char.isprintable() for char in line)
-
-
-# -- agent_context: the LLM instruction block ----------------------------------
-#
-# These lines print under the ``INSTRUCTIONS FOR LLM`` header — the channel
-# where a forged newline or ``|`` becomes an instruction/column, not just a
-# cosmetic glitch.
 
 
 def _hostile_dim_payload(**overrides) -> dict:
@@ -83,7 +74,6 @@ def test_dimension_table_sanitizes_persisted_names(capsys):
     )
     out = capsys.readouterr().out
     _assert_neutralised(out)
-    # The name still renders as one table row — the newline cannot split it.
     assert f"| {_CLEAN} |" in out
 
 
@@ -145,9 +135,6 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
     _assert_neutralised(captured.out)
 
 
-# -- directives: .amussis/config.json transition_messages -------------------
-
-
 def _directive_args(action: str, config: dict, **kwargs) -> argparse.Namespace:
     return argparse.Namespace(
         directives_action=action,
@@ -178,11 +165,7 @@ def test_directives_set_sanitizes_message_echo(monkeypatch, capsys):
     )
     out = capsys.readouterr().out
     _assert_neutralised(out)
-    # Sanitisation is a display concern: the stored value is untouched.
     assert config["transition_messages"]["execute"] == _HOSTILE
-
-
-# -- show render: persisted issue fields ----------------------------------------
 
 
 def test_render_issues_sanitizes_zone_tier_confidence_detector(capsys):
@@ -214,9 +197,6 @@ def test_render_issues_sanitizes_zone_tier_confidence_detector(capsys):
     assert f"T{_CLEAN}" in out
     assert f"[{_CLEAN}]" in out
     assert f"{_CLEAN}:+2" in out
-
-
-# -- review preflight: advisories stay off stdout -------------------------------
 
 
 def _preflight_args(**overrides) -> SimpleNamespace:
@@ -255,16 +235,6 @@ def test_cleared_markers_advisory_goes_to_stderr(tmp_path, capsys):
     assert f"Cleared stale review markers: {_CLEAN}" in captured.err
 
 
-# -- score guide: subjective-dimensions-present-and-0.0 -------------------------
-#
-# tests/scan/test_scan_reporting_direct.py:181 asserts the 25/75 split only on
-# a state with NO dimension scores — where it comes from the configured-budget
-# fallback (mode "unmeasured"). Nothing pinned the case the contract covers:
-# a subjective dimension that IS assessed but scored 0.0. It must
-# read as a measured blended split — score==0 is a measurement, not an absent
-# pool, or the guide would claim the objective-only recipe the run did not use.
-
-
 def _zero_subjective_state() -> dict:
     return {
         "dimension_scores": {
@@ -298,7 +268,6 @@ def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
         scoring_mod=scoring_mod,
     )
     assert "25% mechanical + 75% subjective" in guide[0]
-    # Neither degraded caption applies: the subjective pool was measured.
     assert not any("no subjective dimension assessed" in line for line in guide)
     assert not any("no dimension scores measured" in line for line in guide)
 
@@ -321,6 +290,5 @@ def test_workflow_guide_unmeasured_split_discloses_instead_of_asserting_budget(
     out = capsys.readouterr().out
     assert "25% mechanical" not in out
     assert "adapts to what has been reviewed" in out
-    # The sibling score guide agrees the run is unmeasured and says so.
     guide = presentation_mod.score_guide_lines(state, scoring_mod=scoring_mod)
     assert any("no dimension scores measured" in line for line in guide)

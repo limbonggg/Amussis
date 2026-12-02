@@ -151,24 +151,20 @@ def create_parser(*, langs: list[str], detector_names: list[str]) -> argparse.Ar
         dest="command",
         parser_class=_NoAbbrevArgumentParser,
     )
-    # workflow
     _add_scan_parser(sub, langs)
     _add_status_parser(sub)
     _add_next_parser(sub)
     _add_backlog_parser(sub)
     add_plan_parser(sub)
-    # investigate
     _add_show_parser(sub)
     _add_tree_parser(sub)
     _add_viz_parser(sub)
     _add_detect_parser(sub, detector_names)
-    # improve
     _add_autofix_parser(sub, langs)
     _add_suppress_parser(sub)
     _add_exclude_parser(sub)
     _add_move_parser(sub)
     _add_review_parser(sub)
-    # configure
     _add_zone_parser(sub)
     _add_config_parser(sub)
     _add_plugins_parser(sub)

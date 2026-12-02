@@ -136,10 +136,11 @@ class TestRealRaiseSites:
         import hashlib
         import json
         from datetime import UTC, datetime, timedelta
-        from pathlib import Path
 
         import amussis.app.commands.review.external as external_mod
+        import amussis.app.commands.review.external_submit as external_submit_mod
         import amussis.intelligence.review.runtime.paths as runtime_paths_mod
+        import amussis.app.commands.runner.codex_batch as codex_batch_mod
         from amussis.state import empty_state as build_empty_state
 
         session_dir = tmp_path / "sessions" / "ext_x"
@@ -176,8 +177,8 @@ class TestRealRaiseSites:
         )
 
         monkeypatch.setattr(runtime_paths_mod, "EXTERNAL_SESSION_ROOT", tmp_path / "sessions")
-        monkeypatch.setattr(external_mod, "do_import", lambda *_a, **_k: None)
-        monkeypatch.setattr(external_mod, "run_followup_scan", lambda **_k: 7)
+        monkeypatch.setattr(external_submit_mod, "do_import", lambda *_a, **_k: None)
+        monkeypatch.setattr(codex_batch_mod, "run_followup_scan", lambda **_k: 7)
 
         lang = MagicMock()
         lang.name = "python"
@@ -240,8 +241,6 @@ class TestRealRaiseSites:
         monkeypatch.setattr(cli_mod, "create_parser", lambda: _FakeParser())
         monkeypatch.setattr(cli_mod, "runtime_scope", _fake_runtime_scope)
         monkeypatch.setattr(cli_mod, "configure_logging", lambda **_kwargs: None)
-        # The state-directory guard reads the checkout, whose layout is not
-        # what this test is about; stub it like the runtime loader.
         monkeypatch.setattr(
             cli_mod, "_refuse_untrusted_state_dir", lambda *_args, **_kwargs: None
         )

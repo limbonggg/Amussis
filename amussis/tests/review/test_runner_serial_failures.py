@@ -77,7 +77,6 @@ class TestSerialKeepsGenuineFailures:
         )
 
         assert failures == [0]
-        # The callback fault is still reported, it just is not the only signal.
         assert [idx for idx, _msg in logged] == [0]
         assert "reporting broke" in logged[0][1]
 

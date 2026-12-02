@@ -37,9 +37,6 @@ def cmd_stage_observe(
 ) -> None:
     """Record the OBSERVE stage: verify each queued issue against the code."""
     resolved_services = services or default_triage_services()
-    # The stage saves the document it loads inside, so the load and every save
-    # are one critical section against the scan's post-scan reconcile. The
-    # helpers below (including triage auto-start) must not take the lock again.
     with plan_lock_scope(resolved_services):
         _observe_stage_locked(
             args,
@@ -61,16 +58,9 @@ def _observe_stage_locked(
     runtime = resolved_services.command_runtime(args)
     state = runtime.state
     plan = resolved_services.load_plan()
-    # The stage rewrites dispositions and undoes auto-skips, both filtered by
-    # the protection record. An unreadable record would filter nothing, so
-    # refuse before auto-start or any stage write is persisted.
     require_readable_protection(plan)
 
     if not has_triage_in_queue_fn(plan):
-        # The guard guidance is rendered to stdout by the shared lifecycle
-        # helper; a refusal belongs on stderr with a non-zero exit, so the
-        # start notice is printed here and the guard text is captured for the
-        # exception.
         start_outcome, blocked_reason = captured_stdout(
             ensure_triage_started,
             plan,
@@ -173,14 +163,12 @@ def _observe_stage_locked(
         for entry in evidence.entries
     ]
 
-    # On fresh observe run, cascade-clear dispositions and undo auto-skips
     if not is_reuse:
         from ..confirmations.basic import _undo_observe_auto_skips
 
         _undo_observe_auto_skips(plan, meta)
         cascade_clear_dispositions(meta, "observe")
 
-    # Populate issue_dispositions from assessments using collision-aware resolution
     dispositions: dict[str, dict] = {}
     for entry in evidence.entries:
         full_id = resolve_short_hash_to_full_id(entry.issue_hash, valid_ids)
@@ -193,7 +181,6 @@ def _observe_stage_locked(
             }
     meta["issue_dispositions"] = dispositions
 
-    # Store cluster-level verdicts from auto-cluster sampling
     if cluster_verdicts:
         meta["cluster_verdicts"] = [
             {

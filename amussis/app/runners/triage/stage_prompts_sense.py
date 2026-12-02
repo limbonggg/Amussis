@@ -76,8 +76,6 @@ def _sense_check_content_apply_block(
     cli_command: str,
     cluster_name: str,
 ) -> str:
-    # ``cluster_name`` is interpolated into command lines the subagent is told
-    # to copy; a newline in it would add a command of its own.
     safe_name = single_line(cluster_name)
     safe_cli = single_line(cli_command)
     if mode == "self_record":
@@ -191,8 +189,6 @@ def _format_structure_cluster(name: str, cluster: dict) -> list[str]:
     steps = cluster.get("action_steps", [])
     deps = cluster.get("depends_on_clusters", [])
     issues = cluster_issue_ids(cluster)
-    # Cluster names are model-authored in an earlier stage and have no charset
-    # validator, so a name holding U+2028 would start a line of its own.
     header = f"### {single_line(name)} ({len(steps)} steps, {len(issues)} issues)"
     if deps:
         header += f"\n  depends_on: {', '.join(single_line(dep) for dep in deps)}"
@@ -254,8 +250,6 @@ def build_sense_check_content_prompt(
     )
     parts.append(_sense_check_content_not_to_do(mode))
 
-    # Include cluster steps. Step titles and details quote the source file, so
-    # they are data: fenced, with our heading outside.
     parts.append("## Current Steps\n")
     step_lines = [_format_cluster_step(i, step) for i, step in enumerate(steps, 1)]
     if step_lines:
@@ -308,9 +302,6 @@ def build_sense_check_structure_prompt(
         parts.append(structure_apply)
     parts.append(_sense_check_structure_not_to_do(mode))
 
-    # Include all clusters with their steps and dependencies. The ``###``
-    # headings below are generated from plan data, so they are fenced with the
-    # body rather than left at column 0.
     parts.append("## Clusters\n")
     cluster_lines: list[str] = []
     for name, c in sorted(clusters.items()):
@@ -375,8 +366,6 @@ def build_sense_check_value_prompt(
     parts.append(rubric)
 
     if mode == "self_record":
-        # ``cli_command`` is a real path; ``shlex.quote`` does not escape U+2028
-        # or the other ``splitlines`` boundaries, so it is rendered as one line.
         cli = single_line(cli_command)
         commands = (
             "## Commands\n"
@@ -431,12 +420,10 @@ def build_sense_check_value_prompt(
             description = str(pattern.get("description", "")).strip()
             if description:
                 data_lines.append(f"- {description}")
-        # The briefing is model output derived from repository history.
         if data_lines:
             lines.append(fence_lines(data_lines, origin="strategist_briefing"))
         parts.append("\n".join(lines))
 
-    # Include targets
     parts.append("## Live Queue Targets\n")
     target_lines: list[str] = []
     for target in targets:
@@ -449,7 +436,6 @@ def build_sense_check_value_prompt(
     if target_lines:
         parts.append(fence_lines(target_lines, origin="value_targets"))
 
-    # Include cluster details
     if clusters:
         parts.append("\n## Cluster Details\n")
         detail_lines: list[str] = []

@@ -28,7 +28,6 @@ def _format_source(filepath: Path, source: str, root: Path) -> tuple[str, bool] 
     common = ["ktlint", "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
     options = {"cwd": str(root), "capture_output": True, "text": True, "timeout": 120}
     formatted = subprocess.run([*common, "--format"], input=source, **options)
-    # ktlint can return exit 0 with empty stdout for a syntax error.
     if formatted.returncode not in (0, 1) or not formatted.stdout:
         return None
     checked = subprocess.run([*common, "--reporter=json"], input=formatted.stdout, **options)
@@ -54,18 +53,10 @@ def make_ktlint_fixer(file_finder: Callable[[Path], list[str]]) -> FixerConfig:
         }
 
     def detect(path: Path) -> list[dict]:
-        # Mirrors make_detect_fn: a failed ktlint run is refused when the user
-        # asked `detect ktlint_violation` for a report, but tolerated when a
-        # fixer re-runs it with a Path to decide whether a fix worked.
         from_command = not isinstance(path, Path)
         scan_path = Path(getattr(path, "path", path))
         if from_command:
             root = get_project_root()
-            # Discovery states paths relative to the project root and
-            # `eligible_files` drops anything resolving outside it, so a
-            # `--path` outside the root filtered every real violation to `[]`
-            # -- a green "No ktlint_violation findings." for a tree ktlint had
-            # just reported on. Refuse instead of reporting that as clean.
             if not scan_path.resolve().is_relative_to(root):
                 raise UsageError(
                     f"`detect ktlint_violation --path {scan_path}` is outside the "

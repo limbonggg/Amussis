@@ -9,9 +9,6 @@ from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smel
 from amussis.languages.python.detectors.unused import detect_unused
 
 
-# ── Ruff --exclude integration ───────────────────────────────────────────────
-
-
 from amussis.languages.python.detectors.unused import detect_unused  # noqa: E402
 
 

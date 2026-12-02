@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from amussis.languages._framework.base.parse_helpers import find_matching_brace
 from amussis.languages.csharp._parse_helpers import (
     extract_csharp_params,
     extract_csharp_return_annotation,
     find_expression_end,
-    find_matching_brace,
     split_params,
 )
 

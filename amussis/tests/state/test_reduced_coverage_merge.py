@@ -61,8 +61,6 @@ def test_reduced_detector_cannot_auto_resolve_when_it_emitted_another_finding():
     assert diff["auto_resolved"] == 0
     assert state["work_items"]["unused::src/a.py::old"]["status"] == "open"
     assert state["work_items"]["unused::src/b.py::new"]["status"] == "open"
-    # The public diff explains transients, not reduced coverage; the reduced
-    # ``scan_coverage`` record and its warning own that explanation.
     assert diff["suspect_detectors"] == []
 
 

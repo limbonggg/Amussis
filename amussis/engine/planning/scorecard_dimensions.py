@@ -102,9 +102,6 @@ def collapse_elegance_dimensions(
         score = coerce_number(data.get("score"))
         strict = coerce_number(data.get("strict", score))
         if score is None or strict is None:
-            # Averaging would need a number that is not there, and the old
-            # 100.0 default reported the collapsed row as perfect. Leave the
-            # components visible instead of inventing an aggregate.
             return active_dims
         components.append((score, strict))
     score_avg = display_score(sum(score for score, _ in components) / count)
@@ -249,7 +246,6 @@ def prepare_scorecard_dimensions(state: dict) -> list[tuple[str, dict]]:
     lang_key = resolve_scorecard_lang(state)
     all_dims = collapse_elegance_dimensions(all_dims, lang_key=lang_key)
 
-    # Show dimensions with real data; skip unassessed subjective placeholders.
     active_dims = [
         (name, data)
         for name, data in all_dims

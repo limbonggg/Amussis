@@ -40,9 +40,6 @@ from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.zones import FileZoneMap, ZoneRule, Zone
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 
-# A sibling detector with a real denominator: ``_update_objective_health`` only
-# reaches the synthesis step when *some* detector reported a potential, which is
-# the real "phase skipped / legacy state" situation C6 describes.
 _SIBLING_POTENTIAL = {"dupes": 10}
 
 
@@ -105,11 +102,6 @@ def _zone_map(files: list[str]) -> FileZoneMap:
     return FileZoneMap(files, [ZoneRule(Zone.TEST, ["test_", ".test."])])
 
 
-# ---------------------------------------------------------------------------
-# the denominator is in loc-weight units, not file counts
-# ---------------------------------------------------------------------------
-
-
 def test_synthesized_denominator_is_loc_weight_not_file_count():
     """One 400-LOC untested module synthesizes ``20`` (its loc weight), not ``1``."""
     merged, synthesized = _synthesize_denominators(
@@ -133,7 +125,6 @@ def test_loc_weight_denominator_prefers_detail_loc_over_persisted_weight():
     """``detail.loc`` is the file's real LOC; ``loc_weight`` is only a fallback."""
     from amussis.engine._scoring.detection import _issue_weight, _loc_file_weight
     assert _loc_file_weight({"loc": 400, "loc_weight": 0.0}) == pytest.approx(20.0)
-    # A persisted loc of 0 is corrupt; it must not silence a real loc_weight.
     assert _loc_file_weight({"loc": 0, "loc_weight": 7.0}) == pytest.approx(7.0)
     assert _loc_file_weight({"loc": 0}) == 1.0
     assert _loc_file_weight({"loc_weight": 15.0}) == pytest.approx(15.0)
@@ -142,11 +133,6 @@ def test_loc_weight_denominator_prefers_detail_loc_over_persisted_weight():
     assert _issue_weight(
         {"detail": {"loc": 400, "loc_weight": 0.0}}, use_loc_weight=True
     ) == pytest.approx(20.0)
-
-
-# ---------------------------------------------------------------------------
-# an open finding never reads as 100%
-# ---------------------------------------------------------------------------
 
 
 def test_runtime_entrypoint_with_zero_loc_weight_is_not_100_percent():
@@ -158,7 +144,6 @@ def test_runtime_entrypoint_with_zero_loc_weight_is_not_100_percent():
     assert health is not None
     assert health["score"] < 100.0
     assert health["failing"] == 1
-    # The denominator is the entrypoint file's real loc weight, not a file count.
     assert health["checks"] == 20
 
 
@@ -174,9 +159,6 @@ def test_open_finding_never_yields_a_perfect_dimension():
             _item("a", file="a.py", loc_weight=5.0, loc=400),
             _item("b", file="a.py", loc_weight=5.0, loc=400),
         ),
-        # Same file, findings that disagree: a legacy zero-weight entrypoint
-        # with no ``loc`` beside a fresh ``loc``-bearing finding. Both orderings
-        # must charge the file's real weight, not let the zero cap it.
         (
             _item("a", file="a.py", loc_weight=0.0, loc=None, kind="runtime_entrypoint_no_direct_tests"),
             _item("b", file="a.py", loc_weight=20.0, loc=400),
@@ -200,7 +182,6 @@ def test_entrypoint_only_repo_real_detector_is_below_100_percent(tmp_path):
     assert potential > 0
     assert len(issues) == 1
     assert issues[0]["detail"]["kind"] == "runtime_entrypoint_no_direct_tests"
-    # The finding charges the file's loc weight, not 0.0.
     assert issues[0]["detail"]["loc_weight"] == pytest.approx(min(math.sqrt(40), 50))
     scored = {
         str(i): {
@@ -250,11 +231,6 @@ def test_real_untested_modules_denominator_is_loc_units(tmp_path):
     assert health["score"] < 100.0
 
 
-# ---------------------------------------------------------------------------
-# honest edge cases
-# ---------------------------------------------------------------------------
-
-
 def test_zero_scorable_files_reports_no_findings_and_no_potential():
     """An empty repo measures nothing: no findings, potential 0."""
     issues, potential = detect_test_coverage({}, _zone_map([]), "python")
@@ -279,10 +255,7 @@ def test_all_zero_weight_findings_abstain_instead_of_perfect():
     dimension stays absent rather than reporting 100.
     """
     state = _scored((_item("a", file="a.py", loc_weight=0.0, loc=None),))
-    # Behavioural assertion first: pre-fix this dimension reports 100%.
     assert _test_health(state) is None
-    # Abstaining is not a degradation: nothing was scorable, so no detector is
-    # recorded as having been left unscored.
     assert state["scoring_integrity"]["unscored_detectors"] == {}
     from amussis.engine._scoring.state_integration import _loc_weight_denominator
 
@@ -301,7 +274,6 @@ def test_never_measured_dimension_is_absent_not_zero_or_perfect():
     state["potentials"] = {"python": dict(_SIBLING_POTENTIAL)}
     state["work_items"] = {}
     recompute_stats(state)
-    # The sibling detector scores, but Test health was never measured.
     assert _test_health(state) is None
 
 
@@ -382,11 +354,6 @@ def test_explicit_zero_potential_with_zero_weight_finding_is_absent():
     assert _test_health(state) is None
 
 
-# ---------------------------------------------------------------------------
-# the top-50 cap must not drop the tail's denominator weight
-# ---------------------------------------------------------------------------
-
-
 def _no_tests_fixture(tmp_path, n_modules: int, *, loc: int = 10):
     """``n_modules`` equal-LOC untested python modules, no test files."""
     files = [
@@ -416,23 +383,16 @@ def test_no_tests_tail_charges_its_loc_weight(tmp_path):
     """
     findings, potential, scored = _no_tests_fixture(tmp_path, 500)
     unit = math.sqrt(10)
-    assert potential == round(500 * unit)  # 1581
+    assert potential == round(500 * unit)
 
-    # The per-file list is unchanged: 50 issues, then exactly one rollup.
     assert len(findings) == 51
     rollups = [f for f in findings if f["detail"].get("kind") == "untested_tail_rollup"]
     assert len(rollups) == 1
     rollup = rollups[0]
-    # The rollup anchors at the always-in-scope sentinel so its issue id is
-    # stable across tail-boundary churn (a real tail file would mint a new id
-    # each flip, leaving permanent strict debt on the old one); the tail's
-    # path-first module stays visible in ``tail_anchor``.
     assert rollup["file"] == "."
     assert Path(rollup["detail"]["tail_anchor"]).parts[-2:] == ("pkg", "mod_050.py")
     assert rollup["detail"]["tail_file_count"] == 450
     assert rollup["detail"]["tail_loc"] == 4500
-    # ``detail.loc`` must stay absent so ``_loc_file_weight`` reads ``loc_weight``
-    # — a summed ``loc`` would be re-sqrt'ed and massively undercharged.
     assert "loc" not in rollup["detail"]
     assert rollup["detail"]["loc_weight"] == pytest.approx(450 * unit)
 
@@ -450,8 +410,6 @@ def test_no_tests_tail_synthesized_denominator_agrees(tmp_path):
     merged, synthesized = _synthesize_denominators({}, scored)
     assert merged == {"test_coverage": potential}
     assert synthesized == {"test_coverage": potential}
-    # Emit-side agreement: the findings' own ``_loc_file_weight`` charges sum
-    # to the detector's real potential (within its round()).
     from amussis.engine._scoring.detection import _loc_file_weight
 
     charged = sum(_loc_file_weight(f["detail"]) for f in findings)
@@ -489,7 +447,7 @@ def test_polyglot_rollups_share_dot_key_without_collapse():
 def test_no_tests_exactly_at_cap_emits_no_rollup(tmp_path):
     """``_MAX_NO_TESTS_ENTRIES`` files or fewer keep the per-file path only."""
     findings, potential, _ = _no_tests_fixture(tmp_path, 50)
-    assert potential == round(50 * math.sqrt(10))  # 158
+    assert potential == round(50 * math.sqrt(10))
     assert len(findings) == 50
     assert not any(
         f["detail"].get("kind") == "untested_tail_rollup" for f in findings

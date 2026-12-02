@@ -32,9 +32,6 @@ def _capture_log():
     return messages, log
 
 
-# ── make_unused_issues ─────────────────────────────────────
-
-
 class TestMakeUnusedIssues:
     def test_imports_get_tier1(self):
         """Unused imports produce tier 1 issues."""
@@ -80,9 +77,6 @@ class TestMakeUnusedIssues:
         make_unused_issues(entries, log)
         assert len(messages) == 1
         assert "1 instances" in messages[0]
-
-
-# ── make_dupe_issues ───────────────────────────────────────
 
 
 class TestMakeDupeIssues:
@@ -157,9 +151,6 @@ class TestMakeDupeIssues:
         )
 
 
-# ── add_structural_signal / merge_structural_signals ─────────
-
-
 class TestStructuralSignals:
     def test_add_structural_signal_creates_entry(self):
         """add_structural_signal creates a new file entry."""
@@ -167,7 +158,6 @@ class TestStructuralSignals:
         add_structural_signal(
             structural, "/proj/big.py", "large (600 LOC)", {"loc": 600}
         )
-        # The key may be resolved, but the data should be present
         assert len(structural) == 1
         entry = list(structural.values())[0]
         assert "large (600 LOC)" in entry["signals"]
@@ -249,9 +239,6 @@ class TestStructuralSignals:
         assert results == []
 
 
-# ── make_smell_issues ──────────────────────────────────────
-
-
 class TestMakeSmellIssues:
     def test_high_severity_tier2(self):
         """High severity smells produce tier 2 issues."""
@@ -321,7 +308,7 @@ class TestMakeSmellIssues:
             }
         ]
         results = make_smell_issues(entries, _noop_log)
-        assert len(results) == 2  # One per file
+        assert len(results) == 2
 
     def test_empty_entries(self):
         """Empty entries produce empty results."""
@@ -346,9 +333,6 @@ class TestMakeSmellIssues:
         assert d["severity"] == "high"
         assert d["count"] == 1
         assert d["lines"] == [10]
-
-
-# ── make_cycle_issues ──────────────────────────────────────
 
 
 class TestMakeCycleIssues:
@@ -386,9 +370,6 @@ class TestMakeCycleIssues:
         assert "+2" in results[0]["id"]
 
 
-# ── make_orphaned_issues ───────────────────────────────────
-
-
 class TestMakeOrphanedIssues:
     def test_produces_tier3_medium(self):
         """Orphaned files produce tier 3 / medium issues."""
@@ -404,9 +385,6 @@ class TestMakeOrphanedIssues:
         """Empty entries produce empty results."""
         results = make_orphaned_issues([], _noop_log)
         assert results == []
-
-
-# ── make_single_use_issues ─────────────────────────────────
 
 
 class TestMakeSingleUseIssues:
@@ -497,9 +475,6 @@ class TestMakeSingleUseIssues:
         assert results == []
 
 
-# ── make_passthrough_issues ────────────────────────────────
-
-
 class TestMakePassthroughIssues:
     def test_produces_issues_with_correct_fields(self):
         """Passthrough entries produce props issues with correct structure."""
@@ -538,9 +513,6 @@ class TestMakePassthroughIssues:
         assert results == []
 
 
-# ── make_facade_issues ─────────────────────────────────────
-
-
 class TestMakeFacadeIssues:
     def test_file_facade(self):
         """File-kind facades produce T2 issues with re-export summary."""
@@ -556,7 +528,7 @@ class TestMakeFacadeIssues:
         results = make_facade_issues(entries, _noop_log)
         assert len(results) == 1
         assert results[0]["tier"] == 2
-        assert results[0]["confidence"] == "medium"  # importers > 0
+        assert results[0]["confidence"] == "medium"
         assert "Re-export facade" in results[0]["summary"]
 
     def test_directory_facade(self):
@@ -573,7 +545,7 @@ class TestMakeFacadeIssues:
         ]
         results = make_facade_issues(entries, _noop_log)
         assert len(results) == 1
-        assert results[0]["confidence"] == "high"  # importers == 0
+        assert results[0]["confidence"] == "high"
         assert "Facade directory" in results[0]["summary"]
         assert "5 files" in results[0]["summary"]
 
@@ -595,9 +567,6 @@ class TestMakeFacadeIssues:
         """Empty entries produce empty results."""
         results = make_facade_issues([], _noop_log)
         assert results == []
-
-
-# ── SMELL_TIER_MAP ───────────────────────────────────────────
 
 
 def test_smell_tier_map_values():

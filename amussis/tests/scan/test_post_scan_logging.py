@@ -5,9 +5,6 @@ from __future__ import annotations
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.schema import empty_plan
 
-# ---------------------------------------------------------------------------
-# append_log_entry basics
-# ---------------------------------------------------------------------------
 
 class TestAppendLogEntry:
     def test_appends_entry(self):

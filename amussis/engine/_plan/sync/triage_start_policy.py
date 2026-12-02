@@ -55,9 +55,6 @@ def _has_existing_repairs_before_triage(
     if not pending:
         return True
 
-    # Import sync appends new review findings to queue_order before triage.
-    # They remain concrete repairs for other visibility/rerun policy, but
-    # cannot block the stage that will decide their execution contracts.
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     existing = {
         issue_id: issue for issue_id, issue in issues.items() if issue_id not in pending
@@ -68,9 +65,6 @@ def _has_existing_repairs_before_triage(
         return True
     if policy is None:
         return False
-    # A supplied policy may count review repairs even when the default
-    # producer does not. Subtract only pending IDs eligible for that queue;
-    # retain the caller's remaining repair count, including owned reviews.
     eligible_pending = executable_objective_ids(
         {
             issue_id
@@ -110,8 +104,6 @@ def decide_triage_start(
         return TriageStartDecision(action="inject", reason="no_state_available")
 
     has_objective = _has_existing_repairs_before_triage(plan, state, policy)
-    # Postflight objectives remain backlog until planning completes; blocking
-    # triage on them would prevent the workflow needed to plan those objectives.
     refresh_state = plan.get("refresh_state")
     planning_mode = (
         isinstance(refresh_state, dict)

@@ -49,11 +49,6 @@ def test_print_progress_reports_unclustered_issues(monkeypatch, capsys) -> None:
     assert "Current clusters:" in out
 
 
-# ---------------------------------------------------------------------------
-# print_action_guidance — post-completion state
-# ---------------------------------------------------------------------------
-
-
 def _stub_si(*, new_since_last=None, resolved_since_last=None, **kwargs):
     """Build a minimal triage-input stub for layout tests."""
     return SimpleNamespace(
@@ -139,7 +134,6 @@ def test_action_guidance_shows_retriage_when_new_issues(monkeypatch, capsys) -> 
         "triaged_ids": ["review::aaa111"],
         "triage_stages": {},
     }
-    # review::new123 is not in triaged_ids → new issue
     si = _stub_si(new_since_last={"review::new123"})
     plan: dict = {"clusters": {}, "queue_order": []}
 
@@ -204,10 +198,6 @@ def test_triage_phase_banner_reports_recovery_gap() -> None:
 def test_action_guidance_blocks_enrich_until_organize_confirmed(monkeypatch, capsys) -> None:
     monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
 
-    # strategize is recorded and confirmed for real. The stage view no longer
-    # synthesizes a phantom "legacy" strategize, so a fixture that wants to
-    # exercise the enrich gate must carry the first stage itself — otherwise
-    # the progression stops at strategize and never reaches the enrich block.
     stages = {
         "strategize": {"report": "strategize", "confirmed_at": "2026-03-12T11:00:00Z"},
         "observe": {"report": "observe", "confirmed_at": "2026-03-12T12:00:00Z"},

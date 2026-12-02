@@ -53,30 +53,17 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-#: Wall-clock budget for one run. The detectors lint the whole scan tree in a
-#: single invocation, so the budget is per detector; it matches the other
-#: external tool adapters in this package (bandit, import-linter, pyflakes).
 RUFF_TIMEOUT_SECONDS = 60.0
 
-#: What makes the run a function of the source tree alone. See the docstring.
 ISOLATION_FLAGS: tuple[str, ...] = (
     "--isolated",
     "--no-cache",
     "--no-respect-gitignore",
 )
 
-#: Exit codes that mean "ruff completed": 0 = no violations, 1 = violations.
-#: Anything else is a run that reported nothing.
 _CLEAN_EXIT = 0
 _VIOLATIONS_EXIT = 1
 
-#: The interpreter's own refusal when ``-m ruff`` cannot import the module.
-#: The parent's availability check can be satisfied by a repo-shipped
-#: ``ruff.py`` while the ``-P`` child -- which does not put the scanned tree on
-#: ``sys.path`` -- cannot import it. That is an absent tool, not a report ruff
-#: failed to produce. CPython prints the first form for a missing top-level
-#: module and the second when spec lookup itself fails; the trailing boundary
-#: keeps ``ruff_something`` from matching.
 _MISSING_RUFF_RE = re.compile(
     r"(?:No module named ['\"]?ruff['\"]?(?:\W|$)"
     r"|Error while finding module specification for ['\"]?ruff['\"]?(?:\W|$))",
@@ -185,18 +172,10 @@ def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
     exit_note = f"exit {result.returncode}{stderr}"
 
     if _missing_ruff_module(result.stderr):
-        # The parent's availability check can see a repo-shipped ``ruff.py``
-        # that the isolated child cannot import. The tool was absent for this
-        # run, so nothing the process wrote to stdout is a trustworthy report.
         return RuffReport("missing_tool", detail="ruff module is not importable")
     if result.returncode not in (_CLEAN_EXIT, _VIOLATIONS_EXIT):
         return RuffReport("execution_error", detail=exit_note)
     if not stdout:
-        # Exit 0 means ruff itself asserts "no violations", so an empty report
-        # is a genuine clean result. Exit 1 asserts violations were found; an
-        # empty report then contradicts the exit code (a truncated capture, a
-        # half-broken install), and reading it as clean is the bug this module
-        # fixes -- ``detect_unused_checked`` falls back to pyflakes instead.
         if result.returncode == _CLEAN_EXIT:
             return RuffReport("ran", diagnostics=[])
         return RuffReport("parse_error", detail=f"no report on {exit_note}")
@@ -209,8 +188,6 @@ def _decode(result: subprocess.CompletedProcess[str]) -> RuffReport:
     ):
         return RuffReport("parse_error", detail=f"unexpected JSON shape on {exit_note}")
     if result.returncode == _VIOLATIONS_EXIT and not payload:
-        # The exit code says a violation exists and the report names none:
-        # reporting "clean" here would discard a finding ruff counted.
         return RuffReport("parse_error", detail=f"empty report on {exit_note}")
     return RuffReport("ran", diagnostics=payload)
 
@@ -235,8 +212,6 @@ def _log_failure(report: RuffReport) -> None:
     if report.status == "ran":
         return
     if report.status == "missing_tool":
-        # Expected on an install without ruff; the caller falls back or records
-        # the gap, so this is not a warning-level event on every scan.
         logger.debug(
             "ruff is not installed (%s); ruff-backed checks were skipped",
             report.detail,

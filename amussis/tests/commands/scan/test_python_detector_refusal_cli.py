@@ -42,14 +42,10 @@ from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.persistence import load_state, save_state
 from amussis.engine._state.schema import empty_state
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child imports this
-#: checkout rather than whatever ``amussis`` happens to be installed.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
-#: Set inside the child so one bridge script can model either outage.
 SCENARIO_ENV = "AMUSSIS_TEST_DETECTOR_OUTAGE"
 
-#: Fixture path and the two prior findings seeded into the state.
 _FIXTURE_FILE = "src/app.py"
 _UNUSED_NAME = "math:2"
 _ROUGH_SMELL_NAME = "bare_except"
@@ -339,13 +335,10 @@ def test_scan_without_unused_linter_records_gap_and_keeps_open_findings(
     assert "pip install pyflakes" in remediation
     assert "ruff check" in remediation
 
-    # No denominator for a detector that never ran -- but the rest of the scan
-    # still published its potentials, so the assertion is about `unused` only.
     potentials = payload["potentials"]["python"]
     assert "unused" not in potentials
     assert potentials["smells"] == 1
 
-    # The refused scan resolved nothing: the seeded finding stays open.
     assert payload["diff"]["auto_resolved"] == 0
     issue = load_state(state_path)["work_items"][issue_id]
     assert issue["status"] == "open"
@@ -394,11 +387,9 @@ def test_scan_with_ruff_smells_refused_keeps_custom_potential_and_open_findings(
     assert record["tool"] == "ruff"
     assert "pip install ruff" in record["remediation"]
 
-    # The custom smell detectors ran, so their denominator survives the gap.
     potentials = payload["potentials"]["python"]
     assert potentials["smells"] == 1
 
-    # Control: a completed unused run records no gap and keeps its potential.
     coverage = payload["scan_coverage"]["python"]
     unused_record = coverage["detectors"].get("unused")
     assert unused_record is None or unused_record["status"] == "full"
@@ -409,7 +400,6 @@ def test_scan_with_ruff_smells_refused_keeps_custom_potential_and_open_findings(
         if entry.get("detector") == "unused"
     ]
 
-    # The custom finding is current; the absent ruff-only one still stays open.
     assert payload["diff"]["auto_resolved"] == 0
     work_items = load_state(state_path)["work_items"]
     assert work_items[issue_id]["status"] == "open"

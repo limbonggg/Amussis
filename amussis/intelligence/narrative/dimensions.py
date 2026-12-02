@@ -53,19 +53,6 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
 
     lowest = []
     for strict, name, ds in ranked[:3]:
-        # All three reported fields come from ONE channel, chosen once here.
-        # Strict counts ``wontfix``/``auto_resolved`` as failures, so an
-        # all-wontfix dimension has lenient ``failing == 0`` and strict
-        # ``failing > 0``: pairing the strict percentage with the lenient count
-        # printed "0.0% — fix 2 items" for a payload the same state says has 5
-        # failing checks, and a delta the strict channel never produces.
-        #
-        # The strict channel is used only when the dimension actually persisted
-        # it. ``detectors`` must be a map too: it is the field every scorer
-        # writes, so a null there means the payload is damaged, and an estimate
-        # built from the surviving half would describe a dimension the state
-        # does not fully describe. Legacy and damaged payloads therefore report
-        # the health channel — never a strict percentage with lenient weights.
         lenient_detectors = ds.get("detectors")
         strict_detectors = ds.get("strict_detectors")
         strict_failing = coerce_count(ds.get("strict_failing"))
@@ -75,9 +62,6 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
             and isinstance(lenient_detectors, dict)
         )
         score_key = "strict" if use_strict else "score"
-        # An unreadable count stays ``None`` (never ``0``, which claimed there
-        # was nothing to fix); an unbuildable estimate stays ``0.0``, which
-        # callers must read as "no estimate".
         issues = strict_failing if use_strict else coerce_count(ds.get("failing"))
         impact = _dominant_detector_impact(
             dim_scores=dim_scores,
@@ -108,10 +92,6 @@ def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[dict]:
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
     for name, ds in dim_scores.items():
-        # The gap is a difference of two numbers: without both there is no gap
-        # to report, and a corrupt field must not raise on the status path.
-        # Both are percentages, so both take the 0-100 domain rule: a negative
-        # ``strict`` used to produce a ``gap`` of 45 pts from a 40% dimension.
         lenient = coerce_percent(ds.get("score"))
         strict = coerce_percent(ds.get("strict", lenient))
         if lenient is None or strict is None:
@@ -150,8 +130,6 @@ def _stagnant_dimensions(dim_scores: dict, history: list[dict]) -> list[dict]:
             dim_scores[name].get("strict", dim_scores[name].get("score"))
         )
         if strict is None:
-            # The samples came from history, but the current entry's score is
-            # unreadable: skip it rather than invent a number for "stuck".
             continue
         stagnant.append(
             {
@@ -190,9 +168,6 @@ def _dominant_detector_impact(
     each dimension's ``detectors`` payload regardless of ``score_key``, so the
     view is rebuilt through :func:`channel_scoring_view` first.
     """
-    # ``compute_score_impact`` re-scores the whole view, so it needs each
-    # dimension's sample size (``checks``).  Copying only score/tier/detectors
-    # dropped that field and made every estimate read 0.0.
     scoring_view = channel_scoring_view(dim_scores, score_key=score_key)
     impact = 0.0
     for detector_name, detector_data in coerce_mapping(detectors).items():
@@ -224,10 +199,8 @@ def _issue_in_dimension(issue: dict, dim_name: str, dim_scores: dict) -> bool:
 
 def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> dict:
     """Compute wontfix debt analysis."""
-    # Count wontfix
     wontfix_count = sum(1 for f in issues.values() if f["status"] == "wontfix")
 
-    # Compute gap per dimension
     worst_dim = None
     worst_gap = 0.0
     overall_lenient = 0.0
@@ -242,15 +215,11 @@ def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> dict:
             if gap > worst_gap:
                 worst_gap = gap
                 worst_dim = name
-        # Use the real score aggregation (pool split + per-dimension weights +
-        # sample dampening) so the gap matches the ``Y - X`` headline printed
-        # above it; a tier-weighted average contradicted that number.
         overall_lenient = compute_health_score(dim_scores)
         overall_strict = compute_health_score(dim_scores, score_key="strict")
 
     overall_gap = round(overall_lenient - overall_strict, 1)
 
-    # Trend from history
     trend = "stable"
     if len(history) >= 3:
         gaps = []

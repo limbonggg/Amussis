@@ -9,7 +9,7 @@ def default_load_dimensions_payload_for_lang(
 ) -> tuple[list[str], dict[str, dict[str, object]], str]:
     """Load the subjective-dimension payload for one language.
 
-    This is the only provider seam production reads: ``base.subjective_dimensions``
+    This is the only provider seam production reads: ``base.subjective_dimensions_metadata``
     calls it for language-aware metadata, and
     ``configure_subjective_dimension_providers`` substitutes it in tests.  The
     ``intelligence`` import stays lazy so ``base`` does not gain a module-level

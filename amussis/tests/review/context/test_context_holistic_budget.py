@@ -71,15 +71,12 @@ def test_codebase_stats_counts_files_and_loc():
     assert stats == {"total_files": 2, "total_loc": 4}
 
 
-# ── _score_clamped ────────────────────────────────────────
-
-
 def test_score_clamped_typical_value():
     assert budget_mod._score_clamped(75.3) == 75
 
 
 def test_score_clamped_rounds_half_up():
-    assert budget_mod._score_clamped(50.5) == 50  # Python banker's rounding
+    assert budget_mod._score_clamped(50.5) == 50
 
 
 def test_score_clamped_clamps_below_zero():
@@ -93,9 +90,6 @@ def test_score_clamped_clamps_above_100():
 def test_score_clamped_zero_and_100_boundaries():
     assert budget_mod._score_clamped(0.0) == 0
     assert budget_mod._score_clamped(100.0) == 100
-
-
-# ── _count_signature_params edge cases ────────────────────
 
 
 def test_count_signature_params_empty_string():
@@ -118,11 +112,7 @@ def test_count_signature_params_with_defaults():
 
 
 def test_count_signature_params_trailing_comma():
-    # trailing comma produces empty split elements that get filtered
     assert budget_mod._count_signature_params("a, b,") == 2
-
-
-# ── _extract_type_names edge cases ────────────────────────
 
 
 def test_extract_type_names_empty_string():
@@ -139,9 +129,6 @@ def test_extract_type_names_strips_colon_suffix():
 
 def test_extract_type_names_rejects_non_identifiers():
     assert budget_mod._extract_type_names("123, -, !@#") == []
-
-
-# ── _abstractions_context scoring edge cases ──────────────
 
 
 def test_abstractions_context_empty_input():
@@ -188,8 +175,6 @@ def test_abstractions_context_python_protocol_detected(tmp_path):
     f.write_text("class HandlerProtocol:\n    pass\n")
 
     context = budget_mod._abstractions_context({str(f): f.read_text()})
-    # Protocol declared but 0 implementations -> one_impl_interface_count stays 0
-    # (it needs exactly 1 impl to be counted)
     assert context["summary"]["one_impl_interface_count"] == 0
 
 
@@ -209,7 +194,7 @@ def test_abstractions_context_wrapper_rate_calculation(tmp_path):
 
     context = budget_mod._abstractions_context({str(f): content})
     summary = context["summary"]
-    assert summary["total_wrappers"] == 1  # alpha -> beta
+    assert summary["total_wrappers"] == 1
     assert summary["total_function_signatures"] == 3
     assert summary["wrapper_rate"] == round(1 / 3, 3)
 
@@ -233,9 +218,6 @@ def test_find_python_passthrough_wrappers_handles_large_comment_runs_without_han
         "    value = build(x)\n"
     )
     assert budget_mod._find_python_passthrough_wrappers(_parse(content)) == []
-
-
-# ── Delegation-heavy classes ──────────────────────────────
 
 
 def test_delegation_heavy_class_detected():
@@ -305,9 +287,6 @@ def test_delegation_heavy_class_skips_small_classes():
     assert len(results) == 0
 
 
-# ── Facade modules ────────────────────────────────────────
-
-
 def test_facade_module_detected():
     """A module with only imports and __all__ is detected as a facade with samples."""
     content = (
@@ -353,9 +332,6 @@ def test_facade_module_not_flagged_with_few_names():
     assert result is None
 
 
-# ── TypedDict violations ──────────────────────────────────
-
-
 def test_typed_dict_get_violation_detected():
     """TypedDict with Required fields accessed via .get() is flagged with line and field."""
     decl_content = (
@@ -397,7 +373,7 @@ def test_typed_dict_no_violation_without_annotation():
         "    name: str\n"
     )
     usage_content = (
-        "def process(cfg) -> str:\n"  # no annotation
+        "def process(cfg) -> str:\n"
         "    return cfg.get('name', '')\n"
     )
     defs: dict = {}
@@ -417,9 +393,6 @@ def test_typed_dict_no_violations_returns_empty():
     }
     violations = budget_mod._find_typed_dict_usage_violations(parsed_trees, {})
     assert violations == []
-
-
-# ── Economy sub-axes in _abstractions_context ─────────────
 
 
 def test_abstractions_context_includes_economy_sub_axes():

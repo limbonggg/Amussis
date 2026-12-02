@@ -125,7 +125,6 @@ class TestShowPostScanAnalysis:
         }
         show_post_scan_analysis(diff, state, FakeLang())
         out = capsys.readouterr().out
-        # Slimmed scan: headline + two pointers, no Agent Plan
         assert "Test headline" in out
         assert "amussis next" in out
         assert "amussis status" in out
@@ -183,7 +182,6 @@ class TestShowPostScanAnalysis:
         state = {"issues": {}, "overall_score": 90, "objective_score": 90, "strict_score": 90}
         show_post_scan_analysis(diff, state, FakeLang())
         out = capsys.readouterr().out
-        # These sections moved to status — scan only shows headline + pointers
         assert "Reminders:" not in out
         assert "Narrative Plan:" not in out
         assert "Risk:" not in out
@@ -191,16 +189,10 @@ class TestShowPostScanAnalysis:
         assert "amussis status" in out
 
 
-# ---------------------------------------------------------------------------
-# show_dimension_deltas
-# ---------------------------------------------------------------------------
-
-
 class TestShowDimensionDeltas:
     """show_dimension_deltas shows which dimensions changed."""
 
     def test_no_change_no_output(self, monkeypatch, capsys):
-        # Need DIMENSIONS to exist
         prev = {d.name: {"score": 95.0, "strict": 90.0} for d in DIMENSIONS}
         current = {d.name: {"score": 95.0, "strict": 90.0} for d in DIMENSIONS}
         show_dimension_deltas(prev, current)

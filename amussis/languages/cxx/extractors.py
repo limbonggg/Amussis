@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from os import PathLike
 from pathlib import Path
@@ -10,7 +9,12 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
-from amussis.languages.cxx._parse_helpers import find_matching_brace
+from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
+    collapse_body_lines,
+    find_matching_brace,
+    make_function_info,
+)
 
 CXX_SOURCE_EXTENSIONS = (".c", ".cc", ".cpp", ".cxx")
 CXX_HEADER_EXTENSIONS = (
@@ -96,10 +100,8 @@ def _extract_params(param_str: str) -> list[str]:
 
 def normalize_cxx_body(body: str) -> str:
     """Normalize a C/C++ function body for duplicate detection."""
-    no_block_comments = _COMMENT_BLOCK_RE.sub("", body)
-    no_comments = _COMMENT_LINE_RE.sub("", no_block_comments)
-    lines = [line.strip() for line in no_comments.splitlines() if line.strip()]
-    return "\n".join(lines)
+    no_comments = _COMMENT_LINE_RE.sub("", _COMMENT_BLOCK_RE.sub("", body))
+    return collapse_body_lines(no_comments)
 
 
 def extract_cxx_functions(filepath: str) -> list[FunctionInfo]:
@@ -124,18 +126,14 @@ def extract_cxx_functions(filepath: str) -> list[FunctionInfo]:
         body = content[start : end + 1]
         normalized = normalize_cxx_body(body)
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=name,
                 file=resolved,
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=hashlib.md5(
-                    normalized.encode("utf-8"),
-                    usedforsecurity=False,
-                ).hexdigest(),
+                body_hash=body_digest(normalized, size=None),
                 params=_extract_params(match.group(2)),
             )
         )

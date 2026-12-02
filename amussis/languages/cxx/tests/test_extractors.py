@@ -68,7 +68,7 @@ def test_find_cxx_files_includes_common_header_only_extensions(tmp_path):
 def test_cxx_extractors_use_local_brace_helper():
     assert (
         cxx_extractors.find_matching_brace.__module__
-        == "amussis.languages.cxx._parse_helpers"
+        == "amussis.languages._framework.base.parse_helpers"
     )
 
 

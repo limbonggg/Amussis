@@ -5,32 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from amussis.engine.detectors.test_coverage.degradation import (
-    note_hook_load_failure,
+from amussis.engine.detectors.test_coverage._lang_loader import (
+    _load_lang_test_coverage_module,
 )
 from amussis.engine.detectors.test_coverage.io import (
     accepts_read_text_fn,
     pass_reader,
     read_coverage_file,
 )
-from amussis.engine.hook_registry import resolve_lang_hook
-
-
-def _load_lang_test_coverage_module(lang_name: str | None) -> object | None:
-    """Load language-specific test coverage helpers from ``lang/<name>/test_coverage.py``.
-
-    Returns ``None`` when the language has no such hook or when its module failed
-    to load. Both are safe: every caller probes the module with
-    ``getattr(mod, name, None)``, so a plain ``None`` behaves exactly like the
-    ``object()`` stand-in this used to return — without lying about the type. Load
-    failures are reported to the active phase tracker so the scan can say its
-    mapping came from generic heuristics.
-    """
-    resolution = resolve_lang_hook(lang_name, "test_coverage")
-    if resolution.degraded:
-        note_hook_load_failure(lang_name, resolution.error)
-    return resolution.hook
-
 
 
 def _infer_lang_name(test_files: set[str], production_files: set[str]) -> str | None:
@@ -62,7 +44,6 @@ def _infer_lang_name(test_files: set[str], production_files: set[str]) -> str | 
     return None
 
 
-
 def _discover_additional_test_mapping_files(
     test_files: set[str],
     production_files: set[str],
@@ -88,7 +69,6 @@ def _discover_additional_test_mapping_files(
     return result
 
 
-
 def _resolve_import(
     spec: str,
     test_path: str,
@@ -106,7 +86,6 @@ def _resolve_import(
             )
         return resolver(spec, test_path, production_files)
     return None
-
 
 
 def _resolve_barrel_reexports(
@@ -130,7 +109,6 @@ def _resolve_barrel_reexports(
     return set()
 
 
-
 def _parse_test_imports(
     test_path: str,
     production_files: set[str],
@@ -138,7 +116,7 @@ def _parse_test_imports(
     lang_name: str | None = None,
 ) -> set[str]:
     """Parse import statements from a test file and resolve production files."""
-    tested = set()
+    tested: set[str] = set()
     read_result = read_coverage_file(test_path, context="coverage_import_mapping_parse")
     if not read_result.ok:
         return tested
@@ -152,12 +130,16 @@ def _parse_test_imports(
     if not callable(parse_specs):
         return tested
 
-    # One reader for the whole parse: every language-hook read below funnels
-    # through the pass store under this context instead of re-reading files.
+    specs = parse_specs(content, test_path)
+    extract_dynamic = getattr(mod, "extract_dynamic_import_specs", None)
+    if callable(extract_dynamic):
+        specs.extend(extract_dynamic(content))
     reader = pass_reader("coverage_import_mapping_resolve")
-    for spec in parse_specs(content):
-        if not spec:
+    seen: set[str] = set()
+    for spec in specs:
+        if not spec or spec in seen:
             continue
+        seen.add(spec)
 
         resolved = _resolve_import(
             spec, test_path, production_files, lang_name, read_text_fn=reader
@@ -172,7 +154,6 @@ def _parse_test_imports(
         if not getattr(mod, "ALLOW_MODULE_NAME_FALLBACK", True):
             continue
 
-        # Fallback: module-name lookup with progressively shorter prefixes.
         cleaned = spec.lstrip("./").replace("/", ".")
         parts = cleaned.split(".")
         for i in range(len(parts), 0, -1):

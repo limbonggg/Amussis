@@ -63,7 +63,6 @@ def coverage_open_ids(plan: PlanModel, state: StateModel) -> set[str]:
 def active_triage_issue_ids(plan: PlanModel, state: StateModel | None = None) -> set[str]:
     """Return the frozen review issue set for the current triage run."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    protected_ids = protected_review_issue_ids(plan)
     active_ids = _normalized_issue_id_list(meta.get("active_triage_issue_ids"))
     if "active_triage_issue_ids" in meta:
         return set(active_ids)
@@ -83,9 +82,6 @@ def live_active_triage_issue_ids(plan: PlanModel, state: StateModel | None = Non
     if state is None:
         return frozen_ids
     if not frozen_ids:
-        # An empty freeze taken before any scan completed cannot vouch for
-        # review findings that appear afterwards; once a scan has completed it
-        # stays empty. Findings already dispositioned stay out of scope.
         if state.get("last_scan"):
             return set()
         covered: set[str] = {

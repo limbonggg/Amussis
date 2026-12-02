@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.languages._framework.base.pattern_smells import (
+    SEVERITY_ORDER,
+    build_sorted_entries,
+)
 from .detector_flow import (
     _detect_async_no_await,
     _detect_empty_if_chains,
@@ -31,10 +35,7 @@ from .helpers import (
 from .assets import (
     detect_non_ts_asset_smells,
 )
-from .catalog import (
-    SEVERITY_ORDER,
-    TS_SMELL_CHECKS,
-)
+from .catalog import TS_SMELL_CHECKS
 from amussis.languages.typescript.detectors.io import (
     iter_typescript_sources,
     resolve_typescript_source,
@@ -109,21 +110,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
 
     non_ts_files = detect_non_ts_asset_smells(path, smell_counts)
 
-    entries = []
-    for check in checks:
-        matches = smell_counts[check["id"]]
-        if matches:
-            entries.append(
-                {
-                    "id": check["id"],
-                    "label": check["label"],
-                    "severity": check["severity"],
-                    "count": len(matches),
-                    "files": len(set(m["file"] for m in matches)),
-                    "matches": matches[:50],
-                }
-            )
-    entries.sort(key=lambda e: (SEVERITY_ORDER.get(e["severity"], 9), -e["count"]))
+    entries = build_sorted_entries(checks, smell_counts, SEVERITY_ORDER)
     return entries, len(files) + non_ts_files
 
 

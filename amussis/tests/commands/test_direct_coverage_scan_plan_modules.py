@@ -22,9 +22,6 @@ from amussis.engine.planning.scorecard_policy import _compose_scorecard_dimensio
 from amussis.languages._framework.scaffold_move import find_replacements
 from amussis.languages.go.commands import get_detect_commands
 
-# ---------------------------------------------------------------------------
-# cluster membership / pattern resolution
-# ---------------------------------------------------------------------------
 
 def test_cluster_issue_ids_strips_blank_and_duplicate_members() -> None:
     assert cluster_issue_ids({"issue_ids": [" a ", "a", "", "b", 3]}) == ["a", "b"]
@@ -62,10 +59,6 @@ def test_resolve_all_patterns_resolves_matching_items_and_leaves_the_rest_open()
     assert state["work_items"]["unused::b.py::bar"]["status"] == "open"
 
 
-# ---------------------------------------------------------------------------
-# resolve input validation
-# ---------------------------------------------------------------------------
-
 def test_validate_resolve_inputs_rejects_a_missing_attestation() -> None:
     """A rejected attestation is a usage error: the caller can supply one.
 
@@ -80,11 +73,6 @@ def test_validate_resolve_inputs_rejects_a_missing_attestation() -> None:
 
     assert exc_info.value.exit_code == EXIT_USAGE
 
-
-
-# ---------------------------------------------------------------------------
-# scorecard composition
-# ---------------------------------------------------------------------------
 
 def test_compose_scorecard_dimensions_keeps_the_objective_prefix_first() -> None:
     composed = _compose_scorecard_dimensions(("naming_quality",))
@@ -109,20 +97,12 @@ def test_compose_scorecard_dimensions_with_no_subjective_order_is_the_prefix() -
     )
 
 
-# ---------------------------------------------------------------------------
-# workflow guide
-# ---------------------------------------------------------------------------
-
 def test_build_workflow_guide_embeds_the_caller_attestation_example() -> None:
     guide = build_workflow_guide(attest_example="MY-ATTEST-EXAMPLE")
 
     assert "MY-ATTEST-EXAMPLE" in guide
     assert "amussis next" in guide
 
-
-# ---------------------------------------------------------------------------
-# stale wontfix augmentation
-# ---------------------------------------------------------------------------
 
 def test_augment_with_stale_wontfix_issues_ignores_an_empty_state(tmp_path: Path) -> None:
     issues = [{"id": "a", "status": "open"}]
@@ -161,10 +141,6 @@ def test_augment_with_stale_wontfix_issues_ignores_items_outside_the_scan_scope(
 
     assert monitored == 0
 
-
-# ---------------------------------------------------------------------------
-# language surface
-# ---------------------------------------------------------------------------
 
 def test_go_detect_commands_expose_the_expected_registry() -> None:
     assert sorted(get_detect_commands()) == [

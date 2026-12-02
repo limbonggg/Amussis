@@ -57,8 +57,6 @@ def build_execution_queue(
 ) -> WorkQueueResult:
     """Build the execution queue that follows the living plan when present."""
     options = options or QueueBuildOptions()
-    # An explicitly supplied option threshold wins; otherwise honor the
-    # configured target.
     resolved_threshold = (
         options.subjective_threshold
         if options.subjective_threshold != 100.0

@@ -4,7 +4,6 @@ from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 from amussis.languages._framework.generic_parts.plugin import generic_tool_lang
 from amussis.languages.php import test_coverage as _test_coverage_mod
 
-# ── Zone rules ────────────────────────────────────────────────
 
 PHP_ZONE_RULES = [
     ZoneRule(Zone.GENERATED, ["/database/migrations/", "/storage/", "/bootstrap/cache/"]),
@@ -22,10 +21,8 @@ PHP_ZONE_RULES = [
     ]),
 ] + COMMON_ZONE_RULES
 
-# ── Entry patterns (files legitimately having zero importers) ─
 
 PHP_ENTRY_PATTERNS = [
-    # Laravel runtime entrypoints (no leading / — rel() returns relative paths)
     "routes/",
     "app/Http/Controllers/",
     "app/Http/Middleware/",
@@ -42,17 +39,14 @@ PHP_ENTRY_PATTERNS = [
     "app/Rules/",
     "app/Casts/",
     "app/Exceptions/",
-    # Convention-loaded by Laravel / packages (zero explicit importers)
     "app/Models/",
     "app/Enums/",
     "app/Actions/",
     "app/Filament/",
     "app/Livewire/",
     "app/View/Components/",
-    # Test files
     "tests/",
     "Test.php",
-    # Config / bootstrap / public
     "config/",
     "database/migrations/",
     "database/seeders/",
@@ -63,7 +57,6 @@ PHP_ENTRY_PATTERNS = [
     "lang/",
 ]
 
-# ── Plugin registration ──────────────────────────────────────
 
 generic_tool_lang(
     name="php",

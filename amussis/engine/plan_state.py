@@ -5,8 +5,10 @@ from __future__ import annotations
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import (
     SUBJECTIVE_PREFIX,
+    WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
     WORKFLOW_RUN_SCAN_ID,
+    is_synthetic_id,
 )
 from amussis.engine._plan.commit_tracking import (
     add_uncommitted_issues,
@@ -56,6 +58,8 @@ from amussis.engine._plan.schema import (
     SupersededEntry,
     empty_plan,
     ensure_plan_defaults,
+    executable_objective_ids,
+    live_planned_queue_ids,
     triage_clusters,
     validate_plan,
 )
@@ -78,6 +82,7 @@ __all__ = [
     "SupersededEntry",
     "VALID_EPIC_DIRECTIONS",
     "VALID_SKIP_KINDS",
+    "WORKFLOW_COMMUNICATE_SCORE_ID",
     "WORKFLOW_DEFERRED_DISPOSITION_ID",
     "WORKFLOW_RUN_SCAN_ID",
     "add_rule",
@@ -86,15 +91,18 @@ __all__ = [
     "commit_tracking_summary",
     "empty_plan",
     "ensure_plan_defaults",
+    "executable_objective_ids",
     "filter_issue_ids_by_pattern",
     "find_commit_for_issue",
     "generate_pr_body",
     "get_plan_file",
     "get_uncommitted_issues",
     "has_living_plan",
+    "is_synthetic_id",
     "load_plan",
     "load_policy",
     "load_policy_result",
+    "live_planned_queue_ids",
     "mutate_plan",
     "plan_lock",
     "plan_path_for_state",

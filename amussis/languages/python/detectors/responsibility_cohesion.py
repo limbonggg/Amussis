@@ -99,7 +99,6 @@ def detect_responsibility_cohesion(
             source = full.read_text()
             tree = parse_python_ast(source, filename=str(full))
         except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-            # Preserve parse/read context while intentionally skipping broken files.
             _ = (full, exc)
             continue
 
@@ -142,8 +141,6 @@ def detect_responsibility_cohesion(
         has_disconnected_clusters = len(components) >= 3 and largest <= int(
             len(functions) * 0.50
         )
-        # Require at least 3 components with meaningful sizes — a (19,1) split
-        # is a cohesive module with one utility, not mixed responsibilities.
         min_component_size = max(2, len(functions) // 10)
         significant_components = sum(1 for s in comp_sizes if s >= min_component_size)
         has_mixed_families = (

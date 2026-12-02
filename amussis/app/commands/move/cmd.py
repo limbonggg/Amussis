@@ -34,10 +34,6 @@ def cmd_move(args: argparse.Namespace) -> None:
     source_abs = resolve_path(source_rel)
     source_path = Path(source_abs)
 
-    # Both ends are checked before anything is read, planned or written: the
-    # source is deleted where it was, so an outside source is a file this
-    # project never had, and an outside destination is a file no later import
-    # rewrite will ever find.
     refuse_move_path_outside_project(source_abs, role="source")
 
     if source_path.is_dir():

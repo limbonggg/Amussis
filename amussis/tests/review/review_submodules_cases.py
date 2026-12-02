@@ -33,8 +33,6 @@ from amussis.intelligence.review.selection import (
 )
 from amussis.state import empty_state as build_empty_state
 
-# ── Fixtures ──────────────────────────────────────────────────────
-
 
 @pytest.fixture
 def empty_state():
@@ -58,9 +56,6 @@ def _call_prepare_holistic_review(path, lang, state, **kwargs):
         state,
         options=HolisticReviewPrepareOptions(**kwargs),
     )
-
-
-# ── selection.py tests ───────────────────────────────────────────
 
 
 class TestHashFile:
@@ -129,15 +124,9 @@ class TestGetFileIssues:
         assert results[0]["summary"] == "bad smell"
 
 
-# ── prepare.py tests ────────────────────────────────────────────
-
-
-
-
 class TestBuildInvestigationBatches:
     def test_empty_context(self, mock_lang):
         result = _build_investigation_batches({}, mock_lang)
-        # One batch per dimension, even with empty context
         assert len(result) >= 1
         for batch in result:
             assert "name" in batch
@@ -197,9 +186,6 @@ class TestPrepareHolisticReview:
         assert "investigation_batches" in result
         assert "workflow" in result
         assert mock_build_batches.call_args.kwargs["repo_root"] == Path(".")
-
-
-# ── import_issues.py tests ──────────────────────────────────────
 
 
 class TestExtractIssuesAndAssessments:

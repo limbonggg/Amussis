@@ -67,10 +67,6 @@ def build_scan_query_payload(
         "open_scope": open_scope,
         "warnings": warnings,
         "dimension_scores": coerce_optional_mapping(state.get("dimension_scores")),
-        # ``compute_health_breakdown({})`` is the *empty* breakdown, and its
-        # ``overall_score`` is 100.0 -- a perfect score for a state with no
-        # measured dimension. ``status`` already writes ``null`` here for the
-        # same state; one query.json must not say both "no score" and "100".
         "score_breakdown": compute_health_breakdown(dim_scores) if dim_scores else None,
         "subjective_integrity": coerce_optional_mapping(state.get("subjective_integrity")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
@@ -81,7 +77,6 @@ def build_scan_query_payload(
         "config": config_for_query(config),
     }
 
-    # Add plan context if a living plan exists
     try:
         plan = load_plan()
         if plan.get("queue_order") or plan.get("clusters") or plan.get("skipped"):
@@ -167,9 +162,6 @@ def _readme_references_badge(rel_path: str) -> bool:
     return False
 
 
-#: Remedy text printed after a badge write. ``scan`` owns both flags; a caller
-#: with no badge flags (``review``) passes its own pair on the args namespace
-#: under ``badge_remedies`` so the hint never names a flag it cannot parse.
 DEFAULT_BADGE_REMEDIES: tuple[str, str] = ("--no-badge", "--badge-path <path>")
 REVIEW_BADGE_REMEDIES: tuple[str, str] = (
     "AMUSSIS_NO_BADGE=true",
@@ -190,11 +182,6 @@ def emit_scorecard_badge(
     try:
         generate_scorecard, get_badge_config = _load_scorecard_helpers()
     except Exception as exc:
-        # A half-installed Pillow raises anything (OSError, AttributeError) at
-        # import time, and this runs *after* the scan merged and saved its
-        # state: an escaping error here printed a traceback, exited 1 and
-        # skipped ``_raise_if_scan_degraded``, masking a degraded scan. An
-        # unloadable badge renderer is the same "dependency missing" answer.
         log_best_effort_failure(logger, "load the scorecard badge helpers", exc)
         return _missing_scorecard_result(args, config)
     if not callable(generate_scorecard) or not callable(get_badge_config):
@@ -203,9 +190,6 @@ def emit_scorecard_badge(
     try:
         badge_path, disabled = get_badge_config(args, config)
     except Exception as exc:
-        # ``get_badge_config`` does ``Path(path_str)`` on a config/env value,
-        # so a hand-edited ``badge_path: 5`` raised TypeError here -- past the
-        # old ``except OSError`` -- from a scan that had already succeeded.
         log_best_effort_failure(logger, "resolve the scorecard badge path", exc)
         print(
             colorize(f"  ⚠ Could not resolve scorecard badge path: {exc}", "yellow")
@@ -222,15 +206,6 @@ def emit_scorecard_badge(
     try:
         generate_scorecard(state, badge_path)
     except Exception as exc:
-        # The badge is decoration drawn *after* the scan merged and saved its
-        # state. Narrow catches (OSError/ImportError) let a renderer bug --
-        # e.g. a TypeError from an unexpected persisted shape -- escape to the
-        # CLI, which prints a traceback and exits 1 from a scan that already
-        # succeeded, skipping ``_raise_if_scan_degraded`` and masking the
-        # degraded exit code. Any renderer failure is a failed badge, nothing
-        # more; an explicit --badge-path request still fails the command via
-        # ``enforce_explicit_badge_request``. Logged so the one-line message is
-        # not the only trace a real renderer bug leaves.
         log_best_effort_failure(logger, "generate the scorecard badge", exc)
         print(colorize(f"  ⚠ Could not generate scorecard badge: {exc}", "yellow"))
         return None, OutputResult(

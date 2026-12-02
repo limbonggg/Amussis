@@ -361,10 +361,6 @@ def sync_create_plan_needed(
     ensure_plan_defaults(plan)
     order: list[str] = plan["queue_order"]
 
-    # The create-plan action may be injected for an objective-only backlog
-    # before triage has ever run. Once a completed triage cycle exists and its
-    # review findings are all closed, that old prompt is stale: a new full
-    # triage run would have no review set to process.
     triage_meta = coerce_mapping(plan.get("epic_triage_meta"))
     triage_was_completed = (
         isinstance(triage_meta, dict) and bool(triage_meta.get("last_completed_at"))
@@ -380,9 +376,6 @@ def sync_create_plan_needed(
 
     if WORKFLOW_CREATE_PLAN_ID in order:
         return _EMPTY()
-    # Already resolved this cycle — sentinel is set when injected and
-    # cleared at cycle boundaries (force-rescan, score seeding, queue
-    # drain, trusted import).
     if plan.get("create_plan_resolved_this_cycle"):
         return _EMPTY()
     if any(sid in order for sid in TRIAGE_IDS):
@@ -502,8 +495,6 @@ def sync_communicate_score_needed(
         item.startswith("subjective::") for item in order
     ):
         return _EMPTY()
-    # Already communicated this cycle — previous_plan_start_scores is set
-    # at injection time and cleared at cycle boundaries.
     if "previous_plan_start_scores" in plan:
         return _EMPTY()
     if not _subjective_review_current_for_cycle(plan, state, policy=policy):
@@ -511,8 +502,6 @@ def sync_communicate_score_needed(
 
     if current_scores is not None:
         _rebaseline_plan_start_scores(plan, current_scores)
-    # Set sentinel even when rebaseline was a no-op (no plan_start_scores
-    # to rebaseline) so mid-cycle scans don't re-trigger.
     if not plan.get("previous_plan_start_scores"):
         plan["previous_plan_start_scores"] = {}
     return QueueSyncResult(auto_resolved=[WORKFLOW_COMMUNICATE_SCORE_ID])

@@ -36,11 +36,6 @@ examples:
         "patterns", nargs="+", metavar="PATTERN",
         help="Issue ID(s), detector, file path, glob, or cluster name",
     )
-    # Required, like ``reorder``'s. As ``nargs="?"`` it was never populated:
-    # ``patterns`` is ``nargs="+"``, so argparse gave every positional to the
-    # patterns list and ``position`` fell back to its default. The documented
-    # ``plan promote my-cluster top`` therefore promoted to the *bottom* and
-    # silently matched an issue literally named "top".
     p_promote.add_argument(
         "position", choices=["top", "bottom", "before", "after"],
         help="Where to insert in the active queue",

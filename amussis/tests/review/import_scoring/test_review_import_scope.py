@@ -21,7 +21,6 @@ from amussis.state_io import load_state, save_state
 def test_review_import_preserves_scope_for_later_review(
     tmp_path, import_review, scan_path, assessment_only
 ):
-    # A src directory makes scope loss fall back to a different scan target.
     (tmp_path / "src").mkdir()
     (tmp_path / "packages" / "app").mkdir(parents=True)
     state_file = tmp_path / "state-typescript.json"
@@ -51,7 +50,6 @@ def test_review_import_preserves_scope_for_later_review(
         merge_scan(
             state, [], options=MergeScanOptions(lang="typescript", scan_path=scan_path)
         )
-        # A partial retry import must not erase the scope before import-run replay.
         for _ in range(2):
             import_review(payload, state, "typescript")
             save_state(state, state_file)

@@ -27,9 +27,6 @@ def _call_import_review_issues(issues_data, state, lang_name):
     return _import_review_issues_impl(payload, state, lang_name)
 
 
-# ── Review issues are import-only: never auto-resolved by a scan ──
-
-
 class TestReviewProtectedFromAutoResolve:
     """The 'review' detector is import-only — never auto-resolved by scan."""
 
@@ -41,7 +38,6 @@ class TestReviewProtectedFromAutoResolve:
                 "status": "open",
             }
         }
-        # Even with 0 current issues, review should be suspect
         suspect = find_suspect_detectors(existing, {}, force_resolve=False)
         assert "review" in suspect
 
@@ -53,7 +49,6 @@ class TestReviewProtectedFromAutoResolve:
                 "status": "open",
             }
         }
-        # Even when ran_detectors is provided, review should be protected
         suspect = find_suspect_detectors(
             existing, {}, force_resolve=False, ran_detectors={"smells", "unused"}
         )
@@ -69,9 +64,6 @@ class TestReviewProtectedFromAutoResolve:
         }
         suspect = find_suspect_detectors(existing, {}, force_resolve=True)
         assert len(suspect) == 0
-
-
-# ── ID stability across re-imports ───────────────────────────────
 
 
 class TestIDCollision:
@@ -104,7 +96,6 @@ class TestIDCollision:
         state = empty_state()
         _ = _call_import_review_issues(issues_data, state, "python")
 
-        # Same file+dimension+identifier → same issue ID (last writer wins)
         ids = list(state["work_items"].keys())
         assert len(ids) == 1
 
@@ -156,15 +147,11 @@ class TestIDCollision:
         _call_import_review_issues(issues_data, state, "python")
         id1 = list(state["work_items"].keys())[0]
 
-        # Re-import same issue
         state2 = empty_state()
         _call_import_review_issues(issues_data, state2, "python")
         id2 = list(state2["issues"].keys())[0]
 
         assert id1 == id2
-
-
-# ── Subjective dimensions ────────────────────────────────────────
 
 
 class TestNewDimensions:
@@ -206,9 +193,6 @@ class TestNewDimensions:
             assert len(state["work_items"]) == 1, f"Issue for {dim} was rejected"
 
 
-# ── Registry and scoring integration ─────────────────────────────
-
-
 class TestRegistryIntegration:
     def test_subjective_review_in_registry(self):
         assert "subjective_review" in DETECTORS
@@ -226,9 +210,6 @@ class TestRegistryIntegration:
         assert "subjective_review" not in {
             d for dim in DIMENSIONS for d in dim.detectors
         }
-
-
-# ── Phase integration ────────────────────────────────────────────
 
 
 class TestPhaseIntegration:

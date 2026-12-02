@@ -63,9 +63,6 @@ def _render_workflow_action(item: dict) -> None:
 def _render_subjective_dimension(item: dict, *, explain: bool) -> None:
     """Render a subjective dimension re-review item."""
     detail = coerce_mapping(item.get("detail"))
-    # A present-but-corrupt persisted ``strict`` projects as ``None``; it must
-    # not be borrowed from another field nor formatted as a number. Print
-    # ``n/a`` rather than a fabricated perfect score (the old 100.0 default).
     subjective_score = coerce_percent(detail.get("strict_score"))
     score_cell = (
         "n/a"
@@ -109,7 +106,6 @@ def _normalize_issue_detail(raw_detail: object) -> dict:
     detail.setdefault("category", None)
     detail.setdefault("importers", None)
     detail.setdefault("count", 0)
-    # Copy, never mutate: the persisted issue keeps its raw payload.
     detail["lines"] = coerce_line_numbers(detail.get("lines"))
     return detail
 
@@ -132,7 +128,6 @@ def _render_plan_cluster_detail(
     if not steps:
         return
 
-    # Find steps relevant to this item (via issue_refs)
     item_id = item.get("id", "")
     item_hash = item_id.rsplit("::", 1)[-1] if item_id else ""
     relevant = [
@@ -144,13 +139,11 @@ def _render_plan_cluster_detail(
     ]
 
     if relevant:
-        # Show full detail for relevant steps — this is the execution view
         print(colorize("\n  Your step(s):", "bold"))
         for _idx, step in relevant:
             for line in _step_full(step, indent="    "):
                 print(colorize(line, "dim"))
     elif single_item and not header_showed_plan:
-        # No matching steps — show the full plan as context
         print(colorize("\n  Steps:", "dim"))
         for idx, step in enumerate(steps, 1):
             print(colorize(f"    {idx}. {_step_text(step)}", "dim"))
@@ -295,7 +288,6 @@ def _render_item(
     single_item: bool = False,
     header_showed_plan: bool = False,
 ) -> None:
-    # Kind-specific items that bypass the standard issue card
     kind = item.get("kind")
     kind_renderer = _KIND_RENDERERS.get(kind) if isinstance(kind, str) else None
     if kind_renderer is not None:
@@ -305,7 +297,6 @@ def _render_item(
         _render_subjective_dimension(item, explain=explain)
         return
 
-    # Standard issue header
     confidence = item.get("confidence", "medium")
     print(colorize(f"  ({confidence} confidence)", "bold"))
     print(colorize("  " + "─" * 60, "dim"))

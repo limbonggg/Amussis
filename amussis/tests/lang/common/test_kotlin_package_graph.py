@@ -8,9 +8,6 @@ from amussis.languages._framework.treesitter import is_available
 from amussis.languages._framework.treesitter.imports.graph import ts_build_dep_graph
 from amussis.languages._framework.treesitter.specs.compiled import KOTLIN_SPEC
 
-# Grammars come from ``tree_sitter_language_pack``, not from ``tree_sitter``
-# itself, so name the package that is actually missing: "tree-sitter not
-# installed" reads as a lie on a host where ``import tree_sitter`` works.
 pytestmark = pytest.mark.skipif(
     not is_available(),
     reason="tree_sitter_language_pack not installed (grammars come from the pack, not tree_sitter)",

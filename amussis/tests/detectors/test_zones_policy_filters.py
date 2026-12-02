@@ -25,7 +25,6 @@ class TestAdjustPotential:
             "vendor/lib.py",
         ]
         zm = FileZoneMap(files, COMMON_ZONE_RULES)
-        # non_production = test(1) + vendor(1) = 2
         result = adjust_potential(zm, 10)
         assert result == 8
 
@@ -39,7 +38,6 @@ class TestAdjustPotential:
         """Result is clamped to 0 if non-production exceeds total."""
         files = ["tests/a.py", "tests/b.py", "vendor/c.py"]
         zm = FileZoneMap(files, COMMON_ZONE_RULES)
-        # All 3 are non-production, total is 1
         assert adjust_potential(zm, 1) == 0
 
     def test_none_zone_map(self):
@@ -51,9 +49,6 @@ class TestAdjustPotential:
         files = ["src/app.py"]
         zm = FileZoneMap(files, COMMON_ZONE_RULES)
         assert adjust_potential(zm, 0) == 0
-
-
-# ── should_skip_issue() ────────────────────────────────────
 
 
 class TestShouldSkipIssue:
@@ -100,7 +95,6 @@ class TestShouldSkipIssue:
         """SCRIPT zone skips only its specific detectors."""
         assert should_skip_issue(zone_map, "scripts/deploy.sh", "coupling") is True
         assert should_skip_issue(zone_map, "scripts/deploy.sh", "facade") is True
-        # But not smells
         assert should_skip_issue(zone_map, "scripts/deploy.sh", "smells") is False
 
     def test_none_zone_map_never_skips(self):
@@ -110,9 +104,6 @@ class TestShouldSkipIssue:
     def test_unknown_file_defaults_production(self, zone_map):
         """File not in the map is treated as PRODUCTION (no skips)."""
         assert should_skip_issue(zone_map, "unknown.py", "dupes") is False
-
-
-# ── filter_entries() ─────────────────────────────────────────
 
 
 class TestFilterEntries:
@@ -143,7 +134,6 @@ class TestFilterEntries:
             {"file": "src/app.py", "msg": "unused 1"},
             {"file": "tests/test_app.py", "msg": "unused 2"},
         ]
-        # "unused" is not skipped in TEST zone
         result = filter_entries(zone_map, entries, "unused")
         assert len(result) == 2
 
@@ -198,9 +188,6 @@ class TestFilterEntries:
         assert result == []
 
 
-# ── ZoneRule dataclass ───────────────────────────────────────
-
-
 class TestZoneRule:
     """Tests for the ZoneRule dataclass."""
 
@@ -209,9 +196,6 @@ class TestZoneRule:
         rule = ZoneRule(Zone.TEST, ["/test/", ".spec."])
         assert rule.zone == Zone.TEST
         assert rule.patterns == ["/test/", ".spec."]
-
-
-# ── ZonePolicy dataclass ────────────────────────────────────
 
 
 class TestZonePolicy:

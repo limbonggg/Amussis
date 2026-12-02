@@ -5,8 +5,6 @@ from pathlib import Path
 
 from amussis.languages.python.detectors.smells import detect_smells
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
     """Write a Python file and return the directory containing it."""
@@ -18,9 +16,6 @@ def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> Path:
 def _smell_ids(entries: list[dict]) -> set[str]:
     """Extract the set of smell IDs from detect_smells output."""
     return {e["id"] for e in entries}
-
-
-# ── eval/exec ─────────────────────────────────────────────
 
 
 class TestEvalExec:
@@ -56,9 +51,6 @@ class TestEvalExec:
         assert "eval_exec" not in _smell_ids(entries)
 
 
-# ── todo/fixme ────────────────────────────────────────────
-
-
 class TestTodoFixme:
     def test_todo(self, tmp_path):
         path = _write_py(
@@ -81,9 +73,6 @@ class TestTodoFixme:
         )
         entries, _ = detect_smells(path)
         assert "todo_fixme" in _smell_ids(entries)
-
-
-# ── hardcoded URLs ────────────────────────────────────────
 
 
 class TestHardcodedUrl:
@@ -109,9 +98,6 @@ class TestHardcodedUrl:
         assert "hardcoded_url" not in _smell_ids(entries)
 
 
-# ── magic numbers ─────────────────────────────────────────
-
-
 class TestMagicNumber:
     def test_magic_number(self, tmp_path):
         path = _write_py(
@@ -123,9 +109,6 @@ class TestMagicNumber:
         )
         entries, _ = detect_smells(path)
         assert "magic_number" in _smell_ids(entries)
-
-
-# ── regex backtrack ───────────────────────────────────────
 
 
 class TestRegexBacktrack:
@@ -150,9 +133,6 @@ class TestRegexBacktrack:
         )
         entries, _ = detect_smells(path)
         assert "regex_backtrack" not in _smell_ids(entries)
-
-
-# ── naive comment strip ──────────────────────────────────
 
 
 class TestNaiveCommentStrip:

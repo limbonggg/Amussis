@@ -105,7 +105,6 @@ class TestApplyCompletionClearsTriageState:
         assert WORKFLOW_CREATE_PLAN_ID not in order
         for sid in TRIAGE_STAGE_IDS:
             assert sid not in order
-        # Review items should remain
         assert "r1" in order
         assert "r2" in order
 

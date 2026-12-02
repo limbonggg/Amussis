@@ -96,14 +96,9 @@ def render_objective_dimensions(
         if not isinstance(ds, dict) or not ds:
             continue
         score_val = coerce_percent(ds.get("score"))
-        # Absent ``strict`` falls back to the health score (the stored
-        # convention); a present-but-corrupt one does not, so the strict column
-        # never prints the other channel's number.
         strict_val = coerce_percent(ds.get("strict", score_val))
         bar = dimension_bar(0.0 if score_val is None else score_val, colorize_fn=colorize, bar_len=bar_len)
         focus = colorize(" ←", "yellow") if dim.name == lowest_name else "  "
-        # "0 checks" would claim the dimension was measured and empty; an
-        # unreadable count says ``n/a`` instead.
         checks_str = format_count_cell(ds.get("checks"), width=7)
         action = dimension_action_type(dim.name, state=state)
         print(
@@ -128,8 +123,6 @@ def render_subjective_dimensions(
         )
     )
     for entry in scorecard_subjective:
-        # The name comes from a repository-controlled ``dimension_scores`` key:
-        # sanitise only the cell, keeping the raw spelling for the focus test.
         raw_name = str(entry.get("name", "Unknown"))
         name = safe_display(raw_name)
         score_val = coerce_percent(entry.get("score"))

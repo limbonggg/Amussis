@@ -32,11 +32,6 @@ class RepairReport:
     rekeyed: dict[str, str] = field(default_factory=dict)
     fields_fixed: list[tuple[str, str]] = field(default_factory=list)
     dropped: dict[str, list[str]] = field(default_factory=dict)
-    #: Whole collections replaced because they had the wrong shape. The value
-    #: says what was found and how much of it went away, e.g.
-    #: ``"list with 3 entries discarded"``. A shape repair that is not recorded
-    #: here is a silent wipe: the load path quarantines only when this report
-    #: says something changed.
     replaced: dict[str, str] = field(default_factory=dict)
 
     def changed(self) -> bool:

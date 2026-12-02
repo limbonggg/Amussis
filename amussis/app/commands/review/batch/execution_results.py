@@ -15,7 +15,6 @@ from .execution import CollectBatchResultsRequest
 from amussis.intelligence.review.batch.scope import (
     collect_reviewed_files_from_batches,
     enforce_trusted_import_coverage_gate,
-    missing_scored_dimensions,
     normalize_dimension_list,
     print_import_dimension_coverage_notice,
     print_review_quality,
@@ -46,8 +45,6 @@ def collect_and_reconcile_results(
             {"position": batch_positions.get(idx, 0), "status": "pending"},
         )
         if idx not in failure_set:
-            # Batch succeeded — distinguish recovered (execution failed but payload valid)
-            # from clean success.
             if idx in execution_failure_set:
                 state["status"] = "recovered"
             else:
@@ -152,12 +149,6 @@ def merge_and_write_results(
         scan_path=scan_path,
         colorize_fn=colorize_fn,
     )
-    # The payload reports the gap inside the selected packet; the printed notice
-    # above remains the global scored-dimension gap. Both sides of every
-    # comparison here are canonical: a packet written by an older build can
-    # carry a pre-rename spelling while the reviewer answers (or the language
-    # data names) the canonical form, and a raw compare would demand a
-    # dimension the payload already covers -- or scope the gap away.
     selected_set = {
         normalize_dimension_name(dimension) for dimension in packet_dimensions
     }
@@ -170,15 +161,6 @@ def merge_and_write_results(
     imported_assessment_dimensions = {
         normalize_dimension_name(dimension) for dimension in merged_assessment_dims
     }
-    # The gate may only demand dimensions the current language data scores:
-    # packet metadata can outlive the data that produced it (override edited or
-    # removed while batches run), and demanding an assessment the import
-    # validator refuses would leave the operator without a winning move.
-    # Packet loads already refuse such packets; this keeps the gate honest if
-    # the data drifts mid-run. Scored dimensions are still demanded in full.
-    # When the scored set is unresolved (empty), keep the pre-filter demand:
-    # intersecting with nothing would vacuously satisfy the gate, and the
-    # "does not score" warning would be false for a language that never loaded.
     scored_set = {normalize_dimension_name(dimension) for dimension in scored_dimensions}
     scoreable_known = bool(scored_set)
     unscored_selected_dimensions = (
@@ -215,8 +197,6 @@ def merge_and_write_results(
         "scored_dimensions": scored_dimensions,
         "selected_dimensions": selected_assessment_dimensions,
         "imported_dimensions": merged_assessment_dims,
-        # The global gap remains useful review telemetry, but does not make a
-        # complete explicit subset review untrustworthy.
         "missing_dimensions": scoped_missing_dimensions,
         "missing_selected_dimensions": missing_selected_dimensions,
         "unscored_selected_dimensions": unscored_selected_dimensions,
@@ -225,7 +205,6 @@ def merge_and_write_results(
     safe_write_text_fn(merged_path, json.dumps(merged, indent=2) + "\n")
     print(colorize_fn(f"\n  Merged outputs: {merged_path}", "bold"))
     print_review_quality(quality, colorize_fn=colorize_fn)
-    # The trusted-import gate must only enforce the selected packet contract.
     return merged_path, missing_selected_dimensions
 
 
@@ -277,16 +256,12 @@ def import_and_finalize(
             state_file=state_file,
         )
         if followup_code != 0:
-            # A child's status must never become ours: it can be any value,
-            # including one this CLI uses for a different meaning.
             raise CommandError(
                 f"Error: follow-up scan failed with exit code {followup_code}.",
                 exit_code=EXIT_FAILURE,
                 details={"child_exit_code": followup_code},
             )
 
-    # The import's own side effects are done (follow-up scan run); only now can
-    # a failed badge refresh fail the command.
     if isinstance(pending_error, CommandError):
         raise pending_error
 

@@ -1,7 +1,9 @@
-"""Base-layer compatibility shim for subjective-dimension metadata.
+"""Subjective-dimension metadata API built on the canonical catalog.
 
-Compatibility owner: core-platform
-Removal target: 2026-06-30
+This is the real home of the metadata helpers that used to live in the
+expired ``subjective_dimensions`` compatibility shim: cached metadata
+loaders, per-language merging through the provider seam, and the
+accessors consumed by scoring, review phases, and scan reset.
 """
 
 from __future__ import annotations
@@ -14,10 +16,6 @@ from amussis.base.subjective_dimension_catalog import (
     RESET_ON_SCAN_DIMENSIONS,
 )
 from amussis.base.subjective_dimension_catalog import WEIGHT_BY_DIMENSION
-from amussis.base.subjective_dimensions_providers import (
-    PROVIDER_STATE,
-    default_load_dimensions_payload_for_lang,
-)
 from amussis.base.subjective_dimensions_constants import (
     normalize_dimension_name as _normalize_dimension_name,
 )
@@ -28,6 +26,10 @@ from amussis.base.subjective_dimensions_constants import (
     title_display_name as _title_display_name,
 )
 from amussis.base.subjective_dimensions_merge import merge_dimension_meta
+from amussis.base.subjective_dimensions_providers import (
+    PROVIDER_STATE,
+    default_load_dimensions_payload_for_lang,
+)
 from amussis.base.text_utils import is_numeric
 
 
@@ -189,7 +191,6 @@ def resettable_default_dimensions(*, lang_name: str | None = None) -> tuple[str,
 
 
 __all__ = [
-    "DISPLAY_NAMES",
     "configure_subjective_dimension_providers",
     "default_dimension_keys",
     "default_dimension_keys_for_lang",

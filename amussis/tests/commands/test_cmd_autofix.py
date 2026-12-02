@@ -12,10 +12,6 @@ from amussis.app.commands.autofix.cmd import (
 )
 from amussis.languages._framework.base.types import FixerConfig, FixResult
 
-# ---------------------------------------------------------------------------
-# Module-level sanity
-# ---------------------------------------------------------------------------
-
 
 class TestFixModuleSanity:
     """Verify the module imports and has expected exports."""
@@ -28,11 +24,6 @@ class TestFixModuleSanity:
     def test_skip_reason_labels_is_dict(self):
         assert isinstance(_SKIP_REASON_LABELS, dict)
         assert len(_SKIP_REASON_LABELS) > 0
-
-
-# ---------------------------------------------------------------------------
-# FixResult
-# ---------------------------------------------------------------------------
 
 
 class TestFixResult:
@@ -66,11 +57,6 @@ class TestFixResult:
         r = FixResult(entries=[])
         r.skip_reasons = {"rest_element": 3, "function_param": 2}
         assert r.skip_reasons["rest_element"] == 3
-
-
-# ---------------------------------------------------------------------------
-# _resolve_fixer_results
-# ---------------------------------------------------------------------------
 
 
 class TestResolveFixerResults:
@@ -162,11 +148,6 @@ class TestResolveFixerResults:
         assert state["work_items"]["lint::a.ts::max-line::9::1"]["status"] == "open"
 
 
-# ---------------------------------------------------------------------------
-# _print_fix_summary
-# ---------------------------------------------------------------------------
-
-
 class TestPrintFixSummary:
     """_print_fix_summary prints per-file summary table."""
 
@@ -205,11 +186,6 @@ class TestPrintFixSummary:
         assert "Would remove" in out
 
 
-# ---------------------------------------------------------------------------
-# _print_fix_retro
-# ---------------------------------------------------------------------------
-
-
 class TestPrintFixRetro:
     """_print_fix_retro prints post-fix reflection."""
 
@@ -237,7 +213,7 @@ class TestPrintFixRetro:
         _print_fix_retro("unused-imports", 10, 7, 5, skip_reasons=None)
         out = capsys.readouterr().out
         assert "skipped" in out.lower()
-        assert "fixer" in out.lower()  # suggestion about improving fixer
+        assert "fixer" in out.lower()
 
 
 class TestFixNarrativeReminders:
@@ -278,11 +254,6 @@ class TestFixNarrativeReminders:
         _ = capsys.readouterr().out
         context = captured_kwargs["context"]
         assert context.command == "autofix"
-
-
-# ---------------------------------------------------------------------------
-# Tool-backed (generic) fixers through the command
-# ---------------------------------------------------------------------------
 
 
 class TestToolBackedFixers:
@@ -328,8 +299,6 @@ class TestToolBackedFixers:
     def test_passes_scan_path_and_counts_items(self, monkeypatch, capsys, tmp_path):
         from pathlib import Path
 
-        # The active root is this test's tmp_path; run from it so "proj" is a
-        # subdirectory of the project rather than an external tree.
         monkeypatch.chdir(tmp_path)
         calls = []
         applied = self._run(monkeypatch, self._fixer(calls), dry_run=False)

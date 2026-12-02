@@ -46,8 +46,8 @@ from amussis.engine._plan.sync.workflow import (
 )
 from amussis.engine._plan.sync.workflow_gates import sync_import_scores_needed
 from amussis.engine._state.progression import (
-    _execution_log_ids_since,
-    _extract_review_payload_detail,
+    execution_log_ids_since,
+    extract_review_payload_detail,
     append_progression_event,
     build_plan_checkpoint_event,
     build_review_complete_event,
@@ -379,10 +379,6 @@ def _prune_covered_subjective_ids_from_plan(
         cluster["issue_ids"] = [
             issue_id for issue_id in issue_ids if issue_id not in pruned_set
         ]
-        # Keep the rendered description consistent with the shrunken cluster
-        # — but only for the *generated* templates ("Initial review of N …",
-        # "Re-review N …"). A user-authored description ("Fix 5 hotspots…")
-        # must never have its numbers rewritten by a prune.
         description = cluster.get("description")
         if isinstance(description, str):
             cluster["description"] = refresh_generated_description(
@@ -466,20 +462,9 @@ def sync_plan_after_import(
         target_strict = target_strict_score_from_config(config)
         if state_file is not None:
             plan_path = plan_path_for_state(Path(state_file))
-        # Cheap pre-lock gate: an import with nothing to sync must not take the
-        # lock at all -- acquiring it creates ``plan.json.lock`` (and its parent
-        # directory) where the plan-less path used to create nothing.
         if not has_living_plan(plan_path):
             return PlanImportSyncOutcome(status="skipped")
 
-        # Load, mutate and save are one read-modify-write: a concurrent writer
-        # that lands between ``load_plan`` and ``save_plan`` would have its
-        # update silently dropped. The liveness check is repeated inside the
-        # lock: a plan deleted between the cheap gate and the acquisition would
-        # otherwise be resurrected empty and saved. ``plan_lock`` is a
-        # non-reentrant ``flock``, and no frame above this one holds it -- the
-        # import commits state through ``mutate_state``, which releases its own
-        # lock before this runs -- so it is taken exactly once, here.
         with plan_lock(plan_path):
             if not has_living_plan(plan_path):
                 return PlanImportSyncOutcome(status="skipped")
@@ -531,13 +516,14 @@ def sync_plan_after_import(
         ):
             try:
                 last_cp_ts = last_plan_checkpoint_timestamp()
-                cp_resolved, cp_skipped = _execution_log_ids_since(plan, last_cp_ts)
+                cp_resolved, cp_skipped = execution_log_ids_since(plan, last_cp_ts)
                 cp_exec_summary = count_log_activity_since(plan, last_cp_ts)
                 append_progression_event(
                     build_plan_checkpoint_event(
                         state,
                         plan,
                         phase_before=phase_before,
+                        phase_after=current_lifecycle_phase(plan),
                         trigger="subjective_review_cleared",
                         source_command="review",
                         resolved_since_last=cp_resolved or None,
@@ -548,19 +534,18 @@ def sync_plan_after_import(
             except Exception:
                 _logger.warning("Failed to append plan_checkpoint progression event", exc_info=True)
 
-        # --- Progression: subjective_review_completed ---
         if transition.subjective_review_marked:
             try:
                 new_review_ids = sorted(import_result.new_ids) if import_result is not None else []
-                dim_notes, issue_sums, prov = _extract_review_payload_detail(import_payload)
+                dim_notes, issue_sums, prov = extract_review_payload_detail(import_payload)
                 append_progression_event(
                     build_review_complete_event(
                         state,
-                        plan,
                         assessment_mode=assessment_mode,
                         covered_count=len(sync_inputs.covered_ids),
                         new_ids_count=len(new_review_ids),
                         phase_before=phase_before,
+                        phase_after=current_lifecycle_phase(plan),
                         covered_dimensions=sorted(sync_inputs.assessment_keys),
                         new_review_ids=new_review_ids,
                         dimension_notes_summary=dim_notes,
@@ -572,7 +557,6 @@ def sync_plan_after_import(
             except Exception:
                 _logger.warning("Failed to append subjective_review_completed progression event", exc_info=True)
 
-        # --- Progression: entered_planning_mode ---
         try:
             maybe_append_entered_planning(
                 state,

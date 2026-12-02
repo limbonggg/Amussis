@@ -95,8 +95,6 @@ def test_import_does_not_advance_scan_ledger(import_fn, tmp_path) -> None:
 
     assert diff["new"] == 1
     assert _ledger(state) == before
-    # The import's actual job still happened: the assessment is durable and
-    # the score recompute ran against the merged findings.
     assert state["subjective_assessments"]["naming_quality"]["score"] == 82.0
     assert state["dimension_scores"]["Naming quality"]["score"] == 82.0
 

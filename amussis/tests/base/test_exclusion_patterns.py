@@ -30,14 +30,11 @@ from amussis.base.discovery.file_paths import matches_exclusion
 @pytest.mark.parametrize(
     ("rel_path", "pattern"),
     [
-        # Trailing slash names the directory, not the top-level one only.
         ("src/vendor/lib.py", "vendor/"),
         ("src/build/out.js", "build/"),
-        # A leading "./" is not a different directory.
         ("src/vendor/lib.py", "./vendor"),
         ("vendor/lib.py", "./vendor/"),
         ("src/vendor/lib.py", "./vendor/"),
-        # Discovery hands back paths that may already carry "./".
         ("./src/vendor/lib.py", "vendor/"),
         ("./vendor/lib.py", "vendor"),
     ],
@@ -65,10 +62,8 @@ def test_name_patterns_match_at_any_depth(rel_path: str, pattern: str) -> None:
 @pytest.mark.parametrize(
     ("rel_path", "pattern"),
     [
-        # A pattern containing "/" is root-relative, not name-anywhere.
         ("src/vendor/lib.py", "vendor/lib.py"),
         ("lib/src/vendor/x.py", "src/vendor"),
-        # A name pattern matches a whole component, never a substring.
         ("src/vendored/x.py", "vendor"),
         ("src/vendorx", "vendor/"),
     ],

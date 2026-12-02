@@ -9,7 +9,6 @@ from amussis.base.coercions import coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.rounding import display_score
 
-# Render at 2x for retina/high-DPI crispness
 SCALE = 2
 
 logger = logging.getLogger(__name__)
@@ -30,83 +29,67 @@ def score_color(score: object, *, muted: bool = False) -> tuple[int, int, int]:
     if value is None:
         return DIM
     if value >= 90:
-        base = (68, 120, 68)  # deep sage
+        base = (68, 120, 68)
     elif value >= 70:
-        base = (120, 140, 72)  # olive green
+        base = (120, 140, 72)
     else:
-        base = (145, 155, 80)  # yellow-green
+        base = (145, 155, 80)
     if not muted:
         return base
-    # Pastel orange shades for strict column
     if value >= 90:
-        return (195, 160, 115)  # light sandy peach
+        return (195, 160, 115)
     if value >= 70:
-        return (200, 148, 100)  # warm apricot
-    return (195, 125, 95)  # soft coral
+        return (200, 148, 100)
+    return (195, 125, 95)
 
 
 def load_font(
     size: int, *, serif: bool = False, bold: bool = False, mono: bool = False
 ) -> object:
     """Load a font with cross-platform fallback."""
-    image_font_mod = importlib.import_module("PIL.ImageFont")  # deferred: optional dependency
+    image_font_mod = importlib.import_module("PIL.ImageFont")
 
     size = size * SCALE
     candidates = []
     if mono:
         candidates = [
-            # macOS
             "/System/Library/Fonts/SFNSMono.ttf",
-            # Linux
             "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-            # Windows
             "C:/Windows/Fonts/consola.ttf",
             "C:/Windows/Fonts/cour.ttf",
         ]
     elif serif and bold:
         candidates = [
-            # macOS
             "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
             "/System/Library/Fonts/NewYork.ttf",
-            # Linux
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-            # Windows
             "C:/Windows/Fonts/georgiab.ttf",
             "C:/Windows/Fonts/timesbd.ttf",
         ]
     elif serif:
         candidates = [
-            # macOS
             "/System/Library/Fonts/Supplemental/Georgia.ttf",
             "/System/Library/Fonts/NewYork.ttf",
-            # Linux
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
             "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-            # Windows
             "C:/Windows/Fonts/georgia.ttf",
             "C:/Windows/Fonts/times.ttf",
         ]
     elif bold:
         candidates = [
-            # macOS
             "/System/Library/Fonts/SFCompact.ttf",
             "/System/Library/Fonts/HelveticaNeue.ttc",
-            # Linux
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            # Windows
             "C:/Windows/Fonts/segoeuib.ttf",
             "C:/Windows/Fonts/arialbd.ttf",
         ]
     else:
         candidates = [
-            # macOS
             "/System/Library/Fonts/SFCompact.ttf",
             "/System/Library/Fonts/HelveticaNeue.ttc",
-            # Linux
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            # Windows
             "C:/Windows/Fonts/segoeui.ttf",
             "C:/Windows/Fonts/arial.ttf",
         ]
@@ -138,15 +121,12 @@ def fmt_score(score: object) -> str:
     value = coerce_percent(score)
     if value is None:
         return "n/a"
-    # The scorecard is a picture of the same number `status` prints, so it uses
-    # the same rounding: 99.96 is a 99.9, never a drawn-perfect 100.
     shown = display_score(value)
     if shown == int(shown):
         return f"{int(shown)}"
     return f"{shown:.1f}"
 
 
-# -- Palette used by all drawing functions --
 BG = (247, 240, 228)
 BG_SCORE = (240, 232, 217)
 BG_TABLE = (240, 233, 220)

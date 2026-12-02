@@ -7,7 +7,6 @@ from amussis.engine._scoring.results.core import (
     channel_scoring_view,
     compute_score_impact,
 )
-from amussis.engine._scoring.state_integration import recompute_stats
 from amussis.intelligence.narrative._constants import _FEEDBACK_URL, STRUCTURAL_MERGE
 from amussis.intelligence.narrative.core import (
     _count_open_by_detector,
@@ -16,10 +15,6 @@ from amussis.intelligence.narrative.core import (
 from amussis.intelligence.narrative.dimensions import _analyze_debt
 from amussis.intelligence.narrative.phase import detect_milestone, detect_phase
 from amussis.intelligence.narrative.reminders import compute_reminders
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _issue(
@@ -62,11 +57,6 @@ def _history_entry(
     if dimension_scores is not None:
         entry["dimension_scores"] = dimension_scores
     return entry
-
-
-# ===================================================================
-# _count_open_by_detector
-# ===================================================================
 
 
 class TestCountOpenByDetector:
@@ -171,11 +161,6 @@ class TestCountOpenByDetector:
         assert result["review_uninvestigated"] == 1
 
 
-# ===================================================================
-# detect_phase
-# ===================================================================
-
-
 class TestDetectPhase:
     def test_empty_history(self):
         assert detect_phase([], None) == "first_scan"
@@ -225,10 +210,6 @@ class TestDetectPhase:
             _history_entry(strict_score=75.0),
             _history_entry(strict_score=75.0),
         ]
-        # Two scans, same score but len(history) < 3 so no stagnation
-        # This should trigger early_momentum check (len 2, and first==last)
-        # Since first == last (not last > first), it won't be early_momentum
-        # Falls through to score thresholds
         assert detect_phase(history, 75.0) != "stagnation"
 
     def test_early_momentum_scans_2_to_5_rising(self):
@@ -259,7 +240,6 @@ class TestDetectPhase:
             _history_entry(strict_score=70.0),
             _history_entry(strict_score=75.0),
         ]
-        # len=6, not in 2-5 range, falls through
         result = detect_phase(history, 75.0)
         assert result != "early_momentum"
 
@@ -269,8 +249,6 @@ class TestDetectPhase:
             _history_entry(strict_score=80.0),
             _history_entry(strict_score=75.0),
         ]
-        # last (75) < first (80), so not early_momentum
-        # Also triggers regression (80 - 75 = 5 > 0.5)
         result = detect_phase(history, 75.0)
         assert result != "early_momentum"
         assert result == "regression"
@@ -281,7 +259,6 @@ class TestDetectPhase:
             _history_entry(strict_score=70.0),
             _history_entry(strict_score=70.0),
         ]
-        # last == first, not >
         result = detect_phase(history, 70.0)
         assert result != "early_momentum"
 
@@ -323,8 +300,6 @@ class TestDetectPhase:
 
     def test_regression_takes_priority_over_stagnation(self):
         """Regression is checked before stagnation."""
-        # Last 3 scans: 80, 80, 79 — stagnation spread 1.0 > 0.5 so not stagnant
-        # But prev=80, curr=79 — drop is 1 > 0.5, so regression
         history = [
             _history_entry(strict_score=80.0),
             _history_entry(strict_score=80.0),
@@ -351,27 +326,17 @@ class TestDetectPhase:
             _history_entry(strict_score=70.0),
             _history_entry(strict_score=75.0),
         ]
-        # obj_strict None -> uses history[-1] = 75.0 -> refinement (> 80 would be, but 75 is not)
-        # 75 <= 80 -> middle_grind
         result = detect_phase(history, None)
         assert result == "middle_grind"
 
     def test_regression_with_none_strict_values(self):
         """If prev or curr strict is None, regression check is skipped."""
         history = [
-            _history_entry(),  # no strict_score
+            _history_entry(),
             _history_entry(strict_score=70.0),
         ]
         result = detect_phase(history, 70.0)
-        # No prev strict to compare, regression check skipped
-        # len=2, first has no strict -> early_momentum check: first is None -> skip
-        # strict=70 -> not > 93, not > 80 -> middle_grind
         assert result == "middle_grind"
-
-
-# ===================================================================
-# detect_milestone
-# ===================================================================
 
 
 class TestDetectMilestone:
@@ -511,7 +476,7 @@ class TestDetectMilestone:
             "strict_score": 70.0,
             "stats": {
                 "by_tier": {
-                    "1": {"open": 0},  # totals sum to 0
+                    "1": {"open": 0},
                     "2": {"open": 0},
                 },
             },
@@ -519,11 +484,6 @@ class TestDetectMilestone:
         history = [_history_entry(strict_score=70.0)]
         result = detect_milestone(state, None, history)
         assert result is None
-
-
-# ===================================================================
-# _analyze_debt
-# ===================================================================
 
 
 class TestAnalyzeDebt:
@@ -581,7 +541,6 @@ class TestAnalyzeDebt:
             _history_entry(strict_score=78.0, objective_score=84.0),
             _history_entry(strict_score=75.0, objective_score=85.0),
         ]
-        # gaps: 2.0, 6.0, 10.0 -- last (10) > first (2) + 0.5 -> growing
         result = _analyze_debt({}, {}, history)
         assert result["trend"] == "growing"
 
@@ -592,7 +551,6 @@ class TestAnalyzeDebt:
             _history_entry(strict_score=75.0, objective_score=80.0),
             _history_entry(strict_score=79.0, objective_score=80.0),
         ]
-        # gaps: 10.0, 5.0, 1.0 -- last (1) < first (10) - 0.5 -> shrinking
         result = _analyze_debt({}, {}, history)
         assert result["trend"] == "shrinking"
 
@@ -603,7 +561,6 @@ class TestAnalyzeDebt:
             _history_entry(strict_score=75.0, objective_score=80.0),
             _history_entry(strict_score=75.0, objective_score=80.0),
         ]
-        # gaps: 5.0, 5.0, 5.0 -- last == first -> stable
         result = _analyze_debt({}, {}, history)
         assert result["trend"] == "stable"
 
@@ -624,11 +581,6 @@ class TestAnalyzeDebt:
         assert result["overall_gap"] == 0.0
         assert result["worst_dimension"] is None
         assert result["worst_gap"] == 0.0
-
-
-# ===================================================================
-# compute_reminders
-# ===================================================================
 
 
 class TestComputeReminders:
@@ -666,7 +618,6 @@ class TestComputeReminders:
             {},
             "autofix",
         )
-        # "rescan_needed" would fire for command="autofix" but history count=3 -> suppressed
         reminder_types = [r["type"] for r in reminders]
         assert "rescan_needed" not in reminder_types
 
@@ -958,9 +909,7 @@ class TestComputeReminders:
             {},
             "autofix",
         )
-        # Original should be unchanged
         assert original_history == {"rescan_needed": 1}
-        # Updated should have incremented
         assert updated["rescan_needed"] == 2
 
     def test_feedback_nudge_after_two_scans(self):
@@ -1047,13 +996,11 @@ class TestComputeReminders:
 
     def test_feedback_nudge_fp_variant(self):
         """High FP rate triggers the FP-specific message."""
-        # Need 5+ issues per (detector, zone) with >30% FP rate
         issues = {}
         for i in range(4):
             issues[str(i)] = _issue("unused", status="open")
         for i in range(4, 7):
             issues[str(i)] = _issue("unused", status="false_positive")
-        # 7 total, 3 FP → 43% FP rate
         state = {
             "strict_score": 50.0,
             "scan_history": [{"strict_score": 45.0}, {"strict_score": 50.0}],
@@ -1080,7 +1027,6 @@ class TestComputeReminders:
             "scan_history": [{"strict_score": 45.0}, {"strict_score": 50.0}],
             "reminder_history": {"feedback_nudge": 3},
         }
-        # Generic variant
         reminders, _ = compute_reminders(
             state,
             "python",
@@ -1092,7 +1038,6 @@ class TestComputeReminders:
             "scan",
         )
         assert not any(r["type"] == "feedback_nudge" for r in reminders)
-        # Stagnation variant — still suppressed because same key
         reminders, _ = compute_reminders(
             state,
             "python",
@@ -1126,8 +1071,6 @@ class TestComputeReminders:
         assert _FEEDBACK_URL in nudge["message"]
 
 
-# ===================================================================
-
 class TestLowestDimensionsChannel:
     """The headline's lever draws count and delta from one scoring channel.
 
@@ -1142,10 +1085,6 @@ class TestLowestDimensionsChannel:
     DIMENSION = "Code quality"
 
     def _state(self) -> dict:
-        # The persisted shape ``recompute_stats`` writes: the lenient channel
-        # sees the two open findings, the strict channel also counts the three
-        # wontfixed ones. Hand-building it keeps the test about the narrative's
-        # contract, not about which dimension the ranker happens to prefer.
         return {
             "work_items": {},
             "dimension_scores": {
@@ -1193,13 +1132,11 @@ class TestLowestDimensionsChannel:
         lenient_impact = compute_score_impact(
             dim_scores, potentials, self.DETECTOR, 5
         )
-        # The fixture pins nothing unless the two channels disagree.
         assert strict_impact != lenient_impact
 
         entry = compute_narrative(state)["dimensions"]["lowest_dimensions"][0]
 
         assert entry["name"] == self.DIMENSION
         assert entry["strict"] == 50.0
-        # Pre-fix this read the lenient 2; the strict channel says 5.
         assert entry["failing"] == 5
         assert entry["impact"] == strict_impact

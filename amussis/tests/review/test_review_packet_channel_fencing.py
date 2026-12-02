@@ -130,7 +130,6 @@ class TestHolisticContextEvidenceChannel:
             options=_payload_options(),
             deps=_payload_deps(),
         )
-        # The evidence is still carried as data, byte-for-byte.
         assert payload["holistic_context"]["scan_evidence"]["summary"] == HOSTILE
 
         serialized = json.dumps(payload)
@@ -154,8 +153,6 @@ class TestHolisticContextEvidenceChannel:
             safe_write_text_fn=lambda path, text: path.write_text(text),
         )
         blind_text = blind_path.read_text()
-        # A non-JSON writer would leave the hostile lines verbatim; the JSON
-        # writer must have escaped them onto one serialized string.
         for line in blind_text.splitlines():
             stripped = line.lstrip()
             assert not stripped.startswith("<<END UNTRUSTED"), (
@@ -241,7 +238,6 @@ class TestExternalLaunchPrompt:
             packet=self._packet(),
         )
         _assert_no_escape(prompt)
-        # The payload is still shown to the model, as data inside a block.
         assert INJECTION in "".join(_bodies(prompt))
 
     def test_header_paths_cannot_inject_a_header_line(

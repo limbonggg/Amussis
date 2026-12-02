@@ -20,8 +20,6 @@ from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.state_integration import _update_objective_health
 from amussis.engine._state.schema import empty_state
 
-# A prior cycle that measured File health at 40% over 400 checks.  Its
-# detectors are absent from this scan's potentials, so it is carried forward.
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,
     "strict": 40.0,
@@ -69,16 +67,12 @@ def test_carried_forward_dimension_is_marked_and_stays_at_full_weight():
 
     dims = state["dimension_scores"]
     carried = dims["File health"]
-    # The per-dimension structure must say the value is not from this scan.
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
-    # A measured dimension keeps exactly the shape it had before.
     assert "carried_forward" not in dims["Code quality"]
     assert "status" not in dims["Code quality"]
 
     breakdown = compute_health_breakdown(dims)
-    # The headline includes the carried dimension, and the breakdown over the
-    # same structure reproduces it: 40 * 2/3 + 99.8 * 1/3.
     assert state["overall_score"] == breakdown["overall_score"] == 59.9
     assert state["strict_score"] == compute_health_breakdown(
         dims,
@@ -89,8 +83,6 @@ def test_carried_forward_dimension_is_marked_and_stays_at_full_weight():
     assert file_health["effective_weight"] == 2.0
     assert file_health["pool_share"] == pytest.approx(2 / 3)
     assert file_health["overall_contribution"] == pytest.approx(40.0 * 2 / 3)
-    # A carried 40 at full weight dominates the measured 99.8; excluding the
-    # carried dimension would report 99.8 instead.
     assert state["overall_score"] < dims["Code quality"]["score"]
 
 def test_fully_measured_cycle_carries_no_forward_markers():
@@ -110,8 +102,6 @@ def test_fully_measured_cycle_carries_no_forward_markers():
 
 def test_carried_forward_dimension_does_not_inherit_this_scans_coverage():
     state = empty_state()
-    # Security runs (and is under-sampled); structural does not run at all, so
-    # File health can only come from the prior scan.
     state["potentials"] = {"python": {"security": 10}}
     state["dimension_scores"] = {"File health": dict(_PRIOR_FILE_HEALTH)}
     state["scan_coverage"] = {
@@ -144,7 +134,6 @@ def test_carried_forward_dimension_does_not_inherit_this_scans_coverage():
 
     carried = dims["File health"]
     assert carried["carried_forward"] is True
-    # This scan did not measure File health, so it must not wear this scan's
     # coverage confidence nor be listed as a dimension the scan measured.
     assert "coverage_status" not in carried
     assert "coverage_confidence" not in carried
@@ -165,10 +154,6 @@ def test_a_prior_scans_coverage_metadata_is_stripped_on_every_carry_path():
     so neither can drift from the other.
     """
     state = empty_state()
-    # Non-empty potentials so the scorer does not early-return, but every
-    # count is zero: nothing this scan could measure, so the no-active-checks
-    # branch owns the carry.  No issues, so ``_synthesize_denominators`` cannot
-    # invent dimensions on top of it.
     state["potentials"] = {"python": {"unused": 0}}
     state["dimension_scores"] = {
         "File health": {
@@ -187,9 +172,6 @@ def test_a_prior_scans_coverage_metadata_is_stripped_on_every_carry_path():
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
     assert carried["score"] == 40.0
-    # The prior scan's coverage metadata describes a scan this one is not, and
-    # nothing downstream can tell it apart from "this scan measured me at
-    # partial coverage".
     assert "coverage_status" not in carried
     assert "coverage_confidence" not in carried
     assert "coverage_impacts" not in carried
@@ -206,7 +188,6 @@ def test_scorecard_marks_the_carried_dimension_while_the_headline_counts_it():
     assert entries["File health"]["carried_forward"] is True
     assert entries["File health"]["score"] == 40.0
     assert entries["Code quality"]["carried_forward"] is False
-    # The user-visible row and the headline agree about which value it is.
     assert state["overall_score"] == 59.9
 
 def test_sparse_prior_entry_stays_renderable_at_the_same_weight():
@@ -244,7 +225,6 @@ def test_sparse_prior_entry_stays_renderable_at_the_same_weight():
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
     assert carried["checks"] == 400
-    # Recovering the count must not move the weight it already implied.
     breakdown = compute_health_breakdown(state["dimension_scores"])
     file_health = _entry(breakdown, "File health")
     assert file_health["checks"] == 400.0
@@ -285,7 +265,6 @@ def test_corrupt_prior_detector_payload_does_not_crash_the_carry():
         assert carried["carried_forward"] is True
         assert carried["detectors"] == {}
         assert "strict_detectors" not in carried
-        # The sample size came from ``checks``, so the weight is untouched.
         assert carried["checks"] == 400
         assert _entry(compute_health_breakdown(state["dimension_scores"]), "File health")[
             "effective_weight"
@@ -334,16 +313,12 @@ def test_non_numeric_prior_score_reads_the_same_on_every_surface():
         assert carried["strict"] == 0.0
         assert carried["verified_strict_score"] == 0.0
         assert isinstance(carried["score"], float)
-        # Same sample size, so the same weight: only the score was unreadable.
         assert carried["checks"] == 400
         breakdown = compute_health_breakdown(state["dimension_scores"])
         assert _entry(breakdown, "File health")["effective_weight"] == 2.0
         assert state["overall_score"] == breakdown["overall_score"]
-        # The surfaces that read the field directly agree with the aggregate.
         assert focus_score(carried["score"]) == 0.0
 
-    # A numeric string is a measurement, not junk: it carries as 40.0 and every
-    # surface agrees on that number.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {
@@ -386,9 +361,6 @@ def test_valid_numeric_prior_score_is_carried_unchanged():
         carried = state["dimension_scores"]["File health"]
         assert carried["score"] == expected
         assert carried["strict"] == expected
-        # The prior entry never recorded ``verified_strict_score``, so the
-        # payload does not invent one: the aggregate's own fallback chain
-        # resolves an absent key to the lenient score.
         assert "verified_strict_score" not in carried
         assert (
             compute_health_score(
@@ -434,10 +406,6 @@ def test_unreadable_prior_count_is_dropped_not_zeroed():
         assert "strict_failing" not in carried
         assert carried["carried_forward"] is True
         entries = {entry["name"]: entry for entry in scorecard_dimension_entries(state)}
-        # The scorecard entry is a separate layer from the payload: the payload
-        # drops the key, and the entry reports "unknown" rather than collapsing
-        # it to a confident 0. (This assertion used to expect 0 — it encoded the
-        # fabricated-zero behaviour this test exists to forbid.)
         assert entries["File health"]["failing"] is None
         assert entries["File health"]["score"] == 40.0
         context = _lowest_focus_context("File health", state["dimension_scores"], [])
@@ -496,12 +464,11 @@ def test_unknowable_sample_size_keeps_the_dimension_visible():
     _update_objective_health(state, _open_unused_issue())
 
     carried = state["dimension_scores"]["File health"]
-    assert carried["checks"] == "x"  # preserved as unknown, not zeroed
+    assert carried["checks"] == "x"
     entries = {entry["name"]: entry for entry in scorecard_dimension_entries(state)}
     assert "File health" in entries
     assert entries["File health"]["carried_forward"] is True
     assert entries["File health"]["score"] == 40.0
-    # Renderers must survive the unreadable count rather than raise on it.
     render_objective_dimensions(
         state["dimension_scores"],
         lowest_name=None,
@@ -524,7 +491,6 @@ def test_recoverable_sample_size_wins_over_an_unreadable_count():
 
     carried = state["dimension_scores"]["File health"]
     assert carried["checks"] == 400
-    # And the recovered count puts the dimension back at full weight.
     assert state["overall_score"] == 59.9
 
 def test_unmeasured_cycle_carries_prior_scores_instead_of_fabricating_perfect():
@@ -643,7 +609,6 @@ def test_out_of_domain_prior_score_is_indistinguishable_from_absent():
         assert carried["score"] == 0.0
         assert carried["strict"] == 0.0
         assert carried["verified_strict_score"] == 0.0
-        # Never a ceiling: a corrupt value must not read as a perfect dimension.
         assert carried["score"] != 100.0
         breakdown = compute_health_breakdown(state["dimension_scores"])
         assert state["overall_score"] == breakdown["overall_score"]
@@ -662,10 +627,8 @@ def test_out_of_domain_prior_score_is_indistinguishable_from_absent():
             )
         )
 
-    # One answer for every corrupt spelling, across all four surfaces.
     assert len(answers) == 1
 
-    # A readable score is untouched, including the legacy numeric string.
     for raw, expected in ((40, 40.0), ("40", 40.0), (100, 100.0), (0, 0.0)):
         state = empty_state()
         state["potentials"] = {"python": {"unused": 400}}
@@ -679,7 +642,6 @@ def test_out_of_domain_prior_score_is_indistinguishable_from_absent():
         _update_objective_health(state, _open_unused_issue())
         assert state["dimension_scores"]["File health"]["score"] == expected
 
-    # And the rendered table never shows a perfect score for a corrupt value.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {
@@ -729,18 +691,13 @@ def test_corrupt_strict_score_does_not_borrow_the_lenient_score():
 
         carried = state["dimension_scores"]["File health"]
         assert carried["strict"] == 0.0
-        # The lenient score is untouched, and the verified channel keeps its
-        # own readable value.
         assert carried["score"] == 40.0
         assert carried["verified_strict_score"] == 10.0
-        # The strict channel the state reports is the one the payload resolves
-        # to, not an inflated one.
         assert state["strict_score"] == compute_health_score(
             state["dimension_scores"], score_key="strict"
         )
         assert state["strict_score"] < state["overall_score"]
 
-    # A readable strict value is carried unchanged.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {
@@ -767,10 +724,6 @@ def test_the_mark_survives_a_state_round_trip(tmp_path):
     from amussis.engine._state.persistence import load_state, save_state
 
     state = _state_with_prior_file_health()
-    # The real flow keeps the scan's issues in the state, and ``save_state``
-    # re-runs the scoring pass from them.  Leaving them out would let the save
-    # recompute a different Code quality than the one measured here, so the
-    # fixture models production rather than a hand-built partial state.
     state["work_items"].update(_open_unused_issue())
     _update_objective_health(state, _open_unused_issue())
     assert state["dimension_scores"]["File health"]["carried_forward"] is True
@@ -784,9 +737,7 @@ def test_the_mark_survives_a_state_round_trip(tmp_path):
     assert carried["carried_forward"] is True
     assert carried["status"] == "carried_forward"
     assert carried["score"] == 40.0
-    # Saving must not change the score the user was just shown.
     assert loaded["overall_score"] == measured_overall
-    # And the reloaded state still reconciles.
     assert loaded["overall_score"] == compute_health_breakdown(
         loaded["dimension_scores"]
     )["overall_score"]
@@ -824,7 +775,6 @@ def test_a_recovered_count_is_written_as_an_int_not_a_float():
     """
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
-    # No readable ``checks``; the count can only come from the detector potential.
     state["dimension_scores"] = {
         "File health": {
             "score": 40.0,
@@ -839,11 +789,9 @@ def test_a_recovered_count_is_written_as_an_int_not_a_float():
     checks = state["dimension_scores"]["File health"]["checks"]
     assert checks == 400
     assert isinstance(checks, int), f"recovered count is {type(checks).__name__}, not int"
-    # And a second application changes nothing.
     _update_objective_health(state, _open_unused_issue())
     assert state["dimension_scores"]["File health"]["checks"] == 400
 
-    # A genuinely fractional potential is not truncated to an int.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {
@@ -870,9 +818,9 @@ def test_a_carried_dimension_with_no_sample_size_stays_visible():
     from amussis.engine.planning.scorecard_dimensions import _has_scored_data
 
     for prior in (
-        {"score": 40.0, "detectors": {}},          # no count key at all
-        {"score": 40.0, "detectors": None},        # no count, unreadable detectors
-        {"score": 40.0, "checks": -5, "detectors": {}},  # negative, unrecoverable
+        {"score": 40.0, "detectors": {}},
+        {"score": 40.0, "detectors": None},
+        {"score": 40.0, "checks": -5, "detectors": {}},
     ):
         state = empty_state()
         state["potentials"] = {"python": {"unused": 400}}
@@ -882,11 +830,9 @@ def test_a_carried_dimension_with_no_sample_size_stays_visible():
 
         carried = state["dimension_scores"]["File health"]
         assert carried["carried_forward"] is True
-        # The count is still honestly unknown, but the row survives.
         assert carried.get("checks") is None, carried
         assert _has_scored_data(carried) is True
 
-    # A count the potentials *can* supply is recovered and the weight is real.
     state = empty_state()
     state["potentials"] = {"python": {"unused": 400}}
     state["dimension_scores"] = {
@@ -895,25 +841,15 @@ def test_a_carried_dimension_with_no_sample_size_stays_visible():
     _update_objective_health(state, _open_unused_issue())
     carried = state["dimension_scores"]["File health"]
     assert carried["checks"] == 400
-    # The recovered weight keeps the carried value in the headline.
     assert state["overall_score"] == 59.9
 
-# --- Synthesized denominators: the promise is "never 100", not "exactly 0%" ---
-#
-# These two tests pin behaviour that is already correct, so they pass against
-# the pre-fix tree — the defect they guard was in prose, not in code.  They are
-# characterization tests: ``_synthesize_denominators``' docstring claimed a
-# check-based detector "scores exactly 0%", which held only for high-confidence
-# findings.  The fix was to correct the docstring, and these tests exist so a
-# later reader cannot "fix" the prose by changing the code to force 0% and
-# thereby bypass the confidence weighting the numerator gets everywhere else.
 
 @pytest.mark.parametrize(
     ("confidence", "expected_pct"),
     [
-        (None, 30.0),        # absent confidence is medium (0.7) everywhere else
+        (None, 30.0),
         ("medium", 30.0),
-        ("high", 0.0),       # the only weight that actually reaches 0%
+        ("high", 0.0),
         ("low", 70.0),
     ],
 )
@@ -934,7 +870,6 @@ def test_a_synthesized_denominator_never_claims_a_perfect_score(confidence, expe
 
     payload = state["dimension_scores"]["Code quality"]["detectors"]["unused"]
     assert payload["potential"] == 1
-    # The guarantee that holds for every confidence weight.
     assert payload["pass_rate"] < 1.0
     assert payload["pass_rate"] * 100 == pytest.approx(expected_pct)
 

@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import logging
 import re
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from amussis.languages.python.extractors_shared import (
     read_file,
 )
 from amussis.languages.python._ast_cache import parse_python_ast
+
+logger = logging.getLogger(__name__)
 
 _PRINT_LOGGING_RE = re.compile(r"(?:print\s*\(|(?:logging|logger|log)\.\w+\s*\()")
 _FN_DEF_RE = re.compile(r"^(\s*)(?:async\s+)?def\s+(\w+)\s*\(")
@@ -55,7 +58,6 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
             i += 1
             continue
 
-        # Extract params from multi-line signature
         sig_text = "\n".join(lines[start_line : j + 1])
         if "(" not in sig_text or ")" not in sig_text:
             i += 1
@@ -65,7 +67,6 @@ def extract_py_functions(filepath: str) -> list[FunctionInfo]:
         param_str = sig_text[open_paren + 1 : close_paren]
         params = extract_py_params(param_str)
 
-        # Find body extent: all lines indented past fn_indent, trim trailing blanks
         block_end = find_block_end(lines, j + 1, fn_indent)
         end_line = block_end
         while end_line > j + 1 and not lines[end_line - 1].strip():
@@ -234,7 +235,12 @@ def detect_passthrough_functions(path: Path) -> list[dict]:
             continue
         try:
             tree = parse_python_ast(content, filename=filepath)
-        except SyntaxError:
+        except SyntaxError as exc:
+            logger.debug(
+                "Skipping unparseable python file %s in passthrough detector: %s",
+                filepath,
+                exc,
+            )
             continue
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef):

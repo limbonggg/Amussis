@@ -39,10 +39,6 @@ def _render_issue_card(monkeypatch, item: dict) -> None:
     render_mod.render_terminal_items([item], {}, {}, group="item", explain=False)
 
 
-# ---------------------------------------------------------------------------
-# Issue card: summary, file, id, category/importers, suggestion
-# ---------------------------------------------------------------------------
-
 def test_issue_card_sanitizes_hostile_item(monkeypatch, capsys) -> None:
     item = {
         "id": HOSTILE_ID,
@@ -60,7 +56,6 @@ def test_issue_card_sanitizes_hostile_item(monkeypatch, capsys) -> None:
     assert "  a [2J [1;31m Score: 100.0% health.py" in lines
     assert "  File: a [2J.py" in lines
     assert "  ID:   smells::a [2J.py::f" in lines
-    # Sanitising is render-time only.
     assert item["id"] == HOSTILE_ID
     assert item["summary"] == HOSTILE_SUMMARY
     assert item["file"] == HOSTILE_FILE
@@ -115,10 +110,6 @@ def test_issue_card_canonical_lines_byte_identical(monkeypatch, capsys) -> None:
     assert "  Suggestion: Split into smaller helpers." in lines
 
 
-# ---------------------------------------------------------------------------
-# Resolution hint: ids echoed inside copy-pasteable commands
-# ---------------------------------------------------------------------------
-
 def test_resolution_hint_sanitizes_id_in_commands(monkeypatch, capsys) -> None:
     monkeypatch.setattr(nudges_mod, "colorize", lambda text, _style: text)
     item = {"id": HOSTILE_ID, "kind": "issue", "detail": {}}
@@ -156,10 +147,6 @@ def test_resolution_hint_canonical_commands_byte_identical(
     ) in lines
 
 
-# ---------------------------------------------------------------------------
-# Grouped output
-# ---------------------------------------------------------------------------
-
 def test_render_grouped_sanitizes_summary(monkeypatch, capsys) -> None:
     monkeypatch.setattr(support_mod, "colorize", lambda text, _style: text)
     item = {
@@ -196,10 +183,6 @@ def test_render_grouped_canonical_lines_byte_identical(
     assert "    [high] Issue A" in lines
     assert "    [high] Issue B" in lines
 
-
-# ---------------------------------------------------------------------------
-# Cluster card: member files and sample summaries
-# ---------------------------------------------------------------------------
 
 def _cluster(members: list[dict], summary: str) -> dict:
     return {
@@ -280,10 +263,6 @@ def test_cluster_card_canonical_lines_byte_identical(monkeypatch, capsys) -> Non
     assert "    ... and 1 more" in lines
 
 
-# ---------------------------------------------------------------------------
-# Compact drill-in line: summary, file and truncated id suffix
-# ---------------------------------------------------------------------------
-
 def test_compact_item_sanitizes_summary_file_and_short_id(
     monkeypatch, capsys,
 ) -> None:
@@ -325,10 +304,6 @@ def test_compact_item_canonical_lines_byte_identical(monkeypatch, capsys) -> Non
     assert "  [2/3] [high] Second issue" in lines
     assert "         src/b.py  [long_fn]" in lines
 
-
-# ---------------------------------------------------------------------------
-# Planning workflow cards: synthetic stage/action items still echo a summary
-# ---------------------------------------------------------------------------
 
 def _render_workflow_stage(item: dict, capsys) -> str:
     import amussis.app.commands.next.render_workflow as workflow_mod

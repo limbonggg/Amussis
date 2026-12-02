@@ -22,11 +22,6 @@ _REQUIRED_ATTESTATION_PHRASES = ("i have actually", "not gaming")
 _ATTESTATION_KEYWORD_HINT = ("I have actually", "not gaming")
 _MIN_NOTE_LENGTH = 50
 
-#: ``suppress``-style judgment attestations require "not gaming" plus one
-#: reviewed-style phrase.  "I have actually" claims a concrete change the
-#: user may not have made (suppression changes config, not code), so
-#: "reviewed" also satisfies this gate.  ``plan skip`` keeps its own
-#: identical judgment contract in ``plan/override/skip.py``.
 JUDGMENT_ATTESTATION_PHRASES = ("not gaming",)
 JUDGMENT_ATTESTATION_ALTERNATIVES = (("i have actually", "reviewed"),)
 
@@ -48,9 +43,6 @@ def _missing_attestation_keywords(
         tuple(phrase.strip().lower() for phrase in group if phrase)
         for group in (any_of_phrases or ())
     ]
-    # Every word index a keyword occurrence already claims. A negator inside
-    # a claimed span modifies that keyword, not the neighbour its window
-    # touches: "not gaming" must not void the "i have actually" after it.
     occupied: set[int] = set()
     for phrase in (*phrases, *(p for group in groups for p in group)):
         for start, end in keyword_match_spans(phrase, normalized):
@@ -234,9 +226,6 @@ def record_attested_lever(
         state.setdefault("attestation_log", []).append(
             {
                 "timestamp": utc_now(),
-                # ``last_scan`` is repository-controlled state, not a clock:
-                # the row needs a wall-clock time the scanned tree cannot
-                # choose. The scan it pertains to stays readable as scan_at.
                 "scan_at": state.get("last_scan"),
                 "command": command,
                 "pattern": subject,

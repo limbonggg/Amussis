@@ -27,8 +27,6 @@ def test_resolve_import_spec_skips_special_imports():
 
 
 def test_map_test_to_sources_covers_whole_package():
-    # Go compiles a directory as one package and `go test` reports coverage
-    # package-wide, so one test file covers every sibling production file.
     production = {
         "internal/ingest/plan.go",
         "internal/ingest/verify.go",

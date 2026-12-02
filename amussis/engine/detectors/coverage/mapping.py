@@ -63,11 +63,6 @@ def _graph_tested_imports(
                     graph_mapped.add(imp)
             tested |= graph_mapped
 
-        # Always supplement graph-based detection with source parsing.
-        # The import graph often resolves submodule imports (e.g.,
-        # `from megaplan.evaluation import X`) to the package __init__.py
-        # rather than the actual submodule file, causing false
-        # "transitive_only" reports for modules with dedicated test files.
         tested |= _parse_test_imports(
             tf, production_files, prod_by_module, lang_name
         )
@@ -199,11 +194,6 @@ def naming_based_mapping(
     """Map test files to production files by naming conventions."""
     tested = set()
 
-    # Only basenames with exactly one owner are usable as evidence. A basename
-    # shared by several production files does not identify any of them, and
-    # crediting them all would hide untested files and inflate the coverage
-    # score. This mirrors ``_build_prod_by_module``'s treatment of ambiguous
-    # aliases: ambiguity is dropped, not resolved by guessing.
     prod_by_basename: dict[str, list[str]] = {}
     for p in production_files:
         bn = os.path.basename(p)

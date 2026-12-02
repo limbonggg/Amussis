@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from amussis.app.commands.review import external as external_mod
+from amussis.app.commands.review import external_submit as external_submit_mod
 from amussis.intelligence.review.runtime import paths as runtime_paths_mod
 from amussis.intelligence.review.batch.core_normalize import normalize_batch_result
 from amussis.base.exception_sets import UsageError
@@ -87,7 +88,7 @@ def _submit(
     monkeypatch.setattr(runtime_paths_mod, "EXTERNAL_SESSION_ROOT", tmp_path / "sessions")
     imported = MagicMock()
     monkeypatch.setattr(
-        external_mod, "do_import", do_import_fn if do_import_fn is not None else imported
+        external_submit_mod, "do_import", do_import_fn if do_import_fn is not None else imported
     )
     lang = MagicMock()
     lang.name = "python"
@@ -228,7 +229,6 @@ def test_unscored_selected_dimension_is_not_demanded(tmp_path, monkeypatch, caps
         packet_dimensions=["naming_quality", "comment_quality"],
     )
     imported.assert_called_once()
-    # No warning (comment_quality was never scored) and no coverage error.
     assert capsys.readouterr().err == ""
 
 

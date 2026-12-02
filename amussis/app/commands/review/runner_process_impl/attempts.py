@@ -18,7 +18,7 @@ from .attempt_success import handle_successful_attempt_core
 from .io import (
     _check_stall,
     _drain_stream,
-    _output_file_has_json_payload,
+    output_file_has_json_payload,
     _register_runner_process,
     _start_live_writer,
     _terminate_process,
@@ -89,11 +89,6 @@ def _run_via_popen(
         if isinstance(process_or_error, _ExecutionResult):
             return process_or_error
         process = process_or_error
-        # Start the output drains *before* feeding stdin.  A runner that writes
-        # more than the OS pipe buffer to stdout before it finishes reading its
-        # prompt would otherwise block on ``write`` while this thread blocks on
-        # ``stdin.write`` — a deadlock the watchdog cannot break, because the
-        # monitor loop below has not started yet.
         stdout_thread: threading.Thread | None = None
         stderr_thread: threading.Thread | None = None
         stdin_thread: threading.Thread | None = None
@@ -103,10 +98,6 @@ def _run_via_popen(
                 state,
                 stdout_text_observer=stdout_text_observer,
             )
-            # The prompt is fed from its own daemon thread so a runner that
-            # stops reading stdin can never wedge the monitor loop: the
-            # timeout/stall watchdog keeps polling and terminates the child,
-            # which unblocks the write with ``BrokenPipeError``.
             stdin_thread = _start_stdin_writer(process, stdin_text, state)
             timed_out, stalled, recovered_from_stall = _monitor_runner_process(
                 process,
@@ -170,8 +161,6 @@ def _start_runner_process(
             exc=exc,
             exit_code=1,
         )
-    # Registered only after a successful spawn: an interrupted run uses this
-    # registry to terminate runners that are still in flight.
     _register_runner_process(process)
     return process
 
@@ -207,7 +196,7 @@ def _write_runner_stdin(
         pending = stdin_text
         while pending:
             written = stdin.write(pending)
-            if written <= 0:  # defensive: a pipe that accepts nothing
+            if written <= 0:
                 break
             delivered += written
             pending = pending[written:]
@@ -289,10 +278,6 @@ def _start_stream_threads(
             thread.start()
             started.append(thread)
     except BaseException:
-        # ``Thread.start()`` can fail (thread exhaustion) after the first drain
-        # is already running.  Nobody else holds a reference to it yet, so this
-        # frame must both stop the child and wait for the drain it started
-        # before letting the exception escape.
         _terminate_process(process)
         for thread in started:
             thread.join(timeout=2)
@@ -342,7 +327,7 @@ def _check_runner_stall(
             f"stall recovery triggered after {stall_seconds}s "
             "with stable output state"
         )
-    recovered_from_stall = _output_file_has_json_payload(ctx.output_file)
+    recovered_from_stall = output_file_has_json_payload(ctx.output_file)
     _terminate_process(process)
     return True, recovered_from_stall, output_signature, output_stable_since
 
@@ -392,16 +377,9 @@ def _finalize_runner_process(
     stderr_thread: threading.Thread | None,
     stdin_thread: threading.Thread | None = None,
 ) -> None:
-    # Stop tracking the process first: `_terminate_process` only runs for a live
-    # child, so a runner that exited on its own would otherwise stay registered
-    # for the rest of the process's life.
     _unregister_runner_process(process)
     if process.poll() is None:
         _terminate_process(process)
-    # Terminating the child first closes the read end of the prompt pipe, so a
-    # writer still blocked in ``stdin.write`` fails fast instead of keeping the
-    # daemon thread alive.  A ``None`` thread means it was never started (the
-    # attempt failed between start points), so there is nothing to join.
     for thread in (stdin_thread, stdout_thread, stderr_thread):
         if thread is not None:
             thread.join(timeout=2)
@@ -563,7 +541,7 @@ def handle_timeout_or_stall(
             "of stable output and no stream activity.\n\n"
             f"STDOUT:\n{result.stdout_text}\n\nSTDERR:\n{result.stderr_text}\n"
         )
-    if _output_file_has_json_payload(output_file):
+    if output_file_has_json_payload(output_file):
         recovery_message = (
             "Recovered timed-out batch from JSON output file; "
             "continuing as success."
@@ -605,7 +583,7 @@ def handle_successful_attempt(
 def _resolved_validate_output_fn(deps: CodexBatchRunnerDeps):
     if deps.validate_output_fn is not None:
         return deps.validate_output_fn
-    return _output_file_has_json_payload
+    return output_file_has_json_payload
 
 
 def handle_failed_attempt(

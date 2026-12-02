@@ -12,9 +12,7 @@ from amussis.base.discovery.paths import get_src_path
 from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.output.terminal import colorize, display_entries, print_table
 from amussis.engine.detectors import coupling as coupling_detector_mod
-from amussis.engine.detectors import dupes as dupes_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
-from amussis.engine.detectors import orphaned as orphaned_detector_mod
 from amussis.languages._framework.commands.base import (
     make_cmd_complexity,
     make_cmd_facade,
@@ -27,6 +25,8 @@ from amussis.languages._framework.commands.base import (
 from amussis.languages._framework.commands.registry import (
     build_standard_detect_registry,
     compose_detect_registry,
+    make_cmd_dupes,
+    make_cmd_orphaned,
 )
 from amussis.languages.typescript.detectors.deps import (
     build_dep_graph,
@@ -48,7 +48,7 @@ from amussis.languages.typescript.extractors_components import (
     detect_passthrough_components,
     extract_ts_components,
 )
-from amussis.languages.typescript.extractors_functions import extract_ts_functions
+from amussis.languages.typescript.extractors_functions import extract_all_ts_functions
 from amussis.languages.typescript.phases_config import (
     TS_COMPLEXITY_SIGNALS,
     TS_GOD_RULES,
@@ -117,90 +117,24 @@ def cmd_gods(args: argparse.Namespace) -> None:
     )
 
 
-def cmd_orphaned(args: argparse.Namespace) -> None:
-    graph = build_dep_graph(Path(args.path))
-    entries, _ = orphaned_detector_mod.detect_orphaned_files(
-        Path(args.path),
-        graph,
-        extensions=[".ts", ".tsx"],
-        options=orphaned_detector_mod.OrphanedDetectionOptions(
-            dynamic_import_finder=build_dynamic_import_targets,
-            alias_resolver=ts_alias_resolver,
-        ),
-    )
-    if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "count": len(entries),
-                    "entries": [
-                        {"file": rel(e["file"]), "loc": e["loc"]} for e in entries
-                    ],
-                },
-                indent=2,
-            )
-        )
-        return
-    if not entries:
-        print(colorize("\nNo orphaned files found.", "green"))
-        return
-    total_loc = sum(e["loc"] for e in entries)
-    print(colorize(f"\nOrphaned files: {len(entries)} files, {total_loc} LOC\n", "bold"))
-    top = getattr(args, "top", 20)
-    rows = [[rel(e["file"]), str(e["loc"])] for e in entries[:top]]
-    print_table(["File", "LOC"], rows, [80, 6])
-    if len(entries) > top:
-        print(f"\n  ... and {len(entries) - top} more")
+cmd_orphaned = make_cmd_orphaned(
+    build_dep_graph_fn=build_dep_graph,
+    extensions=[".ts", ".tsx"],
+    options_kwargs={
+        "dynamic_import_finder": build_dynamic_import_targets,
+        "alias_resolver": ts_alias_resolver,
+    },
+    show_remaining=True,
+    widths=[80, 6],
+    module_name=__name__,
+)
 
 
-def cmd_dupes(args: argparse.Namespace) -> None:
-    functions = []
-    for filepath in find_ts_and_tsx_files(Path(args.path)):
-        if "node_modules" in filepath or ".d.ts" in filepath:
-            continue
-        functions.extend(extract_ts_functions(filepath))
-    entries, _ = dupes_detector_mod.detect_duplicates(
-        functions, threshold=getattr(args, "threshold", None) or 0.8
-    )
-    if getattr(args, "json", False):
-        print(json.dumps({"count": len(entries), "entries": entries}, indent=2))
-        return
-    if not entries:
-        print(colorize("No duplicate functions found.", "green"))
-        return
-    exact = [e for e in entries if e["kind"] == "exact"]
-    near = [e for e in entries if e["kind"] == "near-duplicate"]
-    if exact:
-        print(colorize(f"\nExact duplicates: {len(exact)} pairs\n", "bold"))
-        rows = []
-        for entry in exact[: getattr(args, "top", 20)]:
-            fn_a, fn_b = entry["fn_a"], entry["fn_b"]
-            rows.append(
-                [
-                    f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
-                    f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
-                    str(fn_a["loc"]),
-                ]
-            )
-        print_table(["Function A", "Function B", "LOC"], rows, [50, 50, 5])
-    if near:
-        print(
-            colorize(
-                f"\nNear-duplicates (>={getattr(args, 'threshold', 0.8):.0%} similar): {len(near)} pairs\n",
-                "bold",
-            )
-        )
-        rows = []
-        for entry in near[: getattr(args, "top", 20)]:
-            fn_a, fn_b = entry["fn_a"], entry["fn_b"]
-            rows.append(
-                [
-                    f"{fn_a['name']} ({rel(fn_a['file'])}:{fn_a['line']})",
-                    f"{fn_b['name']} ({rel(fn_b['file'])}:{fn_b['line']})",
-                    f"{entry['similarity']:.0%}",
-                ]
-            )
-        print_table(["Function A", "Function B", "Sim"], rows, [50, 50, 5])
+cmd_dupes = make_cmd_dupes(
+    extract_functions_fn=extract_all_ts_functions,
+    group_near_duplicates=True,
+    module_name=__name__,
+)
 
 
 def cmd_coupling(args: argparse.Namespace) -> None:

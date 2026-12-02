@@ -82,10 +82,9 @@ class TestOpencodeExtractorIncremental:
         observe = _build_live_opencode_stdout_observer(
             output_file=output_file, deps=_deps(tmp_path)
         )
-        # No trailing newline on the final step_finish line.
         stream = _STREAM.rstrip("\n")
         observe(stream)
-        observe("")  # drain EOF flush
+        observe("")
 
         assert json.loads(output_file.read_text(encoding="utf-8")) == {"a": 1}
 

@@ -91,7 +91,6 @@ def sample_auto_clusters(
         if not member_ids:
             continue
 
-        # Sort by severity (high first) for representative sampling
         def _severity_key(iid: str) -> int:
             issue = backlog.get(iid, {})
             detail = coerce_mapping(issue.get("detail"))

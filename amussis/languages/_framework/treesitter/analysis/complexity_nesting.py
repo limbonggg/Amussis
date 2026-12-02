@@ -11,9 +11,6 @@ from .complexity_shared import ComputeFn, _ensure_parser
 if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
-# ---------------------------------------------------------------------------
-# Nesting depth
-# ---------------------------------------------------------------------------
 
 _NESTING_NODE_TYPES = frozenset(
     {

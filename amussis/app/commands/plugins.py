@@ -116,7 +116,6 @@ def _plugins_trust(args: argparse.Namespace) -> None:
     except ValueError as exc:
         raise CommandError(str(exc), exit_code=EXIT_USAGE) from exc
     except OperatorConfigInTreeError as exc:
-        # Operator-fixable by repointing the env var: usage (2), not failure (1).
         raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
@@ -139,9 +138,6 @@ def _plugins_untrust(args: argparse.Namespace) -> None:
     try:
         removed = untrust_plugin_path(raw)
     except OperatorConfigInTreeError as exc:
-        # Same split as ``plugins trust`` and the gated config lever: an in-tree
-        # target is the operator's to fix (repoint the env var), so it is
-        # usage (2), not the failure wording.
         raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc

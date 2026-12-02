@@ -138,8 +138,6 @@ class TestOpencodeLivePathTrailingLine:
         observe = _build_live_opencode_stdout_observer(
             output_file=output_file, deps=_deps()
         )
-        # One text event, no trailing newline: ``feed`` alone only buffers it
-        # in ``_partial``; the payload exists only if the drain flushes at EOF.
         stream = io.StringIO(
             json.dumps({"type": "text", "part": {"type": "text", "text": '{"a": 1}'}})
         )

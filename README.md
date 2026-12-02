@@ -1,34 +1,75 @@
-# Amussis
+<p align="center">
+  <img src="assets/logo-lockup.png" alt="Amussis" width="340">
+</p>
 
-Amussis scores your codebase's health, then hands your coding agent one prioritized fix at a time.
+<h3 align="center">Codebase health, scored — and fixed one honest step at a time.</h3>
 
-[![CI](https://github.com/limbonggg/Amussis/actions/workflows/ci.yml/badge.svg)](https://github.com/limbonggg/Amussis/actions/workflows/ci.yml) [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](#quickstart) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<p align="center">
+  Amussis measures a whole repository with mechanical detectors and an LLM review,
+  then hands your coding agent one prioritized fix at a time.<br>
+  Every fix is verified by rescanning; the strict score is the target.
+</p>
+
+<p align="center">
+  <a href="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/limbonggg/Amussis/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="#quickstart"><img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+  <a href="#what-it-checks"><img alt="31 languages, 8 full-depth" src="https://img.shields.io/badge/languages-31%20%C2%B7%208%20full%20depth-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+  <a href="#quickstart"><img alt="Zero runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0E7A66?style=flat-square&amp;labelColor=16231F"></a>
+</p>
+
+<p align="center">
+  <a href="#demo">Demo</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-the-loop-works">The loop</a> ·
+  <a href="#what-it-checks">What it checks</a> ·
+  <a href="#docs">Docs</a>
+</p>
+
+<p align="center">
+  <sub>Works with Claude Code · Codex · Cursor · Copilot · Gemini · OpenCode · Windsurf · Amp · Droid · Hermes · Qwen · Rovo Dev</sub>
+</p>
+
+<hr>
 
 ## What it does
 
-Amussis combines mechanical detectors, LLM review, and a persistent work queue. Detectors find dead code, duplication, complexity, test gaps, and security issues, then score them by dimension. Review assesses what detectors cannot measure: naming, abstractions, contracts, error handling, module boundaries. The queue turns both into a living plan, and the strict score is the target.
+Amussis is a whole-repository health scanner with a memory. It scores what is wrong, explains what matters, and keeps the next fix in front of your agent until the codebase is actually better.
 
-You install it; your agent runs it. It is for agent-assisted development on a codebase you intend to keep. It is not a linter replacement: it runs the tools you already have, adds review, and tracks whether the codebase actually improves.
+| Stage | What it contributes |
+| --- | --- |
+| **Detect** | Mechanical detectors find dead code, duplication, complexity, test gaps, and security issues, then score them by dimension. |
+| **Review** | An LLM runner assesses what detectors cannot measure: naming, abstractions, contracts, error handling, module boundaries. |
+| **Drive** | A persistent work queue turns both into a living plan. The strict score is the target; the rescan is the proof. |
+
+You install it; your agent runs it. Amussis is for agent-assisted development on a codebase you intend to keep. It is not a linter replacement: it runs the tools you already have, adds review, and tracks whether the codebase actually improves.
 
 ## Demo
 
-Real output from a three-file Python fixture, not this repository. `…` marks omitted lines.
+Real output from a two-file Python fixture (6 lines of code), not this
+repository. `…` marks omitted lines.
+
+**Scan** — the score, plus an honest note on what the number excludes:
 
 ```console
 $ amussis scan --path .
-  Scores: overall 93.7/100 (+93.7)  objective 93.7/100 (+93.7)  strict 93.7/100 (+93.7)  verified 93.7/100 (+93.7)
+  Scores: overall 100.0/100 (+100.0)  objective 100.0/100 (+100.0)  strict 100.0/100 (+100.0)  verified 100.0/100 (+100.0)
   ⚠ 20 subjective dimensions are unassessed and excluded from the subjective pool. The score reflects mechanical detectors only. Run `amussis review --prepare` to assess.
 ```
+
+**Status** — the dimension dashboard, one row per scored dimension:
 
 ```console
 $ amussis status
   …
   Dimension               Checks  Health  Strict  Bar                    Tier  Action
   ──────────────────────────────────────────────────────────────────────────────────────
-  Code quality                17    88.2%    88.2%  ██████████████████░░  T3  manual ←
-  Security                     5   100.0%   100.0%  ████████████████████  T4  move  
-  …
+  Code quality                 9   100.0%   100.0%  ████████████████████  T3  manual ←
+  Security                     3   100.0%   100.0%  ████████████████████  T4  move
+  File health                  1   100.0%   100.0%  ████████████████████  T3  refactor
 ```
+
+**Next** — the one item your agent should do now:
 
 ```console
 $ amussis next
@@ -40,18 +81,21 @@ $ amussis next
   …
 ```
 
-<img src="assets/explained.png" alt="Diagram of the Amussis loop: a scan produces a score; if the score is below target, mechanical findings and subjective review feed a fix loop of plan, fix, and update, and a rescan repeats the cycle." width="720">
+<p align="center">
+  <img src="assets/explained.png" alt="The Amussis honest loop: scan the codebase, check the target score, fix mechanical and subjective issues through plan, fix and update, then rescan to verify every fix." width="960">
+</p>
+<p align="center">
+  <sub>Scan → review → plan → execute → rescan. The rescan is what verifies a fix.</sub>
+</p>
 
 ## Quickstart
 
-Requires Python 3.11+ and a project you want to scan.
+Requires Python 3.11+ and a project you want to scan. The base install has zero runtime dependencies; `[full]` adds the optional detector and reporter dependencies.
+
+Install from Git (there is no package-index release yet):
 
 ```bash
-git clone https://github.com/limbonggg/Amussis.git
-cd Amussis
-python -m venv .venv
-. .venv/bin/activate
-pip install -e ".[full]"
+pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 ```
 
 From the project you want to scan:
@@ -68,11 +112,20 @@ amussis next     # the one item to do now
 ```
 
 <details>
-<summary>Install without cloning</summary>
+<summary>Work from a checkout</summary>
 
 ```bash
-pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
+git clone https://github.com/limbonggg/Amussis.git
+cd Amussis
+python -m venv .venv
+. .venv/bin/activate
+pip install -e ".[full]"
 ```
+
+</details>
+
+<details>
+<summary>Try it with uv</summary>
 
 ```bash
 uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussis --help
@@ -82,13 +135,13 @@ uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussi
 
 ## Hand it to your agent
 
-Paste this into a fresh agent session at the repository root:
+Paste this into a fresh agent session at the repository root. It installs Amussis, installs the operating skill for your agent, ignores the state directory in Git, and runs the first scan:
 
 ```text
 Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
-amussis update-skill claude   # interfaces: claude, codex, cursor, copilot
+amussis update-skill claude   # 12 interfaces, see reference/agents.md
 printf '\n.amussis/\n' >> .gitignore
 amussis scan --path .
 
@@ -100,7 +153,7 @@ the strict score at or above the target. If a step is blocked, report the
 blocker instead of working around it.
 ```
 
-The full workflow and its gates live in the installed skill. [reference/agents.md](reference/agents.md) lists all 12 interfaces and what `amussis update-skill` writes for each.
+The full workflow and its gates live in the installed skill. Change `claude` in the first line to your interface if needed; [agent interfaces](reference/agents.md) lists all 12 and what `amussis update-skill` writes for each.
 
 ## How the loop works
 
@@ -114,27 +167,33 @@ State persists in `.amussis/`, so work carries across sessions. Rescanning is wh
 
 ## What it checks
 
-Mechanical dimensions:
+**Mechanical dimensions**, scored by detectors:
 
-- **File health** — structural issues, stale exclusions, large files.
-- **Code quality** — unused code, smells, coupling, naming, facade violations.
-- **Duplication** — duplicate blocks and boilerplate.
-- **Test health** — coverage gaps and test-specific findings.
-- **Security** — security and cycle findings.
+| Dimension | What it finds |
+| --- | --- |
+| **File health** | Structural issues, stale exclusions, large files. |
+| **Code quality** | Unused code, smells, coupling, naming, facade violations. |
+| **Duplication** | Duplicate blocks and boilerplate. |
+| **Test health** | Coverage gaps and test-specific findings. |
+| **Security** | Security and cycle findings. |
 
-Subjective dimensions (20): high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
+**20 subjective dimensions**, scored by review: high-, mid-, and low-level elegance; contract coherence; type safety; design coherence; abstraction fit; logic clarity; package organization; error consistency; naming quality; AI-generated debt; initialization coupling; convention drift; and framework defaults for architecture, dependencies, testing, API, authorization, and migrations.
 
-31 languages: TypeScript, Python, C#, C++, Dart, GDScript, Go, and Rust have full-depth plugins; the other 23 use each language's linters, with tree-sitter parsing where a grammar exists (SCSS is linter-only). `amussis langs` is the source of truth.
+**31 languages.** TypeScript, Python, C#, C++, Dart, GDScript, Go, and Rust have full-depth plugins; the other 23 use each language's linters, with tree-sitter parsing where a grammar exists (SCSS is linter-only). `amussis langs` is the source of truth.
 
 ## Why the score resists gaming
 
-- **Strict and lenient diverge.** Wontfix findings count against the strict score but not the lenient one; dismissing work does not raise the strict score.
+A score only means something when it is hard to raise dishonestly. Three design choices make gaming expensive:
+
+- **Strict and lenient diverge.** Wontfix findings count against the strict score but not the lenient one; dismissing work does not raise the strict score. The gap between the two is the debt you have accepted.
 - **Overrides are gated.** `suppress`, `exclude`, finding-removing zone changes, and scoring-threshold settings require a written attestation, are logged, and mark the score stale (`needs_rescan`).
 - **Review can lower the score.** A fresh assessment replaces the stored one and is scored as written; reviewers are told not to anchor on the target.
 
-The full model, including resolution kinds and the strict predicate, is in [docs/scoring.md](docs/scoring.md).
+The full model, including resolution kinds and the strict predicate, is in [the scoring documentation](docs/scoring.md).
 
 ## CI
+
+The minimal GitHub Actions job, running the CI profile on every pull request and every push to `main`:
 
 ```yaml
 on:
@@ -156,7 +215,7 @@ jobs:
       - run: amussis status --json
 ```
 
-`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. Exit codes are in [reference/cli.md#exit-codes](reference/cli.md#exit-codes); badge and profile details are in [reference/ci.md](reference/ci.md).
+`--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](reference/ci.md) for profiles, badge control, and thresholds.
 
 ## When not to use it
 
@@ -174,6 +233,17 @@ jobs:
 | [Trust model](reference/trust.md) | Operator configuration, zones, plugins |
 | [CI usage](reference/ci.md) | Profiles, badge control, thresholds |
 | [Agent skill](docs/SKILL.md) | The full operating workflow |
+| [Agent interfaces](reference/agents.md) | Install targets for all 12 interfaces |
 | [Changelog](CHANGELOG.md) | Release notes |
 
-Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: see [SECURITY.md](SECURITY.md). Amussis is [MIT licensed](LICENSE).
+<hr>
+
+<p align="center">
+  <img src="assets/favicon.svg" alt="Amussis logo" width="28" height="28">
+</p>
+
+<p align="center">
+  Contributions are welcome — see <a href="CONTRIBUTING.md">CONTRIBUTING.md</a>.<br>
+  Security reports: see <a href="SECURITY.md">SECURITY.md</a>.<br>
+  Amussis is <a href="LICENSE">MIT licensed</a>.
+</p>

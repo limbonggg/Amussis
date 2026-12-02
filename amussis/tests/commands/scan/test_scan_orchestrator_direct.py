@@ -128,9 +128,6 @@ def test_run_scan_generation_uses_planning_scan_surface(monkeypatch) -> None:
     assert calls["metrics_kwargs"] == {"files": ["src/a.py"]}
     assert calls["file_cache_on"] is True
     assert calls["file_cache_off"] is True
-    # The cache's containment boundary is the scanned tree, so the workflow
-    # must hand it the path this scan reads rather than letting it fall back to
-    # the process project root.
     assert calls["parse_cache_on"] == {"root": "."}
     assert calls["parse_cache_off"] is True
 
@@ -154,9 +151,6 @@ def test_prepare_scan_runtime_resets_script_import_caches(monkeypatch, tmp_path)
             config={},
         ),
     )
-    # A real language, not ``None``: ``prepare_scan_runtime`` refuses an
-    # undetectable target now, and this test is about cache resets.  The
-    # runtime is stubbed out so the subject stays the reset calls.
     monkeypatch.setattr(
         scan_workflow_mod,
         "resolve_lang",
@@ -188,9 +182,6 @@ def test_prepare_scan_runtime_resets_script_import_caches(monkeypatch, tmp_path)
         lambda _lang: [],
     )
 
-    # The scan target is the project being scanned, so pin the active root to
-    # it: ``--path`` may not point outside the project root, and a fixture that
-    # leaves the repo as the root models a state production cannot reach.
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
         runtime = scan_workflow_mod.prepare_scan_runtime(args)
 

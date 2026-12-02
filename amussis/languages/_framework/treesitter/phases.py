@@ -34,8 +34,6 @@ if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
 # Coverage record shared by every tree-sitter phase: an unreadable file makes all
-# of them silent for that file, so one record names the parse channel rather than
-# blaming whichever phase happened to drain first.
 _PARSE_COVERAGE_DETECTOR = "treesitter_parse"
 
 GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable"
@@ -135,8 +133,6 @@ def _record_parse_read_failures(lang: LangRuntimeContract) -> None:
     )
     _record_detector_coverage(lang, record)
 
-# ── Phase factories ────────────────────────────────────────
-
 
 def _group_files_by_spec(
     file_list: list[str],
@@ -144,8 +140,6 @@ def _group_files_by_spec(
     spec_for_file: Callable[[str], TreeSitterLangSpec] | None,
 ) -> list[tuple[TreeSitterLangSpec, list[str]]]:
     """Assign each discovered file to exactly one grammar/query specification."""
-    # Resolver callables can be unhashable, so group by spec identity rather
-    # than imposing a new hashability requirement on existing spec callers.
     groups: dict[int, tuple[TreeSitterLangSpec, list[str]]] = {}
     for filepath in file_list:
         file_spec = spec_for_file(filepath) if spec_for_file else spec
@@ -181,9 +175,6 @@ def make_ast_smells_phase(
                     files, file_spec
                 )
             except GrammarUnavailable as error:
-                # One missing grammar must not lose the other grammars' findings
-                # (a C/C++ plugin scans both), and it must not report a clean
-                # result for the files it could not parse.
                 _record_grammar_unavailable(
                     lang,
                     detector="smells",
@@ -194,11 +185,6 @@ def make_ast_smells_phase(
                 continue
             catch_entries.extend(group_catches)
             unreachable_entries.extend(group_unreachable)
-            # The population comes from the analyzers, never from ``len(files)``:
-            # a file the parse cache could not read is in ``files`` but in
-            # neither count, so it charges no check. Both rules walk the same
-            # list and report the same count today; ``min`` keeps the denominator
-            # honest if either ever grows a per-file skip of its own.
             scanned += min(catches_checked, unreachable_checked)
 
         catches = normalize_smell_matches(
@@ -229,18 +215,6 @@ def make_ast_smells_phase(
         if unreachable:
             log(f"         unreachable code: {len(unreachable)}")
 
-        # The denominator is the population this phase actually parsed, never
-        # the finding count: a potential equal to the number of findings pins
-        # the pass rate at ``1 - mean(confidence weight)`` on every corpus, so
-        # one dirty file and a hundred dirty files score identically. It is
-        # keyed on the detector id the issues above carry (``smells``), not on
-        # the ``empty_catch`` / ``unreachable_code`` rule names — a key no
-        # detector reports is dropped by ``merge_potentials`` and leaves the
-        # dimension without a denominator for ``_synthesize_denominators`` to
-        # fabricate one and flag the scan degraded. ``scanned`` is that parsed
-        # population because a file the parse cache refused is silent in both
-        # rules, and charging it as a clean check is the same fabrication the
-        # rule-name key was.
         population = adjust_potential(lang.zone_map, scanned)
         if population > 0:
             potentials["smells"] = population
@@ -305,11 +279,6 @@ def make_cohesion_phase(
         if entries:
             log(f"         low-cohesion files: {len(entries)}")
 
-        # The key already matched the detector, which is why this half of the
-        # defect was silent: the *value* was the number of low-cohesion files,
-        # so every corpus read as ``1 - mean(confidence weight)`` no matter how
-        # many files were examined. ``checked`` is the analyzer's own count of
-        # the files it parsed, which is the population this detector scored.
         population = adjust_potential(lang.zone_map, scanned)
         if population > 0:
             potentials["responsibility_cohesion"] = population
@@ -335,12 +304,6 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         potentials: dict[str, int] = {}
 
         try:
-            # ``checked`` is the analyzer's own parsed count, never
-            # ``len(file_list)``. A language whose analyzer declines to run —
-            # Dart, whose import usage needs library resolution — reports 0 for
-            # a full file list, so the phase publishes no ``unused`` denominator
-            # for it instead of a fabricated clean one, and a file the parse
-            # cache could not read charges nothing either.
             entries, scanned = detect_unused_imports(file_list, spec, scan_path=path)
         except GrammarUnavailable as error:
             _record_grammar_unavailable(
@@ -362,15 +325,6 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         if entries:
             log(f"         unused imports: {len(entries)}")
 
-        # Same rule as the AST smells phase: the denominator is the parsed
-        # population keyed on the detector id (``unused``), not the number of
-        # unused imports keyed on the rule name (``unused_imports``). A file
-        # with three unused imports and a file with one would otherwise charge
-        # the same denominator as the whole project's finding count. Because
-        # ``scanned`` is the analyzer's count, a language it declines leaves the
-        # gate below shut: no ``unused`` potential at all, so
-        # ``_synthesize_denominators`` can substitute the honest one instead of
-        # trusting a fabricated clean population.
         population = adjust_potential(lang.zone_map, scanned)
         if population > 0:
             potentials["unused"] = population
@@ -379,9 +333,6 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         return issues, potentials
 
     return DetectorPhase("Unused imports", run, detector_ids=("unused",))
-
-
-# ── Convenience: all tree-sitter phases for a named language ──
 
 
 def all_treesitter_phases(spec_name: str) -> list[DetectorPhase]:

@@ -8,6 +8,7 @@ import pytest
 
 import amussis.app.commands.scan.plan_reconcile as plan_reconcile
 import amussis.app.commands.scan.workflow as workflow
+import amussis.app.commands.scan.workflow_reporting as workflow_reporting
 from amussis.app.commands.scan.reporting.summary import show_score_delta
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.persistence import load_plan, save_plan
@@ -210,7 +211,7 @@ def test_failed_state_save_does_not_clear_needs_rescan(scan_fixture, monkeypatch
     def fail(*args, **kwargs):
         raise OSError("synthetic state I/O failure")
 
-    monkeypatch.setattr(workflow, "save_state", fail)
+    monkeypatch.setattr(workflow_reporting, "save_state", fail)
     with pytest.raises(OSError, match="synthetic state I/O failure"):
         run_merge(runtime, plan, skipped, active)
     assert runtime.config["needs_rescan"] is True

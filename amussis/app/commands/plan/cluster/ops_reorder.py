@@ -94,16 +94,10 @@ def _resolve_relative_position(
     resolved_target = target_ids[0]
     if resolved_target not in cluster_member_set:
         raise UsageError(f"Target {resolved_target!r} is not in cluster {cluster_name!r}.")
-    # queue.py's relative-position lookup falls back to index 0/len for an id
-    # absent from queue_order, so a cluster member that is not queued would
-    # silently send the item to top/bottom — same class as the unresolvable
-    # name above.
     if resolved_target not in coerce_sequence(plan.get("queue_order")):
         raise UsageError(
             f"Target {resolved_target!r} is in cluster {cluster_name!r} but not in the queue."
         )
-    # move_items strips the moving ids before the relative lookup, so an item
-    # targeted at itself would hit the same silent index-0/len fallback.
     if resolved_target in item_set:
         raise UsageError(
             f"Target {resolved_target!r} is among the items being moved."
@@ -124,8 +118,6 @@ def _resolve_offset_position(
     except (ValueError, TypeError):
         raise UsageError(f"Invalid offset: {target}") from None
     if offset < 1:
-        # argparse accepts a negative positional; `up -1` would otherwise move
-        # the item DOWN (and `down -1` report a false "already at the bottom").
         raise UsageError(f"Invalid offset: {target} (must be >= 1)")
     return (position, None, offset)
 
@@ -152,7 +144,7 @@ def _resolve_member_offset(
     which raw-index arithmetic cannot express.
     """
     _position, _target, offset = _resolve_offset_position(position, target)
-    assert offset is not None  # _resolve_offset_position never returns None offset
+    assert offset is not None
 
     clean = [fid for fid in ordered_slice if fid not in item_set]
     anchor_raw = next(
@@ -163,8 +155,6 @@ def _resolve_member_offset(
             "Target is in the cluster but not in the queue."
         )
     if not clean:
-        # The --item pattern matched every queued member: nothing to move
-        # relative to, which is a no-op rather than bad input.
         print(colorize("  Already at the cluster boundary.", "yellow"))
         return None
     anchor_clean = sum(
@@ -306,8 +296,6 @@ def _reorder_whole_clusters(
                 f"'{position}' requires a target. "
                 f"Example: plan cluster reorder <names> {position} <cluster-or-id>"
             )
-        # queue.py falls back to index 0/len for an unknown target, so a
-        # typo'd target would silently move the block to top/bottom.
         queue_order = coerce_sequence(plan.get("queue_order"))
         if target not in queue_order:
             raise UsageError(f"Target {raw_target!r} is not in the queue.")
@@ -339,9 +327,6 @@ def _reorder_whole_clusters(
 
 
 def _cmd_cluster_reorder(args: argparse.Namespace) -> None:
-    # The queue is rewritten from a document loaded here and saved by the
-    # helpers below, so the lock has to span the whole handler — and only here:
-    # flock is not reentrant, so the helpers must not take it again.
     with plan_lock():
         _reorder_clusters_locked(args)
 

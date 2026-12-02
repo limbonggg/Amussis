@@ -42,36 +42,30 @@ def detect_mixed_concerns(path: Path) -> tuple[list[dict[str, Any]], int]:
 
             concerns = []
 
-            # UI rendering
             has_jsx = bool(re.search(r"return\s*\(?\s*<", content))
             if has_jsx:
                 concerns.append("jsx_rendering")
 
-            # Data fetching
             has_fetch = bool(
                 re.search(r"useQuery|useMutation|supabase\.|fetch\(|axios", content)
             )
             if has_fetch:
                 concerns.append("data_fetching")
 
-            # Direct supabase calls (should be in hooks/services)
             has_supabase = bool(re.search(r"supabase\.\w+\.\w+\.\w+", content))
             if has_supabase:
                 concerns.append("direct_supabase")
 
-            # Heavy data transformation
             transform_patterns = len(
                 re.findall(r"\.(map|filter|reduce|sort|flatMap)\s*\(", content)
             )
             if transform_patterns >= 3:
                 concerns.append(f"data_transforms({transform_patterns})")
 
-            # Event handler definitions (>5 = probably doing too much)
             handler_count = len(re.findall(r"(?:const|function)\s+handle\w+", content))
             if handler_count >= 5:
                 concerns.append(f"handlers({handler_count})")
 
-            # Flag if 3+ concern types in one file
             if len(concerns) >= 3:
                 entries.append(
                     {

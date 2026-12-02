@@ -25,13 +25,11 @@ import amussis.app.commands.scan.workflow as workflow
 import amussis.app.commands.zone as zone_mod
 import amussis.base.config as config_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
-from amussis.app.commands.zone import (
-    _zone_adopt,
-    _zone_clear,
-    _zone_set,
-    _zone_show,
-    cmd_zone,
-)
+from amussis.app.commands.zone import cmd_zone
+from amussis.app.commands.zone_impl import mutate as mutate_mod
+from amussis.app.commands.zone_impl import show as show_mod
+from amussis.app.commands.zone_impl.mutate import zone_adopt, zone_clear, zone_set
+from amussis.app.commands.zone_impl.show import zone_show
 from amussis.base.config.zone_scope import (
     canonical_project_key,
     read_zone_overrides,
@@ -50,13 +48,7 @@ from amussis.engine.contracts.zones import (
 from amussis.languages.framework import make_lang_run
 from amussis.languages.python import PythonConfig
 
-# A valid attestation: "not gaming" plus one of "i have actually"/"reviewed".
 ATTEST = "I have actually reviewed the file and I am not gaming the score"
-
-
-# ---------------------------------------------------------------------------
-# Fixtures and helpers
-# ---------------------------------------------------------------------------
 
 
 def _make_project(
@@ -197,18 +189,14 @@ def _v2(projects=None, global_=None):
     }
 
 
-# ---------------------------------------------------------------------------
-# cmd_zone dispatch
-# ---------------------------------------------------------------------------
-
-
 class TestCmdZoneDispatch:
     """cmd_zone dispatches to sub-actions based on zone_action attr."""
 
     def test_missing_action_defaults_to_show(self, monkeypatch):
         calls = []
         monkeypatch.setattr(
-            "amussis.app.commands.zone._zone_show",
+            zone_mod,
+            "zone_show",
             lambda args: calls.append("show"),
         )
 
@@ -222,7 +210,8 @@ class TestCmdZoneDispatch:
     def test_action_dispatches(self, monkeypatch, action):
         calls = []
         monkeypatch.setattr(
-            f"amussis.app.commands.zone._zone_{action}",
+            zone_mod,
+            f"zone_{action}",
             lambda args: calls.append(action),
         )
 
@@ -240,13 +229,8 @@ class TestCmdZoneDispatch:
             cmd_zone(FakeArgs())
 
 
-# ---------------------------------------------------------------------------
-# _zone_set
-# ---------------------------------------------------------------------------
-
-
 class TestZoneSet:
-    """_zone_set validates zone values and persists project-scoped overrides."""
+    """zone_set validates zone values and persists project-scoped overrides."""
 
     def test_invalid_zone_value(self, monkeypatch):
         """Setting an invalid zone value should exit with error."""
@@ -264,7 +248,7 @@ class TestZoneSet:
             )
 
         with pytest.raises(CommandError, match="Invalid zone"):
-            _zone_set(FakeArgs())
+            zone_set(FakeArgs())
 
     def test_valid_zone_value_saves_to_the_project_bucket(
         self, tmp_path, monkeypatch, capsys
@@ -277,7 +261,7 @@ class TestZoneSet:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_set(_set_args(tmp_path, fake_config))
+        zone_set(_set_args(tmp_path, fake_config))
         out = capsys.readouterr().out
         assert "src/foo.ts" in out
         assert "test" in out
@@ -290,8 +274,6 @@ class TestZoneSet:
         assert "operator config" in out
         assert "this project only" in out
         assert "ALL projects" not in out
-        # The flat map is a load-time projection, not a write buffer: the
-        # command no longer mutates it in memory and then persists the result.
         assert fake_config["zone_overrides"] == {}
 
     def test_valid_zone_value_marks_the_config_stale(self, tmp_path, monkeypatch, capsys):
@@ -303,7 +285,7 @@ class TestZoneSet:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_set(_set_args(tmp_path, fake_config))
+        zone_set(_set_args(tmp_path, fake_config))
         assert saved[0]["needs_rescan"] is True
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
         out = capsys.readouterr().out
@@ -316,8 +298,8 @@ class TestZoneSet:
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
         fake_config = {"zone_overrides": {}}
 
-        _zone_set(_set_args(tmp_path, fake_config, zone_value="vendor"))
-        _zone_set(
+        zone_set(_set_args(tmp_path, fake_config, zone_value="vendor"))
+        zone_set(
             _set_args(
                 tmp_path,
                 fake_config,
@@ -337,7 +319,7 @@ class TestZoneSet:
         _write_operator(tmp_path, {"src/foo.ts": "vendor"})
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_set(_set_args(tmp_path, {"zone_overrides": {}}))
+        zone_set(_set_args(tmp_path, {"zone_overrides": {}}))
 
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
         assert _global_entries(tmp_path) == {"src/foo.ts": "vendor"}
@@ -352,7 +334,7 @@ class TestZoneSet:
         _write_operator(tmp_path, {"src/foo.ts": "vendor"})
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_set(
+        zone_set(
             _set_args(
                 tmp_path,
                 {"zone_overrides": {}},
@@ -368,11 +350,6 @@ class TestZoneSet:
             "src/foo.ts": "vendor",
             "src/bar.ts": "production",
         }
-
-
-# ---------------------------------------------------------------------------
-# Scope-lever gate: zoning a file INTO a finding-removing zone
-# ---------------------------------------------------------------------------
 
 
 class TestZoneSetAttestationGate:
@@ -399,7 +376,7 @@ class TestZoneSetAttestationGate:
 
         args = _set_args(tmp_path, fake_config, zone_value="test", attest=None)
         with pytest.raises(UsageError):
-            _zone_set(args)
+            zone_set(args)
 
         captured = capsys.readouterr()
         assert saved == []
@@ -421,7 +398,7 @@ class TestZoneSetAttestationGate:
 
         args = _set_args(tmp_path, fake_config, attest="looks fine to me")
         with pytest.raises(UsageError):
-            _zone_set(args)
+            zone_set(args)
 
         assert saved == []
         assert not _operator_path(tmp_path).exists(), "a refusal must write nothing"
@@ -439,7 +416,7 @@ class TestZoneSetAttestationGate:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_set(_set_args(tmp_path, fake_config, zone_value="test"))
+        zone_set(_set_args(tmp_path, fake_config, zone_value="test"))
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
 
     @pytest.mark.parametrize("zone_value", ["production"])
@@ -459,7 +436,7 @@ class TestZoneSetAttestationGate:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_set(
+        zone_set(
             _set_args(tmp_path, fake_config, zone_value=zone_value, attest=None)
         )
         assert _project_entries(tmp_path, root) == {"src/foo.ts": zone_value}
@@ -485,7 +462,7 @@ class TestZoneSetAttestationGate:
 
         args = _set_args(tmp_path, fake_config, zone_value="script", attest=None)
         with pytest.raises(UsageError) as exc:
-            _zone_set(args)
+            zone_set(args)
 
         assert exc.value.exit_code == EXIT_USAGE
         assert saved == []
@@ -512,7 +489,7 @@ class TestZoneSetAttestationGate:
 
         args = _set_args(tmp_path, fake_config, zone_value="script", attest=None)
         with pytest.raises(UsageError) as exc:
-            _zone_set(args)
+            zone_set(args)
 
         message = exc.value.message
         assert f"{skips} detectors" in message
@@ -532,7 +509,7 @@ class TestZoneSetAttestationGate:
 
         args = _set_args(tmp_path, fake_config, zone_value="test", attest=None)
         with pytest.raises(UsageError) as exc:
-            _zone_set(args)
+            zone_set(args)
 
         assert "excludes the file from the score denominator" in exc.value.message
 
@@ -561,7 +538,7 @@ class TestZoneSetAttestationGate:
             state_path=state_file,
         )
 
-        _zone_set(args)
+        zone_set(args)
 
         assert _project_entries(tmp_path, root) == {"src/owner.py": "script"}
         after = json.loads(state_file.read_text(encoding="utf-8"))
@@ -569,11 +546,6 @@ class TestZoneSetAttestationGate:
         assert entry["command"] == "zone set"
         assert entry["pattern"] == "src/owner.py"
         assert entry["attestation"] == ATTEST
-
-
-# ---------------------------------------------------------------------------
-# The gate is derived from the policy table, so a new zone cannot be missed
-# ---------------------------------------------------------------------------
 
 
 class TestZoneGateFollowsThePolicyTable:
@@ -610,13 +582,13 @@ class TestZoneGateFollowsThePolicyTable:
 
             if zone_removes_findings(zone):
                 with pytest.raises(UsageError) as exc:
-                    _zone_set(args)
+                    zone_set(args)
                 assert exc.value.exit_code == EXIT_USAGE, zone.value
                 assert saved == [], zone.value
                 assert config == {"zone_overrides": {}}, zone.value
                 assert not _operator_path(tmp_path).exists(), zone.value
             else:
-                _zone_set(args)
+                zone_set(args)
                 assert _project_entries(tmp_path, root) == {
                     "src/foo.ts": zone.value
                 }, zone.value
@@ -661,7 +633,7 @@ class TestZoneGateFollowsThePolicyTable:
                 attest=None,
             )
             with pytest.raises(UsageError) as exc:
-                _zone_set(args)
+                zone_set(args)
             message = exc.value.message
             count = len(policy.skip_detectors)
             plural = "s" if count != 1 else ""
@@ -708,11 +680,6 @@ class TestZoneGateFollowsThePolicyTable:
         assert FINDING_REMOVING_ZONE_VALUES - EXCLUDED_ZONE_VALUES == {"script"}
 
 
-# ---------------------------------------------------------------------------
-# Path validation
-# ---------------------------------------------------------------------------
-
-
 class TestZoneSetPathValidation:
     """An override for a path the project does not contain is a phantom."""
 
@@ -726,7 +693,7 @@ class TestZoneSetPathValidation:
 
         args = _set_args(tmp_path, fake_config, zone_path="src/missing.ts")
         with pytest.raises(UsageError, match="No such file"):
-            _zone_set(args)
+            zone_set(args)
 
         assert saved == []
         assert fake_config["zone_overrides"] == {}
@@ -742,7 +709,7 @@ class TestZoneSetPathValidation:
 
         args = _set_args(tmp_path, fake_config, zone_path="src")
         with pytest.raises(UsageError, match="single file"):
-            _zone_set(args)
+            zone_set(args)
 
         assert saved == []
         assert fake_config["zone_overrides"] == {}
@@ -760,16 +727,11 @@ class TestZoneSetPathValidation:
 
         args = _set_args(tmp_path, fake_config, zone_path=str(outside))
         with pytest.raises(UsageError, match="outside the project"):
-            _zone_set(args)
+            zone_set(args)
 
         assert saved == []
         assert fake_config["zone_overrides"] == {}
         assert not _operator_path(tmp_path).exists()
-
-
-# ---------------------------------------------------------------------------
-# The lever must not move a score that has not been re-measured
-# ---------------------------------------------------------------------------
 
 
 def _scanned_state(tmp_path, monkeypatch):
@@ -816,7 +778,6 @@ class TestZoneSetDoesNotMoveTheScore:
     def test_the_published_score_survives_the_lever(self, tmp_path, monkeypatch):
         root, state_file = _scanned_state(tmp_path, monkeypatch)
         before = json.loads(state_file.read_text(encoding="utf-8"))
-        # A fixture that cannot move would make this assertion vacuous.
         assert before["overall_score"] < 100.0
 
         saved = []
@@ -831,7 +792,7 @@ class TestZoneSetDoesNotMoveTheScore:
             state_path=state_file,
         )
 
-        _zone_set(args)
+        zone_set(args)
 
         after = json.loads(state_file.read_text(encoding="utf-8"))
         assert after["overall_score"] == before["overall_score"]
@@ -854,7 +815,7 @@ class TestZoneSetDoesNotMoveTheScore:
             state_path=state_file,
         )
 
-        _zone_set(args)
+        zone_set(args)
 
         after = json.loads(state_file.read_text(encoding="utf-8"))
         entry = after["attestation_log"][-1]
@@ -889,7 +850,7 @@ class TestOperatorScopeBoundary:
         )
 
         with pytest.raises(UsageError, match="could not write operator config"):
-            _zone_set(args)
+            zone_set(args)
 
         assert saved == [], "the staleness marker landed before the refusal"
         assert "needs_rescan" not in config
@@ -900,13 +861,8 @@ class TestOperatorScopeBoundary:
         assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# _zone_clear (project scope)
-# ---------------------------------------------------------------------------
-
-
 class TestZoneClear:
-    """_zone_clear removes only the current project's override."""
+    """zone_clear removes only the current project's override."""
 
     def test_clear_existing_override(self, tmp_path, monkeypatch, capsys):
         root = _project(tmp_path, monkeypatch)
@@ -920,7 +876,7 @@ class TestZoneClear:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_clear(_clear_args(tmp_path, fake_config))
+        zone_clear(_clear_args(tmp_path, fake_config))
         out = capsys.readouterr().out
         assert "Cleared override for src/foo.ts in this project" in out
         assert f"Project: {_canonical(root)}" in out
@@ -945,7 +901,7 @@ class TestZoneClear:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_clear(_clear_args(tmp_path, fake_config))
+        zone_clear(_clear_args(tmp_path, fake_config))
         assert len(saved) == 1
         assert _project_entries(tmp_path, root) == {}
 
@@ -954,7 +910,7 @@ class TestZoneClear:
         _project(tmp_path, monkeypatch, files=("src/foo.ts", "src/bar.ts"))
         fake_config = {"zone_overrides": {}}
 
-        _zone_clear(_clear_args(tmp_path, fake_config, zone_path="src/bar.ts"))
+        zone_clear(_clear_args(tmp_path, fake_config, zone_path="src/bar.ts"))
         out = capsys.readouterr().out
         assert "No override found in this project" in out
 
@@ -968,14 +924,14 @@ class TestZoneClear:
         )
 
         with pytest.raises(UsageError):
-            _zone_clear(_clear_args(tmp_path, fake_config, zone_path="src/bar.ts"))
+            zone_clear(_clear_args(tmp_path, fake_config, zone_path="src/bar.ts"))
 
         assert saved == []
 
     def test_clear_directory_is_refused(self, tmp_path, monkeypatch):
         _project(tmp_path, monkeypatch, files=("src/keep.ts",))
         with pytest.raises(UsageError, match="single files"):
-            _zone_clear(_clear_args(tmp_path, {"zone_overrides": {}}, zone_path="src"))
+            zone_clear(_clear_args(tmp_path, {"zone_overrides": {}}, zone_path="src"))
 
     def test_clear_reveals_the_shadowed_global_entry(
         self, tmp_path, monkeypatch, capsys
@@ -991,7 +947,7 @@ class TestZoneClear:
         )
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_clear(_clear_args(tmp_path, {"zone_overrides": {"src/foo.ts": "test"}}))
+        zone_clear(_clear_args(tmp_path, {"zone_overrides": {"src/foo.ts": "test"}}))
 
         out = capsys.readouterr().out
         assert "Global override 'vendor' remains" in out
@@ -1003,24 +959,18 @@ class TestZoneClear:
         self, tmp_path, monkeypatch, capsys
     ):
         """A legacy global entry is not this project's entry to delete."""
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, {"src/foo.ts": "vendor"})
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_clear(_clear_args(tmp_path, {"zone_overrides": {"src/foo.ts": "vendor"}}))
+        zone_clear(_clear_args(tmp_path, {"zone_overrides": {"src/foo.ts": "vendor"}}))
 
         out = capsys.readouterr().out
         assert "No override found in this project" in out
         assert "A global override 'vendor'" in out
         assert "zone clear --global" in out
         assert "zone adopt" in out
-        # The legacy global entry is still byte-present and still applies.
         assert _operator_json(tmp_path)["zone_overrides"] == {"src/foo.ts": "vendor"}
-
-
-# ---------------------------------------------------------------------------
-# zone clear --global
-# ---------------------------------------------------------------------------
 
 
 class TestZoneGlobalClear:
@@ -1034,7 +984,7 @@ class TestZoneGlobalClear:
         )
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_clear(
+        zone_clear(
             _clear_args(
                 tmp_path, {"zone_overrides": {}}, global_scope=True
             )
@@ -1060,7 +1010,7 @@ class TestZoneGlobalClear:
         )
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_clear(
+        zone_clear(
             _clear_args(tmp_path, {"zone_overrides": {}}, global_scope=True)
         )
 
@@ -1082,7 +1032,7 @@ class TestZoneGlobalClear:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_clear(
+        zone_clear(
             _clear_args(tmp_path, {"zone_overrides": {}}, global_scope=True)
         )
 
@@ -1098,7 +1048,7 @@ class TestZoneGlobalClear:
         _write_operator(tmp_path, _v2())
 
         with pytest.raises(UsageError, match="No global zone override"):
-            _zone_clear(
+            zone_clear(
                 _clear_args(
                     tmp_path,
                     {"zone_overrides": {}},
@@ -1106,11 +1056,6 @@ class TestZoneGlobalClear:
                     global_scope=True,
                 )
             )
-
-
-# ---------------------------------------------------------------------------
-# zone adopt
-# ---------------------------------------------------------------------------
 
 
 class TestInvalidGlobalValueHints:
@@ -1129,7 +1074,7 @@ class TestInvalidGlobalValueHints:
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
         config = {"zone_overrides": {}}
 
-        _zone_set(
+        zone_set(
             _set_args(
                 tmp_path,
                 config,
@@ -1145,16 +1090,14 @@ class TestInvalidGlobalValueHints:
         assert "applies to every project" not in out
         assert "zone adopt" not in out
 
-        # No project entry for bar: the hint must not suggest adopting an
-        # invalid global value, and must not say it applies anywhere.
-        _zone_clear(_clear_args(tmp_path, config, zone_path="src/bar.ts"))
+        zone_clear(_clear_args(tmp_path, config, zone_path="src/bar.ts"))
         out = capsys.readouterr().out
         assert "A global entry for src/bar.ts is 'bogus'" in out
         assert "zone clear --global src/bar.ts" in out
         assert "applies to every project" not in out
         assert "zone adopt" not in out
 
-        _zone_clear(
+        zone_clear(
             _clear_args(
                 tmp_path, config, zone_path="src/foo.ts", global_scope=True
             )
@@ -1182,7 +1125,7 @@ class TestInvalidGlobalValueHints:
         )
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_clear(_clear_args(tmp_path, {"zone_overrides": {}}))
+        zone_clear(_clear_args(tmp_path, {"zone_overrides": {}}))
 
         out = capsys.readouterr().out
         assert "A global entry for src/foo.ts is 'bogus'" in out
@@ -1211,7 +1154,7 @@ class TestZoneAdopt:
         )
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
+        zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
 
         out = capsys.readouterr().out
         assert "Adopted global override for src/foo.ts → vendor into this project" in out
@@ -1231,7 +1174,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError) as exc:
-            _zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}, attest=None))
+            zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}, attest=None))
 
         assert exc.value.exit_code == EXIT_USAGE
         assert "requires --attest" in capsys.readouterr().err
@@ -1259,7 +1202,7 @@ class TestZoneAdopt:
             state_path=state_file,
         )
 
-        _zone_adopt(args)
+        zone_adopt(args)
 
         after = json.loads(state_file.read_text(encoding="utf-8"))
         entry = after["attestation_log"][-1]
@@ -1286,7 +1229,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError, match="already has a zone override"):
-            _zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
+            zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
 
         assert saved == []
         assert _operator_json(tmp_path)["zone_overrides"] == raw
@@ -1300,7 +1243,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError, match="No global override found"):
-            _zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
+            zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}))
 
         assert saved == []
         assert _operator_json(tmp_path)["zone_overrides"] == _v2()
@@ -1310,7 +1253,7 @@ class TestZoneAdopt:
         _write_operator(tmp_path, {"src/foo.ts": "production"})
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}, attest=None))
+        zone_adopt(_adopt_args(tmp_path, {"zone_overrides": {}}, attest=None))
 
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "production"}
         assert _global_entries(tmp_path) == {}
@@ -1335,7 +1278,7 @@ class TestZoneAdopt:
             _write_operator(tmp_path, {"src/foo.ts": "vendor"})
             return 0
 
-        monkeypatch.setattr(zone_mod, "_open_issue_count", _race)
+        monkeypatch.setattr(mutate_mod, "_open_issue_count", _race)
         monkeypatch.setattr(
             config_mod,
             "save_config",
@@ -1352,7 +1295,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError, match="changed to 'vendor'"):
-            _zone_adopt(args)
+            zone_adopt(args)
 
         assert "--attest" in capsys.readouterr().err
         assert "needs_rescan" not in config
@@ -1388,7 +1331,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError, match="not a valid zone") as exc:
-            _zone_adopt(args)
+            zone_adopt(args)
 
         assert "zone clear --global src/foo.ts" in exc.value.message
         assert "needs_rescan" not in config
@@ -1411,7 +1354,7 @@ class TestZoneAdopt:
             _write_operator(tmp_path, {"src/foo.ts": "bogus"})
             return 0
 
-        monkeypatch.setattr(zone_mod, "_open_issue_count", _race)
+        monkeypatch.setattr(mutate_mod, "_open_issue_count", _race)
         monkeypatch.setattr(
             config_mod,
             "save_config",
@@ -1428,7 +1371,7 @@ class TestZoneAdopt:
         )
 
         with pytest.raises(UsageError, match="not a valid zone") as exc:
-            _zone_adopt(args)
+            zone_adopt(args)
 
         assert "zone clear --global src/foo.ts" in exc.value.message
         assert "needs_rescan" not in config
@@ -1457,7 +1400,7 @@ class TestZoneAdopt:
             _write_operator(tmp_path, {"src/foo.ts": "vendor"})
             return 0
 
-        monkeypatch.setattr(zone_mod, "_open_issue_count", _race)
+        monkeypatch.setattr(mutate_mod, "_open_issue_count", _race)
         saved: list[dict] = []
 
         def _save(config, path=None):
@@ -1471,14 +1414,14 @@ class TestZoneAdopt:
 
         monkeypatch.setattr(config_mod, "save_config", _save)
         config = {"zone_overrides": {}}
-        args = _adopt_args(tmp_path, config)  # attest=ATTEST
+        args = _adopt_args(tmp_path, config)
         args.runtime = CommandRuntime(
             config=config,
             state=json.loads(state_file.read_text(encoding="utf-8")),
             state_path=state_file,
         )
 
-        _zone_adopt(args)
+        zone_adopt(args)
 
         assert len(saved) == 1
         assert saved[0]["needs_rescan"] is True
@@ -1491,11 +1434,6 @@ class TestZoneAdopt:
         assert _global_entries(tmp_path) == {}
 
 
-# ---------------------------------------------------------------------------
-# Two-project isolation: set / overwrite / clear
-# ---------------------------------------------------------------------------
-
-
 class TestProjectScopeIsolation:
     """A write in one project never reaches another project's bucket."""
 
@@ -1506,9 +1444,9 @@ class TestProjectScopeIsolation:
         config = {"zone_overrides": {}}
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_set(_set_args(tmp_path, config, zone_value="vendor"))
+        zone_set(_set_args(tmp_path, config, zone_value="vendor"))
         monkeypatch.setenv("AMUSSIS_ROOT", str(beta))
-        _zone_set(_set_args(tmp_path, config, zone_value="test"))
+        zone_set(_set_args(tmp_path, config, zone_value="test"))
 
         assert _project_entries(tmp_path, alpha) == {"src/foo.ts": "vendor"}
         assert _project_entries(tmp_path, beta) == {"src/foo.ts": "test"}
@@ -1526,11 +1464,11 @@ class TestProjectScopeIsolation:
         config = {"zone_overrides": {}}
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_set(_set_args(tmp_path, config, zone_value="vendor"))
+        zone_set(_set_args(tmp_path, config, zone_value="vendor"))
         monkeypatch.setenv("AMUSSIS_ROOT", str(beta))
-        _zone_set(_set_args(tmp_path, config, zone_value="test"))
+        zone_set(_set_args(tmp_path, config, zone_value="test"))
         monkeypatch.setenv("AMUSSIS_ROOT", str(alpha))
-        _zone_set(
+        zone_set(
             _set_args(tmp_path, config, zone_value="production", attest=None)
         )
 
@@ -1544,18 +1482,16 @@ class TestProjectScopeIsolation:
         config = {"zone_overrides": {}}
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        _zone_set(_set_args(tmp_path, config, zone_value="vendor"))
+        zone_set(_set_args(tmp_path, config, zone_value="vendor"))
         monkeypatch.setenv("AMUSSIS_ROOT", str(beta))
-        _zone_set(_set_args(tmp_path, config, zone_value="test"))
+        zone_set(_set_args(tmp_path, config, zone_value="test"))
 
-        _zone_clear(_clear_args(tmp_path, config))
+        zone_clear(_clear_args(tmp_path, config))
         assert _project_entries(tmp_path, beta) == {}
         assert _project_entries(tmp_path, alpha) == {"src/foo.ts": "vendor"}
 
-        # Clearing B again -- with no entry of its own -- is a no-op that
-        # leaves A's bucket alone too.
         capsys.readouterr()
-        _zone_clear(_clear_args(tmp_path, config))
+        zone_clear(_clear_args(tmp_path, config))
         assert "No override found in this project" in capsys.readouterr().out
         assert _project_entries(tmp_path, alpha) == {"src/foo.ts": "vendor"}
 
@@ -1586,7 +1522,7 @@ class TestProjectScopeIsolation:
                         attest=ATTEST if zone != "production" else None,
                     )
                     barrier.wait()
-                    _zone_set(args)
+                    zone_set(args)
 
             try:
                 contextvars.copy_context().run(run)
@@ -1626,7 +1562,6 @@ class TestProjectScopeIsolation:
         config = {"zone_overrides": {}}
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
-        # A read-only upgrade keeps the legacy entry global for both.
         assert read_zone_overrides(
             _envelope(tmp_path), project_root=alpha
         ).effective == {"src/foo.ts": "vendor"}
@@ -1634,8 +1569,7 @@ class TestProjectScopeIsolation:
             _envelope(tmp_path), project_root=beta
         ).effective == {"src/foo.ts": "vendor"}
 
-        # A project override in A shadows it there and nowhere else.
-        _zone_set(_set_args(tmp_path, config, zone_value="test"))
+        zone_set(_set_args(tmp_path, config, zone_value="test"))
         assert read_zone_overrides(
             _envelope(tmp_path), project_root=alpha
         ).effective == {"src/foo.ts": "test"}
@@ -1643,17 +1577,11 @@ class TestProjectScopeIsolation:
             _envelope(tmp_path), project_root=beta
         ).effective == {"src/foo.ts": "vendor"}
 
-        # Clearing A's project entry reveals the legacy global again.
-        _zone_clear(_clear_args(tmp_path, config))
+        zone_clear(_clear_args(tmp_path, config))
         assert read_zone_overrides(
             _envelope(tmp_path), project_root=alpha
         ).effective == {"src/foo.ts": "vendor"}
         assert _global_entries(tmp_path) == {"src/foo.ts": "vendor"}
-
-
-# ---------------------------------------------------------------------------
-# zone show: source labels and scope counts
-# ---------------------------------------------------------------------------
 
 
 def _lang_with_files(*paths: str) -> SimpleNamespace:
@@ -1689,12 +1617,12 @@ class TestZoneShowScopeDisclosure:
         _write_operator(tmp_path, raw)
         effective = read_zone_overrides(raw, project_root=root).effective
         monkeypatch.setattr(
-            zone_mod, "resolve_lang", lambda _args: _lang_with_files(
+            show_mod, "resolve_lang", lambda _args: _lang_with_files(
                 "src/foo.ts", "src/other.ts"
             )
         )
 
-        _zone_show(_show_args(root, {"zone_overrides": effective}))
+        zone_show(_show_args(root, {"zone_overrides": effective}))
 
         out = capsys.readouterr().out
         assert f"Project: {canonical_project_key(project_root=root)}" in out
@@ -1717,9 +1645,9 @@ class TestZoneShowScopeDisclosure:
             tmp_path,
             _v2(projects={_canonical(other): {"src/foo.ts": "vendor"}}),
         )
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(_show_args(root, {"zone_overrides": {}}))
+        zone_show(_show_args(root, {"zone_overrides": {}}))
 
         out = capsys.readouterr().out
         assert "src/foo.ts (override" not in out
@@ -1735,9 +1663,9 @@ class TestZoneShowScopeDisclosure:
             global_={"src/foo.ts": "vendor"},
         )
         _write_operator(tmp_path, raw)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(
+        zone_show(
             _show_args(
                 root,
                 {"zone_overrides": read_zone_overrides(raw, project_root=root).effective},
@@ -1764,9 +1692,9 @@ class TestZoneShowScopeDisclosure:
         _write_operator(tmp_path, raw)
         effective = read_zone_overrides(raw, project_root=root).effective
         assert effective == {"src/foo.ts": "test"}
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(_show_args(root, {"zone_overrides": effective}))
+        zone_show(_show_args(root, {"zone_overrides": effective}))
 
         out = capsys.readouterr().out
         assert "src/foo.ts (override: project)" in out
@@ -1790,9 +1718,9 @@ class TestZoneShowScopeDisclosure:
         _write_operator(tmp_path, raw)
         effective = read_zone_overrides(raw, project_root=root).effective
         assert effective == {"src/foo.ts": "bogus"}
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(_show_args(root, {"zone_overrides": effective}))
+        zone_show(_show_args(root, {"zone_overrides": effective}))
 
         out = capsys.readouterr().out
         assert "No zone overrides active here." in out
@@ -1813,9 +1741,9 @@ class TestZoneShowScopeDisclosure:
         root = _project(tmp_path, monkeypatch, files=("src/foo.ts",))
         raw = {"src/foo.ts": "vendor"}
         _write_operator(tmp_path, raw)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(
+        zone_show(
             _show_args(
                 root,
                 {"zone_overrides": read_zone_overrides(raw, project_root=root).effective},
@@ -1826,11 +1754,6 @@ class TestZoneShowScopeDisclosure:
         assert "src/foo.ts (override: global)" in out
         assert "Overrides active here: 1" in out
         assert "Stored scopes: 0 in this project, 1 global (1 legacy)" in out
-
-
-# ---------------------------------------------------------------------------
-# Malformed zone_overrides (hand-edited config)
-# ---------------------------------------------------------------------------
 
 
 class TestMalformedZoneOverrides:
@@ -1845,10 +1768,10 @@ class TestMalformedZoneOverrides:
     def test_show_treats_null_as_no_overrides(self, tmp_path, monkeypatch, capsys):
         root = _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, None)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
         config = {"zone_overrides": None}
 
-        _zone_show(_show_args(root, config))
+        zone_show(_show_args(root, config))
 
         out = capsys.readouterr().out
         assert "Zone classifications (1 files)" in out
@@ -1867,7 +1790,7 @@ class TestMalformedZoneOverrides:
         )
         config = {"zone_overrides": None}
 
-        _zone_set(_set_args(tmp_path, config))
+        zone_set(_set_args(tmp_path, config))
 
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
         assert _global_entries(tmp_path) == {}
@@ -1899,16 +1822,16 @@ class TestMalformedZoneOverrides:
             config_mod, "save_config", lambda cfg, path=None: saved.append(dict(cfg))
         )
 
-        _zone_set(_set_args(tmp_path, config))
+        zone_set(_set_args(tmp_path, config))
 
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
 
     def test_clear_treats_null_as_no_overrides(self, monkeypatch, capsys, tmp_path):
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, None)
         config = {"zone_overrides": None}
 
-        _zone_clear(_clear_args(tmp_path, config))
+        zone_clear(_clear_args(tmp_path, config))
 
         out = capsys.readouterr().out
         assert "No override found in this project" in out
@@ -1917,10 +1840,10 @@ class TestMalformedZoneOverrides:
     def test_show_warns_about_wrong_typed_overrides(self, monkeypatch, capsys, tmp_path):
         root = _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, [1, 2])
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
         config = {"zone_overrides": [1, 2]}
 
-        _zone_show(_show_args(root, config))
+        zone_show(_show_args(root, config))
 
         out = capsys.readouterr().out
         assert "expected an object, got list" in out
@@ -1929,7 +1852,7 @@ class TestMalformedZoneOverrides:
         assert config["zone_overrides"] == [1, 2]
 
     def test_set_refuses_a_wrong_typed_document(self, tmp_path, monkeypatch, capsys):
-        root = _project(tmp_path, monkeypatch)
+        _project(tmp_path, monkeypatch)
         _write_operator(tmp_path, "oops")
         saved: list[dict] = []
         monkeypatch.setattr(
@@ -1938,7 +1861,7 @@ class TestMalformedZoneOverrides:
         config = {"zone_overrides": "oops"}
 
         with pytest.raises(UsageError, match="Repair"):
-            _zone_set(_set_args(tmp_path, config))
+            zone_set(_set_args(tmp_path, config))
 
         assert saved == []
         assert "needs_rescan" not in config
@@ -1957,7 +1880,7 @@ class TestMalformedZoneOverrides:
         )
 
         with pytest.raises(UsageError, match="malformed"):
-            _zone_set(
+            zone_set(
                 _set_args(
                     tmp_path,
                     {"zone_overrides": {}},
@@ -1981,7 +1904,7 @@ class TestMalformedZoneOverrides:
         monkeypatch.setattr(config_mod, "save_config", lambda cfg, path=None: None)
 
         with pytest.raises(UsageError, match="malformed"):
-            _zone_set(
+            zone_set(
                 _set_args(
                     tmp_path,
                     {"zone_overrides": {}},
@@ -1998,9 +1921,9 @@ class TestMalformedZoneOverrides:
         root = _project(tmp_path, monkeypatch)
         raw = _v2(projects={_canonical(root): "not-a-map"})
         _write_operator(tmp_path, raw)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
 
-        _zone_show(_show_args(root, {"zone_overrides": {}}))
+        zone_show(_show_args(root, {"zone_overrides": {}}))
 
         out = capsys.readouterr().out
         assert "expected a path-to-zone object" in out
@@ -2020,7 +1943,7 @@ class TestMalformedZoneOverrides:
         )
 
         with pytest.raises(UsageError, match="malformed"):
-            _zone_set(
+            zone_set(
                 _set_args(
                     tmp_path,
                     {"zone_overrides": {}},
@@ -2035,10 +1958,10 @@ class TestMalformedZoneOverrides:
     def test_show_ignores_an_unknown_zone_value(self, tmp_path, monkeypatch, capsys):
         """An unknown name never classifies, so it must not be labelled either."""
         root = _project(tmp_path, monkeypatch)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
         config = {"zone_overrides": {"src/foo.ts": "not-a-zone"}}
 
-        _zone_show(_show_args(root, config))
+        zone_show(_show_args(root, config))
 
         out = capsys.readouterr().out
         assert "cannot apply" in out
@@ -2053,10 +1976,10 @@ class TestMalformedZoneOverrides:
     ):
         """Defense in depth: a value that skipped the read seam cannot crash."""
         root = _project(tmp_path, monkeypatch)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
         config = {"zone_overrides": {"src/foo.ts": ["test"]}}
 
-        _zone_show(_show_args(root, config))
+        zone_show(_show_args(root, config))
 
         out = capsys.readouterr().out
         assert "cannot apply" in out
@@ -2067,10 +1990,10 @@ class TestMalformedZoneOverrides:
     def test_show_ignores_a_non_string_key(self, tmp_path, monkeypatch, capsys):
         """A malformed key must not crash sorting or hide the valid sibling."""
         root = _project(tmp_path, monkeypatch)
-        monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: _lang_with_one_file())
+        monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: _lang_with_one_file())
         config = {"zone_overrides": {1: "production", "src/foo.ts": "test"}}
 
-        _zone_show(_show_args(root, config))
+        zone_show(_show_args(root, config))
 
         out = capsys.readouterr().out
         assert "cannot apply" in out
@@ -2092,22 +2015,17 @@ class TestMalformedZoneOverrides:
         view = read_zone_overrides(raw, project_root=root)
         assert view.effective == {"src/foo.ts": "test"}
         monkeypatch.setattr(
-            zone_mod, "resolve_lang", lambda _args: _lang_with_files(
+            show_mod, "resolve_lang", lambda _args: _lang_with_files(
                 "src/foo.ts", "src/other.ts"
             )
         )
 
-        _zone_show(_show_args(root, {"zone_overrides": view.effective}))
+        zone_show(_show_args(root, {"zone_overrides": view.effective}))
 
         out = capsys.readouterr().out
         assert "src/foo.ts (override: project)" in out
         assert "src/other.ts (override" not in out
         assert "malformed" in out
-
-
-# ---------------------------------------------------------------------------
-# User-supplied paths keep CWD semantics
-# ---------------------------------------------------------------------------
 
 
 def test_zone_set_stores_user_supplied_path_relative_to_cwd(
@@ -2128,14 +2046,9 @@ def test_zone_set_stores_user_supplied_path_relative_to_cwd(
     )
     config = {"zone_overrides": {}}
 
-    _zone_set(_set_args(tmp_path, config, zone_path="helper.py"))
+    zone_set(_set_args(tmp_path, config, zone_path="helper.py"))
 
     assert _project_entries(tmp_path, root) == {"sub/helper.py": "test"}
-
-
-# ---------------------------------------------------------------------------
-# --state re-anchors the project identity (end to end through the CLI)
-# ---------------------------------------------------------------------------
 
 
 def test_state_from_another_project_selects_that_projects_bucket(
@@ -2154,7 +2067,7 @@ def test_state_from_another_project_selects_that_projects_bucket(
     state_file.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("AMUSSIS_ROOT", str(alpha))
 
-    from amussis import cli  # imported here: pulls the parser tree
+    from amussis import cli
 
     monkeypatch.setattr(
         sys,

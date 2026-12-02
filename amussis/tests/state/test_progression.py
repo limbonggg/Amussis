@@ -244,7 +244,7 @@ class TestAppendAndLoad:
         event = {"event_type": "test", "schema_version": 1, "payload": {}}
         with (
             patch(
-                "amussis.engine._state.progression._acquire_lock",
+                "amussis.engine._state.progression_io._acquire_lock",
                 side_effect=TimeoutError("test timeout"),
             ),
             caplog.at_level(logging.WARNING),
@@ -268,7 +268,7 @@ class TestTrim:
 
         result = load_progression(progression_file)
         assert len(result) == 2000
-        assert result[0]["n"] == 1  # first line (n=0) was trimmed
+        assert result[0]["n"] == 1
 
     def test_no_trim_when_under_limit(self, progression_file: Path) -> None:
         lines = [
@@ -284,7 +284,7 @@ class TestTrim:
         self, progression_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The rewrite happens while the advisory lock is held."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -324,7 +324,7 @@ class TestTrim:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A failed rewrite surfaces OSError, warns, and leaves the log intact."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -349,7 +349,7 @@ class TestTrim:
         """A kill before the rename leaves the destination byte-identical."""
         import os
 
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -372,7 +372,7 @@ class TestTrim:
         self, progression_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The append path does not swallow a trim rewrite failure."""
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -389,7 +389,6 @@ class TestTrim:
                 {"event_type": "e", "scan_count": 50}, path=progression_file
             )
 
-        # The event itself was appended before the trim failed.
         assert len(progression_mod.load_progression(progression_file)) == 2002
 
     def test_trim_waits_for_a_concurrent_lock_holder(
@@ -404,7 +403,7 @@ class TestTrim:
         import os
         import threading
 
-        import amussis.engine._state.progression as progression_mod
+        import amussis.engine._state.progression_io as progression_mod
 
         lines = [
             json.dumps({"event_type": "e", "n": i}) + "\n" for i in range(2001)
@@ -433,19 +432,17 @@ class TestTrim:
         assert not thread.is_alive()
         assert len(outcome) == 1
         assert isinstance(outcome[0], TimeoutError)
-        # The log was left untouched while the other writer held the lock.
         assert len(progression_mod.load_progression(progression_file)) == 2001
 
 
 class TestBuilders:
     def test_scan_preflight(self) -> None:
-        plan = _mock_plan()
         event = build_scan_preflight_event(
-            plan,
             result="blocked",
             reason="5 items remaining",
             queue_count=5,
             phase_before="execute",
+            phase_after="execute",
         )
         assert event["event_type"] == "scan_preflight"
         assert event["schema_version"] == PROGRESSION_VERSION
@@ -455,7 +452,6 @@ class TestBuilders:
 
     def test_scan_complete(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         diff = {"new": 3, "auto_resolved": 1, "reopened": 0, "total_current": 10}
         prev_dim_scores = {
             "naming": {"score": 75.0, "strict": 70.0},
@@ -463,10 +459,10 @@ class TestBuilders:
         }
         event = build_scan_complete_event(
             state,
-            plan,
             diff,
             lang="python",
             phase_before="scan",
+            phase_after="execute",
             execution_summary={"resolve": 2, "skip": 1},
             prev_dimension_scores=prev_dim_scores,
         )
@@ -478,31 +474,28 @@ class TestBuilders:
         assert payload["dimension_scores"]["naming"]["score"] == 80.0
         assert payload["lang"] == "python"
         assert payload["execution_summary"]["resolve"] == 2
-        # Dimension deltas: naming strict went 70→75, complexity 85→88
         assert payload["dimension_deltas"]["naming"] == 5.0
         assert payload["dimension_deltas"]["complexity"] == 3.0
         assert payload["prev_dimension_scores"] == prev_dim_scores
 
     def test_postflight_scan(self) -> None:
-        plan = _mock_plan(phase="plan")
         event = build_postflight_scan_event(
-            plan,
             scan_count_marker=10,
             phase_before="scan",
+            phase_after="plan",
         )
         assert event["event_type"] == "postflight_scan_completed"
         assert event["payload"]["scan_count_marker"] == 10
 
     def test_review_complete(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         event = build_review_complete_event(
             state,
-            plan,
             assessment_mode="trusted_internal",
             covered_count=3,
             new_ids_count=2,
             phase_before="review_postflight",
+            phase_after="execute",
             covered_dimensions=["naming", "complexity", "error_handling"],
             new_review_ids=["rev-1", "rev-2"],
             dimension_notes_summary={"naming": "Consistent snake_case in api/"},
@@ -541,6 +534,7 @@ class TestBuilders:
             total=3,
             clusters=clusters,
             phase_before="triage_postflight",
+            phase_after="execute",
         )
         assert event["event_type"] == "triage_complete"
         payload = event["payload"]
@@ -552,14 +546,13 @@ class TestBuilders:
 
     def test_execution_drain(self) -> None:
         state = _mock_state()
-        plan = _mock_plan()
         event = build_execution_drain_event(
             state,
-            plan,
             trigger_action="resolve",
             issue_ids=["id1", "id2"],
             cluster_name="naming-fixes",
             phase_before="execute",
+            phase_after="execute",
         )
         assert event["event_type"] == "execution_drain"
         payload = event["payload"]
@@ -589,6 +582,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="review_postflight",
+            phase_after="plan",
             trigger="subjective_review_cleared",
             source_command="review",
             resolved_since_last=["issue-1", "issue-2"],
@@ -631,6 +625,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="scan",
+            phase_after="execute",
             trigger="no_subjective_review_needed",
             source_command="scan",
             plan_start_scores_snapshot={"strict": 72.0},
@@ -649,6 +644,7 @@ class TestBuilders:
             state,
             plan,
             phase_before="scan",
+            phase_after="execute",
             trigger="no_subjective_review_needed",
             source_command="scan",
             resolved_since_last=[],
@@ -690,7 +686,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="plan")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_entered_planning(
@@ -713,7 +709,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="execute")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_entered_planning(
@@ -735,7 +731,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="plan")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_execution_drain(
@@ -757,7 +753,7 @@ class TestConditionalHelpers:
         state = _mock_state()
         plan = _mock_plan(phase="execute")
         with patch(
-            "amussis.engine._state.progression.progression_path",
+            "amussis.engine._state.progression_io.progression_path",
             return_value=progression_file,
         ):
             maybe_append_execution_drain(
@@ -778,10 +774,10 @@ class TestConditionalHelpers:
         plan = _mock_plan(phase="execute")
         event = build_scan_complete_event(
             state,
-            plan,
             {"new": 0, "auto_resolved": 0, "reopened": 0, "total_current": 5},
             lang="python",
             phase_before="execute",
+            phase_after="execute",
             execution_summary={},
         )
         append_progression_event(event, path=progression_file)

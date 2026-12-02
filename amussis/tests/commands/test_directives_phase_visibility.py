@@ -17,7 +17,6 @@ from amussis.app.commands import directives as mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 
-# The accepted phase set, read from the module under test — never hardcoded.
 PHASES = sorted(mod._PHASE_NAMES)
 
 def _args(action: str, config: dict, **kwargs) -> argparse.Namespace:
@@ -94,7 +93,7 @@ def test_unrecognized_configured_key_is_never_counted(capsys):
     assert "Directive: live directive" in out
     assert "dead directive" not in out
     assert "1 directive configured." in out
-    assert "legacy_phase" in out  # named in the never-fires note, not rendered
+    assert "legacy_phase" in out
 
 def test_empty_config_reports_no_directives(capsys):
     mod.cmd_directives(_args("show", {"transition_messages": {}}))

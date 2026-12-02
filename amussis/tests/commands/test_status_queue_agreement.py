@@ -46,8 +46,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 _QUEUE_LINE = re.compile(r"^\s*Queue: .*$", re.MULTILINE)
 _IN_SCOPE = re.compile(r"open \(in-scope\): (\d+)")
 
-#: Plan shapes reachable by real user flows, from "never planned" to a live
-#: cycle whose queue is already empty.
 _PLAN_SHAPES = {
     "no-plan-file": None,
     "empty-plan": {},

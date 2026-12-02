@@ -26,7 +26,6 @@ from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.languages.rust import commands as rust_commands
 from amussis.languages.rust.phases import tool_phase_clippy
 
-#: command key -> (tool name in the refusal, diagnostic level that tool keeps).
 TOOL_COMMANDS = {
     "clippy_warning": ("cargo clippy", "warning"),
     "cargo_error": ("cargo check", "error"),
@@ -125,8 +124,6 @@ def test_missing_tool_refuses_and_names_it(tool_command, workspace, json_flag, c
     assert excinfo.value.exit_code == EXIT_FAILURE
     assert tool_name in excinfo.value.message
     assert "tool_not_found" in excinfo.value.message
-    # Nothing ran, so nothing may look like a result: the green
-    # "No <tool> findings." line must never reach stdout.
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "findings." not in captured.out
@@ -256,7 +253,6 @@ def test_rustdoc_without_a_library_target_says_nothing_was_checked(
         assert "no library package in scope" in payload["message"]
     else:
         assert "no library package in scope" in out
-    # `cargo rustdoc` itself is never invoked: only `cargo metadata` ran.
     assert len(calls) == 1
     assert Path(calls[0][0]).stem == "cargo"
     assert calls[0][1] == "metadata"

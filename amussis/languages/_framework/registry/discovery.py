@@ -21,21 +21,10 @@ from . import state
 
 logger = logging.getLogger(__name__)
 
-# User-plugin import failures degraded per plugin.  Broader than
-# PARSE_INIT_ERRORS: plugin bodies may also raise SyntaxError/TypeError.
-# Narrow on purpose -- see ``_BUILTIN_PLUGIN_ERRORS`` for why built-ins differ.
 _PLUGIN_IMPORT_ERRORS: tuple[type[Exception], ...] = (
     ImportError, SyntaxError, ValueError, TypeError, RuntimeError, OSError,
 )
 
-# Built-in plugins are first-party code, so a failure in one is an install
-# defect to degrade around rather than untrusted input to quarantine: catch
-# every ``Exception`` and record it, keeping the remaining languages usable
-# instead of aborting the whole load (which would strand them as
-# "Unknown language").  ``BaseException`` stays excluded so Ctrl-C and
-# ``SystemExit`` still propagate.  User plugins keep the narrow set above --
-# arbitrary code from the scanned repository must not be able to hide a
-# serious fault behind a recorded warning.
 _BUILTIN_PLUGIN_ERRORS: tuple[type[Exception], ...] = (Exception,)
 
 _PLUGIN_CONFIG_LOAD_ERRORS: tuple[type[Exception], ...] = (
@@ -87,10 +76,6 @@ def _failure_is_broken(exc: BaseException) -> bool:
     try:
         found = importlib.util.find_spec(missing.split(".", 1)[0]) is not None
     except (ImportError, ValueError):
-        # A parent package that is itself missing, or a module already in
-        # ``sys.modules`` with no ``__spec__``. Cannot tell, so say "broken":
-        # failing loud is the safe direction, since the alternative hides a
-        # broken install behind a DEBUG line.
         return True
     return found
 
@@ -170,9 +155,6 @@ def _user_plugins_trusted(*, load_config_fn=None) -> bool:
 
 _LANGUAGE_BASE_PACKAGE = "amussis.languages"
 
-#: Plugin modules whose import-time registration a reset invalidated.  A reset
-#: cannot re-import anything itself (it must stay a clear, executing no plugin),
-#: so it records what the next load has to re-execute instead.
 _STALE_PLUGIN_MODULES: set[str] = set()
 
 
@@ -289,16 +271,8 @@ def _import_plugin_module(module_name: str, lang_dir: Path) -> object:
     if cached is None:
         module = importlib.import_module(module_name, _LANGUAGE_BASE_PACKAGE)
     elif getattr(getattr(cached, "__spec__", None), "_initializing", False):
-        # Re-entrant load (a plugin body reaching ``load_all`` through
-        # ``get_lang``) while that very module is still initialising:
-        # hand back the partial module, exactly as ``import_module``
-        # would.  Reloading it here would re-execute its body inside its
-        # own execution.
         return cached
     elif not _module_origin_in(cached, lang_dir):
-        # The mark is for this name but not this directory's cached module:
-        # let the (possibly patched) importer resolve the name, and keep the
-        # mark -- the foreign body still owes its re-execution.
         return importlib.import_module(module_name, _LANGUAGE_BASE_PACKAGE)
     else:
         module = importlib.import_module(module_name, _LANGUAGE_BASE_PACKAGE)
@@ -415,25 +389,14 @@ def load_all() -> None:
         _report_load_errors_for_load_all()
         return
 
-    # Mark load-attempted early to guard against re-entrancy: if a plugin
-    # import transitively triggers load_all() again (e.g. via get_lang()),
-    # the was_load_attempted() check above will short-circuit instead of
-    # re-importing partially-initialised modules.  The ``finally`` below clears
-    # the marker again when the load never reaches completion.
     state.set_load_attempted(True)
     failures: dict[str, BaseException] = {}
     completed = False
     try:
         lang_dir = _language_package_dir()
 
-        # Discover single-file plugins (plugin_<name>.py) and package plugins,
-        # each one isolated: a broken plugin costs only itself.
         _import_plugin_modules(lang_dir, failures)
 
-        # Discover user plugins from <active-project-root>/.amussis/plugins/*.py
-        # These are arbitrary code from the scan target. Permission must come from
-        # the operator -- env, --trust-plugins, the operator config file, or an
-        # operator-trusted root that contains this directory.
         try:
             user_plugin_dir = get_project_root() / ".amussis" / "plugins"
             if user_plugin_dir.is_dir():
@@ -443,10 +406,6 @@ def load_all() -> None:
 
         completed = True
     finally:
-        # Preserve whatever was collected, including when the loop aborted, and
-        # leave the load-attempted marker set only for a completed load: a
-        # partial registry has to stay retryable rather than be mistaken for a
-        # finished catalogue whose missing languages are merely "unknown".
         state.set_load_errors(failures)
         state.set_load_attempted(completed)
         _report_load_errors_for_load_all()
@@ -470,9 +429,6 @@ def _load_user_plugins(
     if not candidates:
         return
 
-    # Evaluate the coarse gate first so an unexpected error inside it propagates
-    # instead of being flattened into a quiet "not trusted". A pinned file is an
-    # operator approval in its own right, so it satisfies the gate too.
     if not _user_plugins_trusted() and not trusted_plugin_pins():
         logger.warning(
             "Skipping plugins in %s — no operator approval is in effect. Plugins "

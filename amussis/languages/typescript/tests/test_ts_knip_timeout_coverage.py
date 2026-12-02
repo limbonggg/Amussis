@@ -50,9 +50,9 @@ def test_every_non_running_knip_state_reports_reduced_exports_coverage(state):
     assert coverage is not None, state
     assert coverage.detector == "exports"
     assert coverage.status == "reduced"
-    assert coverage.reason  # the integrity report groups on this
+    assert coverage.reason
     assert coverage.tool == "knip"
-    assert coverage.impact  # states the consequence, not just the fact
+    assert coverage.impact
 
 @pytest.mark.parametrize("state", ["ok", "scan_path_missing"])
 def test_states_that_are_not_coverage_gaps_return_none(state):
@@ -76,7 +76,7 @@ def test_dead_exports_result_survives_the_two_tuple_contract():
     got_entries, got_total = result
     assert got_entries == entries
     assert got_total == 4
-    assert result == (entries, 4)  # equality by value, so `== ([...], 4)` holds
+    assert result == (entries, 4)
     assert result.status.state == "timeout"
     assert getattr((entries, 4), "status", None) is None
 

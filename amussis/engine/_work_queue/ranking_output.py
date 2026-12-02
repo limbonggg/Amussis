@@ -91,9 +91,6 @@ def item_explain(item: WorkQueueItem) -> dict[str, Any]:
         "estimated_impact": item.get("estimated_impact", 0.0),
         "confidence": confidence,
         "confidence_rank": CONFIDENCE_ORDER.get(confidence, 9),
-        # ``detail`` is persisted input and this value is printed by
-        # ``next --explain``. A string or ``NaN`` raised here, and a fabricated
-        # ``0`` or a negative count was shown as the item's weight.
         "count": coerce_count(detail.get("count")),
         "id": item.get("id", ""),
         "ranking_factors": ranking_factors,

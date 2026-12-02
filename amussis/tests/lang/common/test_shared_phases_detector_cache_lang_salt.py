@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.languages._framework.base.shared_phases_review as review_mod
+import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.engine.detectors import dupes as dupes_mod
 from amussis.engine.detectors.base import FunctionInfo
 
@@ -64,8 +65,8 @@ def _lang(name: str, review_cache: dict, *, function_sets: list[list[FunctionInf
 class TestDetectorCacheLanguageSalt:
     def test_detector_cache_payload_is_keyed_by_language(self) -> None:
         cache: dict = {}
-        python_payload = review_mod._dupes_cache(cache, "python")
-        typescript_payload = review_mod._dupes_cache(cache, "typescript")
+        python_payload = cache_mod._dupes_cache(cache, "python")
+        typescript_payload = cache_mod._dupes_cache(cache, "typescript")
 
         assert python_payload is not None and typescript_payload is not None
         assert python_payload is not typescript_payload
@@ -73,25 +74,24 @@ class TestDetectorCacheLanguageSalt:
 
     def test_none_language_still_gets_a_slot(self) -> None:
         cache: dict = {}
-        payload = review_mod._boilerplate_cache(cache, "python")
+        payload = cache_mod._boilerplate_cache(cache, "python")
         assert payload is not None
         assert set(cache["detectors"]["boilerplate"]) == {"python"}
 
     def test_missing_review_cache_returns_none(self) -> None:
-        assert review_mod._security_cache(None, "python") is None
+        assert cache_mod._security_cache(None, "python") is None
 
     def test_legacy_flat_payload_is_purged_not_replayed(self) -> None:
         """A pre-salt flat payload cannot be attributed to a language."""
         legacy = {
-            "version": review_mod._DETECTOR_CACHE_VERSION,
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
             "fingerprint": "stale",
             "entries": [{"file": "old.py"}],
             "files_scanned": 1,
         }
         cache: dict = {"detectors": {"boilerplate": legacy}}
-        payload = review_mod._boilerplate_cache(cache, "python")
+        payload = cache_mod._boilerplate_cache(cache, "python")
         assert payload == {}
-        # Legacy keys are gone; the slot map holds only the new lang payload.
         assert cache["detectors"]["boilerplate"] == {"python": {}}
 
     @pytest.mark.parametrize("detector", ["dupes", "boilerplate", "security"])
@@ -102,7 +102,7 @@ class TestDetectorCacheLanguageSalt:
         non-mapping values leaves them behind as inert fake language slots.
         """
         legacy = {
-            "version": review_mod._DETECTOR_CACHE_VERSION,
+            "version": cache_mod._DETECTOR_CACHE_VERSION,
             "threshold": 0.9,
             "fingerprint": "stale",
             "entries": [{"file": "old.py"}],
@@ -149,11 +149,9 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         cold = matcher_calls["count"]
         assert cold > 0
 
-        # Same language again: incremental hit.
         review_mod.phase_dupes(Path("."), _lang("python", review_cache, function_sets=[py_fns]))
         assert matcher_calls["count"] == cold
 
-        # Another language sharing the state file: full pass, but no eviction.
         matcher_calls["count"] = 0
         review_mod.phase_dupes(
             Path("."), _lang("typescript", review_cache, function_sets=[ts_fns])
@@ -165,7 +163,6 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         py_pairs = slots["python"].get("near_pairs")
         assert isinstance(py_pairs, list) and py_pairs, "python payload was evicted"
 
-        # Python's third run still hits its own slot.
         matcher_calls["count"] = 0
         review_mod.phase_dupes(Path("."), _lang("python", review_cache, function_sets=[py_fns]))
         assert matcher_calls["count"] == 0
@@ -178,9 +175,6 @@ class TestAlternatingLanguagesUnderOnePinnedState:
         Before salting, B loaded A's cached near-pair verbatim and skipped the
         matcher; with per-language slots B starts from an empty payload.
         """
-        # Identical bodies at identical identities: B's extractor re-reports A's
-        # two functions verbatim, which is what makes the old unsalted slot
-        # replay A's stored pair into B's result.
         shared_fns = [_fn("helper", "src/a.py", _NEAR_A), _fn("helper2", "src/b.py", _NEAR_B)]
         b_extra = [_fn("gamma", "web/c.ts", "\n".join(f"const q{i} = z{i}" for i in range(20)))]
         review_cache = self._shared_review_cache()
@@ -207,13 +201,10 @@ class TestAlternatingLanguagesUnderOnePinnedState:
             Path("."), _lang("typescript", review_cache, function_sets=[b_functions])
         )
 
-        # Three pairs among three >=15 LOC functions, all within the length
-        # bound: a cold pass constructs the matcher once per pair. Replaying A's
-        # pair would have skipped at least one construction.
         assert matcher_calls["count"] == 3
         slots = review_cache["detectors"]["dupes"]
         assert set(slots) == {"python", "typescript"}
-        assert slots["python"].get("near_pairs")  # A's slot untouched by B
+        assert slots["python"].get("near_pairs")
 
 
 @pytest.mark.parametrize(

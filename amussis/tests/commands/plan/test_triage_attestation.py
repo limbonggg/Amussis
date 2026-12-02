@@ -16,9 +16,6 @@ from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:
     """Build minimal state with open review issues in a given dimension."""
@@ -109,11 +106,6 @@ def _patch_triage(monkeypatch, plan, state, save_plan_fn=None):
         lambda: _fake_services(plan, state, save_plan_fn),
     )
     monkeypatch.setattr(triage_mod, "require_issue_inventory", lambda s: True)
-
-
-# ---------------------------------------------------------------------------
-# Unit tests for validate_attestation
-# ---------------------------------------------------------------------------
 
 
 class TestValidateAttestation:
@@ -236,7 +228,6 @@ class TestValidateAttestation:
 
     def test_validate_reflect_accepts_observe_dimension(self):
         """Observe-stage dimension (not recurring) passes for reflect attestation."""
-        # 'naming' is an observe dimension, not in recurring — should still pass
         err = validate_attestation(
             "My strategy addresses the naming dimension patterns and recurring issues across the codebase modules",
             "reflect",
@@ -260,11 +251,6 @@ class TestValidateAttestation:
         assert "fix-naming" in err
 
 
-# ---------------------------------------------------------------------------
-# Integration tests through _confirm_observe
-# ---------------------------------------------------------------------------
-
-
 class TestConfirmObserveValidation:
     def test_confirm_observe_rejects_generic_attestation(self, monkeypatch, capsys):
         """Attestation of 80+ chars that doesn't mention any dimension is rejected.
@@ -282,7 +268,6 @@ class TestConfirmObserveValidation:
             save_plan_fn=lambda p, *a, **kw: saved.append(True),
         )
 
-        # 80+ chars but no dimension name
         attestation = "I have thoroughly reviewed all the issues in this codebase and considered every aspect of the analysis carefully"
         assert len(attestation) >= 80
         args = _fake_args(confirm="observe", attestation=attestation)
@@ -294,11 +279,8 @@ class TestConfirmObserveValidation:
         assert "Mention one of: naming" in message
 
         out = capsys.readouterr().out
-        # the observe summary the same call still prints stays on stdout
         assert "OBSERVE" in out
-        # the diagnostic does not
         assert "Attestation must reference" not in out
-        # Should NOT have confirmed
         obs = plan["epic_triage_meta"]["triage_stages"]["observe"]
         assert "confirmed_at" not in obs
         assert saved == []

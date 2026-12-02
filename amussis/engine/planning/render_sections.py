@@ -105,10 +105,6 @@ def plan_user_ordered_section(
     skipped = coerce_mapping(plan.get("skipped"))
     clusters: dict = coerce_mapping(plan.get("clusters"))
 
-    # Only *user* skip kinds render in the Skipped section. A system skip
-    # (``triaged_out`` …) is not rendered anywhere else, so subtracting it from
-    # the ordering set would hide the queued ID from every surface; keep it in
-    # ``ordered_ids`` so the ghost disclosure names it.
     user_skipped_ids: set[str] = set()
     system_skipped_ids: set[str] = set()
     for issue_id, entry in skipped.items():
@@ -122,7 +118,6 @@ def plan_user_ordered_section(
     if not ordered_ids:
         return []
 
-    # System-skipped IDs never render as work; they are disclosed, not queued.
     visible_ids = ordered_ids - system_skipped_ids
 
     by_id = {item.get("id"): item for item in items}
@@ -134,16 +129,12 @@ def plan_user_ordered_section(
         and (qid not in by_id or qid in system_skipped_ids)
         and not _id_covered_elsewhere(qid, plan)
     ]
-    # Honest count: the body's size. Ghost IDs (queued but unqueueable) stay
-    # out of the count and are disclosed by name below, so header and body
-    # can never disagree.
     lines: list[str] = [
         "---",
         f"## User-Ordered Queue ({len(rendered_ids)} items)",
         "",
     ]
 
-    # Build override-based cluster lookup: override cluster wins over issue_ids membership
     overrides: dict = coerce_mapping(plan.get("overrides"))
     effective_cluster: dict[str, str] = {}
     for issue_id, ov in overrides.items():
@@ -151,10 +142,8 @@ def plan_user_ordered_section(
         if ov_cluster and ov_cluster in clusters:
             effective_cluster[issue_id] = ov_cluster
 
-    # queue_order is the single source of truth for item ordering
     queue_pos = {qid: i for i, qid in enumerate(queue_order)}
 
-    # Pre-compute members per cluster, sorted by queue_order position
     cluster_members: dict[str, list[str]] = {}
     cluster_member_sets: dict[str, set[str]] = {}
     for cluster_name, cluster in clusters.items():
@@ -170,7 +159,6 @@ def plan_user_ordered_section(
             cluster_members[cluster_name] = members
             cluster_member_sets[cluster_name] = set(members)
 
-    # Sort clusters by the queue_order position of their first member
     sorted_cluster_names = sorted(
         cluster_members,
         key=lambda cn: queue_pos.get(cluster_members[cn][0], float("inf")),
@@ -209,8 +197,6 @@ def plan_user_ordered_section(
         lines.append("")
 
     if ghost_ids:
-        # Defect (a)/(b) disclosure: a queued ID that no surface renders must
-        # be named. Silent absence made the plan lie about its own selection.
         lines.append(
             f"*{len(ghost_ids)} queued ID(s) not shown (no other plan surface "
             "renders them):* " + ", ".join(f"`{gid}`" for gid in ghost_ids)
@@ -243,9 +229,6 @@ def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
 
     by_id = {item.get("id"): item for item in items}
 
-    # The header must count what the body renders: system kinds collected by
-    # ``by_kind.setdefault`` below never reach a section, so counting them
-    # would overstate the skipped total.
     rendered_count = 0
     by_kind: dict[str, list[str]] = {kind: [] for kind in USER_SKIP_KINDS}
     for issue_id, entry in skipped.items():

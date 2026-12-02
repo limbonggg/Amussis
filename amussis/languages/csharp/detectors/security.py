@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+
+from amussis.base.text_utils import mask_string_literals, strip_c_style_comments
 from pathlib import Path
 
 from amussis.engine.detectors.security import rules as security_detector_mod
@@ -19,8 +21,11 @@ _SQL_CONCAT_RE = re.compile(
     r"\b(?:SqlCommand|Execute(?:Reader|NonQuery|Scalar)?)\s*\([^)]*(?:\+|string\.Format)",
     re.IGNORECASE,
 )
-_RNG_IN_SECURITY_CONTEXT_RE = re.compile(
-    r"\bnew\s+Random\s*\(\s*\).*(?:token|password|secret|key|nonce|salt|otp)",
+_RNG_CALL_RE = re.compile(r"\bnew\s+Random\s*\(\s*\)")
+
+_SECURITY_CONTEXT_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?-i:(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])))"
+    r"(?:token|password|secret|key|nonce|salt|otp)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _DISABLED_TLS_VERIFY_RE = re.compile(
@@ -59,12 +64,17 @@ def detect_csharp_security(
 
         scanned += 1
         lines = content.splitlines()
+        stripped_content = strip_c_style_comments(content)
+        code_lines = mask_string_literals(stripped_content).splitlines()
+        sql_lines = stripped_content.splitlines()
         for line_num, line in enumerate(lines, 1):
             stripped = line.lstrip()
             if stripped.startswith("//"):
                 continue
+            code_line = code_lines[line_num - 1] if line_num <= len(code_lines) else line
+            sql_line = sql_lines[line_num - 1] if line_num <= len(sql_lines) else line
 
-            if _SQL_INTERPOLATION_RE.search(line) or _SQL_CONCAT_RE.search(line):
+            if _SQL_INTERPOLATION_RE.search(sql_line) or _SQL_CONCAT_RE.search(sql_line):
                 entries.append(
                     security_detector_mod.make_security_entry(
                         filepath,
@@ -80,7 +90,7 @@ def detect_csharp_security(
                     )
                 )
 
-            if _RNG_IN_SECURITY_CONTEXT_RE.search(line):
+            if _RNG_CALL_RE.search(code_line) and _SECURITY_CONTEXT_RE.search(line):
                 entries.append(
                     security_detector_mod.make_security_entry(
                         filepath,
@@ -96,7 +106,7 @@ def detect_csharp_security(
                     )
                 )
 
-            if _DISABLED_TLS_VERIFY_RE.search(line):
+            if _DISABLED_TLS_VERIFY_RE.search(code_line):
                 entries.append(
                     security_detector_mod.make_security_entry(
                         filepath,
@@ -112,7 +122,7 @@ def detect_csharp_security(
                     )
                 )
 
-            if _BINARY_FORMATTER_RE.search(line):
+            if _BINARY_FORMATTER_RE.search(code_line):
                 entries.append(
                     security_detector_mod.make_security_entry(
                         filepath,

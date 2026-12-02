@@ -645,9 +645,6 @@ def _cargo_diag(
 
 
 def test_parse_cargo_errors_collapses_a_diagnostic_re_emitted_per_target():
-    # `cargo check --all-targets` compiles the lib once per dependent target and
-    # rustc repeats the identical diagnostic each time.  The bin's `failure-note`
-    # lines are not errors and never reach the entry list.
     duplicated = "\n".join([_cargo_diag(), _cargo_diag()])
 
     entries = parse_cargo_errors(duplicated, Path("."))
@@ -656,15 +653,12 @@ def test_parse_cargo_errors_collapses_a_diagnostic_re_emitted_per_target():
         {
             "file": "src/lib.rs",
             "line": 2,
-            # the summary is the first line of cargo's own `rendered` text
             "message": "error[E0308]: mismatched types",
         }
     ]
 
 
 def test_parse_cargo_errors_keeps_diagnostics_that_differ_in_column():
-    # Two real defects on one line must survive: the collapse is keyed on the
-    # primary span, not on the line.
     output = "\n".join(
         [
             _cargo_diag(column=5),
@@ -693,8 +687,6 @@ def test_parse_cargo_errors_keeps_diagnostics_that_differ_in_code_or_text():
 
 
 def test_parse_clippy_messages_collapses_diagnostics_across_targets():
-    # Clippy runs with the same `--all-targets` flag, so a denied warning is
-    # repeated per target too.  A warning and an error at one span are distinct.
     output = "\n".join(
         [
             _cargo_diag(level="warning", code="clippy::unwrap_used", text="used `unwrap()`"),

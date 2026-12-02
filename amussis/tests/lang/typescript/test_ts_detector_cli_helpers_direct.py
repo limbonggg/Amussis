@@ -63,7 +63,6 @@ def test_line_state_helpers_detect_template_and_block_comment_states() -> None:
             "`;",
         ]
     )
-    # State applies to lines entered while already inside a block/template.
     assert states[2] == "block_comment"
     assert states[5] == "template_literal"
 

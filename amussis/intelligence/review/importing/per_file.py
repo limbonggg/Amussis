@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
 from amussis.engine._state.filtering import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
@@ -136,8 +137,6 @@ def import_review_issues(
         imported["lang"] = lang_name
         review_issues.append(imported)
 
-    # Build accepted-file set from successfully imported issues only,
-    # not from all issues_list entries (which may include invalid dimensions).
     valid_reviewed_files_abs = {
         issue["file"] for issue in review_issues
     }
@@ -165,10 +164,10 @@ def import_review_issues(
         options=MergeScanOptions(
             lang=lang_name,
             scan_path=state.get("scan_path"),
+            project_root=str(get_project_root()),
+            import_merge=True,
             potentials={"review": potentials.get("review", 0)},
             merge_potentials=True,
-            # An import upserts findings but is not a scan: it must leave
-            # ``scan_count``/``last_scan``/``scan_history`` to the real scan.
             record_scan=False,
         ),
     )

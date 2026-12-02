@@ -11,17 +11,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-# The crash-safety primitives live in ``file_paths``: ``atomic_write_bytes``
-# (temp+fsync+rename, which also replaces a symlink instead of following it),
-# ``safe_write_text``, and the quarantine pair (``quarantine_path`` picks the
-# name, ``quarantine_copy`` preserves bytes beside it). Duplicating any of them
-# here would be two copies of logic that must agree. The state layer imports the
-# same set.
-from amussis.base.discovery.file_paths import (
-    atomic_write_bytes,
-    quarantine_copy,
-    safe_write_text,
+from amussis.base.discovery.backup_rotation import (
+    QuarantineMessages,
+    atomic_backup,
+    backup_path,
+    parses_as_json_object,
+    quarantine_copy_best_effort,
+    take_backup_once,
 )
+from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.base.output.fallbacks import (
@@ -56,16 +54,15 @@ from amussis.engine._state.schema import (
 
 logger = logging.getLogger(__name__)
 
+_QUARANTINE_MESSAGES = QuarantineMessages(
+    failure="Could not preserve a copy of corrupt plan {path}: {exc}",
+    preserved="Preserved corrupt plan at {target}",
+)
+
 _PLAN_FILE_SENTINEL = object()
 PLAN_FILE = _PLAN_FILE_SENTINEL
 _INITIAL_PLAN_FILE = _PLAN_FILE_SENTINEL
 
-#: Runtime-only marker for a plan loaded from a newer-than-supported version.
-#: The value is the version the FILE declared, so the write refusal can name
-#: it: normalisation has already stamped the in-memory ``version`` down to
-#: PLAN_VERSION, which no longer tells the truth about the file.  Never
-#: serialized: the write path strips it and refuses the write (the state
-#: layer's ``_forward_incompatible``, same contract, same name shape).
 _FORWARD_INCOMPATIBLE_KEY = "_forward_incompatible"
 
 T = TypeVar("T")
@@ -101,9 +98,6 @@ def _file_lock(lock_path: Path, *, timeout: float) -> Iterator[None]:
     """Hold the exclusive plan lock; the mechanism is shared with the state door."""
     with exclusive_file_lock(lock_path, timeout=timeout, label="plan"):
         yield
-
-
-
 
 
 @contextmanager
@@ -205,12 +199,6 @@ def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
             f" treating it as v1 and upgrading to v{PLAN_VERSION}.",
         )
     elif version > PLAN_VERSION:
-        # The FILE is from the future; normalisation must not make the write
-        # path forget that.  Without this marker ``save_plan`` would persist
-        # the downgraded document as a current-version plan, the warning above
-        # would have fired once at load and never again, and every later run
-        # would treat the file as one this version fully understands.  The
-        # state layer made the same call with ``_forward_incompatible``.
         forward_incompatible = True
         _stderr_best_effort(
             f"  Warning: Plan file version {version} is newer than supported "
@@ -221,11 +209,6 @@ def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
             f"Plan file version {version} > supported {PLAN_VERSION}.",
         )
 
-    # Container repairs run first and report what they discard: a replaced
-    # ``queue_order`` or ``clusters`` is data loss, and the state layer's
-    # precedent is quarantine + warning rather than silent acceptance.
-    # ``ensure_plan_defaults`` runs the same normalizer idempotently inside
-    # the version ladder, so a repair recorded here is not recorded twice.
     report = ensure_container_types(data)
     normalize_cluster_defaults(data, report=report)
     ensure_plan_defaults(data)
@@ -235,11 +218,6 @@ def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
         quarantine = _quarantine_copy(plan_path)
         _report_plan_repair(report, plan_path, quarantine)
     if forward_incompatible:
-        # Runtime-only marker carrying the version the FILE declared; stripped
-        # again by the write path.  Normalisation has already stamped
-        # ``version`` down to PLAN_VERSION, so the document in memory no
-        # longer tells the truth about the file it came from — the marker is
-        # the only place the declared version survives.
         cast(PlanModel, data)[_FORWARD_INCOMPATIBLE_KEY] = version
     return cast(PlanModel, data)
 
@@ -263,8 +241,6 @@ def _salvaged_protected_ids(payload: object) -> list[str]:
     raw_ids = meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY)
     if not isinstance(raw_ids, list):
         return []
-    # The classifier already rejected non-string and blank entries; keep the
-    # user's order while collapsing duplicates.
     return list(dict.fromkeys(entry.strip() for entry in raw_ids))
 
 
@@ -285,11 +261,6 @@ def _carry_unreadable_protection(plan: PlanModel, payload: object) -> None:
     meta = payload.get("epic_triage_meta")
     if isinstance(meta, dict) and PROTECTED_REVIEW_ISSUE_IDS_KEY in meta:
         raw_ids = meta[PROTECTED_REVIEW_ISSUE_IDS_KEY]
-        # Verbatim, mirroring ``protection_state_from_meta``: a usable list
-        # re-classifies usable (an explicit ``[]`` is the deliberate "protect
-        # nothing" that heals a stale marker); an unusable one re-classifies
-        # corrupt, so the gate stays shut. A dict meta WITHOUT the key falls
-        # through — the top-level marker may still be what makes it corrupt.
         carried["epic_triage_meta"] = {
             PROTECTED_REVIEW_ISSUE_IDS_KEY: (
                 list(raw_ids) if isinstance(raw_ids, list) else raw_ids
@@ -301,9 +272,6 @@ def _carry_unreadable_protection(plan: PlanModel, payload: object) -> None:
         carried[EPIC_TRIAGE_META_CORRUPT_KEY] = marker
         return
     if meta is not None and not isinstance(meta, dict):
-        # The whole meta section was unrecoverable: the top-level marker is
-        # what keeps the gate closed across the triage flows that rebuild the
-        # meta wholesale (see ``triage.protection.protection_state``).
         carried[EPIC_TRIAGE_META_CORRUPT_KEY] = type(meta).__name__
 
 
@@ -340,7 +308,7 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
             recovery=None,
         )
     except PLAN_LOAD_EXCEPTIONS as exc:
-        backup = plan_path.with_suffix(".json.bak")
+        backup = backup_path(plan_path)
         backup_payload: dict[str, Any] | None = None
         if backup.exists():
             try:
@@ -367,18 +335,11 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                     f" {exc} / {backup_exc}",
                 )
 
-        # The backup is one write stale, so when both files are unusable its
-        # own record is the authoritative one for the file it came from.
         salvage_payload: dict[str, Any] | None
         if backup_payload is not None:
             salvage_payload, salvage_source = backup_payload, backup
         else:
             salvage_payload, salvage_source = payload, plan_path
-        # This is the one path whose job is "the plan is broken, keep going":
-        # if salvage ever raises, ``resolve_plan_load_status`` raises, and
-        # every command that touches a plan dies on a corrupt file. The
-        # classifier is total today; the guard is what keeps a later edit
-        # from turning a bad plan into an unusable tool.
         try:
             plan, salvaged = _plan_with_salvaged_protection(salvage_payload)
         except Exception:  # noqa: BLE001 - a salvage must never fail a load
@@ -395,9 +356,6 @@ def resolve_plan_load_status(path: Path | None = None) -> PlanLoadStatus:
                 " salvaged from the unreadable plan."
             )
         elif protection_state(plan).corrupt:
-            # The record was unusable rather than absent, and it was carried
-            # into the fresh plan: say so, or the user reads "starting fresh"
-            # as "your protection is gone" and never re-declares it.
             note = (
                 " The protection record was unreadable and has been kept as-is:"
                 " triage stays blocked until it is re-declared under"
@@ -439,74 +397,36 @@ def _quarantine_copy(plan_path: Path) -> Path | None:
     pre-repair bytes here instead of destroying the only forensic record.
 
     Copy, not rename: a repair that drops a record must not also remove the
-    user's only evidence of it.  Repeated observations of the same bytes reuse
-    the first archive, which is the shared quarantine core's job
-    (:func:`file_paths.quarantine_copy`) -- the same primitive the state and
-    config layers use, so one glob finds every archive the tool has kept.  This
-    layer keeps only its error contract: a failed preservation is logged and
-    reported as ``None``, never raised, because the caller is mid-load.
+    user's only evidence of it.  The mechanics -- the non-colliding name, the
+    no-follow write, the reuse of an identical archive -- are the shared
+    quarantine core's job, so one glob finds every archive the tool has kept.
+    This layer keeps only its error contract: a failed preservation is logged
+    and reported as ``None``, never raised, because the caller is mid-load.
     """
-    try:
-        target = quarantine_copy(plan_path)
-    except OSError as exc:
-        _log_best_effort(
-            logging.ERROR,
-            f"Could not preserve a copy of corrupt plan {plan_path}: {exc}",
-        )
-        return None
-    _log_best_effort(logging.WARNING, f"Preserved corrupt plan at {target}")
-    return target
+    return quarantine_copy_best_effort(
+        plan_path, messages=_QUARANTINE_MESSAGES, logger=logger
+    )
 
 
 def _parses_as_plan_document(data: bytes) -> bool:
     """True when ``data`` is a JSON object, the root a plan file must have.
 
-    Mirrors ``_state.persistence._parses_as_state_document``: the two layers
-    cannot share the predicate, because ``_state.persistence`` imports
-    ``plan_state`` (which re-exports this module), so importing back would close
-    an import cycle. Both guards must agree on what counts as promotable.
+    The rule itself is the shared JSON-object check, in the leaf module both
+    layers can import: ``_state.persistence`` imports ``plan_state`` (which
+    re-exports this module), so the two layers cannot import each other's
+    persistence code.  Both guards must agree on what counts as promotable.
     """
-    try:
-        parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return False
-    return isinstance(parsed, dict)
+    return parses_as_json_object(data)
+
 
 def _atomic_backup(plan_path: Path, backup: Path) -> bool:
-    """Write the plan backup via temp+fsync+rename; return whether it was written.
+    """Write the plan backup via temp+fsync+rename; report whether it was written.
 
-    ``shutil.copy2`` truncated the destination first, so a crash mid-copy left a
-    truncated file where the last good plan used to be. The backup is the
-    recovery path for the primary file; it must be at least as atomic as the
-    primary.
-
-    Returns ``False`` without touching ``backup`` when the primary does not
-    parse: promoting a corrupt document would overwrite the only good copy,
-    which is exactly the state a recovery is trying to escape.
-
-    ``atomic_write_bytes`` supplies the temp file (unique per writer) and the
-    rename; that primitive's docstring records why a fixed temp name was unsafe.
-
-    ``OSError`` propagates: a rotation that failed mid-flight (unreadable
-    primary, backup that cannot be replaced — a directory occupying the name,
-    permissions, disk full) must abort the surrounding save. Only the
-    unparseable-primary case below is a deliberate refusal. Fail-closed is
-    decided once, in :func:`_take_backup_once`.
+    ``OSError`` propagates: a rotation that failed mid-flight must abort the
+    surrounding save.  Only the unparseable-primary case is a deliberate
+    refusal; the fail-closed decision is made once, in :func:`_take_backup_once`.
     """
-    data = plan_path.read_bytes()
-    if not _parses_as_plan_document(data):
-        return False
-    atomic_write_bytes(backup, data)
-    return True
-
-
-def _backup_is_current(plan_path: Path, backup: Path) -> bool:
-    try:
-        if backup.stat().st_size != plan_path.stat().st_size:
-            return False
-        return backup.read_bytes() == plan_path.read_bytes()
-    except OSError:
-        return False
+    return atomic_backup(plan_path, backup, parses=_parses_as_plan_document)
 
 
 def _take_backup_once(plan_path: Path) -> bool:
@@ -525,22 +445,14 @@ def _take_backup_once(plan_path: Path) -> bool:
     promoting it would overwrite the only good copy, which is exactly the
     state a recovery is trying to escape.
     """
-    backup = plan_path.with_suffix(".json.bak")
-    if _backup_is_current(plan_path, backup):
-        return False
-    promoted = _atomic_backup(plan_path, backup)
-    if not promoted:
-        # The primary is unparseable. Copying it would destroy the backup that
-        # recovery just loaded from, so preserve it instead and leave the
-        # backup alone.
-        _quarantine_copy(plan_path)
-        logger.warning(
-            "Refusing to rotate plan backup %s: %s is not a parseable plan document",
-            backup,
-            plan_path,
-        )
-        return False
-    return True
+    return take_backup_once(
+        plan_path,
+        backup_path(plan_path),
+        parses=_parses_as_plan_document,
+        label="plan",
+        messages=_QUARANTINE_MESSAGES,
+        logger=logger,
+    )
 
 
 def _serialized_plan_bytes(plan: PlanModel | dict) -> str:
@@ -596,19 +508,11 @@ def save_plan(
         plan_path.parent.mkdir(parents=True, exist_ok=True)
         safe_write_text(plan_path, content, durable=True)
     except OSError as ex:
-        # ``print`` is the user-facing channel and must not depend on the log
-        # level; ``logger.error`` carries the path and survives --quiet.
-        # The directory creation belongs here too: a save that cannot create
-        # its own directory is the same user-facing failure as one that cannot
-        # write the file, and a caller that suppresses ``emit_warning`` for
-        # ``OSError`` (plan_reconcile) would otherwise report nothing.
         logger.error("Failed to write plan to %s: %s", plan_path, ex)
         print(f"  Warning: Could not save plan: {ex}", file=sys.stderr)
         raise
 
 
-#: Key that identifies a document as a plan payload. A mutator returning a
-#: ``dict`` without it is almost certainly returning something else.
 _PLAN_DOCUMENT_KEY = "queue_order"
 
 

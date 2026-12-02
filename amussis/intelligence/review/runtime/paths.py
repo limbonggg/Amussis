@@ -11,11 +11,8 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError
 
-#: Filename parts that would move a session-scoped artifact out of its own
-#: directory, i.e. turn a generated name into a path selector.
 _UNSAFE_TOKEN_PARTS = ("/", "\\", "..")
 
-# ── Test override hooks (monkeypatch these in tests) ──────────────
 PROJECT_ROOT: Path | None = None
 REVIEW_PACKET_DIR: Path | None = None
 SUBAGENT_RUNS_DIR: Path | None = None
@@ -79,12 +76,6 @@ def blind_packet_path(
     return packet_dir / f"review_packet_blind_{token}.json"
 
 
-# COMPAT(read-only): the pre-session-scoping blind packet, and the only place
-# the unstamped name is still read.  A payload written before provenance
-# carried ``packet_path`` records just ``packet_sha256``, and that hash can
-# only ever match THIS file — nothing else writes the name any more, so the
-# import would report "blind packet not found" without it.  Removable once no
-# pre-``packet_path`` payload is expected to be imported.
 def legacy_blind_packet_path(
     *,
     project_root_override: Path | None = None,

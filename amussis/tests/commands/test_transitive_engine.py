@@ -19,27 +19,18 @@ import pytest
 
 import amussis.app.cli_support.parser_groups as parser_groups_mod
 
-# ── Module 3: parser_groups_admin ─────────────────────────────────────
 import amussis.app.cli_support.parser_groups_admin as parser_admin_mod
 from amussis.app.commands.helpers.lang import LangResolutionError
 
-# ── Module 4: move_apply ──────────────────────────────────────────────
 import amussis.app.commands.move.apply as move_apply_mod
 
-# ── Module 1: engine._state.merge ─────────────────────────────────────
 import amussis.engine._state.merge as merge_mod
 
-# ── Module 2: readers ─────────────────────────────────────────────────
 import amussis.intelligence.review.context_holistic.readers as readers_mod
 
-# ── Module 5: shared_phases ───────────────────────────────────────────
 import amussis.languages._framework.base.shared_phases as shared_phases_mod
 import amussis.languages._framework.base.shared_phases_helpers as shared_phases_helpers_mod
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
-
-# =====================================================================
-# Module 1: merge.py
-# =====================================================================
 
 
 class TestMergeScanOptions:
@@ -167,7 +158,6 @@ class TestMergeScan:
     def test_merge_auto_resolves_issue_when_file_deleted(self, mock_recompute, tmp_path):
         """Open issues for files that no longer exist on disk are auto-resolved."""
         mock_recompute.return_value = None
-        # tmp_path exists but old.py does NOT — simulates a deleted file
         state = self._make_state()
         state["work_items"]["smells::old.py::leftover"] = {
             "id": "smells::old.py::leftover",
@@ -222,7 +212,6 @@ class TestMergeScan:
         )
         assert diff["ignored"] == 1
         assert diff["raw_issues"] == 1
-        # Issue is inserted but suppressed:
         f = state["work_items"]["smells::vendor/lib.py::debug"]
         assert f["suppressed"] is True
 
@@ -241,15 +230,9 @@ class TestMergeScan:
         mock_recompute.return_value = None
         state = self._make_state()
         state["stats"]["open"] = 0
-        # Pre-fill 20 entries
         state["scan_history"] = [{"timestamp": f"t{i}"} for i in range(20)]
         merge_scan(state, [], MergeScanOptions(lang="python"))
         assert len(state["scan_history"]) == 20
-
-
-# =====================================================================
-# Module 2: readers.py
-# =====================================================================
 
 
 class TestReaders:
@@ -294,11 +277,6 @@ class TestReaders:
         result = readers_mod._read_file_contents([])
         assert result == {}
         mock_read.assert_not_called()
-
-
-# =====================================================================
-# Module 3: parser_groups_admin.py
-# =====================================================================
 
 
 class TestDeprecatedAction:
@@ -557,7 +535,7 @@ class TestFixerHelpLines:
         mock_load_lang_config.return_value = mock_lang
 
         lines = parser_admin_mod._fixer_help_lines(["python"])
-        assert len(lines) == 1  # one lang line
+        assert len(lines) == 1
         assert "logs, unused" in lines[0]
 
     @patch("amussis.app.cli_support.parser_groups_admin.load_lang_config")
@@ -684,11 +662,6 @@ class TestLangsAndUpdateSkillParsers:
         assert args.interface == "qwen"
 
 
-# =====================================================================
-# Module 4: move_apply.py
-# =====================================================================
-
-
 class TestRollbackWrittenFiles:
     @patch("amussis.app.commands.move.apply.restore_files_best_effort")
     @patch("amussis.app.commands.move.apply.warn_best_effort")
@@ -712,9 +685,7 @@ class TestRollbackMoveTarget:
         """No rollback if dest doesn't exist or source still exists."""
         source = str(tmp_path / "source.py")
         dest = str(tmp_path / "dest.py")
-        # Neither exists
         move_apply_mod._rollback_move_target(dest, source, target_name="file")
-        # Source still exists
         Path(source).write_text("content")
         Path(dest).write_text("content")
         move_apply_mod._rollback_move_target(dest, source, target_name="file")
@@ -725,7 +696,6 @@ class TestRollbackMoveTarget:
         dest = tmp_path / "dest.py"
         source = tmp_path / "source.py"
         dest.write_text("moved content")
-        # source should not exist
         assert not source.exists()
         move_apply_mod._rollback_move_target(str(dest), str(source), target_name="file")
         assert source.exists()
@@ -737,7 +707,6 @@ class TestRollbackMoveTarget:
         dest = tmp_path / "dest.py"
         dest.write_text("content")
         source = tmp_path / "source.py"
-        # Dest exists and source doesn't -- should attempt rollback
         move_apply_mod._rollback_move_target(str(dest), str(source), target_name="file")
         mock_warn.assert_called_once()
         assert "Could not move" in mock_warn.call_args[0][0]
@@ -805,9 +774,7 @@ class TestApplyFileMove:
         dest = tmp_path / "b.py"
         src.write_text("pass")
 
-        # Pass an importer that will fail during write (dir path used as file)
         bad_importer = str(tmp_path / "nonexistent_dir" / "deep" / "file.py")
-        # Create a Path that won't be readable:
         with pytest.raises((OSError, UnicodeDecodeError, shutil.Error)):
             move_apply_mod.apply_file_move(
                 str(src),
@@ -843,7 +810,7 @@ class TestApplyDirectoryMove:
             str(src),
             str(dest),
             src,
-            {},  # no external changes
+            {},
             {str(src / "a.py"): [("from pkg.b import f", "from new_pkg.b import f")]},
         )
         assert (dest / "a.py").read_text() == "from new_pkg.b import f"
@@ -863,11 +830,6 @@ class TestApplyDirectoryMove:
         assert src.exists()
         assert (src / "mod.py").read_text() == "source content"
         assert (dest / "mod.py").read_text() == "existing content"
-
-
-# =====================================================================
-# Module 5: shared_phases.py
-# =====================================================================
 
 
 class TestEntriesToIssues:
@@ -903,7 +865,6 @@ class TestEntriesToIssues:
             "test_coverage", entries, default_name="coverage_gap"
         )
         assert len(results) == 1
-        # The id should contain "coverage_gap" since no "name" in entry
         assert "coverage_gap" in results[0]["id"]
 
     def test_include_zone(self):

@@ -25,8 +25,6 @@ def run_claude_orchestrator(
     if hasattr(resolved_services, "command_runtime"):
         runtime = resolved_services.command_runtime(args)
         state = runtime.state
-    # Auto-start writes the document loaded here, so the load and its saves are
-    # one critical section; the reload below then sees what it wrote.
     with plan_lock_scope(resolved_services):
         plan = resolved_services.load_plan()
         start_outcome = ensure_triage_started(

@@ -7,7 +7,12 @@ from pathlib import Path
 
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import safe_display
-from amussis.engine.plan_triage import TriageInput
+from amussis.engine.plan_triage import (
+    TriageInput,
+    cluster_file_overlaps,
+    clusters_with_directory_scatter,
+    clusters_with_high_step_ratio,
+)
 from amussis.app.commands.plan.triage.diagnostics import Diagnostic
 
 from amussis.app.commands.plan.triage.completion_flow import count_log_activity_since
@@ -33,11 +38,6 @@ from amussis.engine._plan.triage.stages.helpers import (
     value_check_targets,
 )
 from amussis.app.commands.plan.triage.validation.completion_policy import evaluate_completion_readiness
-from amussis.engine._plan.triage.validation.enrich_checks import (
-    _cluster_file_overlaps,
-    _clusters_with_directory_scatter,
-    _clusters_with_high_step_ratio,
-)
 from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
 
 
@@ -95,11 +95,6 @@ def _validate_observe_stage(
             length=len(report),
         )
     cited = coerce_mapping(stages["observe"]).get("cited_ids", [])
-    # ``triage_stages`` is persisted plan data. The count is compared and
-    # divided before this line, so a string/dict/``null`` raised ``TypeError``
-    # and ``NaN``/``inf`` silently waived every check. An unreadable count is
-    # "no count recorded" — the same contract as ``<= 0`` below — so the
-    # threshold is skipped rather than the confirmation crashing.
     issue_count = coerce_count(coerce_mapping(stages["observe"]).get("issue_count"))
     if issue_count is None:
         issue_count = 0
@@ -165,8 +160,6 @@ def _validate_reflect_stage(stages: dict) -> tuple[bool, Diagnostic | None]:
                 label=label,
                 count=len(ids),
             )
-    # Persisted plan data: ``int()`` raised ``ValueError`` on ``"abc"``/``NaN``
-    # and ``OverflowError`` on ``inf`` out of the reflect confirmation.
     reflect_count = coerce_count(coerce_mapping(stages["reflect"]).get("issue_count"))
     issue_count = 0 if reflect_count is None else reflect_count
     cited = coerce_mapping(stages["reflect"]).get("cited_ids", [])
@@ -187,7 +180,7 @@ def _validate_reflect_stage(stages: dict) -> tuple[bool, Diagnostic | None]:
 def _organize_stage_warnings(plan: dict) -> list[Diagnostic]:
     """Collect advisory organize-stage warnings with raw/display pairs."""
     warnings: list[Diagnostic] = []
-    overlaps = _cluster_file_overlaps(plan)
+    overlaps = cluster_file_overlaps(plan)
     if overlaps:
         raw_names = ", ".join(name for name, _, _ in overlaps)
         warnings.append(Diagnostic.from_template(
@@ -195,14 +188,14 @@ def _organize_stage_warnings(plan: dict) -> list[Diagnostic]:
             count=len(overlaps),
             names=raw_names,
         ))
-    scattered = _clusters_with_directory_scatter(plan)
+    scattered = clusters_with_directory_scatter(plan)
     if scattered:
         names = ", ".join(name for name, _, _ in scattered)
         warnings.append(Diagnostic.from_template(
             "Theme-grouped clusters (5+ dirs): {names}",
             names=names,
         ))
-    high_ratio = _clusters_with_high_step_ratio(plan)
+    high_ratio = clusters_with_high_step_ratio(plan)
     if high_ratio:
         names = ", ".join(name for name, _, _, _ in high_ratio)
         warnings.append(Diagnostic.from_template(
@@ -341,7 +334,6 @@ def _validate_sense_check_stage(
     blocking_cf = [failure for failure in cluster_failures if failure.blocking]
     if blocking_cf:
         return False, Diagnostic.from_pair(blocking_cf[0].message, blocking_cf[0].display_message)
-    # Decision Ledger validation (value subagent output)
     frozen_targets = None
     if isinstance(stages.get("sense-check"), dict):
         recorded_targets = coerce_mapping(stages["sense-check"]).get("value_targets")

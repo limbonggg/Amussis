@@ -11,17 +11,12 @@ from amussis.languages.python.extractors import (
     normalize_py_body,
 )
 
-# ── Helpers ────────────────────────────────────────────────
-
 
 def _write_py(tmp_path: Path, code: str, filename: str = "test_mod.py") -> str:
     """Write a Python file and return its path as a string."""
     f = tmp_path / filename
     f.write_text(textwrap.dedent(code))
     return str(f)
-
-
-# ── extract_py_functions ──────────────────────────────────
 
 
 class TestExtractPyFunctions:
@@ -116,7 +111,6 @@ class TestExtractPyFunctions:
         """,
         )
         funcs = extract_py_functions(fp)
-        # Only 2 lines -> normalized will be < 3 lines -> skipped
         names = {f.name for f in funcs}
         assert "tiny" not in names
 
@@ -132,7 +126,7 @@ class TestExtractPyFunctions:
         funcs = extract_py_functions(fp)
         assert len(funcs) >= 1
         assert funcs[0].body_hash != ""
-        assert len(funcs[0].body_hash) == 32  # MD5 hex digest
+        assert len(funcs[0].body_hash) == 32
 
     def test_nonexistent_file_returns_empty(self):
         funcs = extract_py_functions("/nonexistent/path/file.py")
@@ -158,9 +152,6 @@ class TestExtractPyFunctions:
         assert "param_a" in funcs[0].params
         assert "param_b" in funcs[0].params
         assert "param_c" in funcs[0].params
-
-
-# ── extract_py_params ─────────────────────────────────────
 
 
 class TestExtractPyParams:
@@ -195,9 +186,6 @@ class TestExtractPyParams:
     def test_complex_params(self):
         params = extract_py_params("self, data: list[str], verbose: bool = False")
         assert params == ["data", "verbose"]
-
-
-# ── normalize_py_body ─────────────────────────────────────
 
 
 class TestNormalizePyBody:
@@ -242,12 +230,8 @@ class TestNormalizePyBody:
         assert all(line.strip() for line in lines)
 
 
-# ── extract_py_classes ────────────────────────────────────
-
-
 class TestExtractPyClasses:
     def test_class_extraction(self, tmp_path):
-        # Need a class with >= 50 LOC
         methods = "\n".join(
             f"    def method_{i}(self):\n"
             + "\n".join(f"        x_{i}_{j} = {j}" for j in range(5))
@@ -341,12 +325,8 @@ class TestExtractPyClasses:
         classes = extract_py_classes(tmp_path)
         if classes:
             cls = classes[0]
-            # Mixins are excluded from base_classes
             assert "Parent" in cls.base_classes
             assert "SomeMixin" not in cls.base_classes
-
-
-# ── detect_passthrough_functions ──────────────────────────
 
 
 class TestDetectPassthrough:

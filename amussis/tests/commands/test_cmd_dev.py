@@ -142,9 +142,6 @@ def test_scaffold_lang_generated_modules_import(tmp_path, monkeypatch):
             module = importlib.import_module(f"amussis.languages.scaffoldprobe{suffix}")
             assert module.__file__, f"{module.__name__} has no source file"
             module_file = Path(module.__file__).resolve()
-            # ``module.__name__.endswith(...)`` only re-asserted what importlib
-            # had just returned. What matters is that the generated module came
-            # from the scaffolded package and is not an empty stub.
             assert package.resolve() in module_file.parents, (
                 f"{module.__name__} resolved outside the scaffolded package: {module_file}"
             )

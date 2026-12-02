@@ -8,8 +8,84 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Fixed
+
+- Test-coverage false positives across five classes. Owner-boundary coverage
+  now credits python split modules (`<owner>_*.py` siblings and package
+  descendants) and C# owner-stem siblings exercised through a tested owner;
+  TypeScript barrel resolution handles `export * as` and indented re-exports,
+  follows barrel-to-barrel chains, and no longer credits re-exports inside
+  block comments; literal-string dynamic imports (`importlib.import_module`,
+  parametrize tables, module constants) count as direct coverage; the
+  `over_mocked` test-quality verdict now requires a twofold mock surplus with
+  thin per-test verification, so orchestration-heavy test files (monkeypatch
+  seam wiring with real assertions) no longer flag.
+- Python dynamic-import coverage no longer credits calls or parametrized test
+  definitions in statically false literal `if` branches. Ordinary helper
+  functions with no caller in the same file keep their bounded coverage
+  credit, since a harness or external caller may invoke them.
+- The `over_mocked` verdict additionally triggers on an absolute mock surplus
+  (more than ten mocks per test function), so padding vacuous assertions can
+  no longer mask excessive mocking. The threshold is calibrated so no
+  previously silent test file newly flags.
+- C# owner promotion now requires the tested owner's source to reference a
+  helper sibling's type name; unreferenced stem-matching siblings stay
+  coverage gaps, while partial owner parts still promote.
+- Go dependency graphs resolve backquoted (raw-string) import paths, and
+  `_test.go` edges no longer participate in cycle analysis, so external test
+  packages sharing an import no longer report a false dependency cycle.
+  Orphaned, coupling, and single-use results are unchanged.
+- Python coverage mapping tightened three ways: dynamic-import names resolve
+  only when every same-file binding agrees (a name rebound between uses no
+  longer mints false credits); directory-bearing `.py` specs no longer fall
+  back to bare-basename matching; relative imports (`from . import helper`)
+  resolve against the importing test file's package.
+- Security detectors no longer misattribute lines in files with multi-line
+  block comments: comment stripping preserves line alignment, commented-out
+  dangerous calls stay silent, and C++ raw strings / C# verbatim and
+  interpolated strings are treated as literals. SQL-injection patterns match
+  comment-free text, so commented-out query code no longer flags.
+- C++ and C# insecure-random detection now matches security-context tokens as
+  identifier subwords. Non-security variables such as `monkey` and `keyboard`
+  no longer flag merely because their names contain `key`; underscore-combined
+  contexts such as `api_key` and `secret_token`, camelCase forms such as
+  `apiKey` and `authToken`, and acronym-prefixed forms such as
+  `APIKey`, `JWTToken`, and `RSAKey`, standalone `token` contexts,
+  and context-bearing comments remain detected.
+- Plan clusters completed with resolved issues now reactivate when those
+  issues reappear in a scan, restoring manual cluster membership and queue
+  placement. Durable user dispositions (wontfix, permanent skips) still hold.
+  Temporary skips (`deferred`) and triaged-out members now stay parked rather
+  than reactivating a completed manual cluster; only genuinely open members
+  reactivate it.
+- Coverage hook contract: `parse_test_import_specs` now receives the test file
+  path, enabling package-relative import resolution. Custom language plugins
+  defining this hook must accept the new `test_path` argument.
+
 ### Added
 
+- Deleted-file findings now resolve everywhere. Deletion evidence (the
+  finding's source file no longer exists) outranks the suspect guard for open
+  findings, so a detector that did not run in a scan — a skipped slow phase, a
+  phase that crashed without a coverage record — can no longer leave a deleted
+  file's finding open and unmarked. `amussis scan` additionally reconciles
+  `state-<lang>.json` files whose language has no source files left under the
+  scan path (after a merge and from the scan refusals), marking deleted-file
+  findings `file_deleted` without fabricating scan metadata; queue references
+  to them are superseded the same way a scan supersedes them. Import merges
+  keep review records on their own disposition path, so an import never
+  resolves user-held review work through this probe. Operator exclusions
+  outrank that deletion evidence: a scan-time or attested exclusion stamps a
+  mechanical record `scan_excluded`/`excluded` (strict still charges the
+  un-attested kind) even when its detector did not run, and import-origin
+  review records stay on the import door's disposition so a scan-time
+  exclusion never auto-resolves user-held review work.
+
+- Go dependency analysis: file-level dependency graphs built from `go.mod`
+  module paths and intra-module import resolution (all files of an imported
+  package count as importers), powering the `deps`, `cycles`, and `orphaned`
+  detect commands, review setup, and visualization. Stdlib, cgo, and external
+  imports are skipped; `_test.go` and `package main` files are build roots.
 - Scans for 31 languages, with full-depth plugins for TypeScript, Python, C#,
   C++, Dart, GDScript, Go, and Rust, and linter-backed support for the rest.
 - Mechanical scoring across file health, code quality, duplication, test

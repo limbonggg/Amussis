@@ -18,10 +18,6 @@ from amussis.engine._state.schema import get_state_dir
 
 def _cmd_viz(args: argparse.Namespace) -> None:
     path, lang, state = load_cmd_context(args)
-    # Root-relative, not cwd-relative: the state directory is where derived
-    # output belongs, and the CLI's symlink guard checks *that* directory. A
-    # cwd-relative default wrote through an unchecked ``<cwd>/.amussis`` link
-    # whenever ``--state`` or ``AMUSSIS_ROOT`` moved the project root.
     output = Path(getattr(args, "output", None) or get_state_dir() / "treemap.html")
     print(colorize("Collecting file data and building dependency graph...", "dim"))
     _, output_result = generate_visualization(path, state, output, lang=lang)
@@ -53,8 +49,6 @@ def _cmd_tree(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise CommandError(f"Tree generation failed: {exc}") from exc
     if not tree_text.strip():
-        # An empty render used to print one blank line and exit 0, which reads
-        # as "the tree is empty" -- a claim the renderer never made.
         raise CommandError(f"Tree generation produced no output for {path}")
     print(tree_text)
 

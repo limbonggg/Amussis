@@ -27,10 +27,6 @@ from amussis.languages.typescript.fixers.syntax_scan import (
 from amussis.languages.typescript.fixers.useeffect import fix_dead_useeffect
 from amussis.languages.typescript.fixers.vars import fix_unused_vars
 
-# =====================================================================
-# __init__.py — verify lazy fixer loader
-# =====================================================================
-
 
 class TestFixerInit:
     """Tests for the fixers __init__.py loader."""
@@ -71,12 +67,6 @@ class TestFixerInit:
     def test_unknown_attribute_raises_attribute_error(self):
         with pytest.raises(AttributeError):
             getattr(fixers_pkg, "fix_nonexistent_thing")
-
-
-# =====================================================================
-# common.py — find_balanced_end, extract_body_between_braces, apply_fixer,
-#              collapse_blank_lines
-# =====================================================================
 
 
 class TestCommonFindBalancedEnd:
@@ -264,11 +254,6 @@ class TestCommonApplyFixer:
         assert tmp_files == []
 
 
-# =====================================================================
-# imports.py — fix_unused_imports
-# =====================================================================
-
-
 class TestFixUnusedImports:
     """Tests for fix_unused_imports()."""
 
@@ -411,11 +396,6 @@ class TestFixUnusedImports:
         assert "import * as utils" not in content
 
 
-# =====================================================================
-# vars.py — fix_unused_vars
-# =====================================================================
-
-
 class TestFixUnusedVars:
     """Tests for fix_unused_vars()."""
 
@@ -436,7 +416,6 @@ class TestFixUnusedVars:
         result = fix_unused_vars(entries, dry_run=False)
         assert len(result.entries) == 1
         content = ts_file.read_text()
-        # beta should be gone from the destructuring
         assert "beta" not in content
         assert "alpha" in content
         assert "gamma" in content
@@ -487,11 +466,6 @@ class TestFixUnusedVars:
         entries = [{"file": str(ts_file), "name": "unused", "line": 1}]
         fix_unused_vars(entries, dry_run=True)
         assert ts_file.read_text() == original
-
-
-# =====================================================================
-# logs.py — fix_debug_logs
-# =====================================================================
 
 
 class TestFixDebugLogs:
@@ -777,18 +751,12 @@ class TestFixDebugLogs:
         assert "else {" in content
 
 
-# =====================================================================
-# params.py — _is_param_context, fix_unused_params
-# =====================================================================
-
-
 class TestIsParamContext:
     """Tests for _is_param_context()."""
 
     def test_function_param_context(self):
         """Line inside a function param list is recognized."""
         lines = ["function foo(\n", "  a: string,\n", "  b: number\n", ") {\n"]
-        # Line 1 (a: string) should be in a param context
         assert _is_param_context(lines, 1) is True
 
     def test_not_param_context(self):
@@ -828,7 +796,7 @@ class TestFixUnusedParams:
         assert len(result.entries) == 1
         content = ts_file.read_text()
         assert "_event" in content
-        assert "context" in content  # untouched
+        assert "context" in content
 
     def test_skip_already_prefixed(self, tmp_path):
         """Params already starting with _ are not double-prefixed."""

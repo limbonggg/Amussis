@@ -8,6 +8,9 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
+OVER_MOCKED_SURPLUS_PER_TEST = 10
+"""Mocks per test function above which a file is over-mocked regardless of assertion padding."""
+
 
 def transitive_coverage(
     directly_tested: set[str],
@@ -110,7 +113,10 @@ def analyze_test_quality(
             quality = "assertion_free"
         elif is_placeholder:
             quality = "placeholder_smoke"
-        elif mocks > assertions:
+        elif (
+            (mocks > assertions * 2 and assertions < test_functions * 3)
+            or mocks > OVER_MOCKED_SURPLUS_PER_TEST * test_functions
+        ):
             quality = "over_mocked"
         elif snapshots > 0 and snapshots > assertions * 0.5:
             quality = "snapshot_heavy"
@@ -159,8 +165,6 @@ def _build_prod_by_module(
             if prod_file.startswith(root_str)
             else prod_file
         )
-        # Strip src/ prefix so src-layout projects map correctly
-        # (e.g. 'src/argos_toolkit/foo.py' -> 'argos_toolkit.foo')
         if rel_path.startswith("src/") or rel_path.startswith("src\\"):
             rel_path = rel_path[4:]
         module_name = rel_path.replace("/", ".").replace("\\", ".")
@@ -280,7 +284,6 @@ def build_production_test_index(
         for production_file in covered:
             related.setdefault(production_file, []).append(test_path)
     return related
-
 
 
 __all__ = [

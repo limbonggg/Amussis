@@ -29,8 +29,6 @@ from amussis.app.commands.scan.cmd import _print_expired_provisional_overrides
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import safe_display
 
-# ESC [2J (clear screen), a colour code, BEL, a right-to-left override and an
-# embedded newline: every class of character the sanitizer must neutralise.
 _HOSTILE = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nx"
 _CLEAN = safe_display(_HOSTILE)
 
@@ -48,9 +46,6 @@ def _assert_neutralised(text: str) -> None:
         assert char not in text
     for line in text.split("\n"):
         assert all(char.isprintable() for char in line)
-
-
-# -- review import: the assessments summary -----------------------------------
 
 
 def test_assessments_summary_sanitizes_store_key(capsys):
@@ -103,9 +98,6 @@ def test_assessments_summary_keeps_empty_store_early_return(capsys, payload):
         colorize_fn=_colorize,
     )
     assert capsys.readouterr().out == ""
-
-
-# -- review preflight: the blocked-rerun scored-dimensions line ----------------
 
 
 def _make_args(**overrides) -> SimpleNamespace:
@@ -177,9 +169,6 @@ def test_preflight_scored_dimensions_still_gated_on_truthy_score(capsys):
     assert captured.out == ""
 
 
-# -- review preflight: the cleared-stale-markers line --------------------------
-
-
 def _stale_state(key: str) -> dict:
     return {
         "subjective_assessments": {
@@ -204,9 +193,7 @@ def test_preflight_cleared_markers_sanitizes_store_key(tmp_path, capsys):
     captured = capsys.readouterr()
     _assert_neutralised(captured.err)
     assert f"  Cleared stale review markers: {_CLEAN}\n" in captured.err
-    # Advisory is prose, not payload: stdout stays a clean machine channel.
     assert captured.out == ""
-    # The clearing itself is unchanged.
     stored = state["subjective_assessments"][_HOSTILE]
     assert "needs_review_refresh" not in stored
     assert "stale_since" not in stored
@@ -245,9 +232,6 @@ def test_preflight_cleared_markers_only_prints_when_state_was_cleared(
     )
     assert capsys.readouterr().out == ""
     assert saved == []
-
-
-# -- resolve: the subjective reset hint ---------------------------------------
 
 
 def _resolve_state(dimensions: list[str]) -> tuple[dict, list[str]]:
@@ -335,9 +319,6 @@ def test_resolve_hint_gate_unchanged(capsys):
 
     state_without_store = {"work_items": state["work_items"]}
     assert _hint_output(state_without_store, ["review::other"], capsys) == ""
-
-
-# -- scan: the expired provisional-override report ----------------------------
 
 
 def _expired_output(keys: list[str], capsys) -> str:

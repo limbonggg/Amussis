@@ -2,8 +2,6 @@
 
 from amussis.languages.typescript import TypeScriptConfig
 
-# ── TypeScriptConfig basic fields ─────────────────────────────
-
 
 def test_config_name():
     """TypeScriptConfig.name is 'typescript'."""

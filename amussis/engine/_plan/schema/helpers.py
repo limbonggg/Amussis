@@ -9,11 +9,6 @@ from amussis.base.coercions import rename_key
 from amussis.base.repair import RepairReport, discarded_shape
 from amussis.engine._plan.schema.normalize import _META_CONTAINER_SHAPES
 
-#: Pre-v6 ``epic_synthesis_meta`` aliases and the canonical ``epic_triage_meta``
-#: names the ladder renames them onto. The hash pair mirrors
-#: ``normalize.ensure_container_types``, which applies the same rename to the
-#: canonical container; the legacy container can still carry the old name when
-#: one payload holds both eras of the record.
 _LEGACY_META_RENAMES: tuple[tuple[str, str], ...] = (
     ("synthesis_stages", "triage_stages"),
     ("synthesized_ids", "triaged_ids"),
@@ -123,17 +118,10 @@ def _merge_stage_maps(canonical: object, legacy: object) -> dict[str, Any] | Non
         return None
     return merged
 
-#: Meta keys the epic-meta fold unions instead of applying canonical-wins,
-#: with the merger for each value shape. Both containers recorded triage
-#: baselines under two names during the v5->v6 window; dropping either side
-#: would silently re-run triage over issues the user already dispositioned.
 _META_UNION_KEYS: dict[str, Callable[[object, object], object | None]] = {
     "triaged_ids": _merge_id_lists,
     "triage_stages": _merge_stage_maps,
 }
-#: ``_META_CONTAINER_SHAPES`` lives in ``normalize`` — the repair authority's
-#: own table, shared here so the fold and the repair can never disagree
-#: about which keys are guarded or what shape each must have.
 
 def _merge_epic_triage_meta(
     plan: dict[str, Any], legacy_meta: object, *, report: RepairReport | None = None
@@ -192,8 +180,6 @@ def _merge_epic_triage_meta(
     for key, merge in _META_UNION_KEYS.items():
         shape = _META_CONTAINER_SHAPES[key]
         canonical_value = canonical.get(key)
-        # A canonical container of the wrong shape is corruption the fold
-        # must not carry over: it is replaced by the union result.
         corrupt = key in canonical and not isinstance(canonical_value, shape)
         legacy_value = legacy.get(key)
         if key in legacy and not isinstance(legacy_value, shape) and report is not None:
@@ -237,11 +223,9 @@ def _migrate_action_steps_to_v8(cluster: dict[str, Any]) -> bool:
     changed = False
     for i, step in enumerate(steps):
         if isinstance(step, str):
-            # Heuristic: if <=120 chars, title only; if >120, first sentence = title, rest = detail
             if len(step) <= 120:
                 steps[i] = {"title": step}
             else:
-                # Split on first sentence boundary
                 for sep in (". ", ".\n", ".\t"):
                     pos = step.find(sep)
                     if pos != -1:

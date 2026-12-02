@@ -9,8 +9,8 @@ subdirectory) and the override key never matched. The file then fell back to
 its rule-derived zone: a directory the user marked ``vendor`` was scanned as
 production, and its findings counted against the score.
 
-The fix anchors discovery keys with ``rel_to_project``. ``_zone_set`` and
-``_zone_clear`` resolve their argument against the process CWD first -- the
+The fix anchors discovery keys with ``rel_to_project``. ``zone_set`` and
+``zone_clear`` resolve their argument against the process CWD first -- the
 argument is user-supplied and means "relative to where I am standing" -- then
 store the project-relative key from ``rel_to_project``, so the two spaces meet.
 """
@@ -23,10 +23,12 @@ from types import SimpleNamespace
 
 import pytest
 
-import amussis.app.commands.zone as zone_mod
 import amussis.base.config as config_mod
 from amussis import state as state_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
+from amussis.app.commands.zone_impl import show as show_mod
+from amussis.app.commands.zone_impl.mutate import zone_clear, zone_set
+from amussis.app.commands.zone_impl.show import zone_show
 from amussis.base.config.zone_scope import (
     canonical_project_key,
     read_zone_overrides,
@@ -44,8 +46,6 @@ from amussis.languages.python import PythonConfig
 
 OVERRIDES = {"src/real.py": "vendor"}
 
-# A valid attestation: "not gaming" plus one of "i have actually"/"reviewed".
-# `zone set ... test` is gated because TEST is excluded from scoring.
 ATTEST = "I have actually reviewed the file and I am not gaming the score"
 
 @pytest.fixture
@@ -68,20 +68,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def _python_run():
     return make_lang_run(PythonConfig())
 
-# ---------------------------------------------------------------------------
-# engine/planning/scan.py — the scan-time zone map
-# ---------------------------------------------------------------------------
 
 def test_zone_override_wins_when_scan_runs_from_foreign_cwd(project, monkeypatch):
     monkeypatch.chdir(project.outside)
-    # Same construction as _generate_issues_from_lang: discovery keys in,
-    # zone map out.
     run = _python_run()
     _build_zone_map(project.root, run, OVERRIDES)
 
     assert run.zone_map is not None
     assert run.zone_map.get("src/real.py") is Zone.VENDOR
-    # Files the override does not name keep their rule-derived zone.
     assert run.zone_map.get("sub/helper.py") is Zone.PRODUCTION
 
 def test_zone_override_wins_when_scan_runs_from_project_subdirectory(project, monkeypatch):
@@ -106,8 +100,6 @@ def test_scan_drops_findings_in_overridden_vendor_file_from_foreign_cwd(
     project, monkeypatch
 ):
     monkeypatch.chdir(project.outside)
-    # End to end: a real generate_issues pass from a foreign CWD must classify
-    # the overridden file as vendor and therefore skip its findings.
     def _phase(_path: Path, _lang: object):
         issue = state_mod.make_issue(
             "unused",
@@ -133,9 +125,6 @@ def test_scan_drops_findings_in_overridden_vendor_file_from_foreign_cwd(
     assert issues == []
     assert potentials == {"unused": 1}
 
-# ---------------------------------------------------------------------------
-# app/commands/zone.py — the show path
-# ---------------------------------------------------------------------------
 
 def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     project, monkeypatch, capsys
@@ -146,9 +135,9 @@ def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     monkeypatch.chdir(project.outside)
 
     run = _python_run()
-    monkeypatch.setattr(zone_mod, "resolve_lang", lambda _args: run)
+    monkeypatch.setattr(show_mod, "resolve_lang", lambda _args: run)
     monkeypatch.setattr(
-        zone_mod,
+        show_mod,
         "command_runtime",
         lambda _args: CommandRuntime(
             config={"zone_overrides": dict(OVERRIDES)},
@@ -158,21 +147,15 @@ def test_zone_show_marks_override_and_uses_project_paths_from_foreign_cwd(
     )
     args = SimpleNamespace(state=str(state_file), path=str(project.root))
 
-    zone_mod._zone_show(args)
+    zone_show(args)
     out = capsys.readouterr().out
 
     assert "src/real.py (override)" in out
     assert "vendor (2 files)" in out
     assert "../" not in out
 
-# ---------------------------------------------------------------------------
-# app/commands/zone.py — user-supplied paths keep CWD semantics
-# ---------------------------------------------------------------------------
 
 def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
-    # The user stands in ``root/sub`` and names the file next to them. The
-    # stored key must be that file's project-relative path (sub/helper.py),
-    # not a project-root-anchored spelling (helper.py, a different file).
     monkeypatch.chdir(project.sub)
     saved: list[dict] = []
     monkeypatch.setattr(
@@ -189,7 +172,7 @@ def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
         ),
     )
 
-    zone_mod._zone_set(args)
+    zone_set(args)
 
     envelope = json.loads(
         (project.root.parent / "operator-config.json").read_text(encoding="utf-8")
@@ -199,8 +182,6 @@ def test_zone_set_keeps_cwd_relative_semantics(project, monkeypatch, capsys):
     assert envelope["projects"][project_key] == {"sub/helper.py": "test"}
     assert envelope["global"] == {}
 
-    # And the stored key is exactly what discovery yields for that file, so the
-    # override applies on the next scan regardless of the scan CWD.
     stored = read_zone_overrides(envelope, project_root=project.root).effective
     run = _python_run()
     _build_zone_map(project.root, run, stored)
@@ -236,7 +217,7 @@ def test_zone_clear_uses_the_same_cwd_relative_key(project, monkeypatch, capsys)
         runtime=CommandRuntime(config=config, state={}, state_path=None),
     )
 
-    zone_mod._zone_clear(args)
+    zone_clear(args)
 
     envelope = json.loads(operator_path.read_text(encoding="utf-8"))[
         "zone_overrides"

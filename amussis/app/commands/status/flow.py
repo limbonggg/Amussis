@@ -71,7 +71,6 @@ def _print_status_warnings(config: dict, state: dict) -> None:
     config_warning = check_config_staleness(config)
     if config_warning:
         print(colorize(f"  {config_warning}", "yellow"))
-    # Cheap (version-only) staleness check: never rehash the package here.
     tool_warning = check_tool_staleness(state)
     if tool_warning:
         print(colorize(f"  {tool_warning}", "yellow"))

@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from amussis.engine.detectors.coverage import mapping_imports
-from amussis.engine.detectors.test_coverage import degradation as degradation_mod
+from amussis.engine.detectors.test_coverage import _lang_loader as lang_loader_mod
 from amussis.engine.detectors.test_coverage import heuristics as heuristics_mod
 from amussis.engine.detectors.test_coverage.degradation import (
     MAX_REPORTED_FILES,
@@ -27,9 +27,6 @@ from amussis.engine.detectors.test_coverage.degradation import (
 from amussis.engine.hook_registry import HookResolution
 from amussis.app.commands.scan.reporting import integrity_report as integrity_report_mod
 from amussis.languages._framework.base import shared_phases_review as review_mod
-
-
-# ── tracker ────────────────────────────────────────────────────────────────
 
 
 def test_tracker_keeps_first_error_and_counts_every_lookup() -> None:
@@ -83,12 +80,9 @@ def test_tracker_does_not_leak_between_phases() -> None:
     assert second.degraded is False
 
 
-# ── hook resolution feeds the tracker ──────────────────────────────────────
-
-
 def test_load_helper_reports_unavailable_hook(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "unavailable", "python", "test_coverage", error="ImportError: boom"
@@ -104,7 +98,7 @@ def test_load_helper_reports_unavailable_hook(monkeypatch) -> None:
 def test_mapping_imports_returns_none_instead_of_object_stand_in(monkeypatch) -> None:
     """5.2: the ``or object()`` coercion is gone; ``None`` is the honest value."""
     monkeypatch.setattr(
-        mapping_imports,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(None, "absent", "php", "test_coverage"),
     )
@@ -114,9 +108,6 @@ def test_mapping_imports_returns_none_instead_of_object_stand_in(monkeypatch) ->
         mapping_imports._discover_additional_test_mapping_files({"tests/a_test.php"}, set())
         == set()
     )
-
-
-# ── coverage records ───────────────────────────────────────────────────────
 
 
 def _lang() -> SimpleNamespace:
@@ -182,9 +173,6 @@ def test_absent_hook_records_nothing() -> None:
     assert lang.detector_coverage == {}
 
 
-# ── phase wiring ───────────────────────────────────────────────────────────
-
-
 def _stub_phase(monkeypatch, detect) -> None:
     monkeypatch.setattr(review_mod, "detect_test_coverage", detect)
     monkeypatch.setattr(review_mod, "_find_external_test_files", lambda *_a: set())
@@ -201,7 +189,7 @@ def _stub_phase(monkeypatch, detect) -> None:
 
 def test_phase_records_hook_load_failure(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             None, "unavailable", "python", "test_coverage", error="ImportError: boom"
@@ -209,7 +197,6 @@ def test_phase_records_hook_load_failure(monkeypatch) -> None:
     )
 
     def _detect(*_args, **_kwargs):
-        # The real detector reaches for the hook while classifying files.
         heuristics_mod._load_lang_test_coverage_module("python")
         return [], 1
 
@@ -225,7 +212,7 @@ def test_phase_records_hook_load_failure(monkeypatch) -> None:
 
 def test_phase_is_silent_when_hook_is_healthy(monkeypatch) -> None:
     monkeypatch.setattr(
-        heuristics_mod,
+        lang_loader_mod,
         "resolve_lang_hook",
         lambda *_args, **_kwargs: HookResolution(
             SimpleNamespace(has_testable_logic=lambda *_a: True),
@@ -247,9 +234,6 @@ def test_phase_is_silent_when_hook_is_healthy(monkeypatch) -> None:
     review_mod.phase_test_coverage(Path("."), lang)
 
     assert lang.detector_coverage == {}
-
-
-# ── the record reaches the rendered warning ────────────────────────────────
 
 
 def test_degradation_renders_as_a_single_coverage_warning() -> None:

@@ -159,12 +159,7 @@ def _prepare(tmp_path, packet, selection, monkeypatch, scored=None, *, allow_par
 def test_live_scope_comes_from_selected_exploded_batches(
     tmp_path, monkeypatch, selection, expected
 ):
-    # Scope derivation resolves the selected exploded batches verbatim; the
-    # dimensions used here are ones the patched language data scores, so the
     # coverage gate does not refuse the selection. ``type_safety`` is declared
-    # by the packet but carried by no batch and never selected, which keeps the
-    # "scope comes from the selected batches, not the packet's declared list"
-    # distinction the test exists to pin.
     packet = _packet(
         ["naming_quality", "logic_clarity", "type_safety"],
         [["naming_quality", "logic_clarity"]],
@@ -197,9 +192,6 @@ def test_stale_selected_dimension_refused_before_batches_launch(
     with pytest.raises(CommandError, match=r"does not score"):
         _prepare(tmp_path, packet, None, monkeypatch)
 
-    # Refusing the whole selection does not block the scoreable subset: the
-    # stale batch (index 2 -> comment_quality) can be skipped by selecting the
-    # still-scoreable exploded batch (index 1 -> naming_quality).
     prepared = _prepare(tmp_path, packet, "1", monkeypatch)
     assert prepared.packet_dimensions == ["naming_quality"]
 
@@ -456,7 +448,6 @@ def test_replay_refuses_stale_selected_dimension_before_merge(
         _replay(tmp_path)
     assert imports == []
 
-    # The still-scoreable recorded batch remains replayable on its own.
     _replay(tmp_path, only_batches="1")
     assert imports[0][0]["assessment_coverage"]["selected_dimensions"] == [
         "naming_quality"
@@ -497,10 +488,6 @@ def test_selected_parse_or_normalization_failure_blocks_replay(
     with pytest.raises(CommandError, match="batch execution failed"):
         _replay(tmp_path, only_batches="1,2")
 def test_selected_custom_dimension_still_requires_an_assessment(tmp_path, monkeypatch):
-    # A custom dimension the language scores (added via override) is demanded
-    # like any other selected dimension: the gate keeps its guarantee that a
-    # selected scored dimension carries an assessment. Here custom_dimension
-    # is added to the scored set, so selecting its batch requires the score.
     packet = _packet(["naming_quality", "custom_dimension"])
     _write_run(tmp_path, packet, [1, 2], {2: json.dumps(_payload([]))})
     imports, _capture = _capture_imports(monkeypatch)
@@ -520,8 +507,6 @@ def test_partial_replay_keeps_requested_scope_and_successful_provenance(
     packet = _packet(["naming_quality", "custom_dimension"])
     _write_run(tmp_path, packet, [1, 2], {1: json.dumps(_payload(["naming_quality"]))})
     imports, _capture = _capture_imports(monkeypatch)
-    # custom_dimension is an override-added scored dimension, so the merge-time
-    # telemetry still demands its assessment under --allow-partial.
     monkeypatch.setattr(
         orchestrator,
         "scored_dimensions_for_lang",
@@ -617,10 +602,6 @@ def test_twenty_dimension_split_replay_and_live_retry_use_same_immutable_packet(
         ]
     }
     imports, capture = _capture_imports(monkeypatch)
-    # These 20 synthetic names are the language's scored dimensions in this
-    # fixture; the replay path (orchestrator) and the live-prepare path
-    # (execution_phases, via _prepare's scored override) must resolve the same
-    # scored set for the gate.
     monkeypatch.setattr(
         orchestrator, "scored_dimensions_for_lang", lambda _lang: dimensions
     )

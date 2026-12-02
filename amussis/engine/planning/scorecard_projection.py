@@ -107,15 +107,6 @@ def all_subjective_entries(
             continue
         score_value = coerce_percent(data.get("score"))
         score = 0.0 if score_value is None else score_value
-        # Absent and corrupt are different questions. An *absent* ``strict``
-        # takes the stored convention (the lenient score, as
-        # ``merge_history._history_score_row`` and ``next/render_scoring.py``
-        # do); a present-but-corrupt one (``500``, ``"x"``, NaN, out of
-        # domain) stays ``None`` -- unknown -- instead of borrowing the
-        # lenient channel. Strict is at most lenient, so borrowing raises a
-        # corrupt field to a better-than-real measurement, and every consumer
-        # that sorts or filters on ``strict`` must skip an unknown rather than
-        # rank it as a number nobody could read.
         strict = coerce_percent(data["strict"]) if "strict" in data else score
         assessment_meta = _subjective_meta(data)
         placeholder = bool(
@@ -138,21 +129,12 @@ def all_subjective_entries(
                 "score": score,
                 "strict": strict,
                 "checks": int(coerce_number(data.get("checks"), default=0.0) or 0),
-                # An unreadable count stays ``None``: ``0`` here reached
-                # ``subjective_rerun_command`` and made it suggest
-                # ``review --prepare --force-review-rerun`` for a dimension that
-                # does have open review issues — a fabricated zero changing a
-                # user-facing instruction.
                 "failing": coerce_count(data.get("failing")),
                 "tier": int(coerce_number(data.get("tier"), default=4.0) or 4),
                 "placeholder": placeholder,
                 "stale": stale,
                 "dimension_key": dim_key,
                 "cli_keys": scorecard_dimension_cli_keys(name, data),
-                # Structural fact of an aggregate row: the names it stands
-                # for. The display suffix reports the count; carrying it
-                # through both projections keeps that disclosure from being
-                # lost when the raw detector payload is dropped.
                 "components": list(coerce_sequence(assessment_meta.get("components"))),
             }
         )
@@ -188,8 +170,6 @@ def scorecard_subjective_entries(
             continue
         score_value = coerce_percent(data.get("score"))
         score = 0.0 if score_value is None else score_value
-        # Same rule as ``all_subjective_entries``: absent falls back to the
-        # stored convention, a present-but-corrupt ``strict`` stays unknown.
         strict = coerce_percent(data["strict"]) if "strict" in data else score
         assessment_meta = _subjective_meta(data)
         placeholder = bool(
@@ -212,21 +192,12 @@ def scorecard_subjective_entries(
                 "score": score,
                 "strict": strict,
                 "checks": int(coerce_number(data.get("checks"), default=0.0) or 0),
-                # An unreadable count stays ``None``: ``0`` here reached
-                # ``subjective_rerun_command`` and made it suggest
-                # ``review --prepare --force-review-rerun`` for a dimension that
-                # does have open review issues — a fabricated zero changing a
-                # user-facing instruction.
                 "failing": coerce_count(data.get("failing")),
                 "tier": int(coerce_number(data.get("tier"), default=4.0) or 4),
                 "placeholder": placeholder,
                 "stale": stale,
                 "dimension_key": dim_key,
                 "cli_keys": scorecard_dimension_cli_keys(name, data),
-                # Structural fact of an aggregate row: the names it stands
-                # for. The display suffix reports the count; carrying it
-                # through both projections keeps that disclosure from being
-                # lost when the raw detector payload is dropped.
                 "components": list(coerce_sequence(assessment_meta.get("components"))),
             }
         )
@@ -245,15 +216,8 @@ def scorecard_dimensions_payload(
     }
     payload: list[dict] = []
     for name, data in scorecard_dimension_rows(state, dim_scores=dim_scores):
-        # Every field below is declared numeric to this payload's consumers, so an
-        # unreadable value degrades to the documented absent default rather than
-        # raising or being formatted as a string.
         score = coerce_percent(data.get("score"))
         score = 0.0 if score is None else score
-        # Absent ``strict`` keeps the stored convention (the lenient score); a
-        # present-but-corrupt one does NOT borrow the other channel's number
-        # -- it degrades to the documented absent default (0.0), exactly as an
-        # unreadable ``score`` does above, keeping every field numeric.
         strict_value = coerce_percent(data["strict"]) if "strict" in data else score
         strict = 0.0 if strict_value is None else strict_value
         subjective = name in subjective_by_name
@@ -264,8 +228,6 @@ def scorecard_dimensions_payload(
             "strict": strict,
             "checks": int(coerce_number(data.get("checks"), default=0.0)),
             "failing": int(coerce_number(data.get("failing"), default=0.0)),
-            # A zero tier is not a real tier: it keeps the default, as it did
-            # through the old ``or`` fallback.
             "tier": int(coerce_number(data.get("tier"), default=float(tier_default)))
             or tier_default,
             "subjective": subjective,

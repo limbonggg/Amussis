@@ -37,11 +37,8 @@ from amussis.app.commands.review.runner_process_impl.types import (
     CodexBatchRunnerDeps,
 )
 
-#: Repository root, so the child interpreter imports this checkout.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: Runs a batch on the real pool and blocks until released.  ``batch_timeout``
-#: is not involved: the block stands in for a runner that would run to it.
 _INTERRUPTED_CHILD = """
 import threading
 import time
@@ -76,7 +73,6 @@ except KeyboardInterrupt:
 print("BATCH COMPLETED", flush=True)
 """
 
-#: A stand-in for an LLM CLI wrapper: it spawns a helper and waits forever.
 _WRAPPER_CHILD = """
 import subprocess
 import sys
@@ -99,8 +95,6 @@ def _process_is_gone(pid: int) -> bool:
     try:
         fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1]
     except (OSError, IndexError):
-        # No /proc (macOS): a reparented zombie is reaped by init, so a
-        # successful signal probe is good enough there.
         return False
     return bool(fields.split()) and fields.split()[0] == "Z"
 
@@ -168,9 +162,6 @@ def test_interrupted_parallel_run_returns_before_the_batch_timeout() -> None:
         release.set()
 
     assert worker_started.is_set()
-    # Pre-fix this was the whole blocked batch (30 s here, 2 h with the
-    # default batch timeout).  The bound is the interrupt grace period plus
-    # generous slack for a loaded machine.
     assert elapsed < 5.0, f"interrupt took {elapsed:.2f}s"
 
 
@@ -215,8 +206,6 @@ def test_interrupted_parallel_run_cancels_queued_batches(monkeypatch) -> None:
             )
         elapsed = time.monotonic() - started_at
     finally:
-        # Free the blocked worker *after* the interrupt returned, so it has the
-        # opportunity to pick up the queued batch if cancellation failed.
         release.set()
 
     assert len(submitted) == 2
@@ -356,10 +345,6 @@ def test_runner_registry_is_lock_safe_under_concurrent_batches(tmp_path: Path) -
     processes = [
         _spawn_registered_runner(tmp_path) for _ in range(3)
     ]
-    # A separate process for the churn threads: they register and unregister it
-    # concurrently with the sweep, and it must never be one of the runners the
-    # sweep is asserted to have terminated (its slot is legitimately empty at
-    # the instant the sweep snapshots the registry).
     churn = subprocess.Popen(  # noqa: S603 - fixed interpreter
         [sys.executable, "-B", "-c", "import time; time.sleep(60)"],
         stdout=subprocess.DEVNULL,

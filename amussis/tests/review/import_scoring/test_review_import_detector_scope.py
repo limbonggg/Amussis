@@ -45,7 +45,6 @@ def test_review_import_preserves_mechanical_disposition(
     for field in ("status", "note", "resolved_at", "resolution_attestation", "last_seen", "reopen_count"):
         assert state["work_items"][issue["id"]][field] == before[field]
 
-    # A subsequent real detector scan may verify absence normally.
     merge_scan(
         state,
         [],

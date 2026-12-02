@@ -78,8 +78,6 @@ def _resolve_offset_position(
 ) -> int:
     """Insertion index for ``up``/``down``, clamped to the queue edges."""
     if current_idx is None:
-        # Anchor id is not in the queue: historical fallback — "up" lands
-        # offset-from-the-end, "down" appends.
         return max(0, len(order) - offset) if position == "up" else len(order)
     if position == "up":
         return max(0, current_idx - offset)
@@ -96,7 +94,6 @@ def move_items(
     """Move issue IDs to a position in queue_order. Returns count moved."""
     ensure_plan_defaults(plan)
 
-    # Triage stage IDs are workflow-managed and cannot be manually reordered.
     from amussis.engine._plan.constants import TRIAGE_IDS
 
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
@@ -108,14 +105,10 @@ def move_items(
 
     order: list[str] = plan["queue_order"]
 
-    # Remove from skipped if present.
     skipped: dict[str, SkipEntry] = coerce_mapping(plan.get("skipped"))
     for fid in issue_ids:
         skipped.pop(fid, None)
 
-    # Anchor for up/down: the first moving id's position in clean-order
-    # coordinates — i.e. the count of non-moving items that precede it.
-    # Must be captured before the strip below removes the moving ids.
     anchor_idx: int | None = None
     if position in ("up", "down"):
         moving_probe = set(issue_ids)
@@ -127,20 +120,15 @@ def move_items(
             if item_id not in moving_probe:
                 clean_seen += 1
 
-    # Remove from current position in order.
     for fid in issue_ids:
         if fid in order:
             order.remove(fid)
 
-    # Resolve insertion point.
     idx = _resolve_position(order, position, target, offset, issue_ids, anchor_idx)
 
-    # Insert in original order.
     for i, fid in enumerate(issue_ids):
         order.insert(idx + i, fid)
 
-    # Track user-promoted IDs only when explicitly moved to the front.
-    # Moving to bottom/down/after should not create a promotion barrier.
     if position == "top":
         add_promoted_ids(plan, issue_ids)
 

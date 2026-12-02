@@ -18,8 +18,6 @@ from amussis.engine.contracts.zones import (
     zone_in,
 )
 
-# ── _match_pattern() ─────────────────────────────────────────
-
 
 class TestMatchPattern:
     """Tests for the _match_pattern helper."""
@@ -121,9 +119,6 @@ class TestMatchPattern:
         assert _match_pattern("vite.config.ts", "vite.config") is True
 
 
-# ── classify_file() ──────────────────────────────────────────
-
-
 class TestClassifyFile:
     """Tests for the classify_file function."""
 
@@ -184,7 +179,6 @@ class TestClassifyFile:
 
     def test_first_matching_rule_wins(self):
         """VENDOR comes before TEST in COMMON_ZONE_RULES, so vendor wins."""
-        # A file in vendor/tests/ should be VENDOR (first match)
         assert classify_file("vendor/tests/test_x.py", COMMON_ZONE_RULES) == Zone.VENDOR
 
     def test_override_takes_priority(self):
@@ -228,9 +222,6 @@ class TestClassifyFile:
         assert classify_file("src/config.py", rules) == Zone.CONFIG
         assert classify_file("setup.cfg", rules) == Zone.CONFIG
         assert classify_file("src/main.py", rules) == Zone.PRODUCTION
-
-
-# ── FileZoneMap ──────────────────────────────────────────────
 
 
 class TestFileZoneMap:
@@ -340,13 +331,10 @@ class TestFileZoneMap:
 
     def test_production_count(self, zone_map):
         """production_count() returns total minus non-production (SCRIPT is not excluded)."""
-        # 7 files - 4 non-production (2 test + 1 vendor + 1 generated) = 3
-        # (SCRIPT is NOT in EXCLUDED_ZONES so it counts toward production_count)
         assert zone_map.production_count() == 3
 
     def test_non_production_count(self, zone_map):
         """non_production_count() returns count of excluded-zone files."""
-        # test(2) + vendor(1) + generated(1) = 4 (script is NOT in EXCLUDED_ZONES)
         assert zone_map.non_production_count() == 4
 
     def test_all_files(self, zone_map, sample_files):
@@ -394,7 +382,6 @@ class TestFileZoneMap:
         """exclude() handles files not in the map (defaulting to PRODUCTION)."""
         files = ["src/app.py", "unknown.py"]
         result = zone_map.exclude(files, Zone.PRODUCTION)
-        # Both are PRODUCTION (one explicitly, one by default), so both excluded
         assert result == []
 
     def test_include_only_with_unknown_files(self, zone_map):
@@ -402,9 +389,6 @@ class TestFileZoneMap:
         files = ["src/app.py", "unknown.py"]
         result = zone_map.include_only(files, Zone.PRODUCTION)
         assert len(result) == 2
-
-
-# ── Zone / EXCLUDED_ZONES / EXCLUDED_ZONE_VALUES ────────────
 
 
 class TestZoneEnumAndConstants:
@@ -426,7 +410,6 @@ class TestZoneEnumAndConstants:
     def test_excluded_zones(self):
         """EXCLUDED_ZONES contains the correct zones."""
         assert EXCLUDED_ZONES == {Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR}
-        # SCRIPT and PRODUCTION are NOT excluded
         assert Zone.SCRIPT not in EXCLUDED_ZONES
         assert Zone.PRODUCTION not in EXCLUDED_ZONES
 
@@ -465,9 +448,6 @@ class TestZoneEnumAndConstants:
 
         assert zone_in(_ZoneLike("test"), REVIEW_SELECTION_EXCLUDED_ZONES)
         assert not zone_in(_ZoneLike("config"), REVIEW_SELECTION_EXCLUDED_ZONES)
-
-
-# ── ZONE_POLICIES ────────────────────────────────────────────
 
 
 class TestZonePolicies:
@@ -585,4 +565,3 @@ class TestZonePolicies:
             assert zone in ZONE_POLICIES, f"Missing policy for {zone.value}"
 
 
-# ── adjust_potential() ───────────────────────────────────────

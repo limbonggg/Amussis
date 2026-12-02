@@ -37,18 +37,14 @@ def detect_phase(history: list[dict], strict_score: float | None) -> str:
     if strict is None:
         strict = _history_strict(history[-1])
 
-    # Check regression: strict dropped from previous scan
     prev = _history_strict(history[-2])
     curr = _history_strict(history[-1])
     if prev is not None and curr is not None and curr < prev - 0.5:
         return "regression"
 
-    # Check stagnation: current strict score stable within ±0.5 for 3+ scans.
     if stable_strict_streak(history) >= 3:
         return "stagnation"
 
-    # Early momentum: scans 2-5 with score rising — check BEFORE score thresholds
-    # so early projects get motivational framing even if score is already high
     if len(history) <= 5:
         first = _history_strict(history[0])
         last = _history_strict(history[-1])
@@ -71,7 +67,6 @@ def detect_milestone(
     strict_score = score_snapshot(state).strict
     stats = coerce_mapping(state.get("stats"))
 
-    # Check T1 clear
     by_tier = coerce_mapping(stats.get("by_tier"))
     t1_open = coerce_mapping(by_tier.get("1")).get("open", 0)
     t2_open = coerce_mapping(by_tier.get("2")).get("open", 0)
@@ -79,15 +74,12 @@ def detect_milestone(
     if len(history) >= 2:
         prev_strict = _history_strict(history[-2])
         if prev_strict is not None and strict_score is not None:
-            # Crossed 90
             if prev_strict < 90 and strict_score >= 90:
                 return "Crossed 90% strict!"
-            # Crossed 80
             if prev_strict < 80 and strict_score >= 80:
                 return "Crossed 80% strict!"
 
     if t1_open == 0 and t2_open == 0:
-        # Check if there were T1/T2 items before
         total_t1 = sum(coerce_mapping(by_tier.get("1")).values())
         total_t2 = sum(coerce_mapping(by_tier.get("2")).values())
         if total_t1 + total_t2 > 0:

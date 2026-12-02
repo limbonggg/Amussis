@@ -1,170 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1584" height="600" viewBox="0 0 1584 600" font-family="'Ubuntu Sans', 'DejaVu Sans', sans-serif" role="img" aria-label="Amussis loop: scan the codebase, compare the score to the target, fix mechanical and subjective issues until the codebase is beautiful">
-  <title>Amussis - scan, plan, fix, rescan</title>
-  <defs>
-    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
-      <circle cx="14" cy="14" r="1.05" fill="#D6CFC0" opacity="0.6"/>
-    </pattern>
-  </defs>
-  <rect width="1584" height="600" fill="#FBF9F4"/>
-  <rect width="1584" height="600" fill="url(#dots)"/>
-  <!-- brand lockup -->
-  <rect x="40" y="21" width="54" height="54" rx="16" fill="#0E7A66"/>
-  <g transform="translate(46 27) scale(0.42)"><path d="M5.39 90.4 L5.39 80.8 L6.57 81.96 C7.22 82.59 7.86 83.21 8 83.33 L8.24 83.54 L12.37 79.28 C14.65 76.94 17.19 74.33 18.02 73.48 L19.53 71.94 L19.96 69.87 C21.97 60.21 24.45 53.94 28.92 47.21 C31.03 44.03 32.72 41.83 36.09 37.87 C43.39 29.31 46.05 24.97 48.46 17.76 C49.47 14.72 50.3 13.41 51.53 12.84 C52.86 12.23 54.67 12.41 55.43 13.22 L55.64 13.45 L55.15 14.1 C52.91 17.05 52.83 21.47 54.88 27.81 C55.45 29.55 55.47 29.28 54.61 31.6 C52.83 36.38 50.48 40.47 47.59 43.79 C46.36 45.21 45.95 45.62 45.79 45.62 C45.65 45.62 42.06 46.76 42.06 46.81 C42.06 46.84 43.19 50.18 43.26 50.35 C43.32 50.49 43.45 50.47 44.45 50.13 C49.53 48.41 55.45 47.22 59.81 47.05 L60.38 47.03 L60.59 48.53 C60.71 49.36 60.9 50.56 61.03 51.19 C61.15 51.83 61.23 52.37 61.21 52.4 C61.18 52.42 60.38 52.59 59.43 52.79 C52.91 54.1 47.35 56.31 43.07 59.32 C39.55 61.79 36.47 65.04 34.1 68.77 C33.06 70.41 31.46 73.38 31.57 73.46 C31.74 73.58 35.04 75.1 35.07 75.07 C35.09 75.04 35.35 74.54 35.64 73.95 C38.29 68.65 42.29 64.24 46.99 61.45 C50.03 59.64 53.4 58.28 57.41 57.27 C59.22 56.81 62 56.26 62.18 56.32 C62.23 56.34 62.47 56.92 62.7 57.6 C63.37 59.61 63.92 60.94 64.04 60.89 C64.1 60.87 64.82 60.56 65.64 60.2 C66.46 59.85 67.23 59.52 67.34 59.48 C67.55 59.4 67.55 59.39 67.13 58.33 C65.52 54.25 64.57 50.09 64.15 45.28 C63.83 41.65 63.54 39.34 63.22 38.02 C63.09 37.51 62.69 36.49 62.15 35.32 C59.52 29.63 58.03 25.44 57.5 22.28 C57.28 20.99 57.27 19 57.49 18.22 C57.7 17.4 58.14 16.58 58.56 16.17 C58.88 15.87 58.96 15.83 59.39 15.85 C60.01 15.88 60.74 16.27 61.13 16.79 C61.51 17.29 62.3 18.94 62.99 20.64 C63.73 22.47 64.74 24.4 66.52 27.38 C69 31.53 70.43 34.31 71.54 37.1 C73.31 41.56 74.45 46.54 74.89 51.73 C74.96 52.47 75.04 53.12 75.08 53.16 C75.16 53.26 78.66 53.04 78.83 52.93 C79.05 52.8 78.45 47.9 77.85 44.9 C76.55 38.33 74.32 32.79 70.21 25.94 C68.05 22.34 67.54 21.37 66.44 18.77 C64.65 14.56 63.42 12.96 61.43 12.27 C60.81 12.05 60.78 12.02 60.71 11.67 C60.59 11.02 60.63 9.02 60.78 8.34 C61.08 6.9 61.93 6.18 62.97 6.46 C63.68 6.65 64.07 7.12 65.59 9.62 C67.61 12.94 69.8 15.62 74.3 20.26 C77.73 23.8 79.36 25.74 80.07 27.13 C80.19 27.35 80.45 28.13 80.65 28.86 C81 30.09 81.54 31.63 82.15 33.11 C82.29 33.45 83.07 35.1 83.88 36.77 C85.46 40.02 86.96 43.35 87.53 44.88 C88.26 46.85 88.86 49.34 89.12 51.49 C89.23 52.39 89.23 52.43 88.83 54.33 C87.89 58.88 87.02 61.87 86.09 63.76 C82.94 70.2 73.99 77.93 63.81 83 C61.46 84.18 59.85 84.87 56.69 86.05 C47.85 89.37 44.62 91.46 38.88 97.62 L37.55 99.04 L38.05 99.52 L38.55 100 L21.97 100 L5.39 100 L5.39 90.4 Z M42.98 99.01 C47.43 94.37 50.02 92.75 57.36 90.03 C61.44 88.52 62.88 87.91 65.59 86.57 C76.78 81.05 86.59 72.25 89.96 64.73 C91.55 61.2 93.37 52.72 94.45 43.89 C94.57 42.92 94.59 46.31 94.6 71.39 L94.61 100 L68.32 100 L42.04 100 L42.98 99.01 Z M5.39 40.38 L5.39 0 L37.27 0.01 C54.81 0.02 68.93 0.06 68.66 0.1 C67.38 0.28 66.42 0.84 65.31 2.04 L64.6 2.82 L63.97 2.66 C62.67 2.33 60.88 2.54 59.74 3.15 C59.46 3.29 58.93 3.72 58.54 4.1 C57.41 5.22 56.87 6.55 56.73 8.62 L56.66 9.5 L56.16 9.22 C55.03 8.61 53.14 8.39 51.67 8.71 C49.28 9.21 47.22 10.98 45.85 13.7 C45.61 14.16 45.1 15.51 44.71 16.68 C44 18.83 43.18 20.86 42.4 22.42 C40.7 25.8 37.98 29.66 33.98 34.36 C30.8 38.09 29.05 40.29 27.24 42.82 C21.74 50.52 18.6 57.74 16.43 67.72 L15.92 70.05 L10.69 75.4 C7.82 78.34 5.45 80.75 5.43 80.75 C5.41 80.75 5.39 62.58 5.39 40.38 Z M53.31 42.84 C54.69 40.79 56.25 37.87 57.18 35.64 C57.47 34.94 57.65 34.66 57.65 34.93 C57.65 34.98 58.04 35.83 58.51 36.83 C59.21 38.29 59.4 38.81 59.53 39.51 C59.68 40.29 60.06 43.05 60.02 43.08 C60.02 43.09 59.17 43.17 58.13 43.25 C56.49 43.39 53.41 43.79 52.76 43.96 C52.56 44 52.65 43.84 53.31 42.84 Z M90.29 41.45 C90.11 41.02 89.35 39.41 88.61 37.87 C85.79 32 85.33 30.89 84.3 27.43 C83.86 25.96 83.44 25.1 82.46 23.73 C81.12 21.85 79.78 20.33 76.47 16.94 C73.03 13.42 70.69 10.54 69.11 7.9 C68.79 7.35 68.3 6.59 68.04 6.19 L67.56 5.48 L68.1 4.91 C68.77 4.21 69.35 3.9 69.87 3.97 C70.68 4.08 71.11 4.4 73.03 6.35 C74.05 7.38 74.88 8.25 74.88 8.28 C74.88 8.31 77.76 11.1 81.27 14.47 C84.79 17.85 87.92 20.92 88.24 21.3 C90.08 23.53 91.23 26.1 91.39 28.37 C91.46 29.26 91.3 34.84 91.15 37.11 C90.99 39.44 90.74 42.11 90.68 42.17 C90.64 42.21 90.47 41.89 90.29 41.45 Z M94.41 24.18 C94.03 23 92.64 20.56 91.58 19.2 C90.68 18.04 90.01 17.38 84.26 11.87 C77.51 5.4 76.15 4.12 75.02 3.11 C72.81 1.15 71.42 0.3 70.08 0.1 C69.78 0.06 75.01 0.02 82.07 0.01 L94.61 0 L94.61 12.27 C94.61 19.02 94.59 24.54 94.57 24.54 C94.55 24.54 94.48 24.38 94.41 24.18 Z" fill="#FBF9F4"/></g>
-  <text x="114" y="63" font-size="30" font-weight="700" fill="#16231F" letter-spacing="-0.6">Amussis</text>
-  <path d="M244 40 L244 72" stroke="#E6E0D2" stroke-width="1.4"/>
-  <text x="260" y="60" font-size="14.5" font-weight="400" fill="#5C6862">an agent harness to make your codebase</text>
-  <path d="M576 58 L1302 58" stroke="#E6E0D2" stroke-width="1.2"/>
-  <rect x="1304" y="39" width="240" height="28" rx="14" fill="#E2F1EC"/>
-  <text x="1530" y="56" font-size="10.5" font-weight="600" fill="#0B5F50" text-anchor="end" letter-spacing="1.2">SCAN &#183; PLAN &#183; FIX &#183; RESCAN</text>
-  <text x="1544" y="84" font-size="11.5" font-weight="400" fill="#7A857E" text-anchor="end">the score is the north-star</text>
-  <path d="M40 100 L1544 100" stroke="#E6E0D2" stroke-width="1.2"/>
-  <!-- scan -->
-  <g>
-    <rect x="40" y="238" width="260" height="96" rx="14" fill="#16231F" opacity="0.05"/>
-    <rect x="40" y="236" width="260" height="96" rx="14" fill="#E2F1EC" stroke="#0E7A66" stroke-opacity="0.45" stroke-width="1.4"/>
-    <rect x="56" y="267.0" width="34" height="34" rx="10.2" fill="#0E7A66" opacity="0.13"/>
-    <g transform="translate(62.80 273.80) scale(0.8500)" fill="none" stroke="#0E7A66" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="10.5" cy="10.5" r="6.2"/>
-      <path d="M15.2 15.2 L20.6 20.6"/>
-    </g>
-  <text x="102" y="282" font-size="21" font-weight="700" fill="#16231F">Scan Codebase</text>
-  <text x="102" y="304" font-size="13" font-weight="400" fill="#5C6862">generate the score</text>
-  </g>
-  <text x="40" y="224" font-size="9.5" font-weight="700" fill="#0E7A66" letter-spacing="1.8">START</text>
-  <!-- mechanical -->
-  <g>
-    <rect x="540" y="150" width="300" height="96" rx="14" fill="#16231F" opacity="0.05"/>
-    <rect x="540" y="148" width="300" height="96" rx="14" fill="#F0ECFA" stroke="#6E5AA6" stroke-opacity="0.45" stroke-width="1.4"/>
-    <rect x="556" y="179.0" width="34" height="34" rx="10.2" fill="#6E5AA6" opacity="0.13"/>
-    <g transform="translate(562.80 185.80) scale(0.8500)" fill="none" stroke="#6E5AA6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="12" cy="12" r="6.1"/>
-      <circle cx="12" cy="12" r="2.3"/>
-      <path d="M20.00 12.00 L22.40 12.00"/>
-      <path d="M17.66 17.66 L19.35 19.35"/>
-      <path d="M12.00 20.00 L12.00 22.40"/>
-      <path d="M6.34 17.66 L4.65 19.35"/>
-      <path d="M4.00 12.00 L1.60 12.00"/>
-      <path d="M6.34 6.34 L4.65 4.65"/>
-      <path d="M12.00 4.00 L12.00 1.60"/>
-      <path d="M17.66 6.34 L19.35 4.65"/>
-    </g>
-  <text x="602" y="194" font-size="21" font-weight="700" fill="#16231F">Mechanical Issues</text>
-  <text x="602" y="216" font-size="13" font-weight="400" fill="#5C6862">duplication, smells, dead code</text>
-  </g>
-  <!-- subjective -->
-  <g>
-    <rect x="540" y="326" width="300" height="96" rx="14" fill="#16231F" opacity="0.05"/>
-    <rect x="540" y="324" width="300" height="96" rx="14" fill="#FBEBEF" stroke="#B8586C" stroke-opacity="0.45" stroke-width="1.4"/>
-    <rect x="556" y="355.0" width="34" height="34" rx="10.2" fill="#B8586C" opacity="0.13"/>
-    <g transform="translate(562.80 361.80) scale(0.8500)" fill="none" stroke="#B8586C" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M2.9 12 C 6.6 6.3 17.4 6.3 21.1 12 C 17.4 17.7 6.6 17.7 2.9 12 Z"/>
-      <circle cx="12" cy="12" r="2.5"/>
-    </g>
-  <text x="602" y="370" font-size="21" font-weight="700" fill="#16231F">Subjective Analysis</text>
-  <text x="602" y="392" font-size="13" font-weight="400" fill="#5C6862">sub-agent review</text>
-  </g>
-  <!-- beautiful -->
-  <rect x="296" y="464" width="240" height="88" rx="14" fill="#16231F" opacity="0.05"/>
-  <rect x="296" y="462" width="240" height="88" rx="14" fill="#E6F5EA" stroke="#2E8A5B" stroke-opacity="0.55" stroke-width="1.6"/>
-  <rect x="312" y="491" width="30" height="30" rx="9" fill="#2E8A5B" opacity="0.14"/>
-    <g transform="translate(318.50 497.50) scale(0.7083)" fill="none" stroke="#2E8A5B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M12 2.4 C 12.9 8.0 16.0 11.1 21.6 12 C 16.0 12.9 12.9 16.0 12 21.6 C 11.1 16.0 8.0 12.9 2.4 12 C 8.0 11.1 11.1 8.0 12 2.4 Z" fill="#2E8A5B" stroke="none"/>
-    </g>
-  <text x="352" y="512" font-size="18" font-weight="700" fill="#16231F">Beautiful Codebase</text>
-  <!-- decision -->
-  <path d="M324 284 L396 226 L468 284 L396 342 Z" fill="#ECEEFA" stroke="#46579C" stroke-opacity="0.5" stroke-width="1.5" stroke-linejoin="round"/>
-  <text x="396" y="279" font-size="19" font-weight="700" fill="#16231F" text-anchor="middle">Target</text>
-  <text x="396" y="303" font-size="19" font-weight="700" fill="#16231F" text-anchor="middle">Score?</text>
-  <!-- fix loop -->
-  <rect x="878" y="124" width="666" height="298" rx="18" fill="#F7FBF9"/>
-  <rect x="878" y="124" width="666" height="298" rx="18" fill="none" stroke="#0E7A66" stroke-opacity="0.55" stroke-width="1.8" stroke-dasharray="9 7"/>
-  <text x="902" y="154" font-size="12" font-weight="700" fill="#0E7A66" letter-spacing="2.2">FIX LOOP</text>
-  <text x="1520" y="154" font-size="11.5" font-weight="400" fill="#5C6862" text-anchor="end">repeat until the score clears your target</text>
-  <g>
-    <rect x="902" y="176" width="186" height="190" rx="13" fill="#FFF4E0" stroke="#B5811F" stroke-opacity="0.5" stroke-width="1.3"/>
-    <rect x="973" y="212" width="44" height="44" rx="14" fill="#B5811F" opacity="0.14"/>
-    <g transform="translate(983.00 222.00) scale(1.0000)" fill="none" stroke="#B5811F" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="5.9" cy="7" r="1.25" fill="#B5811F" stroke="none"/>
-      <circle cx="5.9" cy="12" r="1.25" fill="#B5811F" stroke="none"/>
-      <circle cx="5.9" cy="17" r="1.25" fill="#B5811F" stroke="none"/>
-      <path d="M10.4 7 H19"/><path d="M10.4 12 H19"/><path d="M10.4 17 H14.8"/>
-    </g>
-  <text x="995" y="288" font-size="10.5" font-weight="700" fill="#B5811F" text-anchor="middle" letter-spacing="1.6">4a</text>
-  <text x="995" y="318" font-size="19" font-weight="700" fill="#16231F" text-anchor="middle">Make Plan</text>
-  <text x="995" y="341" font-size="12" font-weight="400" fill="#6E5C3E" text-anchor="middle">prioritise issues</text>
-  </g>
-  <g>
-    <rect x="1118" y="176" width="186" height="190" rx="13" fill="#FFF4E0" stroke="#B5811F" stroke-opacity="0.5" stroke-width="1.3"/>
-    <rect x="1189" y="212" width="44" height="44" rx="14" fill="#B5811F" opacity="0.14"/>
-    <g transform="translate(1199.00 222.00) scale(1.0000)" fill="none" stroke="#B5811F" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M8.5 7.6 L3.7 12 L8.5 16.4"/>
-      <path d="M15.5 7.6 L20.3 12 L15.5 16.4"/>
-      <path d="M13.6 5.6 L10.4 18.4"/>
-    </g>
-  <text x="1211" y="288" font-size="10.5" font-weight="700" fill="#B5811F" text-anchor="middle" letter-spacing="1.6">4b</text>
-  <text x="1211" y="318" font-size="19" font-weight="700" fill="#16231F" text-anchor="middle">Fix Issue</text>
-  <text x="1211" y="341" font-size="12" font-weight="400" fill="#6E5C3E" text-anchor="middle">apply fix</text>
-  </g>
-  <g>
-    <rect x="1334" y="176" width="186" height="190" rx="13" fill="#FEF8DE" stroke="#9C7C12" stroke-opacity="0.5" stroke-width="1.3"/>
-    <rect x="1405" y="212" width="44" height="44" rx="14" fill="#9C7C12" opacity="0.14"/>
-    <g transform="translate(1415.00 222.00) scale(1.0000)" fill="none" stroke="#9C7C12" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="5"/>
-      <path d="M8 12.2 L10.9 15.1 L16.3 9.3"/>
-    </g>
-  <text x="1427" y="288" font-size="10.5" font-weight="700" fill="#9C7C12" text-anchor="middle" letter-spacing="1.6">4c</text>
-  <text x="1427" y="318" font-size="19" font-weight="700" fill="#16231F" text-anchor="middle">Update Plan</text>
-  <text x="1427" y="341" font-size="12" font-weight="400" fill="#6E5C3E" text-anchor="middle">re-assess remaining</text>
-  </g>
-  <g fill="none" stroke="#16231F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M1088 274 L1116 274"/>
-    <path d="M1109.0 269.9 L1118 274 L1109.0 278.1"/>
-  </g>
-  <g fill="none" stroke="#16231F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M1304 274 L1332 274"/>
-    <path d="M1325.0 269.9 L1334 274 L1325.0 278.1"/>
-  </g>
-  <g fill="none" stroke="#2E8A5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85">
-    <path d="M1427 366 L1427 382 Q1427 392 1417 392 L1221 392 Q1211 392 1211 382 L1211 370"/>
-    <path d="M1214.9 374.5 L1211 366 L1207.1 374.5"/>
-  </g>
-  <text x="1319" y="411" font-size="10" font-weight="700" fill="#26784F" text-anchor="middle" letter-spacing="1.6">MORE FIXES</text>
-  <text x="1211" y="470" font-size="11.5" font-weight="400" fill="#7A857E" text-anchor="middle" letter-spacing="0.2">state persists across scans, so each pass starts where the last one stopped</text>
-  <!-- flow -->
-  <g fill="none" stroke="#16231F" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M300 284 L322 284"/>
-    <path d="M315.0 279.9 L324 284 L315.0 288.1"/>
-  </g>
-  <g fill="none" stroke="#16231F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M468 284 L480 284 Q492 284 492 272 L492 208 Q492 196 504 196 L536 196"/>
-    <path d="M531.0 200.1 L540 196 L531.0 191.9"/>
-    <path d="M468 284 L480 284 Q492 284 492 296 L492 360 Q492 372 504 372 L536 372"/>
-    <path d="M531.0 376.1 L540 372 L531.0 367.9"/>
-  </g>
-  <text x="470" y="276" font-size="10.5" font-weight="700" fill="#A9543C" letter-spacing="1.0">NO</text>
-  <g fill="none" stroke="#2E8A5B" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M396 342 L396 460"/>
-    <path d="M391.9 453.0 L396 462 L400.1 453.0"/>
-  </g>
-  <text x="406" y="404" font-size="10.5" font-weight="700" fill="#2E8A5B" letter-spacing="1.0">YES</text>
-  <g fill="none" stroke="#16231F" stroke-width="1.5" stroke-dasharray="3 4" opacity="0.5" stroke-linecap="round">
-    <path d="M690 246 L690 312"/>
-    <path d="M686.3 314.0 L690 322 L693.7 314.0"/>
-  </g>
-  <text x="700" y="292" font-size="10.5" font-weight="400" fill="#7A857E" font-style="italic">informs</text>
-  <g fill="none" stroke="#16231F" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M840 196 L876 196"/>
-    <path d="M869.0 191.9 L878 196 L869.0 200.1"/>
-  </g>
-  <g fill="none" stroke="#16231F" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M840 372 L876 372"/>
-    <path d="M869.0 367.9 L878 372 L869.0 376.1"/>
-  </g>
-  <!-- rescan -->
-  <circle cx="1470" cy="422" r="3.4" fill="#0E7A66" opacity="0.85"/>
-  <g fill="none" stroke="#0E7A66" stroke-width="2.2" stroke-dasharray="8 7" opacity="0.75" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M1470 422 L1470 552 Q1470 570 1452 570 L188 570 Q170 570 170 552 L170 340"/>
-    <path d="M174.6 342.0 L170 332 L165.4 342.0"/>
-  </g>
-  <text x="184" y="558" font-size="9.5" font-weight="700" fill="#0E7A66" letter-spacing="1.8">RESCAN</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="960" viewBox="0 0 1600 960" font-family="'Ubuntu Sans', 'DejaVu Sans', sans-serif" role="img" aria-label="Amussis loop: scan a codebase, assess against the target, fix mechanical and subjective issues, and rescan to verify every fix">
+<title>Amussis — the honest loop</title><defs>
+
+<pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="1" fill="#D6CFC0" opacity=".55"/></pattern>
+<marker id="arrow-ink" markerWidth="10" markerHeight="10" refX="8.5" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L10 5 L0 10 z" fill="#16231F"/></marker>
+<marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8.5" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L10 5 L0 10 z" fill="#2E8A5B"/></marker>
+<marker id="arrow-teal" markerWidth="10" markerHeight="10" refX="8.5" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L10 5 L0 10 z" fill="#0E7A66"/></marker>
+</defs>
+<rect width="1600" height="960" fill="#FBF9F4"/><rect width="1600" height="960" fill="url(#grid)"/>
+<g transform="translate(70 62) scale(.17)"><defs><clipPath id="aperture"><circle cx="0" cy="0" r="132.5"/></clipPath></defs><g><rect x="0" y="-83.0" width="108" height="24" rx="5.0" fill="#7A857E"/><rect x="123" y="-82.0" width="55" height="22" rx="5.0" fill="#7A857E"/><rect x="14" y="4.5" width="143" height="25" rx="5.0" fill="#7A857E"/><rect x="174" y="7.5" width="22" height="19" rx="5.0" fill="#7A857E"/><rect x="2" y="91.0" width="132" height="28" rx="5.0" fill="#7A857E"/><rect x="148" y="97.0" width="43" height="16" rx="5.0" fill="#7A857E"/><g clip-path="url(#aperture)"><rect x="48" y="-90" width="256" height="38" rx="6" fill="#0E7A66"/><rect x="48" y="-2" width="256" height="38" rx="6" fill="#0E7A66"/><rect x="48" y="86" width="256" height="38" rx="6" fill="#0E7A66"/></g><circle cx="0" cy="0" r="154" fill="none" stroke="#0B5F50" stroke-width="37"/><path d="M130.1 130.1 L168.3 168.3" fill="none" stroke="#0B5F50" stroke-width="37" stroke-linecap="round"/></g></g>
+<text x="160" y="68" font-size="40" font-weight="700" fill="#16231F" text-anchor="start">Amussis</text>
+<text x="324" y="66" font-size="16" font-weight="700" fill="#0B5F50" text-anchor="start" letter-spacing="1.7">THE HONEST LOOP</text>
+<text x="160" y="97" font-size="21" font-weight="400" fill="#5C6862" text-anchor="start">state persists across scans — every pass resumes where the last stopped</text>
+<rect x="1164" y="34" width="372" height="52" rx="26" fill="#E2F1EC"/>
+<text x="1350" y="69" font-size="21" font-weight="700" fill="#0B5F50" text-anchor="middle" letter-spacing="1.3">SCAN · PLAN · FIX · RESCAN</text>
+<text x="1536" y="104" font-size="21" font-weight="400" fill="#5C6862" text-anchor="end">the score is the north-star</text>
+<path d="M64 136 H1536" stroke="#E6E0D2" stroke-width="2"/>
+<rect x="80" y="214" width="320" height="210" rx="20" fill="#FFFEFB" stroke="#94BEB1" stroke-width="2"/>
+<circle cx="120" cy="254" r="19" fill="#0E7A66"/>
+<text x="120" y="262" font-size="24" font-weight="700" fill="#FFFEFB" text-anchor="middle">01</text>
+<text x="160" y="250" font-size="18" font-weight="700" fill="#0E7A66" text-anchor="start" letter-spacing="1.4">SCAN</text>
+<g transform="translate(181 278)"><circle cx="16" cy="16" r="11" fill="none" stroke="#0E7A66" stroke-width="4"/><path d="M24 24 L34 34" stroke="#0E7A66" stroke-width="4" stroke-linecap="round"/></g>
+<rect x="240" y="280" width="160" height="10" rx="5" fill="#D5E8E1"/>
+<rect x="244" y="306" width="130" height="10" rx="5" fill="#D5E8E1"/>
+<rect x="240" y="332" width="110" height="10" rx="5" fill="#D5E8E1"/>
+<text x="108" y="385" font-size="34" font-weight="700" fill="#16231F" text-anchor="start">Scan Codebase</text>
+<path d="M580 214 L680 319 L580 424 L480 319 Z" fill="#EEEAF5" stroke="#B8AFC6" stroke-width="2"/>
+<text x="580" y="307" font-size="30" font-weight="700" fill="#16231F" text-anchor="middle">Target</text>
+<text x="580" y="345" font-size="30" font-weight="700" fill="#16231F" text-anchor="middle">Score?</text>
+<circle cx="580" cy="175" r="18" fill="#0B5F50"/>
+<text x="580" y="183" font-size="24" font-weight="700" fill="#FFFEFB" text-anchor="middle">02</text>
+<path d="M406 319 H467" fill="none" stroke="#16231F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<text x="437" y="298" font-size="18" font-weight="700" fill="#5C6862" text-anchor="middle" letter-spacing="1">START</text>
+<path d="M580 424 V490" fill="none" stroke="#2E8A5B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-green)"/>
+<text x="598" y="454" font-size="20" font-weight="700" fill="#2E8A5B" text-anchor="start">YES</text>
+<rect x="410" y="504" width="340" height="176" rx="20" fill="#E2F1EC" stroke="#5AAE9A" stroke-width="2"/>
+<text x="580" y="564" font-size="32" font-weight="700" fill="#0B5F50" text-anchor="middle">Beautiful</text>
+<text x="580" y="606" font-size="32" font-weight="700" fill="#0B5F50" text-anchor="middle">Codebase</text>
+<text x="580" y="650" font-size="21" font-weight="400" fill="#5C6862" text-anchor="middle">when the target is reached</text>
+<text x="850" y="185" font-size="20" font-weight="700" fill="#0B5F50" text-anchor="start" letter-spacing="1.5">SEE BOTH KINDS OF DEBT</text>
+<rect x="820" y="208" width="330" height="216" rx="16" fill="#FFFEFB" stroke="#D9C4A0" stroke-width="1.6"/>
+<circle cx="852" cy="240" r="19" fill="#9A6A12"/>
+<text x="852" y="248" font-size="24" font-weight="700" fill="#FFFEFB" text-anchor="middle">03</text>
+<g transform="translate(852 266)" fill="#9A6A12"><rect width="17" height="17" rx="3"/><rect x="22" y="9" width="22" height="12" rx="2"/><rect y="25" width="28" height="10" rx="2"/></g>
+<text x="846" y="332" font-size="30" font-weight="700" fill="#16231F" text-anchor="start">Mechanical</text>
+<text x="846" y="363" font-size="30" font-weight="700" fill="#16231F" text-anchor="start">Issues</text>
+<text x="846" y="398" font-size="21" font-weight="400" fill="#5C6862" text-anchor="start">duplication, smells, dead code</text>
+<rect x="1220" y="208" width="316" height="216" rx="16" fill="#FFFEFB" stroke="#DDBBAC" stroke-width="1.6"/>
+<circle cx="1255" cy="241" r="20" fill="#A9543C"/>
+<text x="1255" y="249" font-size="20" font-weight="700" fill="#FFFEFB" text-anchor="middle">03b</text>
+<g transform="translate(1240 267)"><path d="M0 18 C10 0 32 0 42 18 C32 36 10 36 0 18Z" fill="none" stroke="#A9543C" stroke-width="3"/><circle cx="21" cy="18" r="6" fill="#A9543C"/></g>
+<text x="1246" y="332" font-size="30" font-weight="700" fill="#16231F" text-anchor="start">Subjective</text>
+<text x="1246" y="363" font-size="30" font-weight="700" fill="#16231F" text-anchor="start">Analysis</text>
+<text x="1246" y="398" font-size="21" font-weight="400" fill="#5C6862" text-anchor="start">sub-agent review</text>
+<path d="M684 312 H815" fill="none" stroke="#A9543C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<path d="M750 312 V166 H1378 V198" fill="none" stroke="#A9543C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<text x="718" y="284" font-size="26" font-weight="700" fill="#A9543C" text-anchor="middle">NO</text>
+<path d="M1160 300 H1208" fill="none" stroke="#5C6862" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 6" marker-end="url(#arrow-ink)"/>
+<text x="1184" y="287" font-size="22" font-weight="500" fill="#16231F" text-anchor="middle" font-style="italic">informs</text>
+<path d="M970 432 V478 H808 V622 H850" fill="none" stroke="#16231F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<path d="M1378 432 V458 H776 V622 H850" fill="none" stroke="#16231F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<rect x="820" y="524" width="716" height="286" rx="22" fill="#FAF6E9" stroke="#9AAE8D" stroke-width="2"/>
+<rect x="842" y="505" width="144" height="38" rx="19" fill="#0E7A66"/>
+<text x="914" y="531" font-size="18" font-weight="700" fill="#FFFEFB" text-anchor="middle" letter-spacing="1.5">FIX LOOP</text>
+<text x="1014" y="533" font-size="22" font-weight="500" fill="#46534D" text-anchor="start">repeat until the score clears your target</text>
+<rect x="858" y="590" width="200" height="156" rx="16" fill="#FFFEFB" stroke="#DDD6C3" stroke-width="1.5"/>
+<text x="878" y="626" font-size="20" font-weight="700" fill="#9A6A12" text-anchor="start">4a</text>
+<text x="878" y="669" font-size="25" font-weight="700" fill="#16231F" text-anchor="start">Make Plan</text>
+<text x="878" y="708" font-size="22" font-weight="500" fill="#4A5751" text-anchor="start">prioritise issues</text>
+<path d="M1068 668 H1083" fill="none" stroke="#16231F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<rect x="1092" y="590" width="200" height="156" rx="16" fill="#FFFEFB" stroke="#DDD6C3" stroke-width="1.5"/>
+<text x="1112" y="626" font-size="20" font-weight="700" fill="#9A6A12" text-anchor="start">4b</text>
+<text x="1112" y="669" font-size="25" font-weight="700" fill="#16231F" text-anchor="start">Fix Issue</text>
+<text x="1112" y="708" font-size="22" font-weight="500" fill="#4A5751" text-anchor="start">apply fix</text>
+<path d="M1302 668 H1317" fill="none" stroke="#16231F" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ink)"/>
+<rect x="1326" y="590" width="200" height="156" rx="16" fill="#FFFEFB" stroke="#DDD6C3" stroke-width="1.5"/>
+<text x="1346" y="626" font-size="20" font-weight="700" fill="#9A6A12" text-anchor="start">4c</text>
+<text x="1346" y="669" font-size="25" font-weight="700" fill="#16231F" text-anchor="start">Update Plan</text>
+<text x="1346" y="708" font-size="22" font-weight="500" fill="#4A5751" text-anchor="start">re-assess remaining</text>
+<path d="M1430 756 V781 H1192 V753" fill="none" stroke="#0E7A66" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+<text x="1175" y="803" font-size="23" font-weight="700" fill="#0E7A66" text-anchor="middle" letter-spacing="1">MORE FIXES</text>
+<path d="M1536 770 V855" fill="none" stroke="#0E7A66" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1536 855 V870 H160 V432" fill="none" stroke="#0E7A66" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="10 10" marker-end="url(#arrow-teal)"/>
+<text x="735" y="908" font-size="24" font-weight="700" fill="#0E7A66" text-anchor="middle">RESCAN — verifies every fix and refreshes the score</text>
 </svg>

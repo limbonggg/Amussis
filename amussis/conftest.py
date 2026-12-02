@@ -21,13 +21,6 @@ from amussis.tests._hermetic_state import (
     set_guard_active,
 )
 
-#: Environment variables that let a developer's own setup reach into the suite.
-#:
-#: ``AMUSSIS_TRUST_PLUGINS`` is the dangerous one: four test modules call
-#: ``load_all()`` at module scope, which runs during **collection** -- before any
-#: fixture body -- and that variable makes plugin discovery execute
-#: ``<project root>/.amussis/plugins/*.py``.  The others re-root paths or read
-#: the developer's real operator config.
 _HOSTILE_ENV = (
     "AMUSSIS_TRUST_PLUGINS",
     "AMUSSIS_ROOT",
@@ -49,9 +42,6 @@ def pytest_configure(config: pytest.Config) -> None:
     global _SESSION_SANDBOX
     for name in _HOSTILE_ENV:
         os.environ.pop(name, None)
-    # Popping the env var is not enough: ``trust.py`` caches the decision in
-    # ``_RUNTIME_TRUST_ALL``, which ``--trust-plugins`` / ``set_runtime_trust``
-    # can arm in this process before the hook runs.
     reset_runtime_trust()
     _SESSION_SANDBOX = Path(tempfile.mkdtemp(prefix="amussis-collection-"))
     os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(
@@ -84,10 +74,6 @@ def isolated_operator_config(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "operator-config.json"))
     monkeypatch.delenv("AMUSSIS_TRUST_PLUGINS", raising=False)
     monkeypatch.delenv("AMUSSIS_LOG_LEVEL", raising=False)
-    # AMUSSIS_ROOT re-roots every path resolution (rel(), resolve_scan_file(),
-    # get_project_root()), so a developer who exported it -- which the CLI itself
-    # tells them to do -- would see every tmp_path file filtered out as
-    # out-of-tree. Measured: 58 failures across 23 modules with it set.
     monkeypatch.delenv("AMUSSIS_ROOT", raising=False)
     reset_runtime_trust()
     yield
@@ -118,10 +104,6 @@ def isolated_state_directory(tmp_path: Path, request):
     try:
         yield activate_state_sandbox(tmp_path)
     finally:
-        # Stay armed between tests.  Teardown and the next test's setup run
-        # outside any test body, but they are still inside the session, and a
-        # write there corrupts the checkout exactly as much.  Only
-        # ``pytest_unconfigure`` disarms the guard.
         set_guard_active(True, test_id="<between tests>")
         deactivate_state_sandbox()
 

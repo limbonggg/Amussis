@@ -21,11 +21,7 @@ from ._orphaned.nuxt import (
 
 _DUNDER_ALL_RE = re.compile(r"^__all__\s*[:=]", re.MULTILINE)
 
-# ---------------------------------------------------------------------------
-# Next.js App Router convention files
-# ---------------------------------------------------------------------------
 
-# Files that are entry points when inside an app/ directory
 _NEXTJS_APP_DIR_CONVENTIONS: set[str] = {
     "page",
     "layout",
@@ -44,7 +40,6 @@ _NEXTJS_APP_DIR_CONVENTIONS: set[str] = {
     "apple-icon",
 }
 
-# Files that are entry points at the project root (or src/)
 _NEXTJS_ROOT_CONVENTIONS: set[str] = {
     "middleware",
     "proxy",
@@ -54,7 +49,6 @@ _NEXTJS_ROOT_CONVENTIONS: set[str] = {
 
 _NEXTJS_EXTENSIONS: set[str] = {".ts", ".tsx", ".js", ".jsx"}
 
-# Statamic's ExtensionServiceProvider autoloads these application folders.
 _STATAMIC_EXTENSION_DIRECTORIES = {
     "Actions",
     "Dictionaries",
@@ -91,15 +85,8 @@ def _is_statamic_convention_entry(rel_path: str) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# React Router / Remix convention files
-# ---------------------------------------------------------------------------
-
-# Everything under app/routes/ is a route module, loaded by the framework's
-# file-based router and imported by nothing.
 _REACT_ROUTER_ROUTE_DIRS: tuple[str, ...] = ("routes",)
 
-# Framework entry points that sit beside the routes directory.
 _REACT_ROUTER_CONVENTIONS: set[str] = {
     "root",
     "entry.client",
@@ -150,14 +137,10 @@ def _is_react_router_convention_entry(rel_path: str) -> bool:
 
     parts = p.parts
 
-    # Any file beneath an app/routes/ (or src/routes/) directory.
     for routes_dir in _REACT_ROUTER_ROUTE_DIRS:
         if routes_dir in parts[:-1]:
             return True
 
-    # root.jsx, entry.client.jsx, entry.server.jsx beside the routes directory.
-    # `.stem` only strips the last suffix, so entry.client.jsx stems to
-    # "entry.client", which is exactly what is being matched.
     if p.stem in _REACT_ROUTER_CONVENTIONS and len(parts) <= 3:
         return True
 
@@ -207,15 +190,12 @@ def _is_nextjs_convention_entry(rel_path: str) -> bool:
     stem = p.stem
     parts = p.parts
 
-    # Root-level conventions: middleware.ts, instrumentation.ts, etc.
-    # These can live at the project root or inside src/
     if stem in _NEXTJS_ROOT_CONVENTIONS and (
         len(parts) == 1 or (len(parts) == 2 and parts[0] == "src")
     ):
         return True
 
     app_depth = 1 if parts[:1] == ("app",) else 2 if parts[:2] == ("src", "app") else 0
-    # Next excludes private folders from routing, including their convention files.
     return bool(
         stem in _NEXTJS_APP_DIR_CONVENTIONS
         and app_depth
@@ -281,8 +261,6 @@ def detect_orphaned_files(
     dynamic_import_finder = resolved_options.dynamic_import_finder
     alias_resolver = resolved_options.alias_resolver
 
-    # Framework convention detection. Resolve Next.js ownership per file so
-    # monorepos and subtree scans only honour the owning package's config.
     detect_frameworks = resolved_options.detect_frameworks
     nextjs_roots: dict[Path, Path | None] = {}
     is_nuxt = detect_frameworks and detect_nuxt_project(path)
@@ -300,9 +278,6 @@ def detect_orphaned_files(
         if entry["importer_count"] > 0 or entry.get("is_entry_point") is True:
             continue
 
-        # Graphs may carry nodes that are not scored source files (e.g. Razor
-        # or cshtml views linked into the C# graph for edge resolution). Only
-        # files in the scanned extension set are orphan candidates.
         if not any(filepath.endswith(ext) for ext in extensions):
             continue
 
@@ -360,7 +335,4 @@ def detect_orphaned_files(
             }
         )
 
-    # ``-loc`` alone is not total: equal-sized orphans tie and the tie fell
-    # back to graph insertion order. Break it on the path so the order does not
-    # depend on how the graph was built.
     return sorted(entries, key=lambda e: (-e["loc"], e["file"])), total_files

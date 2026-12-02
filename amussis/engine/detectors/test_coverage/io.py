@@ -54,10 +54,6 @@ class CoverageReadLoss:
         return round(max(read, 0) / len(self.attempted), 2)
 
 
-#: The ledger of the innermost active :func:`track_coverage_read_loss` scope.
-#: A context variable, not a module global: a process that scans several
-#: languages in sequence (the ``--by-language`` sweep) must not mix one
-#: language's read failures into another's ledger.
 _ACTIVE_READ_LOSS: ContextVar[CoverageReadLoss | None] = ContextVar(
     "amussis_coverage_read_loss", default=None
 )
@@ -89,19 +85,10 @@ def _warn_read_failure_once(context: str, filepath: str, error_kind: str) -> Non
     )
 
 
-#: The pass-scoped read store for one ``detect_test_coverage`` pass.
-#: A context variable, not a module global: it exists only while a detector
-#: pass is running, so sequential passes (the ``--by-language`` sweep) and
-#: nested passes never see each other's content, and call sites outside a
-#: detector pass keep live reads.
 _ACTIVE_READ_STORE: ContextVar[dict[str, CoverageFileReadResult] | None] = ContextVar(
     "amussis_coverage_read_store", default=None
 )
 
-#: One stable reader per context for the active pass. Reader-keyed caches in
-#: language hooks (GDScript class index, C++ symbol caches) need the *same*
-#: reader object across every detector call site of a pass to hit, so the
-#: registry — not each ``pass_reader`` call — owns reader identity.
 _ACTIVE_PASS_READERS: ContextVar[dict[str, Callable[[str], str | None]] | None] = (
     ContextVar("amussis_coverage_pass_readers", default=None)
 )

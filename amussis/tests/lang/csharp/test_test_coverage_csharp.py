@@ -65,7 +65,7 @@ def test_source_import_supplement_uses_explicit_types_only():
         "global using static Demo.Tools.TextHelpers;",
     ])
 
-    assert parse_test_import_specs(content) == ["Demo.Tools.MathHelpers", "Demo.Tools.TextHelpers"]
+    assert parse_test_import_specs(content, "") == ["Demo.Tools.MathHelpers", "Demo.Tools.TextHelpers"]
 
 
 def test_static_import_supplement_resolves_declaration_not_filename(tmp_path):

@@ -54,7 +54,7 @@ from .orchestrator_codex_pipeline_execution import (
 )
 from .orchestrator_common import STAGES, run_stamp
 from .stage_prompts import build_stage_prompt
-from .stage_runner_override import (  # re-exported for backwards compat
+from .stage_runner_override import (
     active_runner_name,
     active_stage_runner,  # noqa: F401
     clear_stage_runner_override,  # noqa: F401
@@ -65,11 +65,6 @@ from amussis.base.coercions import coerce_mapping
 
 _STAGE_HANDLERS: dict[str, StageHandler] = DEFAULT_STAGE_HANDLERS
 
-# Module-level override for the per-stage runner. The default (``None``)
-# means "use the codex stage runner". The wrapper helpers in
-# :mod:`rovodev_pipeline` swap this for the rovodev stage runner during
-# the lifetime of one ``run_codex_pipeline`` call so that the existing
-# pipeline can drive any subprocess backend without further refactoring.
 _analyze_reflect_issue_accounting = analyze_reflect_issue_accounting
 _validate_reflect_issue_accounting = validate_and_report_reflect_accounting
 
@@ -108,7 +103,6 @@ def _load_prior_reports_from_plan(plan: dict) -> dict[str, str]:
 def _read_stage_output(output_file: Path) -> str:
     """Compatibility helper for tests; internal flow uses direct imports."""
     return read_stage_output_impl(output_file)
-
 
 
 def _write_amussis_cli_helper(
@@ -365,8 +359,6 @@ def run_codex_pipeline(
     repo_root = get_project_root()
     runtime = resolved_services.command_runtime(args)
     state = runtime.state
-    # Auto-start writes the document loaded here, so the load and its saves are
-    # one critical section; the reload below then sees what it wrote.
     with plan_lock_scope(resolved_services):
         plan = resolved_services.load_plan()
         start_outcome = ensure_triage_started(

@@ -23,7 +23,6 @@ V7_SCHEMA_VERSION = 7
 V8_SCHEMA_VERSION = 8
 
 
-
 def migrate_deferred_to_skipped(plan: dict[str, Any]) -> None:
     """Migrate legacy deferred IDs into structured skip entries."""
     deferred: list[str] = plan["deferred"]
@@ -86,7 +85,6 @@ def migrate_epics_to_clusters(plan: dict[str, Any]) -> None:
 
 def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
     """Migrate v5 -> v6 unified queue IDs and plan gate."""
-    # cycle-break: schema/version_upgrades.py -> constants
     from amussis.engine._plan.constants import (
         TRIAGE_STAGE_IDS,
         WORKFLOW_CREATE_PLAN_ID,
@@ -202,11 +200,6 @@ def upgrade_plan_to_v7(
         migrate_v5_to_v6(plan)
         migrate_synthesis_to_triage(plan, report=report)
         changed = True
-        # The migrations fold legacy containers into canonical ones, so a
-        # payload that was clean before the fold can carry a shape the
-        # normalizer would have rejected after it. Re-normalize here, so an
-        # upgraded plan satisfies the same container contract as a freshly
-        # written one. Idempotent: a plan the fold left clean is untouched.
         ensure_container_types(plan, report=report)
 
     normalize_cluster_defaults(plan, report=report)

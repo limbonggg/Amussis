@@ -41,7 +41,6 @@ def test_single_json_parse_keeps_the_unsuffixed_id() -> None:
     file_checks_mod._check_json_parse_unguarded("src/parse.ts", lines, entries)
 
     assert len(entries) == 1
-    # ``security::<check>::<path>::<line>``: three separators, no occurrence.
     assert _names(entries)[0].count("::") == 3
 
 def test_two_create_views_on_one_line_get_distinct_ids() -> None:

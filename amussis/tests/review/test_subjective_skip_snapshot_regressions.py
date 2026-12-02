@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from amussis.base.subjective_dimensions import DISPLAY_NAMES
+from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.engine._plan.constants import WORKFLOW_DEFERRED_DISPOSITION_ID
 from amussis.engine._plan.operations.skip import skip_items, unskip_items
 from amussis.engine._plan.refresh_lifecycle import (

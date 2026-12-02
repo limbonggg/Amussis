@@ -98,7 +98,7 @@ def test_strip_test_markers_for_rust():
 
 def test_parse_test_import_specs_expands_use_trees():
     content = "use demo_app::{service::run, util::{self, parse}};\n"
-    assert rust_cov.parse_test_import_specs(content) == [
+    assert rust_cov.parse_test_import_specs(content, "") == [
         "demo_app::service::run",
         "demo_app::util",
         "demo_app::util::parse",

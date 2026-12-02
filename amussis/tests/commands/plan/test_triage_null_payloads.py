@@ -34,7 +34,6 @@ from amussis.app.runners.triage.orchestrator_codex_pipeline_execution import (
     preflight_stage,
     stage_report_recorded,
 )
-from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.app.commands.plan.triage.stages.observe import cmd_stage_observe
 from amussis.app.commands.plan.triage.stages.organize import _persist_organize_stage
 from amussis.app.commands.plan.triage.stages.strategize import _commit_strategize_stage
@@ -43,12 +42,6 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.app.commands.plan.triage.stages.enrich import EnrichStageDeps
 from amussis.app.commands.plan.triage.validation.stage_policy import ReflectAutoConfirmDeps
 from amussis.base.exception_sets import PlanGateBlockedError
-
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _null_stages_plan() -> dict:
@@ -88,11 +81,6 @@ def _fake_services(plan: dict, state: dict | None = None, saved: list | None = N
 
 class _TriageInput:
     review_issues = {"issue-1": {"status": "open"}}
-
-
-# ---------------------------------------------------------------------------
-# Read paths: triage_stages present-but-null / non-dict / stage payload null
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -200,7 +188,6 @@ def test_cmd_confirm_stage_tolerates_null_stages(capsys):
     assert 'Run: amussis plan triage --stage strategize --report "{...}"' in message
     out = capsys.readouterr().out
     assert "strategize stage not recorded" not in out
-    # Nothing was written: the refusal precedes the confirmation mutation.
     assert saved == []
     assert plan["epic_triage_meta"]["triage_stages"] == {}
 
@@ -227,11 +214,6 @@ def test_cmd_stage_observe_tolerates_null_meta(capsys):
     out = capsys.readouterr().out
     assert "strategize stage not complete" not in out
     assert saved == []
-
-
-# ---------------------------------------------------------------------------
-# Write paths: setdefault would return the stored null and crash downstream
-# ---------------------------------------------------------------------------
 
 
 def test_persist_organize_stage_normalizes_null_stages():
@@ -309,12 +291,6 @@ def test_commit_strategize_stage_normalizes_corrupt_plan(tmp_path):
     )
 
 
-# ---------------------------------------------------------------------------
-# Null / non-dict stage payloads: stages.get("<stage>", {}).get(...) crashed
-# because the .get default only fires on an absent key.
-# ---------------------------------------------------------------------------
-
-
 def _corrupt_plan(stage: str, payload: object) -> dict:
     """A plan whose triage_stages holds one corrupt stage payload."""
     plan = empty_plan()
@@ -346,7 +322,6 @@ def test_confirm_handlers_tolerate_corrupt_stage_payload(payload, capsys):
         assert f"Cannot confirm: {stage} stage not recorded." in str(excinfo.value)
         out = capsys.readouterr().out
         assert "stage not recorded" not in out
-        # The refusal precedes every mutation: no save, corrupt payload intact.
         assert saved == []
         assert plan["epic_triage_meta"]["triage_stages"][stage] is payload
 
@@ -410,7 +385,6 @@ def test_enrich_stage_gate_tolerates_null_organize_payload(capsys):
     assert _require_cluster_update_activity(
         plan={}, state={}, stages={"organize": None}, attestation=None, deps=deps
     ) is True
-    # The pass-through prints nothing: no refusal prose on stdout.
     assert "cluster_update" not in capsys.readouterr().out
 
 
@@ -525,11 +499,6 @@ def test_version_upgrade_falls_back_when_triage_stages_present_but_null():
     migrate_v5_to_v6(plan)
     injected = [i for i in plan["queue_order"] if i != "synthesis::pending"]
     assert injected == ["triage::strategize", "triage::commit"]
-
-
-# ---------------------------------------------------------------------------
-# Inner-field nulls: the payload is a dict, but one of its fields is null.
-# ---------------------------------------------------------------------------
 
 
 _ATTESTATION = (

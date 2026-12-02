@@ -181,9 +181,6 @@ def auto_confirm_reflect_for_organize(
         valid_ids=valid_ids,
     )
     if not accounting_ok:
-        # The recorded reflect report — not this command's argument — is what
-        # fails to account for the open issues, so the gate is workflow (3):
-        # re-run reflect before organize.
         raise refuse_blocked(
             accounting_report
             or "Cannot organize: the recorded reflect report does not account for every open review issue."

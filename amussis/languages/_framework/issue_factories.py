@@ -8,6 +8,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.enums import Tier
 from amussis.engine._state.filtering import make_issue
+from amussis.engine.detectors.flat_dirs import format_flat_dir_summary
 from amussis.state_io import Issue
 
 
@@ -46,9 +47,6 @@ def make_dupe_issues(entries: list[dict], stderr_fn) -> list[Issue]:
             continue
         cluster_size = e.get("cluster_size", 2)
         pair = sorted([(a["file"], a["name"]), (b["file"], b["name"])])
-        # FunctionInfo.file is a discovery key (project-root-relative); the ID
-        # segment must not be re-anchored at the process CWD, or the same
-        # cluster gets a different ID depending on where the scan started.
         name = f"{pair[0][1]}::{rel_to_project(pair[1][0])}::{pair[1][1]}"
         tier = 2 if e["kind"] == "exact" else 3
         conf = "high" if e["kind"] == "exact" else "low"
@@ -115,15 +113,11 @@ def make_single_use_issues(
     for e in entries:
         if lo <= e["loc"] <= hi:
             continue
-        # Skip files in directories that are single-use by design (e.g., commands/)
         if skip_dir_names:
             parts = Path(e["file"]).parts
             if any(p in skip_dir_names for p in parts):
                 continue
         if suppress_colocated and get_area:
-            # Dependency-graph keys are absolute for most languages but are
-            # discovery keys for Rust; rel_to_project() handles both, while
-            # rel() would escape the project for the latter.
             src_area = get_area(rel_to_project(e["file"]))
             imp_area = get_area(e["sole_importer"])
             if src_area == imp_area:
@@ -296,4 +290,41 @@ def make_facade_issues(entries: list[dict], stderr_fn) -> list[Issue]:
         )
     if entries:
         stderr_fn(f"         facades: {len(entries)} re-export facade issues")
+    return results
+
+
+def make_flat_dir_issues(entries: list[dict], stderr_fn) -> list[Issue]:
+    """Normalize flat-directory entries into issues."""
+    results = []
+    for entry in entries:
+        results.append(
+            make_issue(
+                "flat_dirs",
+                entry["directory"],
+                "",
+                tier=3,
+                confidence="medium",
+                summary=format_flat_dir_summary(entry),
+                detail={
+                    "file_count": entry["file_count"],
+                    "child_dir_count": int(entry.get("child_dir_count", 0)),
+                    "combined_score": int(
+                        entry.get("combined_score", entry.get("file_count", 0))
+                    ),
+                    "kind": entry.get("kind", "overload"),
+                    "parent_sibling_count": int(entry.get("parent_sibling_count", 0)),
+                    "wrapper_item_count": int(entry.get("wrapper_item_count", 0)),
+                    "sparse_child_count": int(entry.get("sparse_child_count", 0)),
+                    "sparse_child_ratio": float(entry.get("sparse_child_ratio", 0.0)),
+                    "sparse_child_file_threshold": int(
+                        entry.get("sparse_child_file_threshold", 0)
+                    ),
+                },
+            )
+        )
+    if entries:
+        stderr_fn(
+            f"         flat dirs: {len(entries)} overloaded directories "
+            "(files/subdirs/combined)"
+        )
     return results

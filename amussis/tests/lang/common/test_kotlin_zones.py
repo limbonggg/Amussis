@@ -19,13 +19,11 @@ def _zone(rel_path: str) -> Zone:
 @pytest.mark.parametrize(
     "rel_path",
     [
-        # Kotlin Multiplatform source sets
         "shared/src/commonTest/kotlin/com/example/FormEngineTest.kt",
         "sync/src/jvmTest/kotlin/com/example/SubmissionStoreTest.kt",
         "sync/src/iosTest/kotlin/com/example/DeviceCryptoTest.kt",
         "composeApp/src/androidUnitTest/kotlin/com/example/RendererTest.kt",
         "shared/src/nativeTest/kotlin/com/example/ParserTest.kt",
-        # Plain Gradle JVM / Android layouts
         "app/src/test/java/com/example/HelperTest.kt",
         "app/src/androidTest/java/com/example/LoginFlowTest.kt",
         "lib/src/testFixtures/kotlin/com/example/Fixtures.kt",

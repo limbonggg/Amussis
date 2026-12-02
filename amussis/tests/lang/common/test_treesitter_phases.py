@@ -27,8 +27,6 @@ from amussis.languages._framework.treesitter.phases import (
 )
 from amussis.languages._framework.treesitter.specs.compiled import DART_SPEC
 
-# The parse cache confines reads to the project root; the fixture tree is that
-# root here, exactly as it is for a real scan.
 pytestmark = pytest.mark.usefixtures("set_project_root")
 
 
@@ -51,9 +49,6 @@ def test_specs_do_not_require_hashable_resolvers(
 
     def detect(file_list, file_spec):
         calls.append((file_list, file_spec))
-        # Every analyzer reports the population it parsed alongside its
-        # findings; the phase takes its denominator from that count, never from
-        # len(file_list).
         return [], len(file_list)
 
     monkeypatch.setattr(smells, "detect_empty_catches", detect)
@@ -61,9 +56,6 @@ def test_specs_do_not_require_hashable_resolvers(
     monkeypatch.setattr(cohesion, "detect_responsibility_cohesion", detect)
     phase = factory(spec, spec_for_file=(lambda _: spec) if dispatch else None)
 
-    # Every file in the group parsed, so the population is the whole file list
-    # — published under the detector id the phase's issues carry, not under the
-    # rule names.
     expected = (
         {"smells": len(files)}
         if factory is make_ast_smells_phase
@@ -86,13 +78,9 @@ def test_empty_file_list_does_not_initialize_parsers(tmp_path, monkeypatch, fact
             unavailable,
         )
 
-    # Nothing was parsed, so there is no population to report.
     assert factory(CPP_SPEC).run(
         tmp_path, SimpleNamespace(file_finder=lambda _: [], zone_map=None)
     ) == ([], {})
-
-
-# ── the denominator is the analysed population, never the file list ──────────
 
 
 @pytest.mark.parametrize(
@@ -154,8 +142,6 @@ def test_dart_decline_publishes_no_unused_denominator(tmp_path):
 
     assert DART_SPEC.import_query, "the premise: a Dart project registers the phase"
 
-    # A spec the registry accepts but that no shipped catalog contains: the
-    # decline keys on the grammar, not on one particular spec object.
     synthetic = TreeSitterLangSpec(
         grammar="dart",
         function_query="(function_signature name: (identifier) @name) @func",
@@ -176,8 +162,6 @@ def test_dart_decline_publishes_no_unused_denominator(tmp_path):
 
         assert issues == []
         assert potentials == {}, "a declined analyzer published a clean denominator"
-        # A policy decline is not a coverage gap: nothing was refused, so
-        # nothing is reported as degraded — and nothing is charged as clean.
         assert lang.detector_coverage == {}
 
 
@@ -200,7 +184,7 @@ def test_unreadable_file_charges_no_smells_check(tmp_path, monkeypatch):
     """
     readable = tmp_path / "clean.js"
     readable.write_text("function f() { return 1; }\n")
-    unreadable = tmp_path / "missing.js"  # deliberately never written
+    unreadable = tmp_path / "missing.js"
 
     tree = SimpleNamespace(root_node=_EmptyTreeRoot())
     monkeypatch.setattr(
@@ -221,7 +205,5 @@ def test_unreadable_file_charges_no_smells_check(tmp_path, monkeypatch):
     assert potentials == {"smells": 1}, (
         f"two files listed, one parsed: {potentials}"
     )
-    # Recording the gap is required but not sufficient: the gap is still there…
     assert lang.detector_coverage["treesitter_parse"]["reason"] == "unreadable_file"
-    # …and the file that was read still charges its check.
     assert potentials["smells"] <= 1

@@ -11,9 +11,6 @@ import amussis.app.commands.plan.cluster.update as cluster_update_mod
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.engine._plan.schema import empty_plan
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _state_with_issues(*ids: str) -> dict:
     issues = {}
@@ -60,11 +57,6 @@ def _fake_args(**overrides) -> argparse.Namespace:
     return argparse.Namespace(**defaults)
 
 
-# ---------------------------------------------------------------------------
-# Pattern hints on no match
-# ---------------------------------------------------------------------------
-
-
 class TestPatternHints:
     def test_cluster_add_no_match_shows_hints(self, monkeypatch, capsys):
         """When no issues match, pattern format hints are shown."""
@@ -83,7 +75,6 @@ class TestPatternHints:
         with pytest.raises(CommandError) as excinfo:
             cluster_mod._cmd_cluster_add(args)
         captured = capsys.readouterr()
-        # A no-match is a refusal: exit 2, hints on stderr, stdout untouched.
         assert excinfo.value.exit_code == EXIT_USAGE
         assert "Nothing was changed" in excinfo.value.message
         assert captured.out == ""
@@ -113,11 +104,6 @@ class TestPatternHints:
         assert "Valid patterns:" in captured.err
 
 
-# ---------------------------------------------------------------------------
-# Overlap warning
-# ---------------------------------------------------------------------------
-
-
 class TestOverlapWarning:
     def test_cluster_add_overlap_warning(self, monkeypatch, capsys):
         """Adding issues that overlap >50% with another cluster shows warning."""
@@ -139,7 +125,6 @@ class TestOverlapWarning:
         monkeypatch.setattr(cluster_mod, "load_plan", lambda *a, **kw: plan)
         monkeypatch.setattr(cluster_mod, "save_plan", lambda p, *a, **kw: None)
 
-        # Add both issues to cluster-b (100% overlap with cluster-a)
         args = _fake_args(cluster_name="cluster-b", patterns=["review"])
         cluster_mod._cmd_cluster_add(args)
         out = capsys.readouterr().out
@@ -170,11 +155,6 @@ class TestOverlapWarning:
         cluster_mod._cmd_cluster_add(args)
         out = capsys.readouterr().out
         assert "overlap" not in out.lower()
-
-
-# ---------------------------------------------------------------------------
-# Step count feedback
-# ---------------------------------------------------------------------------
 
 
 class TestStepCountFeedback:
@@ -223,11 +203,6 @@ class TestStepCountFeedback:
         assert steps[1]["detail"] == "Some detail"
 
 
-# ---------------------------------------------------------------------------
-# Overlap scoping — only new issues trigger warnings
-# ---------------------------------------------------------------------------
-
-
 class TestOverlapScoping:
     def test_no_false_overlap_from_existing_members(self, monkeypatch, capsys):
         """Adding a new issue to a cluster with pre-existing overlap doesn't re-warn."""
@@ -235,12 +210,10 @@ class TestOverlapScoping:
         fid_new = "review::test.py::new_issue"
         state = _state_with_issues(fid_shared, fid_new)
         plan = empty_plan()
-        # cluster-a already has the shared issue
         plan["clusters"]["cluster-a"] = {
             "issue_ids": [fid_shared],
             "description": "first cluster",
         }
-        # cluster-b already has the shared issue (pre-existing overlap)
         plan["clusters"]["cluster-b"] = {
             "issue_ids": [fid_shared],
             "description": "second cluster",
@@ -251,18 +224,10 @@ class TestOverlapScoping:
         monkeypatch.setattr(cluster_mod, "load_plan", lambda *a, **kw: plan)
         monkeypatch.setattr(cluster_mod, "save_plan", lambda p, *a, **kw: None)
 
-        # Add only the NEW issue to cluster-b — the shared overlap is pre-existing
         args = _fake_args(cluster_name="cluster-b", patterns=[fid_new])
         cluster_mod._cmd_cluster_add(args)
         out = capsys.readouterr().out
-        # Should NOT warn about overlap because the newly-added issue (fid_new)
-        # is not in cluster-a
         assert "overlap" not in out.lower()
-
-
-# ---------------------------------------------------------------------------
-# Step display — no double numbering
-# ---------------------------------------------------------------------------
 
 
 class TestStepDisplayNumbering:
@@ -284,7 +249,6 @@ class TestStepDisplayNumbering:
         )
         cluster_mod._cmd_cluster_update(args)
         out = capsys.readouterr().out
-        # Should show "1. Audit imports" not "1. 1. Audit imports"
         assert "1. Audit imports" in out
         assert "2. Remove unused" in out
         assert "1. 1." not in out

@@ -152,7 +152,6 @@ def test_skips_excluded_dirs(tmp_path):
     _write(tmp_path, "renv/library/script.R", "setwd('.')\n")
     _write(tmp_path, "R/clean.R", "x <- 1\n")
     
-    # With framework discovery, we need to set exclusions via runtime context
     from amussis.base.discovery.source import set_exclusions
     set_exclusions(["renv/**"])
     
@@ -160,7 +159,6 @@ def test_skips_excluded_dirs(tmp_path):
         entries, total_files = detect_smells(tmp_path)
         assert total_files == 1
     finally:
-        # Reset exclusions
         set_exclusions([])
 
 

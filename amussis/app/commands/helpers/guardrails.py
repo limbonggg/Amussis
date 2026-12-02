@@ -120,10 +120,6 @@ def print_triage_guardrail_info(
     """
     messages = triage_guardrail_messages(plan=plan, state=state)
     for msg in messages:
-        # ``colorize`` gates ANSI on the TTY of the stream it is TOLD about and
-        # defaults to stdout, so an emitter writing to ``stream`` must pass it:
-        # otherwise ``cmd 2>log`` on a terminal stdout painted the log with
-        # ANSI escapes, while ``cmd >out`` stripped colour the TTY user saw.
         print(colorize(f"  {msg}", "yellow", stream=stream), file=stream)
     return bool(messages)
 

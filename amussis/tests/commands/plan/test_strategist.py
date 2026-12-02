@@ -21,7 +21,7 @@ from amussis.engine._plan.constants import (
     recorded_unconfirmed_triage_stage_names,
 )
 from amussis.engine._plan.persistence import load_plan, save_plan
-from amussis.engine._plan.schema import empty_plan, validate_plan
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.triage import _inject_pending_triage_stages
 from amussis.engine.plan_triage import compute_triage_progress
 
@@ -109,8 +109,6 @@ def test_cmd_stage_strategize_forwards_auto_start_attestation(
     def start_triage(_plan, **kwargs):
         captured["attestation"] = kwargs["attestation"]
         _plan["queue_order"] = list(TRIAGE_STAGE_IDS)
-        # The real lifecycle helper saves the plan it was handed; the commit
-        # below reloads from disk, so the fixture has to do the same.
         save_plan(_plan, plan_path)
         return SimpleNamespace(status="started")
 
@@ -172,7 +170,6 @@ def test_observe_is_blocked_until_strategize_is_recorded(capsys) -> None:
         )
     assert excinfo.value.exit_code == 3
     assert "Cannot observe: strategize stage not complete." in str(excinfo.value)
-    # The refusal rides the exception to stderr; stdout stays clean of it.
     assert "Cannot observe: strategize stage not complete." not in capsys.readouterr().out
 
 

@@ -19,7 +19,7 @@ class CompileCommand:
     arguments: list[str]
 
 
-def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
+def split_command(command: str, *, windows: bool | None = None) -> list[str]:
     r"""Split a shell-style ``command`` string into argv, dropping quotes.
 
     ``shlex`` in non-POSIX mode keeps surrounding quotes inside the token, which
@@ -47,10 +47,6 @@ def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
         try:
             return shlex.split(command, posix=True)
         except ValueError:
-            # Same tolerance as the Windows retry below: one unbalanced quote
-            # (usually an apostrophe in a path) must not silently discard a
-            # real source file from the database. Demote `'` to an ordinary
-            # character for that input only; backslash escapes still apply.
             lexer = shlex.shlex(command, posix=True)
             lexer.whitespace_split = True
             lexer.quotes = '"'
@@ -66,10 +62,6 @@ def _split_command(command: str, *, windows: bool | None = None) -> list[str]:
     try:
         return _lex("'\"")
     except ValueError:
-        # An unpaired apostrophe (a path like ``C:\Users\O'Brien\``) makes POSIX
-        # shlex treat it as an unterminated single quote. Demote ``'`` to an
-        # ordinary character for that input only; a command that uses ``'``
-        # legitimately for quoting is balanced and never reaches this branch.
         return _lex('"')
 
 
@@ -78,7 +70,7 @@ def _parse_command_tokens(entry: dict[str, Any]) -> list[str]:
     if not isinstance(arguments, list):
         command = entry.get("command")
         arguments = (
-            _split_command(command)
+            split_command(command)
             if isinstance(command, str) and command.strip()
             else []
         )
@@ -105,8 +97,6 @@ def load_compile_commands(path: Path) -> list[CompileCommand]:
         directory_value = entry.get("directory")
         if not isinstance(file_value, str) or not file_value.strip():
             continue
-        # ``Path`` accepts NUL bytes on Windows, so the platform cannot be
-        # relied on to reject them (on POSIX ``resolve()`` happens to raise).
         if "\0" in file_value or (
             isinstance(directory_value, str) and "\0" in directory_value
         ):

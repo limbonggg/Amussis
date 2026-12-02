@@ -36,12 +36,6 @@ def detect_ts_security(
             if zone in (Zone.TEST, Zone.CONFIG, Zone.GENERATED, Zone.VENDOR):
                 continue
 
-        # A discovery key is relative to the PROJECT ROOT, which is not the
-        # process CWD for ``scan --path <subdir>``, ``AMUSSIS_ROOT`` or a
-        # ``--state``-inferred root. Reading it at the CWD raised ``OSError``
-        # for every key outside the CWD subtree, so the file's real checks
-        # never ran and the scan reported only a generic ``scan_read_error``
-        # entry for it.
         result = read_file_text_result(filepath)
         if not result.ok:
             error_kind = result.error_kind or "unreadable"
@@ -71,18 +65,10 @@ def detect_ts_security(
         lines = content.splitlines()
         has_dev_guard = "__IS_DEV_ENV__" in content or "isDev" in content
 
-        # SQL text is not TypeScript. A migration that happens to contain
-        # ``eval(``, ``atob(`` or ``JSON.parse(`` would be reported by a
-        # TypeScript rule against a line the reader cannot fix as TypeScript,
-        # so the line pass is skipped entirely and ``_file_level_security_issues``
-        # dispatches to the one check that speaks SQL.
         if not normalized_path.endswith(".sql"):
             in_block_comment = False
             for line_num, line in enumerate(lines, 1):
                 stripped = line.lstrip()
-                # Whole-line comments are prose, not code: skip `//` lines and the
-                # lines of a `/* ... */` or JSDoc block, so wording like
-                # "allow eval (HMR)" in a doc comment isn't reported as a call.
                 if in_block_comment:
                     if "*/" in line:
                         in_block_comment = False

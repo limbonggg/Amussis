@@ -5,7 +5,6 @@ Originally contributed by tinker495 (KyuSeok Jung) in PR #128.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -13,14 +12,18 @@ from amussis.base.discovery.file_paths import resolve_path
 
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.engine.detectors.base import FunctionInfo
+from amussis.languages._framework.base.parse_helpers import (
+    body_digest,
+    make_function_info,
+)
 
 GO_FILE_EXCLUSIONS = ["vendor", "testdata", ".git", "node_modules"]
 
 _FUNC_DECL_RE = re.compile(
     r"(?m)^func\s+"
-    r"(?:\(\s*\w+\s+\*?\w+(?:\[[\w,\s]+\])?\s*\)\s*)?"  # optional receiver
-    r"(\w+)"  # function name
-    r"(?:\[[\w,\s~|]+\])?"  # optional type params (generics)
+    r"(?:\(\s*\w+\s+\*?\w+(?:\[[\w,\s]+\])?\s*\)\s*)?"
+    r"(\w+)"
+    r"(?:\[[\w,\s~|]+\])?"
     r"\s*\("
 )
 
@@ -42,7 +45,6 @@ def _find_matching_brace(content: str, open_pos: int) -> int | None:
     while i < length:
         ch = content[i]
 
-        # Backtick raw string — skip until closing backtick
         if ch == '`':
             i += 1
             while i < length and content[i] != '`':
@@ -50,7 +52,6 @@ def _find_matching_brace(content: str, open_pos: int) -> int | None:
             i += 1
             continue
 
-        # Block comment
         if ch == '/' and i + 1 < length and content[i + 1] == '*':
             i += 2
             while i + 1 < length:
@@ -62,13 +63,11 @@ def _find_matching_brace(content: str, open_pos: int) -> int | None:
                 i += 1
             continue
 
-        # Line comment
         if ch == '/' and i + 1 < length and content[i + 1] == '/':
             while i < length and content[i] != '\n':
                 i += 1
             continue
 
-        # Interpreted string literal
         if ch == '"':
             i += 1
             while i < length:
@@ -82,7 +81,6 @@ def _find_matching_brace(content: str, open_pos: int) -> int | None:
             i += 1
             continue
 
-        # Rune literal
         if ch == "'":
             i += 1
             while i < length:
@@ -114,10 +112,8 @@ def normalize_go_body(body: str) -> str:
         stripped = raw_line.strip()
         if not stripped:
             continue
-        # Skip line comments
         if stripped.startswith("//"):
             continue
-        # Skip common logging/debug statements
         if re.match(r"^\s*(?:log\.\w+|fmt\.Print)", stripped):
             continue
         lines.append(stripped)
@@ -132,13 +128,12 @@ def _find_body_brace(content: str, pos: int) -> int | None:
     preceded by whitespace, while type-literal braces (``struct{}``,
     ``interface{}``) are preceded by an identifier character.
     """
-    paren_depth = 1  # we start inside the param list '('
+    paren_depth = 1
     i = pos
     length = len(content)
     while i < length:
         ch = content[i]
 
-        # Skip string / rune / backtick / comment literals
         if ch == '`':
             i += 1
             while i < length and content[i] != '`':
@@ -176,13 +171,9 @@ def _find_body_brace(content: str, pos: int) -> int | None:
         elif ch == ')':
             paren_depth -= 1
         elif ch == '{' and paren_depth == 0:
-            # In Go, the body-opening '{' is always preceded by whitespace
-            # (or ')' / '}' at end of return type).  Type-literal braces
-            # like struct{} and interface{} are preceded by an identifier.
             prev = content[i - 1] if i > 0 else ' '
             if not prev.isalnum() and prev != '_':
                 return i
-            # Otherwise it's a type-literal brace — skip the balanced pair.
         i += 1
     return None
 
@@ -192,7 +183,6 @@ def _extract_params(content: str, open_paren: int) -> list[str]:
     depth = 0
     i = open_paren
     length = len(content)
-    # Find closing paren of param list
     while i < length:
         ch = content[i]
         if ch == '(':
@@ -232,9 +222,6 @@ def extract_go_functions(filepath: str) -> list[FunctionInfo]:
         start = match.start()
         start_line = content.count("\n", 0, start) + 1
 
-        # The regex ends just after the opening '(' of the param list.
-        # Scan forward to find the body-opening '{' while respecting
-        # balanced parens/brackets in return types like map[K]struct{}.
         brace_pos = _find_body_brace(content, match.end())
         if brace_pos is None:
             continue
@@ -246,25 +233,18 @@ def extract_go_functions(filepath: str) -> list[FunctionInfo]:
         end_line = content.count("\n", 0, end) + 1
         body = content[start : end + 1]
 
-        # Extract parameter names — the regex match ends at '(' so
-        # match.end() - 1 is the opening paren position.
         params = _extract_params(content, match.end() - 1)
 
         normalized = normalize_go_body(body)
-        body_hash = hashlib.md5(
-            normalized.encode("utf-8"),
-            usedforsecurity=False,
-        ).hexdigest()[:12]
         functions.append(
-            FunctionInfo(
+            make_function_info(
                 name=name,
                 file=resolve_path(filepath),
-                line=start_line,
+                start_line=start_line,
                 end_line=end_line,
-                loc=max(1, end_line - start_line + 1),
                 body=body,
                 normalized=normalized,
-                body_hash=body_hash,
+                body_hash=body_digest(normalized, size=12),
                 params=params,
             )
         )

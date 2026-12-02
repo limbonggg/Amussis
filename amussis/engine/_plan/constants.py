@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from amussis.engine._state.issue_semantics import SYNTHETIC_PREFIXES, is_synthetic_id
+
 AUTO_PREFIX = "auto/"
 
 SUBJECTIVE_PREFIX = "subjective::"
@@ -19,9 +21,6 @@ TRIAGE_STAGE_IDS = (
     "triage::sense-check",
     "triage::commit",
 )
-# value-check was folded into sense-check as a subagent in v0.9.9.
-# Old plan.json files may still contain triage_stages["value-check"] data;
-# it is silently ignored because _TRIAGE_STAGE_NAMES no longer includes it.
 TRIAGE_STAGE_SPECS = tuple(
     (stage_id.removeprefix("triage::"), stage_id) for stage_id in TRIAGE_STAGE_IDS
 )
@@ -63,12 +62,6 @@ PRE_REVIEW_WORKFLOW_IDS = frozenset(
     }
 )
 STRATEGY_PREFIX = "strategy::"
-SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
-
-
-def is_synthetic_id(issue_id: str) -> bool:
-    """Return True when a raw plan ID refers to synthetic queue work."""
-    return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
 
 
 def is_workflow_id(issue_id: str) -> bool:

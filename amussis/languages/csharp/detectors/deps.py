@@ -131,16 +131,16 @@ def _build_roslyn_command(roslyn_cmd: str, path: Path) -> list[str] | None:
     at substitution covers both: the splitter removes the quotes and the space
     stays inside one token.
     """
-    from amussis.languages.cxx.compile_commands import _split_command
+    from amussis.languages.cxx.compile_commands import split_command
 
     quoted_path = str(path).replace('"', '\\"')
     try:
         if "{path}" in roslyn_cmd:
             expanded = roslyn_cmd.replace('"{path}"', f'"{quoted_path}"')
             expanded = expanded.replace("{path}", f'"{quoted_path}"')
-            argv = _split_command(expanded)
+            argv = split_command(expanded)
         else:
-            argv = _split_command(roslyn_cmd)
+            argv = split_command(roslyn_cmd)
             argv.append(str(path))
     except ValueError:
         return None
@@ -170,7 +170,6 @@ def _build_dep_graph_roslyn(
         _DEFAULT_ROSLYN_MAX_OUTPUT_BYTES,
     )
     try:
-        # Roslyn command runs via fixed argv without shell expansion.
         proc = subprocess.run(
             cmd,
             shell=False,
@@ -251,27 +250,21 @@ def _link_razor_views(
 
     for filepath in razor_files:
         source = resolve_path(filepath)
-        graph[source]  # ensure entry exists
+        graph[source]
         view = _parse_razor_metadata(filepath)
         in_scope = view.usings | _inherited_usings(filepath, ambient)
         if view.namespace:
             in_scope.add(view.namespace)
 
-        # Link the C# files declaring the types this view actually names, and
-        # the extension methods it calls, which name no type at the call site.
         _link_by_name(source, view.identifiers, type_index, in_scope)
         _link_by_name(source, view.invoked_members, extension_index, in_scope)
-        # Tag helpers and view components are reached by naming convention, so
-        # their type name never appears literally in the markup.
         _link_by_name(source, view.convention_types, type_index, set())
 
-        # Partials and layouts are named as strings rather than types.
         for view_ref in view.view_refs:
             referenced = view_index.get(_normalize_view_ref(view_ref))
             if referenced:
                 _link(source, referenced)
 
-        # A view is the only consumer of its own code-behind partial.
         code_behind = _code_behind_for(filepath)
         if code_behind:
             _link(source, code_behind)
@@ -281,7 +274,6 @@ def _link_razor_views(
             if defining_view:
                 _link(source, defining_view)
 
-        # A routable page is reachable by URL, so it is a root like Program.cs.
         if view.is_routable:
             entrypoint_files.add(source)
 
@@ -295,8 +287,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
     graph: dict[str, dict] = defaultdict(lambda: {"imports": set(), "importers": set()})
 
     cs_files = find_csharp_files(path)
-    # A Razor class library can be almost entirely views, so the absence of C#
-    # sources is not the absence of a graph.
     razor_files = _find_razor_files(path, tuple(CSHARP_FILE_EXCLUSIONS))
     if not cs_files and not razor_files:
         return finalize_graph({})
@@ -341,7 +331,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
         if is_entrypoint:
             entrypoint_files.add(source)
 
-    # Add project root namespaces as fallback namespace owners.
     for source, proj in file_to_project.items():
         ns = project_root_ns.get(proj)
         if ns and source not in namespace_to_files[ns]:
@@ -377,9 +366,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
         allowed_projects = _allowed_projects_for(source)
         allowed_namespaces = _allowed_namespaces_for(source)
 
-        # C# types in the current namespace need no using directive. Match
-        # declared type names against code identifiers so unused siblings stay
-        # unreferenced and unrelated projects sharing a namespace stay isolated.
         namespace = file_to_namespace.get(source)
         for identifier in file_to_identifiers.get(source, set()):
             for target in namespace_symbols.get((namespace, identifier), set()):
@@ -394,8 +380,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
                 graph[target]["importers"].add(source)
 
         for using_ns in usings:
-            # Static imports and type aliases name a type rather than an entire
-            # namespace. Prefer that declaration over the broad namespace match.
             type_namespace, _, type_name = using_ns.rpartition(".")
             type_targets = namespace_types.get((type_namespace or None, type_name))
             targets = type_targets or _expand_namespace_matches(using_ns, namespace_to_files)
@@ -407,9 +391,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
                     and file_to_project.get(target) not in allowed_projects
                 ):
                     continue
-                # An ordinary using only makes names available. It is not a
-                # dependency on every file in that namespace (nor evidence that
-                # tests exercise them). Keep only referenced type/extension names.
                 if not type_targets and not (
                     file_to_reference_symbols.get(target, set())
                     & file_to_identifiers.get(source, set())
@@ -439,7 +420,6 @@ def build_dep_graph(path: Path, roslyn_cmd: str | None = None) -> dict[str, dict
         entrypoint_files=entrypoint_files,
     )
 
-    # Mark app bootstrap files as referenced roots to avoid orphan false positives.
     for source in entrypoint_files:
         graph[source]["importers"].add("__entrypoint__")
 

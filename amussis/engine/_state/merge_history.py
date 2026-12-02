@@ -32,8 +32,6 @@ def _record_scan_metadata(
     state["last_scan"] = now
     state["scan_count"] = state.get("scan_count", 0) + 1
     state["tool_hash"] = compute_tool_hash()
-    # Cheap companion to ``tool_hash``: lets status/next compare versions in O(1)
-    # instead of rehashing every source file to answer "is this score stale?".
     state["tool_version"] = current_tool_version()
     state["scan_path"] = scan_path
     if lang:
@@ -123,8 +121,6 @@ def _history_score_row(data: dict) -> dict[str, float | None]:
     a better-than-real measurement for a field nobody could read.
     """
     score = coerce_percent(data.get("score"))
-    # Absent and unreadable are different questions: an absent ``strict`` takes
-    # the stored convention (the health score), an unreadable one stays unknown.
     strict = coerce_percent(data.get("strict")) if "strict" in data else score
     return {"score": score, "strict": strict}
 
@@ -138,9 +134,6 @@ def _scan_score_snapshot(state: StateModel) -> dict[str, object]:
         "verified_strict_score": state.get("verified_strict_score"),
         "objective_score": state.get("objective_score"),
         "overall_score": state.get("overall_score"),
-        # A persisted state can lack ``stats`` (or ``stats["open"]``); the
-        # snapshot is written on every scan that appends history, so direct
-        # indexing turned that into a KeyError on the hot path.
         "open": coerce_non_negative_int(stats.get("open"), default=0),
         "subjective_integrity": _subjective_integrity_snapshot(
             state.get("subjective_integrity")
@@ -167,10 +160,6 @@ def refresh_scan_history_scores(state: StateModel) -> None:
         previous_objective = latest.get("objective_score")
         latest.update(_scan_score_snapshot(state))
         if latest.get("objective_score") != previous_objective:
-            # The attribution explained the merge-time movement. Once a
-            # disposition reconcile rewrites the entry's score, that
-            # explanation no longer describes the number beside it, and
-            # rendering it would explain a movement this entry does not show.
             latest.pop("score_attribution", None)
 
 

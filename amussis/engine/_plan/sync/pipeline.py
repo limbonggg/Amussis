@@ -74,8 +74,6 @@ class ReconcileResult:
     lifecycle_phase_changed: bool = False
     queue_entries_pruned: list[str] | None = None
     phase_cleanup_pruned: list[str] | None = None
-    # Snapshot of plan_start_scores captured when communicate_score auto-resolves,
-    # before post-reconcile clearing can wipe them.
     checkpoint_plan_start: dict | None = None
     checkpoint_prev_start: dict | None = None
 
@@ -181,8 +179,6 @@ def _resolve_reconcile_display_phase(
         has_initial_review = has_initial_review or any(
             item in initial_review_ids for item in subjective_ids
         )
-        # The first scan seeds plan_start_scores after reconciliation. Keep
-        # initial reviews actionable when that same scan queued them.
         fresh_boundary = fresh_boundary or bool(initial_review_ids & set(order))
     has_postflight_assessment = bool(subjective_ids) and not has_initial_review
     prefer_scan = any(item in _SCAN_PHASE_WORKFLOW_IDS for item in order)
@@ -202,7 +198,6 @@ def _resolve_reconcile_display_phase(
         and bool(triage_snapshot.live_open_ids)
     )
 
-    # Check for objective work in the queue.
     execution_ids = {
         item
         for item in order
@@ -225,9 +220,6 @@ def _resolve_reconcile_display_phase(
     )
 
     if preserve_triaged_execution:
-        # Completed triage explicitly owns this live active review packet.
-        # Preserve its execution handoff until the board changes or a forced
-        # rescan starts a new cycle.
         prefer_scan = False
         has_initial_review = False
         has_postflight_assessment = False
@@ -290,7 +282,7 @@ def _migrate_prune_stale_subjective(plan: dict) -> list[str]:
     if not isinstance(refresh_state, dict):
         return []
     if refresh_state.get(_MIGRATION_PRUNED_KEY):
-        return []  # Already done
+        return []
     queue_order = plan.get("queue_order")
     if not isinstance(queue_order, list):
         return []
@@ -433,22 +425,8 @@ def reconcile_plan(
     """
     result = ReconcileResult()
 
-    # Apply user-owned holds before queue, lifecycle, or auto-cluster
-    # reconciliation can turn them back into executable work.
-    #
-    # ``state`` is mutated in place only: this pipeline persists plan mutations
-    # (``ReconcileResult.dirty``), so the ``triaged_out`` -> ``open`` status
-    # flip ``clear_protected_triage_artifacts`` performs reaches disk only when
-    # the caller persists state.  Transaction callers (``plan_state_transaction``:
-    # ``skip``/``misc``/``protect``) do; plan-only callers (``plan resolve``,
-    # ``living_plan``, review import, completion flow) do not.  That is safe
-    # today because ``plan protect`` already persisted the flip, but do not rely
-    # on reconcile to restore protection state.
     clear_protected_triage_artifacts(plan, state)
 
-    # Migration cleanup: prune stale subjective items from queue_order
-    # left by the old mid-cycle re-injection bug.  With boundary-only sync
-    # they won't be re-added, so they just block phase resolution.
     result.queue_entries_pruned = [
         *_migrate_prune_stale_subjective(plan),
         *_prune_execute_synthetic_queue_entries(
@@ -496,7 +474,6 @@ def reconcile_plan(
         if result.subjective.changes:
             _log_gate_changes(plan, "sync_subjective", {"changes": True})
 
-    # Auto-clustering and heavier workflow reconciliation only runs at queue boundaries.
     at_queue_boundary = live_planned_queue_empty(plan) or force_rescan
     if at_queue_boundary:
         result.auto_cluster_changes = int(
@@ -519,7 +496,6 @@ def reconcile_plan(
         )
         if result.communicate_score.changes:
             _log_gate_changes(plan, "sync_communicate_score", {"auto_resolved": True})
-            # Snapshot rebaseline fields now, before post-reconcile clearing
             if result.communicate_score.auto_resolved:
                 result.checkpoint_plan_start = dict(coerce_mapping(plan.get("plan_start_scores")))
                 result.checkpoint_prev_start = dict(

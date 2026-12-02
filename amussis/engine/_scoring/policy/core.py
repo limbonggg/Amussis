@@ -12,6 +12,7 @@ from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
     HOLISTIC_MULTIPLIER,
 )
+from amussis.base.subjective_dimension_catalog import SUBJECTIVE_WEIGHTS_BY_DISPLAY
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
@@ -36,11 +37,9 @@ class DetectorScoringPolicy:
     excluded_zones: frozenset[str] = frozenset(EXCLUDED_ZONE_VALUES)
 
 
-# Security issues are excluded in non-production zones.
 SECURITY_EXCLUDED_ZONES = frozenset({"test", "config", "generated", "vendor"})
 _DEFAULT_EXCLUDED_ZONES = frozenset(EXCLUDED_ZONE_VALUES)
 
-# Keep policy details that are independent of tier/dimension wiring.
 _FILE_BASED_POLICY_DETECTORS = frozenset(
     {
         "smells",
@@ -58,8 +57,6 @@ _EXCLUDED_ZONE_OVERRIDES: dict[str, frozenset[str]] = {
     "security": SECURITY_EXCLUDED_ZONES,
 }
 
-# Legacy test/import surface for code that still expects subjective detectors
-# to be grouped in scoring core.
 _NON_OBJECTIVE_DETECTORS = frozenset(
     {"review", "concerns", "subjective_review", "subjective_assessment"}
 )
@@ -90,8 +87,6 @@ def _build_builtin_detector_scoring_policies() -> dict[str, DetectorScoringPolic
     return policies
 
 
-# Central scoring policy for each detector: tier/dimension come from registry,
-# while file-based and zone behavior are preserved via local overrides.
 DETECTOR_SCORING_POLICIES: dict[str, DetectorScoringPolicy] = (
     _build_builtin_detector_scoring_policies()
 )
@@ -99,8 +94,6 @@ _BASE_DETECTOR_SCORING_POLICIES: dict[str, DetectorScoringPolicy] = dict(
     DETECTOR_SCORING_POLICIES
 )
 
-# Detectors where potential = file count but issues are per-(file, sub-type).
-# Per-file weighted failures are capped at 1.0 to match the file-based denominator.
 FILE_BASED_DETECTORS = {
     detector
     for detector, policy in DETECTOR_SCORING_POLICIES.items()
@@ -149,18 +142,12 @@ TIER_WEIGHTS = {
     Tier.JUDGMENT: 3,
     Tier.MAJOR_REFACTOR: 4,
 }
-# Minimum checks for full dimension weight — below this, weight is dampened
-# proportionally. Prevents small-sample dimensions from swinging the overall score.
 MIN_SAMPLE = 200
 HOLISTIC_POTENTIAL = 10
 
-# Budget: subjective dimensions get this fraction of the overall score.
-# Mechanical dimensions get the remainder.
 SUBJECTIVE_WEIGHT_FRACTION = 0.75
 MECHANICAL_WEIGHT_FRACTION = 1.0 - SUBJECTIVE_WEIGHT_FRACTION
 
-# Per-dimension weighting within the mechanical pool.
-# Keep this balanced: no special boost for security/test in the pool itself.
 MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
     "file health": 2.0,
     "code quality": 1.0,
@@ -169,47 +156,10 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
     "security": 1.0,
 }
 
-# Per-dimension weighting within the subjective pool.
-# Rationale (kept in sync with review metadata modules):
-# - High/mid elegance carry the most weight because architectural decomposition
-#   and seam quality drive broad maintainability and change velocity.
-# - Low elegance, contracts, and type safety remain high because they prevent
-#   correctness drift and interface ambiguity.
-# - Design coherence is a medium-high bridge between architecture intent and
-#   the detector-led concern stream.
-# - Structure navigation and error consistency are meaningful but secondary
-#   signals compared to core architecture/correctness dimensions.
-# - Naming quality and AI-generated debt are intentionally low-weight nudges:
-#   useful for polish/cleanup, but they should not dominate score movement.
-SUBJECTIVE_DIMENSION_WEIGHTS: dict[str, float] = {
-    "high elegance": 22.0,
-    "mid elegance": 22.0,
-    "low elegance": 12.0,
-    "contracts": 12.0,
-    "type safety": 12.0,
-    "abstraction fit": 8.0,
-    "logic clarity": 6.0,
-    # Low-but-meaningful structural signal (about half of the subjective
-    # average weight) so it matters without dominating craftsmanship axes.
-    "structure nav": 5.0,
-    "error consistency": 3.0,
-    "naming quality": 2.0,
-    "ai generated debt": 1.0,
-    "design coherence": 10.0,
-}
+SUBJECTIVE_DIMENSION_WEIGHTS: dict[str, float] = SUBJECTIVE_WEIGHTS_BY_DISPLAY
 
-# Synthetic check count for subjective dimensions in dimension_scores.
 SUBJECTIVE_CHECKS = 10
 
-# Statuses that count against each channel.
-#
-# `verified_strict` is the verification channel: it charges everything strict
-# charges and additionally the two statuses a person resolves by hand. A
-# manual resolution stops counting only when a later scan that covered the
-# finding's file corroborated it (see `is_failure`), so the channel measures
-# work no independent check has confirmed. `auto_resolved` is charged here on
-# exactly the terms strict charges it — the verified-kind exemption below is
-# what separates a resolution the tool established from one it inferred.
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
     "lenient": frozenset({"open", "deferred", "triaged_out"}),
     "strict": frozenset({"open", "wontfix", "auto_resolved", "deferred", "triaged_out"}),
@@ -226,41 +176,10 @@ FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
     ),
 }
 
-# Statuses a person resolved by hand. `verified_strict` charges them until a
-# scan corroborates the disposition: a confirmed detector that covered the
-# file and did not re-report the finding. The merge records that as
-# ``resolution_attestation.scan_verified`` (the absence path also stamps
-# ``resolution_kind: scan_corroborated``; a detector semantic correction records
-# the same flag under its own attestation kind). Absence from a scan that never
-# covered the file is recorded as ``scan_out_of_scope`` and is not evidence —
-# that distinction is what keeps a narrowed ``--path`` scan from certifying work
-# it never read.
 ATTESTED_RESOLUTION_STATUSES = frozenset({"fixed", "false_positive"})
 
-# The one `resolution_kind` that marks an absence claim made by a scan which
-# did not cover the finding's file. Nothing about the finding was checked, so
-# it must never read as verification, even when an older record still carries
-# the `scan_verified` flag (the merge repairs that shape; refusing the pair
-# here means a stale or hand-edited state cannot turn "not looked at" into
-# "verified" in the meantime).
 SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS = frozenset({"scan_out_of_scope"})
 
-# Auto-resolutions the tool established for itself, rather than inferred from a
-# finding's absence.
-#
-# `auto_resolved` fails strict on purpose: a finding that merely stopped
-# appearing may have been hidden rather than fixed, and strict is what refuses
-# to take that on trust. But three of the four reasons the merge auto-resolves
-# are not inferences at all — the source file is gone from disk, zone policy no
-# longer scores that detector for that file, or the file left scan scope on an
-# exclusion the operator set. All three are checked directly, and none leaves
-# anything a person could fix and attest, so the finding can never reach
-# `fixed` and never stops counting against strict.
-#
-# The effect is a score that decays as a codebase deletes dead code or excludes
-# it, which is backwards. On one real repository this pinned a whole dimension
-# at 0.0 for eleven consecutive scans: 199 of its 631 strict failures named
-# files that no longer existed, and no amount of work could have recovered them.
 VERIFIED_RESOLUTION_KINDS = frozenset({"file_deleted", "zone_policy", "excluded"})
 
 
@@ -307,8 +226,6 @@ def _scan_corroborated(issue: Mapping[str, Any]) -> bool:
     return attestation.get("scan_verified") is True
 
 
-# Tolerance for treating a subjective score as "on target" in integrity checks.
-# Scores within this band of the target are flagged as potential gaming.
 SUBJECTIVE_TARGET_MATCH_TOLERANCE = 0.05
 
 
@@ -351,8 +268,6 @@ def unregister_scoring_policy(detector: str) -> bool:
     return True
 
 
-# base.registry cannot import this module -- this module imports it -- so the
-# cascade is wired from here, in the direction the layer model allows.
 on_detector_unregistered(unregister_scoring_policy)
 
 

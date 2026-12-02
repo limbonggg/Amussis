@@ -39,7 +39,6 @@ def test_scan_line_aggregates_all_rule_entries(monkeypatch):
         is_test=True,
     )
 
-    # Verify all five rule sources contribute exactly one entry each
     assert len(entries) == 5
     assert isinstance(entries, list)
     assert all(isinstance(e, dict) for e in entries)
@@ -50,7 +49,6 @@ def test_scan_line_aggregates_all_rule_entries(monkeypatch):
         "weak",
         "log",
     ]
-    # Each entry contains exactly the "kind" key from our stubs
     assert all(set(e.keys()) == {"kind"} for e in entries)
 
 
@@ -65,8 +63,8 @@ def test_scan_line_passes_is_test_only_to_secret_rules(monkeypatch):
         seen["name"] = (filepath, line_num, line, is_test)
         return []
 
-    def _random(filepath, line_num, line):
-        seen["random"] = (filepath, line_num, line)
+    def _random(filepath, line_num, line, *, code_line=None):
+        seen["random"] = (filepath, line_num, line, code_line)
         return []
 
     def _weak_crypto(filepath, line_num, line):
@@ -90,15 +88,12 @@ def test_scan_line_passes_is_test_only_to_secret_rules(monkeypatch):
         is_test=False,
     )
 
-    # Return value should be empty since all stubs return []
     assert result == []
     assert isinstance(result, list)
 
-    # All five rule functions were called
     assert len(seen) == 5
     assert set(seen.keys()) == {"format", "name", "random", "weak_crypto", "sensitive_log"}
 
-    # Secret rules receive is_test as 4th argument
     assert seen["format"] == (
         "src/file.ts",
         12,
@@ -111,9 +106,13 @@ def test_scan_line_passes_is_test_only_to_secret_rules(monkeypatch):
         "const token = random.random()",
         False,
     )
-    # Non-secret rules receive only (filepath, line_num, line) — no is_test
-    assert seen["random"] == ("src/file.ts", 12, "const token = random.random()")
-    assert len(seen["random"]) == 3  # exactly 3 args, no is_test
+    assert seen["random"] == (
+        "src/file.ts",
+        12,
+        "const token = random.random()",
+        None,
+    )
+    assert len(seen["random"]) == 4
     assert seen["weak_crypto"] == ("src/file.ts", 12, "const token = random.random()")
     assert len(seen["weak_crypto"]) == 3
     assert seen["sensitive_log"] == ("src/file.ts", 12, "const token = random.random()")

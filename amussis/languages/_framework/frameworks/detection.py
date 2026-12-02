@@ -30,8 +30,6 @@ def _find_nearest_package_json(scan_path: Path, project_root: Path) -> Path | No
     if resolved.is_file():
         resolved = resolved.parent
 
-    # If scan_path is inside runtime project root, cap traversal there.
-    # Otherwise (e.g. --path /tmp/other-repo), traverse from scan_path upward.
     limit_to_project_root = False
     try:
         resolved.relative_to(project_root)
@@ -48,7 +46,6 @@ def _find_nearest_package_json(scan_path: Path, project_root: Path) -> Path | No
             break
         cur = cur.parent
 
-    # Fallback only when no package.json exists in the scanned tree.
     candidate = project_root / "package.json"
     return candidate if candidate.is_file() else None
 
@@ -115,7 +112,6 @@ def _node_framework_evidence(
         pat = re.compile(cfg.script_pattern)
         script_hits = [s for s in scripts if pat.search(s)]
 
-    # Presence is deterministic: deps/config/scripts imply presence. Marker dirs are context by default.
     present = bool(dep_hits or dev_dep_hits or config_hits or marker_file_hits or script_hits)
     if cfg.marker_dirs_imply_presence and marker_dir_hits:
         present = True
@@ -185,7 +181,6 @@ def detect_ecosystem_frameworks(
         if ok:
             present[framework_id] = evidence
 
-    # Apply mutual exclusions deterministically: present frameworks can suppress others.
     present_ids = set(present.keys())
     for framework_id, spec in specs.items():
         if framework_id not in present_ids:

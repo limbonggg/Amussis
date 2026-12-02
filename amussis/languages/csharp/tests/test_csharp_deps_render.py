@@ -15,9 +15,6 @@ from types import SimpleNamespace
 import amussis.languages.csharp.detectors.deps as deps_mod
 import amussis.languages.csharp.detectors.deps_support_render as render_mod
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _make_args(path="/fake/project", file=None, json_flag=False, top=20, **extra):
     """Build a SimpleNamespace that looks like argparse output."""
@@ -28,9 +25,6 @@ def _make_args(path="/fake/project", file=None, json_flag=False, top=20, **extra
         ns.json = True
     return ns
 
-# ---------------------------------------------------------------------------
-# render_deps_for_graph — single-file mode
-# ---------------------------------------------------------------------------
 
 def test_cmd_deps_single_file_text_output(capsys, monkeypatch):
     """When --file is given, display fan-in / fan-out / instability for that file."""
@@ -78,9 +72,6 @@ def test_cmd_deps_single_file_json_output(capsys, monkeypatch):
     assert payload["fan_out"] == 5
     assert payload["instability"] == 1.0
 
-# ---------------------------------------------------------------------------
-# render_deps_for_graph — overview (no --file)
-# ---------------------------------------------------------------------------
 
 def test_cmd_deps_overview_text_output(capsys, monkeypatch):
     """Without --file, show a table of top files sorted by importer count."""
@@ -100,7 +91,6 @@ def test_cmd_deps_overview_text_output(capsys, monkeypatch):
 
     out = capsys.readouterr().out
     assert "3 files" in out
-    # A.cs should appear before B.cs (sorted by descending importer_count)
     pos_a = out.index("A.cs")
     pos_b = out.index("B.cs")
     assert pos_a < pos_b
@@ -124,7 +114,6 @@ def test_cmd_deps_overview_json_output(capsys, monkeypatch):
     payload = json.loads(out)
     assert payload["files"] == 2
     assert len(payload["entries"]) == 2
-    # First entry should be A.cs (highest importer_count)
     assert payload["entries"][0]["file"] == "A.cs"
     assert payload["entries"][0]["importers"] == 5
     assert payload["entries"][0]["imports"] == 1
@@ -142,9 +131,6 @@ def test_cmd_deps_overview_respects_top_limit(capsys, monkeypatch):
         for i in range(10)
     }
 
-    # Machine payload: complete regardless of --top. The canonical envelope
-    # pins count == len(entries), so a payload truncated to the top rows
-    # would disagree with its own count.
     args = _make_args(json_flag=True, top=3)
     render_mod.render_deps_for_graph(args, graph=graph)
 
@@ -152,7 +138,6 @@ def test_cmd_deps_overview_respects_top_limit(capsys, monkeypatch):
     assert payload["count"] == 10
     assert len(payload["entries"]) == 10
 
-    # Human table: --top still caps the rendered rows at 3.
     args = _make_args(top=3)
     render_mod.render_deps_for_graph(args, graph=graph)
 
@@ -175,9 +160,6 @@ def test_cmd_deps_overview_empty_graph(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "0 files" in out
 
-# ---------------------------------------------------------------------------
-# render_cycles_for_graph
-# ---------------------------------------------------------------------------
 
 def test_cmd_cycles_no_cycles_text(capsys, monkeypatch):
     """When there are no cycles, print a green message."""
@@ -213,7 +195,7 @@ def test_cmd_cycles_with_cycles_text(capsys, monkeypatch):
     render_mod.render_cycles_for_graph(args, graph={})
 
     out = capsys.readouterr().out
-    assert "1" in out  # count
+    assert "1" in out
     assert "[3 files]" in out
     assert "A.cs" in out
     assert "B.cs" in out
@@ -269,7 +251,7 @@ def test_cmd_cycles_truncates_long_cycles(capsys, monkeypatch):
 
     out = capsys.readouterr().out
     assert "[10 files]" in out
-    assert "+4" in out  # 10 - 6 = 4 extra files
+    assert "+4" in out
 
 def test_cmd_cycles_respects_top_limit(capsys, monkeypatch):
     """The --top flag limits how many cycles appear in text output."""
@@ -292,14 +274,10 @@ def test_cmd_cycles_respects_top_limit(capsys, monkeypatch):
     render_mod.render_cycles_for_graph(args, graph={})
 
     out = capsys.readouterr().out
-    # Only first 3 cycles printed; the remaining 7 should not appear
     assert "Import cycles: 10" in out
     count = out.count("[2 files]")
     assert count == 3
 
-# ---------------------------------------------------------------------------
-# Command entrypoints — graph builder delegation
-# ---------------------------------------------------------------------------
 
 def test_cmd_deps_passes_path_and_roslyn_to_builder():
     """cmd_deps builds the graph from --path and the resolved roslyn command."""

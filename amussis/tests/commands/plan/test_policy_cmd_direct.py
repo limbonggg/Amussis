@@ -99,7 +99,6 @@ def test_policy_list_survives_persisted_rule_shapes(monkeypatch, capsys) -> None
     )
     policy_cmd_mod._cmd_policy_list(_args())
     out = capsys.readouterr().out
-    # Numbering stays aligned with the CLI's 1-based index.
     assert "1. " in out
     assert "2. real rule" in out
     assert "3. " in out

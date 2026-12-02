@@ -25,13 +25,7 @@ from amussis.app.commands.show.scope import resolve_entity, resolve_show_scope
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.engine._state.schema import empty_state
 
-#: Repository root, prepended to ``PYTHONPATH`` so the child CLI imports this
-#: checkout rather than any installed ``amussis``.
 REPO_ROOT = Path(__file__).resolve().parents[4]
-
-# ---------------------------------------------------------------------------
-# format_detail
-# ---------------------------------------------------------------------------
 
 
 class TestFormatDetail:
@@ -51,7 +45,6 @@ class TestFormatDetail:
 
     def test_lines_list_truncated(self):
         parts = format_detail({"lines": [1, 2, 3, 4, 5, 6, 7]})
-        # Only first 5 should appear
         lines_part = [p for p in parts if p.startswith("lines:")]
         assert len(lines_part) == 1
         assert "6" not in lines_part[0]
@@ -79,7 +72,6 @@ class TestFormatDetail:
     def test_signals_list(self):
         parts = format_detail({"signals": ["a", "b", "c", "d"]})
         sig_part = [p for p in parts if p.startswith("signals:")][0]
-        # Only first 3
         assert "a" in sig_part
         assert "c" in sig_part
         assert "d" not in sig_part
@@ -105,8 +97,7 @@ class TestFormatDetail:
         long_review = "x" * 200
         parts = format_detail({"review": long_review})
         review_part = [p for p in parts if p.startswith("review:")][0]
-        # Formatter truncates to 80 chars
-        assert len(review_part) < 100  # "review: " prefix + 80 chars
+        assert len(review_part) < 100
 
     def test_dupe_pair_display(self):
         detail = {
@@ -148,7 +139,7 @@ class TestFormatDetail:
     def test_outliers_truncated(self):
         parts = format_detail({"outliers": ["a", "b", "c", "d", "e", "f", "g"]})
         out_part = [p for p in parts if p.startswith("outliers:")][0]
-        assert "f" not in out_part  # Only first 5
+        assert "f" not in out_part
 
     def test_string_detail_is_rendered(self):
         parts = format_detail("Clusters: alpha, beta")
@@ -156,11 +147,6 @@ class TestFormatDetail:
 
     def test_non_dict_non_string_detail_is_ignored(self):
         assert format_detail(123) == []
-
-
-# ---------------------------------------------------------------------------
-# build_show_payload
-# ---------------------------------------------------------------------------
 
 
 class TestBuildShowPayload:
@@ -244,7 +230,6 @@ class TestSuppressedMatchEstimate:
         ]
         result = build_show_payload(issues, "*", "open")
         files = list(result["by_file"].keys())
-        # a.ts has 3 issues, b.ts has 1 -- a.ts should come first
         assert files[0] == "a.ts"
 
     def test_by_detector_sorted_by_count_descending(self):
@@ -276,11 +261,6 @@ class TestSuppressedMatchEstimate:
         assert result["hidden"]["by_detector"] == {"alpha": 3}
         assert result["noise_budget"] == 1
         assert result["noise_global_budget"] == 2
-
-
-# ---------------------------------------------------------------------------
-# Module-level sanity
-# ---------------------------------------------------------------------------
 
 
 class TestShowModuleSanity:
@@ -914,7 +894,6 @@ class TestCmdShowBackendIntegration:
         )
         cmd_show(args)
         out = capsys.readouterr().out
-        # Should render issues from both detectors
         assert "2 open issues matching 'Security'" in out
         assert "subjective dimension" not in out
 
@@ -1029,11 +1008,6 @@ class TestResolveShowScope:
         assert error.value.exit_code == EXIT_USAGE
 
 
-# ---------------------------------------------------------------------------
-# Real-CLI channel contract (stdout vs stderr, captured separately)
-# ---------------------------------------------------------------------------
-
-
 def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
     """Return a child environment rooted entirely inside the fixture."""
     env = dict(os.environ)
@@ -1045,8 +1019,6 @@ def _cli_env(root: Path, tmp_path: Path) -> dict[str, str]:
     ):
         env.pop(key, None)
     env["AMUSSIS_ROOT"] = str(root)
-    # Outside ``root``: an operator config inside the scanned tree is ignored
-    # (and warns), which would perturb the channels under test.
     env["AMUSSIS_OPERATOR_CONFIG"] = str(tmp_path / "operator-config.json")
     python_path = [str(REPO_ROOT)]
     if env.get("PYTHONPATH"):
@@ -1146,7 +1118,6 @@ class TestShowCliChannels:
         assert result.returncode == 2, result.stdout + result.stderr
         assert result.stdout == ""
         assert "Pattern required (or use --chronic)" in result.stderr
-        # A usage error has no result to serialize: the file must not exist.
         assert not out_file.exists()
 
     def test_valid_show_prose_still_on_stdout(self, tmp_path):

@@ -50,12 +50,10 @@ def test_new_file_is_visible_to_the_next_pass(project: Path) -> None:
     src = project / "src"
     with file_cache_scope():
         assert find_py_files(src) == ["src/a.py"]
-        # Premise: the first pass really did cache the discovery result.
         assert current_runtime_context().source_file_cache.values
 
     (src / "b.py").write_text("y = 2\n")
 
-    # A second pass is a second scan: it must see the tree as it is now.
     with file_cache_scope():
         assert find_py_files(src) == ["src/a.py", "src/b.py"]
 
@@ -66,7 +64,6 @@ def test_deleted_file_disappears_from_the_next_pass(project: Path) -> None:
     (src / "b.py").write_text("y = 2\n")
     with file_cache_scope():
         assert find_py_files(src) == ["src/a.py", "src/b.py"]
-        # Premise: the first pass really did cache the discovery result.
         assert current_runtime_context().source_file_cache.values
 
     (src / "a.py").unlink()
@@ -101,7 +98,6 @@ def test_two_scan_roots_do_not_share_cache_entries(project: Path) -> None:
     with file_cache_scope():
         assert find_py_files(left) == ["left/only_left.py"]
         assert find_py_files(right) == ["right/only_right.py"]
-        # Re-reading the first root must still answer from its own entry.
         assert find_py_files(left) == ["left/only_left.py"]
         assert find_py_files(right) == ["right/only_right.py"]
 
@@ -143,10 +139,9 @@ def test_leaked_enabled_flag_still_starts_a_clean_pass(project: Path) -> None:
     assert find_py_files(src) == ["src/a.py"]
     assert current_runtime_context().source_file_cache.values
 
-    # The leaked state: no disable happened, and the tree changed.
     (src / "b.py").write_text("y = 2\n")
 
-    enable_file_cache()  # next scan opens its pass on the still-raised flag
+    enable_file_cache()
     try:
         assert find_py_files(src) == ["src/a.py", "src/b.py"]
     finally:
@@ -207,6 +202,5 @@ def test_injected_cache_is_consulted_and_caller_owned(
         third = find_source_files(src, [".py"], options)
 
     assert first == second == ["src/a.py"]
-    # Two identical calls, one walk: the injected cache was read, not ignored.
     assert walks.count(str(src)) == 2
     assert third == ["src/a.py"]

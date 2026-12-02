@@ -60,9 +60,6 @@ from amussis.engine.planning.scan import _build_zone_map
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python import PythonConfig
 
-#: One relative path carries a different zone in every scope, so a seam that
-#: picks the wrong scope is visible by value rather than only by absence:
-#: global ``config``, project A ``vendor``, project B ``test``.
 SHARED = "src/shared.py"
 A_ONLY = "src/a_only.py"
 GLOBAL_ONLY = "src/global_only.py"
@@ -213,10 +210,8 @@ def test_scan_zone_map_consumes_flat_view_from_load_config(
         _build_zone_map(projects.a, run, zone_overrides)
 
     assert run.zone_map is not None
-    # A's entry shadows the global ``config``; B's entry would be ``test``.
     assert run.zone_map.get(SHARED) is Zone.VENDOR
     assert run.zone_map.get(A_ONLY) is Zone.GENERATED
-    # The global entry survives where the current project is silent.
     assert run.zone_map.get(GLOBAL_ONLY) is Zone.TEST
 
 
@@ -265,7 +260,6 @@ def test_state_path_reanchors_seam_to_the_other_projects_bucket(
     assert inferred == projects.b.resolve()
 
     with _active_project(projects.a):
-        # Without the re-anchoring, the same document reads as A's bucket.
         assert (
             _flat_zone_map(operator_scope_overrides()["zone_overrides"])
             == EXPECTED_A
@@ -282,8 +276,6 @@ def test_state_path_reanchors_seam_to_the_other_projects_bucket(
     assert overrides == EXPECTED_B
     assert loaded == EXPECTED_B
     assert run.zone_map is not None
-    # ``vendor`` would mean A leaked; ``config`` would mean the global entry
-    # beat B's project bucket.
     assert run.zone_map.get(SHARED) is Zone.TEST
     assert run.zone_map.get(B_ONLY) is Zone.SCRIPT
     assert run.zone_map.get(GLOBAL_ONLY) is Zone.TEST
@@ -327,8 +319,6 @@ def test_nested_override_value_is_filtered_before_file_zone_map(
     for zone_map in (run.zone_map, review_run.zone_map):
         assert zone_map is not None
         assert zone_map.get(SHARED) is Zone.VENDOR
-        # No Python path rule names this file: only the malformed override
-        # could move it off the production default.
         assert zone_map.get(NESTED) is Zone.PRODUCTION
 
 

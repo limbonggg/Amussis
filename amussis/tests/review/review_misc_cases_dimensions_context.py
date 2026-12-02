@@ -21,8 +21,6 @@ from amussis.intelligence.review import (
 from amussis.intelligence.review.context import serialize_context
 from amussis.tests.review.shared_review_fixtures import _as_review_payload
 
-# ── New dimension tests ──────────────────────────────────────────
-
 
 class TestNewDimensions:
     def test_logic_clarity_dimension(self):
@@ -145,9 +143,6 @@ class TestNewDimensions:
         assert diff["new"] == 3
 
 
-# ── Language guidance tests ──────────────────────────────────────
-
-
 class TestLangGuidance:
     def test_python_guidance_exists(self):
         assert "python" in LANG_GUIDANCE
@@ -179,9 +174,6 @@ class TestLangGuidance:
         assert "useauth" in auth_text or "getserversession" in auth_text
 
 
-# ── Sibling conventions tests ────────────────────────────────────
-
-
 class TestSiblingConventions:
     def test_sibling_conventions_populated(self, mock_lang, empty_state, tmp_path):
         hooks = tmp_path / "hooks"
@@ -211,9 +203,6 @@ class TestSiblingConventions:
         assert "sibling_conventions" in serialized
 
 
-# ── File cache integration test ──────────────────────────────────
-
-
 class TestFileCache:
     def test_build_context_uses_file_cache(self, mock_lang, empty_state, tmp_path):
         """build_review_context should enable file cache for performance."""
@@ -221,10 +210,9 @@ class TestFileCache:
         f.write_text("function getData() {}\nclass Foo {}")
         mock_lang.file_finder = MagicMock(return_value=[str(f)])
 
-        # Cache should be disabled before and after
         assert not is_file_cache_enabled()
         build_review_context(tmp_path, mock_lang, empty_state)
-        assert not is_file_cache_enabled()  # Cleaned up after
+        assert not is_file_cache_enabled()
 
     def test_build_context_reentrant_cache(self, mock_lang, empty_state, tmp_path):
         """build_review_context shouldn't disable cache if caller already enabled it."""
@@ -236,6 +224,6 @@ class TestFileCache:
         try:
             assert is_file_cache_enabled()
             build_review_context(tmp_path, mock_lang, empty_state)
-            assert is_file_cache_enabled()  # Still enabled — didn't stomp caller
+            assert is_file_cache_enabled()
         finally:
             disable_file_cache()

@@ -74,8 +74,6 @@ def test_review_staleness_reminder_handles_old_and_invalid_timestamps(monkeypatc
     def _mark(*_args, **_kwargs) -> None:
         called["count"] += 1
 
-    # The timestamp selector (and its best-effort logging) lives in the shared
-    # module so the reminder and `status` cannot disagree about review age.
     monkeypatch.setattr(review_staleness_mod, "log_best_effort_failure", _mark)
     bad_state = {
         "review_cache": {

@@ -10,6 +10,8 @@ from unittest.mock import patch
 import pytest
 
 import amussis.app.commands.review.batch.orchestrator as orchestrator_mod
+from amussis.app.commands.review.runner_opencode import run_opencode_batch
+from amussis.app.commands.runner.codex_batch import CodexBatchRunnerDeps, run_codex_batch
 import amussis.app.commands.review.runner_rovodev as runner_rovodev_mod
 from amussis.app.commands.review.runner_process_impl.types import _ExecutionResult
 
@@ -20,7 +22,7 @@ def _safe_write_text(path: Path, text: str) -> None:
 
 
 def _cmd_wrapped(cmd: list[str]) -> bool:
-    """True when ``_wrap_cmd_c`` collapsed the command for ``cmd.exe``.
+    """True when ``wrap_cmd_c`` collapsed the command for ``cmd.exe``.
 
     On Windows the runner returns ``["cmd", "/c", "<one joined string>"]``
     instead of a flat argv, so assertions must not assume flat argv shape.
@@ -40,8 +42,6 @@ def test_rovodev_batch_command_includes_acli_rovodev_run_invocation(monkeypatch)
         repo_root=Path("/tmp/repo"),
     )
 
-    # The prompt is always the final positional argument so any flags can be
-    # injected before it without colliding with shell-quoting edge cases.
     if _cmd_wrapped(cmd):
         assert cmd[2].endswith('"hello world"')
     else:
@@ -49,8 +49,6 @@ def test_rovodev_batch_command_includes_acli_rovodev_run_invocation(monkeypatch)
     joined = " ".join(cmd).lower()
     assert "rovodev" in joined
     assert "rovodev run" in joined
-    # --yolo is enabled by default so the agent can write the per-batch
-    # output file in non-interactive mode without permission prompts.
     assert "--yolo" in joined
     assert joined.index("rovodev run") < joined.index("--yolo")
 
@@ -69,8 +67,6 @@ def test_rovodev_batch_command_honours_env_overrides(monkeypatch) -> None:
 
     joined = " ".join(cmd)
     assert "--output-schema" in joined
-    # cmd.exe re-parses the collapsed string and escapes embedded double
-    # quotes, so compare the schema value after undoing that escaping.
     assert '{"type":"object"}' in joined.replace('\\"', '"')
     assert "--config-override foo" in joined
     assert joined.index("rovodev run") < joined.index("--output-schema")
@@ -149,7 +145,7 @@ def test_run_rovodev_batch_recovers_timeout_from_stdout_payload(tmp_path: Path) 
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -192,7 +188,7 @@ def test_run_rovodev_batch_restores_valid_output_after_retry_failure(tmp_path: P
             repo_root=tmp_path,
             output_file=output_file,
             log_file=log_file,
-            deps=orchestrator_mod.CodexBatchRunnerDeps(
+            deps=CodexBatchRunnerDeps(
                 timeout_seconds=60,
                 subprocess_run=subprocess.run,
                 timeout_error=TimeoutError,
@@ -204,8 +200,6 @@ def test_run_rovodev_batch_restores_valid_output_after_retry_failure(tmp_path: P
         )
 
     assert code == 1
-    # The recoverable payload from attempt 1 must survive the fatal retry,
-    # otherwise downstream collect_batch_results cannot recover the result.
     assert json.loads(output_file.read_text()) == first_payload
 
 
@@ -223,17 +217,15 @@ def test_select_batch_runner_dispatches_to_rovodev() -> None:
         orchestrator_mod._select_batch_runner("rovodev")
         is runner_rovodev_mod.run_rovodev_batch
     )
-    # Unknown runner names fall back to codex (already validated upstream).
     assert (
         orchestrator_mod._select_batch_runner("unknown")
-        is orchestrator_mod.run_codex_batch
+        is run_codex_batch
     )
 
 
 def test_validate_runner_accepts_rovodev() -> None:
     from amussis.intelligence.review.batch.scope import validate_runner
 
-    # Should not raise.
     validate_runner("rovodev", colorize_fn=lambda text, _style: text)
 
 
@@ -273,5 +265,10 @@ def test_runner_missing_detection_recognises_acli(monkeypatch) -> None:
     ],
 )
 def test_select_batch_runner_table(runner: str, expected_attr: str) -> None:
+    expected = {
+        "run_codex_batch": run_codex_batch,
+        "run_opencode_batch": run_opencode_batch,
+        "run_rovodev_batch": runner_rovodev_mod.run_rovodev_batch,
+    }[expected_attr]
     selected = orchestrator_mod._select_batch_runner(runner)
-    assert selected is getattr(orchestrator_mod, expected_attr)
+    assert selected is expected

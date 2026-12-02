@@ -49,10 +49,6 @@ from amussis.state_scoring import score_snapshot
 def _plan_header(state: PlanState, stats: dict) -> list[str]:
     """Build the plan header: title, score line, and codebase metrics."""
     scores = score_snapshot(state)
-    # The aggregates are display-rounded where the engine writes them, but a
-    # legacy or hand-edited state stores the raw float, and this header is the
-    # plan's only score line. Round defensively: it is idempotent, and a stored
-    # 99.96 cannot print "100.0" here.
     overall_score = scores.overall
     objective_score = scores.objective
     strict_score = scores.strict
@@ -72,9 +68,6 @@ def _plan_header(state: PlanState, stats: dict) -> list[str]:
     else:
         header_score = "**Scores unavailable**"
 
-    # ``codebase_metrics`` and ``stats`` are persisted input: every count here
-    # can be a string, null, or a container. A count that is not a number reads
-    # as 0 rather than raising or printing raw JSON in the header.
     metrics = coerce_mapping(state.get("codebase_metrics"))
     total_files = sum(
         int(coerce_number(coerce_mapping(metric).get("total_files"), default=0.0))
@@ -138,13 +131,8 @@ def _plan_dimension_row(
     """
     score_val = coerce_number(ds.get("score"))
     strict_val = coerce_number(ds.get("strict", score_val))
-    # Counts read ``n/a`` when unreadable: "0 checks" / "0 issues" would claim
-    # the dimension was measured and came back empty.
     checks_cell = format_count_cell(ds.get("checks")) if show_checks else "—"
     issues_cell = format_count_cell(ds.get("failing"))
-    # Bold on the *displayed* score: a stored 92.96 prints "93.0", and flagging
-    # it as below-93 while the cell says 93.0 is the same number disagreeing
-    # with its own emphasis.
     bold = "**" if score_val is not None and display_score(score_val) < 93 else ""
     return (
         f"| {bold}{name}{bold} | T{tier} | {checks_cell} | {issues_cell} | "
@@ -193,7 +181,6 @@ def _plan_dimension_table(state: PlanState) -> list[str]:
     ]
     scorecard_subjective_names = {name for name, _ in scorecard_subjective_rows}
 
-    # Show custom dimensions not present in scorecard.png in the main table.
     custom_non_subjective_rows: list[tuple[str, dict]] = []
     for name, ds in sorted(dim_scores.items(), key=lambda item: str(item[0]).lower()):
         if name in rendered_names or not isinstance(ds, dict):
@@ -285,7 +272,6 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     stats = coerce_mapping(state.get("stats"))
 
-    # Auto-load plan if not provided
     if plan is None:
         try:
             from amussis.engine.plan_state import load_plan
@@ -343,10 +329,6 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
         lines.extend(_plan_skipped_section(all_items, plan))
         lines.extend(_plan_superseded_section(plan))
     else:
-        # Plan honesty: even without a living plan, every stored open ID must
-        # be reachable. The execution partition alone drops backlog items
-        # (e.g. unassessed subjective review requests); render the backlog
-        # partition beside them instead of silently selecting a subset.
         execution_queue = build_execution_queue(
             state,
             options=QueueBuildOptions(

@@ -20,9 +20,6 @@ from amussis.tests.review.context.test_holistic_review import (
     _make_file,
     _mock_lang,
 )
-# ===================================================================
-# prepare_holistic_review: workflow and batches in output
-# ===================================================================
 
 
 class TestPrepareHolisticReviewEnriched:
@@ -64,22 +61,12 @@ class TestPrepareHolisticReviewEnriched:
         assert len(full_sweep_batches) == 0
 
 
-# ===================================================================
-# convention_outlier prompt update
-# ===================================================================
-
-
 class TestConventionOutlierPrompt:
     def test_sibling_behavior_in_look_for(self):
         prompt = DIMENSION_PROMPTS["convention_outlier"]
         look_for = " ".join(prompt["look_for"])
         assert "Sibling modules" in look_for
         assert "behavioral protocols" in look_for
-
-
-# ===================================================================
-# New dimensions: authorization, ai_debt, migration (#57)
-# ===================================================================
 
 
 class TestNewHolisticDimensions:
@@ -153,11 +140,6 @@ class TestNewHolisticDimensions:
         assert "reference docs match runtime reality" in joined
 
 
-# ===================================================================
-# Dimension/prompt parity
-# ===================================================================
-
-
 class TestDimensionPromptParity:
     def test_prompt_keys_match_the_scored_dimension_list(self):
         """One shipped contract: every scored dimension has exactly one prompt.
@@ -172,11 +154,6 @@ class TestDimensionPromptParity:
             "prompt_only": sorted(set(DIMENSION_PROMPTS) - set(DIMENSIONS)),
             "dimension_only": sorted(set(DIMENSIONS) - set(DIMENSION_PROMPTS)),
         }
-
-
-# ===================================================================
-# New investigation batches: Authorization and AI Debt & Migrations
-# ===================================================================
 
 
 class TestNewInvestigationBatches:
@@ -374,13 +351,10 @@ class TestNewInvestigationBatches:
 
         batches = _build_investigation_batches(ctx, lang)
 
-        # Each dimension with seed files gets its own batch
         names = [b["name"] for b in batches]
-        # Each batch has exactly one dimension
         for batch in batches:
             assert len(batch["dimensions"]) == 1
             assert batch["name"] == batch["dimensions"][0]
-        # Key dimensions should be present
         assert "cross_module_architecture" in names
         assert "convention_outlier" in names
         assert "abstraction_fitness" in names
@@ -413,11 +387,6 @@ class TestNewInvestigationBatches:
             assert batch["name"] == batch["dimensions"][0]
 
 
-# ===================================================================
-# Structure context (section 12) — directory profiles, root files
-# ===================================================================
-
-
 class TestStructureContext:
     def test_structure_section_present(self, tmp_path):
         f1 = _make_file(str(tmp_path), "src/module_a.py", lines=50)
@@ -442,12 +411,11 @@ class TestStructureContext:
         ctx = build_holistic_context(tmp_path, lang, state, files=files)
 
         profiles = ctx["structure"]["directory_profiles"]
-        # Should have a profile for the commands directory
         matching = [k for k in profiles if "commands" in k]
         assert len(matching) >= 1
         profile = profiles[matching[0]]
         assert profile["file_count"] == 3
-        assert profile["total_loc"] == 240  # 100+80+60
+        assert profile["total_loc"] == 240
 
     def test_root_files_classified(self, tmp_path, monkeypatch):
         """Root-level files are classified as core (fan_in>=5) or peripheral."""
@@ -463,7 +431,6 @@ class TestStructureContext:
         f2 = _make_file(str(tmp_path), "scorecard.py", lines=100)
         files = [f1, f2]
         lang = _mock_lang(files)
-        # Make utils.py a god module, scorecard.py peripheral
         lang.dep_graph = {
             f1: {"importers": {f"mod_{i}" for i in range(10)}, "imports": set()},
             f2: {"importers": {"scan.py"}, "imports": set()},
@@ -474,7 +441,6 @@ class TestStructureContext:
 
         root_files = ctx["structure"].get("root_files", [])
         assert len(root_files) == 2
-        # utils.py should be core (10 importers), scorecard.py peripheral (1 importer)
         utils_entry = [rf for rf in root_files if "utils" in rf["file"]]
         scorecard_entry = [rf for rf in root_files if "scorecard" in rf["file"]]
         assert utils_entry[0]["role"] == "core"
@@ -487,11 +453,6 @@ class TestStructureContext:
         ctx = build_holistic_context(tmp_path, lang, state, files=[])
 
         assert ctx["structure"]["directory_profiles"] == {}
-
-
-# ===================================================================
-# Package Organization dimension
-# ===================================================================
 
 
 class TestPackageOrganizationDimension:

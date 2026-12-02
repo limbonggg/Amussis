@@ -24,13 +24,6 @@ from .types import GrammarUnavailable, TreeSitterLangSpec
 
 logger = logging.getLogger(__name__)
 
-#: Errors that mean "the extras are not usable on this host". The same set the
-#: rest of the framework treats as unavailable: a missing module, a native
-#: library that fails to load (``OSError``), an ABI/version mismatch
-#: (``ValueError``/``RuntimeError``). Catching only ``ImportError`` let an
-#: ``OSError`` escape this module and abort every plugin that reaches
-#: tree-sitter, so one half-installed native dependency removed every language
-#: instead of degrading them.
 PARSE_INIT_ERRORS: tuple[type[Exception], ...] = (
     ImportError,
     OSError,
@@ -57,7 +50,6 @@ def _pack_is_absent(exc: BaseException) -> bool:
     )
 
 _AVAILABLE = False
-#: Why the extras are unusable, or ``None`` when they are (or are merely absent).
 _UNAVAILABLE_REASON: str | None = None
 try:
     import tree_sitter_language_pack  # noqa: F401
@@ -75,10 +67,6 @@ except PARSE_INIT_ERRORS as exc:
             TREESITTER_EXTRAS_HINT,
         )
 
-# Push the answer through the neutral registry: ``generic_support.capabilities``
-# must report what this real import proved, and it may not import this package
-# (that pair would form a cross-layer cycle). Pushed at import because the
-# answer is a property of the process, not of a later phase-label request.
 phase_registry.set_treesitter_extras_state(_AVAILABLE, _UNAVAILABLE_REASON)
 
 
@@ -174,15 +162,9 @@ def publish_spec_phases() -> None:
     registry asks for it through the callback registered below, so a reader that
     arrives before anything published still gets the specs.
     """
-    # Neutral module: neither side of the capabilities <-> treesitter pair may
-    # import the other, or they form a cross-layer cycle.
     from amussis.languages._framework.base import phase_registry
 
     register_spec_phases = phase_registry.register_spec_phases
-    # Built from each spec's declared factories rather than from
-    # all_treesitter_phases(), which returns [] whenever the optional
-    # tree_sitter_language_pack is absent -- exactly the host where the
-    # capability report most needs to name what would be lost.
     from .phases import (
         make_ast_smells_phase,
         make_cohesion_phase,
@@ -190,12 +172,6 @@ def publish_spec_phases() -> None:
     )
 
     def _labels(spec: object) -> tuple[str, ...]:
-        # Mirror ``all_treesitter_phases``: no function query means the plugin
-        # registers no tree-sitter phase at all, and unused imports only exist
-        # when the spec can resolve imports. Calling every factory regardless
-        # would publish a label the plugin never registers, and
-        # ``_missing_optional_phases`` would then report that phase as
-        # "not available" on a host that has the extras installed.
         if not getattr(spec, "function_query", None):
             return ()
         factories = [make_ast_smells_phase, make_cohesion_phase]
@@ -206,7 +182,13 @@ def publish_spec_phases() -> None:
         for factory in factories:
             try:
                 phase = factory(spec)  # type: ignore[arg-type]
-            except (AttributeError, TypeError, ValueError):  # pragma: no cover
+            except (AttributeError, TypeError, ValueError) as exc:  # pragma: no cover
+                logger.debug(
+                    "tree-sitter phase factory %s failed for spec %s: %s",
+                    getattr(factory, "__name__", factory),
+                    getattr(spec, "grammar", spec),
+                    exc,
+                )
                 continue
             if phase is not None:
                 out.append(getattr(phase, "label", str(phase)))
@@ -215,7 +197,12 @@ def publish_spec_phases() -> None:
     for name, spec in TREESITTER_SPECS.items():
         try:
             register_spec_phases(name, _labels(spec))
-        except (AttributeError, TypeError, ValueError):  # pragma: no cover
+        except (AttributeError, TypeError, ValueError) as exc:  # pragma: no cover
+            logger.debug(
+                "tree-sitter phase registration failed for spec %s: %s",
+                name,
+                exc,
+            )
             continue
 
 
@@ -232,14 +219,6 @@ def _ensure_phases_published() -> None:
     publish_spec_phases()
 
 
-# Register the callback at import time, not from inside the publish. A plugin
-# declares its tree-sitter surface (``declare_treesitter``) as its module body
-# runs, and that is a registry *miss* -- so the declaration is resolved by this
-# callback. On a provisioned host an earlier plugin used to trigger the publish
-# by accident through ``all_treesitter_phases``; on a core install that call
-# early-returns, nothing ever published, and every declaration was recorded
-# empty. The report then dropped the phases the plugin had just lost, on exactly
-# the host those declarations exist for.
 phase_registry.set_phase_publisher(_ensure_phases_published)
 
 

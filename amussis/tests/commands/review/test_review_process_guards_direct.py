@@ -231,9 +231,6 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path):
 
 
 def test_import_attested_external_rejects_negated_attestation(tmp_path, capsys):
-    # The attest text carries both required phrases, but each one is negated
-    # ("not ... without awareness ... not unbiased"): a bare substring gate
-    # accepts it, and the import must refuse trust just the same.
     blind_packet = tmp_path / "review_packet_blind.json"
     blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
     packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()

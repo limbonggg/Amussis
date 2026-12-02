@@ -101,10 +101,6 @@ def _assert_plan_untouched(plan_file: Path, before: bytes) -> None:
     assert not plan_file.with_suffix(".json.bak").exists()
     assert not progression_path().exists()
 
-# ---------------------------------------------------------------------------
-# AC1 / AC2 / AC3 — a refused real half leaves no mutation and no success text
-# ---------------------------------------------------------------------------
-
 
 def test_mixed_batch_cluster_refusal_leaves_plan_byte_identical(
     set_project_root, monkeypatch, capsys
@@ -222,11 +218,6 @@ def test_mixed_batch_suppressed_cluster_refusal_leaves_plan_byte_identical(
     assert capsys.readouterr().out == ""
 
 
-# ---------------------------------------------------------------------------
-# AC6 — zero-match parity with an all-real batch
-# ---------------------------------------------------------------------------
-
-
 def test_mixed_zero_match_matches_all_real_zero_match(
     set_project_root, monkeypatch
 ) -> None:
@@ -246,11 +237,6 @@ def test_mixed_zero_match_matches_all_real_zero_match(
     assert all_real.value.exit_code == mixed.value.exit_code == 2
     assert all_real.value.message == mixed.value.message
     assert plan_file.read_bytes() == before
-
-
-# ---------------------------------------------------------------------------
-# AC4 / AC5 — the green paths keep their behaviour
-# ---------------------------------------------------------------------------
 
 
 def test_valid_mixed_batch_still_resolves_both_halves(

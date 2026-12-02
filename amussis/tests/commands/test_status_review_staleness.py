@@ -25,7 +25,6 @@ def test_printed_age_is_the_review_age_not_the_threshold(capsys) -> None:
 
     out = capsys.readouterr().out
     assert "45 days" in out
-    # The threshold may appear, but only labelled as the threshold.
     assert "Review staleness: 7 days" not in out
     assert "threshold 7 days" in out
 

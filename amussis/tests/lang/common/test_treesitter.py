@@ -6,18 +6,12 @@ import pytest
 
 from amussis.languages._framework.treesitter import is_available
 
-# Skip all tests if tree-sitter-language-pack is not installed.
-# The parse cache confines reads to the project root; a fixture tree is that
-# root for these tests, exactly as it is for a real scan.
 pytestmark = [
     pytest.mark.skipif(
         not is_available(), reason="tree-sitter-language-pack not installed"
     ),
     pytest.mark.usefixtures("set_project_root"),
 ]
-
-
-# ── Fixtures ──────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -144,9 +138,6 @@ void hello(const char* name) {
     return str(f)
 
 
-# ── Function extraction tests ────────────────────────────────
-
-
 class TestGoExtraction:
     def test_extract_functions(self, go_file, tmp_path):
         from amussis.languages._framework.treesitter.analysis.extractors import (
@@ -155,7 +146,6 @@ class TestGoExtraction:
         from amussis.languages._framework.treesitter.specs.compiled import GO_SPEC
 
         functions = ts_extract_functions(tmp_path, GO_SPEC, [go_file])
-        # Tiny() should be filtered (< 3 lines normalized)
         assert len(functions) == 2
         names = [f.name for f in functions]
         assert "Hello" in names
@@ -205,9 +195,7 @@ class TestGoExtraction:
 
         functions = ts_extract_functions(tmp_path, GO_SPEC, [go_file])
         hello = next(f for f in functions if f.name == "Hello")
-        # Comment should be stripped from normalized body.
         assert "// This is a comment" not in hello.normalized
-        # But the return statement should still be there.
         assert "return" in hello.normalized
 
     def test_normalization_strips_log_calls(self, go_file, tmp_path):
@@ -282,9 +270,6 @@ class TestCExtraction:
         assert "hello" in names
 
 
-# ── Class extraction tests ────────────────────────────────────
-
-
 class TestClassExtraction:
     def test_go_struct(self, go_file, tmp_path):
         from amussis.languages._framework.treesitter.analysis.extractors import (
@@ -336,9 +321,6 @@ class TestClassExtraction:
         assert classes == []
 
 
-# ── Import resolution tests ──────────────────────────────────
-
-
 class TestGoImportResolver:
     def test_stdlib_returns_none(self):
         from amussis.languages._framework.treesitter.imports.resolvers_backend import (
@@ -352,7 +334,6 @@ class TestGoImportResolver:
             resolve_go_import,
         )
 
-        # No go.mod => cannot determine if local.
         assert resolve_go_import("github.com/foo/bar", "/src/main.go", str(tmp_path)) is None
 
     def test_local_import_resolves(self, tmp_path):
@@ -365,7 +346,6 @@ class TestGoImportResolver:
 
         reset_import_cache()
 
-        # Create go.mod and a package directory.
         (tmp_path / "go.mod").write_text("module example.com/myproject\n")
         pkg_dir = tmp_path / "pkg" / "utils"
         pkg_dir.mkdir(parents=True)
@@ -454,9 +434,6 @@ class TestCxxIncludeResolver:
         assert result is None
 
 
-# ── Dep graph builder tests ──────────────────────────────────
-
-
 class TestDepGraphBuilder:
     def test_go_dep_graph(self, tmp_path):
         from amussis.languages._framework.treesitter.imports.resolver_cache import (
@@ -482,7 +459,6 @@ class TestDepGraphBuilder:
             tmp_path, GO_SPEC, [str(main_file), str(pkg_file)]
         )
         assert len(graph) == 2
-        # main.go should import pkg.go
         main_imports = graph[str(main_file)]["imports"]
         assert str(pkg_file) in main_imports
         reset_import_cache()
@@ -495,9 +471,6 @@ class TestDepGraphBuilder:
 
         graph = ts_build_dep_graph(tmp_path, BASH_SPEC, [])
         assert graph == {}
-
-
-# ── Normalizer tests ──────────────────────────────────────────
 
 
 class TestNormalize:
@@ -533,12 +506,6 @@ func Hello() string {
         assert 'return "hello"' in result
 
 
-# ── Graceful degradation tests ────────────────────────────────
-# Degradation behaviour lives in ``test_treesitter_degradation.py``: this
-# module is skipped wholesale without the extras, which is exactly the host
-# where degradation must be exercised. Only tests that need a real parse stay.
-
-
 class TestGracefulDegradation:
     def test_is_available_reflects_import(self):
         assert is_available() is True
@@ -553,9 +520,6 @@ class TestGracefulDegradation:
         bad_path = str(tmp_path / "nonexistent.go")
         functions = ts_extract_functions(tmp_path, GO_SPEC, [bad_path])
         assert functions == []
-
-
-# ── Integration with generic_lang ─────────────────────────────
 
 
 class TestGenericLangIntegration:
@@ -596,10 +560,6 @@ class TestGenericLangIntegration:
         assert "Security" in phase_labels
 
 
-
-# ── Spec validation tests ─────────────────────────────────────
-
-
 class TestSpecValidation:
     """Verify that all specs can actually create queries without errors."""
 
@@ -615,15 +575,12 @@ class TestSpecValidation:
             if "not available" in str(exc) or "not found" in str(exc).lower():
                 pytest.skip(f"grammar {spec.grammar!r} not available in this environment")
             raise
-        # Verify function query compiles.
         if spec.function_query:
             q = _make_query(language, spec.function_query)
             assert q is not None
-        # Verify import query compiles.
         if spec.import_query:
             q = _make_query(language, spec.import_query)
             assert q is not None
-        # Verify class query compiles.
         if spec.class_query:
             q = _make_query(language, spec.class_query)
             assert q is not None
@@ -733,9 +690,6 @@ class TestSpecValidation:
         self._test_spec(FSHARP_SPEC)
 
 
-# ── Parse tree cache tests ────────────────────────────────────
-
-
 class TestParseTreeCache:
     def test_cache_hit(self, go_file, tmp_path):
         from amussis.base.runtime_state import make_runtime_context, runtime_scope
@@ -757,7 +711,6 @@ class TestParseTreeCache:
                 result2 = cache.get_or_parse(go_file, parser, "go")
                 assert result1 is not None
                 assert result2 is not None
-                # Same tree object (cached).
                 assert result1[1] is result2[1]
             finally:
                 disable_parse_cache()
@@ -780,7 +733,6 @@ class TestParseTreeCache:
             result2 = cache.get_or_parse(go_file, parser, "go")
             assert result1 is not None
             assert result2 is not None
-            # Different tree objects (not cached).
             assert result1[1] is not result2[1]
 
     def test_cache_cleanup(self):
@@ -798,9 +750,6 @@ class TestParseTreeCache:
             disable_parse_cache()
             assert not cache._enabled
             assert cache._trees == {}
-
-
-# ── New import resolver tests ─────────────────────────────────
 
 
 class TestBashSourceResolver:
@@ -1073,9 +1022,6 @@ class TestJsImportResolver:
         assert result.endswith("index.js")
 
 
-# ── JavaScript extraction tests ───────────────────────────────
-
-
 class TestJavaScriptExtraction:
     @pytest.fixture
     def js_file(self, tmp_path):
@@ -1135,9 +1081,6 @@ class Calculator {
         assert "return" in greet.normalized
 
 
-# ── R extraction tests ─────────────────────────────────────────
-
-
 class TestRExtraction:
     @pytest.fixture
     def r_file(self, tmp_path):
@@ -1195,9 +1138,6 @@ result <- lapply(items, function(i) {
         assert fn.file == r_file
         assert fn.line > 0
         assert fn.body_hash is not None
-
-
-# ── ESLint parser tests ───────────────────────────────────────
 
 
 class TestEslintParser:

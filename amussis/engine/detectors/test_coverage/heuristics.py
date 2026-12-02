@@ -4,27 +4,11 @@ from __future__ import annotations
 
 import logging
 
-from amussis.engine.hook_registry import resolve_lang_hook
-
-from .degradation import note_hook_execution_failure, note_hook_load_failure
+from ._lang_loader import _load_lang_test_coverage_module
+from .degradation import note_hook_execution_failure
 from .io import accepts_read_text_fn, pass_reader, read_coverage_file
 
 logger = logging.getLogger(__name__)
-
-
-def _load_lang_test_coverage_module(lang_name: str | None) -> object | None:
-    """Load language-specific test coverage helpers from lang hooks.
-
-    ``None`` means either "this language defines no test_coverage hook" or "its
-    module failed to load". Every caller already falls back to
-    ``getattr(mod, name, None)``, so both cases are safe to handle the same way;
-    the load failure is additionally reported to the active phase tracker so the
-    scan can say its findings came from generic heuristics instead.
-    """
-    resolution = resolve_lang_hook(lang_name, "test_coverage")
-    if resolution.degraded:
-        note_hook_load_failure(lang_name, resolution.error)
-    return resolution.hook
 
 
 def _has_testable_logic(filepath: str, lang_name: str) -> bool:

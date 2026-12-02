@@ -68,8 +68,6 @@ class BatchRunDeps:
     run_followup_scan_fn: Callable[..., int]
     safe_write_text_fn: Callable[[Path, str], None]
     colorize_fn: Callable[[str, str | None], str]
-    # Streaming ``Popen`` vs. plain ``run`` is a caller decision, recorded here
-    # instead of being sniffed from ``subprocess`` at import time.
     use_popen_runner: bool = True
 
 __all__ = [

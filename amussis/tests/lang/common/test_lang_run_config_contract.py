@@ -29,8 +29,6 @@ from amussis.languages.rust import RustConfig
 
 _MISSING = object()
 
-# Enumerated from the dataclass itself: a field added to LangConfig without a
-# matching delegation surface shows up here as a new (failing) case.
 _CONFIG_FIELD_NAMES = [spec.name for spec in fields(LangConfig)]
 
 
@@ -108,7 +106,6 @@ def test_rust_boilerplate_min_lines_reaches_the_consumer_expression() -> None:
     run = make_lang_run(config)
 
     assert run.boilerplate_min_lines == 8
-    # The exact expression shared_phases_review.phase_boilerplate_duplication uses.
     assert max(1, int(getattr(run, "boilerplate_min_lines", 4))) == 8
 
 

@@ -27,9 +27,7 @@ logger = logging.getLogger(__name__)
 
 TAG_EXTRACT_RE = re.compile(r"\[([^\]]+)\]")
 
-# Pattern 1: Direct and emoji-prefixed tags
 _PAT1 = r"console\.(log|warn|info|debug)\s*\(\s*['\"`].{0,4}\["
-# Pattern 2: Template-literal tag via variable containing TAG/DEBUG/LOG
 _PAT2 = r"console\.(log|warn|info|debug)\s*\(\s*`\$\{\w*(TAG|DEBUG|LOG)\w*\}"
 
 

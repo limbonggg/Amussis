@@ -140,7 +140,6 @@ def test_failing_mutator_does_not_strand_the_lock(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="mutator blew up"):
         mutate_state(_boom, state_path)
 
-    # The document is untouched and the lock is free again.
     assert load_state(state_path)["scan_count"] == 1
     mutate_state(lambda state: state.__setitem__("scan_count", 2), state_path)
     assert load_state(state_path)["scan_count"] == 2
@@ -178,9 +177,6 @@ def test_plan_lock_is_released_after_timeout(tmp_path: Path) -> None:
     with plan_lock(plan_path, timeout=1.0):
         pass
 
-# ---------------------------------------------------------------------------
-# An unusable lock file is a CLI error, not a traceback
-# ---------------------------------------------------------------------------
 
 def test_an_unopenable_state_lock_is_a_command_error_naming_the_lock(
     tmp_path: Path,
@@ -205,7 +201,6 @@ def test_an_unopenable_state_lock_is_a_command_error_naming_the_lock(
     assert str(lock_path) in message, message
     assert "state lock" in message, message
     assert "delete it" in message, message
-    # Class is platform-specific; pin the contract, not the POSIX class.
     assert isinstance(excinfo.value.__cause__, OSError)
     assert not isinstance(excinfo.value.__cause__, TimeoutError)
 

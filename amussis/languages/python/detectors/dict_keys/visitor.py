@@ -27,10 +27,10 @@ class DictKeyVisitor(ast.NodeVisitor):
     def __init__(self, filepath: str):
         self.filepath = filepath
         self._scopes: list[dict[str, TrackedDict]] = []
-        self._class_dicts: dict[str, TrackedDict] = {}  # self.x dicts
+        self._class_dicts: dict[str, TrackedDict] = {}
         self._in_init_or_setup = False
         self._issues: list[dict] = []
-        self._dict_literals: list[dict] = []  # for schema drift
+        self._dict_literals: list[dict] = []
 
     def _current_scope(self) -> dict[str, TrackedDict]:
         return self._scopes[-1] if self._scopes else {}
@@ -58,7 +58,6 @@ class DictKeyVisitor(ast.NodeVisitor):
         return td
 
     def _get_tracked(self, name: str) -> TrackedDict | None:
-        # Check current scope first, then class scope for self.x
         for scope in reversed(self._scopes):
             if name in scope:
                 return scope[name]
@@ -66,7 +65,6 @@ class DictKeyVisitor(ast.NodeVisitor):
             return self._class_dicts[name]
         return None
 
-    # -- Scope management --
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef):
         prev_init = self._in_init_or_setup
@@ -93,7 +91,6 @@ class DictKeyVisitor(ast.NodeVisitor):
         )
         self._class_dicts = prev_class_dicts
 
-    # -- Dict creation --
 
     def visit_Assign(self, node: ast.Assign) -> None:
         if len(node.targets) == 1:
@@ -103,14 +100,12 @@ class DictKeyVisitor(ast.NodeVisitor):
                 tracked = self._check_dict_creation(name, node.value, node.lineno)
                 if tracked is not None and isinstance(target, ast.Attribute):
                     tracked.returned_or_passed = True
-        # Also check for subscript writes: d["key"] = val
         for target in node.targets:
             self._check_subscript_write(target, node.lineno)
         mark_assignment_escape(self, node.targets, node.value)
         self.generic_visit(node)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
-        # AugAssign (d["k"] += v) is both a read AND a write
         if isinstance(node.target, ast.Subscript):
             name = _get_name(node.target.value)
             if name:
@@ -147,7 +142,6 @@ class DictKeyVisitor(ast.NodeVisitor):
         initial_keys, keyset_is_open = provenance
 
         if isinstance(value, ast.Dict):
-            # Collect dict literal for schema drift
             if (
                 all(
                     isinstance(k, ast.Constant) and isinstance(k.value, str)
@@ -171,7 +165,6 @@ class DictKeyVisitor(ast.NodeVisitor):
             initial_keys=initial_keys,
             keyset_is_open=keyset_is_open,
         )
-        # Store as class dict if it's self.x
         if name.startswith("self.") and self._in_init_or_setup:
             self._class_dicts[name] = td
         return td
@@ -193,7 +186,6 @@ class DictKeyVisitor(ast.NodeVisitor):
             td.has_dynamic_key = True
             td.keyset_is_open = True
 
-    # -- Dict reads --
 
     def visit_Subscript(self, node: ast.Subscript) -> None:
         if isinstance(node.ctx, ast.Load):
@@ -244,14 +236,10 @@ class DictKeyVisitor(ast.NodeVisitor):
                 if name:
                     td = self._get_tracked(name)
                     if td:
-                        # The left side of `in` for the first op is node.left
                         key = _get_str_key(left)
                         if key:
                             td.reads[key].append(node.lineno)
             else:
-                # Equality and ordering inspect the dictionary as a whole. Treat both operands
-                # as bulk reads so `actual != expected` does not report every expected key as a
-                # dead write merely because the comparison does not spell out subscripts.
                 for operand in (left, comparator):
                     name = _get_name(operand)
                     if name:
@@ -278,7 +266,6 @@ class DictKeyVisitor(ast.NodeVisitor):
                 td.has_star_unpack = True
         self.generic_visit(node)
 
-    # -- Dict literal collection (standalone, non-assigned) --
 
     def visit_Dict(self, node: ast.Dict) -> None:
         """Collect dict literals for schema drift analysis."""

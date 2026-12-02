@@ -303,12 +303,9 @@ class TestMigration:
         assert report["refused"]["target_strict_score"] == 5
         assert report["refused"]["trust_plugins"] is True
 
-        # Nothing entered operator scope, and no file was created there.
         assert load_operator_config() == {}
 
         pruned = json.loads(project_config.read_text(encoding="utf-8"))
-        # Refused keys stay where they are: deleting them would destroy the
-        # evidence the operator needs to see, and they are ignored on load.
         assert pruned["trust_plugins"] is True
         assert pruned["exclude"] == ["src/secret/**"]
         assert pruned["target_strict_score"] == 5
@@ -335,8 +332,6 @@ class TestMigration:
         second = migrate_operator_scope(project_config)
         assert second["migrated"] == {}
         assert second["kept_operator"] == []
-        # A refusal is not one-shot: the repo still ships the key, so the
-        # operator keeps being told about it on every run.
         assert second["refused"]["trust_plugins"] is True
         assert second["refused"]["exclude"] == ["src/secret/**"]
         assert "trust_plugins" not in load_operator_config()
@@ -459,8 +454,6 @@ class TestPluginExecutionProof:
         except (OSError, NotImplementedError):
             pytest.skip("symlinks unavailable on this platform")
 
-        # Approving the *link's* target would still not approve the link itself:
-        # the pin is keyed on the resolved path the loader will import.
         failures: dict[str, BaseException] = {}
         discovery_mod._load_user_plugins(plugin_dir, failures)
         assert not outside_marker.exists()
@@ -491,9 +484,6 @@ class TestQueryArtifactDoesNotLeakOperatorScope:
             "exclude": ["vendor/**"],
             "badge_path": "assets/badge.png",
             "target_strict_score": 42,
-            # The scoring levers are operator-scoped too, so the
-            # operator's global suppression/zone decisions must not land in an
-            # artifact the repository reads.
             "ignore": ["smells::operator_only::debug"],
             "ignore_metadata": {
                 "smells::operator_only::debug": {"note": "operator-only note"}
@@ -510,7 +500,6 @@ class TestQueryArtifactDoesNotLeakOperatorScope:
         assert set(payload) & OPERATOR_SCOPE_KEYS == set()
         assert "trusted_plugins" not in payload
         assert "trust_plugins" not in payload
-        # Project-scope keys still flow: this is a projection, not an empty dict.
         assert payload["review_max_age_days"] == 30
 
     def test_config_for_query_keeps_project_values(self):
@@ -542,7 +531,6 @@ class TestQueryArtifactDoesNotLeakOperatorScope:
 
         written = json.loads(text)
         assert set(written["config"]) & OPERATOR_SCOPE_KEYS == set()
-        # The repo's own presentation settings still reach the artifact.
         assert written["config"]["review_max_age_days"] == 7
 
 
@@ -628,8 +616,6 @@ class TestMigrationRefusesSecurityKeys:
         assert set(MIGRATION_REFUSED_KEYS) <= set(MIGRATION_REFUSED_REMEDIES)
         for key, remedy in MIGRATION_REFUSED_REMEDIES.items():
             assert "amussis" in remedy, f"{key} names no command: {remedy}"
-        # The two keys config set accepts are gated, so their remedies carry the
-        # flag; the plugin keys point at the pinned command instead.
         assert "amussis exclude" in MIGRATION_REFUSED_REMEDIES["exclude"]
         assert "--attest" in MIGRATION_REFUSED_REMEDIES["exclude"]
         assert "config set target_strict_score" in (
@@ -645,7 +631,6 @@ class TestMigrationRefusesSecurityKeys:
 
         assert "Refusing to migrate" in caplog.text
         assert "trust_plugins" in caplog.text
-        # The operator is told what to do instead, not just told "no".
         assert "config set" in caplog.text
         assert "plugins trust" in caplog.text
         assert "amussis exclude" in caplog.text
@@ -878,13 +863,6 @@ class TestConcurrentOperatorSaves:
         save_operator_config(dict(base), operator_file)
         assert load_operator_config(operator_file) == base
 
-        # Deterministic start barrier: release both writers together right
-        # before their save calls, so the sidecar-lock contention overlaps on
-        # every run regardless of thread scheduling. A correct save serializes
-        # the writers on the lock and merges each payload into the reloaded
-        # document; a lock-less or non-merging regression loses one writer's
-        # key. Best effort: the assertions below carry the contract. No sleeps
-        # anywhere.
         start = threading.Barrier(2, timeout=30)
 
         failures: list[str] = []
@@ -894,14 +872,14 @@ class TestConcurrentOperatorSaves:
             try:
                 start.wait()
             except threading.BrokenBarrierError:
-                pass  # the assertions below carry the contract
+                pass
             for _attempt in range(4):
                 try:
                     save_operator_config(payload, operator_file)
                     return
                 except OSError:
-                    continue  # clean retryable failure: converge by retrying
-                except Exception as exc:  # recorded, never swallowed
+                    continue
+                except Exception as exc:
                     failures.append(f"{key}: {exc!r}")
                     return
             failures.append(f"{key}: not converged after retries")

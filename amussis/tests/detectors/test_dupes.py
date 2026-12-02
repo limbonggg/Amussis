@@ -63,11 +63,8 @@ class TestDetectDuplicates:
 
     def test_near_duplicates_detected(self):
         """Functions with high similarity but different hashes should be found."""
-        # Build bodies that are very similar but not identical, each >= 15 LOC
-        # Use long repetitive lines so a single-char change yields high ratio
         base_lines = [f"    result = compute_value_{i}(x, y, z)" for i in range(20)]
         body_a = "\n".join(base_lines)
-        # Change just one line slightly
         modified_lines = base_lines.copy()
         modified_lines[19] = "    result = compute_value_19(x, y, w)"
         body_b = "\n".join(modified_lines)
@@ -105,8 +102,6 @@ class TestDetectDuplicates:
             _make_fn("foo", "a.py", body_a, loc=10),
             _make_fn("bar", "b.py", body_b, loc=10),
         ]
-        # These have different hashes so won't be exact matches,
-        # and loc < 15 so won't be near-duplicate candidates
         entries, total = detect_duplicates(fns, threshold=0.5)
         assert entries == []
 
@@ -153,7 +148,6 @@ class TestDetectDuplicates:
         assert "kind" in entry
         assert "cluster_size" in entry
         assert "cluster" in entry
-        # fn_a and fn_b should have file, name, line, loc
         for fn_key in ("fn_a", "fn_b"):
             fn = entry[fn_key]
             assert "file" in fn
@@ -164,7 +158,6 @@ class TestDetectDuplicates:
     def test_sorted_by_similarity_descending(self):
         """Entries should be sorted by similarity descending."""
         body_exact = "x = 1\ny = 2\nreturn x + y"
-        # Build near-duplicate bodies with high similarity
         base_lines = [f"    result = compute_value_{i}(x, y, z)" for i in range(20)]
         body_near_a = "\n".join(base_lines)
         modified = base_lines.copy()
