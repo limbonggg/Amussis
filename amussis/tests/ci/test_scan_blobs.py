@@ -70,8 +70,8 @@ def test_nul_after_byte_8192_is_still_binary(scanner) -> None:
 
 
 def test_registered_asset_is_accepted(scanner) -> None:
-    allowlist = {"assets/mascot.png": _hash(PNG)}
-    assert _findings(scanner, "assets/mascot.png", PNG, allowlist=allowlist) == []
+    allowlist = {"assets/logo.png": _hash(PNG)}
+    assert _findings(scanner, "assets/logo.png", PNG, allowlist=allowlist) == []
 
 
 def test_unregistered_asset_is_rejected_with_its_hash(scanner) -> None:
@@ -82,8 +82,8 @@ def test_unregistered_asset_is_rejected_with_its_hash(scanner) -> None:
 
 
 def test_changed_asset_breaks_its_registration(scanner) -> None:
-    allowlist = {"assets/mascot.png": _hash(PNG + b"tampered")}
-    findings = _findings(scanner, "assets/mascot.png", PNG, allowlist=allowlist)
+    allowlist = {"assets/logo.png": _hash(PNG + b"tampered")}
+    findings = _findings(scanner, "assets/logo.png", PNG, allowlist=allowlist)
     assert len(findings) == 1
     assert "no longer matches" in findings[0].reason
 
@@ -239,7 +239,7 @@ def test_pull_request_cannot_approve_its_own_binary(scanner, repo: Path) -> None
 
 def test_allowlist_parser_rejects_malformed_lines(scanner) -> None:
     with pytest.raises(ValueError, match="expected"):
-        scanner.load_allowlist("not-a-hash  assets/mascot.png\n")
+        scanner.load_allowlist("not-a-hash  assets/logo.png\n")
 
 
 def test_working_tree_scan_rejects_a_tracked_broken_symlink(scanner, repo: Path) -> None:

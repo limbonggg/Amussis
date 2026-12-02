@@ -106,7 +106,7 @@ def _shipped_files() -> list[Path]:
     """Every source and document file the package ships, test trees excluded.
 
     Also walks ``dev/`` markdown: release-notes drafts/examples are published
-    docs, and four ``citizenadam`` mascot links there regressed unnoticed
+    docs, and four ``citizenadam`` image links there regressed unnoticed
     precisely because nothing covered ``dev/``.
     """
     files: list[Path] = []
@@ -173,13 +173,13 @@ def test_feedback_url_points_at_the_canonical_issue_tracker() -> None:
     )
 
 
-def test_release_notes_template_mascot_comes_from_the_canonical_repo() -> None:
-    """The next release notes must embed this repository's mascot."""
+def test_release_notes_template_avatar_comes_from_the_canonical_repo() -> None:
+    """The next release notes must embed this repository's logo avatar."""
     canonical = _canonical_repo()
-    expected = f"{canonical.raw_base}/main/assets/mascot-no-bg.png"
+    expected = f"{canonical.raw_base}/main/assets/brand/logo-avatar.svg"
     template = RELEASE_NOTES_TEMPLATE.read_text(encoding="utf-8")
     sources = re.findall(r'<img src="([^"]+)"', template)
-    assert sources, "the release-notes template must carry the mascot image"
+    assert sources, "the release-notes template must carry the logo image"
     assert sources == [expected], (
         f"the release-notes template embeds {sources}, "
         f"not the canonical {expected!r}"

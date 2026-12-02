@@ -11,5 +11,3 @@
 # until the new hash is registered here.
 
 a4c40b30f47a2bb454d42770f62e62316299d5b9c239a31ad268816388cc2dd2  assets/explained.png  # README diagram
-07472482f0c5e73aae173c8a35256c479ab5ba72c67c6e735ed5b53e24d7abdf  assets/mascot-no-bg.png  # README mascot
-15d1dadbd881d590c638d2e886c7b7c1be2e557fc58e1ed352189a3013498501  assets/mascot.png  # README mascot
