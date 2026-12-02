@@ -49,7 +49,8 @@ _UNSAFE_C_STRING_RE = re.compile(
 _INSECURE_RANDOM_CALL_RE = re.compile(r"\b(?:std::)?rand\s*\(")
 
 _SECURITY_CONTEXT_RE = re.compile(
-    r"(?:token|password|secret|key|nonce|salt|otp)", re.IGNORECASE
+    r"(?<![A-Za-z0-9])(?:token|password|secret|key|nonce|salt|otp)(?![A-Za-z0-9])",
+    re.IGNORECASE,
 )
 
 

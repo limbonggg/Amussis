@@ -713,3 +713,20 @@ def test_regex_fallback_still_flags_real_calls_with_context_anywhere():
     assert "insecure_random" in kinds
     assert "unsafe_c_string" in kinds
     assert "command_injection" in kinds
+
+
+def test_regex_fallback_requires_identifier_subword_security_contexts():
+    from amussis.languages.cxx.detectors.security import _iter_regex_security_entries
+
+    content = (
+        "int monkey = rand();\n"
+        "int keyboard = rand();\n"
+        "int token = rand();\n"
+        "int api_key = rand();\n"
+        "int secret_token = rand();\n"
+    )
+    entries = _iter_regex_security_entries("x.cpp", content)
+    assert [
+        e["detail"]["line"] for e in entries
+        if e.get("detail", {}).get("check_id") == "insecure_random"
+    ] == [3, 4, 5]

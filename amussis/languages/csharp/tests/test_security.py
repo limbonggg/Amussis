@@ -29,3 +29,21 @@ def test_security_scan_still_flags_real_calls_with_comment_context(tmp_path):
     assert "insecure_random" in kinds
     assert "sql_injection" in kinds
     assert "unsafe_deserialization" in kinds
+
+
+def test_security_scan_requires_identifier_subword_security_contexts(tmp_path):
+    import amussis.languages.csharp.detectors.security as sec
+
+    source = tmp_path / "x.cs"
+    source.write_text(
+        "var monkey = new Random();\n"
+        "var keyboard = new Random();\n"
+        "var token = new Random().Next();\n"
+        "var api_key = new Random().Next();\n"
+        "var secret_token = new Random().Next();\n"
+    )
+    entries, _ = sec.detect_csharp_security([str(source)], None)
+    assert [
+        e["detail"]["line"] for e in entries
+        if e.get("detail", {}).get("kind") == "insecure_random"
+    ] == [3, 4, 5]
