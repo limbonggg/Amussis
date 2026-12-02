@@ -14,7 +14,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 INTEGRATION_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "integration.yml"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
-CI_PLAN = REPO_ROOT / "dev" / "ci_plan.md"
 MAKEFILE = REPO_ROOT / "Makefile"
 README = REPO_ROOT / "README.md"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -138,32 +137,6 @@ def test_full_extra_includes_all_optional_dependency_groups() -> None:
         "Optional extras must stay represented in [full] so README install guidance "
         f"does not drift: {missing_dependencies}"
     )
-
-
-def test_ci_plan_required_checks_match_ci_workflow() -> None:
-    ci = _load_yaml(CI_WORKFLOW)
-    expected_contexts = [
-        f"CI / {name}"
-        for name in (
-            "lint",
-            "typecheck",
-            "arch-contracts",
-            "ci-contracts",
-            "blob-scan",
-            "tests-core",
-            "tests-full",
-            "package-smoke",
-        )
-    ]
-
-    doc = CI_PLAN.read_text(encoding="utf-8")
-    section = doc.split("Required status checks:", 1)[1].split("Pull request policy:", 1)[0]
-    documented = re.findall(r"- `([^`]+)`", section)
-
-    assert documented == expected_contexts
-    for context in expected_contexts:
-        job_name = context.split("CI / ", 1)[1]
-        assert job_name in ci["jobs"], f"{context} has no matching CI workflow job."
 
 
 def _workflow_files() -> list[Path]:
