@@ -20,8 +20,6 @@ image generator to draw it, and never trace or raster-edit it.
 | `logo-lockup.png` | The rasterized lockup (2400px wide). **Use this for embeds** — README hero, slides, release notes. |
 | `logo-avatar.svg` | Mark on a teal rounded tile, optically centered. GitHub org/repo avatar, social profiles, release-notes header. |
 | `favicon.svg` | Small-size master: no outer stubs, heavier strokes, longer handle, no reliance on color contrast. Designed for 16–32px browser tabs and inline icons. |
-| `logo-mark-on-dark.svg` / `.png` | The mark in dark-background colors (white ring, light bars, transparent PNG at 1024px). For video compositing and dark surfaces — the full-color mark needs light paper. |
-| `video-prompts.md` | AI-generation prompts for the cinematic scan-loop video, plus README integration instructions. |
 
 **Why the PNG lockup:** `<text>` in an SVG renders with the *viewer's* system
 font when the SVG is embedded as `<img>` (no web-font loading). The wordmark
@@ -59,8 +57,5 @@ Do not recolor outside this palette. No violet or purple.
 - **Background:** the mark reads on light paper; the avatar supplies its own
   dark tile. Do not put the full-color mark on a dark background without the
   tile treatment.
-- **Video:** the video prompt file explains how to generate the loop and where
-  to embed it. Do not merge a readme referencing a video file that is not yet
-  in the repo.
 
 Typeface: Ubuntu Sans, with a DejaVu Sans / system sans-serif fallback in SVG.
