@@ -63,7 +63,7 @@ spec = importlib.util.spec_from_file_location("sync_worker_test", WORKER_PATH)
 runpy.run_path(str(Path(__file__).parents[2] / "launch.py"))
 """
 
-    specs = parse_test_import_specs(content)
+    specs = parse_test_import_specs(content, "")
 
     assert "sync_worker.py" in specs
     assert "launch.py" in specs
@@ -85,7 +85,7 @@ spec = importlib.util.spec_from_file_location("helper_test", HELPER_PATH)
 
     assert (
         "backend/crusoe_runtime/crusoe_helper.py"
-        in parse_test_import_specs(content)
+        in parse_test_import_specs(content, "")
     )
 
 
@@ -262,7 +262,7 @@ def test_parse_test_import_specs_relative_overwalk_stays_blind() -> None:
         parse_test_import_specs("from .. import helper\n", "pkg/test_point.py") == []
     )
     assert parse_test_import_specs("from . import helper\n", "test_point.py") == []
-    assert parse_test_import_specs("from . import helper\n") == []
+    assert parse_test_import_specs("from . import helper\n", "") == []
 
 def test_parse_test_import_specs_level_two_walk_emits_clean_specs() -> None:
     """Level-2 dots walk up one directory without doubling or leaking dots.

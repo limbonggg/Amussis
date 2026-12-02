@@ -80,7 +80,7 @@ def resolve_barrel_reexports(_filepath: str, _production_files: set[str]) -> set
     return set()
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract explicit type imports for source-based coverage supplementation.
 
     Ordinary namespace imports and aliases require the dependency graph's symbol

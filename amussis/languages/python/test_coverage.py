@@ -734,7 +734,7 @@ def promote_owner_covered_files(
         content = _read(owner)
         if not content:
             continue
-        for spec in parse_test_import_specs(content):
+        for spec in parse_test_import_specs(content, owner):
             resolved = resolve_import_spec(spec, owner, production_files or set())
             if resolved is None or resolved not in transitively_tested:
                 continue

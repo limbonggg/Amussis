@@ -117,7 +117,7 @@ def resolve_barrel_reexports(
     return out
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract import specs from Dart test content."""
     return [match.group(1) for match in _DART_IMPORT_RE.finditer(content)]
 

@@ -61,23 +61,23 @@ class TestStripTestMarkers:
 class TestParseTestImportSpecs:
     def test_extracts_library_names(self):
         content = 'library(dplyr)\nlibrary(testthat)\nx <- 1'
-        specs = parse_test_import_specs(content)
+        specs = parse_test_import_specs(content, "")
         assert "dplyr" in specs
         assert "testthat" in specs
 
     def test_extracts_require_names(self):
         content = 'require(data.table)\nrequire(ggplot2)'
-        specs = parse_test_import_specs(content)
+        specs = parse_test_import_specs(content, "")
         assert "data.table" in specs
         assert "ggplot2" in specs
 
     def test_ignores_base_packages(self):
         content = 'library(base)\nlibrary(dplyr)'
-        specs = parse_test_import_specs(content)
+        specs = parse_test_import_specs(content, "")
         assert "dplyr" in specs
 
     def test_empty_when_no_imports(self):
-        specs = parse_test_import_specs("x <- 1")
+        specs = parse_test_import_specs("x <- 1", "")
         assert specs == []
 
 

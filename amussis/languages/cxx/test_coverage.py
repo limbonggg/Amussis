@@ -295,7 +295,7 @@ def _parse_cmake_source_specs(content: str) -> list[str]:
     return _unique_preserving_order(specs)
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Return include-like specs from test content and test build files."""
     include_specs = [match.group(1).strip() for match in _INCLUDE_RE.finditer(content)]
     cmake_specs = _parse_cmake_source_specs(content)

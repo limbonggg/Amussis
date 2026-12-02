@@ -189,8 +189,8 @@ def test_test_roots_reach_runtime_through_overrides():
 
 
 def test_require_spec_is_extracted():
-    assert parse_test_import_specs("const m = require('../X');") == ["../X"]
-    assert parse_test_import_specs('require ( "../Y.tsx" )') == ["../Y.tsx"]
+    assert parse_test_import_specs("const m = require('../X');", "") == ["../X"]
+    assert parse_test_import_specs('require ( "../Y.tsx" )', "") == ["../Y.tsx"]
 
 
 def test_require_spec_inside_ternary_and_isolate_modules():
@@ -199,11 +199,11 @@ def test_require_spec_inside_ternary_and_isolate_modules():
         "  mod = flag ? require('../A') : require('../B.tsx');\n"
         "});\n"
     )
-    assert parse_test_import_specs(src) == ["../A", "../B.tsx"]
+    assert parse_test_import_specs(src, "") == ["../A", "../B.tsx"]
 
 
 def test_require_word_boundary():
-    assert parse_test_import_specs("myrequire('../X'); requireActual('../Y')") == []
+    assert parse_test_import_specs("myrequire('../X'); requireActual('../Y')", "") == []
 
 
 def test_import_forms_unchanged():
@@ -214,4 +214,4 @@ def test_import_forms_unchanged():
         "const m = await import('../dyn');\n"
         "export { z } from '../z';\n"
     )
-    assert parse_test_import_specs(src) == ["../a", "../t", "../side", "../dyn", "../z"]
+    assert parse_test_import_specs(src, "") == ["../a", "../t", "../side", "../dyn", "../z"]

@@ -77,7 +77,7 @@ def resolve_barrel_reexports(_filepath: str, _production_files: set[str]) -> set
     return set()
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract library/require names from test file content."""
     specs: list[str] = []
     for match in re.finditer(r"(?<!\w)(?:library|require)\s*\(\s*(\w[\w.]+)", content):

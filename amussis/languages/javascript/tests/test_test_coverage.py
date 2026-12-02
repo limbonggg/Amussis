@@ -140,7 +140,7 @@ import { vi } from 'vitest';
 import { performanceTime } from '@/utils/time.mjs';
 import foo from '../foo.js';
 """
-    specs = parse_test_import_specs(content)
+    specs = parse_test_import_specs(content, "")
     assert "vitest" in specs
     assert "@/utils/time.mjs" in specs
     assert "../foo.js" in specs
@@ -148,7 +148,7 @@ import foo from '../foo.js';
 
 def test_parse_test_import_specs_dynamic():
     content = "const mod = await import('./dynamic.mjs');\n"
-    specs = parse_test_import_specs(content)
+    specs = parse_test_import_specs(content, "")
     assert "./dynamic.mjs" in specs
 
 

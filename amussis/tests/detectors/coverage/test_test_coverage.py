@@ -399,6 +399,39 @@ class TestParseTestImports:
         result = _parse_test_imports(tf, prod, prod_by_module)
         assert str(tmp_path / "mymod.py") in result
 
+    def test_python_relative_import_credits_package_siblings(self, tmp_path):
+        """Relative imports reach the test package and its parent through wiring."""
+        tf = _write_file(tmp_path, "pkg/tests/test_x.py", "from . import helper\n")
+        sibling = _write_file(tmp_path, "pkg/tests/helper.py", "value = 1\n")
+        prod = {sibling}
+        prod_by_module = {}
+
+        result = _parse_test_imports(tf, prod, prod_by_module, "python")
+
+        assert result == {sibling}
+
+    def test_python_level_two_relative_import_credits_parent_sibling(self, tmp_path):
+        """Two-dot imports walk up from the test directory to the parent package."""
+        tf = _write_file(tmp_path, "pkg/tests/test_x.py", "from .. import helper\n")
+        parent = _write_file(tmp_path, "pkg/helper.py", "value = 1\n")
+        prod = {parent}
+        prod_by_module = {}
+
+        result = _parse_test_imports(tf, prod, prod_by_module, "python")
+
+        assert result == {parent}
+
+    def test_python_one_dot_credits_package_helper(self, tmp_path):
+        """One-dot imports from a package test credit the package's own helper."""
+        tf = _write_file(tmp_path, "pkg/test_x.py", "from . import helper\n")
+        helper = _write_file(tmp_path, "pkg/helper.py", "value = 1\n")
+        prod = {helper}
+        prod_by_module = {}
+
+        result = _parse_test_imports(tf, prod, prod_by_module, "python")
+
+        assert result == {helper}
+
     def test_ts_import(self, tmp_path):
         tf = _write_file(tmp_path, "test_x.ts", 'import { foo } from "./utils"\n')
         prod = {str(tmp_path / "utils.ts")}

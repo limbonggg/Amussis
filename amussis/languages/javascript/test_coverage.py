@@ -167,7 +167,7 @@ def resolve_import_spec(
     return None
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract import specs from JavaScript test content."""
     return [m.group(1) for m in JS_IMPORT_RE.finditer(content) if m.group(1)]
 

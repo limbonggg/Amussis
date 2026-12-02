@@ -82,7 +82,7 @@ _PHP_USE_RE = re.compile(
 )
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Extract fully-qualified class names from PHP ``use`` statements.
 
     Handles both simple ``use App\\Models\\User;`` and group

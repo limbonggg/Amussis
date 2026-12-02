@@ -134,7 +134,7 @@ def resolve_barrel_reexports(
     return out
 
 
-def parse_test_import_specs(content: str) -> list[str]:
+def parse_test_import_specs(content: str, test_path: str = "") -> list[str]:
     """Return everything a suite names: ``res://`` paths and global classes."""
     specs = [match.group("path") for match in LOAD_PATH_RE.finditer(content)]
     extends = EXTENDS_RE.search(content)

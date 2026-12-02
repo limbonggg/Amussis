@@ -213,7 +213,7 @@ def _test_coverage_template() -> str:
         "    return None\n\n\n"
         "def resolve_barrel_reexports(_filepath: str, _production_files: set[str]) -> set[str]:\n"
         "    return set()\n\n\n"
-        "def parse_test_import_specs(_content: str) -> list[str]:\n"
+        "def parse_test_import_specs(_content: str, _test_path: str) -> list[str]:\n"
         "    return []\n\n\n"
         "def map_test_to_source(_test_path: str, _production_set: set[str]) -> str | None:\n"
         "    return None\n\n\n"

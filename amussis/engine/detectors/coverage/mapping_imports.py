@@ -130,7 +130,7 @@ def _parse_test_imports(
     if not callable(parse_specs):
         return tested
 
-    specs = parse_specs(content)
+    specs = parse_specs(content, test_path)
     extract_dynamic = getattr(mod, "extract_dynamic_import_specs", None)
     if callable(extract_dynamic):
         specs.extend(extract_dynamic(content))
