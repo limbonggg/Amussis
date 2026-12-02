@@ -348,6 +348,33 @@ def test_nextjs_bom_directives_survive_windows_default_encoding(
     assert snapshot.strict is not None and snapshot.strict < 100.0
 
 
+@pytest.mark.parametrize("prefix", ["// license\n", "\ufeff// license\n"])
+def test_nextjs_bom_comment_preserves_later_indented_server_directives(
+    tmp_path: Path, windows_default_encoding, prefix: str
+):
+    _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
+    _write(
+        tmp_path,
+        "app/bom-conflict.ts",
+        (
+            prefix
+            + "'use client'\n"
+            "  'use server'\n"
+            "export function helper(){return 1}\n"
+        ),
+    )
+    cfg = TypeScriptConfig()
+    phase = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    issues, potentials = phase.run(tmp_path, _FakeLang())
+    assert {(issue["id"], issue["detail"]["line"]) for issue in issues} == {
+        ("nextjs::app/bom-conflict.ts::use_server_not_first", 3),
+        ("nextjs::app/bom-conflict.ts::use_server_in_client", 3),
+    }
+    assert potentials == {"nextjs": 1}
+
+
 def test_nextjs_bom_inside_template_is_not_a_module_directive(tmp_path: Path):
     _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
     _write(

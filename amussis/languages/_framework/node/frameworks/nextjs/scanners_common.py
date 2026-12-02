@@ -183,10 +183,10 @@ def _find_misplaced_module_use_server_directive(content: str) -> int | None:
     in_prologue = True
 
     for idx, line in enumerate(search_text.splitlines()[:300], start=1):
-        if not line.strip():
+        stripped = _directive_line_text(line, at_file_start=idx == 1)
+        if not stripped:
             continue
 
-        stripped = _directive_line_text(line, at_file_start=idx == 1)
         is_directive = bool(_DIRECTIVE_LINE_RE.match(stripped))
         is_use_server = bool(_USE_SERVER_LINE_RE.match(stripped))
 
