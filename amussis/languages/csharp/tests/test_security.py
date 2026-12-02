@@ -41,9 +41,11 @@ def test_security_scan_requires_identifier_subword_security_contexts(tmp_path):
         "var token = new Random().Next();\n"
         "var api_key = new Random().Next();\n"
         "var secret_token = new Random().Next();\n"
+        "var apiKey = new Random().Next();\n"
+        "var authToken = new Random().Next();\n"
     )
     entries, _ = sec.detect_csharp_security([str(source)], None)
     assert [
         e["detail"]["line"] for e in entries
         if e.get("detail", {}).get("kind") == "insecure_random"
-    ] == [3, 4, 5]
+    ] == [3, 4, 5, 6, 7]

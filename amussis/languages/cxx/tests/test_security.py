@@ -724,9 +724,11 @@ def test_regex_fallback_requires_identifier_subword_security_contexts():
         "int token = rand();\n"
         "int api_key = rand();\n"
         "int secret_token = rand();\n"
+        "int apiKey = rand();\n"
+        "int authToken = rand();\n"
     )
     entries = _iter_regex_security_entries("x.cpp", content)
     assert [
         e["detail"]["line"] for e in entries
         if e.get("detail", {}).get("check_id") == "insecure_random"
-    ] == [3, 4, 5]
+    ] == [3, 4, 5, 6, 7]
