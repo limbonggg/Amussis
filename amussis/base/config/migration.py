@@ -10,6 +10,7 @@ from pathlib import Path
 from .schema import CONFIG_SCHEMA
 from .operator import OPERATOR_SCOPE_KEYS
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def _merge_config_value(config: dict, key: str, value: object) -> None:
 def _load_state_file_payload(path: Path) -> dict | None:
     try:
         payload = json.loads(path.read_text())
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+    except JSON_PARSE_EXCEPTIONS as exc:
         logger.debug("Skipping unreadable state file %s: %s", path, exc)
         return None
     if isinstance(payload, dict):

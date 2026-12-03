@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.base.output.fallbacks import log_best_effort_failure
 
@@ -339,7 +340,7 @@ def _read_operator_document(p: Path) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except JSON_PARSE_EXCEPTIONS as exc:
         logger.warning(
             "Operator config at %s could not be read (%s); treating every "
             "operator-scoped setting as unset.",

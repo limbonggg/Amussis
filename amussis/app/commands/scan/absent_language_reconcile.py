@@ -36,7 +36,7 @@ from amussis.app.commands.scan.plan_reconcile_progression import (
     _apply_plan_reconciliation,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import StateModel, get_state_dir
 from amussis.engine._state.scope import scan_path_of
@@ -147,7 +147,7 @@ def _looks_like_state_document(state_path: Path) -> bool:
     """
     try:
         document = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except JSON_PARSE_EXCEPTIONS as exc:
         logger.warning(
             "Absent-language reconcile: %s is unreadable (%s); left untouched",
             state_path.name,

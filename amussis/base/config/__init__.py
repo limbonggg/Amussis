@@ -45,7 +45,7 @@ from amussis.base.discovery.file_paths import (
     safe_write_text,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
 from amussis.base.coercions import rename_key
 
 
@@ -93,7 +93,7 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
     if path.exists():
         try:
             return _load_config_json(path)
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
+        except JSON_PARSE_EXCEPTIONS as ex:
             warned = _corrupt_config_cache_key(path)
             emit = warned not in _CORRUPT_CONFIG_WARNED
             if emit:
@@ -120,12 +120,7 @@ def _load_config_payload(path: Path) -> dict[str, Any]:
                             file=sys.stderr,
                         )
                     return backup_payload
-                except (
-                    json.JSONDecodeError,
-                    UnicodeDecodeError,
-                    OSError,
-                    ValueError,
-                ) as backup_ex:
+                except JSON_PARSE_EXCEPTIONS as backup_ex:
                     if emit:
                         logger.warning(
                             "Backup config load failed from %s after corruption in %s: %s",
@@ -583,12 +578,12 @@ def migrate_operator_scope(path: Path | None = None, *, prune: bool = True) -> d
 
     try:
         payload = _load_config_json(p)
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+    except OSError as exc:
+        raise CommandError(f"could not read project config: {exc}") from exc
+    except JSON_PARSE_EXCEPTIONS as exc:
         report["error"] = str(exc)
         report["stage"] = "read"
         return report
-    except OSError as exc:
-        raise CommandError(f"could not read project config: {exc}") from exc
 
     present = _operator_scope_setting_keys(payload)
     if not present:

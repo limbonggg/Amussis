@@ -532,7 +532,7 @@ def load_state(path: Path | None = None) -> StateModel:
 
     try:
         data = _load_json(state_path)
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as ex:
+    except JSON_PARSE_EXCEPTIONS as ex:
         backup = backup_path(state_path)
         normalized_backup: StateModel | None = None
         if backup.exists():
@@ -547,10 +547,7 @@ def load_state(path: Path | None = None) -> StateModel:
                     backup_data, source_file=backup
                 )
             except (
-                json.JSONDecodeError,
-                UnicodeDecodeError,
-                OSError,
-                ValueError,
+                *JSON_PARSE_EXCEPTIONS,
                 TypeError,
                 AttributeError,
             ) as backup_ex:

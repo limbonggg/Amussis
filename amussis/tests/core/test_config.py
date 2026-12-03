@@ -304,6 +304,22 @@ class TestLoadSaveConfig:
         assert p.read_text(encoding="utf-8") == "not valid json{{{"
         assert not p.with_suffix(".json.bak").exists()
 
+    def test_deeply_nested_config_degrades_to_defaults(self, tmp_path, capsys):
+        """A deeply nested config is corrupt, not a ``RecursionError`` crash.
+
+        ``json.loads`` raises ``RecursionError`` (a ``RuntimeError``) on deep
+        nesting, outside the old parse catch; the loader must quarantine it
+        and return defaults like any other unreadable config.
+        """
+        p = tmp_path / "config.json"
+        p.write_text("[" * 200_000 + "]" * 200_000)
+
+        assert _load_config_payload(p) == {}
+
+        assert "Config file corrupted" in capsys.readouterr().err
+        assert p.exists()
+        assert (tmp_path / "config.json.corrupted").read_bytes() == p.read_bytes()
+
     def test_repeated_loads_of_one_corrupt_file_warn_once(
         self, tmp_path, capsys, caplog
     ):

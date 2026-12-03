@@ -338,6 +338,22 @@ class TestMigration:
         assert "trust_plugins" not in load_operator_config()
         assert "exclude" not in load_operator_config()
 
+    def test_deeply_nested_project_config_reports_read_error(self, tmp_path):
+        """Deep nesting must reach the read-error report, not a traceback.
+
+        ``json.loads`` raises ``RecursionError`` (a ``RuntimeError``) on deep
+        nesting; the migrate command's read door must treat it like any other
+        unparsable config and report ``stage="read"``.
+        """
+        project_config = tmp_path / "config.json"
+        project_config.write_text("[" * 200_000 + "]" * 200_000)
+
+        report = migrate_operator_scope(project_config)
+
+        assert report["stage"] == "read"
+        assert report["error"]
+        assert project_config.exists()
+
     def test_dry_run_changes_nothing(self, operator_file, repo):
         """The operator reviews a diff before a file they own is rewritten."""
         project_config = repo / ".amussis" / "config.json"
@@ -889,6 +905,15 @@ class TestCorruptOperatorFileSave:
         mutate_operator_config(lambda current: current.update({"badge_path": "b.svg"}))
 
         assert load_operator_config(operator_file) == {"badge_path": "b.svg"}
+
+    def test_deeply_nested_operator_file_is_unreadable(self, tmp_path):
+        """Deep nesting raises ``RecursionError``; that must read as unreadable."""
+        operator_file = tmp_path / "operator.json"
+        operator_file.write_text("[" * 200_000 + "]" * 200_000)
+
+        assert load_operator_config(operator_file) == {}
+
+        assert operator_file.exists()
 
 class TestConcurrentOperatorSaves:
     """Concurrent saves of the operator config must not silently lose keys.

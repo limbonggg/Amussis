@@ -33,7 +33,12 @@ from amussis.app.commands.scan.plan_reconcile_scores import (
 )
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping
-from amussis.base.exception_sets import EXIT_FAILURE, PLAN_LOAD_EXCEPTIONS, CommandError
+from amussis.base.exception_sets import (
+    EXIT_FAILURE,
+    JSON_PARSE_EXCEPTIONS,
+    PLAN_LOAD_EXCEPTIONS,
+    CommandError,
+)
 from amussis.base.output.emit import emit_warning
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_ops import (
@@ -147,7 +152,7 @@ def _collect_known_issue_ids(
             continue
         try:
             document = json.loads(sibling.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+        except JSON_PARSE_EXCEPTIONS as exc:
             logger.warning(
                 "Plan reconciliation: sibling state %s is unreadable (%s); "
                 "issue ids absent from the scanned state are treated as "

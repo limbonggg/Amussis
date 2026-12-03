@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from amussis.base.discovery.backup_rotation import parses_as_json_object
 from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.state_io import load_state, save_state
@@ -261,3 +262,15 @@ def test_quarantine_copy_never_overwrites_a_link_target(tmp_path):
     assert preserved.name == "state-python.json.corrupted.1"
     assert preserved.read_text(encoding="utf-8") == "not json"
     assert inside.read_text(encoding="utf-8") == "do not overwrite through the link"
+
+
+def test_parses_as_json_object_refuses_deeply_nested_bytes() -> None:
+    """A deeply nested document is unparseable for promotion purposes.
+
+    ``json.loads`` raises ``RecursionError`` (a ``RuntimeError``, not a
+    ``ValueError``) on deep nesting; the promotion predicate must treat that
+    like any other unparseable input instead of crashing the write path while
+    the deep primary is still on disk.
+    """
+    assert parses_as_json_object(b"[" * 200_000 + b"]" * 200_000) is False
+    assert parses_as_json_object(b"{}") is True

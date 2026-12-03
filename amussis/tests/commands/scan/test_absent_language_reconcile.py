@@ -355,3 +355,16 @@ def test_by_language_all_absent_sweeps_before_refusing(
     record = _record(state_path, "smells::gone.py::dead")
     assert record["status"] == "auto_resolved"
     assert record["resolution_kind"] == "file_deleted"
+
+
+def test_deeply_nested_sibling_is_unreadable_and_left_untouched(
+    tmp_path: Path,
+) -> None:
+    """``RecursionError`` on a sibling must fail closed, not abort the sweep."""
+    sibling = tmp_path / "state-rust.json"
+    sibling.write_text("[" * 200_000 + "]" * 200_000)
+    before = sibling.read_bytes()
+
+    assert mod._looks_like_state_document(sibling) is False
+
+    assert sibling.read_bytes() == before

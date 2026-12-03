@@ -32,6 +32,14 @@ def test_load_state_file_payload_rejects_non_dict_payloads(tmp_path: Path) -> No
     assert migration_mod._load_state_file_payload(path) is None
 
 
+def test_load_state_file_payload_skips_deeply_nested_state(tmp_path: Path) -> None:
+    """Deep nesting raises ``RecursionError``, which must read as unreadable."""
+    path = tmp_path / "state.json"
+    path.write_text("[" * 200_000 + "]" * 200_000)
+
+    assert migration_mod._load_state_file_payload(path) is None
+
+
 def test_migrate_from_state_files_migrates_project_keys_and_refuses_operator_keys(
     tmp_path: Path,
 ) -> None:

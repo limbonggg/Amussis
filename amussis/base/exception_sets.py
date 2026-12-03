@@ -261,6 +261,27 @@ class GrammarUnavailable(Exception):
         self.grammar = grammar
         self.cause = cause
 
+# The throw-prone exchange of decoding and parsing a persisted JSON document.
+#
+# Reading a JSON artifact off disk is never a pure operation: the bytes may be
+# unreadable (``OSError``), may not be UTF-8 (``UnicodeDecodeError``), or may
+# not be the document the reader expects (``ValueError``, which already covers
+# ``json.JSONDecodeError``).  A pathologically nested document adds a fourth
+# failure mode: ``json.loads`` raises ``RecursionError``, which subclasses
+# ``RuntimeError`` -- not ``ValueError`` -- so a catch of the first three alone
+# lets it escape as a raw traceback.  Such a document is just as unparseable as
+# a torn write, and every read door that uses this tuple must degrade it like
+# corruption -- backup, quarantine, fresh start -- never crash.
+#
+# ``TypeError`` is deliberately absent: unlike these, it signals a programming
+# error at the call site, and swallowing it would mask bugs.
+JSON_PARSE_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    OSError,
+    UnicodeDecodeError,
+    ValueError,
+    RecursionError,
+)
+
 PLAN_LOAD_EXCEPTIONS = (
     OSError,
     ValueError,
@@ -277,6 +298,7 @@ __all__ = [
     "EXIT_USAGE",
     "CommandError",
     "GrammarUnavailable",
+    "JSON_PARSE_EXCEPTIONS",
     "PLAN_LOAD_EXCEPTIONS",
     "PacketValidationError",
     "PlanGateBlockedError",

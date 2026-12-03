@@ -200,6 +200,41 @@ class TestLoadPathRepair:
         assert path.read_text() == "{ this is not json"
         assert _quarantined(tmp_path)[0].read_text() == "{ this is not json"
 
+    def test_deeply_nested_state_degrades_instead_of_crashing(self, tmp_path, capsys):
+        """A pathologically nested state file is corrupt, not a traceback.
+
+        ``json.loads`` raises ``RecursionError`` on deep nesting -- it is a
+        ``RuntimeError``, not a ``ValueError`` -- so the load path's parse
+        catch must name it or the recovery order never runs.
+        """
+        path = tmp_path / "state.json"
+        path.write_text("[" * 200_000 + "]" * 200_000)
+
+        state = load_state(path)
+
+        assert state["work_items"] == {}
+        assert "corrupted" in capsys.readouterr().err.lower()
+        assert path.exists()
+        assert _quarantined(tmp_path)[0].read_text() == "[" * 200_000 + "]" * 200_000
+
+    def test_deeply_nested_backup_degrades_instead_of_crashing(self, tmp_path, capsys):
+        """The backup door is the same parse exchange: deep nesting is corrupt.
+
+        A corrupt primary sends the loader to ``state.json.bak``; when the
+        backup itself is pathologically nested, ``json.loads`` raises
+        ``RecursionError`` and the recovery order must still finish at fresh
+        start, never a traceback.
+        """
+        path = tmp_path / "state.json"
+        path.write_text("{ this is not json")
+        backup = tmp_path / "state.json.bak"
+        backup.write_text("[" * 200_000 + "]" * 200_000)
+
+        state = load_state(path)
+
+        assert state["work_items"] == {}
+        assert "corrupted" in capsys.readouterr().err.lower()
+
     def test_state_in_the_state_directory_is_renamed_not_copied(self, tmp_path):
         """Inside ``.amussis`` the grant is still a rename.
 

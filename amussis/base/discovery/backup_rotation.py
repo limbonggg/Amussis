@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import atomic_write_bytes, quarantine_copy
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort
 
 DocumentPredicate = Callable[[bytes], bool]
@@ -53,7 +54,7 @@ def parses_as_json_object(data: bytes) -> bool:
     """
     try:
         parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except JSON_PARSE_EXCEPTIONS:
         return False
     return isinstance(parsed, dict)
 

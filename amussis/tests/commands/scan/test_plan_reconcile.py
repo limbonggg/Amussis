@@ -6,6 +6,7 @@ data structures, mocking only at I/O boundaries (load_plan, save_plan).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -736,3 +737,26 @@ class TestReconcilePlanPostScanProgression:
 
         events = load_progression(progression_file)
         assert not any(e["event_type"] == "plan_checkpoint" for e in events)
+
+
+def test_deeply_nested_sibling_state_is_unreadable_not_a_crash(tmp_path: Path) -> None:
+    """A deeply nested sibling fails closed instead of raising ``RecursionError``.
+
+    ``json.loads`` raises ``RecursionError`` (a ``RuntimeError``) on deep
+    nesting, outside the old sibling-read catch; the reconcile pass must treat
+    the file as possibly holding ids and leave it untouched, like any other
+    unreadable sibling.
+    """
+    state_path = tmp_path / "state-python.json"
+    state_path.write_text(json.dumps({"work_items": {}}))
+    sibling = tmp_path / "state-rust.json"
+    sibling.write_text("[" * 200_000 + "]" * 200_000)
+    before = sibling.read_bytes()
+
+    known_ids, has_unreadable = reconcile_mod._collect_known_issue_ids(
+        state_path, {"work_items": {}}
+    )
+
+    assert known_ids == set()
+    assert has_unreadable is True
+    assert sibling.read_bytes() == before
