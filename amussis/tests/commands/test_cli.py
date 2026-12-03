@@ -10,6 +10,7 @@ import pytest
 
 import amussis.app.commands.helpers.lang as lang_helpers_mod
 import amussis.cli as cli_mod
+from amussis.app.commands.plugins import cmd_plugins
 from amussis.app.commands.helpers.lang import resolve_lang, resolve_lang_settings
 from amussis.app.commands.helpers.runtime_options import (
     LangRuntimeOptionsError,
@@ -24,6 +25,7 @@ from amussis.cli import (
     state_path,
 )
 from amussis.languages.csharp import CSharpConfig
+from amussis.base.config.trust import trust_plugin_path, trusted_plugin_pins
 from amussis.base.exception_sets import (
     EXIT_USAGE,
     TargetOutsideProjectError,
@@ -948,6 +950,62 @@ class TestResolveDefaultPath:
 
         assert args.path == str(project_root.resolve())
 
+
+class TestPluginsTrustDefaultPath:
+    """No-arg ``plugins trust``/``untrust`` target ``.amussis/plugins``.
+
+    Regression pin for the review finding: ``_resolve_default_path`` filled a
+    missing ``args.path`` with the scan default -- the project root for a flat
+    project -- so a bare ``plugins trust`` pinned the root-level scripts the
+    loader never executes and never the documented default directory.  The
+    command layer already falls back to ``.amussis/plugins`` when ``args.path``
+    stays ``None``; these tests drive the same ``_resolve_default_path`` +
+    ``cmd_plugins`` chain ``main()`` runs.
+    """
+
+    @staticmethod
+    def _project(tmp_path: Path) -> Path:
+        """The reviewer's repro: root scripts next to a real plugins directory."""
+        proj = tmp_path / "proj"
+        (proj / ".amussis" / "plugins").mkdir(parents=True)
+        (proj / "top_script.py").write_text("print('root')\n", encoding="utf-8")
+        (proj / ".amussis" / "plugins" / "p.py").write_text(
+            "VALUE = 1\n", encoding="utf-8"
+        )
+        return proj
+
+    def test_no_arg_plugins_trust_pins_only_the_plugins_directory(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        proj = self._project(tmp_path)
+        monkeypatch.chdir(proj)
+        args = SimpleNamespace(command="plugins", plugins_action="trust", path=None)
+        _resolve_default_path(args)
+        cmd_plugins(args)
+
+        out = capsys.readouterr().out
+        plugin_file = (proj / ".amussis" / "plugins" / "p.py").resolve()
+        assert str(plugin_file) in out
+        assert "top_script" not in out
+        assert set(trusted_plugin_pins()) == {str(plugin_file)}
+
+    def test_no_arg_plugins_untrust_revokes_only_the_plugin_pin(
+        self, tmp_path, monkeypatch
+    ):
+        proj = self._project(tmp_path)
+        monkeypatch.chdir(proj)
+        plugin_file = (proj / ".amussis" / "plugins" / "p.py").resolve()
+        root_file = (proj / "top_script.py").resolve()
+        trust_plugin_path(plugin_file)
+        trust_plugin_path(root_file)
+
+        args = SimpleNamespace(command="plugins", plugins_action="untrust", path=None)
+        _resolve_default_path(args)
+        cmd_plugins(args)
+
+        pins = trusted_plugin_pins()
+        assert str(plugin_file) not in pins
+        assert str(root_file) in pins
 
 class TestResolveLang:
     def test_prefers_explicit_lang(self):

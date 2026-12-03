@@ -228,15 +228,24 @@ def _resolve_default_path(args: argparse.Namespace) -> None:
     """Fill args.path from detected language or default source path.
 
     For the review command, the last scan path (stored in state) is used as the
-    default so that ``amussis review --prepare`` works on the same scope as
-    the preceding scan even when the project files are not under ``src/``.
+    default so that ``amussis review --prepare`` works on the same scope as the
+    preceding scan even when the project files are not under ``src/``.
 
     The value is always a directory that exists.  ``get_default_scan_path``
     honours the language's ``default_src`` only when it is really there and
     falls back to the project root otherwise, so a root-level project is never
     refused over a ``<root>/src`` nobody named.  Both an auto-detected language
     and an explicit ``--lang`` go through that one rule.
+
+    ``plugins`` is exempt from the fill: its documented default is the
+    plugin directory ``.amussis/plugins`` (applied by the command layer's
+    ``_default_plugins_dir``), not a scan target, and filling a scan default
+    here would point a bare ``plugins trust`` at the project root instead.
+    ``main()`` refuses an empty target before this runs, so the exemption
+    does not reopen the empty-``--path`` hole.
     """
+    if getattr(args, "command", None) == "plugins":
+        return
     refuse_empty_target_args(args)
     if getattr(args, "path", None) is not None:
         return
