@@ -79,7 +79,7 @@ def backup_is_current(primary: Path, backup: Path) -> bool:
         return False
 
 
-def atomic_backup(primary: Path, backup: Path, *, parses: DocumentPredicate) -> bool:
+def atomic_backup(primary: Path, backup: Path, *, loadable: DocumentPredicate | None = None) -> bool:
     """Write *backup* from *primary* via temp+fsync+rename; report whether it was written.
 
     ``shutil.copy2`` truncated the destination first, so a crash mid-copy left
@@ -87,18 +87,21 @@ def atomic_backup(primary: Path, backup: Path, *, parses: DocumentPredicate) -> 
     recovery path for the primary file; it must be at least as atomic as the
     primary.
 
-    Returns ``False`` without touching *backup* when the primary does not
-    parse: promoting a corrupt document would overwrite the only good copy,
-    which is exactly the state a recovery is trying to escape.
+    Returns ``False`` without touching *backup* when the primary does not load:
+    promoting a corrupt document would overwrite the only good copy, which is
+    exactly the state a recovery is trying to escape.  *loadable* is the
+    layer's own document predicate; the default is the JSON-object check,
+    which layers that validate deeper than the root shape must override.
 
     ``OSError`` propagates: a rotation that failed mid-flight (unreadable
     primary, a backup that cannot be replaced -- a directory occupying the
     name, permissions, disk full) must abort the surrounding save.  Only the
-    unparseable-primary case is a deliberate refusal; the fail-closed decision
+    unusable-primary case is a deliberate refusal; the fail-closed decision
     is made once, in :func:`take_backup_once`.
     """
     data = primary.read_bytes()
-    if not parses(data):
+    predicate = loadable or parses_as_json_object
+    if not predicate(data):
         return False
     atomic_write_bytes(backup, data)
     return True
@@ -142,7 +145,7 @@ def take_backup_once(
     primary: Path,
     backup: Path,
     *,
-    parses: DocumentPredicate,
+    loadable: DocumentPredicate | None = None,
     label: str,
     messages: QuarantineMessages,
     logger: logging.Logger,
@@ -153,17 +156,18 @@ def take_backup_once(
     refreshed (an ``OSError`` from reading the primary or replacing the
     backup), the error propagates and the caller must not write the new
     primary -- saving would otherwise advance the document with no good copy
-    left behind.  The one deliberate non-raise is the unparseable primary:
-    promoting it would overwrite the only good copy, so it is quarantined
-    instead and the rotation is refused.
+    left behind.  The one deliberate non-raise is the primary that does not
+    load: promoting it would overwrite the only good copy, so it is
+    quarantined instead and the rotation is refused.  *loadable* is the
+    layer's own document predicate; the default is the JSON-object check.
     """
     if backup_is_current(primary, backup):
         return False
-    promoted = atomic_backup(primary, backup, parses=parses)
+    promoted = atomic_backup(primary, backup, loadable=loadable)
     if not promoted:
         quarantine_copy_best_effort(primary, messages=messages, logger=logger)
         logger.warning(
-            "Refusing to rotate %s backup %s: %s is not a parseable %s document",
+            "Refusing to rotate %s backup %s: %s is not a loadable %s document",
             label,
             backup,
             primary,

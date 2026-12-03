@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import sys
@@ -15,7 +16,6 @@ from amussis.base.discovery.backup_rotation import (
     QuarantineMessages,
     atomic_backup,
     backup_path,
-    parses_as_json_object,
     quarantine_copy_best_effort,
     take_backup_once,
 )
@@ -409,14 +409,37 @@ def _quarantine_copy(plan_path: Path) -> Path | None:
 
 
 def _parses_as_plan_document(data: bytes) -> bool:
-    """True when ``data`` is a JSON object, the root a plan file must have.
+    """True when ``data`` loads as a plan document, not merely parses as JSON.
 
-    The rule itself is the shared JSON-object check, in the leaf module both
-    layers can import: ``_state.persistence`` imports ``plan_state`` (which
-    re-exports this module), so the two layers cannot import each other's
-    persistence code.  Both guards must agree on what counts as promotable.
+    The predicate runs the load path's own normalise-and-validate sequence on
+    a deep copy: ``validate_plan`` sees exactly what a load would validate,
+    and the byte check never mutates anything.  A JSON object whose document
+    is invalid for the layer (an unknown skip kind, for instance) must not be
+    promoted over the backup, because the next load quarantines it and the
+    backup was the only copy of the last good plan.  The predicate itself has
+    no side effects: no stderr, no quarantine, no repair report.
     """
-    return parses_as_json_object(data)
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except PLAN_LOAD_EXCEPTIONS:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    try:
+        candidate = copy.deepcopy(payload)
+        report = ensure_container_types(candidate)
+        normalize_cluster_defaults(candidate, report=report)
+        ensure_plan_defaults(candidate)
+        migrate_legacy_phase(candidate)
+        validate_plan(candidate)
+    except (
+        *PLAN_LOAD_EXCEPTIONS,
+        TypeError,
+        AttributeError,
+        KeyError,
+    ):
+        return False
+    return True
 
 
 def _atomic_backup(plan_path: Path, backup: Path) -> bool:
@@ -426,7 +449,7 @@ def _atomic_backup(plan_path: Path, backup: Path) -> bool:
     surrounding save.  Only the unparseable-primary case is a deliberate
     refusal; the fail-closed decision is made once, in :func:`_take_backup_once`.
     """
-    return atomic_backup(plan_path, backup, parses=_parses_as_plan_document)
+    return atomic_backup(plan_path, backup, loadable=_parses_as_plan_document)
 
 
 def _take_backup_once(plan_path: Path) -> bool:
@@ -448,7 +471,7 @@ def _take_backup_once(plan_path: Path) -> bool:
     return take_backup_once(
         plan_path,
         backup_path(plan_path),
-        parses=_parses_as_plan_document,
+        loadable=_parses_as_plan_document,
         label="plan",
         messages=_QUARANTINE_MESSAGES,
         logger=logger,
