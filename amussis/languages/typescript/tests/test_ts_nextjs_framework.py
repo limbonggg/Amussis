@@ -22,6 +22,9 @@ from amussis.languages._framework.node.frameworks.nextjs.scanners import (
 )
 from amussis.languages.framework import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
+from amussis.state_compat import MergeScanOptions, merge_scan
+from amussis.state_io import empty_state
+from amussis.state_score_snapshot import measured_score_snapshot
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +35,7 @@ def _root(tmp_path, set_project_root):
 def _write(tmp_path: Path, name: str, content: str) -> Path:
     p = tmp_path / name
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(content)
+    p.write_text(content, encoding="utf-8")
     return p
 
 
@@ -218,6 +221,179 @@ def test_typescript_config_includes_nextjs_framework_phases_and_next_lint_is_slo
     assert "Next.js framework smells" in labels
     lint = next(p for p in cfg.phases if getattr(p, "label", "") == "Next.js lint")
     assert lint.slow is True
+
+
+@pytest.mark.parametrize(
+    ("prefix", "import_line"),
+    [("", 2), ("\ufeff", 2), ("\ufeff// license\n", 3)],
+)
+def test_nextjs_phase_recognizes_utf8_bom_in_directives(
+    tmp_path: Path, prefix: str, import_line: int
+):
+    """A UTF-8 BOM preserves the meaning and line numbers of module directives."""
+    _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
+    _write(
+        tmp_path,
+        "app/bom-client.tsx",
+        (
+            prefix
+            + "'use client'\n"
+            "import fs from 'node:fs'\n"
+            "export default function Page(){return window.location.pathname}\n"
+        ),
+    )
+    _write(
+        tmp_path,
+        "app/server-action.ts",
+        prefix + "'use server'\nexport async function ping(){return 1}\n",
+    )
+    cfg = TypeScriptConfig()
+    phase = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    issues, potentials = phase.run(tmp_path, _FakeLang())
+    server_ids = [
+        i["id"] for i in issues if "::app/server-action.ts::" in i["id"]
+    ]
+    assert server_ids == []
+    own_ids = [i["id"] for i in issues if "::app/bom-client.tsx::" in i["id"]]
+    assert own_ids == ["nextjs::app/bom-client.tsx::server_import_in_client"]
+    issue = next(i for i in issues if i["id"] == own_ids[0])
+    assert issue["detector"] == "nextjs"
+    assert issue["tier"] == 2
+    assert issue["confidence"] == "high"
+    assert issue["detail"] == {
+        "line": import_line,
+        "modules": ["node:fs"],
+        "imports": [{"module": "node:fs", "line": import_line}],
+    }
+    assert potentials == {"nextjs": 2}
+    state = empty_state()
+    merge_scan(
+        state,
+        issues,
+        MergeScanOptions(
+            lang="typescript",
+            scan_path="app",
+            project_root=str(tmp_path),
+            potentials=potentials,
+        ),
+    )
+    assert state["work_items"][own_ids[0]]["status"] == "open"
+    assert state["stats"]["open"] == 1
+    snapshot = measured_score_snapshot(state)
+    assert snapshot.strict is not None and snapshot.strict < 100.0
+
+
+@pytest.fixture
+def windows_default_encoding(monkeypatch: pytest.MonkeyPatch):
+    """Simulate a host whose default text codec is Windows cp1252."""
+    original = Path.read_text
+
+    def read_text_with_locale_default(self, *args, **kwargs):
+        if not args and "encoding" not in kwargs:
+            kwargs["encoding"] = "cp1252"
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text_with_locale_default)
+
+
+def test_nextjs_bom_directives_survive_windows_default_encoding(
+    tmp_path: Path, windows_default_encoding
+):
+    _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
+    prefix = "\ufeff// license\n"
+    _write(
+        tmp_path,
+        "app/bom-client.tsx",
+        prefix
+        + "'use client'\nimport fs from 'node:fs'\n"
+        "export default function Page(){return window.location.pathname}\n",
+    )
+    _write(
+        tmp_path,
+        "app/server-action.ts",
+        prefix + "'use server'\nexport async function ping(){return 1}\n",
+    )
+    cfg = TypeScriptConfig()
+    phase = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    issues, potentials = phase.run(tmp_path, _FakeLang())
+    server_ids = [
+        i["id"] for i in issues if "::app/server-action.ts::" in i["id"]
+    ]
+    assert server_ids == []
+    own_ids = [i["id"] for i in issues if "::app/bom-client.tsx::" in i["id"]]
+    assert own_ids == ["nextjs::app/bom-client.tsx::server_import_in_client"]
+    issue = next(i for i in issues if i["id"] == own_ids[0])
+    assert issue["tier"] == 2
+    assert issue["confidence"] == "high"
+    assert issue["detail"]["line"] == 3
+    assert issue["detail"]["modules"] == ["node:fs"]
+    state = empty_state()
+    merge_scan(
+        state,
+        issues,
+        MergeScanOptions(
+            lang="typescript",
+            scan_path="app",
+            project_root=str(tmp_path),
+            potentials=potentials,
+        ),
+    )
+    assert state["stats"]["open"] == 1
+    assert state["stats"]["by_tier"]["2"]["open"] == 1
+    snapshot = measured_score_snapshot(state)
+    assert snapshot.strict is not None and snapshot.strict < 100.0
+
+
+@pytest.mark.parametrize("prefix", ["// license\n", "\ufeff// license\n"])
+def test_nextjs_bom_comment_preserves_later_indented_server_directives(
+    tmp_path: Path, windows_default_encoding, prefix: str
+):
+    _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
+    _write(
+        tmp_path,
+        "app/bom-conflict.ts",
+        (
+            prefix
+            + "'use client'\n"
+            "  'use server'\n"
+            "export function helper(){return 1}\n"
+        ),
+    )
+    cfg = TypeScriptConfig()
+    phase = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    issues, potentials = phase.run(tmp_path, _FakeLang())
+    assert {(issue["id"], issue["detail"]["line"]) for issue in issues} == {
+        ("nextjs::app/bom-conflict.ts::use_server_not_first", 3),
+        ("nextjs::app/bom-conflict.ts::use_server_in_client", 3),
+    }
+    assert potentials == {"nextjs": 1}
+
+
+def test_nextjs_bom_inside_template_is_not_a_module_directive(tmp_path: Path):
+    _write(tmp_path, "package.json", '{"dependencies":{"next":"16.0.0"}}')
+    _write(
+        tmp_path,
+        "app/template.tsx",
+        (
+            "const template = `\n"
+            "\ufeff'use client'\n"
+            "`\n"
+            "export default function Page(){return null}\n"
+        ),
+    )
+    cfg = TypeScriptConfig()
+    phase = next(
+        p for p in cfg.phases if getattr(p, "label", "") == "Next.js framework smells"
+    )
+    issues, potentials = phase.run(tmp_path, _FakeLang())
+    assert issues == []
+    assert potentials == {"nextjs": 1}
 
 
 def test_nextjs_smells_phase_emits_issues_when_next_present(tmp_path: Path):

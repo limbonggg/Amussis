@@ -38,7 +38,7 @@ def scan_nextjs_server_navigation_apis_in_client(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
@@ -74,7 +74,7 @@ def scan_nextjs_server_imports_in_client(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
@@ -118,7 +118,7 @@ def scan_nextjs_server_exports_in_client(
         scanned += 1
         try:
             full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text()
+            content = full.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
             continue
