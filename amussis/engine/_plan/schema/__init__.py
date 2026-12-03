@@ -381,7 +381,7 @@ def validate_plan(plan: dict[str, Any]) -> None:
         if "kind" not in entry:
             raise ValueError(f"plan.skipped[{fid!r}] missing required key 'kind'")
         kind = entry["kind"]
-        if kind not in VALID_SKIP_KINDS:
+        if not isinstance(kind, str) or kind not in VALID_SKIP_KINDS:
             raise ValueError(
                 f"Invalid skip kind {kind!r} for {fid}; must be one of {sorted(VALID_SKIP_KINDS)}"
             )
