@@ -393,6 +393,7 @@ def test_user_plugin_attribute_error_rolls_back_for_retry(monkeypatch, tmp_path)
     class _Allowed:
         allowed = True
         message = "allowed"
+        resolved = None
 
     saved_registry = dict(registry_state.all_items())
     saved_attempted = registry_state.was_load_attempted()

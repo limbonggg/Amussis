@@ -448,7 +448,7 @@ def _load_user_plugins(
             continue
         logger.info("%s", decision.message)
         spec = importlib.util.spec_from_file_location(
-            f"amussis_user_plugin_{f.stem}", f
+            f"amussis_user_plugin_{f.stem}", decision.resolved or f
         )
         if spec and spec.loader:
             try:

@@ -79,11 +79,15 @@ class TrustDecision:
 
     ``reason`` is a stable machine token so callers (and tests) can assert the
     *why* without matching prose. ``message`` is what a human reads.
+    ``resolved`` is the canonical path the decision was made about -- the
+    one the loader must execute, so check and use cannot touch different
+    bytes; ``None`` only when the path cannot be resolved at all.
     """
 
     allowed: bool
     reason: str
     message: str
+    resolved: str | None
 
 
 def set_runtime_trust_all(enabled: bool) -> None:
@@ -228,6 +232,7 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             allowed=False,
             reason="unresolvable",
             message=f"Skipping {plugin_file} — its path cannot be resolved.",
+            resolved=None,
         )
 
     if trust_all_enabled():
@@ -235,12 +240,14 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             allowed=True,
             reason="operator_opt_in",
             message=f"Loading plugin {resolved} ({TRUST_ALL_ENV}=1 or --trust-plugins).",
+            resolved=str(resolved),
         )
 
     if operator_config_in_project():
         return TrustDecision(
             allowed=False,
             reason="operator_config_in_project",
+            resolved=str(resolved),
             message=(
                 f"Skipping plugin {resolved} — the operator config "
                 f"({operator_config_path()}) is inside the scanned tree, so the "
@@ -256,6 +263,7 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             allowed=True,
             reason="operator_config",
             message=f"Loading plugin {resolved} (operator config trust_plugins).",
+            resolved=str(resolved),
         )
 
     pinned = trusted_plugin_pins().get(str(resolved))
@@ -266,10 +274,12 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
                 allowed=True,
                 reason="allowlisted",
                 message=f"Loading plugin {resolved} sha256={actual}.",
+                resolved=str(resolved),
             )
         return TrustDecision(
             allowed=False,
             reason="hash_mismatch",
+            resolved=str(resolved),
             message=(
                 f"Skipping plugin {resolved} — its contents changed since you "
                 f"approved it (approved sha256={pinned}, "
@@ -281,6 +291,7 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
     return TrustDecision(
         allowed=False,
         reason="not_allowlisted",
+        resolved=str(resolved),
         message=(
             f"Skipping plugin {resolved} — it is not approved. Plugins execute "
             f"arbitrary code from the scanned repository, so approval has to come "
