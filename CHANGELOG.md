@@ -8,6 +8,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Changed
+
+- Scorecard PNGs are now branded editorial health reports with measured
+  Overall, Strict, and Verified strict channels, readable dimension tables,
+  and honest `N/A` display when no scan measurement exists.
+
 ### Fixed
 
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source

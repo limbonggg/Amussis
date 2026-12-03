@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import amussis.app.output.scorecard as scorecard_mod
 from amussis.app.output.scorecard import (
     SCALE,
     _scorecard_ignore_warning,
@@ -17,6 +18,7 @@ from amussis.app.output.scorecard import (
     limit_scorecard_dimensions,
     prepare_scorecard_dimensions,
     resolve_scorecard_lang,
+    load_font,
     scale,
     score_color,
 )
@@ -28,59 +30,43 @@ from amussis.base.discovery.paths import get_project_root
 
 
 class TestScoreColor:
-    def test_high_score_returns_deep_sage(self):
-        color = score_color(95)
-        assert color == (68, 120, 68)
+    def test_high_score_returns_brand_teal(self):
+        assert score_color(95) == (14, 122, 102)
 
-    def test_score_exactly_90_returns_deep_sage(self):
-        color = score_color(90)
-        assert color == (68, 120, 68)
+    def test_score_exactly_90_returns_brand_teal(self):
+        assert score_color(90) == (14, 122, 102)
 
-    def test_mid_score_returns_olive_green(self):
-        color = score_color(80)
-        assert color == (120, 140, 72)
+    def test_mid_score_returns_brand_amber(self):
+        assert score_color(80) == (154, 106, 18)
 
-    def test_score_exactly_70_returns_olive_green(self):
-        color = score_color(70)
-        assert color == (120, 140, 72)
+    def test_score_exactly_70_returns_brand_amber(self):
+        assert score_color(70) == (154, 106, 18)
 
-    def test_low_score_returns_yellow_green(self):
-        color = score_color(50)
-        assert color == (145, 155, 80)
+    def test_low_score_returns_brand_rust(self):
+        assert score_color(50) == (169, 84, 60)
 
-    def test_zero_score_returns_yellow_green(self):
-        color = score_color(0)
-        assert color == (145, 155, 80)
+    def test_zero_score_returns_brand_rust(self):
+        assert score_color(0) == (169, 84, 60)
 
-    def test_score_100_returns_deep_sage(self):
-        color = score_color(100)
-        assert color == (68, 120, 68)
+    def test_score_100_returns_brand_teal(self):
+        assert score_color(100) == (14, 122, 102)
 
-    def test_muted_differs_from_base(self):
-        base = score_color(95, muted=False)
-        muted = score_color(95, muted=True)
-        assert base != muted
+    def test_unmeasured_score_returns_code_grey_marker(self):
+        assert score_color(None) == (122, 133, 126)
 
-    def test_muted_returns_tuple_of_ints(self):
-        color = score_color(80, muted=True)
-        assert isinstance(color, tuple)
-        assert len(color) == 3
-        assert all(isinstance(c, int) for c in color)
+    def test_unreadable_score_returns_code_grey_marker(self):
+        assert score_color(float("nan")) == (122, 133, 126)
 
-    def test_muted_is_pastel_variant(self):
-        """Muted color should be a lighter/warmer variant of the base."""
-        base = score_color(50, muted=False)
-        muted = score_color(50, muted=True)
-        assert base != muted
-        assert sum(muted) > sum(base)
+    def test_muted_compatibility_does_not_invent_off_palette_colors(self):
+        assert score_color(95, muted=True) == (14, 122, 102)
+        assert score_color(80, muted=True) == (154, 106, 18)
+        assert score_color(50, muted=True) == (169, 84, 60)
 
-    def test_boundary_at_69_is_yellow_green(self):
-        color = score_color(69.9)
-        assert color == (145, 155, 80)
+    def test_boundary_at_69_is_brand_rust(self):
+        assert score_color(69.9) == (169, 84, 60)
 
-    def test_boundary_at_89_is_olive_green(self):
-        color = score_color(89.9)
-        assert color == (120, 140, 72)
+    def test_boundary_at_89_is_brand_amber(self):
+        assert score_color(89.9) == (154, 106, 18)
 
 
 class TestScaleHelper:
@@ -341,6 +327,454 @@ def _mk_dim(
         "tier": 4 if subjective else 3,
         "detectors": detectors,
     }
+
+def _install_draw_recorder(monkeypatch):
+    """Install a delegating ImageDraw recorder that still renders the real PNG."""
+    pytest.importorskip("PIL.Image")
+    image_draw_mod = pytest.importorskip("PIL.ImageDraw")
+    real_draw = image_draw_mod.Draw
+    recorders = []
+
+    class RecordingDraw:
+        def __init__(self, image):
+            self.image_size = image.size
+            self._delegate = real_draw(image)
+            self.text_calls = []
+            self.rounded_rectangles = []
+            self.rectangles = []
+            self.lines = []
+
+        def __getattr__(self, name):
+            return getattr(self._delegate, name)
+
+        def text(self, xy, text, *args, **kwargs):
+            fill = kwargs.get("fill", args[0] if len(args) > 0 else None)
+            font = kwargs.get("font", args[1] if len(args) > 1 else None)
+            self.text_calls.append(
+                {"xy": tuple(xy), "text": text, "fill": fill, "font": font}
+            )
+            return self._delegate.text(xy, text, *args, **kwargs)
+
+        def rounded_rectangle(self, box, *args, **kwargs):
+            self.rounded_rectangles.append(
+                {"box": tuple(box), "fill": kwargs.get("fill"), "outline": kwargs.get("outline")}
+            )
+            return self._delegate.rounded_rectangle(box, *args, **kwargs)
+
+        def rectangle(self, box, *args, **kwargs):
+            self.rectangles.append(
+                {"box": tuple(box), "fill": kwargs.get("fill"), "outline": kwargs.get("outline")}
+            )
+            return self._delegate.rectangle(box, *args, **kwargs)
+
+        def line(self, xy, *args, **kwargs):
+            self.lines.append({"xy": tuple(xy), "fill": kwargs.get("fill")})
+            return self._delegate.line(xy, *args, **kwargs)
+
+    def factory(image):
+        recorder = RecordingDraw(image)
+        recorders.append(recorder)
+        return recorder
+
+    monkeypatch.setattr(image_draw_mod, "Draw", factory)
+    return recorders
+
+
+def _final_recorder(recorders):
+    return max(recorders, key=lambda recorder: recorder.image_size[0] * recorder.image_size[1])
+
+
+def _stub_scorecard_metadata(monkeypatch, project_name="owner/demo"):
+    monkeypatch.setattr(
+        scorecard_mod, "resolve_project_name", lambda _root: project_name
+    )
+    monkeypatch.setattr(
+        scorecard_mod,
+        "resolve_package_version",
+        lambda *_args, **_kwargs: "1.2.3",
+    )
+
+
+def _measured_state(
+    dimensions: dict | None = None,
+    *,
+    overall: float = 91.4,
+    strict: float = 84.2,
+    verified: float = 68.8,
+) -> dict:
+    return {
+        "last_scan": "scan-metadata-present",
+        "overall_score": overall,
+        "objective_score": 89.0,
+        "strict_score": strict,
+        "verified_strict_score": verified,
+        "dimension_scores": dimensions
+        if dimensions is not None
+        else {"File health": _mk_dim(91.0, strict=88.0, subjective=False)},
+    }
+
+
+def _render_with_recorder(
+    state: dict,
+    tmp_path,
+    monkeypatch,
+    *,
+    project_name="owner/demo",
+    filename="scorecard.png",
+):
+    pytest.importorskip("PIL.Image")
+    recorders = _install_draw_recorder(monkeypatch)
+    _stub_scorecard_metadata(monkeypatch, project_name)
+    monkeypatch.delenv("AMUSSIS_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / filename
+    generate_scorecard(state, output)
+    assert output.read_bytes()[:8] == bytes.fromhex("89504e470d0a1a0a")
+    return output, _final_recorder(recorders)
+
+
+def _texts(recorder) -> list[str]:
+    return [call["text"] for call in recorder.text_calls]
+
+
+def _assert_text_within_image(recorder, image_size) -> None:
+    width, height = image_size
+    for call in recorder.text_calls:
+        x, y = call["xy"]
+        text = call["text"]
+        font = call["font"]
+        measured = recorder._delegate.textlength(text, font=font)
+        bbox = recorder._delegate.textbbox((x, y), text, font=font)
+        assert x >= 0, call
+        assert y >= 0, call
+        assert x + measured <= width + 1, (call, measured, image_size)
+        assert bbox[3] <= height + 1, (call, bbox, image_size)
+
+
+def _measured_long_project() -> str:
+    """Build a path whose measured width is deterministically between 1x and 2x budget."""
+    image_mod = pytest.importorskip("PIL.Image")
+    draw_mod = pytest.importorskip("PIL.ImageDraw")
+    measure = draw_mod.Draw(image_mod.new("RGB", (8, 8)))
+    font = load_font(12, bold=True)
+    project_width = scale(514)
+    stem = "example/"
+    suffix = "scan-context"
+    segment = "measurement-"
+
+    def width(text: str) -> float:
+        return float(measure.textlength(text, font=font))
+
+    while width(stem + suffix) < project_width * 1.35:
+        stem += segment
+    project = stem + suffix
+    assert project_width < width(project) < project_width * 1.8
+    return project
+
+class TestScorecardRendering:
+    def test_unmeasured_state_renders_na_channels_and_measurement_guidance(
+        self, tmp_path, monkeypatch
+    ):
+        _output, recorder = _render_with_recorder({}, tmp_path, monkeypatch)
+
+        texts = _texts(recorder)
+        assert texts.count("N/A") >= 3
+        assert "No scan measurement yet" in texts
+        assert "0%" not in texts
+        assert "0" not in texts
+
+    def test_measured_state_renders_three_named_score_channels_and_table_headings(
+        self, tmp_path, monkeypatch
+    ):
+        dimensions = {
+            "File health": _mk_dim(91.0, strict=88.0, subjective=False),
+            "Code quality": _mk_dim(86.5, strict=80.0, subjective=False),
+        }
+        _output, recorder = _render_with_recorder(
+            _measured_state(dimensions), tmp_path, monkeypatch
+        )
+
+        texts = _texts(recorder)
+        for label in ("OVERALL", "STRICT", "VERIFIED STRICT"):
+            assert label in texts
+        for value in ("91.4%", "84.2%", "68.8%"):
+            assert value in texts
+        for label, value in (
+            ("OVERALL", "91.4%"),
+            ("STRICT", "84.2%"),
+            ("VERIFIED STRICT", "68.8%"),
+        ):
+            label_call = next(
+                call for call in recorder.text_calls if call["text"] == label
+            )
+            value_call = next(
+                call for call in recorder.text_calls if call["text"] == value
+            )
+            assert value_call["xy"][0] == label_call["xy"][0]
+            assert value_call["xy"][1] > label_call["xy"][1]
+        assert "DIMENSION" in texts
+        assert texts.count("OVERALL") >= 2
+        assert texts.count("STRICT") >= 2
+
+    def test_ignore_suppression_warning_is_visible_in_the_report(
+        self, tmp_path, monkeypatch
+    ):
+        state = _measured_state()
+        state["ignore_integrity"] = {"ignored": 12, "suppressed_pct": 35.0}
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        assert "Ignore suppression is 35% (moderate) across 12 issues." in _texts(
+            recorder
+        )
+
+    def test_report_header_contains_the_official_scan_lens_geometry(
+        self, tmp_path, monkeypatch
+    ):
+        output, _recorder = _render_with_recorder(
+            _measured_state(), tmp_path, monkeypatch
+        )
+        image_mod = pytest.importorskip("PIL.Image")
+
+        with image_mod.open(output) as image:
+            region = image.convert("RGB").crop((40, 40, 190, 190))
+
+        raw_pixels = region.tobytes()
+        pixels = [
+            tuple(raw_pixels[index : index + 3])
+            for index in range(0, len(raw_pixels), 3)
+        ]
+        teal = (14, 122, 102)
+        ink = (22, 35, 31)
+        paper = (251, 249, 244)
+        teal_count = sum(pixel == teal for pixel in pixels)
+        ink_positions = [
+            (index % region.width, index // region.width)
+            for index, pixel in enumerate(pixels)
+            if pixel == ink
+        ]
+        assert teal_count > 20
+        assert len(ink_positions) > 100
+        assert 0.03 < teal_count / len(ink_positions) < 0.30
+        xs = [x for x, _y in ink_positions]
+        ys = [y for _x, y in ink_positions]
+        mark_width = max(xs) - min(xs) + 1
+        mark_height = max(ys) - min(ys) + 1
+        assert 0.80 < mark_width / mark_height < 1.20
+        assert region.getpixel((70, 70)) == paper
+
+    def test_long_project_and_dimension_labels_wrap_and_stay_inside_the_card(
+        self, tmp_path, monkeypatch
+    ):
+        long_project = _measured_long_project()
+        long_dimension = (
+            "Operational operational operational operational operational "
+            "Responsibility for resilient service ownership across bounded contexts"
+        )
+        state = _measured_state(
+            {long_dimension: _mk_dim(82.0, strict=74.0)}
+        )
+        output, recorder = _render_with_recorder(
+            state, tmp_path, monkeypatch, project_name=long_project
+        )
+        image_mod = pytest.importorskip("PIL.Image")
+        with image_mod.open(output) as image:
+            image_size = image.size
+
+        texts = _texts(recorder)
+        assert long_project not in texts
+        assert long_dimension not in texts
+        assert any(
+            "Responsibility" in text and len(text) < len(long_dimension)
+            for text in texts
+        )
+        project_calls = sorted(
+            (
+                call
+                for call in recorder.text_calls
+                if call["text"] and call["text"] in long_project
+            ),
+            key=lambda call: (call["xy"][1], call["xy"][0]),
+        )
+        project_lines = [call["text"] for call in project_calls]
+        assert len(project_lines) == 2
+        assert "".join(project_lines) == long_project
+        assert all(
+            left.endswith(("-", "/", "_", ".", ":"))
+            for left, _right in zip(project_lines, project_lines[1:])
+        )
+
+        scan_context_x = next(
+            call["xy"][0]
+            for call in recorder.text_calls
+            if call["text"] == "SCAN CONTEXT"
+        )
+        for call in project_calls:
+            measured = recorder._delegate.textlength(
+                call["text"], font=call["font"]
+            )
+            assert call["xy"][0] + measured <= scan_context_x - scale(7)
+
+        _assert_text_within_image(recorder, image_size)
+
+    def test_sparse_state_uses_one_full_width_dimension_table(
+        self, tmp_path, monkeypatch
+    ):
+        _output, recorder = _render_with_recorder(
+            _measured_state(), tmp_path, monkeypatch
+        )
+
+        wide_panels = [
+            call
+            for call in recorder.rounded_rectangles
+            if call["box"][2] - call["box"][0] > scale(600)
+        ]
+        assert len(wide_panels) == 1
+
+    def test_dimension_cap_sparse_and_odd_states_have_content_driven_heights(
+        self, tmp_path, monkeypatch
+    ):
+        def many_dimensions(count):
+            return {
+                f"Dimension {index:02d}": _mk_dim(
+                    70.0 + (index % 25), strict=65.0 + (index % 25), subjective=False
+                )
+                for index in range(count)
+            }
+
+        sparse_output, _sparse_recorder = _render_with_recorder(
+            _measured_state(many_dimensions(1)),
+            tmp_path,
+            monkeypatch,
+            filename="sparse.png",
+        )
+        odd_output, odd_recorder = _render_with_recorder(
+            _measured_state(many_dimensions(19)),
+            tmp_path,
+            monkeypatch,
+            filename="odd.png",
+        )
+        capped_output, capped_recorder = _render_with_recorder(
+            _measured_state(many_dimensions(25)),
+            tmp_path,
+            monkeypatch,
+            filename="capped.png",
+        )
+        image_mod = pytest.importorskip("PIL.Image")
+        with image_mod.open(sparse_output) as sparse, image_mod.open(odd_output) as odd, image_mod.open(capped_output) as capped:
+            assert capped.size[0] == odd.size[0] == scale(780)
+            assert capped.size[1] > sparse.size[1]
+            assert odd.size[1] == capped.size[1]
+
+        capped_dimension_rows = {
+            text
+            for text in _texts(capped_recorder)
+            if text.startswith("Dimension ")
+        }
+        assert len(capped_dimension_rows) == 20
+        _assert_text_within_image(odd_recorder, odd.size)
+
+    @pytest.mark.parametrize(
+        "bad_score",
+        [None, float("nan"), float("inf"), [], 500.0, -1.0, True],
+        ids=["null", "nan", "inf", "list", "over-100", "negative", "bool"],
+    )
+    def test_corrupt_dimension_scores_remain_na_in_the_table(
+        self, bad_score, tmp_path, monkeypatch
+    ):
+        dimension = _mk_dim(0.0, strict=0.0, subjective=False)
+        dimension["score"] = bad_score
+        dimension["strict"] = bad_score
+        state = _measured_state({"Code quality": dimension})
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        texts = _texts(recorder)
+        assert texts.count("n/a") == 2
+        assert "100%" not in texts
+
+    def test_absent_dimension_scores_do_not_invent_a_perfect_score(
+        self, tmp_path, monkeypatch
+    ):
+        dimension = _mk_dim(0.0, strict=0.0, subjective=False)
+        del dimension["score"]
+        del dimension["strict"]
+        state = _measured_state({"Code quality": dimension})
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        texts = _texts(recorder)
+        assert texts.count("n/a") == 2
+        assert "100%" not in texts
+
+    def test_numeric_string_dimension_scores_render_as_measurements(
+        self, tmp_path, monkeypatch
+    ):
+        dimension = _mk_dim(0.0, strict=0.0, subjective=False)
+        dimension["score"] = "85"
+        dimension["strict"] = "72.5"
+        state = _measured_state({"Code quality": dimension})
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        texts = _texts(recorder)
+        assert "85%" in texts
+        assert "72.5%" in texts
+
+    def test_missing_dimension_strict_score_falls_back_to_overall_score(
+        self, tmp_path, monkeypatch
+    ):
+        dimension = _mk_dim(85.0, strict=85.0, subjective=False)
+        del dimension["strict"]
+        state = _measured_state({"Code quality": dimension})
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        assert _texts(recorder).count("85%") >= 2
+
+    def test_small_dimension_numbers_use_readable_ink_not_semantic_marker_colors(
+        self, tmp_path, monkeypatch
+    ):
+        dimensions = {
+            "Code quality": _mk_dim(80.0, strict=70.0, subjective=False),
+            "AI generated debt": _mk_dim(60.0, strict=50.0, subjective=False),
+            "File health": _mk_dim(95.0, strict=90.0, subjective=False),
+        }
+        state = _measured_state(dimensions)
+        _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
+
+        table_value_calls = [
+            call
+            for call in recorder.text_calls
+            if call["text"] in {"80%", "70%", "60%", "50%", "95%", "90%"}
+        ]
+        assert table_value_calls
+        assert all(call["fill"] == (22, 35, 31) for call in table_value_calls)
+
+    def test_sparse_dimension_row_is_centered_without_excess_blank_panel_space(
+        self, tmp_path, monkeypatch
+    ):
+        _output, recorder = _render_with_recorder(
+            _measured_state(), tmp_path, monkeypatch
+        )
+
+        panel = next(
+            call["box"]
+            for call in recorder.rounded_rectangles
+            if call["box"][2] - call["box"][0] > scale(600)
+        )
+        row_top = min(
+            line["xy"][1]
+            for line in recorder.lines
+            if len(line["xy"]) == 4
+            and line["xy"][1] == line["xy"][3]
+            and panel[1] < line["xy"][1] < panel[3]
+        )
+        label_call = next(
+            call for call in recorder.text_calls if call["text"] == "File health"
+        )
+        bbox = recorder._delegate.textbbox(
+            label_call["xy"], label_call["text"], font=label_call["font"]
+        )
+        top_blank = bbox[1] - row_top
+        bottom_blank = panel[3] - bbox[3]
+        assert bottom_blank <= scale(12)
+        assert bottom_blank - top_blank <= scale(5)
 
 
 class TestScorecardDimensionDisplay:

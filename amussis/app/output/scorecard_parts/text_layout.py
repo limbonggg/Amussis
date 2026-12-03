@@ -1,0 +1,172 @@
+"""Measured text fitting helpers for the scorecard renderer."""
+
+from __future__ import annotations
+
+ELLIPSIS = "…"
+
+
+def _width(draw, text: str, font) -> float:
+    return float(draw.textlength(text, font=font))
+
+
+_BREAK_AFTER = frozenset("-/_.:–—")
+
+
+def _split_chars(draw, text: str, font, max_width: int) -> list[str]:
+    """Split text at measured character boundaries when no better break exists."""
+    chunks: list[str] = []
+    current = ""
+    for char in text:
+        candidate = current + char
+        if current and _width(draw, candidate, font) > max_width:
+            chunks.append(current)
+            current = char
+        elif _width(draw, candidate, font) <= max_width:
+            current = candidate
+        elif not current:
+            # Even one glyph is too wide for the requested measure. The only
+            # truthful rendering is no fragment at all; the caller's ellipsis
+            # path will indicate that content was omitted when it fits.
+            continue
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _word_atoms(word: str) -> list[str]:
+    """Split a long token just after path/word separators it is safe to break on."""
+    atoms: list[str] = []
+    current = ""
+    for char in word:
+        current += char
+        if char in _BREAK_AFTER:
+            atoms.append(current)
+            current = ""
+    if current:
+        atoms.append(current)
+    return atoms
+
+
+def _split_long_word(draw, word: str, font, max_width: int) -> list[str]:
+    """Split one over-wide token at natural separators, then characters."""
+    chunks: list[str] = []
+    current = ""
+    for atom in _word_atoms(word):
+        if _width(draw, atom, font) > max_width:
+            if current:
+                chunks.append(current)
+                current = ""
+            pieces = _split_chars(draw, atom, font, max_width)
+            if pieces:
+                chunks.extend(pieces[:-1])
+                current = pieces[-1]
+            continue
+        candidate = current + atom
+        if current and _width(draw, candidate, font) > max_width:
+            chunks.append(current)
+            current = atom
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _wrap_measured(draw, text: str, font, max_width: int) -> list[str]:
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        if _width(draw, word, font) > max_width:
+            if current:
+                lines.append(current)
+                current = ""
+            chunks = _split_long_word(draw, word, font, max_width)
+            if not chunks:
+                continue
+            lines.extend(chunks[:-1])
+            current = chunks[-1]
+            continue
+
+        candidate = word if not current else f"{current} {word}"
+        if _width(draw, candidate, font) <= max_width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
+
+def _remainder_after_lines(text: str, lines: list[str]) -> str:
+    """Return the exact normalized text following already-kept wrapped lines."""
+    position = 0
+    for line in lines:
+        if not text.startswith(line, position):
+            return ""
+        position += len(line)
+        if position < len(text) and text[position] == " ":
+            position += 1
+    return text[position:]
+
+
+def _ellipsis_tail(draw, text: str, font, max_width: int) -> str:
+    """Fit as much of ``text`` as possible beside one deliberate ellipsis."""
+    if _width(draw, text + ELLIPSIS, font) <= max_width:
+        return text + ELLIPSIS
+
+    kept_words: list[str] = []
+    for word in text.split():
+        candidate = " ".join([*kept_words, word])
+        if _width(draw, candidate + ELLIPSIS, font) <= max_width:
+            kept_words.append(word)
+        else:
+            break
+    if kept_words:
+        return " ".join(kept_words) + ELLIPSIS
+
+    fragment = ""
+    for char in text:
+        if _width(draw, fragment + char + ELLIPSIS, font) <= max_width:
+            fragment += char
+        else:
+            break
+    fragment = fragment.rstrip()
+    if fragment:
+        return fragment + ELLIPSIS
+    if _width(draw, ELLIPSIS, font) <= max_width:
+        return ELLIPSIS
+    return ""
+
+
+def fit_lines(draw, text: str, font, max_width: int, max_lines: int = 2) -> list[str]:
+    """Wrap ``text`` to measured lines, truncating only with an ellipsis.
+
+    Wrapping prefers whole words. An over-wide word is broken at measured
+    character boundaries because clipping it silently would misrepresent the
+    label. Whitespace is normalized to single spaces; empty input yields no
+    lines. When the requested measure cannot hold even an ellipsis, the result
+    is empty rather than a line known to overflow.
+    """
+    normalized = " ".join(text.split())
+    if not normalized or max_lines <= 0 or max_width <= 0:
+        return []
+    if _width(draw, normalized, font) <= max_width:
+        return [normalized]
+
+    wrapped = _wrap_measured(draw, normalized, font, max_width)
+    if len(wrapped) <= max_lines:
+        return wrapped
+
+    kept = wrapped[:max_lines]
+    remainder = _remainder_after_lines(normalized, kept[: max_lines - 1])
+    tail = _ellipsis_tail(draw, remainder, font, max_width)
+    if tail:
+        kept[max_lines - 1] = tail
+    else:
+        kept = kept[: max_lines - 1]
+    return [line for line in kept if _width(draw, line, font) <= max_width]
+
+
+__all__ = ["fit_lines"]

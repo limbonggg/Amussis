@@ -22,16 +22,7 @@ from amussis.app.output.scorecard_parts.meta import (
     resolve_project_name,
 )
 from amussis.app.output.scorecard_parts.theme import (
-    ACCENT,
-    BG,
-    BG_ROW_ALT,
-    BG_SCORE,
-    BG_TABLE,
-    BORDER,
-    DIM,
-    FRAME,
     SCALE,
-    TEXT,
     fmt_score,
     load_font,
     scale,
@@ -39,7 +30,7 @@ from amussis.app.output.scorecard_parts.theme import (
 )
 from amussis.base.discovery.file_paths import atomic_write_bytes
 from amussis.base.discovery.paths import get_project_root
-from amussis.state_scoring import score_snapshot
+from amussis.state_score_snapshot import measured_score_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -48,14 +39,10 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     """Render a landscape scorecard PNG from scan state. Returns the output path."""
     output_path = Path(output_path)
     _refuse_symlinked_badge_path(output_path)
-    image_mod = importlib.import_module("PIL.Image")
-    image_draw_mod = importlib.import_module("PIL.ImageDraw")
+    importlib.import_module("PIL.Image")
     scorecard_draw_mod = importlib.import_module("amussis.app.output.scorecard_parts.draw")
 
-    scores = score_snapshot(state)
-    main_score = scores.overall or 0
-    strict_score = scores.strict or 0
-
+    scores = measured_score_snapshot(state)
     project_name = resolve_project_name(get_project_root())
     package_version = resolve_package_version(
         get_project_root(),
@@ -64,63 +51,15 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     )
 
     active_dims = prepare_scorecard_dimensions(state)
-    row_count = len(active_dims)
-    row_h = scale(20)
-    width = scale(780)
-    divider_x = scale(260)
-    frame_inset = scale(5)
-
-    cols = 2
-    rows_per_col = (row_count + cols - 1) // cols
-    table_content_h = scale(14) + scale(4) + scale(6) + rows_per_col * row_h
-    content_h = max(table_content_h + scale(28), scale(150))
-    height = scale(12) + content_h
-
-    img = image_mod.new("RGB", (width, height), BG)
-    draw = image_draw_mod.Draw(img)
-
-    draw.rectangle((0, 0, width - 1, height - 1), outline=FRAME, width=scale(2))
-    draw.rectangle(
-        (frame_inset, frame_inset, width - frame_inset - 1, height - frame_inset - 1),
-        outline=BORDER,
-        width=1,
-    )
-
-    content_top = frame_inset + scale(1)
-    content_bot = height - frame_inset - scale(1)
-    content_mid_y = (content_top + content_bot) // 2
-
-    scorecard_draw_mod.draw_left_panel(
-        draw,
-        main_score,
-        strict_score,
+    img = scorecard_draw_mod.render_scorecard(
+        scores,
+        active_dims,
         project_name,
         package_version,
-        lp_left=frame_inset + scale(11),
-        lp_right=divider_x - scale(11),
-        lp_top=content_top + scale(4),
-        lp_bot=content_bot - scale(4),
+        resolve_scorecard_lang(state),
+        _scorecard_ignore_warning(state),
     )
 
-    scorecard_draw_mod.draw_vert_rule_with_ornament(
-        draw,
-        divider_x,
-        content_top + scale(12),
-        content_bot - scale(12),
-        content_mid_y,
-        BORDER,
-        ACCENT,
-    )
-
-    scorecard_draw_mod.draw_right_panel(
-        draw,
-        active_dims,
-        row_h,
-        table_x1=divider_x + scale(11),
-        table_x2=width - frame_inset - scale(11),
-        table_top=content_top + scale(4),
-        table_bot=content_bot - scale(4),
-    )
     _refuse_symlinked_badge_path(output_path)
     buffer = io.BytesIO()
     img.save(buffer, "PNG", optimize=True)
@@ -240,16 +179,7 @@ def _scorecard_ignore_warning(state: dict) -> str | None:
 
 
 __all__ = [
-    "ACCENT",
-    "BG",
-    "BG_ROW_ALT",
-    "BG_SCORE",
-    "BG_TABLE",
-    "BORDER",
-    "DIM",
-    "FRAME",
     "SCALE",
-    "TEXT",
     "collapse_elegance_dimensions",
     "fmt_score",
     "limit_scorecard_dimensions",
