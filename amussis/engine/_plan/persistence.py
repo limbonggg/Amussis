@@ -20,7 +20,10 @@ from amussis.base.discovery.backup_rotation import (
     take_backup_once,
 )
 from amussis.base.discovery.file_paths import safe_write_text
-from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import (
+    PLAN_LOAD_EXCEPTIONS,
+    ForwardIncompatibleWriteRefused,
+)
 from amussis.base.file_lock import exclusive_file_lock
 from amussis.base.output.fallbacks import (
     log_best_effort,
@@ -491,6 +494,27 @@ def _serialized_plan_bytes(plan: PlanModel | dict) -> str:
     return json.dumps(payload, indent=2, default=json_default) + "\n"
 
 
+def _refuse_forward_incompatible_plan(
+    plan: PlanModel | dict, plan_path: Path
+) -> None:
+    """Raise the typed refusal when ``plan`` came from a newer version.
+
+    Shared by the door pre-check and ``save_plan`` so both refuse with the
+    same error: a ``ValueError`` for the library catches that degrade around
+    writes, and a ``CommandError`` so the CLI funnel exits 3 instead of
+    tracebacking.
+    """
+    if not plan.get(_FORWARD_INCOMPATIBLE_KEY):
+        return
+    declared = plan[_FORWARD_INCOMPATIBLE_KEY]
+    raise ForwardIncompatibleWriteRefused(
+        f"Refusing to save plan written by a newer amussis version "
+        f"(file declared version {declared}, supported {PLAN_VERSION}). "
+        "Upgrade the tool, or delete the plan file to start fresh.",
+        details={"plan_file": str(plan_path), "declared_version": declared},
+    )
+
+
 def save_plan(
     plan: PlanModel | dict,
     path: Path | None = None,
@@ -509,18 +533,11 @@ def save_plan(
     warning again.  Upgrade the tool, or delete the file to start fresh —
     the same contract ``save_state`` enforces for state.
     """
-    if plan.get(_FORWARD_INCOMPATIBLE_KEY):
-        declared = plan[_FORWARD_INCOMPATIBLE_KEY]
-        raise ValueError(
-            f"Refusing to save plan written by a newer amussis version "
-            f"(file declared version {declared}, supported {PLAN_VERSION}). "
-            "Upgrade the tool, or delete the plan file to start fresh."
-        )
+    plan_path = path or _default_plan_file()
+    _refuse_forward_incompatible_plan(plan, plan_path)
     ensure_plan_defaults(plan)
     plan["updated"] = utc_now()
     validate_plan(plan)
-
-    plan_path = path or _default_plan_file()
 
     content = _serialized_plan_bytes(plan)
 
@@ -597,6 +614,7 @@ def mutate_plan(
         if status.degraded:
             _quarantine_copy(plan_path)
         plan = status.plan or empty_plan()
+        _refuse_forward_incompatible_plan(plan, plan_path)
         result = fn(plan)
         save_plan(_adopt_plan_mutation(plan, result), plan_path, rotate_backup=rotate_backup)
         return result

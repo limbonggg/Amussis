@@ -54,13 +54,20 @@ def reset_plan(plan: PlanModel) -> None:
 
     Sets ``plan_start_scores`` to a sentinel so the next scan seeds real
     scores instead of incorrectly treating the reset as a completed cycle.
+
+    The forward-incompatible marker is a verdict about the document on disk,
+    not about its contents: clearing the keys must not drop it, or a reset
+    would rewrite a newer-version file as the current schema.
     """
     created = plan.get("created", utc_now())
+    forward_incompatible = plan.get("_forward_incompatible")
     plan.clear()
     for k, v in empty_plan().items():
         plan[k] = v
     plan["created"] = created
     plan["plan_start_scores"] = {"reset": True}
+    if forward_incompatible:
+        plan["_forward_incompatible"] = forward_incompatible  # type: ignore[typeddict-unknown-key]
 
 
 def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:

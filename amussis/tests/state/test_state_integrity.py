@@ -14,13 +14,17 @@ Covers, by area:
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 from pathlib import Path
 
 import pytest
 
+import amussis.app.commands.plan.repair_state as repair_state_mod
+from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.base.discovery import file_paths
+from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.base.output import logging_setup
 from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._state import persistence as state_persistence
@@ -515,6 +519,106 @@ class TestVersionLadder:
         with pytest.raises(ValueError, match="read-only"):
             save_state(state, path)
         assert json.loads(path.read_text())["version"] == CURRENT_VERSION + 1
+
+
+    def test_write_door_refuses_a_newer_state_as_a_command_error(self, tmp_path):
+        """A forward-incompatible state fails the door as a typed error.
+
+        ``ValueError`` alone reaches library catches, but the CLI funnel only
+        maps ``CommandError`` to an exit code.  The refusal is both so a
+        degrading caller still works and the command exits 3.
+        """
+        path = tmp_path / "state.json"
+        payload = dict(empty_state())
+        payload["version"] = CURRENT_VERSION + 1
+        payload["future_field"] = {"kept": True}
+        _write(path, payload)
+        before = path.read_bytes()
+
+        with pytest.raises(ForwardIncompatibleWriteRefused) as excinfo:
+            mutate_state(lambda state: state.__setitem__("scan_count", 9), path)
+
+        error = excinfo.value
+        assert isinstance(error, CommandError)
+        assert isinstance(error, ValueError)
+        assert error.code == "forward-incompatible-write"
+        assert error.exit_code == 3
+        assert str(CURRENT_VERSION + 1) in error.message
+        assert path.read_bytes() == before
+
+    def test_newer_backup_is_loaded_read_only_not_accepted(self, tmp_path):
+        """A backup from the future must not be accepted as a compatible state.
+
+        The backup branch normalised and migrated whatever version it found, so
+        a newer backup was silently downgraded and every later write persisted
+        that downgrade.  It must come back read-only, exactly like the primary.
+        """
+        path = tmp_path / "state.json"
+        backup = tmp_path / "state.json.bak"
+        path.write_text("{ this is not json")
+        payload = dict(empty_state())
+        payload["version"] = CURRENT_VERSION + 1
+        payload["future_field"] = {"kept": True}
+        _write(backup, payload)
+        before_primary = path.read_bytes()
+        before_backup = backup.read_bytes()
+
+        state = load_state(path)
+
+        assert state.get("_forward_incompatible") is True
+        assert state["version"] == CURRENT_VERSION + 1
+        assert state["future_field"] == {"kept": True}
+        with pytest.raises(ForwardIncompatibleWriteRefused):
+            mutate_state(lambda current: None, path)
+        assert path.read_bytes() == before_primary
+        assert backup.read_bytes() == before_backup
+
+    def test_repair_state_refuses_a_newer_state_and_keeps_bytes(
+        self, tmp_path, monkeypatch
+    ):
+        """The repair command must not rebuild over a newer document."""
+        plan_path = tmp_path / "plan.json"
+        plan_path.write_text(
+            json.dumps(
+                {
+                    "version": 8,
+                    "queue_order": ["review::src/foo.ts::abcd1234"],
+                    "clusters": {},
+                    "epic_triage_meta": {
+                        "triage_stages": {"observe": {"report": "done"}}
+                    },
+                    "skipped": {},
+                }
+            )
+        )
+        state_path = tmp_path / "state.json"
+        payload = dict(empty_state())
+        payload["version"] = CURRENT_VERSION + 1
+        payload["future_field"] = {"kept": True}
+        _write(state_path, payload)
+        before = state_path.read_bytes()
+
+        runtime = CommandRuntime(
+            config={}, state=load_state(state_path), state_path=state_path
+        )
+        monkeypatch.setattr(
+            repair_state_mod, "command_runtime", lambda _args: runtime
+        )
+
+        with pytest.raises(ForwardIncompatibleWriteRefused) as excinfo:
+            repair_state_mod.cmd_plan_repair_state(argparse.Namespace())
+
+        assert excinfo.value.exit_code == 3
+        assert excinfo.value.code == "forward-incompatible-write"
+        assert state_path.read_bytes() == before
+
+    def test_replace_state_keeps_the_forward_marker(self):
+        """Adopting a rebuilt document must not launder a newer state."""
+        state = {"version": CURRENT_VERSION + 1, "_forward_incompatible": True}
+
+        repair_state_mod._replace_state(state, dict(empty_state()))
+
+        assert state["_forward_incompatible"] is True
 
 
 class TestRepairPrimitives:

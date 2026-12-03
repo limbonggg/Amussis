@@ -45,11 +45,20 @@ def _has_repairable_metadata(state: Any, plan: Any) -> bool:
 
 
 def _replace_state(state: Any, rebuilt: Any) -> None:
-    """Adopt ``rebuilt`` in place so ``mutate_state`` persists the new document."""
+    """Adopt ``rebuilt`` in place so ``mutate_state`` persists the new document.
+
+    The read-only marker is a verdict about the document on disk, not about
+    any one snapshot of its keys.  Adopting a rebuilt copy must not launder a
+    forward-incompatible state into a writable one, or the repair command
+    would overwrite the very file it is supposed to refuse to touch.
+    """
     if rebuilt is state:
         return
+    forward_incompatible = state.get("_forward_incompatible")
     state.clear()
     state.update(rebuilt)
+    if forward_incompatible:
+        state["_forward_incompatible"] = forward_incompatible
 
 
 def _rebuild_state(

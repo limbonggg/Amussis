@@ -183,6 +183,26 @@ class RunnerTimeoutError(CommandError):
     code: ClassVar[str] = "failure"
 
 
+class ForwardIncompatibleWriteRefused(CommandError, ValueError):
+    """A write door refused a document written by a newer amussis version.
+
+    A forward-incompatible state or plan loads read-only: writing it back
+    would downgrade the file and destroy the fields this build cannot parse.
+    The refusal is deliberate and well-formed, so it shares the exit-code table
+    with the other workflow refusals (``EXIT_BLOCKED``, ``3``).
+
+    The dual inheritance is deliberate and load-bearing. The CLI funnel only
+    maps :class:`CommandError` to an exit code, so the refusal must be one to
+    reach ``3`` instead of a traceback. At the same time, library callers and
+    degrade paths already catch ``ValueError`` around state/plan writes; the
+    refusal must stay inside that family so those catches keep working instead
+    of becoming a new uncaught exception type.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "forward-incompatible-write"
+
+
 class TriageValidationError(CommandError):
     """Raised for invalid triage-stage attestation or workflow inputs.
 
@@ -297,6 +317,7 @@ __all__ = [
     "EXIT_OK",
     "EXIT_USAGE",
     "CommandError",
+    "ForwardIncompatibleWriteRefused",
     "GrammarUnavailable",
     "JSON_PARSE_EXCEPTIONS",
     "PLAN_LOAD_EXCEPTIONS",

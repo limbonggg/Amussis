@@ -543,9 +543,14 @@ def load_state(path: Path | None = None) -> StateModel:
             )
             try:
                 backup_data = _load_json(backup)
-                normalized_backup = _normalize_loaded_state(
-                    backup_data, source_file=backup
-                )
+                if _declared_version(backup_data) > CURRENT_VERSION:
+                    normalized_backup = _load_forward_incompatible(
+                        backup_data, backup
+                    )
+                else:
+                    normalized_backup = _normalize_loaded_state(
+                        backup_data, source_file=backup
+                    )
             except (
                 *JSON_PARSE_EXCEPTIONS,
                 TypeError,
@@ -709,6 +714,42 @@ def _take_backup_once(state_path: Path) -> bool:
     )
 
 
+def _refuse_forward_incompatible_state(
+    state: StateModel, state_path: Path
+) -> None:
+    """Raise the typed refusal when ``state`` came from a newer version.
+
+    Shared by the door pre-check and the serializer so ``mutate_state`` and a
+    direct ``save_state`` refuse with the same error: a ``ValueError`` for the
+    library catches that degrade around writes, and a ``CommandError`` so the
+    CLI funnel exits 3 instead of tracebacking.
+    """
+    if not state.get("_forward_incompatible"):
+        return
+    declared = state.get("version")
+    if (
+        isinstance(declared, int)
+        and not isinstance(declared, bool)
+        and declared > CURRENT_VERSION
+    ):
+        reason = (
+            f"it declares version {declared}, newer than supported"
+            f" {CURRENT_VERSION}, and was loaded read-only"
+        )
+    else:
+        reason = (
+            "it was written by a newer amussis version and was loaded read-only"
+        )
+    raise ForwardIncompatibleWriteRefused(
+        f"Refusing to overwrite {state_path}: {reason}. "
+        "Upgrade the tool, or delete the state file to start fresh.",
+        details={
+            "state_file": str(state_path),
+            "declared_version": declared if isinstance(declared, int) else None,
+        },
+    )
+
+
 def _serialize_state(
     state: StateModel,
     state_path: Path,
@@ -721,11 +762,7 @@ def _serialize_state(
     what is already on disk before paying for a write (and for a backup
     rotation) — see :func:`mutate_state`.
     """
-    if state.get("_forward_incompatible"):
-        raise ValueError(
-            f"refusing to overwrite {state_path}: it was written by a newer "
-            "amussis version and was loaded read-only"
-        )
+    _refuse_forward_incompatible_state(state, state_path)
 
     ensure_state_defaults(state)
     migrate_state_version(state)
@@ -867,6 +904,7 @@ def mutate_state(
     state_path = path or _default_state_file()
     with _file_lock(state_path.with_suffix(".json.lock"), timeout=timeout):
         state = load_state(state_path)
+        _refuse_forward_incompatible_state(state, state_path)
         result = fn(state)
         document = _adopt_mutator_result(state, result)
         content = _serialize_state(

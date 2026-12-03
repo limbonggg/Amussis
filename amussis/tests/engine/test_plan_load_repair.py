@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.engine._plan.sync.auto_prune import prune_stale_clusters
 from amussis.engine._plan.triage.protection import protection_state
 import amussis.engine._plan.persistence as persistence_mod
@@ -731,6 +732,42 @@ def test_stale_marker_on_a_current_plan_is_refused_not_silently_stripped(tmp_pat
     del plan["_forward_incompatible"]
     save_plan(plan, path)
     assert json.loads(path.read_text())["version"] == PLAN_VERSION
+
+
+def test_mutate_plan_refusal_is_a_command_error(tmp_path) -> None:
+    """The plan write door refuses a future plan with the typed error."""
+    path = tmp_path / "plan.json"
+    _write(path, {"version": 99, "queue_order": ["a"], "future_field": {"kept": True}})
+    before = path.read_bytes()
+
+    with pytest.raises(ForwardIncompatibleWriteRefused) as excinfo:
+        mutate_plan(lambda plan: plan.__setitem__("queue_order", ["a", "b"]), path)
+
+    error = excinfo.value
+    assert isinstance(error, CommandError)
+    assert isinstance(error, ValueError)
+    assert error.code == "forward-incompatible-write"
+    assert error.exit_code == 3
+    assert "99" in error.message
+    assert path.read_bytes() == before
+
+
+def test_reset_on_a_newer_plan_keeps_the_marker_and_refuses(tmp_path) -> None:
+    """Reset must not drop the verdict that the plan came from the future."""
+    from amussis.engine._plan.operations.lifecycle import reset_plan
+
+    path = tmp_path / "plan.json"
+    _write(path, {"version": 99, "queue_order": ["a"]})
+    plan = load_plan(path)
+
+    reset_plan(plan)
+
+    assert plan["_forward_incompatible"] == 99
+    with pytest.raises(ForwardIncompatibleWriteRefused):
+        save_plan(plan, path)
+    on_disk = json.loads(path.read_text())
+    assert on_disk["version"] == 99
+    assert on_disk["queue_order"] == ["a"]
 
 
 def test_mutate_plan_on_a_newer_plan_fails_without_writing(tmp_path, capsys) -> None:
