@@ -11,7 +11,11 @@ from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
+from amussis.base.exception_sets import (
+    ForwardIncompatibleWriteRefused,
+    JSON_PARSE_EXCEPTIONS,
+    PLAN_LOAD_EXCEPTIONS,
+)
 
 __all__ = [
     "is_addressable_state_path",
