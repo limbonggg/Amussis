@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import textwrap
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,6 +39,27 @@ def _detect_ts_security(
 ) -> tuple[list[dict], int]:
     result = detect_ts_security(files, zone_map)
     return result.entries, result.population_size
+
+
+@contextmanager
+def _fake_repo_read(payload: str):
+    """Serve *payload* for ``/fake/...`` reads, stat-able as regular files.
+
+    The file-text cache stats a path before reading it (the DoS guard against
+    FIFO//dev/zero behind repo-named symlinks), so a fake path must also answer
+    ``os.stat`` as a regular file; real paths delegate to the real stat.
+    """
+    real_stat = os.stat
+
+    def _stat(path, *args, **kwargs):
+        if os.fspath(path).startswith("/fake/"):
+            return os.stat_result((stat.S_IFREG | 0o644,) + (0,) * 9)
+        return real_stat(path, *args, **kwargs)
+
+    with patch("os.stat", side_effect=_stat), patch.object(
+        Path, "read_text", return_value=payload
+    ):
+        yield
 
 
 class TestCrossLangSecretFormats:
@@ -411,7 +434,7 @@ class TestTsServiceRoleOnClient:
         content = textwrap.dedent("""\
             const supabase = createClient(url, SERVICE_ROLE_KEY)
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/src/client.ts"], None)
         assert any(e["detail"]["kind"] == "service_role_on_client" for e in entries)
 
@@ -419,7 +442,7 @@ class TestTsServiceRoleOnClient:
         content = textwrap.dedent("""\
             const supabase = createClient(url, serviceRole)
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/src/client.ts"], None)
         assert any(e["detail"]["kind"] == "service_role_on_client" for e in entries)
 
@@ -427,7 +450,7 @@ class TestTsServiceRoleOnClient:
         content = textwrap.dedent("""\
             const supabase = createClient(url, SERVICE_ROLE_KEY)
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/functions/worker.ts"], None)
         assert not any(e["detail"]["kind"] == "service_role_on_client" for e in entries)
 
@@ -440,7 +463,7 @@ class TestTsEdgeFunctionAuth:
               return new Response("ok");
             });
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/functions/orders.ts"], None)
         kinds = {e["detail"]["kind"] for e in entries}
         assert "edge_function_missing_auth" in kinds
@@ -453,7 +476,7 @@ class TestTsEdgeFunctionAuth:
               return new Response(header ?? "missing");
             });
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/functions/orders.ts"], None)
         kinds = {e["detail"]["kind"] for e in entries}
         assert "edge_function_missing_auth" in kinds
@@ -467,7 +490,7 @@ class TestTsEdgeFunctionAuth:
               return new Response("ok");
             });
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/functions/orders.ts"], None)
         kinds = {e["detail"]["kind"] for e in entries}
         assert "edge_function_missing_auth" not in kinds
@@ -480,7 +503,7 @@ class TestTsEdgeFunctionAuth:
               return new Response(user ? "ok" : "missing");
             });
         """)
-        with patch.object(Path, "read_text", return_value=content):
+        with _fake_repo_read(content):
             entries, _ = _detect_ts_security(["/fake/functions/orders.ts"], None)
         kinds = {e["detail"]["kind"] for e in entries}
         assert "edge_function_missing_auth" in kinds

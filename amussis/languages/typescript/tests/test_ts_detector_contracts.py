@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -55,7 +57,16 @@ def test_deprecated_result_contract(tmp_path):
 
 def test_security_result_contract():
     content = "const out = eval(userInput);\n"
-    with patch.object(Path, "read_text", return_value=content):
+    real_stat = os.stat
+
+    def _stat(path, *args, **kwargs):
+        if os.fspath(path).startswith("/fake/"):
+            return os.stat_result((stat.S_IFREG | 0o644,) + (0,) * 9)
+        return real_stat(path, *args, **kwargs)
+
+    with patch("os.stat", side_effect=_stat), patch.object(
+        Path, "read_text", return_value=content
+    ):
         result = detect_ts_security(["/fake/src/test.ts"], None)
     assert result.population_size == 1
     assert result.entries and result.entries[0]["detail"]["kind"] == "eval_injection"

@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import amussis.base.runtime_state as runtime_state
+import os
+import stat
+import threading
+
 from amussis.base.discovery.source import (
     disable_file_cache,
     enable_file_cache,
@@ -93,6 +97,70 @@ def test_file_text_cache_read_result_tracks_error_kind(tmp_path):
     assert result.content is None
     assert result.error_kind == "FileNotFoundError"
     assert cache.last_error_kind(str(missing_path)) == "FileNotFoundError"
+
+
+def test_file_text_cache_read_result_refuses_non_regular_file(tmp_path, monkeypatch):
+    """A FIFO/device behind a repo-named path must degrade, not hang the scan."""
+    cache = runtime_state.FileTextCache()
+    if hasattr(os, "mkfifo"):
+        fifo_path = tmp_path / "pipe.py"
+        os.mkfifo(fifo_path)
+
+        def _writer():
+            # Blocks in open() until a reader arrives; paired with either the
+            # helper's own open (unbounded-read regression) or the release fd
+            # opened in the finally clause below.
+            fd = os.open(fifo_path, os.O_WRONLY)
+            os.write(fd, b"payload\n")
+            os.close(fd)
+
+        writer = threading.Thread(target=_writer, daemon=True)
+        writer.start()
+        try:
+            result = cache.read_result(str(fifo_path))
+        finally:
+            # If the helper never opened the FIFO the writer is still blocked;
+            # a held nonblocking reader fd pairs with it so the thread exits.
+            release_fd = os.open(fifo_path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                writer.join(timeout=2)
+            finally:
+                os.close(release_fd)
+        key = str(fifo_path)
+    else:
+        stand_in = tmp_path / "stand_in.py"
+        stand_in.write_text("payload\n")
+        real_stat = os.stat
+
+        def _forged_stat(path, *args, **kwargs):
+            resolved = real_stat(path, *args, **kwargs)
+            if str(path) == str(stand_in):
+                mode = stat.S_IFIFO | 0o644
+                return os.stat_result((mode,) + tuple(resolved)[1:])
+            return resolved
+
+        monkeypatch.setattr(os, "stat", _forged_stat)
+        result = cache.read_result(str(stand_in))
+        key = str(stand_in)
+
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "OSError"
+    assert cache.last_error_kind(key) == "OSError"
+
+
+def test_file_text_cache_read_result_refuses_oversized_file(tmp_path, monkeypatch):
+    """A regular file beyond the read budget must degrade, not exhaust memory."""
+    big_path = tmp_path / "big.py"
+    big_path.write_text("x" * 128)
+    monkeypatch.setattr(runtime_state, "_MAX_READ_BYTES", 16, raising=False)
+    cache = runtime_state.FileTextCache()
+
+    result = cache.read_result(str(big_path))
+    assert result.ok is False
+    assert result.content is None
+    assert result.error_kind == "OSError"
+    assert cache.last_error_kind(str(big_path)) == "OSError"
 
 
 def test_file_text_cache_resolves_relative_key_against_runtime_root(

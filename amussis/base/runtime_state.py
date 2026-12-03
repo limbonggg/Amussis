@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import stat
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+
+_MAX_READ_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -72,8 +78,14 @@ class FileTextCache:
             return result
 
         try:
+            target = self._resolve(filepath, project_root)
+            st = os.stat(target)
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(errno.EINVAL, "refusing non-regular file", str(target))
+            if st.st_size > _MAX_READ_BYTES:
+                raise OSError(errno.EFBIG, "exceeds the text-read budget", str(target))
             result = FileTextReadResult(
-                content=Path(self._resolve(filepath, project_root)).read_text(
+                content=Path(target).read_text(
                     errors="replace"
                 ),
                 error_kind=None,
