@@ -13,6 +13,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config.schema import CONFIG_SCHEMA
 from amussis.engine.planning.scorecard_dimensions import (
     collapse_elegance_dimensions,
+    is_unassessed_subjective_placeholder,
     limit_scorecard_dimensions,
     prepare_scorecard_dimensions,
     resolve_scorecard_lang,
@@ -51,6 +52,13 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     )
 
     active_dims = prepare_scorecard_dimensions(state)
+    unassessed_count = _count_unassessed_dimensions(state)
+    created = state.get("created") if isinstance(state, dict) else None
+    scan_date = (
+        created[:10]
+        if isinstance(created, str) and len(created) >= 10
+        else None
+    )
     img = scorecard_draw_mod.render_scorecard(
         scores,
         active_dims,
@@ -58,6 +66,8 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         package_version,
         resolve_scorecard_lang(state),
         _scorecard_ignore_warning(state),
+        scan_date,
+        unassessed_count=unassessed_count,
     )
 
     _refuse_symlinked_badge_path(output_path)
@@ -65,6 +75,19 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
     img.save(buffer, "PNG", optimize=True)
     atomic_write_bytes(output_path, buffer.getvalue(), durable=True)
     return output_path
+
+
+def _count_unassessed_dimensions(state: dict) -> int:
+    """Count subjective dimensions with no evidence yet (excluded from the table)."""
+
+    dimensions = state.get("dimension_scores") if isinstance(state, dict) else None
+    if not isinstance(dimensions, dict):
+        return 0
+    return sum(
+        1
+        for data in dimensions.values()
+        if isinstance(data, dict) and is_unassessed_subjective_placeholder(data)
+    )
 
 
 def _find_symlinked_badge_component(output_path: Path, project_root: Path) -> Path | None:

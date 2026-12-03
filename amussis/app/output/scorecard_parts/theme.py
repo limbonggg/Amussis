@@ -14,30 +14,27 @@ SCALE = 2
 logger = logging.getLogger(__name__)
 
 # Approved Amussis brand tokens.
-TEAL = (14, 122, 102)  # #0E7A66 — scanned/clean health
-DEEP_TEAL = (11, 95, 80)  # #0B5F50 — dark brand support
+TEAL = (14, 122, 102)  # #0E7A66 — scanned/clean health, structural accent
 INK = (22, 35, 31)  # #16231F — primary text and mono mark
 PAPER = (251, 249, 244)  # #FBF9F4 — report background
-MUTED = (92, 104, 98)  # #5C6862 — secondary/unmeasured text
-CODE_GREY = (122, 133, 126)  # #7A857E — unmeasured semantic markers
-AMBER = (154, 106, 18)  # #9A6A12 — 70–<90 health marker
-RUST = (169, 84, 60)  # #A9543C — <70 health marker
+MUTED = (52, 64, 58)  # #34403A — secondary text, 10.3:1 on PAPER
+CODE_GREY = (122, 133, 126)  # #7A857E — unmeasured markers only (3.6:1)
+AMBER = (176, 109, 12)  # #B06D0C — 70–<90 health, large text or bars only
+RUST = (180, 72, 46)  # #B4482E — <70 health, large text or bars only
 
-# Restrained paper-family surfaces. These are non-semantic report surfaces;
-# small reading text on them stays INK or MUTED rather than amber/rust.
-PANEL = (245, 241, 233)
-ROW_ALT = (239, 234, 224)
-SURFACE_BORDER = (216, 206, 188)
+# One hairline colour for every rule and table divider.
+SURFACE_BORDER = (196, 185, 166)  # #C4BAA6 — 1.85:1 on PAPER, visible rule
+BAR_TRACK = (150, 141, 127)  # #968D7F — 3.1:1 on PAPER, neutral threshold track
 
 
 def score_color(score: object, *, muted: bool = False) -> tuple[int, int, int]:
     """Return the approved semantic health-marker colour for a score.
 
-    The helper colours markers and large score numerals only. Small table text
-    must use :data:`INK` (or :data:`MUTED` for n/a) because amber is below the
-    normal-text contrast ratio on the paper-family row tint. ``muted`` remains
-    in the signature for compatibility with the former strict-column use; the
-    redesign deliberately does not invent off-palette lightened health hues.
+    The helper colours bar fills and markers only. Small text
+    must use :data:`INK` (or :data:`MUTED` for n/a): amber is below the
+    normal-text contrast ratio on paper. ``muted`` remains in the signature for
+    compatibility with the former strict-column use; the redesign deliberately
+    does not invent off-palette lightened health hues.
     """
     del muted
     value = coerce_percent(score)
@@ -291,13 +288,11 @@ def fmt_score(score: object) -> str:
 
 __all__ = [
     "AMBER",
+    "BAR_TRACK",
     "CODE_GREY",
-    "DEEP_TEAL",
     "INK",
     "MUTED",
-    "PANEL",
     "PAPER",
-    "ROW_ALT",
     "RUST",
     "SCALE",
     "SURFACE_BORDER",

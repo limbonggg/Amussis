@@ -1,4 +1,10 @@
-"""Dimension-table layout and rendering for the editorial scorecard."""
+"""Dimension-table layout and rendering for the editorial scorecard.
+
+One edge language: hairline rules and square corners. There is no panel fill
+and no zebra striping; rows separate through alignment, hairline dividers,
+and generous row padding. Rows carry no markers: semantic colour lives
+in the report's bar fills alone.
+"""
 
 from __future__ import annotations
 
@@ -8,25 +14,29 @@ from amussis.app.output.scorecard_parts.text_layout import fit_lines, text_bbox
 from amussis.app.output.scorecard_parts.theme import (
     INK,
     MUTED,
-    PANEL,
-    ROW_ALT,
     SURFACE_BORDER,
-    fmt_score,
     scale,
-    score_color,
 )
-from amussis.base.coercions import coerce_percent
+from amussis.base.coercions import coerce_count, coerce_percent
 
-_TABLE_HEADER_HEIGHT = scale(28)
+_TABLE_HEADER_HEIGHT = scale(26)
+_TABLE_HEADER_RULE_GAP = scale(6)
 _TABLE_BOTTOM_PAD = scale(4)
 _ROW_LINE_HEIGHT = scale(13)
-_ROW_VERTICAL_PAD = scale(10)
+_ROW_VERTICAL_PAD = scale(14)
+_NAME_INDENT = scale(16)
+_VALUE_WIDTH = scale(52)
+_VALUE_GAP = scale(12)
+_NAME_TAIL_GAP = scale(8)
+_RULE_WIDTH = scale(1)
 
 
 @dataclass(frozen=True)
 class _DimensionRowLayout:
     score: float | None
     strict: float | None
+    verified: float | None
+    checks_text: str
     lines: list[str]
     height: int
 
@@ -38,32 +48,41 @@ class _DimensionTableLayout:
     rows: list[_DimensionRowLayout]
     height: int
     name_x: int
+    checks_right: int
     overall_right: int
     strict_right: int
+    verified_right: int
 
 
 def _score_cell(value: float | None) -> str:
-    """A percentage cell for a persisted score: ``85%``, or ``n/a`` if unmeasured."""
-    return "n/a" if value is None else f"{fmt_score(value)}%"
+    """A fixed one-decimal percentage cell: ``85.0%``, or ``n/a`` if unmeasured."""
+    return "n/a" if value is None else f"{value:.1f}%"
 
 
-def _dimension_values(data: dict) -> tuple[float | None, float | None]:
+def _dimension_values(data: dict) -> tuple[float | None, float | None, float | None]:
     score = coerce_percent(data.get("score"))
     strict = coerce_percent(data.get("strict", data.get("score")))
-    return score, strict
+    verified = coerce_percent(data.get("verified_strict_score"))
+    return score, strict, verified
 
 
-def _table_geometry(x: int, width: int) -> tuple[int, int, int, int]:
-    name_x = x + scale(22)
-    value_width = scale(52)
-    value_gap = scale(8)
-    right_pad = scale(14)
-    strict_right = x + width - right_pad
-    overall_right = strict_right - value_width - value_gap
-    name_width = (
-        overall_right - value_width - value_gap - name_x - scale(8)
-    )
-    return name_x, name_width, overall_right, strict_right
+def _checks_cell(data: dict) -> str:
+    """A failing/total checks cell: ``8/16``, or ``n/a`` without counts."""
+    failing = coerce_count(data.get("failing"))
+    checks = coerce_count(data.get("checks"))
+    if failing is None or checks is None:
+        return "n/a"
+    return f"{failing}/{checks}"
+
+
+def _table_geometry(x: int, width: int) -> tuple[int, int, int, int, int, int]:
+    verified_right = x + width
+    strict_right = verified_right - _VALUE_WIDTH - _VALUE_GAP
+    overall_right = strict_right - _VALUE_WIDTH - _VALUE_GAP
+    checks_right = overall_right - _VALUE_WIDTH - _VALUE_GAP
+    name_x = x + _NAME_INDENT
+    name_width = checks_right - _VALUE_GAP - name_x - _NAME_TAIL_GAP
+    return name_x, name_width, checks_right, overall_right, strict_right, verified_right
 
 
 def _layout_dimension_rows(
@@ -77,11 +96,13 @@ def _layout_dimension_rows(
     for name, data in rows:
         lines = fit_lines(measure, name, fonts["row"], name_width, max_lines=2)
         height = max(1, len(lines)) * _ROW_LINE_HEIGHT + _ROW_VERTICAL_PAD
-        score, strict = _dimension_values(data)
+        score, strict, verified = _dimension_values(data)
         laid_out.append(
             _DimensionRowLayout(
                 score=score,
                 strict=strict,
+                verified=verified,
+                checks_text=_checks_cell(data),
                 lines=lines,
                 height=height,
             )
@@ -100,11 +121,11 @@ def layout_dimension_tables(
 ) -> tuple[list[_DimensionTableLayout], int]:
     """Layout measured dimension rows in one full table or two balanced tables."""
     if not active_dims:
-        return [], scale(78)
+        return [], scale(64)
 
     single_table = len(active_dims) <= 6
     column_count = 1 if single_table else 2
-    gap = scale(20)
+    gap = scale(24)
     if column_count == 1:
         table_width = content_width
     else:
@@ -118,9 +139,14 @@ def layout_dimension_tables(
         if not source_rows:
             continue
         x = margin + column * (table_width + gap)
-        name_x, name_width, overall_right, strict_right = _table_geometry(
-            x, table_width
-        )
+        (
+            name_x,
+            name_width,
+            checks_right,
+            overall_right,
+            strict_right,
+            verified_right,
+        ) = _table_geometry(x, table_width)
         rows, rows_height = _layout_dimension_rows(
             measure, fonts, source_rows, name_width
         )
@@ -129,10 +155,17 @@ def layout_dimension_tables(
                 x=x,
                 width=table_width,
                 rows=rows,
-                height=_TABLE_HEADER_HEIGHT + rows_height + _TABLE_BOTTOM_PAD,
+                height=(
+                    _TABLE_HEADER_HEIGHT
+                    + _TABLE_HEADER_RULE_GAP
+                    + rows_height
+                    + _TABLE_BOTTOM_PAD
+                ),
                 name_x=name_x,
+                checks_right=checks_right,
                 overall_right=overall_right,
                 strict_right=strict_right,
+                verified_right=verified_right,
             )
         )
     return tables, max(table.height for table in tables)
@@ -144,54 +177,31 @@ def _right_aligned_text(draw, right_x: int, y: int, text: str, font, fill) -> No
 
 
 def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> None:
-    bottom = y + table.height
-    draw.rounded_rectangle(
-        (table.x, y, table.x + table.width, bottom),
-        radius=scale(8),
-        fill=PANEL,
-        outline=SURFACE_BORDER,
-        width=1,
-    )
-    header_y = y + scale(8)
+    header_y = y + scale(4)
     draw.text(
         (table.name_x, header_y),
-        "DIMENSION",
+        "Dimension",
         font=fonts["table_head"],
         fill=MUTED,
     )
     for label, right in (
-        ("OVERALL", table.overall_right),
-        ("STRICT", table.strict_right),
+        ("Failing", table.checks_right),
+        ("Overall", table.overall_right),
+        ("Strict", table.strict_right),
+        ("Verified", table.verified_right),
     ):
-        _right_aligned_text(
-            draw, right, header_y, label, fonts["table_head"], MUTED
-        )
-    header_bottom = y + _TABLE_HEADER_HEIGHT
+        _right_aligned_text(draw, right, header_y, label, fonts["table_head"], MUTED)
+
+    header_rule_y = y + _TABLE_HEADER_HEIGHT
     draw.line(
-        (table.x + scale(8), header_bottom, table.x + table.width - scale(8), header_bottom),
+        (table.x, header_rule_y, table.x + table.width, header_rule_y),
         fill=SURFACE_BORDER,
-        width=1,
+        width=_RULE_WIDTH,
     )
 
-    row_y = header_bottom
+    row_y = header_rule_y + _TABLE_HEADER_RULE_GAP
     for index, row in enumerate(table.rows):
         row_bottom = row_y + row.height
-        if index % 2 == 1:
-            draw.rectangle(
-                (table.x + 1, row_y, table.x + table.width - 1, row_bottom),
-                fill=ROW_ALT,
-            )
-        marker_width = scale(3)
-        draw.rounded_rectangle(
-            (
-                table.x + scale(12),
-                row_y + scale(8),
-                table.x + scale(12) + marker_width,
-                row_bottom - scale(8),
-            ),
-            radius=max(1, marker_width // 2),
-            fill=score_color(row.score),
-        )
         if row.lines:
             first_bbox = text_bbox(draw, (0, 0), row.lines[0], fonts["row"])
             first_height = first_bbox[3] - first_bbox[1]
@@ -201,11 +211,16 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
                 draw.text((table.name_x, text_y), line, font=fonts["row"], fill=INK)
                 text_y += _ROW_LINE_HEIGHT
 
-        for value, right in (
-            (row.score, table.overall_right),
-            (row.strict, table.strict_right),
+        for text, right, is_na in (
+            (row.checks_text, table.checks_right, row.checks_text == "n/a"),
+            (_score_cell(row.score), table.overall_right, row.score is None),
+            (_score_cell(row.strict), table.strict_right, row.strict is None),
+            (
+                _score_cell(row.verified),
+                table.verified_right,
+                row.verified is None,
+            ),
         ):
-            text = _score_cell(value)
             bbox = text_bbox(draw, (0, 0), text, fonts["number"])
             text_height = bbox[3] - bbox[1]
             number_y = row_y + (row.height - text_height) // 2 - bbox[1]
@@ -215,18 +230,18 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
                 number_y,
                 text,
                 fonts["number"],
-                INK if value is not None else MUTED,
+                MUTED if is_na else INK,
             )
         if index < len(table.rows) - 1:
             draw.line(
                 (
-                    table.x + scale(10),
+                    table.x,
                     row_bottom,
-                    table.x + table.width - scale(10),
+                    table.x + table.width,
                     row_bottom,
                 ),
                 fill=SURFACE_BORDER,
-                width=1,
+                width=_RULE_WIDTH,
             )
         row_y = row_bottom
 
@@ -247,21 +262,20 @@ def draw_empty_dimensions(
     margin: int,
 ) -> None:
     """Draw the truthful empty state when no dimension has scan evidence."""
-    draw.rounded_rectangle(
-        (margin, y, report_width - margin, y + height),
-        radius=scale(8),
-        fill=PANEL,
-        outline=SURFACE_BORDER,
-        width=1,
+    del height
+    draw.line(
+        (margin, y, report_width - margin, y),
+        fill=SURFACE_BORDER,
+        width=_RULE_WIDTH,
     )
     draw.text(
-        (margin + scale(22), y + scale(18)),
+        (margin, y + scale(10)),
         "No measured dimensions yet",
         font=fonts["row_bold"],
         fill=INK,
     )
     draw.text(
-        (margin + scale(22), y + scale(40)),
+        (margin, y + scale(38)),
         "Run a scan to measure dimensional health.",
         font=fonts["row"],
         fill=MUTED,

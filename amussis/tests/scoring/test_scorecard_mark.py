@@ -44,14 +44,14 @@ def _teal_span(image, y: int) -> tuple[int, int]:
 
 
 def test_scan_lens_ring_is_centered_and_leaves_the_aperture_unobscured() -> None:
-    """The SVG r=150/stroke=46 ring spans r=127..173, outside aperture r=124."""
+    """The r=150/stroke=36 ring spans r=132..168, outside aperture r=132."""
     image = _render_lens()
 
-    # On the horizontal center row the middle teal bar reaches the aperture's
-    # right chord at SVG x=124 (device x=380). The centered ring must not
-    # cover it: its inner edge is SVG x=127 (device x=383), leaving paper
-    # between aperture and rim. Pillow strokes inward from its bbox, so this
-    # catches the smaller r=150 bbox defect directly.
+    # On the horizontal center row the middle teal bar ends at SVG x=63
+    # (device x=319); the ring's inner edge sits at SVG x=132 (device x=388)
+    # on the positive side. Paper stays between bar and rim so the aperture
+    # reads as clean empty space. Pillow strokes inward from its bbox, so
+    # this also catches a smaller r=150 bbox defect directly.
     y = 256
     row = _row(image, y)
     teal_xs = [x for x, pixel in enumerate(row) if pixel == TEAL]
@@ -67,11 +67,11 @@ def test_scan_lens_ring_is_centered_and_leaves_the_aperture_unobscured() -> None
     assert all(row[x] == PAPER for x in range(last_teal_x + 1, first_ring_x))
 
     outer_radius = max(positive_ring_xs) - 256
-    assert 170 <= outer_radius <= 175
+    assert 165 <= outer_radius <= 169
 
 
 def test_scan_lens_ring_stroke_matches_official_width_and_inner_radius() -> None:
-    """At 512 units the positive horizontal rim is one contiguous 46-unit stroke."""
+    """At 512 units the positive horizontal rim is one contiguous 36-unit stroke."""
     image = _render_lens()
     row = _row(image, 256)
     positive_runs = [
@@ -83,23 +83,18 @@ def test_scan_lens_ring_stroke_matches_official_width_and_inner_radius() -> None
     inner_radius = start - 256
     outer_radius = end - 256
     stroke_width = end - start + 1
-    assert inner_radius in (127, 128, 129)
-    assert outer_radius in (172, 173, 174)
-    assert 44 <= stroke_width <= 48
+    assert inner_radius in (131, 132, 133)
+    assert outer_radius in (166, 167, 168)
+    assert 34 <= stroke_width <= 38
     assert outer_radius - inner_radius + 1 == stroke_width
 
 
-def test_scan_lens_bars_have_rounded_left_edges() -> None:
-    """The middle bar's left edge is flat in the middle and inset at both caps."""
+def test_scan_lens_bars_have_square_flush_edges() -> None:
+    """Every bar row is flush square: constant left and right edges."""
     image = _render_lens()
-    plateau_lefts = [(_teal_span(image, y))[0] for y in range(260, 278)]
-    assert len(set(plateau_lefts)) == 1
-    center_left = plateau_lefts[0]
-
-    top_left, _right = _teal_span(image, 254)
-    bottom_left, _right = _teal_span(image, 291)
-    assert top_left - center_left >= 2
-    assert bottom_left - center_left >= 2
+    for y in range(241, 271):
+        left, right = _teal_span(image, y)
+        assert (left, right) == (192, 319)
 
 
 def test_scan_lens_honors_nonzero_box_origin_and_clearspace() -> None:

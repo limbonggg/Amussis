@@ -4,56 +4,69 @@ from __future__ import annotations
 
 import logging
 import re
-import shutil
 import subprocess  # nosec B404
 from collections.abc import Callable
 from pathlib import Path
 
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
 
+_TIMEOUT = 5
+
 
 def resolve_project_name(project_root: Path) -> str:
-    """Resolve owner/repo display name from GitHub CLI, git remote, or folder."""
-    try:
-        gh_path = shutil.which("gh")
-        if gh_path is None:
-            raise FileNotFoundError("gh not found")
-        name = subprocess.check_output(
-            [
-                gh_path,
-                "repo",
-                "view",
-                "--json",
-                "nameWithOwner",
-                "-q",
-                ".nameWithOwner",
-            ],
-            cwd=str(project_root),
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=5,
-        ).strip()  # nosec B603
-        if "/" in name:
-            return name
-    except (
-        subprocess.CalledProcessError,
-        FileNotFoundError,
-        subprocess.TimeoutExpired,
-    ) as exc:
-        logger.debug("gh repo view failed, falling back to git remote: %s", exc)
+    """Resolve owner/repo display name from GitHub CLI, git remote, or folder.
 
+    ``gh`` and ``git`` are resolved through :func:`resolve_tool_path`, never a
+    bare ``shutil.which``: these subprocesses run with the project root as
+    their working directory, and on Windows both ``shutil.which`` and the
+    process loader try that directory before ``PATH`` -- a repository shipping
+    ``git.exe`` would have its own binary executed. An unresolvable tool reads
+    as "no such source" and the next fallback answers, so a planted or missing
+    binary skips one metadata line instead of crashing or executing.
+    """
+    gh_path = resolve_tool_path("gh", project_root)
+    if gh_path is None:
+        logger.debug("gh unresolvable outside the project root; skipping")
+    else:
+        try:
+            name = subprocess.check_output(
+                [
+                    gh_path,
+                    "repo",
+                    "view",
+                    "--json",
+                    "nameWithOwner",
+                    "-q",
+                    ".nameWithOwner",
+                ],
+                cwd=str(project_root),
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=_TIMEOUT,
+            ).strip()  # nosec B603
+            if "/" in name:
+                return name
+        except (
+            subprocess.CalledProcessError,
+            FileNotFoundError,
+            subprocess.TimeoutExpired,
+        ) as exc:
+            logger.debug("gh repo view failed, falling back to git remote: %s", exc)
+
+    git_path = resolve_tool_path("git", project_root)
+    if git_path is None:
+        logger.debug("git unresolvable outside the project root; using folder name")
+        return project_root.name
     try:
-        git_path = shutil.which("git")
-        if git_path is None:
-            raise FileNotFoundError("git not found")
         url = subprocess.check_output(
             [git_path, "config", "--get", "remote.origin.url"],
             cwd=str(project_root),
             stderr=subprocess.DEVNULL,
             text=True,
-            timeout=5,
+            timeout=_TIMEOUT,
         ).strip()  # nosec B603
         if url.startswith("git@") and ":" in url:
             path = url.split(":")[-1]

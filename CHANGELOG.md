@@ -10,11 +10,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
-- Scorecard PNGs are now branded editorial health reports with measured
-  Overall, Strict, and Verified strict channels, readable dimension tables,
-  and honest `N/A` display when no scan measurement exists. They also render
-  with Pillow 9's Latin-1-only default bitmap font when no system TrueType
-  font is available, normalizing report punctuation and escaping unsupported
+- Scorecard PNGs are now branded editorial health reports: an
+  equal-weight Overall / Strict / Verified strict triptych with
+  threshold bars (passing line 70 and excellent 90 marked inside the
+  track), a dimension truth table carrying Failing, Overall, Strict,
+  and Verified values side by side with a lower-is-better cue,
+  tabular one-decimal numerals, a stated count of subjective
+  dimensions that await review, honest `N/A` channels and cells when
+  nothing is measured (whole-report renders included), and a single
+  hairline rule + square-corner edge language with semantic color
+  confined to bar fills. They still render with Pillow 9's
+  Latin-1-only default bitmap font when no system TrueType font is
+  available, normalizing report punctuation and escaping unsupported
   project-name codepoints instead of crashing.
 
 ### Fixed

@@ -27,6 +27,7 @@ from amussis.app.output.scorecard_parts.meta import (
     resolve_package_version,
     resolve_project_name,
 )
+from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER
 from amussis.base.discovery.paths import get_project_root
 
 
@@ -38,16 +39,16 @@ class TestScoreColor:
         assert score_color(90) == (14, 122, 102)
 
     def test_mid_score_returns_brand_amber(self):
-        assert score_color(80) == (154, 106, 18)
+        assert score_color(80) == (176, 109, 12)
 
     def test_score_exactly_70_returns_brand_amber(self):
-        assert score_color(70) == (154, 106, 18)
+        assert score_color(70) == (176, 109, 12)
 
     def test_low_score_returns_brand_rust(self):
-        assert score_color(50) == (169, 84, 60)
+        assert score_color(50) == (180, 72, 46)
 
     def test_zero_score_returns_brand_rust(self):
-        assert score_color(0) == (169, 84, 60)
+        assert score_color(0) == (180, 72, 46)
 
     def test_score_100_returns_brand_teal(self):
         assert score_color(100) == (14, 122, 102)
@@ -60,14 +61,14 @@ class TestScoreColor:
 
     def test_muted_compatibility_does_not_invent_off_palette_colors(self):
         assert score_color(95, muted=True) == (14, 122, 102)
-        assert score_color(80, muted=True) == (154, 106, 18)
-        assert score_color(50, muted=True) == (169, 84, 60)
+        assert score_color(80, muted=True) == (176, 109, 12)
+        assert score_color(50, muted=True) == (180, 72, 46)
 
     def test_boundary_at_69_is_brand_rust(self):
-        assert score_color(69.9) == (169, 84, 60)
+        assert score_color(69.9) == (180, 72, 46)
 
     def test_boundary_at_89_is_brand_amber(self):
-        assert score_color(89.9) == (154, 106, 18)
+        assert score_color(89.9) == (176, 109, 12)
 
 
 class TestScaleHelper:
@@ -210,66 +211,79 @@ class TestGetBadgeConfig:
 
 
 class TestGetProjectName:
-    def test_gh_cli_success(self, monkeypatch):
+    """Project metadata resolves gh/git through safe tool resolution.
+
+    ``resolve_tool_path`` is the sanctioned lookup: a repository-planted
+    binary must not win over PATH, and an unresolvable tool must skip the
+    metadata source without running anything.
+    """
+
+    def _patch_resolution(self, monkeypatch, *, gh=None, git=None):
         import amussis.app.output.scorecard_parts.meta as meta
 
-        monkeypatch.setattr(meta.shutil, "which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(
+            meta,
+            "resolve_tool_path",
+            lambda tool, _root, **_kw: {"gh": gh, "git": git}.get(tool),
+        )
+        return meta
+
+    def test_gh_cli_success(self, monkeypatch):
+        meta = self._patch_resolution(monkeypatch, gh="/usr/bin/gh")
         monkeypatch.setattr(
             meta.subprocess,
             "check_output",
             lambda cmd, **kw: "owner/repo\n"
-            if str(cmd[0]).endswith("gh")
+            if cmd[0] == "/usr/bin/gh"
             else (_ for _ in ()).throw(FileNotFoundError),
         )
         assert resolve_project_name(get_project_root()) == "owner/repo"
 
     def test_falls_back_to_git_remote_ssh(self, monkeypatch):
-        import amussis.app.output.scorecard_parts.meta as meta
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        monkeypatch.setattr(meta.shutil, "which", lambda name: f"/usr/bin/{name}")
         def mock_check_output(cmd, **kw):
-            if str(cmd[0]).endswith("gh"):
-                raise FileNotFoundError
-            return "git@github.com:myuser/myrepo.git\n"
+            if cmd[0] == "/usr/bin/git":
+                return "git@github.com:myuser/myrepo.git\n"
+            raise FileNotFoundError
 
         monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
         assert resolve_project_name(get_project_root()) == "myuser/myrepo"
 
     def test_falls_back_to_git_remote_https(self, monkeypatch):
-        import amussis.app.output.scorecard_parts.meta as meta
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        monkeypatch.setattr(meta.shutil, "which", lambda name: f"/usr/bin/{name}")
         def mock_check_output(cmd, **kw):
-            if str(cmd[0]).endswith("gh"):
-                raise FileNotFoundError
-            return "https://github.com/owner/repo.git\n"
+            if cmd[0] == "/usr/bin/git":
+                return "https://github.com/owner/repo.git\n"
+            raise FileNotFoundError
 
         monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
         assert resolve_project_name(get_project_root()) == "owner/repo"
 
-    def test_falls_back_to_directory_name(self, monkeypatch):
-        import amussis.app.output.scorecard_parts.meta as meta
+    def test_unresolvable_tools_skip_subprocesses_and_use_folder_name(
+        self, monkeypatch
+    ):
+        meta = self._patch_resolution(monkeypatch)
 
-        monkeypatch.setattr(meta.shutil, "which", lambda _name: None)
-        monkeypatch.setattr(
-            meta.subprocess, "check_output", lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError)
-        )
+        def fail_if_called(cmd, **kw):
+            raise AssertionError("unresolvable tools must not run subprocesses")
+
+        monkeypatch.setattr(meta.subprocess, "check_output", fail_if_called)
         result = resolve_project_name(get_project_root())
         assert isinstance(result, str)
-        assert len(result) > 0
+        assert result == get_project_root().name
 
     def test_https_with_token_stripped(self, monkeypatch):
-        import amussis.app.output.scorecard_parts.meta as meta
+        meta = self._patch_resolution(monkeypatch, git="/usr/bin/git")
 
-        monkeypatch.setattr(meta.shutil, "which", lambda name: f"/usr/bin/{name}")
         def mock_check_output(cmd, **kw):
-            if str(cmd[0]).endswith("gh"):
-                raise FileNotFoundError
-            return "https://TOKEN@github.com/owner/repo.git\n"
+            if cmd[0] == "/usr/bin/git":
+                return "https://TOKEN@github.com/owner/repo.git\n"
+            raise FileNotFoundError
 
         monkeypatch.setattr(meta.subprocess, "check_output", mock_check_output)
         assert resolve_project_name(get_project_root()) == "owner/repo"
-
 
 class TestGetPackageVersion:
     def test_uses_installed_package_metadata(self):
@@ -531,12 +545,24 @@ def _assert_text_within_image(recorder, image_size) -> None:
 
 
 def _measured_long_project() -> str:
-    """Build a path whose measured width is deterministically between 1x and 2x budget."""
+    """Build a path whose measured width is deterministically between 1x and 2x budget.
+
+    The budget mirrors ``_layout_header``: report width minus both margins,
+    the mark block, the stacked wordmark/title lockup, and a right-side gap.
+    """
     image_mod = pytest.importorskip("PIL.Image")
     draw_mod = pytest.importorskip("PIL.ImageDraw")
     measure = draw_mod.Draw(image_mod.new("RGB", (8, 8)))
-    font = load_font(12, bold=True)
-    project_width = scale(514)
+    font = load_font(12)
+    brand_width = measure.textlength("Amussis", font=load_font(16, bold=True))
+    title_width = measure.textlength("Code health report", font=load_font(13))
+    lockup_width = max(brand_width, title_width)
+    project_width = (
+        scale(780)
+        - scale(28)
+        - (scale(28) + scale(40) + scale(18) + lockup_width)
+        - scale(24)
+    )
     stem = "example/"
     suffix = "scan-context"
     segment = "measurement-"
@@ -558,9 +584,9 @@ class TestScorecardRendering:
 
         texts = _texts(recorder)
         assert texts.count("N/A") >= 3
-        assert "No scan measurement yet" in texts
+        assert any("No scan measurement yet" in text for text in texts)
         assert "0%" not in texts
-        assert "0" not in texts
+        assert "100%" not in texts
 
     def test_measured_state_renders_three_named_score_channels_and_table_headings(
         self, tmp_path, monkeypatch
@@ -574,14 +600,14 @@ class TestScorecardRendering:
         )
 
         texts = _texts(recorder)
-        for label in ("OVERALL", "STRICT", "VERIFIED STRICT"):
+        for label in ("Overall", "Strict", "Verified strict"):
             assert label in texts
         for value in ("91.4%", "84.2%", "68.8%"):
             assert value in texts
         for label, value in (
-            ("OVERALL", "91.4%"),
-            ("STRICT", "84.2%"),
-            ("VERIFIED STRICT", "68.8%"),
+            ("Overall", "91.4%"),
+            ("Strict", "84.2%"),
+            ("Verified strict", "68.8%"),
         ):
             label_call = next(
                 call for call in recorder.text_calls if call["text"] == label
@@ -591,9 +617,79 @@ class TestScorecardRendering:
             )
             assert value_call["xy"][0] == label_call["xy"][0]
             assert value_call["xy"][1] > label_call["xy"][1]
-        assert "DIMENSION" in texts
-        assert texts.count("OVERALL") >= 2
-        assert texts.count("STRICT") >= 2
+        hero_calls = [
+            call
+            for call in recorder.text_calls
+            if call["text"] in ("91.4%", "84.2%", "68.8%")
+        ]
+        assert len(hero_calls) == 3
+        assert len({id(call["font"]) for call in hero_calls}) == 1
+        assert any(
+            "verified strict is whole-report" in text for text in texts
+        )
+        assert "Dimension" in texts
+        assert "Failing" in texts
+        assert "Verified" in texts
+        assert texts.count("Overall") >= 2
+        assert texts.count("Strict") >= 2
+
+    def test_matching_scores_state_their_agreement(
+        self, tmp_path, monkeypatch
+    ):
+        differing = _measured_state(
+            {"File health": _mk_dim(91.0, strict=88.0, subjective=False)}
+        )
+        _output, recorder = _render_with_recorder(
+            differing, tmp_path, monkeypatch
+        )
+        assert not any(
+            "agree on this scan" in text for text in _texts(recorder)
+        )
+
+        matching = _measured_state(
+            {"File health": _mk_dim(67.0, strict=67.0, subjective=False)},
+            overall=67.0,
+            strict=67.0,
+            verified=67.0,
+        )
+        _output, recorder = _render_with_recorder(
+            matching, tmp_path, monkeypatch, filename="matching.png"
+        )
+        assert any(
+            "agree on this scan" in text for text in _texts(recorder)
+        )
+
+    def test_unassessed_dimensions_get_a_count_note_not_table_rows(
+        self, tmp_path, monkeypatch
+    ):
+        dimensions = {
+            "File health": _mk_dim(91.0, strict=88.0, subjective=False),
+            "AI generated debt": _mk_dim(0.0, strict=0.0, subjective=True),
+        }
+        _output, recorder = _render_with_recorder(
+            _measured_state(dimensions), tmp_path, monkeypatch
+        )
+
+        texts = _texts(recorder)
+        assert any(
+            "1 subjective dimension awaits review" in text for text in texts
+        )
+        assert not any("AI generated debt" in text for text in texts)
+
+    def test_all_unassessed_state_still_states_the_count(
+        self, tmp_path, monkeypatch
+    ):
+        dimensions = {"AI generated debt": _mk_dim(0.0, strict=0.0, subjective=True)}
+        _output, recorder = _render_with_recorder(
+            _measured_state(dimensions), tmp_path, monkeypatch
+        )
+
+        texts = _texts(recorder)
+        assert any(
+            "1 subjective dimension awaits review" in text for text in texts
+        )
+        assert not any("lower is better" in text for text in texts)
+        assert not any("AI generated debt" in text for text in texts)
 
     def test_latin1_default_bitmap_font_renders_the_full_measured_report(
         self, tmp_path, monkeypatch
@@ -640,19 +736,24 @@ class TestScorecardRendering:
         texts = _texts(recorder)
         for value in ("91.4%", "84.2%", "68.8%", "n/a"):
             assert value in texts
-        assert any(
-            "Responsibility" in text or "responsibility" in text for text in texts
-        )
+        assert any("Operational ownership" in text for text in texts)
         _assert_text_within_image(recorder, image_size)
 
         assert legacy_font.measured_texts
         assert legacy_font.drawn_texts
         assert any(
-            "Lenient score -- the default health measure." == text
+            "every open issue counts; the lenient default" == text
             for text in legacy_font.drawn_texts
         )
         assert any(
-            "teal >=90, amber 70-89" in text
+            "n/a marks unmeasured scores" in text
+            for text in legacy_font.drawn_texts
+        )
+        assert any(
+            "bars run 0-100" in text for text in legacy_font.drawn_texts
+        )
+        assert any(
+            "unverified -- verified strict" in text
             for text in legacy_font.drawn_texts
         )
         assert any(text.endswith("...") for text in legacy_font.drawn_texts)
@@ -701,7 +802,7 @@ class TestScorecardRendering:
         image_mod = pytest.importorskip("PIL.Image")
 
         with image_mod.open(output) as image:
-            region = image.convert("RGB").crop((40, 40, 190, 190))
+            region = image.convert("RGB").crop((40, 30, 160, 180))
 
         raw_pixels = region.tobytes()
         pixels = [
@@ -719,13 +820,13 @@ class TestScorecardRendering:
         ]
         assert teal_count > 20
         assert len(ink_positions) > 100
-        assert 0.03 < teal_count / len(ink_positions) < 0.30
+        assert 0.15 < teal_count / len(ink_positions) < 0.60
         xs = [x for x, _y in ink_positions]
         ys = [y for _x, y in ink_positions]
         mark_width = max(xs) - min(xs) + 1
         mark_height = max(ys) - min(ys) + 1
         assert 0.80 < mark_width / mark_height < 1.20
-        assert region.getpixel((70, 70)) == paper
+        assert region.getpixel((3, 3)) == paper
 
     def test_long_project_and_dimension_labels_wrap_and_stay_inside_the_card(
         self, tmp_path, monkeypatch
@@ -768,16 +869,14 @@ class TestScorecardRendering:
             for left, _right in zip(project_lines, project_lines[1:])
         )
 
-        scan_context_x = next(
-            call["xy"][0]
-            for call in recorder.text_calls
-            if call["text"] == "SCAN CONTEXT"
-        )
+        right_edge = scale(780) - scale(28)
         for call in project_calls:
             measured = recorder._delegate.textlength(
                 call["text"], font=call["font"]
             )
-            assert call["xy"][0] + measured <= scan_context_x - scale(7)
+            assert right_edge - scale(4) <= call["xy"][0] + measured <= (
+                right_edge + 1
+            )
 
         _assert_text_within_image(recorder, image_size)
 
@@ -788,12 +887,15 @@ class TestScorecardRendering:
             _measured_state(), tmp_path, monkeypatch
         )
 
-        wide_panels = [
-            call
-            for call in recorder.rounded_rectangles
-            if call["box"][2] - call["box"][0] > scale(600)
+        full_rules = [
+            line
+            for line in recorder.lines
+            if len(line["xy"]) == 4
+            and line["xy"][1] == line["xy"][3]
+            and line["xy"][2] - line["xy"][0] >= scale(600)
         ]
-        assert len(wide_panels) == 1
+        assert len(full_rules) == 3
+        assert all(line["fill"] == SURFACE_BORDER for line in full_rules)
 
     def test_dimension_cap_sparse_and_odd_states_have_content_driven_heights(
         self, tmp_path, monkeypatch
@@ -853,7 +955,7 @@ class TestScorecardRendering:
         _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
 
         texts = _texts(recorder)
-        assert texts.count("n/a") == 2
+        assert texts.count("n/a") == 3
         assert "100%" not in texts
 
     def test_absent_dimension_scores_do_not_invent_a_perfect_score(
@@ -866,7 +968,7 @@ class TestScorecardRendering:
         _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
 
         texts = _texts(recorder)
-        assert texts.count("n/a") == 2
+        assert texts.count("n/a") == 3
         assert "100%" not in texts
 
     def test_numeric_string_dimension_scores_render_as_measurements(
@@ -879,7 +981,7 @@ class TestScorecardRendering:
         _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
 
         texts = _texts(recorder)
-        assert "85%" in texts
+        assert "85.0%" in texts
         assert "72.5%" in texts
 
     def test_missing_dimension_strict_score_falls_back_to_overall_score(
@@ -890,7 +992,7 @@ class TestScorecardRendering:
         state = _measured_state({"Code quality": dimension})
         _output, recorder = _render_with_recorder(state, tmp_path, monkeypatch)
 
-        assert _texts(recorder).count("85%") >= 2
+        assert _texts(recorder).count("85.0%") >= 2
 
     def test_small_dimension_numbers_use_readable_ink_not_semantic_marker_colors(
         self, tmp_path, monkeypatch
@@ -906,7 +1008,7 @@ class TestScorecardRendering:
         table_value_calls = [
             call
             for call in recorder.text_calls
-            if call["text"] in {"80%", "70%", "60%", "50%", "95%", "90%"}
+            if call["text"] in {"80.0%", "70.0%", "60.0%", "50.0%", "95.0%", "90.0%"}
         ]
         assert table_value_calls
         assert all(call["fill"] == (22, 35, 31) for call in table_value_calls)
@@ -918,17 +1020,12 @@ class TestScorecardRendering:
             _measured_state(), tmp_path, monkeypatch
         )
 
-        panel = next(
-            call["box"]
-            for call in recorder.rounded_rectangles
-            if call["box"][2] - call["box"][0] > scale(600)
-        )
-        row_top = min(
+        footer_rule_y = max(
             line["xy"][1]
             for line in recorder.lines
             if len(line["xy"]) == 4
             and line["xy"][1] == line["xy"][3]
-            and panel[1] < line["xy"][1] < panel[3]
+            and line["fill"] == SURFACE_BORDER
         )
         label_call = next(
             call for call in recorder.text_calls if call["text"] == "File health"
@@ -936,10 +1033,8 @@ class TestScorecardRendering:
         bbox = recorder._delegate.textbbox(
             label_call["xy"], label_call["text"], font=label_call["font"]
         )
-        top_blank = bbox[1] - row_top
-        bottom_blank = panel[3] - bbox[3]
-        assert bottom_blank <= scale(12)
-        assert bottom_blank - top_blank <= scale(5)
+        blank_below_row = footer_rule_y - bbox[3]
+        assert scale(12) <= blank_below_row <= scale(52)
 
 
 class TestScorecardDimensionDisplay:
