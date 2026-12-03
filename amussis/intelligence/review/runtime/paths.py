@@ -42,11 +42,11 @@ def review_packet_dir(
 def validate_path_token(token: object, *, label: str) -> str:
     """Return ``token`` stripped, refusing anything that escapes its directory.
 
-    Every session-scoped name a run generates ends up as a filename, so the
-    check that guards the operator-supplied ``--session-id`` has to guard
-    generated stamps too: once a value reaches a path it is a path selector,
-    whoever produced it.  ``label`` names the value in the caller's voice so
-    the error stays attributable (``"--session-id"`` for CLI input).
+    Every run-scoped name a run generates ends up as a filename, so the
+    check that guards an operator-supplied token has to guard generated
+    stamps too: once a value reaches a path it is a path selector, whoever
+    produced it.  ``label`` names the value in the caller's voice so the
+    error stays attributable.
     """
     text = token.strip() if isinstance(token, str) else ""
     if not text:
@@ -64,10 +64,10 @@ def blind_packet_path(
     """Resolve THIS run's blind packet under `.amussis/review_packets`.
 
     ``stamp`` is required and must identify exactly one run.  One shared
-    filename was the clobber: two concurrent ``review --prepare`` (or
-    ``--run-batches``) runs wrote the same file, the second overwrote the
-    first, and the first reviewer's honest submission then failed provenance
-    as a hash mismatch.  Nobody is meant to guess the name — take the path
+    filename was the clobber: two concurrent ``review --prepare`` runs wrote
+    the same file, the second overwrote the first, and the first reviewer's
+    honest submission then failed provenance as a hash mismatch.  Nobody is
+    meant to guess the name — take the path
     from ``query.json["blind_packet_path"]`` or the printed
     ``Blind packet: <path>`` line.
     """

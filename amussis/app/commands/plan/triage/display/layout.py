@@ -20,12 +20,8 @@ from amussis.engine.plan_triage import (
     TRIAGE_CMD_OBSERVE,
     TRIAGE_CMD_ORGANIZE,
     TRIAGE_CMD_REFLECT,
-    TRIAGE_CMD_RUN_STAGES_CLAUDE,
-    TRIAGE_CMD_RUN_STAGES_CODEX,
-    TRIAGE_CMD_RUN_STAGES_ROVODEV,
     TRIAGE_CMD_STRATEGIZE,
     TriageSnapshot,
-    triage_runner_commands,
 )
 
 from amussis.engine.plan_state import cluster_issue_ids
@@ -39,17 +35,19 @@ from amussis.engine._plan.triage.stages.helpers import unenriched_clusters
 from .primitives import print_stage_progress
 
 
-def _print_runner_paths(
+def _print_stage_paths(
     *,
-    only_stages: str | None = None,
+    only_stage: str | None = None,
     manual_fallback: str | None = None,
-    intro: str = "  Preferred runners:",
+    intro: str = "  Next step:",
 ) -> None:
     print(colorize(intro, "yellow"))
-    for label, command in triage_runner_commands(only_stages=only_stages):
-        print(f"    {label}:  {command}")
+    if only_stage:
+        print(f"    Prompt:  amussis plan triage --stage-prompt {only_stage}")
+    else:
+        print("    Prompt:  amussis plan triage --stage-prompt <stage>")
     if manual_fallback:
-        print(colorize(f"  Manual fallback: {manual_fallback}", "dim"))
+        print(colorize(f"    Ingest:  {manual_fallback}", "dim"))
 
 
 def print_dashboard_header(
@@ -67,11 +65,8 @@ def print_dashboard_header(
     print(f"  Open review issues: {len(review_issues)}")
     print(colorize("  Goal: identify contradictions, resolve them, then group the coherent", "cyan"))
     print(colorize("  remainder into clusters by root cause with action steps and priorities.", "cyan"))
-    print(colorize("  Preferred: staged runner workflow (Codex, Claude, or Rovo Dev).", "cyan"))
-    print(colorize(f"    Codex:    {TRIAGE_CMD_RUN_STAGES_CODEX}", "dim"))
-    print(colorize(f"    Claude:   {TRIAGE_CMD_RUN_STAGES_CLAUDE}", "dim"))
-    print(colorize(f"    Rovo Dev: {TRIAGE_CMD_RUN_STAGES_ROVODEV}", "dim"))
-    print(colorize("  Manual stage commands below are fallback/debug paths.", "dim"))
+    print(colorize("  Staged workflow: run each stage prompt with your agent,", "cyan"))
+    print(colorize("  then ingest the report and confirm (commands listed below).", "cyan"))
     existing_clusters = si.existing_clusters
     if existing_clusters:
         print(f"  Existing clusters: {len(existing_clusters)}")
@@ -123,13 +118,11 @@ def _print_retriage_guidance(si: object, meta: dict) -> None:
         print('    amussis plan triage --confirm-existing --note "..." --strategy "same" --confirmed "I have reviewed..."')
         print()
         print(colorize("  To re-prioritize and restructure:", "cyan"))
-        print(f"    Codex:    {TRIAGE_CMD_RUN_STAGES_CODEX}")
-        print(f"    Claude:   {TRIAGE_CMD_RUN_STAGES_CLAUDE}")
-        print(f"    Rovo Dev: {TRIAGE_CMD_RUN_STAGES_ROVODEV}")
-        print(colorize(f"    Manual fallback: {TRIAGE_CMD_STRATEGIZE}", "dim"))
+        print(f"    Prompt:  amussis plan triage --stage-prompt strategize")
+        print(colorize(f"    Manual stage command: {TRIAGE_CMD_STRATEGIZE}", "dim"))
     else:
-        _print_runner_paths(
-            only_stages="strategize",
+        _print_stage_paths(
+            only_stage="strategize",
             manual_fallback=TRIAGE_CMD_STRATEGIZE,
             intro="  Next step:",
         )
@@ -152,8 +145,8 @@ def _print_in_progress_guidance(
         return
 
     if "reflect" not in stages or current_stage == "reflect":
-        _print_runner_paths(
-            only_stages="reflect",
+        _print_stage_paths(
+            only_stage="reflect",
             manual_fallback=TRIAGE_CMD_REFLECT,
             intro="  Next step: use the completed work and patterns below to write your reflect report.",
         )
@@ -163,8 +156,8 @@ def _print_in_progress_guidance(
         manual = manual_clusters_with_issues(plan)
 
         if not manual:
-            _print_runner_paths(
-                only_stages="organize",
+            _print_stage_paths(
+                only_stage="organize",
                 manual_fallback=TRIAGE_CMD_ORGANIZE,
                 intro="  Next steps:",
             )
@@ -181,10 +174,10 @@ def _print_in_progress_guidance(
             print(colorize(f"    Then: {TRIAGE_CMD_ORGANIZE}", "dim"))
         else:
             print(colorize("  All clusters enriched! Record the organize stage:", "green"))
-            _print_runner_paths(
-                only_stages="organize",
+            _print_stage_paths(
+                only_stage="organize",
                 manual_fallback=TRIAGE_CMD_ORGANIZE,
-                intro="  Preferred runner paths:",
+                intro="  Next steps:",
             )
 
         if meta.get("strategy_summary"):
@@ -199,17 +192,17 @@ def _print_in_progress_guidance(
             print(colorize('    amussis plan cluster update <name> --update-step N --detail "sub-details"', "dim"))
         else:
             print(colorize("  Steps look enriched. Record the enrich stage:", "green"))
-        _print_runner_paths(
-            only_stages="enrich",
+        _print_stage_paths(
+            only_stage="enrich",
             manual_fallback=TRIAGE_CMD_ENRICH,
-            intro="  Preferred runner paths:",
+            intro="  Next steps:",
         )
         print(colorize("  You can still reorganize: add/remove clusters, reorder items.", "dim"))
     else:
         print(colorize("  Ready to complete:", "green"))
-        _print_runner_paths(
+        _print_stage_paths(
             manual_fallback=TRIAGE_CMD_COMPLETE_VERBOSE,
-            intro="  Preferred runner paths:",
+            intro="  Next steps:",
         )
         print(colorize('    (use --strategy "same" to keep existing strategy)', "dim"))
 
@@ -242,8 +235,8 @@ def print_action_guidance(
         else:
             _print_retriage_guidance(si, meta)
     elif "observe" not in stages:
-        _print_runner_paths(
-            only_stages="observe",
+        _print_stage_paths(
+            only_stage="observe",
             manual_fallback=TRIAGE_CMD_OBSERVE,
             intro="  Next step:",
         )

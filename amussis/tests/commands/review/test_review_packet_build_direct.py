@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import amussis.intelligence.review.packet.build as packet_build_mod
 
 
-def test_build_run_batches_next_command_preserves_state_scope(tmp_path: Path) -> None:
+def test_build_import_next_command_preserves_state_scope(tmp_path: Path) -> None:
     context = packet_build_mod.ReviewPacketContext(
         path=tmp_path,
         state_path=tmp_path / "alt-state.json",
@@ -18,28 +18,12 @@ def test_build_run_batches_next_command_preserves_state_scope(tmp_path: Path) ->
         retrospective_max_batch_items=20,
     )
 
-    command = packet_build_mod.build_run_batches_next_command(context)
+    command = packet_build_mod.build_import_next_command(context)
 
+    assert "--import issues.json" in command
+    assert "--scan-after-import" in command
     assert "--state" in command
     assert str(tmp_path / "alt-state.json") in command
-    assert "--no-retrospective" in command
-
-
-def test_build_external_submit_next_command_preserves_state_scope(tmp_path: Path) -> None:
-    context = packet_build_mod.ReviewPacketContext(
-        path=tmp_path,
-        state_path=tmp_path / "alt-state.json",
-        dimensions=None,
-        retrospective=False,
-        retrospective_max_issues=30,
-        retrospective_max_batch_items=20,
-    )
-
-    command = packet_build_mod.build_external_submit_next_command(context)
-
-    assert "--state" in command
-    assert str(tmp_path / "alt-state.json") in command
-    assert "--no-retrospective" in command
 
 
 def test_prepared_packet_contract_includes_state_scope(tmp_path: Path) -> None:
@@ -76,7 +60,7 @@ def test_build_review_packet_payload_attaches_prepared_packet_contract(
         lang=SimpleNamespace(name="python"),
         config={},
         context=context,
-        next_command="amussis review --run-batches --runner codex",
+        next_command="amussis review --import issues.json",
         setup_lang_fn=lambda lang, _path, _config: (lang, [tmp_path / "app.py"]),
         prepare_holistic_review_fn=lambda *_a, **_k: {
             "total_files": 1,

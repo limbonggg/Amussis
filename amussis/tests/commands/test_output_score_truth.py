@@ -26,7 +26,7 @@ from amussis.app.commands.plan.triage.stages import strategize
 from amussis.app.commands.scan.reporting import summary as summary_mod
 from amussis.app.commands.scan.reporting import text as text_mod
 from amussis.app.cli_support.parser import create_parser
-from amussis.app.runners.triage.stage_prompts_validation import (
+from amussis.app.commands.plan.triage.prompts.stage_prompts_validation import (
     render_validation_requirements,
 )
 

@@ -12,11 +12,10 @@ from unittest.mock import patch
 import pytest
 
 import amussis.intelligence.review.coordinator as coordinator_mod
-import amussis.app.commands.review.external as external_mod
 import amussis.app.commands.review.prepare as prepare_mod
 from amussis.intelligence.review.batch.scope import require_batches
 from amussis.app.commands.review.prepare import do_prepare
-from amussis.app.commands.review.runner_packets import write_packet_snapshot
+from amussis.app.commands.review.packet.build import write_packet_snapshot
 from amussis.base.exception_sets import CommandError
 from amussis.tests._import_edges import (
     imports_under,
@@ -258,77 +257,6 @@ def test_review_prepare_supersedes_an_earlier_blind_packet(tmp_path):
     assert "naming_quality" not in second_dimensions
 
 
-def test_packet_override_never_inherits_another_runs_blind_path(tmp_path):
-    """A ``--packet`` input naming someone else's blind packet must be stripped.
-
-    ``--packet`` accepts any JSON file, including a ``query.json`` — the very
-    shape the reuse branch loads, and one that now carries
-    ``blind_packet_path``.  Snapshotting it verbatim would bake another run's
-    filename into this run's immutable and blind copies, and ``sha256_file``
-    hashes those bytes as the submission's provenance: the cross-run defect
-    this slice exists to kill, arriving through the operator's own flag.
-    """
-    from amussis.app.commands.review.batch import orchestrator as orch
-    from amussis.app.commands.review.batch.execution import (
-        LoadOrPreparePacketRequest,
-    )
-
-    with _pinned_packet_dir(tmp_path) as packet_dir:
-        foreign = packet_dir / "review_packet_blind_some-earlier-run.json"
-        incoming = tmp_path / "query.json"
-        incoming.write_text(
-            json.dumps(
-                {
-                    "command": "review",
-                    "dimensions": ["naming_quality"],
-                    "config": {},
-                    "blind_packet_path": str(foreign),
-                }
-            )
-        )
-
-        _packet, packet_path, blind_path = orch._load_or_prepare_packet(
-            LoadOrPreparePacketRequest(
-                args=SimpleNamespace(packet=str(incoming)),
-                state={},
-                lang=SimpleNamespace(name="python"),
-                config={},
-                stamp="20261123_141501_9f3ac201",
-            )
-        )
-
-    assert blind_path != foreign
-    for artifact in (packet_path, blind_path):
-        payload = json.loads(artifact.read_text())
-        assert payload.get("blind_packet_path") is None, (
-            f"{artifact.name} carries a foreign blind-packet path"
-        )
-    assert json.loads(incoming.read_text())["blind_packet_path"] == str(foreign)
-
-
-def test_session_id_validator_returns_the_canonical_token(tmp_path):
-    """One token names the session directory *and* its blind packet.
-
-    ``validate_path_token`` normalises surrounding whitespace, so a caller that
-    validates and then keeps using the raw argument derives two identities from
-    one input: the session dir from ``" ext_1 "``, the packet inside it from
-    ``"ext_1"``.  The validator therefore returns the canonical form and
-    ``_session_payload`` binds it.
-    """
-    from amussis.intelligence.review.runtime import paths as runtime_paths_mod
-
-    padded = "  ext_20261123_141501_9f3ac201 "
-    assert external_mod._validate_session_id(padded) == (
-        "ext_20261123_141501_9f3ac201"
-    )
-    assert runtime_paths_mod.blind_packet_path(
-        stamp=padded, project_root_override=tmp_path
-    ) == runtime_paths_mod.blind_packet_path(
-        stamp=external_mod._validate_session_id(padded),
-        project_root_override=tmp_path,
-    )
-
-
 def test_require_batches_guides_rebuild_when_packet_has_no_batches(capsys):
     with pytest.raises(CommandError) as exc:
         require_batches(
@@ -340,7 +268,7 @@ def test_require_batches_guides_rebuild_when_packet_has_no_batches(capsys):
     err = capsys.readouterr().err
     assert "no investigation_batches" in exc.value.message
     assert "Regenerate review context first" in err
-    assert "follow your runner's review workflow" in err
+    assert "amussis review --import issues.json" in err
 
 
 def test_review_command_modules_avoid_package_level_review_facade_imports() -> None:
@@ -384,7 +312,7 @@ def test_intelligence_review_modules_do_not_import_app_review_commands() -> None
 
 def test_review_packet_payload_ownership_is_centered_in_packet_build() -> None:
     """Packet payload construction lives in `packet.build`, not `coordinator`."""
-    for module in (prepare_mod, external_mod):
+    for module in (prepare_mod,):
         assert "amussis.intelligence.review.packet.build" in imports_under(
             module, "amussis.intelligence.review.packet"
         ), module.__name__

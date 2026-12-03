@@ -1594,35 +1594,22 @@ def test_lifecycle_phase_constants_are_canonical() -> None:
     assert refresh_lifecycle_mod.LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT == "triage"
 
 
-def test_triage_playbook_commands_cover_runner_and_stage_validation() -> None:
-    assert triage_playbook_mod.triage_run_stages_command() == (
-        "amussis plan triage --run-stages --runner codex"
+def test_triage_playbook_commands_cover_stage_prompts_and_validation() -> None:
+    assert triage_playbook_mod.triage_stage_prompt_command("observe") == (
+        "amussis plan triage --stage-prompt observe"
     )
-    assert triage_playbook_mod.triage_run_stages_command(
-        runner="claude", only_stages=("observe", "reflect")
-    ) == "amussis plan triage --run-stages --runner claude --only-stages observe,reflect"
-
-    try:
-        triage_playbook_mod.triage_run_stages_command(runner="other")
-    except ValueError as exc:
-        assert "Unsupported triage runner" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("Expected unsupported runner to raise")
-
-    try:
-        triage_playbook_mod.triage_run_stages_command(only_stages=("observe", "commit"))
-    except ValueError as exc:
-        assert "Unsupported triage stage" in str(exc)
-    else:  # pragma: no cover
-        raise AssertionError("Expected unsupported stage to raise")
-
-    runner_cmds = triage_playbook_mod.triage_runner_commands(only_stages="observe")
-    assert runner_cmds[0][0] == "Codex"
-    assert runner_cmds[1][0] == "Claude"
     assert triage_playbook_mod.triage_manual_stage_command("reflect") == (
         triage_playbook_mod.TRIAGE_CMD_REFLECT
     )
     assert triage_playbook_mod.TRIAGE_STAGE_DEPENDENCIES["commit"] == {"sense-check"}
+
+    for stage in ("commit", "nope"):
+        try:
+            triage_playbook_mod.triage_stage_prompt_command(stage)
+        except ValueError as exc:
+            assert "Unsupported triage stage" in str(exc)
+        else:  # pragma: no cover
+            raise AssertionError("Expected unsupported stage to raise")
 
     try:
         triage_playbook_mod.triage_manual_stage_command("nope")
@@ -1630,3 +1617,4 @@ def test_triage_playbook_commands_cover_runner_and_stage_validation() -> None:
         assert "Unsupported triage stage" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("Expected invalid stage to raise")
+

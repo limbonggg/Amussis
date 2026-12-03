@@ -39,6 +39,16 @@ def _add_core_options(p_review: argparse.ArgumentParser) -> None:
         ),
     )
     g_core.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Import without mutating state (render the outcome only)",
+    )
+    g_core.add_argument(
+        "--scan-after-import",
+        action="store_true",
+        help="Run `scan` after successful merged import",
+    )
+    g_core.add_argument(
         "--dimensions",
         type=str,
         default=None,

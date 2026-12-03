@@ -8,11 +8,11 @@ still-needed reviews from ``queue_order`` while the surfaces served the
 absent from the queue and nineteen queued/indexed items were tracked nowhere.
 
 This test drives real ``python -m amussis`` subprocesses (``scan``,
-``review --prepare``, ``review --run-batches --dry-run``, ``review
---import-run``) against a throwaway project, then compares all four surfaces
-(``status``, ``next``, ``next --format json``, ``plan queue``) and the engine
-snapshot. Served IDs, with cluster members expanded, must equal
-``queue_order`` exactly — no silent work loss, no unqueued work served.
+``review --prepare``, ``review --import``) against a throwaway project, then
+compares all four surfaces (``status``, ``next``, ``next --format json``,
+``plan queue``) and the engine snapshot. Served IDs, with cluster members
+expanded, must equal ``queue_order`` exactly — no silent work loss, no
+unqueued work served.
 """
 
 from __future__ import annotations
@@ -112,16 +112,6 @@ def _batch_dimension(root: Path) -> str:
     return packet["investigation_batches"][0]["dimensions"][0]
 
 
-def _run_dir(root: Path) -> Path:
-    runs = [
-        run
-        for run in (root / ".amussis" / "subagents" / "runs").iterdir()
-        if (run / "prompts" / "batch-1.md").exists()
-    ]
-    assert len(runs) == 1, f"expected one dry-run batch, found {runs}"
-    return runs[0]
-
-
 def _payload(dimension: str) -> dict:
     return {
         "assessments": {dimension: 82},
@@ -183,21 +173,12 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
 
     _checked(root, tmp_path, "scan")
     _checked(root, tmp_path, "review", "--prepare")
-    _checked(root, tmp_path, "review", "--run-batches", "--dry-run", "--only-batches", "1")
 
     dimension = _batch_dimension(root)
-    run_dir = _run_dir(root)
-    (run_dir / "results").mkdir(exist_ok=True)
-    (run_dir / "results" / "batch-1.raw.txt").write_text(
+    (root / "issues.json").write_text(
         json.dumps(_payload(dimension)), encoding="utf-8"
     )
-    _checked(
-        root,
-        tmp_path,
-        "review",
-        "--import-run",
-        str(run_dir.relative_to(root)),
-    )
+    _checked(root, tmp_path, "review", "--import", "issues.json")
 
     plan = json.loads(
         (root / ".amussis" / "plan.json").read_text(encoding="utf-8")
@@ -208,7 +189,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     queue_order = list(plan["queue_order"])
 
     covered_id = f"subjective::{dimension}"
-    assert covered_id not in queue_order
+    assert covered_id in queue_order
     review_ids = {
         item_id
         for item_id, item in state["work_items"].items()
@@ -216,7 +197,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     }
     assert len(review_ids) == 2
     subjective_ids = {i for i in queue_order if i.startswith("subjective::")}
-    assert len(subjective_ids) == 19
+    assert len(subjective_ids) == 20
     placeholder_dims = {
         str(entry["detectors"]["subjective_assessment"]["dimension_key"])
         for entry in state["dimension_scores"].values()
@@ -229,7 +210,11 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
 
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == "review_initial"
-    assert {item["id"] for item in snapshot.execution_items} == set(queue_order)
+    # Workflow markers are plan-level actions, not servable work items.
+    non_workflow_queue = {
+        item_id for item_id in queue_order if not item_id.startswith("workflow::")
+    }
+    assert {item["id"] for item in snapshot.execution_items} == non_workflow_queue
 
     auto_queue_detectors = {
         name
@@ -287,7 +272,7 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
             )
         else:
             served.add(str(item["id"]))
-    assert served == set(queue_order)
+    assert served == non_workflow_queue
     assert not any(
         issue_id.startswith("subjective_review::") for issue_id in served
     )

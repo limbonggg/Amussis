@@ -194,37 +194,6 @@ def test_do_import_returns_a_deferred_badge_failure(monkeypatch, tmp_path):
     assert "boom" in pending.message
 
 
-def test_batch_finalize_completes_before_a_deferred_badge_failure():
-    """The batch path logs success and scans before re-raising the badge error."""
-    from amussis.app.commands.review.batch.execution_results import (
-        import_and_finalize,
-    )
-
-    logs: list[str] = []
-    followup = MagicMock(return_value=0)
-    pending = CommandError("badge boom (error_kind: badge_generation_error)")
-
-    with pytest.raises(CommandError) as excinfo:
-        import_and_finalize(
-            do_import_fn=lambda *_args, **_kwargs: pending,
-            run_followup_scan_fn=followup,
-            merged_path=Path("merged.json"),
-            state={},
-            lang=SimpleNamespace(name="python"),
-            state_file=Path("state.json"),
-            config={},
-            allow_partial=False,
-            successful_indexes=[0],
-            failure_set=set(),
-            append_run_log=logs.append,
-            args=SimpleNamespace(scan_after_import=True, path="src", state=None),
-        )
-
-    assert excinfo.value is pending
-    assert any("run-finished" in line for line in logs)
-    followup.assert_called_once()
-
-
 def test_by_language_continues_after_a_badge_failure(monkeypatch, tmp_path):
     calls: list[str] = []
 

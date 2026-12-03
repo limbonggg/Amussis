@@ -68,12 +68,8 @@ class ImportPayloadLoadError(ValueError):
 class ImportParseOptions:
     """Import parse policy/options bundle.
 
-    ``external_submit`` records that ``attested_external`` was set by
-    ``--external-submit`` rather than typed. The two are not interchangeable:
-    the flag-conflict rules refuse a *typed* attestation paired with
-    ``--allow-partial``, while ``--external-submit --allow-partial`` is the
-    advertised override for a session whose reviewer scored only part of the
-    packet, and that flow warns before honouring it.
+    ``attested_external`` is typed by the operator (``--attested-external``)
+    and pairs with ``--attest`` and valid blind packet provenance.
     """
 
     lang_name: str | None = None
@@ -83,7 +79,6 @@ class ImportParseOptions:
     attested_external: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
-    external_submit: bool = False
 
 
 def _coerce_import_parse_options(
@@ -99,7 +94,6 @@ def _coerce_import_parse_options(
         attested_external=bool(base.attested_external),
         manual_override=bool(base.manual_override),
         manual_attest=coerce_optional_str(base.manual_attest),
-        external_submit=bool(base.external_submit),
     )
 
 
@@ -466,22 +460,13 @@ def _validate_override_option_conflicts(
 ) -> list[str]:
     """Validate mutually exclusive override/attestation option combinations.
 
-    ``--allow-partial`` is refused alongside a *manual* attestation because a
-    partial payload plus a hand-written attestation is exactly the combination
-    that would durably store scores nobody verified. An external session is a
-    different contract: ``--external-submit`` injects the attestation itself
-    and runs its own coverage gate, which names ``--allow-partial`` as the
-    override. Refusing the pair there made the only advertised escape hatch
-    unreachable, and blamed the operator for a flag they never typed — hence
-    the ``external_submit`` exemption below.
+    ``--allow-partial`` is refused alongside a manual or attested-external
+    attestation because a partial payload plus a hand-written attestation is
+    exactly the combination that would durably store scores nobody verified.
     """
     if options.attested_external and override_enabled:
         return ["--attested-external cannot be combined with --manual-override"]
-    if (
-        options.attested_external
-        and options.allow_partial
-        and not options.external_submit
-    ):
+    if options.attested_external and options.allow_partial:
         return [
             "--attested-external cannot be combined with --allow-partial; "
             "attested score imports require fully valid issues payloads"

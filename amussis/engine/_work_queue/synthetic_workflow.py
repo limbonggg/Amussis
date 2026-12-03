@@ -24,8 +24,7 @@ from amussis.engine._work_queue.types import WorkflowActionItem
 from amussis.engine.plan_triage import (
     TRIAGE_STAGE_SPECS,
     triage_manual_stage_command,
-    triage_run_stages_command,
-    triage_runner_commands,
+    triage_stage_prompt_command,
 )
 
 
@@ -65,17 +64,18 @@ def _confirm_attestation_hint(stage: str) -> str:
     return "..."
 
 
-def _runner_planning_tools(
+def _stage_planning_tools(
     *,
-    only_stages: str | None = None,
+    only_stage: str | None = None,
     manual_fallback: str | None = None,
 ) -> list[dict[str, str]]:
-    tools = [
-        {"label": label, "command": command}
-        for label, command in triage_runner_commands(only_stages=only_stages)
-    ]
+    tools = []
+    if only_stage:
+        tools.append(
+            {"label": "Stage prompt", "command": triage_stage_prompt_command(only_stage)}
+        )
     if manual_fallback:
-        tools.append({"label": "Manual fallback", "command": manual_fallback})
+        tools.append({"label": "Manual stage command", "command": manual_fallback})
     tools.append({"label": "Dashboard", "command": "amussis plan triage"})
     return tools
 
@@ -104,7 +104,7 @@ def _triage_progression_target(plan: dict) -> tuple[str | None, bool]:
 def _create_plan_primary_command(plan: dict) -> str:
     stage, needs_confirm = _triage_progression_target(plan)
     if stage is None:
-        return triage_run_stages_command()
+        return triage_stage_prompt_command("strategize")
     if needs_confirm:
         attestation = _confirm_attestation_hint(stage)
         return (
@@ -112,8 +112,8 @@ def _create_plan_primary_command(plan: dict) -> str:
             f'--attestation "{attestation}"'
         )
     if stage == "commit":
-        return triage_run_stages_command()
-    return triage_run_stages_command(only_stages=stage)
+        return triage_manual_stage_command("commit")
+    return triage_stage_prompt_command(stage)
 
 
 def _create_plan_planning_tools(plan: dict) -> list[dict[str, str]]:
@@ -121,16 +121,16 @@ def _create_plan_planning_tools(plan: dict) -> list[dict[str, str]]:
     if needs_confirm:
         return []
     if stage == "commit":
-        return _runner_planning_tools(
+        return _stage_planning_tools(
             manual_fallback=triage_manual_stage_command("commit"),
         )
     if stage:
-        return _runner_planning_tools(
-            only_stages=stage,
+        return _stage_planning_tools(
+            only_stage=stage,
             manual_fallback=triage_manual_stage_command(stage),
         )
-    return _runner_planning_tools(
-        only_stages="strategize",
+    return _stage_planning_tools(
+        only_stage="strategize",
         manual_fallback=triage_manual_stage_command("strategize"),
     )
 
@@ -199,12 +199,12 @@ def build_score_checkpoint_item(plan: dict, state: dict) -> WorkflowActionItem |
             "strict": strict,
             "plan_start_strict": plan_start,
             "delta": delta,
-            "planning_tools": _runner_planning_tools(
-                only_stages="strategize",
+            "planning_tools": _stage_planning_tools(
+                only_stage="strategize",
                 manual_fallback=triage_manual_stage_command("strategize"),
             ),
         },
-        primary_command=triage_run_stages_command(only_stages="strategize"),
+        primary_command=triage_stage_prompt_command("strategize"),
     )
 
 

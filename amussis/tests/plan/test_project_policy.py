@@ -235,7 +235,7 @@ def test_rules_that_are_not_a_list_render_nothing(rules: object) -> None:
 
 def test_sense_check_prompt_inherits_fenced_policy() -> None:
     """The triage sense consumer passes the block through untouched."""
-    from amussis.app.runners.triage.stage_prompts_sense import (
+    from amussis.app.commands.plan.triage.prompts.stage_prompts_sense import (
         build_sense_check_content_prompt,
     )
 
@@ -256,47 +256,9 @@ def test_sense_check_prompt_inherits_fenced_policy() -> None:
     assert INJECTION in _policy_body(prompt)
 
 
-def test_review_batch_prompt_inherits_fenced_policy() -> None:
-    """The review batch consumer passes the block through untouched."""
-    from amussis.app.commands.review.batch.prompt_template import render_batch_prompt
-
-    prompt = render_batch_prompt(
-        repo_root=Path("/repo"),
-        packet_path=Path("/repo/.amussis/review_packets/p.json"),
-        batch_index=0,
-        batch={"name": "b1", "why": "because", "dimensions": ["logic_clarity"]},
-        policy_block=render_policy_block({"rules": [{"text": HOSTILE_RULE}]}),
-    )
-    _assert_no_escape(prompt)
-    assert INJECTION in _policy_body(prompt)
-
-
-def test_external_launch_prompt_inherits_fenced_policy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The external launch prompt loads the policy itself and fences it."""
-    monkeypatch.setattr(
-        "amussis.engine.plan_state.load_policy_result",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            ok=True, policy={"rules": [{"text": HOSTILE_RULE}]}, message=""
-        ),
-    )
-    from amussis.app.commands.review.external import _build_claude_launch_prompt
-
-    prompt = _build_claude_launch_prompt(
-        session_id="ext_20261122_000000_deadbeef",
-        token="token",
-        blind_path=Path("/repo/.amussis/review_packet_blind.json"),
-        template_path=Path("/repo/.amussis/template.json"),
-        output_path=Path("/repo/.amussis/out.json"),
-        packet={"investigation_batches": [], "dimension_prompts": {}},
-    )
-    _assert_no_escape(prompt)
-    assert INJECTION in _policy_body(prompt)
-
 
 def test_sense_check_prompt_includes_policy() -> None:
-    from amussis.app.runners.triage.stage_prompts_sense import (
+    from amussis.app.commands.plan.triage.prompts.stage_prompts_sense import (
         build_sense_check_content_prompt,
     )
 

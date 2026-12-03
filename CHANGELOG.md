@@ -24,6 +24,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
   available, normalizing report punctuation and escaping unsupported
   project-name codepoints instead of crashing.
 
+### Removed
+
+- The external LLM-runner adapter layer: `amussis review --run-batches` (and
+  its `--runner`, `--parallel`, `--only-batches`, `--import-run`, batch
+  timeout/retry/heartbeat flags), the external review session flow
+  (`--external-start`, `--external-submit`, `--external-runner`,
+  `--session-id`, `--session-ttl-hours`), and the automated triage stage
+  runners (`amussis plan triage --run-stages`, `--runner`, `--only-stages`,
+  `--stage-timeout-seconds`). The deterministic review flow remains:
+  `amussis review --prepare`, review the batches, then
+  `amussis review --import issues.json [--scan-after-import]`; triage is
+  manual again, with `--stage-prompt <stage>` printing each stage's prompt.
+
 ### Fixed
 
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source

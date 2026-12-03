@@ -13,34 +13,15 @@ from amussis.base.output.terminal import colorize, format_name_list
 
 from amussis.intelligence.review.packet.build import (
     build_review_packet_payload,
-    build_run_batches_next_command,
+    build_import_next_command,
     resolve_review_packet_context,
 )
-from .packet.build import write_review_packet_snapshot
-from .runner_packets import run_identity
+from .packet.build import run_identity, write_review_packet_snapshot
 from .runtime.setup import setup_lang_concrete
 from amussis.intelligence.review.runtime.paths import (
     blind_packet_path,
     review_packet_dir,
-    runtime_project_root,
-    subagent_runs_dir,
 )
-
-
-def _run_artifacts_display_dir() -> str:
-    """The subagent run root as the workflow hint should name it.
-
-    ``--run-batches --dry-run`` writes under :func:`subagent_runs_dir`, so the
-    hint is spelled from that resolver rather than a second literal.  The
-    documented form is project-relative; a caller that pinned the run root
-    elsewhere gets the resolved absolute path, which is where the artifacts
-    actually land.
-    """
-    runs_dir = subagent_runs_dir()
-    try:
-        return runs_dir.relative_to(runtime_project_root()).as_posix()
-    except ValueError:
-        return runs_dir.as_posix()
 
 
 def do_prepare(
@@ -53,7 +34,7 @@ def do_prepare(
 ) -> None:
     """Prepare mode: holistic-only review packet in query.json."""
     context = resolve_review_packet_context(args)
-    next_command = build_run_batches_next_command(context)
+    next_command = build_import_next_command(context)
 
     try:
         data = build_review_packet_payload(
@@ -240,45 +221,39 @@ def _print_prepare_summary(
     for step_i, step in enumerate(data.get("workflow", []), 1):
         print(colorize(f"    {step_i}. {step}", "dim"))
     n_batches = len(data.get("investigation_batches", []))
-    runs_dir = _run_artifacts_display_dir()
-    print(colorize("\n  AGENT PLAN — pick the path matching your runner:", "yellow"))
     print(
         colorize(
-            "  1. Codex: `amussis review --run-batches --runner codex --parallel --scan-after-import`",
+            "\n  AGENT PLAN — review the prepared batches, then import the findings:",
+            "yellow",
+        )
+    )
+    print(
+        colorize(
+            f"  1. Review each investigation batch in query.json ({n_batches} batch(es))",
             "dim",
         )
     )
     print(
         colorize(
-            "  1b. Rovo Dev: `amussis review --run-batches --runner rovodev --parallel --scan-after-import`",
+            "     with your LLM/agent of choice (batches are independent — parallelize)",
             "dim",
         )
     )
     print(
         colorize(
-            f"  2. Claude / other agent: `amussis review --run-batches --dry-run`"
-            f" → generates {n_batches} prompt files in {runs_dir}/<run>/prompts/."
-            f" Launch {n_batches} subagents in parallel (one per prompt),"
-            " write output to the matching results/ file,"
-            " then `amussis review --import-run <run-dir> --scan-after-import`",
+            "  2. Write ALL issues to issues.json (defects only; no fixes before import)",
             "dim",
         )
     )
     print(
         colorize(
-            "  3. Cloud/external: `amussis review --external-start --external-runner claude` → follow template → `--external-submit`",
+            "  3. Import: `amussis review --import issues.json --scan-after-import`",
             "dim",
         )
     )
     print(
         colorize(
-            "  4. Issues-only fallback: `amussis review --import issues.json`",
-            "dim",
-        )
-    )
-    print(
-        colorize(
-            "  5. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires on next scan)",
+            "  4. Emergency only: `--manual-override --attest \"<why>\"` (provisional; expires on next scan)",
             "dim",
         )
     )

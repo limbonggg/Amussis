@@ -752,7 +752,7 @@ def test_nested_run_artifact_directory_link_is_refused(tmp_path: Path) -> None:
     The review runner creates ``subagents/runs/<stamp>/{prompts,results,logs}``
     with ``mkdir(parents=True, exist_ok=True)``, which accepts a link, so the
     direct-child check never saw this one.  Measured before the walk: a
-    ``review --run-batches --dry-run`` wrote the prompt files through it.
+    review run wrote its artifacts through it.
     """
     project = tmp_path / "project"
     victim = tmp_path / "victim"
@@ -778,9 +778,8 @@ def test_nested_run_artifact_directory_link_is_refused(tmp_path: Path) -> None:
     [
         ["amussis", "scan", "--no-badge"],
         ["amussis", "review", "--prepare"],
-        ["amussis", "review", "--run-batches", "--dry-run"],
     ],
-    ids=["scan", "review-prepare", "review-run-batches-dry-run"],
+    ids=["scan", "review-prepare"],
 )
 def test_nested_run_artifact_link_refuses_every_writer(
     tmp_path: Path,
@@ -790,10 +789,10 @@ def test_nested_run_artifact_link_refuses_every_writer(
 ) -> None:
     """Every command that can create the run tree refuses and writes nothing.
 
-    The three entry points are pinned together because the gate lives in
-    ``main`` before dispatch: ``scan`` (progression/state), ``review
-    --prepare`` (packets/query) and ``review --run-batches --dry-run``
-    (prompts) all reach their writes with no other containment check.
+    The two entry points are pinned together because the gate lives in
+    ``main`` before dispatch: ``scan`` (progression/state) and ``review
+    --prepare`` (packets/query) both reach their writes with no other
+    containment check.
     """
     project = tmp_path / "project"
     victim = tmp_path / "victim"

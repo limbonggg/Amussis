@@ -26,13 +26,11 @@ code         name         meaning
 ``2`` after correcting input, but retrying on ``3`` is pointless until the queue
 is drained. ``1`` stays the catch-all so no existing caller changes meaning.
 
-There is deliberately no ``unavailable`` code. The runner-status sentinels in
-``app/commands/review/runner_process_impl/types.py`` (``RunnerStatus``: 127
-launch-failed, 124 timeout, 1 unexpected) share the shell's numbering but are a
-SEPARATE namespace: they are per-batch results that never reach the process
-exit, because ``_fail_stage_and_write_summary`` converts them to a
-``CommandError`` first. A review whose runner cannot launch exits ``1``. Do not
-add a CLI code here on the strength of a matching number.
+There is deliberately no ``unavailable`` code. The shell convention pairs
+``127``/``124`` with launch-failure/timeout, but a review subprocess that
+cannot launch is a failure like any other and exits ``1``. Mapping those
+numbers to dedicated CLI codes here would make a matching number look like a
+contract, so do not add one on that strength.
 """
 
 from __future__ import annotations

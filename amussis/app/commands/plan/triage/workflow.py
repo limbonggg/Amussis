@@ -14,12 +14,8 @@ from .confirmations.router import cmd_confirm_stage
 from .display.dashboard import cmd_triage_dashboard
 from .lifecycle import ensure_triage_started
 from amussis.engine._plan.triage.review_coverage import ensure_active_triage_issue_ids
-from amussis.app.runners.triage.orchestrator_claude import run_claude_orchestrator
-from amussis.app.runners.triage.orchestrator_codex_pipeline import run_codex_pipeline
-from amussis.app.runners.triage.rovodev_pipeline import run_rovodev_pipeline
-from amussis.app.runners.triage.orchestrator_common import parse_only_stages
-from amussis.app.runners.triage.stage_prompts import cmd_stage_prompt
-from amussis.app.runners.triage.stage_prompts_validation import render_validation_requirements
+from .prompts.stage_prompts import cmd_stage_prompt
+from .prompts.stage_prompts_validation import render_validation_requirements
 from .services import TriageServices, plan_lock_scope
 from amussis.engine._plan.triage.stage_queue import has_triage_in_queue, inject_triage_stages
 from .stages.completion import cmd_confirm_existing, cmd_triage_complete
@@ -98,38 +94,6 @@ def _start_triage_locked(
     print(colorize(f"    {TRIAGE_CMD_STRATEGIZE}", "dim"))
 
 
-def _run_staged_runner(
-    args: argparse.Namespace,
-    *,
-    services: TriageServices,
-) -> None:
-    runner = str(getattr(args, "runner", "codex")).strip().lower()
-    try:
-        stages_to_run = parse_only_stages(getattr(args, "only_stages", None))
-    except ValueError as exc:
-        raise UsageError(str(exc)) from exc
-    if runner == "claude":
-        run_claude_orchestrator(args, services=services)
-        return
-    if runner == "codex":
-        run_codex_pipeline(
-            args,
-            stages_to_run=stages_to_run,
-            services=services,
-        )
-        return
-    if runner == "rovodev":
-        run_rovodev_pipeline(
-            args,
-            stages_to_run=stages_to_run,
-            services=services,
-        )
-        return
-    raise UsageError(
-        f"Unknown runner: {runner}. Use 'codex', 'claude', or 'rovodev'.",
-    )
-
-
 def _run_dry_run(
     *,
     services: TriageServices,
@@ -189,9 +153,6 @@ def run_triage_workflow(
 
     if getattr(args, "stage_prompt", None) or getattr(args, "stage_prompt_preview", None):
         cmd_stage_prompt(args, services=services)
-        return
-    if getattr(args, "run_stages", False):
-        _run_staged_runner(args, services=services)
         return
     if getattr(args, "start", False):
         _cmd_triage_start(args, state=state, services=services)

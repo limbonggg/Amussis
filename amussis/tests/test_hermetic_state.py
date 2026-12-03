@@ -342,8 +342,11 @@ from pathlib import Path
 # Bind the aliases *before* the sandbox installs.  This is the ordering that
 # broke: a module imported after the install picks up the definition site's
 # wrapper, so it works either way and hides the bug.
-from amussis.app.commands.review.batch import orchestrator, run_setup
-from amussis.app.commands.review import external
+from amussis.intelligence.review.runtime.paths import (
+    blind_packet_path as _blind_packet_path,
+    review_packet_dir as _review_packet_dir,
+    subagent_runs_dir as _subagent_runs_dir,
+)
 
 import amussis.tests._hermetic_state as hermetic
 
@@ -356,12 +359,9 @@ cases = {
     # ``blind_packet_path`` takes a required run stamp, so the probe supplies
     # one: what is under test is the alias *rebind* (does the call land inside
     # the sandbox), not the file name, and a stamp keeps the stamped branch live.
-    "run_setup._blind_packet_path": run_setup._blind_packet_path(stamp="probe-run"),
-    "run_setup._review_packet_dir": run_setup._review_packet_dir(),
-    "orchestrator._subagent_runs_dir": orchestrator._subagent_runs_dir(),
-    "external._blind_packet_path": external._blind_packet_path(stamp="probe-run"),
-    "external._review_packet_dir": external._review_packet_dir(),
-    "external._external_session_root": external._external_session_root(),
+    "_blind_packet_path": _blind_packet_path(stamp="probe-run"),
+    "_review_packet_dir": _review_packet_dir(),
+    "_subagent_runs_dir": _subagent_runs_dir(),
 }
 bad = {name: str(value) for name, value in cases.items() if not value.is_relative_to(state)}
 assert not bad, bad
@@ -371,10 +371,10 @@ print("OK")
 def test_aliased_resolver_imports_follow_the_sandbox(tmp_path: Path) -> None:
     """``from x import f as _f`` must be rebound too, not just ``import f``.
 
-    ``review/batch/orchestrator.py`` and ``review/external.py`` import the
-    review-path resolvers under private aliases.  Keying the rebind on the
-    attribute *name* left those modules calling the real functions, so their
-    writes went to the developer's ``.amussis/``.
+    The probe binds the review-path resolvers under private aliases before
+    the sandbox installs.  Keying the rebind on the attribute *name* leaves an
+    alias calling the real function, so its writes go to the developer's
+    ``.amussis/``.
 
     Runs in a subprocess because the ordering is the whole point: modules
     imported *after* ``install_state_sandbox`` inherit the wrapper from the

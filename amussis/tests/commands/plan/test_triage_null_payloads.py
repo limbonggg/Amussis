@@ -26,14 +26,6 @@ import pytest
 
 from amussis.app.commands.plan.triage.lifecycle import ensure_triage_started
 from amussis.app.commands.plan.triage.confirmations.router import cmd_confirm_stage
-from amussis.app.runners.triage.orchestrator_codex_pipeline_context import (
-    load_prior_reports_from_plan,
-)
-from amussis.app.runners.triage.orchestrator_codex_pipeline_execution import (
-    default_stage_execution_dependencies,
-    preflight_stage,
-    stage_report_recorded,
-)
 from amussis.app.commands.plan.triage.stages.observe import cmd_stage_observe
 from amussis.app.commands.plan.triage.stages.organize import _persist_organize_stage
 from amussis.app.commands.plan.triage.stages.strategize import _commit_strategize_stage
@@ -81,90 +73,6 @@ def _fake_services(plan: dict, state: dict | None = None, saved: list | None = N
 
 class _TriageInput:
     review_issues = {"issue-1": {"status": "open"}}
-
-
-@pytest.mark.parametrize(
-    "meta",
-    [
-        {"triage_stages": None},
-        {"triage_stages": 5},
-        {"triage_stages": {"observe": None}},
-        "not-a-dict",
-        None,
-    ],
-)
-def test_load_prior_reports_tolerates_corrupt_stages(meta):
-    plan = {"epic_triage_meta": meta}
-    assert load_prior_reports_from_plan(plan, ["observe", "reflect"]) == {}
-
-
-@pytest.mark.parametrize(
-    "meta",
-    [
-        {"triage_stages": None},
-        {"triage_stages": 5},
-        {"triage_stages": {"observe": None}},
-        "not-a-dict",
-        None,
-        {},
-    ],
-)
-def test_stage_report_recorded_tolerates_corrupt_stages(meta):
-    plan = {"epic_triage_meta": meta}
-    assert stage_report_recorded(plan, "observe") is False
-
-
-def test_stage_report_recorded_still_finds_reports():
-    plan = {
-        "epic_triage_meta": {
-            "triage_stages": {"observe": {"report": "verified issues"}}
-        }
-    }
-    assert stage_report_recorded(plan, "observe") is True
-    assert stage_report_recorded(plan, "reflect") is False
-
-
-def test_load_prior_reports_still_finds_reports():
-    plan = {
-        "epic_triage_meta": {
-            "triage_stages": {
-                "observe": {"report": "real report"},
-                "reflect": {"report": None},
-            }
-        }
-    }
-    assert load_prior_reports_from_plan(plan, ["observe", "reflect"]) == {
-        "observe": "real report"
-    }
-
-
-@pytest.mark.parametrize("meta", [{"triage_stages": None}, {"triage_stages": {"reflect": None}}])
-def test_preflight_organize_tolerates_corrupt_stages(meta):
-    deps = default_stage_execution_dependencies()
-    ok, reason = preflight_stage(
-        stage="organize",
-        plan={"epic_triage_meta": meta},
-        triage_input=_TriageInput(),
-        dry_run=False,
-        append_run_log=lambda _msg: None,
-        validate_reflect_issue_accounting=deps.validate_reflect_issue_accounting,
-    )
-    assert ok is False
-    assert reason.startswith("reflect_accounting_invalid")
-
-
-def test_preflight_sense_check_tolerates_null_stages():
-    deps = default_stage_execution_dependencies()
-    ok, reason = preflight_stage(
-        stage="sense-check",
-        plan={"epic_triage_meta": {"triage_stages": None}},
-        triage_input=_TriageInput(),
-        dry_run=False,
-        append_run_log=lambda _msg: None,
-        validate_reflect_issue_accounting=deps.validate_reflect_issue_accounting,
-    )
-    assert ok is False
-    assert reason == "enrich_not_confirmed"
 
 
 def test_cmd_confirm_stage_tolerates_null_stages(capsys):
@@ -346,15 +254,6 @@ def test_confirm_handler_treats_null_payload_as_not_recorded(capsys):
     assert plan["epic_triage_meta"]["triage_stages"]["reflect"] is None
 
 
-def test_organize_stage_validation_tolerates_null_payload():
-    from amussis.app.runners.triage.stage_validation import validate_stage
-
-    plan = _corrupt_plan("organize", None)
-    ok, message = validate_stage("organize", plan, {}, Path("/tmp"))
-    assert ok is False
-    assert "report too short" in message
-
-
 def test_enrich_stage_gate_tolerates_null_organize_payload(capsys):
     """A null organize payload reads as unconfirmed and refuses (exit 3).
 
@@ -477,7 +376,7 @@ def test_archive_triage_stages_tolerates_non_dict_payload():
 
 
 def test_prior_stage_reports_tolerate_null_observe_payload():
-    from amussis.app.runners.triage.stage_prompts import _relevant_prior_reports
+    from amussis.app.commands.plan.triage.prompts.stage_prompts import _relevant_prior_reports
 
     assert _relevant_prior_reports("organize", {}, {"observe": None}) == []
 

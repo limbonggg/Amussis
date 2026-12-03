@@ -375,22 +375,12 @@ class TestReviewParser:
         assert args.prepare is False
         assert args.import_file is None
         assert args.validate_import_file is None
-        assert args.external_start is False
-        assert args.external_submit is False
-        assert args.session_id is None
-        assert args.external_runner == "claude"
-        assert args.session_ttl_hours == 24
         assert args.allow_partial is False
         assert args.dimensions is None
         assert args.retrospective is True
         assert args.retrospective_max_issues == 30
         assert args.retrospective_max_batch_items == 20
-        assert args.run_batches is False
-        assert args.runner == "codex"
-        assert args.parallel is False
         assert args.dry_run is False
-        assert args.packet is None
-        assert args.only_batches is None
         assert args.scan_after_import is False
 
     def test_review_prepare_flag(self):
@@ -417,35 +407,6 @@ class TestReviewParser:
 
         args = parser.parse_args(["review", "--validate-import", "results.json"])
         assert args.validate_import_file == "results.json"
-
-    def test_review_external_start_flag(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_review_parser(sub)
-
-        args = parser.parse_args(
-            ["review", "--external-start", "--external-runner", "claude"]
-        )
-        assert args.external_start is True
-        assert args.external_runner == "claude"
-
-    def test_review_external_submit_flag(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_review_parser(sub)
-
-        args = parser.parse_args(
-            [
-                "review",
-                "--external-submit",
-                "--session-id",
-                "ext_20260223_000000_deadbeef",
-                "--import",
-                "results.json",
-            ]
-        )
-        assert args.external_submit is True
-        assert args.session_id == "ext_20260223_000000_deadbeef"
 
     def test_review_allow_partial_flag(self):
         parser = argparse.ArgumentParser()

@@ -216,26 +216,6 @@ def test_read_report_file_raises_command_error_for_missing_file() -> None:
         triage_workflow_mod._read_report_file("missing-report.txt")
 
 
-def test_run_staged_runner_raises_command_error_for_invalid_stage() -> None:
-    args = argparse.Namespace(runner="codex", only_stages="observe,invalid")
-
-    with pytest.raises(CommandError, match="Unknown stage"):
-        triage_workflow_mod._run_staged_runner(
-            args,
-            services=object(),  # type: ignore[arg-type]
-        )
-
-
-def test_run_staged_runner_raises_command_error_for_unknown_runner() -> None:
-    args = argparse.Namespace(runner="invalid", only_stages=None)
-
-    with pytest.raises(CommandError, match="Unknown runner"):
-        triage_workflow_mod._run_staged_runner(
-            args,
-            services=object(),  # type: ignore[arg-type]
-        )
-
-
 def test_reflect_accounting_module_is_file_backed() -> None:
     module_path = Path(reflect_accounting_mod.__file__)
     assert module_path.name == "reflect_accounting.py"

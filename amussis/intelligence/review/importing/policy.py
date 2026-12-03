@@ -205,7 +205,7 @@ def apply_assessment_import_policy(
             policy,
             mode="trusted_internal",
             trusted=True,
-            reason=(trusted_assessment_label or "trusted internal run-batches import"),
+            reason=(trusted_assessment_label or "trusted internal import"),
         )
         return _attach_assessment_policy(issues_data, trusted_policy), []
 
@@ -296,21 +296,21 @@ def _issues_only_reason(
     provenance_status: AssessmentProvenanceModel,
 ) -> str:
     if not issues_data["provenance"]:
-        return "missing trusted run-batches source; imported issues only"
+        return "missing trusted assessment source; imported issues only"
     provenance_reason = provenance_status.reason.strip()
     if provenance_status.trusted is True:
         return (
             "external imports cannot self-attest trust even when provenance appears valid; "
-            "run review --run-batches to apply assessments automatically"
+            "apply assessments via an attested external import (--attested-external)"
         )
     if provenance_reason:
         return (
             "external imports cannot self-attest trust "
-            f"({provenance_reason}); run review --run-batches to apply assessments automatically"
+            f"({provenance_reason}); apply assessments via an attested external import (--attested-external)"
         )
     return (
         "external imports cannot self-attest trust; "
-        "run review --run-batches to apply assessments automatically"
+        "apply assessments via an attested external import (--attested-external)"
     )
 
 

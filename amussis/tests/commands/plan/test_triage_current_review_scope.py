@@ -12,7 +12,7 @@ from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.triage.observe_batches import (
     group_issues_into_observe_batches,
 )
-from amussis.app.runners.triage.stage_prompts_observe import (
+from amussis.app.commands.plan.triage.prompts.stage_prompts_observe import (
     build_observe_batch_prompt,
 )
 from amussis.app.commands.plan.triage.stages import organize

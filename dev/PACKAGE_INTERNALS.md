@@ -115,7 +115,7 @@ budgeted exceptions and the facade budgets.
 ```
 scan:    LangConfig → LangRun(phases) → generate_issues() → merge_scan() → state-{lang}.json
 plan:    state → reconcile → plan.json (ordered queue, clusters, deferred items)
-review:  state + plan → batch packets → LLM → import findings → merge
+review:  state + plan → prepared packets → external agent → import issues → merge
 fix:     LangConfig.fixers → fixer.fix() → resolve in state
 next:    state + plan → highest-priority item with coaching
 detect:  LangConfig.detect_commands[name](args) → display

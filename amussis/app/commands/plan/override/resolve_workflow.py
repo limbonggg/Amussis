@@ -49,7 +49,7 @@ from amussis.engine.plan_triage import (
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
     triage_manual_stage_command,
-    triage_runner_commands,
+    triage_stage_prompt_command,
 )
 
 from .resolve_helpers import blocked_triage_stages, preflight_real_patterns
@@ -112,15 +112,14 @@ STAGE_COACHING = {
 }
 
 
-def _print_stage_runner_guidance(next_stage: str) -> None:
-    print(colorize("  Preferred runners:", "yellow"))
-    runner_commands = (
-        triage_runner_commands()
-        if next_stage == "commit"
-        else triage_runner_commands(only_stages=next_stage)
-    )
-    for label, command in runner_commands:
-        print(colorize(f"    {label}: {command}", "dim"))
+def _print_stage_prompt_guidance(next_stage: str) -> None:
+    if next_stage == "commit":
+        print(colorize("  Finalize the execution plan:", "yellow"))
+        print(colorize(f"    {triage_manual_stage_command('commit')}", "dim"))
+        return
+    print(colorize("  Stage workflow:", "yellow"))
+    print(colorize(f"    Prompt: {triage_stage_prompt_command(next_stage)}", "dim"))
+    print(colorize(f"    Ingest: {triage_manual_stage_command(next_stage)}", "dim"))
 
 
 def _print_stage_coaching(next_stage: str) -> None:
@@ -193,7 +192,7 @@ def _print_triage_gate_block(
     for workflow_id in gated_ids:
         print(colorize(f"  Cannot resolve {workflow_id} — triage not complete.", "red"))
     print()
-    _print_stage_runner_guidance(next_stage)
+    _print_stage_prompt_guidance(next_stage)
     print(
         colorize(
             f"  Manual fallback: {triage_manual_stage_command(next_stage)}",

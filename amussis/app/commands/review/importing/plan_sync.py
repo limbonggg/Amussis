@@ -54,11 +54,7 @@ from amussis.engine._state.progression import (
     last_plan_checkpoint_timestamp,
     maybe_append_entered_planning,
 )
-from amussis.engine.plan_triage import (
-    TRIAGE_CMD_RUN_STAGES_CLAUDE,
-    TRIAGE_CMD_RUN_STAGES_CODEX,
-    TRIAGE_CMD_RUN_STAGES_ROVODEV,
-)
+from amussis.engine.plan_triage import triage_stage_prompt_command
 from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
 )
@@ -193,9 +189,7 @@ def _print_review_import_footer(
     print(colorize("  NEXT STEP:", "yellow"))
     print(colorize("    Run:    amussis next", "yellow"))
     if triage_injected and not workflow_injected:
-        print(colorize(f"    Codex:    {TRIAGE_CMD_RUN_STAGES_CODEX}", "dim"))
-        print(colorize(f"    Claude:   {TRIAGE_CMD_RUN_STAGES_CLAUDE}", "dim"))
-        print(colorize(f"    Rovo Dev: {TRIAGE_CMD_RUN_STAGES_ROVODEV}", "dim"))
+        print(colorize(f"    Stage prompt: {triage_stage_prompt_command('strategize')}", "dim"))
         print(colorize("    Manual dashboard: amussis plan triage", "dim"))
     print(
         colorize(

@@ -415,30 +415,6 @@ def test_targeting_only_unscored_dims_skips_gate():
     review_rerun_preflight(state, args)
 
 
-def test_run_batches_uses_prepared_query_dimensions_for_gate():
-    """run-batches should honor prepared review dimensions from query.json."""
-    state = {
-        "subjective_assessments": {
-            "naming_quality": {"score": 82.0},
-            "dependency_health": {"score": 0.0},
-        }
-    }
-    args = _make_args(run_batches=True)
-    prepared_query = {
-        "command": "review",
-        "mode": "holistic",
-        "dimensions": ["dependency_health"],
-        "investigation_batches": [{"name": "dependency_health"}],
-    }
-    from amussis.app.commands.helpers.query import QueryLoadResult
-    mock_result = QueryLoadResult(ok=True, payload=prepared_query)
-    with (
-        patch("amussis.app.commands.review.preflight.load_query_result", return_value=mock_result),
-        patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=3)),
-    ):
-        review_rerun_preflight(state, args)
-
-
 def test_targeting_scored_dim_enforces_gate(capsys):
     """--dimensions targeting a scored dimension triggers the gate."""
     state = {
@@ -840,34 +816,6 @@ def test_prepare_passes_runtime_config_to_preflight():
     )
 
 
-def test_run_batches_calls_preflight():
-    """--run-batches mode invokes preflight."""
-    from amussis.app.commands.review.cmd import cmd_review
-
-    with (
-        patch(_PREFLIGHT) as mock_pf,
-        patch(_RUNTIME, return_value=_mock_runtime()),
-        patch(_LANG, return_value=MagicMock(name="python")),
-        patch("amussis.app.commands.review.cmd.do_run_batches"),
-    ):
-        cmd_review(_review_args(run_batches=True))
-        mock_pf.assert_called_once()
-
-
-def test_external_start_calls_preflight():
-    """--external-start mode invokes preflight."""
-    from amussis.app.commands.review.cmd import cmd_review
-
-    with (
-        patch(_PREFLIGHT) as mock_pf,
-        patch(_RUNTIME, return_value=_mock_runtime()),
-        patch(_LANG, return_value=MagicMock(name="python")),
-        patch("amussis.app.commands.review.cmd.do_external_start"),
-    ):
-        cmd_review(_review_args(external_start=True))
-        mock_pf.assert_called_once()
-
-
 def test_import_skips_preflight():
     """--import skips preflight (import is a resolution step that drains backlog)."""
     from amussis.app.commands.review.cmd import cmd_review
@@ -893,24 +841,6 @@ def test_validate_import_skips_preflight():
         patch("amussis.app.commands.review.cmd.do_validate_import"),
     ):
         cmd_review(_review_args(validate_import_file="issues.json"))
-        mock_pf.assert_not_called()
-
-
-def test_external_submit_skips_preflight():
-    """--external-submit skips preflight (submit is a resolution step that drains backlog)."""
-    from amussis.app.commands.review.cmd import cmd_review
-
-    with (
-        patch(_PREFLIGHT) as mock_pf,
-        patch(_RUNTIME, return_value=_mock_runtime()),
-        patch(_LANG, return_value=MagicMock(name="python")),
-        patch("amussis.app.commands.review.cmd.do_external_submit"),
-    ):
-        cmd_review(_review_args(
-            external_submit=True,
-            import_file="out.json",
-            session_id="ext_123",
-        ))
         mock_pf.assert_not_called()
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.app.runners.triage.stage_prompts_instruction_shared as shared_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts_instruction_shared as shared_mod
 
 
 def _assert_sections(text: str, sections: tuple[str, ...]) -> None:

@@ -6,16 +6,11 @@ import argparse
 
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine._plan.triage.plan_state_access import ensure_execution_log
-from amussis.tests._import_edges import imported_modules, imports_under
 import amussis.app.commands.plan.triage.command as triage_command_mod
 from amussis.app.commands.plan.triage.completion_flow import count_log_activity_since
 from amussis.engine._plan.triage.review_coverage import triage_coverage
 from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
 import amussis.app.commands.plan.triage.services as triage_services_mod
-import amussis.app.runners.triage.codex_runner as triage_codex_runner_mod
-import amussis.app.runners.triage.orchestrator_common as triage_orchestrator_mod
-import amussis.app.runners.triage.orchestrator_codex_observe as triage_observe_mod
-import amussis.app.runners.triage.orchestrator_codex_parallel as triage_parallel_mod
 import amussis.app.commands.plan.triage.display.layout as layout_mod
 
 
@@ -28,30 +23,6 @@ def test_triage_helper_modules_direct_coverage_smoke() -> None:
     assert isinstance(services, triage_services_mod.TriageServices)
     assert services.load_plan is not None and services.save_plan is not None
 
-    assert triage_orchestrator_mod.parse_only_stages("observe,reflect") == [
-        "observe",
-        "reflect",
-    ]
-    assert triage_orchestrator_mod.parse_only_stages(None) == [
-        "strategize",
-        "observe",
-        "reflect",
-        "organize",
-        "enrich",
-        "sense-check",
-    ]
-
-
-def test_triage_runner_modules_do_not_import_the_review_runner_internals() -> None:
-    """Triage runners reuse the shared runner base, not the review `types` modules."""
-    forbidden = {
-        triage_codex_runner_mod: "amussis.app.commands.review.runner_process_impl.types",
-        triage_observe_mod: "amussis.app.commands.review.runner_parallel.types",
-        triage_parallel_mod: "amussis.app.commands.review.runner_parallel.types",
-    }
-    for module, banned in forbidden.items():
-        imported = imports_under(module, banned)
-        assert imported == set(), f"{module.__name__} imports {sorted(imported)}"
 
 
 def test_triage_display_layout_resolves_clusters_and_short_ids() -> None:
@@ -95,20 +66,6 @@ def test_triage_command_delegates_to_the_workflow_and_services(monkeypatch) -> N
     assert received["args"] is args
     assert received["services"] is sentinel_services
     assert received["inventory_fn"] is not None
-
-
-def test_triage_command_does_not_wire_a_runner_directly() -> None:
-    """Runner wiring belongs to the workflow; the command module must not import it."""
-    imported = imported_modules(triage_command_mod)
-    assert not any(
-        name.startswith(
-            "amussis.app.runners.triage.orchestrator_codex_pipeline"
-        )
-        or name.startswith(
-            "amussis.app.runners.triage.orchestrator_claude"
-        )
-        for name in imported
-    )
 
 
 def test_count_log_activity_since_ignores_malformed_entries() -> None:

@@ -11,7 +11,7 @@ from amussis.engine.plan_triage import (
     TRIAGE_STAGE_LABELS,
     compute_triage_progress,
     triage_manual_stage_command,
-    triage_runner_commands,
+    triage_stage_prompt_command,
 )
 
 from amussis.engine._plan.triage.review_coverage import manual_clusters_with_issues
@@ -44,12 +44,16 @@ def print_stage_progress(stages: dict, plan: dict | None = None) -> None:
         gaps = unenriched_clusters(plan)
         manual = manual_clusters_with_issues(plan)
         if not manual:
-            print(colorize("\n    No manual clusters yet. Preferred next step:", "yellow"))
-            for label, command in triage_runner_commands(only_stages="organize"):
-                print(colorize(f"      {label}: {command}", "dim"))
+            print(colorize("\n    No manual clusters yet. Next step:", "yellow"))
             print(
                 colorize(
-                    f"      Manual fallback: {triage_manual_stage_command('organize')}",
+                    f"      Prompt:  {triage_stage_prompt_command('organize')}",
+                    "dim",
+                )
+            )
+            print(
+                colorize(
+                    f"      Manual stage command: {triage_manual_stage_command('organize')}",
                     "dim",
                 )
             )

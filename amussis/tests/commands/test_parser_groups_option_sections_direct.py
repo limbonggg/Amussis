@@ -6,14 +6,8 @@ import argparse
 
 import pytest
 
-from amussis.app.cli_support.parser_groups_admin_review_options_batch import (
-    _add_batch_execution_options,
-)
 from amussis.app.cli_support.parser_groups_admin_review_options_core import (
     _add_core_options,
-)
-from amussis.app.cli_support.parser_groups_admin_review_options_external import (
-    _add_external_review_options,
 )
 from amussis.app.cli_support.parser_groups_admin_review_options_trust_post import (
     _add_trust_options,
@@ -48,18 +42,13 @@ def _build_plan_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersA
 def test_review_option_groups_register_expected_flags() -> None:
     parser = argparse.ArgumentParser(prog="amussis review")
     _add_core_options(parser)
-    _add_external_review_options(parser)
-    _add_batch_execution_options(parser)
     _add_trust_options(parser)
 
     defaults = parser.parse_args([])
     assert defaults.retrospective_max_issues == 30
     assert defaults.retrospective_max_batch_items == 20
-    assert defaults.external_runner == "claude"
-    assert defaults.session_ttl_hours == 24
-    assert defaults.max_parallel_batches == 3
-    assert defaults.batch_timeout_seconds == 1200
-    assert defaults.batch_retry_backoff_seconds == 2.0
+    assert defaults.dry_run is False
+    assert defaults.scan_after_import is False
 
     args = parser.parse_args(
         [
@@ -73,34 +62,7 @@ def test_review_option_groups_register_expected_flags() -> None:
             "5",
             "--retrospective-max-batch-items",
             "7",
-            "--external-start",
-            "--external-submit",
-            "--session-id",
-            "session-1",
-            "--session-ttl-hours",
-            "48",
-            "--run-batches",
-            "--parallel",
-            "--max-parallel-batches",
-            "4",
-            "--batch-timeout-seconds",
-            "30",
-            "--batch-max-retries",
-            "2",
-            "--batch-retry-backoff-seconds",
-            "3.5",
-            "--batch-heartbeat-seconds",
-            "2.5",
-            "--batch-stall-warning-seconds",
-            "120",
-            "--batch-stall-kill-seconds",
-            "180",
-            "--only-batches",
-            "1,3",
-            "--packet",
-            "packet.json",
-            "--import-run",
-            "run-dir",
+            "--dry-run",
             "--scan-after-import",
             "--manual-override",
             "--attested-external",
@@ -114,22 +76,7 @@ def test_review_option_groups_register_expected_flags() -> None:
     assert args.retrospective is True
     assert args.retrospective_max_issues == 5
     assert args.retrospective_max_batch_items == 7
-    assert args.external_start is True
-    assert args.external_submit is True
-    assert args.session_id == "session-1"
-    assert args.session_ttl_hours == 48
-    assert args.run_batches is True
-    assert args.parallel is True
-    assert args.max_parallel_batches == 4
-    assert args.batch_timeout_seconds == 30
-    assert args.batch_max_retries == 2
-    assert args.batch_retry_backoff_seconds == 3.5
-    assert args.batch_heartbeat_seconds == 2.5
-    assert args.batch_stall_warning_seconds == 120
-    assert args.batch_stall_kill_seconds == 180
-    assert args.only_batches == "1,3"
-    assert args.packet == "packet.json"
-    assert args.import_run_dir == "run-dir"
+    assert args.dry_run is True
     assert args.scan_after_import is True
     assert args.manual_override is True
     assert args.attested_external is True
@@ -307,22 +254,11 @@ def test_plan_cluster_triage_commit_and_scan_gate_subparsers() -> None:
             "reflect",
             "--attestation",
             "I verified this stage summary with direct queue evidence and no shortcuts.",
-            "--run-stages",
-            "--runner",
-            "claude",
-            "--only-stages",
-            "observe,reflect",
-            "--stage-timeout-seconds",
-            "90",
         ]
     )
     assert triage_args.plan_action == "triage"
     assert triage_args.confirm == "reflect"
     assert triage_args.attestation.startswith("I verified")
-    assert triage_args.run_stages is True
-    assert triage_args.runner == "claude"
-    assert triage_args.only_stages == "observe,reflect"
-    assert triage_args.stage_timeout_seconds == 90
 
     commit_record = parser.parse_args(
         [

@@ -15,9 +15,6 @@ from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycl
 from amussis.engine._state.schema import work_items_of
 from amussis.engine.plan_state import load_plan
 from amussis.engine.plan_triage import (
-    TRIAGE_CMD_RUN_STAGES_CLAUDE,
-    TRIAGE_CMD_RUN_STAGES_CODEX,
-    TRIAGE_CMD_RUN_STAGES_ROVODEV,
     TriageSnapshot,
     build_triage_snapshot,
     triage_phase_banner,
@@ -93,9 +90,8 @@ def triage_guardrail_messages(
         else:
             messages.append(
                 f"{len(result.new_ids)} new review issue(s) not yet triaged."
-                " Run the staged triage runner to incorporate them "
-                f"(`{TRIAGE_CMD_RUN_STAGES_CODEX}`, `{TRIAGE_CMD_RUN_STAGES_CLAUDE}`, "
-                f"or `{TRIAGE_CMD_RUN_STAGES_ROVODEV}`)."
+                " Run the staged triage workflow to incorporate them "
+                "(`amussis plan triage --stage-prompt strategize` and following stages)."
             )
 
     if result._plan is not None:
@@ -177,10 +173,9 @@ def require_triage_current_or_exit(
         if len(new_ids) > 5:
             lines.append(f"    ... and {len(new_ids) - 5} more")
     lines.append("")
-    lines.append(f"  NEXT STEP (Codex):    {TRIAGE_CMD_RUN_STAGES_CODEX}")
-    lines.append(f"  NEXT STEP (Claude):   {TRIAGE_CMD_RUN_STAGES_CLAUDE}")
-    lines.append(f"  NEXT STEP (Rovo Dev): {TRIAGE_CMD_RUN_STAGES_ROVODEV}")
-    lines.append("  Manual fallback:    amussis plan triage")
+    lines.append("  NEXT STEP:  amussis plan triage --stage-prompt strategize")
+    lines.append("              (then ingest each report: --stage <stage> --report ...)")
+    lines.append("  Manual dashboard:  amussis plan triage")
     lines.append("  (Review new issues, then either --confirm-existing or re-plan.)")
     lines.append("")
     lines.append("  View new execution items:  amussis plan queue --sort recent")

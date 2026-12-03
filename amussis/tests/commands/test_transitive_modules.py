@@ -397,55 +397,6 @@ class TestCmdReviewEntrypoint:
 
         mock_do_validate_import.assert_called_once()
 
-    @patch("amussis.app.commands.review.cmd.do_run_batches")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_run_batches_path(self, mock_runtime, mock_resolve_lang, mock_do_run_batches):
-        """When run_batches is set, calls do_run_batches."""
-        rt = MagicMock()
-        rt.state = {"issues": {}, "last_scan": "2024-01-01T00:00:00"}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=True,
-            import_file=None,
-            validate_import_file=None,
-            external_start=False,
-            external_submit=False,
-            session_id=None,
-        )
-
-        cmd_review(args)
-
-        mock_do_run_batches.assert_called_once()
-
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_run_batches_rejects_conflicting_import_modes(
-        self, mock_runtime, mock_resolve_lang
-    ):
-        """--run-batches cannot be mixed with import/validation flags."""
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=True,
-            import_file="/tmp/review.json",
-            validate_import_file=None,
-            external_start=False,
-            external_submit=False,
-            session_id=None,
-        )
-
-        with pytest.raises(CommandError) as exc_info:
-            cmd_review(args)
-        assert exc_info.value.exit_code == 2
-
     @patch("amussis.app.commands.review.cmd.resolve_lang")
     @patch("amussis.app.commands.review.cmd.command_runtime")
     def test_import_and_validate_reject_together(self, mock_runtime, mock_resolve_lang):
@@ -462,79 +413,6 @@ class TestCmdReviewEntrypoint:
             validate_import_file="/tmp/review.json",
             external_start=False,
             external_submit=False,
-            session_id=None,
-        )
-
-        with pytest.raises(CommandError) as exc_info:
-            cmd_review(args)
-        assert exc_info.value.exit_code == 2
-
-    @patch("amussis.app.commands.review.cmd.do_external_start")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_external_start_path(self, mock_runtime, mock_resolve_lang, mock_external_start):
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file=None,
-            validate_import_file=None,
-            external_start=True,
-            external_submit=False,
-            session_id=None,
-        )
-
-        cmd_review(args)
-
-        mock_external_start.assert_called_once()
-
-    @patch("amussis.app.commands.review.cmd.do_external_submit")
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_external_submit_path(self, mock_runtime, mock_resolve_lang, mock_external_submit):
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file="/tmp/review.json",
-            validate_import_file=None,
-            external_start=False,
-            external_submit=True,
-            session_id="ext_20260223_000000_deadbeef",
-            allow_partial=False,
-            scan_after_import=False,
-            dry_run=False,
-        )
-
-        cmd_review(args)
-
-        mock_external_submit.assert_called_once()
-
-    @patch("amussis.app.commands.review.cmd.resolve_lang")
-    @patch("amussis.app.commands.review.cmd.command_runtime")
-    def test_external_submit_requires_import_and_session(
-        self, mock_runtime, mock_resolve_lang
-    ):
-        rt = MagicMock()
-        rt.state = {"issues": {}}
-        rt.state_path = "/tmp/state.json"
-        rt.config = {}
-        mock_runtime.return_value = rt
-        mock_resolve_lang.return_value = MagicMock(name="python")
-        args = argparse.Namespace(
-            run_batches=False,
-            import_file=None,
-            validate_import_file=None,
-            external_start=False,
-            external_submit=True,
             session_id=None,
         )
 

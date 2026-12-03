@@ -17,15 +17,9 @@ from amussis.intelligence.review.importing.parse import ImportParseOptions
 class ReviewImportConfig:
     """Configuration bundle for review import/validate flows.
 
-    ``attested_external`` is normally typed by the operator, but
-    ``--external-submit`` also sets it: that flow owns the session, attests on
-    the reviewer's behalf, and runs its own coverage gate (which warns before
-    honouring ``--allow-partial``). ``external_submit`` marks that origin so the
-    flag-conflict rule can refuse a bare typed ``--attested-external
-    --allow-partial`` — a hand-written payload nobody verified — without also
-    refusing the submit flow's attested payload. Passing ``--attested-external``
-    on the submit command changes nothing: the attestation still comes from the
-    flow.
+    ``attested_external`` is typed by the operator: an attested external
+    import pairs ``--attested-external`` with ``--attest`` and valid blind
+    packet provenance.
     """
 
     config: dict | None = None
@@ -35,7 +29,6 @@ class ReviewImportConfig:
     attested_external: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
-    external_submit: bool = False
 
 
 def build_import_load_config(
@@ -53,7 +46,6 @@ def build_import_load_config(
         attested_external=import_config.attested_external,
         manual_override=override_enabled,
         manual_attest=override_attest,
-        external_submit=import_config.external_submit,
     )
 
 

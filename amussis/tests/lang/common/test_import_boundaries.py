@@ -45,10 +45,9 @@ def test_review_cmd_uses_split_modules():
     entrypoint_src = (
         _REPO_ROOT / "amussis" / "app" / "commands" / "review" / "cmd.py"
     ).read_text()
-    assert "from .batch.orchestrator import" in entrypoint_src
-    assert "do_run_batches" in entrypoint_src
-    assert "do_import_run" in entrypoint_src
-    assert "from .importing.cmd import do_import" in entrypoint_src
+    assert "from .importing.cmd import do_import, do_validate_import" in entrypoint_src
+    assert "from .merge import do_merge" in entrypoint_src
+    assert "from .preflight import review_rerun_preflight" in entrypoint_src
     assert "from .prepare import do_prepare" in entrypoint_src
     registry_src = (
         _REPO_ROOT / "amussis" / "app" / "commands" / "registry.py"

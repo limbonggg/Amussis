@@ -125,17 +125,18 @@ def test_build_create_plan_item_advances_to_next_pending_stage() -> None:
     )
     assert create_item is not None
     assert create_item["id"] == WORKFLOW_CREATE_PLAN_ID
-    assert (
-        create_item["primary_command"]
-        == "amussis plan triage --run-stages --runner codex --only-stages reflect"
-    )
+    expected_prompt = "amussis plan triage --stage-prompt reflect"
+    assert create_item["primary_command"] == expected_prompt
     tools = create_item["detail"]["planning_tools"]
-    assert tools[0]["command"] == (
-        "amussis plan triage --run-stages --runner codex --only-stages reflect"
-    )
-    assert tools[1]["command"] == (
-        "amussis plan triage --run-stages --runner claude --only-stages reflect"
-    )
+    assert tools[0] == {"label": "Stage prompt", "command": expected_prompt}
+    assert tools[1] == {
+        "label": "Manual stage command",
+        "command": (
+            'amussis plan triage --stage reflect --report '
+            '"comparison against completed work..."'
+        ),
+    }
+    assert tools[2] == {"label": "Dashboard", "command": "amussis plan triage"}
 
 
 def test_completed_triage_with_no_open_review_does_not_advertise_empty_triage() -> None:

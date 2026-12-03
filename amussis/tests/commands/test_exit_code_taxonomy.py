@@ -39,10 +39,7 @@ import pytest
 
 from amussis.app.commands.plan import policy_cmd as policy_cmd_mod
 from amussis.app.commands.plan.override import misc as override_misc_mod
-from amussis.app.commands.plan.triage import workflow as triage_workflow_mod
 from amussis.app.commands.review import preflight as review_preflight_mod
-from amussis.app.commands.review.batch import orchestrator as review_orchestrator_mod
-from amussis.app.commands.review.batch.execution import LoadOrPreparePacketRequest
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
     EXIT_USAGE,
@@ -54,80 +51,6 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.schema import empty_state
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _packet_request(dimensions: str) -> LoadOrPreparePacketRequest:
-    """A packet request for the python language with the given dimensions."""
-    return LoadOrPreparePacketRequest(
-        args=SimpleNamespace(packet=None, dimensions=dimensions),
-        state={},
-        lang=SimpleNamespace(name="python"),
-        config={},
-        stamp="test",
-    )
-
-
-def test_unknown_dimension_is_a_usage_error(capsys) -> None:
-    """An unknown ``--dimensions`` value is bad input: exit 2.
-
-    Given a language whose scored dimensions do not include the requested
-    name, when the batch orchestrator validates them, then it refuses with
-    exit 2 and names both the bad name and the valid set.  The refusal must
-    not land on stdout: a script reading machine output there would take the
-    prose for data.
-
-    Kills: the exit code going back to ``1``, the error ceasing to be a
-    ``UsageError``, and the message losing the valid set.
-    """
-    with pytest.raises(UsageError) as excinfo:
-        review_orchestrator_mod._load_or_prepare_packet(
-            _packet_request("custom_house_style")
-        )
-
-    assert excinfo.value.exit_code == EXIT_USAGE
-    message = excinfo.value.message
-    assert "Invalid dimensions for language 'python': custom_house_style" in message
-    assert "Valid dimensions:" in message
-    assert capsys.readouterr().out == ""
-
-
-def test_unknown_only_stage_is_a_usage_error() -> None:
-    """An unknown ``--only-stages`` value is bad input: exit 2.
-
-    Given a stage list naming a stage the workflow does not have, when the
-    staged runner parses it, then it refuses with exit 2 and names the valid
-    stages.  The caller can fix the flag and retry, which is what ``2``
-    promises; ``1`` said "this run failed", which nobody can act on.
-
-    Kills: the exit code going back to ``1`` and the error ceasing to be a
-    ``UsageError``.
-    """
-    args = argparse.Namespace(runner="codex", only_stages="observe,invalid")
-
-    with pytest.raises(UsageError) as excinfo:
-        triage_workflow_mod._run_staged_runner(args, services=SimpleNamespace())
-
-    assert excinfo.value.exit_code == EXIT_USAGE
-    assert "Unknown stage" in excinfo.value.message
-
-
-def test_unknown_runner_is_a_usage_error() -> None:
-    """An unknown ``--runner`` value is bad input: exit 2.
-
-    The CLI's own ``--runner`` choices already refuse an unknown name, so this
-    branch is the programmatic door; it must answer with the same code as the
-    parser, not with a generic failure.
-
-    Kills: the exit code going back to ``1``.
-    """
-    args = argparse.Namespace(runner="nope", only_stages=None)
-
-    with pytest.raises(UsageError) as excinfo:
-        triage_workflow_mod._run_staged_runner(args, services=SimpleNamespace())
-
-    assert excinfo.value.exit_code == EXIT_USAGE
-    assert "Unknown runner" in excinfo.value.message
-    assert "rovodev" in excinfo.value.message
 
 
 @contextlib.contextmanager
@@ -249,8 +172,6 @@ def test_preflight_backlog_refusal_is_a_gate_refusal() -> None:
     args = SimpleNamespace(
         force_review_rerun=False,
         dimensions=None,
-        run_batches=False,
-        external_start=False,
     )
 
     with patch(_QUEUE_CONTEXT, return_value=_queue_context_with_objective_backlog()):
@@ -342,10 +263,9 @@ def _run_cli(
 def test_cli_reference_exit_code_table_lists_only_cli_codes() -> None:
     """The CLI reference must not advertise ``127`` as a CLI exit code.
 
-    ``base/exception_sets.py`` defines no ``unavailable`` code: ``127`` is the
-    review runner's per-batch ``RunnerStatus.LAUNCH_FAILED`` sentinel, and
-    ``_fail_stage_and_write_summary`` converts it to a ``CommandError`` before
-    the process exits. A wrapper branching on ``$? == 127`` would never fire.
+    ``base/exception_sets.py`` defines no ``unavailable`` code: ``127``/``124``
+    are shell conventions for launch failure/timeout, not CLI results. A
+    wrapper branching on ``$? == 127`` would never fire.
     """
     cli_reference = (REPO_ROOT / "reference" / "cli.md").read_text(encoding="utf-8")
     taxonomy = cli_reference.split("### Exit codes", 1)[1].split(
@@ -355,7 +275,6 @@ def test_cli_reference_exit_code_table_lists_only_cli_codes() -> None:
     assert "| `127` |" not in taxonomy
     assert "| `130` |" in taxonomy
     assert "not a CLI exit code" in taxonomy
-    assert "RunnerStatus.LAUNCH_FAILED" in taxonomy
 
 
 def test_plan_scan_gate_blocked_exits_3(tmp_path: Path) -> None:
@@ -387,25 +306,3 @@ def test_plan_scan_gate_skip_without_a_note_exits_2(tmp_path: Path) -> None:
     assert result.stdout == ""
 
 
-def test_plan_triage_unknown_only_stage_exits_2(tmp_path: Path) -> None:
-    """``plan triage --only-stages`` with an unknown stage exits 2.
-
-    Kills: the process exiting ``1`` for a flag value the operator can fix.
-    """
-    root = _scanned_project(tmp_path)
-
-    result = _run_cli(
-        tmp_path,
-        root,
-        "plan",
-        "triage",
-        "--run-stages",
-        "--runner",
-        "codex",
-        "--only-stages",
-        "observe,not-a-stage",
-    )
-
-    assert result.returncode == EXIT_USAGE, result.stdout + result.stderr
-    assert "Unknown stage" in result.stderr
-    assert "Unknown stage" not in result.stdout

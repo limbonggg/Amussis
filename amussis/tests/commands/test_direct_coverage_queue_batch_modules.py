@@ -17,8 +17,6 @@ import pytest
 from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
 from amussis.intelligence.review.batch.merge import merge_batch_results
 from amussis.intelligence.review.batch.scope import validate_runner
-from amussis.app.commands.review.batches_runtime import build_batch_tasks
-from amussis.app.commands.review.runner_failures import print_failures
 from amussis.base.exception_sets import CommandError
 from amussis.intelligence.review.coordinator import (
     build_review_session_baseline,
@@ -61,95 +59,6 @@ def test_subjective_assessment_store_normalizes_the_recorded_assessment() -> Non
     )
 
     assert store == {"naming_quality": {"score": 90, "source": "holistic"}}
-
-
-def test_print_failures_renders_a_one_based_retry_command_on_stderr(tmp_path: Path) -> None:
-    stderr = io.StringIO()
-
-    with redirect_stderr(stderr):
-        print_failures(
-            failures=[2],
-            packet_path=tmp_path / "packet.json",
-            logs_dir=tmp_path / "logs",
-            colorize_fn=lambda text, _color: text,
-        )
-
-    message = stderr.getvalue()
-    assert "Failed batches: [3]" in message
-    assert "--only-batches 3" in message
-    assert str(tmp_path / "logs" / "batch-3.log") in message
-
-
-def test_print_failures_does_not_write_to_stdout(tmp_path: Path) -> None:
-    """The guidance belongs on stderr; a machine payload on stdout must stay clean."""
-    stderr = io.StringIO()
-
-    with redirect_stderr(stderr):
-        print_failures(
-            failures=[],
-            packet_path=tmp_path / "packet.json",
-            logs_dir=tmp_path / "logs",
-            colorize_fn=lambda text, _color: text,
-        )
-
-    assert stderr.getvalue().strip() == "Failed batches: []"
-
-
-def test_build_batch_tasks_returns_one_callable_per_selected_index(tmp_path: Path) -> None:
-    for index in (1, 2):
-        (tmp_path / f"prompt{index}.md").write_text(f"prompt {index}\n", encoding="utf-8")
-
-    tasks = build_batch_tasks(
-        selected_indexes=[1, 2],
-        prompt_files={1: tmp_path / "prompt1.md", 2: tmp_path / "prompt2.md"},
-        output_files={1: tmp_path / "out1.json", 2: tmp_path / "out2.json"},
-        log_files={1: tmp_path / "log1.txt", 2: tmp_path / "log2.txt"},
-        project_root=tmp_path,
-        run_batch_fn=lambda **_kwargs: 7,
-    )
-
-    assert sorted(tasks) == [1, 2]
-    assert [tasks[index]() for index in (1, 2)] == [7, 7]
-
-
-def test_build_batch_task_passes_the_prompt_text_and_paths_to_the_runner(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "prompt1.md").write_text("batch one prompt\n", encoding="utf-8")
-    captured: dict[str, object] = {}
-
-    def _run_batch(**kwargs):
-        captured.update(kwargs)
-        return 0
-
-    tasks = build_batch_tasks(
-        selected_indexes=[1],
-        prompt_files={1: tmp_path / "prompt1.md"},
-        output_files={1: tmp_path / "out1.json"},
-        log_files={1: tmp_path / "log1.txt"},
-        project_root=tmp_path,
-        run_batch_fn=_run_batch,
-    )
-
-    assert tasks[1]() == 0
-    assert captured["prompt"] == "batch one prompt\n"
-    assert captured["repo_root"] == tmp_path
-    assert captured["output_file"] == tmp_path / "out1.json"
-    assert captured["log_file"] == tmp_path / "log1.txt"
-
-
-def test_build_batch_task_raises_when_the_prompt_is_unreadable(tmp_path: Path) -> None:
-    tasks = build_batch_tasks(
-        selected_indexes=[1],
-        prompt_files={1: tmp_path / "missing.md"},
-        output_files={1: tmp_path / "out1.json"},
-        log_files={1: tmp_path / "log1.txt"},
-        project_root=tmp_path,
-        run_batch_fn=lambda **_kwargs: 0,
-    )
-
-    with pytest.raises(RuntimeError, match="unable to read prompt for batch #2"):
-        tasks[1]()
 
 
 def test_merge_batch_results_of_nothing_reports_zero_batches() -> None:

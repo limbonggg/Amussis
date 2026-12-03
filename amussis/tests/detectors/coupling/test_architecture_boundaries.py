@@ -87,9 +87,8 @@ def test_detectors_do_not_use_dynamic_lang_import_strings() -> None:
 def test_review_batch_intelligence_does_not_import_app() -> None:
     """The review batch core is domain logic and must never reach into ``app``.
 
-    These modules moved down from ``app.commands.review.batch``; the boundary
-    is one-way, so a re-export shim in ``app`` is never the fix for an import
-    error here.
+    These are domain modules under ``intelligence.review.batch``; the
+    boundary is one-way, so importing ``app`` from here is never acceptable.
     """
     assert _REVIEW_BATCH_DIR.is_dir(), f"missing {_REVIEW_BATCH_DIR}"
     assert any(_REVIEW_BATCH_DIR.glob("*.py")), (

@@ -104,23 +104,3 @@ class TestSubmoduleImports:
         finally:
             sys.modules.update(removed)
 
-    def test_runner_parallel_types_import_is_light(self):
-        """Importing runner_parallel.types must not drag in the review stack.
-
-        Fresh-interpreter pin for the eager-facade regression the lazy
-        __init__ fixed: the type-only leaf used to pull review.context (and
-        ~59 modules) through the package __init__.
-        """
-        import subprocess
-
-        probe = (
-            "import sys\n"
-            "import amussis.app.commands.review.runner_parallel.types  # noqa: F401\n"
-            "assert 'amussis.intelligence.review.context' not in sys.modules, (\n"
-            "    'runner_parallel.types pulled in the review.context stack'\n"
-            ")\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", probe], capture_output=True, text=True
-        )
-        assert result.returncode == 0, result.stderr

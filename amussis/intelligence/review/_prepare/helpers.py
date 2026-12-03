@@ -10,12 +10,8 @@ HOLISTIC_WORKFLOW = [
     "Cross-reference issues with the sibling_behavior and convention data",
     "IMPORTANT: issues must be defects only — never positive observations. High scores capture quality; issues capture problems.",
     "Write ALL issues to issues.json — do NOT fix code before importing. Import creates tracked state entries that let amussis correlate fixes to issues.",
-    "Codex: amussis review --run-batches --runner codex --parallel --scan-after-import",
-    "OpenCode: amussis review --run-batches --runner opencode --parallel --scan-after-import",
-    "Claude / other agent: amussis review --run-batches --dry-run → launch one subagent per prompt file (all in parallel) → amussis review --import-run <run-dir> --scan-after-import",
-    "Rovo Dev: amussis review --run-batches --runner rovodev --parallel --scan-after-import",
-    "Cloud/external: run `amussis review --external-start --external-runner claude`, follow the session template, then run the printed `--external-submit` command",
-    "Fallback path: `amussis review --import issues.json` (issues only). Use manual override only for emergency/provisional imports.",
+    "Batches are agent-ready prompts: run them outside amussis with your LLM/agent of choice",
+    "Import your findings: `amussis review --import issues.json --scan-after-import` (issues only; scores require trusted provenance or `--manual-override --attest` for provisional imports)",
     "AFTER importing: run `amussis show review --status open` to see the work queue, then fix each issue in code and `amussis plan resolve <id>`",
 ]
 

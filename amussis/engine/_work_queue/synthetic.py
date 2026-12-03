@@ -49,8 +49,7 @@ from amussis.engine.plan_triage import (
     TRIAGE_STAGE_LABELS,
     TRIAGE_STAGE_SPECS,
     triage_manual_stage_command,
-    triage_run_stages_command,
-    triage_runner_commands,
+    triage_stage_prompt_command,
 )
 from amussis.engine.planning.scorecard_projection import (
     all_subjective_entries,
@@ -159,8 +158,12 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
             f"triage::{dep}" for dep in deps if dep in present_names and dep not in confirmed
         )
 
-        only_stages = None if name == "commit" else name
-        cmd = triage_run_stages_command(only_stages=only_stages)
+        prompt_stage = None if name == "commit" else name
+        cmd = (
+            triage_manual_stage_command(name)
+            if prompt_stage is None
+            else triage_stage_prompt_command(name)
+        )
 
         item: WorkQueueItem = {
             "id": sid,
@@ -174,10 +177,11 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
                 "total_review_issues": open_review_count,
                 "stage": name,
                 "stage_label": label_map.get(name, name),
-                "runner_commands": [
-                    {"label": label, "command": command}
-                    for label, command in triage_runner_commands(only_stages=only_stages)
-                ],
+                "stage_prompt": (
+                    triage_stage_prompt_command(name)
+                    if prompt_stage is not None
+                    else ""
+                ),
                 "manual_fallback": triage_manual_stage_command(name),
             },
             "blocked_by": blocked_by,

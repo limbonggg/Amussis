@@ -13,11 +13,8 @@ warning block, the ``UsageError``) is unchanged.
 Canonical names (``[a-z0-9_]``) must render byte-identically to before, which
 is why the canonical tests assert whole lines rather than substrings.
 
-Already safe, deliberately not edited here: ``external.py``'s
-unknown-dimension warning normalises through ``normalize_dimension_name``
-first; ``orchestrator.py``'s run-batches refusal goes through
-``parse_dimensions``; ``importing/parse.py`` renders dimension keys with
-``repr()``, which escapes controls.
+Already safe, deliberately not edited here: ``importing/parse.py`` renders
+dimension keys with ``repr()``, which escapes controls.
 """
 
 from __future__ import annotations
@@ -94,22 +91,24 @@ def _prepared_query(dimensions: list[str]) -> QueryLoadResult:
 
 
 def _run_preflight(dimensions: list[str], capsys) -> tuple[str, CommandError]:
-    """Drive the rerun gate with prepared query.json dimensions."""
-    with (
-        patch(_LOAD_QUERY, return_value=_prepared_query(dimensions)),
-        patch(_QUEUE_CONTEXT, return_value=_mock_queue_context()),
-    ):
+    """Drive the rerun gate with explicitly requested dimensions."""
+    args = _make_args(dimensions=", ".join(dimensions))
+    with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context()):
         with pytest.raises(CommandError) as excinfo:
-            review_rerun_preflight(_state_with_prior_review(), _make_args())
+            review_rerun_preflight(_state_with_prior_review(), args)
     return capsys.readouterr().err, excinfo.value
 
 
-def test_preflight_tip_sanitizes_query_json_dimension_name(capsys):
+def test_preflight_tip_sanitizes_requested_dimension_name(capsys):
     err, exc = _run_preflight(["naming_quality", _HOSTILE], capsys)
 
-    _assert_no_control_echo(err)
+    # The --dimensions flag normalises before anything renders, so the visible
+    # spelling is the normalised one; controls still must not reach the tty.
+    rendered = safe_display(normalize_dimension_name(_HOSTILE))
     tip_lines = [line for line in err.splitlines() if "Tip:" in line]
-    assert tip_lines == [f"{_TIP_PREFIX}{_CLEAN}"]
+    assert tip_lines == [f"{_TIP_PREFIX}{rendered}"]
+    assert "\x1b" not in err and "\x07" not in err and "\u202e" not in err
+    assert "fake" in rendered
     assert exc.exit_code == 3
 
 
@@ -145,7 +144,7 @@ def _prepare_summary(data: dict) -> str:
     with redirect_stdout(out):
         prepare_mod._print_prepare_summary(
             data,
-            next_command="amussis review --run-batches",
+            next_command="amussis review --import issues.json",
             retrospective=False,
             blind_path=Path(".amussis/blind.json"),
         )

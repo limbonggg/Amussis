@@ -15,7 +15,7 @@ import json
 import pytest
 
 from amussis.app.commands.plan.triage.stages import strategize
-from amussis.app.runners.triage import stage_prompts_validation
+from amussis.app.commands.plan.triage.prompts import stage_prompts_validation
 from amussis.base.exception_sets import TriageValidationError
 
 _EXEC_SUMMARY_MIN = 100

@@ -103,7 +103,6 @@ def test_action_guidance_shows_execution_after_completion(monkeypatch, capsys) -
 def test_action_guidance_shows_observe_when_never_triaged(monkeypatch, capsys) -> None:
     """When triaged_ids is absent (never triaged), should show observe guidance."""
     monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(layout_mod, "triage_runner_commands", lambda only_stages=None: [("runner", "cmd")])
 
     stages: dict = {}
     meta: dict = {}
@@ -127,7 +126,6 @@ def test_action_guidance_shows_retriage_when_new_issues(monkeypatch, capsys) -> 
     """When triage completed but new issues appeared, should NOT short-circuit
     to 'complete' — should show two-paths or observe guidance."""
     monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
-    monkeypatch.setattr(layout_mod, "triage_runner_commands", lambda only_stages=None: [("runner", "cmd")])
 
     stages: dict = {}
     meta = {

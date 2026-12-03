@@ -6,7 +6,7 @@ import amussis.app.commands.next.render as render_mod
 import amussis.app.commands.next.render_support as support_mod
 from amussis.engine.plan_triage import (
     triage_manual_stage_command,
-    triage_run_stages_command,
+    triage_stage_prompt_command,
 )
 
 
@@ -64,7 +64,7 @@ def _workflow_stage_item(
     stage_name: str = "observe",
     is_blocked: bool = False,
     blocked_by: list[str] | None = None,
-    primary_command: str = "amussis plan triage --run-stages --runner codex --only-stages observe",
+    primary_command: str = "amussis plan triage --stage-prompt observe",
     detail: dict | None = None,
     **extra,
 ) -> dict:
@@ -346,16 +346,7 @@ def test_render_workflow_stage_unblocked(monkeypatch, capsys) -> None:
 
     item = _workflow_stage_item(
         detail={
-            "runner_commands": [
-                {
-                    "label": "Codex",
-                    "command": "amussis plan triage --run-stages --runner codex --only-stages observe",
-                },
-                {
-                    "label": "Claude",
-                    "command": "amussis plan triage --run-stages --runner claude --only-stages observe",
-                },
-            ],
+            "stage_prompt": "amussis plan triage --stage-prompt observe",
             "manual_fallback": 'amussis plan triage --stage observe --report "analysis of themes and root causes..."',
         },
     )
@@ -364,12 +355,11 @@ def test_render_workflow_stage_unblocked(monkeypatch, capsys) -> None:
     )
     out = capsys.readouterr().out
     commands = _commands_in_output(out)
-    runner_commands = [entry["command"] for entry in item["detail"]["runner_commands"]]
+    stage_prompt = item["detail"]["stage_prompt"]
     manual_fallback = item["detail"]["manual_fallback"]
     assert "Planning: observe" in out
     assert item["primary_command"] in commands
-    for command in runner_commands:
-        assert command in commands
+    assert stage_prompt in commands
     assert manual_fallback in commands
     assert "[blocked]" not in out
 
@@ -390,13 +380,11 @@ def test_render_workflow_stage_blocked(monkeypatch, capsys) -> None:
     out = capsys.readouterr().out
     commands = _commands_in_output(out)
     dep_name = "observe"
-    expected_next = triage_run_stages_command(only_stages=dep_name)
-    expected_alt = triage_run_stages_command(runner="claude", only_stages=dep_name)
+    expected_next = triage_stage_prompt_command(dep_name)
     expected_manual = triage_manual_stage_command(dep_name)
     assert "[blocked]" in out
     assert "Blocked by: observe" in out
     assert expected_next in commands
-    assert expected_alt in commands
     assert expected_manual in commands
 
 

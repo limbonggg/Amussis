@@ -100,18 +100,6 @@ def test_plan_sync_uses_narrow_plan_facades() -> None:
 
 
 def test_flags_validation_and_assessment_state_helpers() -> None:
-    injected = flags_mod.build_import_load_config(
-        lang_name="python",
-        import_config=flags_mod.ReviewImportConfig(
-            attested_external=True, allow_partial=True, external_submit=True
-        ),
-        override_enabled=False,
-        override_attest=None,
-    )
-    assert injected.external_submit is True
-    assert injected.attested_external is True
-    assert injected.allow_partial is True
-
     typed = flags_mod.build_import_load_config(
         lang_name="python",
         import_config=flags_mod.ReviewImportConfig(
@@ -120,7 +108,8 @@ def test_flags_validation_and_assessment_state_helpers() -> None:
         override_enabled=False,
         override_attest=None,
     )
-    assert typed.external_submit is False
+    assert typed.attested_external is True
+    assert typed.allow_partial is True
 
     keys = flags_mod.imported_assessment_keys(
         {"assessments": {"Naming Quality": 70, "": 50}}
@@ -225,8 +214,8 @@ def test_print_review_import_sync_reports_new_ids_and_triage_commands(capsys) ->
     assert "2 new review work item(s) added to queue" in out
     assert "Alpha summary" in out
     assert "stale review work item(s) removed from queue" in out
-    assert plan_sync_mod.TRIAGE_CMD_RUN_STAGES_CODEX in out
-    assert plan_sync_mod.TRIAGE_CMD_RUN_STAGES_CLAUDE in out
+    assert "Stage prompt: amussis plan triage --stage-prompt strategize" in out
+    assert "Manual dashboard: amussis plan triage" in out
 
 
 def test_print_open_review_summary_avoids_duplicate_count_phrase(capsys) -> None:

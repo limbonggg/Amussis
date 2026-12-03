@@ -196,7 +196,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 | `plan.json.bak`, `plan.lock` | `engine/_plan/persistence.py` | same rotation and locking |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |
 | `plugins/` | `app/commands/plugins.py` | repo-supplied plugins, trusted per file by sha256 |
-| `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), `subagents/`, `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review batches and runner scratch; each run owns its blind packet, and the path is published (`query.json` / `run_summary.json` / session record) rather than guessed.  Deliberate exception: an explicit `run-batches --packet <file>` snapshot is published only on the printed line and in `run_summary.json`, never into `query.json` — that slot holds the project's own prepared query, and overwriting it with an unrelated operator-supplied packet is a worse side-effect than the asymmetry |
+| `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), legacy `subagents/` and `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review artifacts; each `review --prepare` run owns its blind packet, and the path is published in `query.json` rather than guessed. The legacy `subagents/` and `external_review_sessions/` trees stay resolvable for existing checkouts but no command writes them any more |
 | `progression.jsonl` | `engine/_state/progression.py` | append-only score history |
 | `project_policy.json`, `query.json` | `engine/_plan/policy/project.py`, `base/search/query_paths.py` | derived policy snapshot, saved search |
 
@@ -317,7 +317,7 @@ Command modules do not introduce ad-hoc persisted fields.
 scan ─→ generate_issues ─→ merge_scan ─→ recompute_stats ─→ save_state ─→ reconcile_plan
          (planning/scan)    (_state/merge)  (_scoring/state_integration)         (_plan/sync)
                                                                                     │
-review ─→ prepare packets ─→ runner ─→ import ─→ merge_scan ──────────────────────┤
+review ─→ prepare packets ─→ external reviewing agent ─→ import ─→ merge_scan ─────┤
          (intelligence/review)                                                        │
                                                                                     ▼
 next  ←── build_work_queue ←── plan.json + state.json ←── triage (engine/_plan/triage)
@@ -345,16 +345,16 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   even if reconciliation rewrites state. `reconcile_plan_post_scan` then syncs
   queue, clusters, lifecycle phase and start scores.
 * **Review.** `intelligence/review` builds packets and prompts; no LLM call
-  happens in this package. Runner subprocesses live under
-  `app/commands/review/runner_process_impl/`; imported issues re-enter through
-  the same `merge_scan` door.
+  happens in this package. `amussis review --prepare` writes `query.json` plus
+  a blind packet, a reviewing agent of your choice returns `issues.json`, and
+  `amussis review --import` feeds it through the same `merge_scan` door. The
+  external-runner subprocess layer was removed; a pi-first rebuild is planned.
 * **Triage.** `engine/_plan/triage/` owns the domain: prompts, playbook,
   protection, snapshots, stage records, evidence parsing, reflect/backlog
   validation, and enrich/sense-check executor-readiness checks.
   `app/commands/plan/triage/` owns command routing, argparse-facing
-  orchestration, confirmations, display; `app/runners/triage/` owns subprocess
-  orchestration, prompt transport, runner overrides, and stage-validation
-  adapters. Triage writes clusters,
+  orchestration, confirmations, display, and the deterministic per-stage
+  prompt builders (`prompts/`). Triage writes clusters,
   overrides and queue order into `plan.json`; `next` then renders the projection:
   `app/commands/next/cmd.py` → `engine/planning/queue_policy.py::build_execution_queue`
   → `engine/_work_queue/core.py::build_work_queue`.

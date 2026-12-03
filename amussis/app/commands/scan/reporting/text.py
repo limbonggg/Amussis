@@ -43,14 +43,13 @@ def build_workflow_guide(attest_example: str, *, score_split: str | None = None)
            Think about sequencing: what unblocks the most? What cascades? What can be batched?
         4. **Run auto-fixers** (if available): `amussis autofix <fixer> --dry-run` to preview, then apply.
         5. **Rescan**: `amussis scan --path <path>` — verify improvements, catch cascading effects.
-        6. **Subjective review**: `amussis review --prepare` then follow your runner's review workflow
-           (see skill doc for Codex, Claude, OpenCode, Rovo Dev, or external paths).
-        7. **Triage** (after review): prefer
-           `amussis plan triage --run-stages --runner codex`,
-           `amussis plan triage --run-stages --runner claude`, or
-           `amussis plan triage --run-stages --runner rovodev`.
-           Manual dashboard/fallback: `amussis plan triage`.
-           Complete all stages (strategize → observe → reflect → organize → enrich → sense-check → commit).
+        6. **Subjective review**: `amussis review --prepare` — review the prepared batches
+           with your LLM/agent of choice, then import the findings:
+           `amussis review --import issues.json --scan-after-import`.
+        7. **Triage** (after review): `amussis plan triage` — the staged workflow
+           (strategize → observe → reflect → organize → enrich → sense-check → commit).
+           Use `--stage-prompt <stage>` for each stage's prompt, ingest the reviewed
+           report with `--stage <stage> --report`, then `--confirm` and `--complete`.
         8. **Check progress**: `amussis status` — dimension scores dashboard.
 
         ### Decision Guide

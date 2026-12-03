@@ -13,7 +13,7 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine.plan_triage import (
     triage_manual_stage_command,
-    triage_run_stages_command,
+    triage_stage_prompt_command,
 )
 
 
@@ -83,29 +83,25 @@ def _print_blocked_stage_actions(
         return
     print(
         colorize_fn(
-            f"  Next step: {triage_run_stages_command(only_stages=dep_name)}",
+            f"  Next step: {triage_stage_prompt_command(dep_name)}",
             "dim",
         )
     )
     print(
         colorize_fn(
-            f"  Alt runner: {triage_run_stages_command(runner='claude', only_stages=dep_name)}",
-            "dim",
-        )
-    )
-    print(
-        colorize_fn(
-            f"  Manual fallback: {triage_manual_stage_command(dep_name)}",
+            f"  Manual stage command: {triage_manual_stage_command(dep_name)}",
             "dim",
         )
     )
 
 
-def _print_runner_commands(detail: dict, *, colorize_fn) -> None:
-    _print_command_list("  Runners:", detail.get("runner_commands", []), colorize_fn=colorize_fn)
+def _print_stage_commands(detail: dict, *, colorize_fn) -> None:
+    stage_prompt = detail.get("stage_prompt", "")
+    if stage_prompt:
+        print(colorize_fn(f"  Stage prompt: {stage_prompt}", "dim"))
     manual_fallback = detail.get("manual_fallback", "")
     if manual_fallback:
-        print(colorize_fn(f"  Manual fallback: {manual_fallback}", "dim"))
+        print(colorize_fn(f"  Manual stage command: {manual_fallback}", "dim"))
 
 
 def _workflow_action_label(item_id: str) -> str:
@@ -139,7 +135,7 @@ def render_workflow_stage(item: dict, *, colorize_fn, workflow_stage_name_fn) ->
         )
     else:
         print(colorize_fn(f"\n  Action: {item.get('primary_command', '')}", "cyan"))
-        _print_runner_commands(detail, colorize_fn=colorize_fn)
+        _print_stage_commands(detail, colorize_fn=colorize_fn)
 
 
 def render_workflow_action(item: dict, *, colorize_fn) -> None:

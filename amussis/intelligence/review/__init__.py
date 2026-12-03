@@ -10,7 +10,7 @@ Ownership boundary:
 - ``intelligence.review`` owns the review-policy slice, imported by module
   path (no root-facade imports, no command orchestration): importing
   ``importing.parse`` / ``importing.policy``, ``packet.policy`` and the
-  ``packet.build`` core, ``runtime.policy`` / ``runtime.paths``,
+  ``packet.build`` core, ``runtime.paths``,
   ``dimensions.parse``, ``coordinator``, ``blind_packet``,
   ``assessment_integrity``, ``state_payloads``, and ``merge_decision``.
 
@@ -18,7 +18,7 @@ No LLM calls happen here — this package is pure Python domain logic.
 
 Re-exports are resolved lazily (PEP 562 ``__getattr__``): importing a
 submodule like ``intelligence.review.batch.core_models`` must not drag the
-whole review stack in — shared runner types import it from ``app`` on the
+whole review stack in — shared review types import it from ``app`` on the
 cold path, and an eager ``__init__`` cost ~259 ms there.
 """
 

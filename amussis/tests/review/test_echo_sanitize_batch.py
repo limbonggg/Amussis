@@ -1,13 +1,13 @@
 """Packet-supplied dimension names never reach a log or terminal surface raw.
 
-Each test drives one echo site in ``batch/core_normalize.py``, ``batch/scope.py``,
-``batch/execution_results.py``, ``batch/orchestrator.py``, ``external.py`` or the
-review-import path (``importing/parse.py``, ``importing/output.py``,
-``contracts_validation.py``, ``holistic.py``, ``holistic_cache.py``) and pins
-three properties at once: the rendered text carries no control characters (the
-visible text survives), a canonical name renders byte-identically, and the
-gating decision itself is unchanged. Stored and returned data keeps the raw
-name; only the render is sanitized.
+Each test drives one kept echo site in ``intelligence/review/batch/``
+(``core_normalize``, ``scope``) or the review-import path
+(``importing/cmd.py``, ``importing/parse.py``, ``importing/output.py``,
+``contracts_validation.py``, ``holistic.py``, ``holistic_cache.py``,
+``per_file.py``) and pins three properties at once: the rendered text carries
+no control characters (the visible text survives), a canonical name renders
+byte-identically, and the gating decision itself is unchanged. Stored and
+returned data keeps the raw name; only the render is sanitized.
 """
 
 from __future__ import annotations
@@ -19,17 +19,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.app.commands.review import external
-from amussis.app.commands.review.batch import (
-    execution_results,
-    orchestrator,
-)
 from amussis.intelligence.review.batch import (
     core_normalize,
     scope,
-)
-from amussis.app.commands.review.batch.execution import (
-    LoadOrPreparePacketRequest,
 )
 from amussis.app.commands.review.importing import cmd as importing_cmd
 from amussis.app.commands.review.importing import output as importing_output
@@ -323,96 +315,6 @@ def test_trusted_import_coverage_gate_sanitizes_preview(capsys) -> None:
         )
     assert "Missing dimensions: logic_clarity" in capsys.readouterr().err
 
-
-def test_merge_results_unscored_warning_sanitizes_names(tmp_path, capsys) -> None:
-    output = tmp_path / "holistic_issues_merged.json"
-
-    def write_text(path: Path, contents: str) -> None:
-        path.write_text(contents, encoding="utf-8")
-
-    merged_path, missing = execution_results.merge_and_write_results(
-        merge_batch_results_fn=lambda _results: {"assessments": {}, "issues": []},
-        build_import_provenance_fn=lambda **_kwargs: {},
-        batch_results=[{"assessments": {}}],
-        batches=[{"name": "slice-1"}],
-        successful_indexes=[0],
-        packet={"dimensions": [HOSTILE, _CANONICAL]},
-        packet_dimensions=[HOSTILE, _CANONICAL],
-        scored_dimensions=["logic_clarity"],
-        scan_path=".",
-        runner="codex",
-        prompt_packet_path=tmp_path / "packet.json",
-        stamp="test-run",
-        run_dir=tmp_path,
-        safe_write_text_fn=write_text,
-        colorize_fn=_colorize,
-    )
-
-    assert merged_path == output
-    assert missing == []
-    coverage = json.loads(output.read_text(encoding="utf-8"))["assessment_coverage"]
-    assert coverage["selected_dimensions"] == [HOSTILE, _CANONICAL]
-    assert coverage["unscored_selected_dimensions"] == [HOSTILE, _CANONICAL]
-    assert coverage["missing_selected_dimensions"] == []
-
-    out = capsys.readouterr().out
-    _assert_sanitized_echo(out)
-    assert f"{_CLEAN_HOSTILE}, {_CANONICAL}. An assessment merged" in out
-
-
-def test_external_unknown_dimension_warning_sanitizes_names(
-    tmp_path: Path, capsys
-) -> None:
-    packet_path = tmp_path / "packet.json"
-    packet_path.write_text(
-        json.dumps({"dimensions": [_CANONICAL]}), encoding="utf-8"
-    )
-
-    external._enforce_external_coverage_gate(
-        payload={"assessments": {HOSTILE: 90.0, "comment_quality": 90.0}},
-        session={"packet_path": str(packet_path)},
-        lang=SimpleNamespace(name="python"),
-        allow_partial=True,
-        scan_path=".",
-    )
-
-    err = capsys.readouterr().err
-    warning = [
-        line for line in err.splitlines() if "unknown dimension(s)" in line
-    ]
-    assert len(warning) == 1, err
-    _assert_control_free(warning[0])
-    assert "[2j [1;31mfake _x, comment_quality" in warning[0]
-
-
-def _packet_request(dimensions: str) -> LoadOrPreparePacketRequest:
-    return LoadOrPreparePacketRequest(
-        args=SimpleNamespace(packet=None, dimensions=dimensions),
-        state={},
-        lang=SimpleNamespace(name="python"),
-        config={},
-        stamp="test",
-    )
-
-
-def test_run_batches_invalid_dimensions_refusal_sanitizes_names() -> None:
-    with pytest.raises(CommandError) as excinfo:
-        orchestrator._load_or_prepare_packet(_packet_request(HOSTILE))
-
-    message = str(excinfo.value)
-    assert excinfo.value.exit_code == 2
-    _assert_control_free(message)
-    assert "\n" not in message
-    assert "[2j [1;31mfake _x. Valid dimensions: " in message
-
-    with pytest.raises(CommandError) as canonical_exc:
-        orchestrator._load_or_prepare_packet(
-            _packet_request("custom_house_style")
-        )
-    assert (
-        "Invalid dimensions for language 'python': custom_house_style. "
-        "Valid dimensions: " in str(canonical_exc.value)
-    )
 
 
 def test_low_score_dimension_error_sanitizes_name() -> None:

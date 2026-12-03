@@ -1,18 +1,12 @@
-"""Integration tests for strategist prompt injection and runner wiring."""
+"""Integration tests for strategist prompt injection into stage prompts."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.app.runners.triage.orchestrator_codex_pipeline_completion import (
-    is_full_stage_run,
-)
-from amussis.app.runners.triage.orchestrator_codex_pipeline_execution import (
-    DEFAULT_STAGE_HANDLERS,
-)
-from amussis.app.runners.triage.stage_prompts import build_stage_prompt
-from amussis.app.runners.triage.stage_prompts_observe import (
+from amussis.app.commands.plan.triage.prompts.stage_prompts import build_stage_prompt
+from amussis.app.commands.plan.triage.prompts.stage_prompts_observe import (
     build_observe_batch_prompt,
 )
 
@@ -141,9 +135,3 @@ def test_build_observe_batch_prompt_accepts_strategist_guidance() -> None:
     )
     assert "## Strategic Context" in prompt
     assert "Strategic note" in prompt
-
-
-def test_runner_wiring_includes_strategize_stage() -> None:
-    assert "strategize" in DEFAULT_STAGE_HANDLERS
-    assert is_full_stage_run(["observe", "reflect", "organize", "enrich", "sense-check"]) is True
-    assert is_full_stage_run(["strategize", "observe", "reflect", "organize", "enrich", "sense-check"]) is True

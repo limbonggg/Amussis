@@ -18,10 +18,7 @@ def _add_triage_subparser(plan_sub) -> None:
         epilog="""\
 examples:
   amussis plan triage
-  amussis plan triage --run-stages --runner codex
-  amussis plan triage --run-stages --runner claude
-  amussis plan triage --run-stages --runner rovodev
-  amussis plan triage --run-stages --runner codex --only-stages organize
+  amussis plan triage --stage-prompt strategize
   amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable"}'   # manual fallback
   amussis plan triage --confirm-existing --note "..." --strategy "same" --confirmed "I reviewed the new issues and the existing plan still holds."\
 """,
@@ -94,26 +91,6 @@ examples:
         action="store_true",
         default=False,
         help="Print validation requirements for --stage, or all stages when --stage is omitted",
-    )
-
-    p_triage.add_argument(
-        "--run-stages", action="store_true", default=False,
-        help="Preferred: run triage stages via the codex/claude staged runner",
-    )
-    p_triage.add_argument(
-        "--runner", choices=["codex", "claude", "rovodev"], default="codex",
-        help="Runner for --run-stages (default: codex)",
-    )
-    p_triage.add_argument(
-        "--stage-timeout-seconds", type=int, default=1800,
-        help=(
-            "Per-stage timeout in seconds (default: 1800; honoured by "
-            "--runner codex and --runner rovodev, ignored by --runner claude)"
-        ),
-    )
-    p_triage.add_argument(
-        "--only-stages", type=str, default=None,
-        help="Comma-separated list of stages to run (default: all)",
     )
 
     stage_prompt_options = p_triage.add_mutually_exclusive_group()

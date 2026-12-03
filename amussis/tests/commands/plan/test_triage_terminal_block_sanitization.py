@@ -10,14 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 
-import amussis.app.runners.triage.stage_prompts as stage_prompts_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts as stage_prompts_mod
 import amussis.app.commands.plan.triage.workflow as workflow_mod
 from amussis.app.cli_support.parser_groups_plan_impl_sections_triage_commit_scan import (
     _add_triage_subparser,
 )
-from amussis.app.runners.triage import orchestrator_codex_pipeline_execution as execution_mod
-from amussis.app.runners.triage import orchestrator_codex_pipeline_context as context_mod
-from amussis.app.runners.triage.codex_runner import TriageStageRunResult
 
 HOSTILE_BLOCK = (
     "heading\n"
@@ -230,64 +227,3 @@ def test_raw_report_file_remains_byte_identical(tmp_path: Path) -> None:
 
     assert workflow_mod._read_report_file(str(report_file)) == raw_report
     assert report_file.read_bytes() == original_bytes
-
-
-def test_prompt_file_and_subprocess_payload_keep_hostile_bytes(
-    tmp_path: Path,
-) -> None:
-    for dirname in ("prompts", "output", "logs"):
-        (tmp_path / dirname).mkdir()
-    plan = {
-        "epic_triage_meta": {
-            "triage_stages": {"observe": {"report": HOSTILE_BLOCK}},
-        }
-    }
-    context = context_mod.StageRunContext(
-        stage="reflect",
-        stage_start=time.monotonic(),
-        args=argparse.Namespace(state=None),
-        services=SimpleNamespace(load_plan=lambda: plan),
-        plan=plan,
-        triage_input=SimpleNamespace(),
-        prior_reports={"observe": HOSTILE_BLOCK},
-        repo_root=tmp_path,
-        prompts_dir=tmp_path / "prompts",
-        output_dir=tmp_path / "output",
-        logs_dir=tmp_path / "logs",
-        cli_command="/tmp/run-amussis.sh",
-        timeout_seconds=60,
-        dry_run=False,
-        append_run_log=lambda _line: None,
-    )
-    subprocess_prompts: list[str] = []
-    dependencies = execution_mod.StageExecutionDependencies(
-        build_stage_prompt=lambda *_args, **_kwargs: HOSTILE_BLOCK,
-        run_triage_stage=lambda **kwargs: (
-            subprocess_prompts.append(kwargs["prompt"])
-            or TriageStageRunResult(exit_code=0)
-        ),
-        read_stage_output=lambda _path: "",
-        analyze_reflect_issue_accounting=lambda **_kwargs: (set(), [], []),
-        validate_reflect_issue_accounting=lambda **_kwargs: (True, set(), [], []),
-    )
-
-    prompt, _stages_data = execution_mod._build_subprocess_prompt(
-        context=context,
-        stage="reflect",
-        prompt_mode="output_only",
-        dependencies=dependencies,
-    )
-    result = execution_mod._run_subprocess_stage(
-        context=context,
-        stage="reflect",
-        prompt=prompt,
-        dependencies=dependencies,
-    )
-
-    assert result.status == "ready"
-    assert prompt == HOSTILE_BLOCK
-    assert (context.prompts_dir / "reflect.md").read_bytes() == HOSTILE_BLOCK.encode(
-        "utf-8"
-    )
-    assert subprocess_prompts == [HOSTILE_BLOCK]
-    assert plan["epic_triage_meta"]["triage_stages"]["observe"]["report"] == HOSTILE_BLOCK

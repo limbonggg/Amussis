@@ -110,10 +110,9 @@ def _rebind_everywhere(original: Any, replacement: Any) -> int:
 
     ``from x import f`` copies the reference, and so does
     ``from x import f as _f``.  Keying on the attribute *name* only catches the
-    first form: ``review/batch/orchestrator.py`` and ``review/external.py``
-    import the review-path resolvers as ``_blind_packet_path`` /
-    ``_review_packet_dir`` / ``_external_session_root`` and kept calling the
-    real functions.  Matching on identity alone covers every alias.
+    first form: a module importing ``blind_packet_path as _blind_packet_path``
+    keeps calling the real function under the name-keyed rebind.  Matching on
+    identity alone covers every alias.
 
     Rebinding the *definition* module is intentional and safe: the wrapper
     closes over ``original``, so ``wrapper()`` calls the real function, not

@@ -13,22 +13,17 @@ from amussis.app.commands.helpers.state import (
     refuse_target_outside_state_root,
     require_scan_metrics,
 )
-from amussis.app.commands.runner.codex_batch import (
-    FollowupScanDeps,
-    run_followup_scan_or_raise,
-)
 from amussis.base.exception_sets import EXIT_FAILURE, EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
 from amussis.intelligence.review.runtime.paths import (
     runtime_project_root as _runtime_project_root,
 )
 
-from .batch.orchestrator import (
+from .followup_scan import (
     FOLLOWUP_SCAN_TIMEOUT_SECONDS,
-    do_import_run,
-    do_run_batches,
+    FollowupScanDeps,
+    run_followup_scan_or_raise,
 )
-from .external import do_external_start, do_external_submit
 from .importing.cmd import do_import, do_validate_import
 from .importing.flags import ReviewImportConfig
 from .merge import do_merge
@@ -41,13 +36,8 @@ class ReviewOptions:
     """All user-facing review command options extracted once from argparse."""
 
     merge: bool = False
-    run_batches: bool = False
-    import_run_dir: str | None = None
-    external_start: bool = False
-    external_submit: bool = False
     import_file: str | None = None
     validate_import_file: str | None = None
-    session_id: str | None = None
     allow_partial: bool = False
     scan_after_import: bool = False
     path: str = "."
@@ -60,13 +50,8 @@ class ReviewOptions:
     def from_args(cls, args: argparse.Namespace) -> ReviewOptions:
         return cls(
             merge=bool(getattr(args, "merge", False)),
-            run_batches=bool(getattr(args, "run_batches", False)),
-            import_run_dir=getattr(args, "import_run_dir", None),
-            external_start=bool(getattr(args, "external_start", False)),
-            external_submit=bool(getattr(args, "external_submit", False)),
             import_file=getattr(args, "import_file", None),
             validate_import_file=getattr(args, "validate_import_file", None),
-            session_id=getattr(args, "session_id", None),
             allow_partial=bool(getattr(args, "allow_partial", False)),
             scan_after_import=bool(getattr(args, "scan_after_import", False)),
             path=str(getattr(args, "path", ".") or "."),
@@ -78,7 +63,7 @@ class ReviewOptions:
 
 
 def _enable_live_review_output() -> None:
-    """Best-effort: force line-buffered review output for non-TTY runners."""
+    """Best-effort: force line-buffered review output for non-TTY callers."""
     for stream_name in ("stdout", "stderr"):
         stream = getattr(sys, stream_name, None)
         reconfigure = getattr(stream, "reconfigure", None)
@@ -100,10 +85,9 @@ def _require_lang(lang) -> None:
 def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None:
     """Re-enter scan after a successful plain ``--import``.
 
-    Same contract as the ``--import-run`` and ``--external-submit`` paths: the
-    shared ``run_followup_scan`` honours the queue gate (deferring with exit 0
-    when queued work is unfinished), spawns the child scan pinned to the
-    imported state file, and a child failure must never become ours — it
+    The shared ``run_followup_scan`` honours the queue gate (deferring with
+    exit 0 when queued work is unfinished), spawns the child scan pinned to
+    the imported state file, and a child failure must never become ours — it
     surfaces as exit 1 with ``details.child_exit_code``.
     """
     run_followup_scan_or_raise(
@@ -121,19 +105,12 @@ def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None
         error_message="Error: follow-up scan failed with exit code {code}.",
     )
 
-
 def _mode_flags(opts: ReviewOptions) -> list[bool]:
-    import_mode = bool(opts.import_file) and not opts.external_submit
     return [
         opts.merge,
-        opts.run_batches,
-        bool(opts.import_run_dir),
-        opts.external_start,
-        opts.external_submit,
-        import_mode,
+        bool(opts.import_file),
         bool(opts.validate_import_file),
     ]
-
 
 def _validate_mode_selection(
     opts: ReviewOptions,
@@ -143,26 +120,13 @@ def _validate_mode_selection(
     if sum(1 for enabled in mode_flags if enabled) > 1:
         raise CommandError(
             "Error: choose one review mode per command "
-            "(--merge | --run-batches | --import-run | --external-start | --external-submit | --import | --validate-import).",
+            "(--merge | --import | --validate-import).",
             exit_code=EXIT_USAGE,
         )
 
-    if opts.external_submit and not opts.import_file:
-        raise CommandError(
-            "Error: --external-submit requires --import FILE.",
-            exit_code=2,
-        )
-    if opts.external_submit and not opts.session_id:
-        raise CommandError(
-            "Error: --external-submit requires --session-id.",
-            exit_code=2,
-        )
-
-
 def _is_default_prepare_mode(opts: ReviewOptions, mode_flags: list[bool]) -> bool:
     """True when the command will run the default prepare flow (no explicit mode)."""
-    return not any(mode_flags) and not opts.import_file
-
+    return not any(mode_flags)
 
 def _run_review_mode(
     args: argparse.Namespace,
@@ -175,63 +139,6 @@ def _run_review_mode(
 ) -> None:
     if opts.merge:
         do_merge(args)
-        return
-    if opts.run_batches:
-        review_rerun_preflight(
-            state,
-            args,
-            state_file=state_file,
-            config=runtime.config,
-        )
-        do_run_batches(
-            args,
-            state,
-            lang,
-            state_file,
-            config=runtime.config,
-        )
-        return
-    if opts.import_run_dir:
-        do_import_run(
-            opts.import_run_dir,
-            state,
-            lang,
-            state_file,
-            config=runtime.config,
-            allow_partial=opts.allow_partial,
-            scan_after_import=opts.scan_after_import,
-            scan_path=opts.path,
-            dry_run=opts.dry_run,
-            only_batches=getattr(args, "only_batches", None),
-        )
-        return
-    if opts.external_start:
-        review_rerun_preflight(
-            state,
-            args,
-            state_file=state_file,
-            config=runtime.config,
-        )
-        do_external_start(
-            args,
-            state,
-            lang,
-            config=runtime.config,
-        )
-        return
-    if opts.external_submit:
-        do_external_submit(
-            import_file=str(opts.import_file),
-            session_id=str(opts.session_id),
-            state=state,
-            lang=lang,
-            state_file=state_file,
-            config=runtime.config,
-            allow_partial=opts.allow_partial,
-            scan_after_import=opts.scan_after_import,
-            scan_path=opts.path,
-            dry_run=opts.dry_run,
-        )
         return
     if opts.validate_import_file:
         do_validate_import(
@@ -278,7 +185,6 @@ def _run_review_mode(
     )
     do_prepare(args, state, lang, state_file, config=runtime.config)
 
-
 def cmd_review(args: argparse.Namespace) -> None:
     """Prepare or import subjective code review issues."""
     _enable_live_review_output()
@@ -298,7 +204,7 @@ def cmd_review(args: argparse.Namespace) -> None:
         mode_flags=mode_flags,
     )
 
-    if _is_default_prepare_mode(opts, mode_flags) or opts.run_batches:
+    if _is_default_prepare_mode(opts, mode_flags):
         require_scan_metrics(state)
 
     _run_review_mode(

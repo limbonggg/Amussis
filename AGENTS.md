@@ -98,8 +98,8 @@ for languages: import `amussis.languages.framework`, not broad
 scan:   LangRun phases (extractors → detectors → normalize) → generate_issues
         → engine/_state/merge.py merge_scan → recompute_stats → state-<lang>.json
         → reconcile_plan_post_scan → plan.json
-review: intelligence/review packets → EXTERNAL LLM runner subprocess (no LLM
-        call inside the package) → import findings → same merge_scan door
+review: intelligence/review prepare packets → external reviewing agent (no LLM
+        call inside the package) → import issues → same merge_scan door
 triage: engine/_plan/triage writes clusters/overrides/queue_order into plan.json
 next:   plan.json + state.json → build_execution_queue → build_work_queue
         → highest-priority item + coaching
@@ -146,7 +146,7 @@ Invariants you must not break:
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/`, `output/`, `registry/`; scoring constants, optional-dependency probes, attestation/coercion helpers and other foundation modules |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
-| `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; runners are subprocesses under `app/commands/review/runner_process_impl/` and `app/runners/triage/` |
+| `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; the reviewing agent is external to the package, which only prepares and consumes artifacts |
 | `amussis/languages/` | `_framework/` plugin machinery + 31 `<lang>/` plugins with `review_data/*.json`; colocated language tests are packaged and collected by contract |
 | `amussis/tests/` | test tree mirroring the package layout |
 | `docs/` | **hand-authored** skill/scoring sources — edit these, never the copies |
@@ -244,8 +244,8 @@ Practical notes:
   on `isatty()` + `NO_COLOR`. `--output FILE` convention: the file is the
   artifact, stdout stays empty, existing file → `UsageError`.
 - **No async anywhere.** The codebase is synchronous. Concurrency =
-  bounded `ThreadPoolExecutor` pools + `subprocess` for external tools and LLM
-  runners. Runtime scoping uses `contextvars`
+  bounded `ThreadPoolExecutor` pools + `subprocess` for external tools and the
+  optional review follow-up scan. Runtime scoping uses `contextvars`
   (`base/runtime_state.py::runtime_scope`, `RuntimeContext`).
 - **Imports.** Plain imports by default. Function-local imports are the normal
   way to break a cycle (e.g. `registry.py::_build_handlers` imports all

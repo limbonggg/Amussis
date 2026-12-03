@@ -13,22 +13,10 @@ def test_add_review_parser_registers_review_command_with_core_flags() -> None:
 
     review_group_mod._add_review_parser(sub)
 
-    args = parser.parse_args(["review", "--prepare", "--runner", "codex"])
+    args = parser.parse_args(["review", "--prepare", "--dimensions", "naming_quality"])
     assert args.command == "review"
     assert args.prepare is True
-    assert args.runner == "codex"
-
-
-def test_add_review_parser_accepts_opencode_runner() -> None:
-    parser = argparse.ArgumentParser(prog="amussis")
-    sub = parser.add_subparsers(dest="command")
-
-    review_group_mod._add_review_parser(sub)
-
-    args = parser.parse_args(["review", "--prepare", "--runner", "opencode"])
-    assert args.command == "review"
-    assert args.prepare is True
-    assert args.runner == "opencode"
+    assert args.dimensions == "naming_quality"
 
 
 def test_add_review_parser_invokes_each_option_group_builder_once(monkeypatch) -> None:
@@ -43,16 +31,6 @@ def test_add_review_parser_invokes_each_option_group_builder_once(monkeypatch) -
     )
     monkeypatch.setattr(
         review_group_mod,
-        "_add_external_review_options",
-        lambda p: calls.append("external"),
-    )
-    monkeypatch.setattr(
-        review_group_mod,
-        "_add_batch_execution_options",
-        lambda p: calls.append("batch"),
-    )
-    monkeypatch.setattr(
-        review_group_mod,
         "_add_trust_options",
         lambda p: calls.append("trust"),
     )
@@ -63,9 +41,8 @@ def test_add_review_parser_invokes_each_option_group_builder_once(monkeypatch) -
     )
 
     review_group_mod._add_review_parser(sub)
-    assert calls == ["core", "external", "batch", "trust", "post"]
-    assert len(calls) == 5
+    assert calls == ["core", "trust", "post"]
+    assert len(calls) == 3
     assert calls[0] == "core"
     assert calls[-1] == "post"
-    assert "external" in calls
     assert "trust" in calls

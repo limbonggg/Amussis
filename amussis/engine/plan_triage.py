@@ -35,9 +35,6 @@ from amussis.engine._plan.triage.playbook import (
     TRIAGE_CMD_OBSERVE,
     TRIAGE_CMD_ORGANIZE,
     TRIAGE_CMD_REFLECT,
-    TRIAGE_CMD_RUN_STAGES_CLAUDE,
-    TRIAGE_CMD_RUN_STAGES_CODEX,
-    TRIAGE_CMD_RUN_STAGES_ROVODEV,
     TRIAGE_CMD_SENSE_CHECK,
     TRIAGE_CMD_STRATEGIZE,
     TRIAGE_STAGE_DEPENDENCIES,
@@ -45,8 +42,7 @@ from amussis.engine._plan.triage.playbook import (
     TRIAGE_STAGE_PREREQUISITES,
     compute_triage_progress,
     triage_manual_stage_command,
-    triage_run_stages_command,
-    triage_runner_commands,
+    triage_stage_prompt_command,
 )
 from amussis.engine._plan.triage.snapshot import (
     TriageSnapshot,
@@ -106,8 +102,8 @@ def triage_phase_banner(
     ensure_plan_defaults(plan)
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     run_hint = (
-        f"Run: {TRIAGE_CMD_RUN_STAGES_CODEX} "
-        f"(or {TRIAGE_CMD_RUN_STAGES_CLAUDE} / {TRIAGE_CMD_RUN_STAGES_ROVODEV})"
+        "Run: amussis plan triage --stage-prompt strategize "
+        "(staged manual workflow)"
     )
     resolved_state = state or {}
     resolved_snapshot = snapshot or build_triage_snapshot(plan, resolved_state)
@@ -174,9 +170,6 @@ __all__ = [
     "TRIAGE_CMD_OBSERVE",
     "TRIAGE_CMD_ORGANIZE",
     "TRIAGE_CMD_REFLECT",
-    "TRIAGE_CMD_RUN_STAGES_CLAUDE",
-    "TRIAGE_CMD_RUN_STAGES_CODEX",
-    "TRIAGE_CMD_RUN_STAGES_ROVODEV",
     "TRIAGE_CMD_SENSE_CHECK",
     "TRIAGE_CMD_STRATEGIZE",
     "TRIAGE_IDS",
@@ -232,8 +225,7 @@ __all__ = [
     "triage_coverage",
     "triage_phase_banner",
     "triage_manual_stage_command",
-    "triage_run_stages_command",
-    "triage_runner_commands",
+    "triage_stage_prompt_command",
     "undispositioned_triage_issue_ids",
 ]
 

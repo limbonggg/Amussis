@@ -36,7 +36,7 @@ def test_assessment_import_policy_model_round_trip():
             "assessment_count": 2,
             "trusted": True,
             "mode": "trusted_internal",
-            "reason": "trusted internal run-batches import",
+            "reason": "trusted internal import",
             "provenance": {
                 "trusted": True,
                 "reason": "trusted blind subagent provenance",

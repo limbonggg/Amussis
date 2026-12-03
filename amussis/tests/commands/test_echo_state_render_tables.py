@@ -274,7 +274,7 @@ def test_scan_stale_followup_sanitizes_every_name(monkeypatch, capsys) -> None:
     rendered = ",".join(safe_display(key) for key in sorted(keys))
     expected = (
         "  7 stale subjective dimensions — run `amussis review --prepare "
-        f"--dimensions {rendered}` then follow your runner's review workflow"
+        f"--dimensions {rendered}`, review the batches, then `amussis review --import issues.json`"
     )
     assert expected in out.splitlines()
     _assert_no_controls(expected, single_line=True)
@@ -299,7 +299,7 @@ def test_scan_stale_followup_canonical_command_byte_identical(
 
     expected = (
         "  1 stale subjective dimension — run `amussis review --prepare "
-        f"--dimensions {_CANONICAL_KEY}` then follow your runner's review workflow"
+        f"--dimensions {_CANONICAL_KEY}`, review the batches, then `amussis review --import issues.json`"
     )
     assert expected in out.splitlines()
     _assert_no_controls(expected, single_line=True)

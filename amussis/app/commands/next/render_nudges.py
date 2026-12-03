@@ -78,11 +78,12 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
         print(f"    {primary}")
         print_user_message(
             "Hey — this is a subjective review item. Run"
-            " `amussis review --run-batches --dry-run`"
-            " to generate prompt files (one per batch)."
-            " Launch one subagent per prompt, all in"
-            " parallel. Then import with `--import-run"
-            " <run-dir> --scan-after-import`. Batches are"
+            " `amussis review --prepare` to generate the"
+            " review packet (one batch per dimension)."
+            " Review each batch with your LLM/agent of"
+            " choice, write ALL issues to issues.json,"
+            " then import with `--import issues.json"
+            " --scan-after-import`. Batches are"
             " pre-defined — do NOT regroup them yourself."
         )
         return

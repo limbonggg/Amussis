@@ -5,10 +5,6 @@ Three parser/help mismatches:
 * ``plan repair-state`` printed ``--state`` in its epilog, but only the parent
   ``plan`` parser defined the flag -- the documented command exited 2 with
   "unrecognized arguments: --state …";
-* ``--stage-timeout-seconds`` claimed "codex only", while the rovodev runner
-  honours the same value (``rovodev_pipeline.run_rovodev_pipeline`` forwards
-  the namespace to ``orchestrator_codex_pipeline.run_codex_pipeline``, which
-  reads ``args.stage_timeout_seconds``);
 * ``--lang`` is documented on the top-level parser but only parsed BEFORE the
   subcommand, so the spelling a reader of the global help would write --
   ``amussis scan --lang python`` -- was rejected with exit 2.
@@ -99,24 +95,6 @@ def _epilog_examples(parser: argparse.ArgumentParser, prefix: str) -> list[str]:
             index += 1
         examples.append(line)
     return examples
-
-
-def _reads_stage_timeout(module) -> bool:
-    """True when *module* reads ``args.stage_timeout_seconds``."""
-    tree = ast.parse(inspect.getsource(module))
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "getattr"
-            and len(node.args) > 1
-            and isinstance(node.args[0], ast.Name)
-            and node.args[0].id == "args"
-            and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value == "stage_timeout_seconds"
-        ):
-            return True
-    return False
 
 
 def test_repair_state_epilog_examples_parse_as_printed() -> None:
@@ -254,88 +232,6 @@ def test_scan_lang_reaches_the_same_language_validation(tmp_path: Path) -> None:
             resolve_lang(args)
         assert excinfo.value.exit_code == EXIT_USAGE
         assert "Unknown language" in excinfo.value.message
-
-
-def test_stage_timeout_help_names_the_runners_that_honour_it() -> None:
-    """``codex`` and ``rovodev`` honour the flag; ``claude`` ignores it."""
-    help_text = _option_action(
-        _subparser(create_parser(), "plan", "triage"), "--stage-timeout-seconds"
-    ).help or ""
-
-    assert "codex" in help_text
-    assert "rovodev" in help_text
-    assert "claude" in help_text
-    assert "codex only" not in help_text
-
-
-def test_the_codex_pipeline_reads_the_timeout_the_parser_produced(
-    monkeypatch,
-) -> None:
-    """The parsed value is the value the codex pipeline runs with."""
-    from amussis.app.commands.plan.triage import workflow as triage_workflow_mod
-    from amussis.app.runners.triage import orchestrator_codex_pipeline as codex_pipeline_mod
-
-    args = create_parser().parse_args(
-        [
-            "plan",
-            "triage",
-            "--run-stages",
-            "--runner",
-            "codex",
-            "--stage-timeout-seconds",
-            "60",
-        ]
-    )
-    assert args.stage_timeout_seconds == 60
-
-    captured: dict[str, int] = {}
-
-    def fake_pipeline(pipeline_args, *, stages_to_run, services=None):  # noqa: ARG001
-        captured["timeout"] = pipeline_args.stage_timeout_seconds
-
-    monkeypatch.setattr(triage_workflow_mod, "run_codex_pipeline", fake_pipeline)
-    triage_workflow_mod._run_staged_runner(args, services=MagicMock())
-
-    assert captured["timeout"] == 60
-    assert _reads_stage_timeout(codex_pipeline_mod)
-
-
-def test_the_rovodev_pipeline_forwards_the_parsed_timeout(monkeypatch) -> None:
-    """Rovo Dev honours the same flag: it drives the codex pipeline body."""
-    from amussis.app.runners.triage import orchestrator_codex_pipeline as codex_pipeline_mod
-    from amussis.app.runners.triage import rovodev_pipeline as rovodev_pipeline_mod
-
-    args = create_parser().parse_args(
-        [
-            "plan",
-            "triage",
-            "--run-stages",
-            "--runner",
-            "rovodev",
-            "--stage-timeout-seconds",
-            "60",
-        ]
-    )
-    assert args.stage_timeout_seconds == 60
-
-    captured: dict[str, int] = {}
-
-    def fake_pipeline(pipeline_args, *, stages_to_run, services=None):  # noqa: ARG001
-        captured["timeout"] = pipeline_args.stage_timeout_seconds
-
-    monkeypatch.setattr(codex_pipeline_mod, "run_codex_pipeline", fake_pipeline)
-    rovodev_pipeline_mod.run_rovodev_pipeline(
-        args, stages_to_run=["observe"], services=MagicMock()
-    )
-
-    assert captured["timeout"] == 60
-
-
-def test_the_claude_runner_never_reads_the_stage_timeout() -> None:
-    """The claude runner prints instructions; it runs no subprocess to time out."""
-    from amussis.app.runners.triage import orchestrator_claude
-
-    assert not _reads_stage_timeout(orchestrator_claude)
 
 
 _BOUNDED_NUMERIC_FLAGS = [

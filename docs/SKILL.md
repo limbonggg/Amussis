@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 22 -->
+<!-- amussis-skill-version: 23 -->
 
 # Amussis
 
@@ -44,7 +44,10 @@ After scanning, **always run `amussis next`** — it tells you exactly what to d
 
 The scan will tell you if subjective dimensions need review. Follow its instructions. To trigger a review manually:
 ```bash
-amussis review --run-batches --dry-run   # then follow your agent's review workflow
+amussis review --prepare                # writes query.json + a blind packet
+# review every investigation batch in query.json (parallel batches are fine),
+# write ALL findings to issues.json, then:
+amussis review --import issues.json --scan-after-import
 ```
 
 ### Phase 2: Plan — triage, then shape the queue
@@ -73,7 +76,7 @@ amussis plan triage --complete --strategy "execution plan..."   # strategy 200+ 
 
 Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimension; sense-check must name a cluster or describe the verification); the completion strategy **200+ chars** or the literal `same`. `--complete --attestation "<80+ chars naming a cluster>"` can auto-confirm organize/enrich/sense-check if you skipped their `--confirm` steps. `--stage-prompt <stage>` prints the full prompt for a stage.
 
-For automated triage: `amussis plan triage --run-stages --runner codex` (Codex), `--runner claude` (Claude), or `--runner rovodev` (Rovo Dev). Options: `--only-stages`, `--dry-run`, `--stage-timeout-seconds`.
+Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner.
 
 Then shape the queue. **The plan shapes everything `next` gives you** — `next` is the execution queue, not the full backlog. Don't skip this step.
 
@@ -149,15 +152,12 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 
 ### Reviews
 
-Four paths to get subjective scores:
+The review flow is deterministic; the reviewing agent is yours to choose:
 
-- **Local runner (Codex)**: `amussis review --run-batches --runner codex --parallel --scan-after-import` — automated end-to-end.
-- **Local runner (Claude)**: `amussis review --run-batches --dry-run` → launch Claude subagents on the printed `prompts/batch-N.md` files, each writing `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import` — durable trusted-internal scores.
-- **Local runner (Rovo Dev)**: `amussis review --run-batches --runner rovodev --parallel --scan-after-import` — automated end-to-end via `acli rovodev run` subprocesses.
-- **Cloud/external**: `amussis review --external-start --external-runner claude` → follow session template → `--external-submit`.
-- **Manual path**: `amussis review --run-batches --dry-run` → review each prompt and write its `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import`. A bare `--import merged.json` imports issues only; `--manual-override --attest "..."` applies provisional scores that reset on the next scan.
-
-**Batch output vs import filenames:** Individual batch outputs from subagents must be named `batch-N.raw.txt` (plain text/JSON content, `.raw.txt` extension). The `.json` filenames in `--import merged.json` or `--import findings.json` refer to the final merged import file, not individual batch outputs. Do not name batch outputs with a `.json` extension.
+- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in `query.json`; write ALL findings to one `issues.json` in the documented format.
+- **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
+- **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that reset on the next scan. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
+- **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
 
 **Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
 
@@ -170,14 +170,10 @@ Four paths to get subjective scores:
 
 #### Review output format
 
-Return machine-readable JSON for review imports. For `--external-submit`, include `session` from the generated template:
+Return machine-readable JSON for review imports:
 
 ```json
 {
-  "session": {
-    "id": "<session_id_from_template>",
-    "token": "<session_hmac_from_template>"
-  },
   "assessments": {
     "<dimension_from_query>": 0
   },
@@ -195,17 +191,17 @@ Return machine-readable JSON for review imports. For `--external-submit`, includ
 }
 ```
 
-`findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are auto-applied from trusted internal or cloud session imports. Legacy `--attested-external` remains supported.
+`findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
 
 #### Import paths
 
-- Robust session flow (recommended): `amussis review --external-start --external-runner claude` → use generated prompt/template → run printed `--external-submit` command.
-- Durable scored import (legacy): `amussis review --import findings.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."`
-- Findings-only fallback: `amussis review --import findings.json`
+- Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
+- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the next scan.
+- Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
 
 #### Reviewer agent prompt
 
-Runners that support agent definitions (Cursor, Copilot, Gemini) can create a dedicated reviewer agent. Use this system prompt:
+Create a dedicated, context-isolated reviewer agent per batch. Use this system prompt:
 
 ```
 You are a code quality reviewer. You will be given a codebase path, a set of

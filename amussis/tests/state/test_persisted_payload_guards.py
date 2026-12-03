@@ -83,10 +83,6 @@ from amussis.engine._scoring.state_integration import (
     _carried_forward_checks,
     recompute_stats,
 )
-from amussis.app.runners.triage.stage_validation import (
-    _validate_observe_stage,
-    _validate_reflect_stage,
-)
 from amussis.app.commands.review.importing.cmd import (
     _has_refreshable_scorecard_context,
 )
@@ -2089,55 +2085,6 @@ def test_a_corrupt_ignore_integrity_block_cannot_kill_a_read_only_command() -> N
         "Ignore suppression is 20% (moderate) across 12 issues."
     )
     assert [flag["type"] for flag in compute_risk_flags(state, {})] == []
-
-
-def test_a_corrupt_triage_stage_count_cannot_block_a_confirmation() -> None:
-    """``triage_stages`` is persisted plan data, and the counts were cast raw.
-
-    ``_validate_observe_stage`` compared and divided the value before casting
-    (``None``/``"abc"``/``{}`` raised ``TypeError``), and ``_validate_reflect_stage``
-    did ``int(...)`` (``ValueError``/``OverflowError``). Both run from
-    ``plan triage --confirm <stage>``, so a corrupt count in ``plan.json``
-    stopped the user confirming work they had actually done.
-    """
-    for malformed in (None, "abc", float("nan"), float("inf"), -3, True, {}, []):
-        observe = {
-            "observe": {
-                "issue_count": malformed,
-                "cited_ids": ["a"],
-                "report": "x" * 200,
-            }
-        }
-        assert _validate_observe_stage(stages=observe, triage_input=None) == (True, None), malformed
-
-        reflect = {
-            "reflect": {
-                "issue_count": malformed,
-                "cited_ids": ["a"],
-                "missing_issue_ids": [],
-                "duplicate_issue_ids": [],
-                "report": "x" * 200,
-            }
-        }
-        assert _validate_reflect_stage(reflect) == (True, None), malformed
-
-    assert _validate_observe_stage(
-        stages={
-            "observe": {"issue_count": 30, "cited_ids": ["a"], "report": "x" * 200}
-        },
-        triage_input=None,
-    )[0] is False
-    assert _validate_reflect_stage(
-        {
-            "reflect": {
-                "issue_count": 3,
-                "cited_ids": ["a"],
-                "missing_issue_ids": [],
-                "duplicate_issue_ids": [],
-                "report": "x" * 200,
-            }
-        }
-    )[0] is False
 
 
 def test_a_corrupt_checks_count_cannot_break_the_import_badge_refresh() -> None:

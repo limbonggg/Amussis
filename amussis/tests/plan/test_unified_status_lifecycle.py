@@ -309,67 +309,6 @@ class TestReconcileDataMigration:
         assert state["work_items"]["a"]["status"] == "open"
 
 
-class TestHistoricalFocusGrouping:
-    def test_groups_by_status(self):
-        from amussis.app.commands.review.prompt_sections import (
-            render_historical_focus,
-        )
-
-        batch = {
-            "historical_issue_focus": {
-                "selected_count": 6,
-                "issues": [
-                    {"status": "open", "summary": "open issue 1"},
-                    {"status": "deferred", "summary": "deferred issue 1"},
-                    {"status": "triaged_out", "summary": "triaged out issue 1"},
-                    {"status": "fixed", "summary": "fixed issue 1"},
-                    {"status": "wontfix", "summary": "wontfix issue 1"},
-                    {"status": "open", "summary": "open issue 2"},
-                ],
-            },
-        }
-        text = render_historical_focus(batch)
-        assert "Still open (2):" in text
-        assert "Deferred (1):" in text
-        assert "Triaged out (1):" in text
-        assert "Resolved (2):" in text
-        assert "amussis show review --no-budget" in text
-        assert "amussis show review --status deferred" in text
-
-    def test_empty_when_no_history(self):
-        from amussis.app.commands.review.prompt_sections import (
-            render_historical_focus,
-        )
-
-        assert render_historical_focus({}) == ""
-        assert render_historical_focus({"historical_issue_focus": {"selected_count": 0}}) == ""
-
-
-class TestDimensionDeferralContext:
-    def test_renders_deferral_cycles(self):
-        from amussis.app.commands.review.prompt_sections import (
-            render_dimension_deferral_context,
-        )
-
-        batch = {
-            "subjective_defer_meta": {
-                "naming_quality": {"deferred_cycles": 3},
-            },
-        }
-        text = render_dimension_deferral_context(batch)
-        assert "naming_quality" in text
-        assert "3 scan cycle(s)" in text
-        assert "stale" in text
-
-    def test_empty_when_no_meta(self):
-        from amussis.app.commands.review.prompt_sections import (
-            render_dimension_deferral_context,
-        )
-
-        assert render_dimension_deferral_context({}) == ""
-        assert render_dimension_deferral_context({"subjective_defer_meta": {}}) == ""
-
-
 class TestFullLifecycleRoundtrip:
     def test_skip_unskip_roundtrip_with_state(self):
         """Full lifecycle: skip temporary → state deferred → unskip → need reopen."""

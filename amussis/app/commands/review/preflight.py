@@ -56,42 +56,9 @@ def clear_stale_subjective_entries(
     return cleared
 
 
-def _prepared_query_dimensions() -> set[str] | None:
-    """Return prepared review dimensions from query.json when available."""
-    query_result = load_query_result()
-    if not query_result.ok:
-        if query_result.error_kind in {"query_parse_error", "query_invalid_shape"}:
-            detail = query_result.message or query_result.error_kind
-            print(
-                colorize(
-                    f"  Warning: ignoring invalid query artifact ({detail}).",
-                    "yellow",
-                ),
-                file=sys.stderr,
-            )
-        return None
-    query = query_result.payload or {}
-    if not isinstance(query, dict):
-        return None
-    if query.get("command") != "review" or query.get("mode") != "holistic":
-        return None
-    if not isinstance(query.get("investigation_batches"), list):
-        return None
-    dims = query.get("dimensions")
-    if not isinstance(dims, list):
-        return None
-    resolved = {dim.strip() for dim in dims if isinstance(dim, str) and dim.strip()}
-    return resolved or None
-
-
 def _target_dimensions(args: object) -> set[str] | None:
-    """Resolve review target dimensions from CLI args or prepared query state."""
-    dimensions = parse_dimensions(args)
-    if dimensions is not None:
-        return dimensions
-    if getattr(args, "run_batches", False) or getattr(args, "external_start", False):
-        return _prepared_query_dimensions()
-    return None
+    """Resolve review target dimensions from CLI args."""
+    return parse_dimensions(args)
 
 
 def _blocking_scored_dimensions(

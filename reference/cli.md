@@ -31,7 +31,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
 `plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
-its operations as mode flags (`--prepare`, `--import`, `--run-batches`, ...).
+its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
 path exclusion for this run (persisted operator exclusions also apply),
@@ -74,20 +74,18 @@ when an in-project link was followed to reach the offending entry the refusal
 names that link as `via:`. Retrying unchanged will not clear it — repair the
 state tree, then retry. Workflow-gate `3`s are the retryable kind.
 
-`127` is not a CLI exit code: it is a per-batch runner-status sentinel. The
-review batch runner reports it (`RunnerStatus.LAUNCH_FAILED`) when it cannot
-spawn the runner binary (`OSError` on `Popen`), and the failure report then
-prints install guidance; `review` itself exits `1`, because that sentinel is
-converted to a command error before it can reach the process exit. Read `127`
-in runner output as "install the runner", and do not branch on it as a CLI
-code: no `amussis` invocation exits with it.
+`127` is not a CLI exit code, and neither is `124`: those numbers are the
+shell's conventions for "command not found" and "timed out". A review follow-up scan
+that cannot start or times out is a failure like any other and exits `1`;
+never branch on `127` after an `amussis` invocation, because none exits with
+it.
 
-Child processes never propagate: `review --run-batches --scan-after-import`
-(and its siblings `--import-run` and `--external-submit`) runs a follow-up
-scan as a child process and, if that child fails, exits `1`. The child's own
-code stays out of this taxonomy — it is carried on the error's
-`details.child_exit_code` and printed in the message — so a crashed follow-up
-scan surfaces as `1`, not as the child's code.
+Child processes never propagate: `review --import issues.json
+--scan-after-import` runs a follow-up scan as a child process and, if that
+child fails, exits `1`. The child's own code stays out of this taxonomy — it
+is carried on the error's `details.child_exit_code` and printed in the
+message — so a crashed follow-up scan surfaces as `1`, not as the child's
+code.
 
 `plan resolve` uses `3` for every gate refusal — triage not complete, no scan
 this cycle, cluster guard, protected review item — so a script can branch on

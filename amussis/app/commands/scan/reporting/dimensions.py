@@ -200,7 +200,7 @@ def _stale_subjective_followup(stale_keys: list[str], *, has_open: bool) -> str:
     dims_arg = ",".join(safe_display(key) for key in stale_keys)
     return (
         f"  {count} stale subjective dimension{'s' if count != 1 else ''}"
-        f" — run `amussis review --prepare --dimensions {dims_arg}` then follow your runner's review workflow"
+        f" — run `amussis review --prepare --dimensions {dims_arg}`, review the batches, then `amussis review --import issues.json`"
     )
 
 

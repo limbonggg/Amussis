@@ -426,7 +426,7 @@ def test_reason_line_renders_canonical_provenance_unchanged(capsys):
     assert lines[1] == (
         "  Reason: external imports cannot self-attest trust "
         "(unsupported provenance kind: something_else); "
-        "run review --run-batches to apply assessments automatically"
+        "apply assessments via an attested external import (--attested-external)"
     )
     assert policy.mode == "issues_only"
     assert policy.trusted is False
@@ -450,8 +450,8 @@ def test_reason_line_sanitizes_payload_provenance_kind(capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[1] == (
         f"  Reason: external imports cannot self-attest trust (unsupported "
-        f"provenance kind: {_CLEAN}); run review --run-batches to apply "
-        "assessments automatically"
+        f"provenance kind: {_CLEAN}); apply assessments via an attested "
+        "external import (--attested-external)"
     )
     _assert_no_injected_control(lines[1])
 
@@ -462,14 +462,14 @@ def test_trusted_internal_notice_sanitizes_reason_suffix(capsys):
         "assessment_count": 2,
         "trusted": True,
         "mode": "trusted_internal",
-        "reason": "trusted internal run-batches import",
+        "reason": "trusted internal import (blind packet provenance)",
     }
     print_assessment_policy_notice(
         policy, import_file="issues.json", colorize_fn=_colorize
     )
     assert capsys.readouterr().out.splitlines() == [
         "  Assessment updates applied: 2 dimension(s) "
-        "(trusted internal run-batches import)."
+        "(trusted internal import (blind packet provenance))."
     ]
 
     hostile_policy = {**policy, "reason": _HOSTILE}

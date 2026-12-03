@@ -8,7 +8,6 @@ import pytest
 
 from amussis.intelligence.review.batch.core_normalize import normalize_batch_result
 from amussis.intelligence.review.batch.merge import merge_batch_results
-from amussis.app.commands.review.batch.prompt_template import render_batch_prompt
 from amussis.intelligence.review.batch.scoring import (
     DimensionMergeScorer,
     ScoreInputs,
@@ -92,27 +91,6 @@ def test_merge_keeps_scores_without_issues():
         ]
     )
     assert merged["assessments"]["mid_level_elegance"] == 88.0
-
-
-def test_batch_prompt_requires_score_and_issue_consistency():
-    prompt = render_batch_prompt(
-        repo_root=Path("/repo"),
-        packet_path=Path("/repo/.amussis/review_packets/p.json"),
-        batch_index=0,
-        batch={
-            "name": "high_level_elegance",
-            "dimensions": ["high_level_elegance"],
-            "why": "test",
-        },
-    )
-    assert "Explore the codebase freely" in prompt
-    assert "blind packet's `system_prompt`" in prompt
-    assert (
-        "every assessed dimension scoring below 85.0 must include at least one "
-        "concrete defect"
-    ) in prompt
-    assert "never invent an issue to satisfy the gate" in prompt
-    assert "Evaluate ONLY listed files and ONLY listed dimensions" not in prompt
 
 
 def test_dimension_merge_scorer_uses_floor_aware_blend():

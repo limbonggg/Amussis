@@ -84,20 +84,19 @@ def _fixture(
     return runtime
 
 
-@pytest.mark.parametrize("mode", ["prepare", "run_batches", "external_start"])
+@pytest.mark.parametrize("mode", ["prepare", "import"])
 def test_configured_target_keeps_stale_assessment_runnable(tmp_path, monkeypatch, mode):
     runtime = _fixture(tmp_path, monkeypatch)
     before_config = deepcopy(runtime.config)
-    selected = Mock()
-    monkeypatch.setattr(review_cmd, "do_" + mode, selected)
-    args = SimpleNamespace(
-        dimensions=DIMENSION,
-        force_review_rerun=False,
-        run_batches=mode == "run_batches",
-        external_start=mode == "external_start",
+    selected = Mock(return_value=None)
+    monkeypatch.setattr(
+        review_cmd, "do_import" if mode == "import" else "do_prepare", selected
     )
-    opts = review_cmd.ReviewOptions(
-        run_batches=args.run_batches, external_start=args.external_start
+    args = SimpleNamespace(dimensions=DIMENSION, force_review_rerun=False)
+    opts = (
+        review_cmd.ReviewOptions(import_file="issues.json")
+        if mode == "import"
+        else review_cmd.ReviewOptions()
     )
     review_cmd._run_review_mode(
         args,
@@ -118,16 +117,11 @@ def test_default_and_explicit_default_keep_their_backlog_gate(
 ):
     runtime = _fixture(tmp_path, monkeypatch, target=target)
     before = deepcopy(runtime.state)
-    args = SimpleNamespace(
-        dimensions=DIMENSION,
-        force_review_rerun=False,
-        run_batches=True,
-        external_start=False,
-    )
+    args = SimpleNamespace(dimensions=DIMENSION, force_review_rerun=False)
     with pytest.raises(CommandError, match="objective: 1"):
         review_cmd._run_review_mode(
             args,
-            opts=review_cmd.ReviewOptions(run_batches=True),
+            opts=review_cmd.ReviewOptions(),
             runtime=runtime,
             state=runtime.state,
             lang=None,
@@ -153,18 +147,13 @@ def test_configured_target_preserves_genuine_prerequisite_gates(
     plan = json.loads(path.read_text())
     plan["refresh_state"]["lifecycle_phase"] = phase
     path.write_text(json.dumps(plan))
-    monkeypatch.setattr(review_cmd, "do_run_batches", Mock())
+    monkeypatch.setattr(review_cmd, "do_prepare", Mock())
     before = deepcopy(runtime.state)
-    args = SimpleNamespace(
-        dimensions=DIMENSION,
-        force_review_rerun=False,
-        run_batches=True,
-        external_start=False,
-    )
+    args = SimpleNamespace(dimensions=DIMENSION, force_review_rerun=False)
     with pytest.raises(CommandError):
         review_cmd._run_review_mode(
             args,
-            opts=review_cmd.ReviewOptions(run_batches=True),
+            opts=review_cmd.ReviewOptions(),
             runtime=runtime,
             state=runtime.state,
             lang=None,
@@ -182,16 +171,11 @@ def test_configured_public_planning_phase_keeps_parked_objective_policy(
     plan["refresh_state"]["lifecycle_phase"] = "plan"
     path.write_text(json.dumps(plan))
     selected = Mock()
-    monkeypatch.setattr(review_cmd, "do_run_batches", selected)
-    args = SimpleNamespace(
-        dimensions=DIMENSION,
-        force_review_rerun=False,
-        run_batches=True,
-        external_start=False,
-    )
+    monkeypatch.setattr(review_cmd, "do_prepare", selected)
+    args = SimpleNamespace(dimensions=DIMENSION, force_review_rerun=False)
     review_cmd._run_review_mode(
         args,
-        opts=review_cmd.ReviewOptions(run_batches=True),
+        opts=review_cmd.ReviewOptions(),
         runtime=runtime,
         state=runtime.state,
         lang=None,

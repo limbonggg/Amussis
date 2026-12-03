@@ -5,8 +5,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from amussis.app.commands.review.runner_process_impl.types import FollowupScanDeps
-from amussis.app.commands.runner.codex_batch import run_followup_scan
+from amussis.app.commands.review.followup_scan import FollowupScanDeps
+from amussis.app.commands.review.followup_scan import run_followup_scan
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.state import empty_state, save_state

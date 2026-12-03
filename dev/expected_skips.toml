@@ -533,46 +533,9 @@ reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a 
 # --- windows-shebang ---
 
 [[skip]]
-nodeid = "amussis.tests.commands.plan.test_triage_split_modules_direct.test_orchestrator_pipeline_cli_helper_propagates_state"
-platform = "win32"
-reason = "the test runs a #!/bin/sh script directly; Windows cannot (WinError 193) and has no exec bit."
-
-[[skip]]
 nodeid = "amussis.tests.security.test_exit_codes_end_to_end.test_exit_130_sigint"
 platform = "win32"
 reason = "the test delivers SIGINT to a process group with os.killpg and holds an flock; neither exists on Windows."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_interrupt_terminates_the_live_runners_of_a_parallel_batch"
-platform = "win32"
-reason = "the test interrupts a batch worker and asserts os.killpg reaps its process group; Windows has no process groups."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_interrupt_terminates_the_live_runner_of_a_serial_batch"
-platform = "win32"
-reason = "the test interrupts a batch worker and asserts os.killpg reaps its process group; Windows has no process groups."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_runner_registry_is_lock_safe_under_concurrent_batches"
-platform = "win32"
-reason = "the test spawns process-group children to exercise the interrupt registry; Windows has no process groups."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_sigint_returns_promptly_while_a_batch_worker_runs"
-platform = "win32"
-reason = "the test delivers SIGINT to a process group with os.killpg; Windows has no process groups."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_runner_timeout_kills_the_wrappers_grandchild_end_to_end"
-platform = "win32"
-reason = "the test asserts os.killpg reaps a grandchild in the runner's process group; Windows has no process groups."
-
-[[skip]]
-nodeid = "amussis.tests.review.test_runner_interrupt_and_process_group.test_terminate_process_kills_grandchild_in_runner_group"
-platform = "win32"
-reason = "the test asserts os.killpg reaps a grandchild in the runner's process group; Windows has no process groups."
-
-# --- windows-platform-limits ---
 
 [[skip]]
 nodeid = "amussis.tests.commands.test_echo_issue_text_status_scan.test_stale_exclude_summary_sanitizes_hostile_directory"
@@ -698,5 +661,9 @@ format = "{collected} collected / {executed} executed / {skipped} skipped @ {ins
 # number here rather than raising the floor above what the host can produce.
 # Below the floor the gate fails: deselecting the tests that pass while leaving
 # the skips alone would otherwise keep every entry matched and the gate green.
-min_collected_core = 8656
-min_collected_full = 8659
+# Lowered by 647 (the removed external-runner layer's tests, net of the
+# mixed files restored and trimmed) from 8656/8659, preserving the same slack
+# the floors had against this host's collection (HEAD: 12636 collected;
+# current tree: 11989).
+min_collected_core = 8009
+min_collected_full = 8012

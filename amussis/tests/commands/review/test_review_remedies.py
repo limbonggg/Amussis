@@ -95,19 +95,18 @@ def test_scan_badge_hint_keeps_scan_flags(monkeypatch, capsys, tmp_path) -> None
     assert "move: --badge-path <path>" in out
 
 
-def test_missing_dimensions_command_uses_a_mode_that_imports() -> None:
+def test_missing_dimensions_command_prepares_a_rerun() -> None:
     command = scope.missing_dimensions_command(
         missing_dims=["low_level_elegance"],
         scan_path="src",
     )
 
     assert command == (
-        "amussis review --run-batches --scan-after-import "
+        "amussis review --prepare "
         "--path src --dimensions low_level_elegance"
     )
     parsed = create_parser().parse_args(command.split()[1:])
-    assert parsed.run_batches is True
-    assert parsed.scan_after_import is True
+    assert parsed.prepare is True
     assert parsed.dimensions == "low_level_elegance"
     assert parsed.path == "src"
 

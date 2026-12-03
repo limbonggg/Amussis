@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.app.commands.review.batch.execution_results import enforce_import_coverage
 from amussis.intelligence.review.batch.scope import (
+    enforce_trusted_import_coverage_gate,
     print_import_dimension_coverage_notice,
 )
 from amussis.base.exception_sets import UsageError
@@ -18,9 +18,9 @@ def _coverage(assessed: list[str], selected: list[str], *, allow_partial=False):
         scan_path="src",
         colorize_fn=lambda text, _tone: text,
     )
-    enforce_import_coverage(
-        missing_after_import=missing,
-        packet_dimensions=selected,
+    enforce_trusted_import_coverage_gate(
+        missing_dims=missing,
+        selected_dims=selected,
         allow_partial=allow_partial,
         scan_path="src",
         colorize_fn=lambda text, _tone: text,

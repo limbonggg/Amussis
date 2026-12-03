@@ -5,7 +5,7 @@ The skill document (``docs/SKILL.md``) documents
 closing step of the review loop. Previously the plain-import branch in
 ``_run_review_mode`` dropped the flag silently: the import ran, no scan
 re-entered, and the command exited 0 as if the promised rescan had happened.
-The ``--import-run`` and ``--external-submit`` paths never had this hole —
+Imports always pin the follow-up scan to the state file they imported into —
 they call the shared ``run_followup_scan`` — so these tests pin the repaired
 parity contract on the plain-import branch.
 
@@ -51,10 +51,10 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.review import cmd as cmd_mod
-from amussis.app.commands.review.batch.orchestrator import (
+from amussis.app.commands.review.followup_scan import (
     FOLLOWUP_SCAN_TIMEOUT_SECONDS,
 )
-from amussis.app.commands.runner.codex_batch import FollowupScanDeps
+from amussis.app.commands.review.followup_scan import FollowupScanDeps
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.cli import create_parser
 

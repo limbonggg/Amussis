@@ -71,7 +71,7 @@ examples:
   amussis show src/components/Modal.tsx
   amussis plan resolve "unused::src/foo.tsx::React" \\
     --note "removed import" --attest "I have actually ..."
-  amussis review --run-batches --parallel --scan-after-import
+  amussis review --import issues.json --scan-after-import
 """
 
 

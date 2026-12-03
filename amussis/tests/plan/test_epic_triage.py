@@ -487,7 +487,7 @@ class TestBuildTriageStageItems:
         assert items[0]["id"] == "triage::strategize"
         assert (
             items[0]["primary_command"]
-            == "amussis plan triage --run-stages --runner codex --only-stages strategize"
+            == "amussis plan triage --stage-prompt strategize"
         )
 
     def test_counts_issues(self):

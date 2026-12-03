@@ -54,7 +54,8 @@ def require_batches(
         )
     print(
         colorize_fn(
-            "  Happy path: `amussis review --prepare` then follow your runner's review workflow.",
+            "  Happy path: `amussis review --prepare`, review the batches, then "
+            "`amussis review --import issues.json`.",
             "dim",
         ),
         file=sys.stderr,
@@ -196,11 +197,10 @@ def selected_batch_dimensions(
 def scored_dimensions_for_lang(lang_name: str) -> list[str]:
     """Return the dimensions one language scores, in payload order.
 
-    This is the batch layer's live source: ``orchestrator`` (the run-batches
-    door and the run re-import) and ``execution_phases`` import this name from
-    here, so the delegation to the canonical accessor in
+    This is the batch layer's live source of the scored set: the prepare and
+    import doors delegate here, so the delegation to the canonical accessor in
     ``dimensions/data.py`` is what keeps their whitelist identical to the
-    prepare/import doors'. One definition of the scored set, no drift.
+    other doors'. One definition of the scored set, no drift.
     """
     return _canonical_scored_dimensions_for_lang(lang_name)
 
@@ -230,9 +230,8 @@ def ensure_packet_dimensions_scored(
     remains as defence for callers that have not filtered.
 
     The failure class is :class:`PacketValidationError` (exit 2): a stale
-    packet is an input problem — regenerate it (``--prepare``) or skip the
-    stale batches (``--only-batches``) — the same class as the other packet
-    shape checks in this module and in ``do_import_run``.
+    packet is an input problem — regenerate it (``--prepare``) — the same
+    class as the other packet shape checks in this module.
     """
     if allow_partial:
         return
@@ -347,12 +346,12 @@ def missing_scored_dimensions(
 def missing_dimensions_command(*, missing_dims: list[str], scan_path: str) -> str:
     """Return rerun command for missing subjective dimensions.
 
-    ``--prepare`` only writes the packet, so pairing it with
-    ``--scan-after-import`` promised an import and a scan that mode never
-    performs. ``--run-batches`` is the mode that actually runs the missing
-    batches, imports their assessments, and honours the follow-up scan.
+    ``--prepare`` writes the packet for the listed dimensions only, so a
+    rerun re-prepares exactly the missing scope; importing the reviewed
+    findings for that packet (``--import ... --scan-after-import``) then
+    honours the follow-up scan.
     """
-    base = "amussis review --run-batches --scan-after-import"
+    base = "amussis review --prepare"
     if scan_path and scan_path != ".":
         base += f" --path {shlex.quote(scan_path)}"
     if missing_dims:

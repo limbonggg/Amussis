@@ -139,28 +139,17 @@ def _attach_plan_deferral_context(
             batch["subjective_defer_meta"] = batch_defer
 
 
-def build_run_batches_next_command(context: ReviewPacketContext) -> str:
-    """Return the canonical next command for local batch-based review."""
+def build_import_next_command(context: ReviewPacketContext) -> str:
+    """Return the canonical next command for importing reviewed findings."""
     parts: list[str] = [
         "amussis",
         "review",
-        "--run-batches",
-        "--runner",
-        "codex",
-        "--parallel",
+        "--import",
+        "issues.json",
         "--scan-after-import",
     ]
     if context.state_path is not None:
         parts.extend(["--state", str(context.state_path)])
-    if context.dimensions:
-        parts.extend(["--dimensions", ",".join(context.dimensions)])
-    if not context.retrospective:
-        parts.append("--no-retrospective")
-    else:
-        if context.retrospective_max_issues != 30:
-            parts.extend(["--retrospective-max-issues", str(context.retrospective_max_issues)])
-        if context.retrospective_max_batch_items != 20:
-            parts.extend(["--retrospective-max-batch-items", str(context.retrospective_max_batch_items)])
     return " ".join(parts)
 
 
@@ -182,23 +171,6 @@ def prepared_packet_contract(
         "config_hash": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
     }
 
-
-def build_external_submit_next_command(context: ReviewPacketContext) -> str:
-    """Return the canonical next command for external-session submit."""
-    parts: list[str] = [
-        "amussis",
-        "review",
-        "--external-submit",
-        "--session-id",
-        "<id>",
-        "--import",
-        "<file>",
-    ]
-    if context.state_path is not None:
-        parts.extend(["--state", str(context.state_path)])
-    if not context.retrospective:
-        parts.append("--no-retrospective")
-    return " ".join(parts)
 
 
 def require_non_empty_packet(packet: dict[str, Any], *, path: Path) -> int:
@@ -244,11 +216,10 @@ def build_review_packet_payload(
 
 __all__ = [
     "ReviewPacketContext",
-    "build_external_submit_next_command",
     "build_holistic_packet",
     "prepared_packet_contract",
     "build_review_packet_payload",
-    "build_run_batches_next_command",
+    "build_import_next_command",
     "require_non_empty_packet",
     "resolve_review_packet_context",
 ]

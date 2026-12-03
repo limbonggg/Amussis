@@ -248,12 +248,6 @@ def _print_issues_only_policy_notice(
     )
     print(
         colorize_fn(
-            "  Happy path: use `amussis review --run-batches --parallel --scan-after-import`.",
-            "dim",
-        )
-    )
-    print(
-        colorize_fn(
             "  If you intentionally want manual assessment import, rerun with "
             f"`amussis review --import {import_file} --manual-override --attest \"<why this is justified>\"`.",
             "dim",

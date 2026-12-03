@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import amussis.app.runners.triage.stage_prompts_instruction_blocks as prompts_instructions_mod
-import amussis.app.runners.triage.stage_prompts_observe as prompts_observe_mod
-import amussis.app.runners.triage.stage_prompts_sense as prompts_sense_mod
-import amussis.app.runners.triage.stage_prompts_validation as prompts_validation_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts_instruction_blocks as prompts_instructions_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts_observe as prompts_observe_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts_sense as prompts_sense_mod
+import amussis.app.commands.plan.triage.prompts.stage_prompts_validation as prompts_validation_mod
 import amussis.app.commands.plan.triage.stages.enrich as stage_flow_enrich_mod
 import amussis.app.commands.plan.triage.stages.sense_check as stage_flow_sense_mod
 from amussis.base.exception_sets import PlanGateBlockedError
