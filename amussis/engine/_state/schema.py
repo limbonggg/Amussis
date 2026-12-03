@@ -466,9 +466,17 @@ def _normalize_work_item(
     """Apply the per-item field defaults and repairs to one work item in place."""
     issue.setdefault("id", issue_id)
     issue.setdefault("detector", "unknown")
+    if not isinstance(issue["detector"], str) or not issue["detector"]:
+        issue["detector"] = "unknown"
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "detector"))
     _apply_work_item_semantics(issue, issue_id, report)
 
     issue.setdefault("file", "")
+    if not isinstance(issue["file"], str):
+        issue["file"] = ""
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "file"))
     issue.setdefault("tier", 3)
     issue.setdefault("confidence", "low")
     issue.setdefault("summary", "")
@@ -483,6 +491,10 @@ def _normalize_work_item(
     if report is not None and raw_status is not None and raw_status != issue["status"]:
         report.fields_fixed.append((str(issue_id), "status"))
     issue.setdefault("note", None)
+    if issue["note"] is not None and not isinstance(issue["note"], str):
+        issue["note"] = None
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "note"))
     issue.setdefault("first_seen", state.get("created") or utc_now())
     issue.setdefault("last_seen", issue["first_seen"])
     issue.setdefault("resolved_at", None)
@@ -605,6 +617,14 @@ def validate_work_item(issue_id: str, issue: object) -> list[str]:
     tier = issue.get("tier")
     if not isinstance(tier, int) or isinstance(tier, bool) or tier < 1 or tier > 4:
         problems.append("invalid tier")
+    note = issue.get("note")
+    if note is not None and not isinstance(note, str):
+        problems.append("invalid note")
+    detector = issue.get("detector")
+    if not isinstance(detector, str) or not detector:
+        problems.append("invalid detector")
+    if not isinstance(issue.get("file"), str):
+        problems.append("invalid file")
     reopen_count = issue.get("reopen_count")
     if not isinstance(reopen_count, int) or reopen_count < 0:
         problems.append("invalid reopen_count")

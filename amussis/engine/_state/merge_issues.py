@@ -6,7 +6,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.engine._state.filtering import (
     issue_suppression_fingerprint,
@@ -38,19 +38,19 @@ def find_suspect_detectors(
     for issue in existing.values():
         if issue["status"] != "open":
             continue
-        detector = issue.get("detector", "unknown")
+        detector = coerce_text(issue.get("detector")) or "unknown"
         previous_open_by_detector[detector] = (
             previous_open_by_detector.get(detector, 0) + 1
         )
 
     suspect: set[str] = {
-        str(issue.get("detector", "unknown"))
+        coerce_text(issue.get("detector")) or "unknown"
         for issue in existing.values()
         if isinstance(issue, dict) and is_import_only_issue(issue)
     }
 
     if ran_detectors is not None:
-        existing_detectors = {issue.get("detector", "unknown") for issue in existing.values()}
+        existing_detectors = {coerce_text(issue.get("detector")) or "unknown" for issue in existing.values()}
         reported_detectors = {
             detector for detector, count in current_by_detector.items() if count > 0
         }
@@ -237,7 +237,7 @@ def _backfill_resolution_kinds(existing: dict) -> None:
 def _backfill_auto_resolution_kind(previous: dict) -> None:
     if previous.get("resolution_kind") is not None:
         return
-    note = previous.get("note") or ""
+    note = coerce_text(previous.get("note"))
     for fragment, kind in _RESOLUTION_KIND_BY_NOTE:
         if fragment in note:
             previous["resolution_kind"] = kind
@@ -281,7 +281,7 @@ def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[st
             continue
         if previous.get("resolution_kind") != "scan_excluded":
             continue
-        if not any(matches_exclusion(previous["file"], ex) for ex in attested_excludes):
+        if not any(matches_exclusion(coerce_text(previous.get("file")), ex) for ex in attested_excludes):
             continue
         previous["resolution_kind"] = "excluded"
         previous["note"] = "Auto-resolved: file excluded from scan scope"
@@ -350,6 +350,10 @@ def verify_disappeared(
             skipped_other_lang += 1
             continue
 
+        previous_file = coerce_text(previous.get("file"))
+        detector_text = coerce_text(previous.get("detector"))
+        detector_key = detector_text or "unknown"
+
         # Operator disposition outranks everything for mechanical records: an
         # excluded file is out of scan scope, so its finding's lifecycle
         # belongs to the exclusion narrative — ``scan_excluded`` (strict still
@@ -366,10 +370,10 @@ def verify_disappeared(
             previous_status == "open"
             and not is_import_only_issue(previous)
             and exclude
-            and any(matches_exclusion(previous["file"], ex) for ex in exclude)
+            and any(matches_exclusion(previous_file, ex) for ex in exclude)
         ):
             attested = any(
-                matches_exclusion(previous["file"], ex)
+                matches_exclusion(previous_file, ex)
                 for ex in attested_excludes
             )
             previous["status"] = "auto_resolved"
@@ -381,7 +385,7 @@ def verify_disappeared(
                 else "Auto-resolved: file excluded from scan scope "
                 "(scan-time exclude, not attested)"
             )
-            resolved_detectors.add(previous.get("detector", "unknown"))
+            resolved_detectors.add(detector_key)
             resolved += 1
             continue
 
@@ -412,7 +416,7 @@ def verify_disappeared(
             and project_root
             and not (import_merge and is_import_only_issue(previous))
         ):
-            early_file_path = previous.get("file", "")
+            early_file_path = previous_file
             if (
                 early_file_path
                 and early_file_path != "."
@@ -424,24 +428,24 @@ def verify_disappeared(
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "file_deleted"
                 previous["note"] = "Auto-resolved: source file no longer exists"
-                resolved_detectors.add(previous.get("detector", "unknown"))
+                resolved_detectors.add(detector_key)
                 resolved += 1
                 continue
 
-        if previous.get("detector", "unknown") in suspect_detectors:
+        if detector_key in suspect_detectors:
             continue
 
         if previous_status != "open" and (
             confirmed_detectors is None
-            or previous.get("detector", "unknown") not in confirmed_detectors
+            or detector_key not in confirmed_detectors
         ):
             continue
 
         if scan_path and scan_path != ".":
             prefix = scan_path.rstrip("/") + "/"
             if (
-                not previous["file"].startswith(prefix)
-                and previous["file"] != scan_path
+                not previous_file.startswith(prefix)
+                and previous_file != scan_path
             ):
                 if previous_status != "open":
                     scope_note = f"Still absent in current scan scope ({scan_path})"
@@ -451,7 +455,7 @@ def verify_disappeared(
                         note=scope_note,
                         scan_path=scan_path,
                     ):
-                        resolved_detectors.add(previous.get("detector", "unknown"))
+                        resolved_detectors.add(detector_key)
                         resolved_out_of_scope += 1
                 continue
 
@@ -459,10 +463,10 @@ def verify_disappeared(
         # exclusion guard here, after the narrowed-scope branch has had its
         # chance to attest ``scan_out_of_scope``. An excluded file must never
         # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
-        if exclude and any(matches_exclusion(previous["file"], ex) for ex in exclude):
+        if exclude and any(matches_exclusion(previous_file, ex) for ex in exclude):
             if previous_status == "open":
                 attested = any(
-                    matches_exclusion(previous["file"], ex)
+                    matches_exclusion(previous_file, ex)
                     for ex in attested_excludes
                 )
                 previous["status"] = "auto_resolved"
@@ -474,13 +478,13 @@ def verify_disappeared(
                     else "Auto-resolved: file excluded from scan scope "
                     "(scan-time exclude, not attested)"
                 )
-                resolved_detectors.add(previous.get("detector", "unknown"))
+                resolved_detectors.add(detector_key)
                 resolved += 1
             continue
 
         if previous_status == "open":
-            file_path = previous.get("file", "")
-            detector = previous.get("detector", "")
+            file_path = previous_file
+            detector = detector_text
             if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
                 previous["status"] = "auto_resolved"
                 previous["resolved_at"] = now
@@ -510,7 +514,7 @@ def verify_disappeared(
             note=verification_note,
             attestation_text="Absent from detector output in latest scan",
         ):
-            resolved_detectors.add(previous.get("detector", "unknown"))
+            resolved_detectors.add(detector_key)
             resolved += 1
 
     return resolved, skipped_other_lang, resolved_out_of_scope, resolved_detectors
@@ -569,7 +573,12 @@ def upsert_issues(
 
     for issue in current_issues:
         issue_id = issue["id"]
-        detector = issue.get("detector", "unknown")
+        detector = coerce_text(issue.get("detector")) or "unknown"
+        issue["detector"] = detector
+        if not isinstance(issue.get("file"), str):
+            issue["file"] = ""
+        if issue.get("note") is not None and not isinstance(issue["note"], str):
+            issue["note"] = None
         current_ids.add(issue_id)
         by_detector[detector] = by_detector.get(detector, 0) + 1
         matched_ignore = matched_ignore_pattern(
