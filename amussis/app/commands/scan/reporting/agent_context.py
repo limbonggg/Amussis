@@ -13,7 +13,6 @@ from amussis.engine._scoring.results.core import compute_health_breakdown
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
 from amussis.base.output.user_message import print_user_message
 from amussis.base import registry as registry_mod
-from amussis.app import skill_docs as skill_docs_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import (
@@ -409,25 +408,4 @@ def _print_living_plan_notice(plan_snapshot: dict[str, object]) -> None:
     print("Use `amussis plan` to view and update it.\n")
 
 
-def auto_update_skill() -> None:
-    """Warn if skill document is outdated. Does not auto-update.
-
-    Called unconditionally from the scan workflow — not gated on scores.
-    Checks per-project first, then global installs.
-    """
-    if not is_agent_environment():
-        return
-
-    warning = skill_docs_mod.check_skill_version()
-    if warning:
-        print(warning)
-        return
-
-    if not skill_docs_mod.find_installed_skill() and not skill_docs_mod.find_any_global_install():
-        print(
-            "No skill document found. Install globally for better workflow guidance: "
-            "amussis setup"
-        )
-
-
-__all__ = ["is_agent_environment", "print_llm_summary", "auto_update_skill"]
+__all__ = ["is_agent_environment", "print_llm_summary"]

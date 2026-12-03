@@ -122,7 +122,6 @@ def _silence_reporting(monkeypatch: pytest.MonkeyPatch) -> None:
         "show_dimension_deltas",
         "write_query",
         "print_llm_summary",
-        "auto_update_skill",
         "_print_plan_workflow_nudge",
     ):
         monkeypatch.setattr(scan_cmd_mod, name, lambda *args, **kwargs: None)

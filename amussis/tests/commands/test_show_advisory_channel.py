@@ -37,7 +37,6 @@ def _patch_common(monkeypatch, state):
     )
     monkeypatch.setattr(show_cmd_mod, "compute_narrative", lambda *a, **k: {})
     monkeypatch.setattr(show_cmd_mod, "resolve_lang", lambda _args: None)
-    monkeypatch.setattr(show_cmd_mod, "check_skill_version", lambda: None)
     monkeypatch.setattr(show_cmd_mod, "check_config_staleness", lambda _config: None)
     monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
     monkeypatch.setattr(

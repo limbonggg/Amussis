@@ -32,10 +32,7 @@ from amussis.app.commands.scan.orchestrator import ScanOrchestrator
 from amussis.app.commands.scan.plan_nudge import (
     print_plan_workflow_nudge as _print_plan_workflow_nudge_impl,
 )
-from amussis.app.commands.scan.reporting.agent_context import (
-    auto_update_skill,
-    print_llm_summary,
-)
+from amussis.app.commands.scan.reporting.agent_context import print_llm_summary
 from amussis.app.commands.scan.reporting.dimensions import (
     show_dimension_deltas,
     show_score_model_breakdown,
@@ -484,7 +481,6 @@ def cmd_scan(args: argparse.Namespace) -> None:
 
     badge_path, badge_result = emit_scorecard_badge(args, runtime.config, runtime.state)
     print_llm_summary(runtime.state, badge_path, narrative, merge.diff)
-    auto_update_skill()
     _raise_if_scan_degraded(runtime)
     enforce_explicit_badge_request(args, runtime.config, badge_result)
 

@@ -330,7 +330,7 @@ def _penalized_integrity_notice_lines(
         ("dim", BLIND_PACKET_POINTER),
         (
             "dim",
-            "See docs/CLAUDE.md or docs/HERMES.md for the full blind-review workflow.",
+            "See docs/SKILL.md for the full blind-review workflow.",
         ),
         ("dim", f"Rerun now: {command}"),
     ]

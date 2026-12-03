@@ -9,7 +9,6 @@ from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.app.skill_docs import check_skill_version
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.emit import emit_document, emit_warning
 from amussis.base.tooling import check_config_staleness
@@ -51,9 +50,6 @@ def _render_next(args: argparse.Namespace) -> None:
     config = runtime.config
     require_issue_inventory(state)
 
-    skill_warning = check_skill_version()
-    if skill_warning:
-        emit_warning(skill_warning)
     config_warning = check_config_staleness(config)
     if config_warning:
         emit_warning(config_warning)

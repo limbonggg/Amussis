@@ -423,9 +423,7 @@ def main() -> None:
         with runtime_scope() as runtime:
             explicit_state = getattr(args, "state", None)
             pre_anchor_root = get_project_root()
-            uses_shared_runtime = args.command not in {"setup", "update-skill"}
-            if uses_shared_runtime:
-                refuse_untrusted_state_top_level(pre_anchor_root)
+            refuse_untrusted_state_top_level(pre_anchor_root)
             explicit_state_file: Path | None = None
             if explicit_state:
                 explicit_state_file = resolve_state_path(explicit_state)
@@ -455,29 +453,23 @@ def main() -> None:
                             ),
                         )
                     runtime.plan_file = plan_path_for_state(selected_state_file)
-            if uses_shared_runtime:
-                refuse_nested_state_entries(pre_anchor_root)
+            refuse_nested_state_entries(pre_anchor_root)
             inferred = _project_root_from_state_path(explicit_state_file)
             if inferred is not None:
                 runtime.project_root = inferred
             _warn_if_running_installed_package_from_checkout()
 
-            if not uses_shared_runtime:
-                handler = _resolve_handler(args.command)
-                handler_started = True
-                handler(args)
-            else:
-                if inferred is not None and inferred != pre_anchor_root:
-                    _refuse_untrusted_state_dir(inferred)
-                _resolve_default_path(args)
-                _load_shared_runtime(args)
-                handler = _resolve_handler(args.command)
-                handler_started = True
-                if args.command == "scan":
-                    with tool_hash_memo_scope():
-                        handler(args)
-                else:
+            if inferred is not None and inferred != pre_anchor_root:
+                _refuse_untrusted_state_dir(inferred)
+            _resolve_default_path(args)
+            _load_shared_runtime(args)
+            handler = _resolve_handler(args.command)
+            handler_started = True
+            if args.command == "scan":
+                with tool_hash_memo_scope():
                     handler(args)
+            else:
+                handler(args)
     except CommandError as exc:
         if _wants_error_document(args, handler_started=handler_started):
             emit_document(_command_error_document(exc))

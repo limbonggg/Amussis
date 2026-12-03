@@ -117,5 +117,15 @@ subjective quality, then works through a persistent, prioritized fix queue.
   CI profile for full-codebase health gates.
 - A documented CLI contract: stable exit codes, payload-only stdout, and
   diagnostics on stderr.
-- Human reference documentation for the CLI, trust model, CI usage, and agent
-  interfaces, alongside the bundled agent skill.
+- Human reference documentation for the CLI, trust model, and CI usage, and a
+  self-sufficient agent skill document (`docs/SKILL.md`) any harness can load
+  directly.
+
+### Removed
+
+- The `setup` and `update-skill` commands, the 12 per-interface skill
+  overlays (`docs/AMP.md` through `docs/WINDSURF.md`), and
+  `reference/agents.md`. Agent harnesses load skills natively now, so
+  `docs/SKILL.md` is the single skill document an agent consumes directly —
+  read or copy it into the harness's skills directory; Amussis ships the
+  document, not install machinery.

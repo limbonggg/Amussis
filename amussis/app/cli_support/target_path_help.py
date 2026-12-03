@@ -1,7 +1,7 @@
 """Help text for the ``--path`` option shared by every target-taking command.
 
 A missing ``--path`` is filled by ``cli._resolve_default_path`` (one call site,
-``cli.main``, and it runs for every command except ``setup`` / ``update-skill``)
+``cli.main``, and it runs for every command)
 with ``get_default_scan_path`` = ``<project root> / (lang.default_src or "src")``.
 The result therefore depends on the resolved language, and for most languages it
 IS the project root: 23 of the 31 registered languages declare ``default_src="."``

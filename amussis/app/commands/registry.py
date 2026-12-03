@@ -26,16 +26,13 @@ def _build_handlers() -> dict[str, CommandHandler]:
     from amussis.app.commands.suppress import cmd_suppress
     from amussis.app.commands.review import cmd_review
     from amussis.app.commands.scan import cmd_scan
-    from amussis.app.commands.setup import cmd_setup
     from amussis.app.commands.show import cmd_show
     from amussis.app.commands.status import cmd_status
-    from amussis.app.commands.update_skill import cmd_update_skill
     from amussis.app.commands.viz import cmd_tree, cmd_viz
     from amussis.app.commands.zone import cmd_zone
 
     return {
         "scan": cmd_scan,
-        "setup": cmd_setup,
         "status": cmd_status,
         "show": cmd_show,
         "next": cmd_next,
@@ -55,7 +52,6 @@ def _build_handlers() -> dict[str, CommandHandler]:
         "directives": cmd_directives,
         "dev": cmd_dev,
         "langs": cmd_langs,
-        "update-skill": cmd_update_skill,
     }
 
 

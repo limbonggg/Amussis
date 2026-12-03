@@ -344,7 +344,6 @@ class TestCmdShowBackendIntegration:
             monkeypatch,
             state={"last_scan": "2026-01-01", "issues": {}, "scan_path": "."},
         )
-        monkeypatch.setattr(show_cmd_mod, "check_skill_version", lambda: None)
         monkeypatch.setattr(show_cmd_mod, "check_config_staleness", lambda _config: None)
         monkeypatch.setattr(show_cmd_mod, "print_triage_guardrail_info", lambda **_kwargs: None)
         args = SimpleNamespace(pattern=None, status="open", chronic=False, no_budget=True)
@@ -765,7 +764,6 @@ class TestCmdShowBackendIntegration:
             },
         )
         monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
-        monkeypatch.setattr(show_cmd_mod, "check_skill_version", lambda: None)
 
         def fake_queue(_state, **kwargs):
             return {"items": []}
@@ -810,7 +808,6 @@ class TestCmdShowBackendIntegration:
             },
         )
         monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
-        monkeypatch.setattr(show_cmd_mod, "check_skill_version", lambda: None)
 
         def fake_queue(_state, **kwargs):
             return {"items": []}
@@ -868,7 +865,6 @@ class TestCmdShowBackendIntegration:
             },
         )
         monkeypatch.setattr(show_cmd_mod, "write_query", lambda _payload: None)
-        monkeypatch.setattr(show_cmd_mod, "check_skill_version", lambda: None)
 
         call_count = {"n": 0}
 

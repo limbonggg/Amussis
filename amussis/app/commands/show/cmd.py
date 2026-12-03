@@ -12,7 +12,6 @@ from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.app.skill_docs import check_skill_version
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.emit import emit_warning
@@ -128,9 +127,6 @@ def cmd_show(args: argparse.Namespace) -> None:
 
     opts = ShowOptions.from_args(args)
 
-    skill_warning = check_skill_version()
-    if skill_warning:
-        emit_warning(skill_warning)
     config_warning = check_config_staleness(config)
     if config_warning:
         emit_warning(config_warning)

@@ -125,7 +125,6 @@ def test_cmd_scan_forwards_runtime_config_to_the_narrative(
         "write_query",
         "emit_scorecard_badge",
         "print_llm_summary",
-        "auto_update_skill",
     ):
         monkeypatch.setattr(scan_cmd_mod, name, lambda *a, **k: None)
     monkeypatch.setattr(

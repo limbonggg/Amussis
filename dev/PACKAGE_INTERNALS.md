@@ -44,7 +44,7 @@ amussis/
 │   ├── framework.py    # L3  Public runtime facade over _framework (module, not a package)
 │   ├── python/, typescript/, csharp/, cxx/, dart/, gdscript/, go/, rust/   # 8 full plugins
 │   └── ruby/, java/, ... (23 generic plugins)
-└── data/global/        # Bundled copies of the hand-authored docs/*.md overlays
+└── data/global/        # Bundled copies of the hand-authored docs/*.md
 ```
 
 `amussis/tests/` is the test tree and `amussis/data/` is shipped payload —

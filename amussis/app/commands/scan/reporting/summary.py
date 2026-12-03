@@ -287,7 +287,7 @@ def _print_subjective_integrity_warning(
         print(colorize("    " + BLIND_PACKET_POINTER, "dim"))
         print(
             colorize(
-                "    See docs/CLAUDE.md or docs/HERMES.md for the workflow.",
+                "    See docs/SKILL.md for the workflow.",
                 "dim",
             )
         )

@@ -69,19 +69,20 @@ def test_no_overlay_names_a_fixed_blind_packet(filename: str) -> None:
 
 
 def test_skill_version_matches_the_overlay_stamp() -> None:
-    """`setup --interface` skips an install already stamped at `SKILL_VERSION`.
+    """`SKILL_VERSION` and the stamp in docs/SKILL.md must move together.
 
-    So an overlay edit that does not move the stamp reaches nobody, silently.
-    Nothing else in the tree checks that the constant and the comment agree --
-    this is the only pin.
+    docs/SKILL.md is the single skill document this project ships, and the
+    stamp tells a reader which version of it they hold. Nothing else in the
+    tree checks that the constant and the comment agree -- this is the only
+    pin.
     """
     match = SKILL_VERSION_RE.search((DOCS_DIR / "SKILL.md").read_text(encoding="utf-8"))
     assert match, "docs/SKILL.md carries no amussis-skill-version stamp"
     stamped = int(match.group(1))
     assert stamped == SKILL_VERSION, (
         f"docs/SKILL.md is stamped v{stamped} but SKILL_VERSION is "
-        f"{SKILL_VERSION}; bump both together or `setup` will skip every "
-        "existing install and the overlay change ships to nobody."
+        f"{SKILL_VERSION}; bump both together or the shipped document "
+        "misreports its version."
     )
 
 

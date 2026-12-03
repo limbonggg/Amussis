@@ -28,8 +28,6 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `directives` | View or set agent directives for phase transitions |
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
-| `setup` | Install the bundled skill globally for an AI coding assistant |
-| `update-skill` | Install or update the project-local skill document |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
 `plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
@@ -126,6 +124,5 @@ remedy on stderr, so a consumer never has to scrape prose.
 
 - [Trust model](trust.md) — operator-scoped settings, zones, plugins.
 - [CI usage](ci.md) — profiles, badge control, thresholds.
-- [Agent interfaces](agents.md) — `setup` versus `update-skill`.
 - [Changelog](../CHANGELOG.md) — user-visible behavior changes.
-- [Agent workflow](../docs/SKILL.md) — the installed operating instructions.
+- [Agent workflow](../docs/SKILL.md) — the operating skill; copy it into your harness's skills directory.

@@ -1,13 +1,12 @@
 # Architecture Record
 
 Hand-maintained, and deliberately outside `docs/`: the Markdown files in
-`docs/` are the **hand-authored overlay sources** for the user-facing skill
-documents. `make sync-docs` copies them verbatim into
-`amussis/data/global/`, and `amussis update-skill <interface>` installs
-them into a user's project — it reads `SKILL.md` and the interface overlay out
-of that bundled package data, it does not generate them and it does not fetch
-them over the network. An internal architecture record
-is not an overlay, so it lives here instead.
+`docs/` are the **hand-authored sources** for the user-facing skill
+documents. `make sync-docs` copies them verbatim into `amussis/data/global/`,
+which is where the package ships them; agents read or copy `SKILL.md` into
+their harness's skills directory themselves — Amussis generates nothing and
+fetches nothing over the network. An internal architecture record is not a
+user-facing skill document, so it lives here instead.
 
 Everything below was read out of the code, not decided in advance; §7 names the
 checks that fail when it goes stale.
@@ -67,7 +66,7 @@ Four notes that are easy to get wrong:
 * **`amussis/data/` and `amussis/tests/` are outside the model**, not
   unplaced-and-forgotten: both are in `arch_graph.EXCLUDE_DIRS`, so neither
   appears in the import graph at all. `data/global/*.md` is the bundled copy
-  of the hand-authored `docs/*.md` overlays (`make sync-docs`);
+  of the hand-authored `docs/*.md` (`make sync-docs`);
   `tests/` is the test tree and is the one target the import-linter forbids —
   no runtime layer may import `amussis.tests`.
 * `languages/framework.py` is a **module**, not the `_framework` package, so the

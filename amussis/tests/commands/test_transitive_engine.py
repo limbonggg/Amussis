@@ -620,7 +620,7 @@ class TestDevParser:
         assert args.wire_pyproject is False
 
 
-class TestLangsAndUpdateSkillParsers:
+class TestLangsParser:
     def test_langs_parser(self):
         parser = argparse.ArgumentParser()
         sub = parser.add_subparsers(dest="command")
@@ -628,38 +628,6 @@ class TestLangsAndUpdateSkillParsers:
 
         args = parser.parse_args(["langs"])
         assert args.command == "langs"
-
-    def test_update_skill_parser_no_interface(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_update_skill_parser(sub)
-
-        args = parser.parse_args(["update-skill"])
-        assert args.interface is None
-
-    def test_update_skill_parser_with_interface(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_update_skill_parser(sub)
-
-        args = parser.parse_args(["update-skill", "claude"])
-        assert args.interface == "claude"
-
-    def test_update_skill_parser_with_opencode_interface(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_update_skill_parser(sub)
-
-        args = parser.parse_args(["update-skill", "opencode"])
-        assert args.interface == "opencode"
-
-    def test_update_skill_parser_with_qwen_interface(self):
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="command")
-        parser_admin_mod._add_update_skill_parser(sub)
-
-        args = parser.parse_args(["update-skill", "qwen"])
-        assert args.interface == "qwen"
 
 
 class TestRollbackWrittenFiles:

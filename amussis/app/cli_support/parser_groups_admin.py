@@ -433,33 +433,4 @@ def _add_langs_parser(sub) -> None:
     sub.add_parser("langs", help="List all available language plugins with depth and tools")
 
 
-def _add_update_skill_parser(sub) -> None:
-    p = sub.add_parser(
-        "update-skill",
-        help="Install or update the amussis skill/agent document",
-        description=(
-            "Install or update a project-local skill document in the current "
-            "directory (or AMUSSIS_ROOT). For a personal skill shared across "
-            "projects, use: amussis setup --interface <interface>."
-        ),
-    )
-    p.add_argument(
-        "interface",
-        nargs="?",
-        default=None,
-        help="Agent interface (amp, claude, codex, cursor, copilot, windsurf, gemini, hermes, droid, opencode, qwen, rovodev). "
-        "Auto-detected on updates if omitted.",
-    )
 
-
-def _add_setup_parser(sub) -> None:
-    p = sub.add_parser(
-        "setup",
-        help="Install amussis skill globally for AI coding assistants",
-    )
-    p.add_argument(
-        "--interface",
-        default=None,
-        choices=["amp", "claude", "codex", "copilot", "gemini", "opencode", "qwen", "rovodev"],
-        help="Install for a specific interface only",
-    )

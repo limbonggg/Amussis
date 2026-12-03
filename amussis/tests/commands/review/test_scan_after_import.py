@@ -1,6 +1,6 @@
 """Plain ``--import`` + ``--scan-after-import`` must trigger the follow-up scan.
 
-Docs (``docs/CLAUDE.md:11``, ``docs/DROID.md:28``) document
+The skill document (``docs/SKILL.md``) documents
 ``amussis review --import merged.json ... --scan-after-import`` as the
 closing step of the review loop. Previously the plain-import branch in
 ``_run_review_mode`` dropped the flag silently: the import ran, no scan

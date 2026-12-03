@@ -22,7 +22,6 @@ from amussis.app.commands.next.render_nudges import render_uncommitted_reminder
 from amussis.app.commands.scan.reporting import (
     dimensions as reporting_dimensions_mod,
 )
-from amussis.app.skill_docs import check_skill_version
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
@@ -65,9 +64,6 @@ def _print_status_warnings(config: dict, state: dict) -> None:
             '\n    To disable: set "hermes_enabled": false in config.json',
             "cyan",
         ))
-    skill_warning = check_skill_version()
-    if skill_warning:
-        print(colorize(f"  {skill_warning}", "yellow"))
     config_warning = check_config_staleness(config)
     if config_warning:
         print(colorize(f"  {config_warning}", "yellow"))

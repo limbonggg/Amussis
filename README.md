@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <sub>Works with Claude Code · Codex · Cursor · Copilot · Gemini · OpenCode · Windsurf · Amp · Droid · Hermes · Qwen · Rovo Dev</sub>
+  <sub>One self-sufficient skill document — loads natively in any agent harness, no installers</sub>
 </p>
 
 <hr>
@@ -135,13 +135,12 @@ uvx --from "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" amussi
 
 ## Hand it to your agent
 
-Paste this into a fresh agent session at the repository root. It installs Amussis, installs the operating skill for your agent, ignores the state directory in Git, and runs the first scan:
+Paste this into a fresh agent session at the repository root. It installs Amussis, ignores the state directory in Git, and runs the first scan:
 
 ```text
 Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
-amussis update-skill claude   # 12 interfaces, see reference/agents.md
 printf '\n.amussis/\n' >> .gitignore
 amussis scan --path .
 
@@ -153,7 +152,7 @@ the strict score at or above the target. If a step is blocked, report the
 blocker instead of working around it.
 ```
 
-The full workflow and its gates live in the installed skill. Change `claude` in the first line to your interface if needed; [agent interfaces](reference/agents.md) lists all 12 and what `amussis update-skill` writes for each.
+The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. Any harness that loads skills can load that file directly — copy it into the harness's skills directory. Amussis installs nothing.
 
 ## How the loop works
 
@@ -233,7 +232,6 @@ jobs:
 | [Trust model](reference/trust.md) | Operator configuration, zones, plugins |
 | [CI usage](reference/ci.md) | Profiles, badge control, thresholds |
 | [Agent skill](docs/SKILL.md) | The full operating workflow |
-| [Agent interfaces](reference/agents.md) | Install targets for all 12 interfaces |
 | [Changelog](CHANGELOG.md) | Release notes |
 
 <hr>

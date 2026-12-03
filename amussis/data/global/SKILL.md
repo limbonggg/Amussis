@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 21 -->
+<!-- amussis-skill-version: 22 -->
 
 # Amussis
 
@@ -152,7 +152,7 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 Four paths to get subjective scores:
 
 - **Local runner (Codex)**: `amussis review --run-batches --runner codex --parallel --scan-after-import` — automated end-to-end.
-- **Local runner (Claude)**: `amussis review --run-batches --dry-run` → launch Claude subagents on the printed `prompts/batch-N.md` files, each writing `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import` — durable trusted-internal scores; see the Claude overlay.
+- **Local runner (Claude)**: `amussis review --run-batches --dry-run` → launch Claude subagents on the printed `prompts/batch-N.md` files, each writing `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import` — durable trusted-internal scores.
 - **Local runner (Rovo Dev)**: `amussis review --run-batches --runner rovodev --parallel --scan-after-import` — automated end-to-end via `acli rovodev run` subprocesses.
 - **Cloud/external**: `amussis review --external-start --external-runner claude` → follow session template → `--external-submit`.
 - **Manual path**: `amussis review --run-batches --dry-run` → review each prompt and write its `results/batch-N.raw.txt` → `amussis review --import-run <run-dir> --scan-after-import`. A bare `--import merged.json` imports issues only; `--manual-override --attest "..."` applies provisional scores that reset on the next scan.
@@ -162,7 +162,7 @@ Four paths to get subjective scores:
 **Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
 
 - Import first, fix after — import creates tracked state entries for correlation.
-- Target-matching scores trigger auto-reset to prevent gaming. Use the blind-review workflow described in your agent overlay doc (e.g. `docs/CLAUDE.md`, `docs/HERMES.md`).
+- Target-matching scores trigger auto-reset to prevent gaming. Re-review with the manual path above: a fresh, context-isolated agent per batch, using the blind packet the dry-run prints.
 - Even moderate scores (60-80) dramatically improve overall health.
 - Stale dimensions auto-surface in `next` — just follow the queue.
 
@@ -214,8 +214,6 @@ dimension 0-100 from evidence only, and return JSON in the required format.
 Do not anchor to target thresholds. When evidence is mixed, score lower and
 explain uncertainty.
 ```
-
-See your editor's overlay section below for the agent config format.
 
 ### Plan commands
 
@@ -320,6 +318,6 @@ Amussis installs from source; there is no package index release. Requires Python
 
 `command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run: uvx --from git+https://github.com/limbonggg/Amussis.git amussis"`
 
-If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git" && amussis setup` (the same Git access is required).
+If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"` — then run `amussis` directly (the same Git access is required).
 
 <!-- amussis-end -->

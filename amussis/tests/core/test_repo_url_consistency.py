@@ -1,11 +1,9 @@
 """Every self-reference must name the one canonical repository owner.
 
 The canonical home of this project is declared once, in ``pyproject.toml``
-(``[project.urls].Repository``).  Two product constants used to name a
-different fork instead: ``amussis update-skill`` downloaded the skill
-overlays from that fork's ``raw.githubusercontent.com`` tree -- so users
-installed documentation from a repository this project does not ship -- and
-the narrative layer sent issue reports to that fork's issue tracker.
+(``[project.urls].Repository``).  One product constant used to name a
+different fork instead: the narrative layer sent issue reports to that
+fork's issue tracker.
 
 The invariant is derived, never transcribed: the owner and the repository name
 are read out of ``pyproject.toml`` and compared against every self-reference
@@ -25,7 +23,6 @@ from typing import NamedTuple
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 PACKAGE_ROOT = REPO_ROOT / "amussis"
-UPDATE_SKILL_CMD = PACKAGE_ROOT / "app" / "commands" / "update_skill" / "cmd.py"
 NARRATIVE_CONSTANTS = PACKAGE_ROOT / "intelligence" / "narrative" / "_constants.py"
 RELEASE_NOTES_TEMPLATE = REPO_ROOT / "dev" / "release" / "RELEASE_NOTES_TEMPLATE.md"
 
@@ -131,35 +128,6 @@ def test_pyproject_urls_name_one_owner() -> None:
         f"pyproject [project.urls] names owners {owners}; "
         f"the canonical owner is {canonical.owner!r}"
     )
-
-
-def test_update_skill_installs_bundled_overlays_and_downloads_nothing() -> None:
-    """``update-skill`` must ship its overlays inside the wheel.
-
-    The command used to fetch them over HTTPS from ``raw.githubusercontent.com``
-    -- which meant a pinned install received text written for whatever was on
-    ``main``, and every interface failed outright once the URL stopped being
-    anonymously readable. Both halves of that contract are now pinned: the
-    resource package the content comes from, and the absence of any network
-    machinery that could quietly come back.
-    """
-    assert _module_string_constant(UPDATE_SKILL_CMD, "RESOURCE_PACKAGE") == (
-        "amussis.data.global"
-    )
-
-    source = UPDATE_SKILL_CMD.read_text(encoding="utf-8")
-    for stale in ("_RAW_BASE", "_download", "_ssl_context", "urllib", "import ssl"):
-        assert stale not in source, (
-            f"update-skill still names {stale!r}; the skill documents are read "
-            "out of the installed package, never fetched"
-        )
-
-    bundled = PACKAGE_ROOT / "data" / "global"
-    assert (bundled / "SKILL.md").is_file(), "the base skill document must ship"
-    for overlay in ("AMP.md", "CLAUDE.md", "CODEX.md", "COPILOT.md", "CURSOR.md",
-                    "DROID.md", "GEMINI.md", "HERMES.md", "OPENCODE.md",
-                    "QWEN.md", "ROVODEV.md", "WINDSURF.md"):
-        assert (bundled / overlay).is_file(), f"bundled overlay {overlay} is missing"
 
 
 def test_feedback_url_points_at_the_canonical_issue_tracker() -> None:

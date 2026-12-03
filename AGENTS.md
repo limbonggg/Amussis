@@ -1,8 +1,9 @@
 # Repository Guidelines
 
 Instructions for AI coding assistants working on Amussis itself. For *using*
-Amussis on another codebase, read [README.md](README.md) and the installed
-skill (`amussis update-skill <interface>`).
+Amussis on another codebase, read [README.md](README.md) and
+[docs/SKILL.md](docs/SKILL.md) — the single skill document, loadable
+directly by any agent harness.
 
 Two meta-rules before everything else:
 
@@ -141,16 +142,16 @@ Invariants you must not break:
 | Path | Purpose |
 | --- | --- |
 | `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
-| `amussis/app/commands/` | one package per command (22 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
+| `amussis/app/commands/` | one package per command (20 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/`, `output/`, `registry/`; scoring constants, optional-dependency probes, attestation/coercion helpers and other foundation modules |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
 | `amussis/intelligence/review/` | review packets, dimension payloads, import — **no LLM call happens here**; runners are subprocesses under `app/commands/review/runner_process_impl/` and `app/runners/triage/` |
 | `amussis/languages/` | `_framework/` plugin machinery + 31 `<lang>/` plugins with `review_data/*.json`; colocated language tests are packaged and collected by contract |
 | `amussis/tests/` | test tree mirroring the package layout |
-| `docs/` | **hand-authored** skill/overlay sources — edit these, never the copies |
+| `docs/` | **hand-authored** skill/scoring sources — edit these, never the copies |
 | `amussis/data/global/` | bundled byte-copies of `docs/*.md` (`make sync-docs`); never edit directly |
-| `reference/` | user-facing reference (`cli.md` incl. exit-code taxonomy, `trust.md`, `ci.md`, `agents.md`) |
+| `reference/` | user-facing reference (`cli.md` incl. exit-code taxonomy, `trust.md`, `ci.md`) |
 | `dev/` | contributor internals docs + `expected_skips.toml` — the depth this file routes to |
 | `tools/arch/` | architecture instruments — deliberately *not* under `amussis/tests/` |
 | `.github/scripts/` | `scan_blobs.py` (binary gate), `roslyn_stub.py` (C# CI shim) |
@@ -298,8 +299,8 @@ Depth routing — read these before non-trivial work in their area:
 | `dev/QUEUE_LIFECYCLE.md` | the queue phase cycle and completion authority |
 | `dev/DEVELOPMENT_PHILOSOPHY.md` | agent-first stance, no-compat rule, score honesty |
 | `amussis/base/exception_sets.py` | the error taxonomy; extend it rather than inventing ad-hoc exits |
-| `amussis/app/commands/registry.py` | the 22-command handler map; new commands register here |
-| `amussis/app/skill_docs.py` | `SKILL_VERSION` + overlay markers — see docs discipline below |
+| `amussis/app/commands/registry.py` | the 20-command handler map; new commands register here |
+| `amussis/app/skill_docs.py` | the `SKILL_VERSION` stamp constant — see docs discipline below |
 | `tools/arch/arch_graph.py` | **the** layer definition — `layer_of()` wins over every doc |
 | `tools/arch/facade_baseline.json` | pinned facade-bypass counts; may only shrink |
 | `amussis/conftest.py` + `amussis/tests/_hermetic_state.py` | the test hermeticity layer — read before writing any test |
@@ -363,16 +364,16 @@ Depth routing — read these before non-trivial work in their area:
   asserts `tree_sitter_language_pack` imports in the full job.
 - **Contract tests**: `amussis/tests/commands/test_bundled_sync.py`
   byte-compares `docs/*.md` against bundled copies and pins `SKILL_VERSION` to
-  the overlay stamp; `make ci-contracts` pins workflow↔Makefile↔pyproject
+  the stamp in `docs/SKILL.md`; `make ci-contracts` pins workflow↔Makefile↔pyproject
   coherence (job↔target binding, pip pins, timeouts, extras groups);
   `tools/arch/` pins layering, cycles, facades, and the lifecycle-signals
   equivalence.
 - **Docs discipline**: edit `docs/*.md` only; run `make sync-docs` after
   changing them (the pre-commit hook does it automatically when `docs/` is
-  staged). Changes to `docs/SKILL.md` or an interface overlay must bump
-  `SKILL_VERSION` in `amussis/app/skill_docs.py` **and** the
-  `<!-- amussis-skill-version: N -->` stamp in `docs/SKILL.md` together — an
-  unbumped edit silently ships to nobody.
+  staged). Changes to `docs/SKILL.md` must bump `SKILL_VERSION` in
+  `amussis/app/skill_docs.py` **and** the
+  `<!-- amussis-skill-version: N -->` stamp in `docs/SKILL.md` together — the
+  stamp is how a reader tells which version of the skill they hold.
 - **Commits**: conventional subjects — `fix: …`, `feat(scope): …`, `docs: …`,
   `chore: …`; describe the change, not the process that produced it; one
   logical change per commit/PR. Fill in `.github/PULL_REQUEST_TEMPLATE.md` and
