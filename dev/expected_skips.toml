@@ -329,6 +329,127 @@ nodeid = "amussis.tests.scoring.test_scorecard.TestBadgeSymlinkRefusal.test_norm
 missing = "Pillow"
 reason = "Pillow (the `badge`/`full` extra) is not installed, so the badge PNG renderer cannot run."
 
+# The scorecard module's other tests do not require Pillow, so a whole-module
+# entry would hide them. These PNG-rendering cases are therefore enumerated one
+# by one. 19 are the committed redesign cases; 2 are the bitmap-font
+# regressions.
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_unmeasured_state_renders_na_channels_and_measurement_guidance"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_measured_state_renders_three_named_score_channels_and_table_headings"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_latin1_default_bitmap_font_renders_the_full_measured_report"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so the default bitmap font cannot render this report PNG."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_latin1_default_bitmap_font_escapes_unsupported_project_codepoints"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so the default bitmap font cannot render this report PNG."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_ignore_suppression_warning_is_visible_in_the_report"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_report_header_contains_the_official_scan_lens_geometry"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_long_project_and_dimension_labels_wrap_and_stay_inside_the_card"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_sparse_state_uses_one_full_width_dimension_table"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_dimension_cap_sparse_and_odd_states_have_content_driven_heights"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[null]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[nan]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[inf]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[list]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[over-100]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[negative]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_corrupt_dimension_scores_remain_na_in_the_table[bool]"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_absent_dimension_scores_do_not_invent_a_perfect_score"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_numeric_string_dimension_scores_render_as_measurements"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_missing_dimension_strict_score_falls_back_to_overall_score"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_small_dimension_numbers_use_readable_ink_not_semantic_marker_colors"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_sparse_dimension_row_is_centered_without_excess_blank_panel_space"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+module = "amussis.tests.scoring.test_scorecard_mark"
+# 4 tests in this module skip as a unit.
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so the scan-lens geometry cannot be rasterized and inspected."
+
+[[skip]]
+module = "amussis.tests.scoring.test_scorecard_text_layout"
+# 7 tests in this module skip as a unit.
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so text measurement and wrapping cannot be exercised against a real renderer."
+
 # --- missing-setuptools ---
 
 [[skip]]

@@ -9,6 +9,30 @@ def _width(draw, text: str, font) -> float:
     return float(draw.textlength(text, font=font))
 
 
+def text_bbox(draw, xy, text: str, font):
+    """Measure a text bounding box across Pillow's FreeType/bitmap split.
+
+    Pillow 9's ``ImageDraw.textbbox`` rejects every non-FreeType font before
+    looking at the font's capabilities. For that legacy bitmap protocol the
+    supported extent is the public ``getsize``/textsize rectangle, whose top is
+    zero. Modern and FreeType fonts still use Pillow's own textbbox unchanged.
+    """
+    try:
+        return draw.textbbox(xy, text, font=font)
+    except ValueError as exc:
+        if str(exc) != "Only supported for TrueType fonts":
+            raise
+
+    getbbox = getattr(font, "getbbox", None)
+    if getbbox is not None:
+        left, top, right, bottom = getbbox(text)
+    else:
+        width, height = font.getsize(text)
+        left, top, right, bottom = 0, 0, width, height
+    x, y = xy
+    return left + x, top + y, right + x, bottom + y
+
+
 _BREAK_AFTER = frozenset("-/_.:–—")
 
 
@@ -169,4 +193,4 @@ def fit_lines(draw, text: str, font, max_width: int, max_lines: int = 2) -> list
     return [line for line in kept if _width(draw, line, font) <= max_width]
 
 
-__all__ = ["fit_lines"]
+__all__ = ["fit_lines", "text_bbox"]

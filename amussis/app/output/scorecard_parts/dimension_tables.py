@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from amussis.app.output.scorecard_parts.text_layout import fit_lines
+from amussis.app.output.scorecard_parts.text_layout import fit_lines, text_bbox
 from amussis.app.output.scorecard_parts.theme import (
     INK,
     MUTED,
@@ -193,7 +193,7 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
             fill=score_color(row.score),
         )
         if row.lines:
-            first_bbox = draw.textbbox((0, 0), row.lines[0], font=fonts["row"])
+            first_bbox = text_bbox(draw, (0, 0), row.lines[0], fonts["row"])
             first_height = first_bbox[3] - first_bbox[1]
             visual_height = (len(row.lines) - 1) * _ROW_LINE_HEIGHT + first_height
             text_y = row_y + (row.height - visual_height) // 2 - first_bbox[1]
@@ -206,7 +206,7 @@ def _draw_dimension_table(draw, table: _DimensionTableLayout, y: int, fonts) -> 
             (row.strict, table.strict_right),
         ):
             text = _score_cell(value)
-            bbox = draw.textbbox((0, 0), text, font=fonts["number"])
+            bbox = text_bbox(draw, (0, 0), text, fonts["number"])
             text_height = bbox[3] - bbox[1]
             number_y = row_y + (row.height - text_height) // 2 - bbox[1]
             _right_aligned_text(

@@ -249,6 +249,17 @@ def test_matching_manifest_accepts_the_observed_set() -> None:
     assert report.skipped_total == 3
 
 
+def test_module_entry_matches_collection_skip_and_test_nodes() -> None:
+    """Pytest can skip collection before it knows any child test ID."""
+    entries = [_entry("a.b.test_mod", module=True)]
+    records = [_record("a.b.test_mod"), _record("a.b.test_mod.test_one")]
+
+    report = sm.check(records, entries, holds=_always_holds)
+
+    assert report.ok, report.render()
+    assert report.matched == 1
+
+
 def test_module_entry_does_not_leak_into_a_neighbouring_module() -> None:
     entries = [_entry("a.b.test_mod", module=True)]
     report = sm.check([_record("a.b.test_mod_extra.test_one")], entries, holds=_always_holds)
@@ -557,6 +568,21 @@ def test_every_manifest_target_still_exists_in_the_tree() -> None:
     assert not missing, f"manifest entries name tests that no longer exist: {missing}"
 
 
+@pytest.mark.parametrize(("dependency_present", "expected"), [(False, True), (True, False)])
+def test_module_skip_target_is_valid_only_when_dependency_is_missing(
+    monkeypatch, dependency_present, expected
+):
+    """An importorskip aborts collection instead of producing test node IDs."""
+    monkeypatch.setattr(sm, "dist_installed", lambda _name: dependency_present)
+    entry = sm.SkipEntry(
+        "amussis.tests.scoring.test_scorecard_mark",
+        True,
+        "Pillow is required to import this module",
+        {"missing": "Pillow"},
+    )
+
+    assert _entry_is_in(entry, set()) is expected
+
 def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
     """True when ``entry`` names a test this collection produced.
 
@@ -569,6 +595,14 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
     """
     if any(entry.matches(test_id) for test_id in known):
         return True
+    missing = entry.conditions.get("missing")
+    if entry.is_module and missing and not sm.dist_installed(missing):
+        # pytest.importorskip aborts module collection before pytest can emit
+        # any child test ID; load_manifest has already proven the key names a
+        # real module file. Rejecting it here would make that sanctioned
+        # module-level skip impossible to register.
+        return True
+
     present = entry.conditions.get("present")
     if present and entry.key.endswith("]") and not sm.dist_installed(present):
         base = entry.key[: entry.key.rindex("[")]

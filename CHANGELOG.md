@@ -12,7 +12,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 - Scorecard PNGs are now branded editorial health reports with measured
   Overall, Strict, and Verified strict channels, readable dimension tables,
-  and honest `N/A` display when no scan measurement exists.
+  and honest `N/A` display when no scan measurement exists. They also render
+  with Pillow 9's Latin-1-only default bitmap font when no system TrueType
+  font is available, normalizing report punctuation and escaping unsupported
+  project-name codepoints instead of crashing.
 
 ### Fixed
 

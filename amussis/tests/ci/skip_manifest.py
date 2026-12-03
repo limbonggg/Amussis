@@ -56,7 +56,7 @@ class SkipEntry:
 
     def matches(self, test_id: str) -> bool:
         if self.is_module:
-            return test_id.startswith(self.key + ".")
+            return test_id == self.key or test_id.startswith(self.key + ".")
         return test_id == self.key
 
 

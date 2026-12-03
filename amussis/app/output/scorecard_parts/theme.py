@@ -126,6 +126,122 @@ def _select_variable_weight(font, path: str, *, bold: bool):
     return font
 
 
+_BITMAP_ASCII_EQUIVALENTS = {
+    "≥": ">=",
+    "–": "-",
+    "—": "--",
+    "…": "...",
+}
+
+
+def _bitmap_latin1_text(text):
+    """Return text the Latin-1 bitmap font can encode, without dropping codepoints."""
+    if not isinstance(text, str):
+        return text
+    normalized: list[str] = []
+    for char in text:
+        replacement = _BITMAP_ASCII_EQUIVALENTS.get(char)
+        if replacement is not None:
+            normalized.append(replacement)
+            continue
+        codepoint = ord(char)
+        if codepoint <= 0xFF:
+            normalized.append(char)
+        elif codepoint <= 0xFFFF:
+            normalized.append(f"\\u{codepoint:04x}")
+        else:
+            normalized.append(f"\\U{codepoint:08x}")
+    return "".join(normalized)
+
+
+class _Latin1BitmapFontAdapter:
+    """Normalize text at every metric and glyph boundary of a bitmap font.
+
+    Pillow's default bitmap font encodes text as Latin-1. Pillow 9 exposes the
+    older ``getsize``/``getmask`` protocol, while newer Pillow versions may add
+    modern metric methods to the same core font. Normalizing inside the adapter
+    keeps wrapping, alignment, and rendered glyphs on exactly the same text.
+    """
+
+    def __init__(self, font):
+        self._font = font
+
+    def __getattr__(self, name):
+        attribute = getattr(self._font, name)
+        if name == "getmask2" and callable(attribute):
+            def getmask2(text, *args, **kwargs):
+                return attribute(_bitmap_latin1_text(text), *args, **kwargs)
+
+            return getmask2
+        return attribute
+
+    def _size(self, text):
+        getsize = getattr(self._font, "getsize", None)
+        if getsize is not None:
+            return getsize(text)
+        getbbox = getattr(self._font, "getbbox", None)
+        if getbbox is not None:
+            left, top, right, bottom = getbbox(text)
+            return right - left, bottom - top
+        return self._font.getmask(text).size
+
+    def getsize(self, text, *args, **kwargs):
+        normalized = _bitmap_latin1_text(text)
+        getsize = getattr(self._font, "getsize", None)
+        if getsize is not None:
+            return getsize(normalized, *args, **kwargs)
+        return self._size(normalized)
+
+    def getlength(self, text, *args, **kwargs):
+        normalized = _bitmap_latin1_text(text)
+        getlength = getattr(self._font, "getlength", None)
+        if getlength is not None:
+            return getlength(normalized, *args, **kwargs)
+        return self._size(normalized)[0]
+
+    def getbbox(self, text, *args, **kwargs):
+        normalized = _bitmap_latin1_text(text)
+        getbbox = getattr(self._font, "getbbox", None)
+        if getbbox is not None:
+            return getbbox(normalized, *args, **kwargs)
+        width, height = self._size(normalized)
+        return 0, 0, width, height
+
+    def getmetrics(self):
+        getmetrics = getattr(self._font, "getmetrics", None)
+        if getmetrics is not None:
+            return getmetrics()
+        _width, height = self._size("Ag")
+        return height, 0
+
+    def getmask(self, text, mode="", *args, **kwargs):
+        return self._font.getmask(
+            _bitmap_latin1_text(text), mode, *args, **kwargs
+        )
+
+
+def _is_latin1_only_font(font) -> bool:
+    """Probe public metrics for the bitmap core's Latin-1 encoding failure."""
+    for method_name in ("getlength", "getsize", "getbbox"):
+        measure = getattr(font, method_name, None)
+        if measure is None:
+            continue
+        try:
+            measure("≥")
+        except UnicodeEncodeError:
+            return True
+        except TypeError:
+            continue
+        return False
+    return False
+
+
+def _adapt_default_font(font):
+    if _is_latin1_only_font(font):
+        return _Latin1BitmapFontAdapter(font)
+    return font
+
+
 def load_font(
     size: int, *, serif: bool = False, bold: bool = False, mono: bool = False
 ) -> object:
@@ -147,7 +263,7 @@ def load_font(
             )
             continue
         return _select_variable_weight(font, path, bold=bold)
-    return image_font_mod.load_default()
+    return _adapt_default_font(image_font_mod.load_default())
 
 
 def scale(v: int | float) -> int:

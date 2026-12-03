@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -394,6 +395,74 @@ def _stub_scorecard_metadata(monkeypatch, project_name="owner/demo"):
         lambda *_args, **_kwargs: "1.2.3",
     )
 
+class _LegacyLatin1Font:
+    """Pillow 9 default-font protocol: Latin-1, no modern metric methods."""
+
+    def __init__(self, delegate):
+        self._delegate = delegate
+        self.measured_texts: list[str] = []
+        self.drawn_texts: list[str] = []
+
+    @staticmethod
+    def _require_latin1(text):
+        if isinstance(text, str):
+            text.encode("latin-1")
+        return text
+
+    def getsize(self, text, *args, **kwargs):
+        del args, kwargs
+        text = self._require_latin1(text)
+        self.measured_texts.append(text)
+        if hasattr(self._delegate, "getsize"):
+            return self._delegate.getsize(text)
+        if hasattr(self._delegate, "getlength") and hasattr(
+            self._delegate, "getmetrics"
+        ):
+            ascent, descent = self._delegate.getmetrics()
+            return (
+                max(0, int(math.ceil(self._delegate.getlength(text)))),
+                max(1, int(math.ceil(ascent + descent))),
+            )
+        left, top, right, bottom = self._delegate.getbbox(text)
+        return (
+            max(0, int(math.ceil(right - left))),
+            max(1, int(math.ceil(bottom - top))),
+        )
+
+    def getmask(self, text, mode="", *args, **kwargs):
+        text = self._require_latin1(text)
+        self.drawn_texts.append(text)
+        return self._delegate.getmask(text, mode, *args, **kwargs)
+
+
+def _install_legacy_latin1_default_font(monkeypatch):
+    image_font_mod = pytest.importorskip("PIL.ImageFont")
+    image_draw_mod = pytest.importorskip("PIL.ImageDraw")
+    import amussis.app.output.scorecard_parts.theme as theme_mod
+
+    delegate = image_font_mod.load_default()
+    legacy_font = _LegacyLatin1Font(delegate)
+    real_textlength = image_draw_mod.ImageDraw.textlength
+    real_textbbox = image_draw_mod.ImageDraw.textbbox
+
+    def pillow9_textbbox(self, xy, text, font=None, *args, **kwargs):
+        if font is not None and not isinstance(font, image_font_mod.FreeTypeFont):
+            raise ValueError("Only supported for TrueType fonts")
+        return real_textbbox(self, xy, text, font=font, *args, **kwargs)
+
+    def pillow9_textlength(self, text, font=None, *args, **kwargs):
+        if font is not None and not hasattr(font, "getlength"):
+            getsize = getattr(font, "getsize", None)
+            if getsize is not None:
+                return float(getsize(text)[0])
+        return real_textlength(self, text, font, *args, **kwargs)
+
+    monkeypatch.setattr(theme_mod, "_font_candidates", lambda **_kwargs: [])
+    monkeypatch.setattr(image_font_mod, "load_default", lambda: legacy_font)
+    monkeypatch.setattr(image_draw_mod.ImageDraw, "textbbox", pillow9_textbbox)
+    monkeypatch.setattr(image_draw_mod.ImageDraw, "textlength", pillow9_textlength)
+    return legacy_font
+
 
 def _measured_state(
     dimensions: dict | None = None,
@@ -444,7 +513,17 @@ def _assert_text_within_image(recorder, image_size) -> None:
         text = call["text"]
         font = call["font"]
         measured = recorder._delegate.textlength(text, font=font)
-        bbox = recorder._delegate.textbbox((x, y), text, font=font)
+        try:
+            bbox = recorder._delegate.textbbox((x, y), text, font=font)
+        except ValueError as exc:
+            if str(exc) != "Only supported for TrueType fonts":
+                raise
+            if hasattr(font, "getbbox"):
+                left, top, right, bottom = font.getbbox(text)
+            else:
+                text_width, text_height = font.getsize(text)
+                left, top, right, bottom = 0, 0, text_width, text_height
+            bbox = (left + x, top + y, right + x, bottom + y)
         assert x >= 0, call
         assert y >= 0, call
         assert x + measured <= width + 1, (call, measured, image_size)
@@ -515,6 +594,92 @@ class TestScorecardRendering:
         assert "DIMENSION" in texts
         assert texts.count("OVERALL") >= 2
         assert texts.count("STRICT") >= 2
+
+    def test_latin1_default_bitmap_font_renders_the_full_measured_report(
+        self, tmp_path, monkeypatch
+    ):
+        legacy_font = _install_legacy_latin1_default_font(monkeypatch)
+        long_dimension = (
+            "Operational ownership for resilient service ownership across "
+            "bounded contexts and operational review responsibility "
+            "with sustained operational ownership review evidence "
+        ) * 3
+        missing = _mk_dim(0.0, strict=0.0, subjective=False)
+        del missing["score"]
+        del missing["strict"]
+        dimensions = {
+            long_dimension: _mk_dim(82.0, strict=74.0, subjective=False),
+            "File health": _mk_dim(91.0, strict=88.0, subjective=False),
+            "Code quality": _mk_dim(86.0, strict=80.0, subjective=False),
+            "Duplication": _mk_dim(77.0, strict=70.0, subjective=False),
+            "Security": _mk_dim(94.0, strict=90.0, subjective=False),
+            "Test health": _mk_dim(68.0, strict=61.0, subjective=False),
+            "Unmeasured dimension": missing,
+        }
+        project_name = "owner/bitmap-fallback"
+
+        output, recorder = _render_with_recorder(
+            _measured_state(dimensions),
+            tmp_path,
+            monkeypatch,
+            project_name=project_name,
+            filename="legacy-bitmap.png",
+        )
+
+        image_mod = pytest.importorskip("PIL.Image")
+        with image_mod.open(output) as image:
+            image_size = image.size
+            raw_pixels = image.convert("RGB").tobytes()
+            nonpaper = sum(
+                tuple(raw_pixels[index : index + 3]) != (251, 249, 244)
+                for index in range(0, len(raw_pixels), 3)
+            )
+        assert image_size[0] == scale(780)
+        assert nonpaper > 1000
+
+        texts = _texts(recorder)
+        for value in ("91.4%", "84.2%", "68.8%", "n/a"):
+            assert value in texts
+        assert any(
+            "Responsibility" in text or "responsibility" in text for text in texts
+        )
+        _assert_text_within_image(recorder, image_size)
+
+        assert legacy_font.measured_texts
+        assert legacy_font.drawn_texts
+        assert any(
+            "Lenient score -- the default health measure." == text
+            for text in legacy_font.drawn_texts
+        )
+        assert any(
+            "teal >=90, amber 70-89" in text
+            for text in legacy_font.drawn_texts
+        )
+        assert any(text.endswith("...") for text in legacy_font.drawn_texts)
+        replacement_texts = {
+            text
+            for text in legacy_font.drawn_texts
+            if "--" in text or ">=" in text or "\\u" in text or text.endswith("...")
+        }
+        assert replacement_texts <= set(legacy_font.measured_texts)
+
+    def test_latin1_default_bitmap_font_escapes_unsupported_project_codepoints(
+        self, tmp_path, monkeypatch
+    ):
+        legacy_font = _install_legacy_latin1_default_font(monkeypatch)
+        project_name = "owner/" + chr(0x96EA) + "-scan-context"
+
+        _output, _recorder = _render_with_recorder(
+            _measured_state(),
+            tmp_path,
+            monkeypatch,
+            project_name=project_name,
+            filename="legacy-unicode-project.png",
+        )
+
+        escaped_project = "owner/\\u96ea-scan-context"
+        assert escaped_project in legacy_font.measured_texts
+        assert escaped_project in legacy_font.drawn_texts
 
     def test_ignore_suppression_warning_is_visible_in_the_report(
         self, tmp_path, monkeypatch
