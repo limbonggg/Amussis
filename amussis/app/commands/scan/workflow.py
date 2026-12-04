@@ -39,7 +39,7 @@ from amussis.app.commands.scan.workflow_reporting import (
     _ISSUE_STATE_KEYS,
     _ensure_state_lang_capabilities,
     _reset_subjective_assessments_for_scan_reset,
-    _state_review_cache,
+    _scan_review_cache,
     _state_subjective_assessments,
     merge_scan_results,
     persist_reminder_history,
@@ -80,6 +80,8 @@ def _configure_lang_runtime(
     config: dict[str, object],
     state: StateModel,
     lang: LangRun | None,
+    *,
+    review_cache: dict[str, object],
 ) -> LangRun | None:
     """Populate runtime context and threshold overrides for a selected language."""
     if not lang:
@@ -90,7 +92,7 @@ def _configure_lang_runtime(
     runtime_lang = make_lang_run(
         lang,
         overrides=LangRunOverrides(
-            review_cache=_state_review_cache(state),
+            review_cache=review_cache,
             review_max_age_days=config.get("review_max_age_days", 30),
             subjective_assessments=_state_subjective_assessments(state),
             runtime_settings=lang_settings,
@@ -183,7 +185,16 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     profile = resolve_scan_profile(getattr(args, "profile", None), lang_config)
     include_slow_effective = effective_include_slow(include_slow, profile)
 
-    lang = _configure_lang_runtime(args, config, state, lang_config)
+    scan_review_cache, detector_cache_fingerprint = _scan_review_cache(
+        state, state_file
+    )
+    lang = _configure_lang_runtime(
+        args,
+        config,
+        state,
+        lang_config,
+        review_cache=scan_review_cache,
+    )
     coverage_warnings = _seed_runtime_coverage_warnings(lang)
     zone_overrides_raw = config.get("zone_overrides")
     zone_overrides = zone_overrides_raw if isinstance(zone_overrides_raw, dict) else None
@@ -203,6 +214,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         coverage_warnings=coverage_warnings,
         force_rescan=bool(getattr(args, "force_rescan", False)),
         state_baseline=state_baseline,
+        detector_cache_fingerprint=detector_cache_fingerprint,
     )
 
 def _augment_with_stale_exclusion_issues(

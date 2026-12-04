@@ -441,3 +441,150 @@ def test_upsert_reappearing_suppressed_issue_keeps_suppression():
     upsert_issues(existing, [_mechanical("ruff::vendor/lib.py::E501", "vendor/lib.py")], [], NOW, lang=None)
     assert row["suppressed"] is False
     assert row["suppression_pattern"] is None
+
+
+# --- Suppression fingerprints: hashed once per issue, deduped with a set ---
+
+import amussis.engine._state.filtering as filtering_mod  # noqa: E402
+import amussis.engine._state.merge_issues as merge_issues_mod  # noqa: E402
+
+
+def _suppressed_rows(count: int, pattern: str) -> dict[str, dict]:
+    """``count`` suppressed issues that all share one suppression fingerprint.
+
+    The ids differ only in the file segment, which the fingerprint strips, so
+    every row hashes to the same value: the per-pattern dedupe must collapse
+    them to one recorded fingerprint instead of scanning a growing list.
+    """
+    rows: dict[str, dict] = {}
+    for index in range(count):
+        issue_id = f"ruff::src/f{index}.py::same"
+        rows[issue_id] = {
+            "id": issue_id,
+            "detector": "ruff",
+            "file": f"src/f{index}.py",
+            "status": "open",
+            "tier": 1,
+            "confidence": "high",
+            "summary": "same",
+            "detail": {},
+            "suppressed": True,
+            "suppression_pattern": pattern,
+        }
+    return rows
+
+
+def test_suppression_metadata_hashes_each_issue_once_and_dedupes(monkeypatch):
+    pattern = "ruff::src/original.py::"
+    rows = _suppressed_rows(200, pattern)
+    calls = {"n": 0}
+    real = filtering_mod.issue_suppression_fingerprint
+
+    def counting(issue):
+        calls["n"] += 1
+        return real(issue)
+
+    monkeypatch.setattr(merge_issues_mod, "issue_suppression_fingerprint", counting)
+
+    metadata, fingerprints = merge_issues_mod._suppression_metadata_from_state(
+        rows, None
+    )
+
+    assert calls["n"] == len(rows)
+    assert len(fingerprints) == len(rows)
+    recorded = metadata[pattern]["fingerprints"]
+    assert len(recorded) == 1
+    assert recorded[0] == real(rows["ruff::src/f0.py::same"])
+
+
+def test_ignore_set_reuses_hashes_handed_in_by_the_merge(monkeypatch):
+    pattern = "ruff::src/original.py::"
+    rows = _suppressed_rows(25, pattern)
+    calls = {"n": 0}
+    real = filtering_mod.issue_suppression_fingerprint
+
+    def counting(issue):
+        calls["n"] += 1
+        return real(issue)
+
+    monkeypatch.setattr(
+        merge_issues_mod, "issue_suppression_fingerprint", counting
+    )
+    monkeypatch.setattr(filtering_mod, "issue_suppression_fingerprint", counting)
+
+    metadata, fingerprints = merge_issues_mod._suppression_metadata_from_state(
+        rows, None
+    )
+
+    calls["n"] = 0
+    cached = IgnoreSet([pattern], metadata, fingerprints=fingerprints)
+    for issue_id, issue in rows.items():
+        assert cached.match(issue_id, issue["file"], issue=dict(issue)) == pattern
+    assert calls["n"] == 0
+
+    uncached = IgnoreSet([pattern], metadata)
+    for issue_id, issue in rows.items():
+        uncached.match(issue_id, issue["file"], issue=dict(issue))
+    assert calls["n"] == len(rows)
+
+
+def test_upsert_reuses_the_fingerprint_it_just_computed(monkeypatch):
+    """A reappearing suppressed issue is hashed once, not once per consumer."""
+    pattern = "ruff::src/original.py::"
+    rows = _suppressed_rows(10, pattern)
+    row = rows["ruff::src/f3.py::same"]
+    current = [
+        {
+            key: value
+            for key, value in row.items()
+            if key not in {"suppressed", "suppression_pattern"}
+        }
+    ]
+    calls = {"n": 0}
+    real = filtering_mod.issue_suppression_fingerprint
+
+    def counting(issue):
+        calls["n"] += 1
+        return real(issue)
+
+    monkeypatch.setattr(
+        merge_issues_mod, "issue_suppression_fingerprint", counting
+    )
+    monkeypatch.setattr(filtering_mod, "issue_suppression_fingerprint", counting)
+
+    _, _, _, _, ignored_count, _ = upsert_issues(
+        rows, current, [pattern], NOW, lang=None
+    )
+
+    assert ignored_count == 1
+    assert rows["ruff::src/f3.py::same"]["suppression_pattern"] == pattern
+    assert calls["n"] == len(rows)
+
+
+def test_ignore_set_hashes_only_when_a_fingerprint_pattern_is_reached(monkeypatch):
+    """Glob/path patterns never pay for the suppression fingerprint."""
+    calls = {"n": 0}
+    real = filtering_mod.issue_suppression_fingerprint
+
+    def counting(issue):
+        calls["n"] += 1
+        return real(issue)
+
+    monkeypatch.setattr(filtering_mod, "issue_suppression_fingerprint", counting)
+    issue = {
+        "id": "ruff::src/a.py::E501",
+        "detector": "ruff",
+        "file": "src/a.py",
+        "summary": "s",
+        "detail": {},
+    }
+
+    assert IgnoreSet(["*.pyc", "vendor"]).match(
+        issue["id"], issue["file"], issue=issue
+    ) is None
+    assert calls["n"] == 0
+
+    # A ``::`` pattern that the id prefix misses falls through to the
+    # fingerprint comparison and hashes exactly once.
+    IgnoreSet(["ruff::src/other.py::"]).match(issue["id"], issue["file"], issue=issue)
+    assert calls["n"] == 1

@@ -269,3 +269,55 @@ class TestMixedTransactionRotation:
 
         assert (tmp_path / "state.json.bak").exists()
         assert (tmp_path / "plan.json.bak").exists()
+
+
+class TestStatsFreshDoor:
+    """The stats pipeline runs once per document per transaction."""
+
+    def test_stats_fresh_skips_only_the_recompute(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        import amussis.engine._scoring.state_integration as scoring
+
+        state_path = tmp_path / "state.json"
+        state = empty_state()
+        state["last_scan"] = "2026-03-01T00:00:00+00:00"
+        state["scan_count"] = 1
+        state["work_items"] = {"a::1": _item("a::1")}
+        save_state(state, state_path)
+
+        calls: list[int] = []
+        real = scoring.recompute_stats
+
+        def counting(*args, **kwargs):
+            calls.append(1)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(scoring, "recompute_stats", counting)
+
+        def mutator(doc) -> None:
+            scoring.recompute_stats(doc, scan_path=doc.get("scan_path"))
+            save_state(doc, state_path, stats_fresh=True)
+            save_state(doc, state_path, rotate_backup=False, stats_fresh=True)
+
+        mutate_state(mutator, state_path, stats_fresh=True)
+
+        # One explicit recompute; both raw saves and the door's final write
+        # trusted it instead of recomputing again.
+        assert len(calls) == 1
+        fresh_bytes = state_path.read_text(encoding="utf-8")
+
+        # The same document through the full pipeline serializes identically:
+        # skipping the recompute cannot have left stale scores behind.
+        mutate_state(lambda _doc: None, state_path)
+        assert state_path.read_text(encoding="utf-8") == fresh_bytes
+
+    def test_stats_fresh_still_validates_invariants(self, tmp_path: Path) -> None:
+        state_path = tmp_path / "state.json"
+        _seed_state(state_path)
+
+        def mutator(doc) -> None:
+            doc["work_items"]["broken::1"] = {"id": "broken::1", "status": "open"}
+
+        with pytest.raises(ValueError):
+            mutate_state(mutator, state_path, stats_fresh=True)

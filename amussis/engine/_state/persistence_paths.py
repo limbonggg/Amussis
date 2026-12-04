@@ -28,6 +28,19 @@ def is_state_artifact_name(name: str) -> bool:
         name.startswith("state-") and name.endswith(".json")
     )
 
+
+def detector_cache_path(state_path: Path) -> Path:
+    """Return the detector-cache artifact that sits beside a state file.
+
+    ``state-<lang>.json`` pairs with ``cache-<lang>.json`` (``state.json`` with
+    ``cache.json``); a custom state stem keeps its own name after a ``cache-``
+    prefix so one pinned ``--state`` file never shares a cache with another.
+    The artifact is regenerable data — see ``dev/ARCHITECTURE.md`` §5.
+    """
+    stem = state_path.stem
+    suffix = stem[len("state"):] if stem.startswith("state") else f"-{stem}"
+    return state_path.with_name(f"cache{suffix}.json")
+
 def resolve_state_path(path: Path | str) -> Path | None:
     """Resolve a possibly missing state path, or ``None`` when it cannot resolve.
 

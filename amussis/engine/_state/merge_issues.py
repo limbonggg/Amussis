@@ -690,13 +690,19 @@ def upsert_issues(
     new_count = reopened_count = ignored_count = 0
     by_detector: dict[str, int] = {}
     changed_detectors: set[str] = set()
-    effective_ignore_metadata = _suppression_metadata_from_state(
-        existing,
-        ignore_metadata,
+    effective_ignore_metadata, suppression_fingerprints = (
+        _suppression_metadata_from_state(
+            existing,
+            ignore_metadata,
+        )
     )
 
     merged_from_index = _MergedFromIndex.build(existing)
-    ignore_set = IgnoreSet(ignore, effective_ignore_metadata)
+    ignore_set = IgnoreSet(
+        ignore,
+        effective_ignore_metadata,
+        fingerprints=suppression_fingerprints,
+    )
 
     for issue in current_issues:
         issue_id = issue["id"]
@@ -806,27 +812,45 @@ def upsert_issues(
 def _suppression_metadata_from_state(
     existing: Mapping[str, Any],
     ignore_metadata: Mapping[str, Any] | None,
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    """Rebuild the ignore-metadata fingerprint lists and hand the hashes back.
+
+    Every suppressed issue under a ``::`` pattern is hashed once and recorded
+    in a per-pattern ``set``: the old ``fingerprint not in fingerprints`` list
+    scan made a merge with S suppressed issues quadratic in S. The same
+    hashes are returned keyed by issue id so :class:`IgnoreSet` can reuse them
+    instead of hashing the same issue a second time while matching.
+    """
     metadata: dict[str, dict[str, Any]] = {}
     for pattern, raw in (ignore_metadata or {}).items():
         if isinstance(raw, Mapping):
             metadata[str(pattern)] = dict(raw)
 
-    for issue in existing.values():
+    fingerprints: dict[str, str] = {}
+    seen: dict[str, set[str]] = {}
+    for key, issue in existing.items():
         if not isinstance(issue, Mapping) or not issue.get("suppressed"):
             continue
         pattern = issue.get("suppression_pattern")
         if not pattern or "*" in str(pattern) or "::" not in str(pattern):
             continue
         entry = metadata.setdefault(str(pattern), {})
-        fingerprints = entry.setdefault("fingerprints", [])
-        if not isinstance(fingerprints, list):
-            fingerprints = []
-            entry["fingerprints"] = fingerprints
+        recorded = entry.setdefault("fingerprints", [])
+        if not isinstance(recorded, list):
+            recorded = []
+            entry["fingerprints"] = recorded
+        known = seen.get(str(pattern))
+        if known is None:
+            known = {str(value) for value in recorded if value}
+            seen[str(pattern)] = known
         fingerprint = issue_suppression_fingerprint(issue)
-        if fingerprint not in fingerprints:
-            fingerprints.append(fingerprint)
-    return metadata
+        fingerprint_id = str(issue.get("id") or key)
+        fingerprints[fingerprint_id] = fingerprint
+        if fingerprint in known:
+            continue
+        known.add(fingerprint)
+        recorded.append(fingerprint)
+    return metadata, fingerprints
 
 
 __all__ = [

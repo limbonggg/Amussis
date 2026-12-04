@@ -7,11 +7,14 @@ Use ``amussis.state_scoring`` for score-only access.
 from __future__ import annotations
 
 from amussis.engine._state.persistence import (
+    detector_cache_path,
     is_addressable_state_path,
+    load_detector_cache,
     load_state,
     mutate_state,
     mutate_state_and_plan,
     resolve_state_path,
+    save_detector_cache,
     save_state,
     state_dir_anchor,
 )

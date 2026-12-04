@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,7 +47,9 @@ from amussis.languages.framework import (
 )
 from amussis.state_io import (
     StateModel,
+    load_detector_cache,
     mutate_state,
+    save_detector_cache,
     save_state,
     utc_now,
 )
@@ -107,11 +110,14 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
     """Reconcile plan queue metadata and stale subjective review dimensions."""
     _reconcile_plan_post_scan_impl(
         runtime,
+        # The reconciler recomputes stats before persisting whenever it changed
+        # the issue inventory, and does not persist when it changed nothing.
         persist_state=lambda: save_state(
             runtime.state,
             runtime.state_path,
             subjective_integrity_target=target_strict_score_from_config(runtime.config),
             rotate_backup=False,
+            stats_fresh=True,
         ),
     )
 
@@ -142,7 +148,12 @@ def _ensure_state_lang_capabilities(
     )
 
 def _state_review_cache(state: StateModel) -> dict[str, object]:
-    """Return language review cache payload, creating storage when missing."""
+    """Return language review cache payload, creating storage when missing.
+
+    Only the small review-import metadata (``files``/``holistic``) belongs in
+    the state document; the multi-megabyte detector payloads live beside it in
+    ``cache-<lang>.json`` — see :func:`_scan_review_cache`.
+    """
     review_cache = state.get("review_cache")
     if review_cache is None:
         normalized: dict[str, object] = {}
@@ -153,6 +164,78 @@ def _state_review_cache(state: StateModel) -> dict[str, object]:
     raise ScanStateContractError(
         "state.review_cache must be an object when present"
     )
+
+
+def _scan_review_cache(
+    state: StateModel,
+    state_path: Path | None,
+) -> tuple[dict[str, object], str]:
+    """Detector cache for the scan runtime, plus its artifact fingerprint.
+
+    Detector payloads (per-function metadata, near pairs, boilerplate samples,
+    language security entries) are written to ``cache-<lang>.json`` next to the
+    state file instead of into the document every command parses. The runtime
+    gets a detached ``{"detectors": ...}`` mapping so its in-place cache writes
+    no longer land in state; the scan merge persists them to the artifact.
+
+    A document written before the split may still carry ``detectors``: those
+    payloads seed the artifact only where it has no slot, and the key is
+    dropped from the document so the next state write persists the smaller
+    shape. With no state path there is no artifact to own them, so the legacy
+    in-document store is handed over untouched.
+    """
+    review_cache = _state_review_cache(state)
+    if state_path is None:
+        return review_cache, ""
+    legacy = review_cache.pop("detectors", None)
+    detectors, fingerprint = load_detector_cache(state_path)
+    if isinstance(legacy, dict):
+        for detector, slots in legacy.items():
+            if not isinstance(slots, dict):
+                continue
+            if any(not isinstance(value, dict) for value in slots.values()):
+                # A pre-salt flat payload cannot be attributed to a language;
+                # hand it over whole and let ``_detector_cache`` purge it.
+                detectors.setdefault(detector, slots)
+                continue
+            current = detectors.get(detector)
+            if not isinstance(current, dict) or any(
+                not isinstance(value, dict) for value in current.values()
+            ):
+                detectors[detector] = dict(slots)
+                continue
+            for lang_name, payload in slots.items():
+                current.setdefault(lang_name, payload)
+    return {"detectors": detectors}, fingerprint
+
+
+def _persist_detector_cache(runtime: ScanRuntime) -> None:
+    """Best-effort write of this scan's detector cache beside the state file.
+
+    The write happens inside the state lock the merge already holds and is
+    atomic, but a failure is only logged: the cache is regenerable, and losing
+    it must not fail a scan that already merged successfully.
+    """
+    if runtime.state_path is None or runtime.lang is None:
+        return
+    review_cache = getattr(runtime.lang, "review_cache", None)
+    detectors = (
+        review_cache.get("detectors") if isinstance(review_cache, dict) else None
+    )
+    if not isinstance(detectors, dict):
+        return
+    try:
+        runtime.detector_cache_fingerprint = save_detector_cache(
+            runtime.state_path,
+            detectors,
+            previous_fingerprint=runtime.detector_cache_fingerprint,
+        )
+    except OSError as exc:
+        logger.warning(
+            "Could not save the detector cache beside %s: %s",
+            runtime.state_path,
+            exc,
+        )
 
 def _state_issues(state: StateModel) -> dict[str, dict[str, Any]]:
     """Return normalized issue map from state."""
@@ -189,6 +272,7 @@ class ScanRuntime:
     prev_dim_scores: dict[str, object] | None = None
     prev_last_scan: str | None = None
     state_baseline: dict[str, Any] = field(default_factory=dict)
+    detector_cache_fingerprint: str = ""
 
 @dataclass
 class ScanMergeResult:
@@ -393,7 +477,12 @@ def merge_scan_results(
             runtime.state,
             runtime.state_path,
             subjective_integrity_target=target_score,
+            # ``merge_scan`` just recomputed stats/score; the only mutation
+            # since (``mark_stale_holistic``) writes a human note, which does
+            # not feed scoring.
+            stats_fresh=True,
         )
+        _persist_detector_cache(runtime)
         _reconcile_plan_post_scan(runtime)
         _clear_needs_rescan_flag(runtime.config)
 
@@ -411,6 +500,11 @@ def merge_scan_results(
         runtime.state_path,
         subjective_integrity_target=target_score,
         rotate_backup=False,
+        # The mutator recomputes inside ``merge_scan`` and again in the
+        # reconciler only when it changes issue statuses; everything else it
+        # touches after those points (notes, coverage, plan metadata,
+        # progression) does not feed scoring.
+        stats_fresh=True,
     )
 
 def resolve_noise_snapshot(

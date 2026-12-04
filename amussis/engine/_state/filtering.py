@@ -170,16 +170,22 @@ class IgnoreSet:
     unchanged, so ``suppression_pattern`` records exactly what it recorded
     before. The suppression fingerprint stays lazy: it is a pure function of
     the issue and computing it only when a ``::`` pattern is actually reached
-    cannot change any outcome.
+    cannot change any outcome. A merge that already hashed an issue while
+    rebuilding the ignore metadata can hand the result in through
+    ``fingerprints`` (``issue id -> fingerprint``) so the value is computed
+    once per issue per merge instead of once per consumer.
     """
 
-    __slots__ = ("_entries",)
+    __slots__ = ("_entries", "_fingerprints")
 
     def __init__(
         self,
         ignore_patterns: list[str],
         ignore_metadata: Mapping[str, Any] | None = None,
+        *,
+        fingerprints: Mapping[str, str] | None = None,
     ) -> None:
+        self._fingerprints = fingerprints
         entries = []
         for pattern in ignore_patterns:
             if "*" in pattern:
@@ -221,7 +227,15 @@ class IgnoreSet:
                 if issue_id.startswith(pattern):
                     return pattern
                 if not fingerprint_computed:
-                    fingerprint = issue_suppression_fingerprint(issue) if issue else None
+                    fingerprint = None
+                    if self._fingerprints:
+                        fingerprint = self._fingerprints.get(issue_id)
+                        if fingerprint is None and issue is not None:
+                            payload_id = str(issue.get("id") or "")
+                            if payload_id and payload_id != issue_id:
+                                fingerprint = self._fingerprints.get(payload_id)
+                    if fingerprint is None and issue:
+                        fingerprint = issue_suppression_fingerprint(issue)
                     fingerprint_computed = True
                 if fingerprint and fingerprint in data:
                     return pattern

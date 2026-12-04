@@ -215,8 +215,7 @@ def _reconcile_plan_post_scan_locked(
         plan = load_plan(plan_path)
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.warning("Plan reconciliation skipped (load failed): %s", exc)
-        if persist_state is not None:
-            persist_state()
+        # Nothing was reconciled, so the state the scan already saved is final.
         return
 
     phase_before = current_lifecycle_phase(plan)
@@ -266,9 +265,12 @@ def _reconcile_plan_post_scan_locked(
             subjective_integrity_target=target_strict_score_from_config(runtime.config),
         )
         refresh_scan_history_scores(runtime.state)
-
-    if persist_state is not None:
-        persist_state()
+        # Persist the status sync before the plan is written: a failed plan save
+        # must not leave a plan that describes a state the file does not hold.
+        # No status change means nothing changed since the scan's own save, so
+        # there is nothing to write here.
+        if persist_state is not None:
+            persist_state()
 
     boundary_crossed = live_planned_queue_empty(plan) or force_rescan
     result: ReconcileResult | None = None

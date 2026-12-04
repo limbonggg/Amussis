@@ -194,6 +194,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 | `state.json` | same | default path when no language-specific file is selected |
 | `state-<lang>.json.bak` | `engine/_state/persistence.py` | previous good copy, rotated once per transaction |
 | `state-<lang>.json.lock` | same | advisory lock held across read-modify-write |
+| `cache-<lang>.json` | `engine/_state/persistence.py` | detector caches (per-function metadata, near pairs, boilerplate samples, security entries) beside their state file, written under the same lock; fingerprint-keyed payloads, atomic but not fsynced, safe to delete |
 | `plan.json` | `engine/_plan/schema/` (`PLAN_VERSION = 8`) | ordered queue, overrides, clusters, triage state |
 | `plan.json.bak`, `plan.lock` | `engine/_plan/persistence.py` | same rotation and locking |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |

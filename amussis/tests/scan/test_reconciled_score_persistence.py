@@ -244,3 +244,48 @@ def test_completed_cycle_reveal_is_available_once_and_not_saved(scan_fixture, ca
     assert "_plan_start_scores_for_reveal" not in runtime.state
     show_score_delta(runtime.state, None, None, None, None)
     assert "SCORE UPDATE" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "skip_kind, expected_recomputes",
+    [(None, 1), ("false_positive", 2)],
+)
+def test_stats_pipeline_runs_once_per_scan_transaction(
+    scan_fixture, monkeypatch, skip_kind, expected_recomputes
+):
+    """The real merge->save->reconcile cycle recomputes once, not 3-5 times.
+
+    The scan recomputes inside ``merge_scan``; the closure save, the reconciler
+    persist and the door's final write all trust that result. The only second
+    recompute allowed is the reconciler's own, and only when it changed an
+    issue status after the merge (here: a plan skip turning an open finding
+    into ``false_positive``).
+    """
+    import amussis.engine._scoring.state_integration as scoring
+
+    runtime, plan, skipped, active = scan_fixture
+    if skip_kind:
+        plan["skipped"][skipped["id"]] = {"kind": skip_kind}
+
+    calls: list[int] = []
+    real_scoring = scoring.recompute_stats
+    real_reconcile = plan_reconcile.recompute_stats
+
+    def count_scoring(*args, **kwargs):
+        calls.append(1)
+        return real_scoring(*args, **kwargs)
+
+    def count_reconcile(*args, **kwargs):
+        calls.append(1)
+        return real_reconcile(*args, **kwargs)
+
+    monkeypatch.setattr(scoring, "recompute_stats", count_scoring)
+    monkeypatch.setattr(plan_reconcile, "recompute_stats", count_reconcile)
+
+    run_merge(runtime, plan, skipped, active)
+
+    assert len(calls) == expected_recomputes
+    if skip_kind:
+        assert runtime.state["work_items"][skipped["id"]]["status"] == "false_positive"
+    persisted = json.loads(runtime.state_path.read_text())
+    assert persisted["stats"] == expected_scores(runtime.state)["stats"]

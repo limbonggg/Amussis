@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import json
 import logging
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -18,13 +19,16 @@ from amussis.base.exception_sets import (
 )
 
 __all__ = [
+    "detector_cache_path",
     "is_addressable_state_path",
     "is_in_state_dir",
     "is_state_artifact_name",
+    "load_detector_cache",
     "load_state",
     "mutate_state",
     "mutate_state_and_plan",
     "resolve_state_path",
+    "save_detector_cache",
     "save_state",
     "state_dir_anchor",
 ]
@@ -79,6 +83,7 @@ from amussis.engine._state.schema import (
 from amussis.engine._state import persistence_io
 from amussis.engine._state.persistence_paths import (
     _is_tool_owned_state_file,
+    detector_cache_path,
     is_addressable_state_path,
     is_in_state_dir,
     is_state_artifact_name,
@@ -610,25 +615,36 @@ def _serialize_state(
     state_path: Path,
     *,
     subjective_integrity_target: float | None = None,
+    stats_fresh: bool = False,
 ) -> str:
     """Recompute stats/score, validate, and return the exact bytes to write.
 
     Split out of :func:`save_state` so the door can compare the payload with
     what is already on disk before paying for a write (and for a backup
     rotation) — see :func:`mutate_state`.
+
+    ``stats_fresh`` is the caller's proof that the stats/score pipeline already
+    ran on this document after its last scoring-relevant mutation (see
+    :func:`mutate_state`). It is only an assertion about *when* the pipeline
+    ran, so the normalization and recompute are skipped; version migration and
+    the invariant check still run because they are cheap and guard the bytes
+    about to hit disk. Default ``False`` keeps the full pipeline for every
+    caller that cannot prove freshness.
     """
     _refuse_forward_incompatible_state(state, state_path)
 
-    ensure_state_defaults(state)
     migrate_state_version(state)
-    _recompute_stats(
-        state,
-        scan_path=state.get("scan_path"),
-        subjective_integrity_target=_resolve_integrity_target(
+    if not stats_fresh:
+        # ``_recompute_stats`` runs ``ensure_state_defaults`` itself; calling it
+        # here too normalized a 10k-item document twice per save.
+        _recompute_stats(
             state,
-            subjective_integrity_target,
-        ),
-    )
+            scan_path=state.get("scan_path"),
+            subjective_integrity_target=_resolve_integrity_target(
+                state,
+                subjective_integrity_target,
+            ),
+        )
     validate_state_invariants(state)
 
     serialized_state = {
@@ -646,12 +662,18 @@ def save_state(
     *,
     subjective_integrity_target: float | None = None,
     rotate_backup: bool = True,
+    stats_fresh: bool = False,
 ) -> None:
     """Recompute stats/score and save to disk atomically.
 
     ``rotate_backup=False`` skips refreshing ``state.json.bak``. Use it for the
     second and later writes of one logical transaction so the backup keeps the
     state the transaction started from.
+
+    ``stats_fresh=True`` asserts that the caller already ran the stats pipeline
+    on this exact document (a merge that just recomputed, for instance), so the
+    write skips the redundant recompute. Skip only when no scoring-relevant
+    field changed since that recompute — see :func:`_serialize_state`.
 
     This is the raw write: it always writes. Callers that loaded the document
     themselves should use :func:`mutate_state`, which additionally holds the
@@ -662,6 +684,7 @@ def save_state(
         state,
         state_path,
         subjective_integrity_target=subjective_integrity_target,
+        stats_fresh=stats_fresh,
     )
     persistence_io._write_state_file(
         state_path,
@@ -670,6 +693,71 @@ def save_state(
         take_backup_once=_take_backup_once,
         safe_write_text=safe_write_text,
     )
+
+
+_DETECTOR_CACHE_FORMAT_VERSION = 1
+
+
+def load_detector_cache(state_path: Path | None) -> tuple[dict[str, Any], str]:
+    """Load the detector-cache artifact beside ``state_path``.
+
+    Returns ``(detectors, fingerprint)``. The detector payloads inside are
+    already keyed by the fingerprint of the inputs they were produced from, so
+    this store only has to be *reached*; a missing, unreadable or
+    stale-format artifact reads as ``({}, "")`` and the next scan recomputes.
+    The cache is an optimization and never a correctness input.
+    """
+    if state_path is None:
+        return {}, ""
+    path = detector_cache_path(state_path)
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}, ""
+    if not isinstance(document, dict):
+        return {}, ""
+    if document.get("version") != _DETECTOR_CACHE_FORMAT_VERSION:
+        return {}, ""
+    detectors = document.get("detectors")
+    if not isinstance(detectors, dict):
+        return {}, ""
+    fingerprint = document.get("fingerprint")
+    return detectors, fingerprint if isinstance(fingerprint, str) else ""
+
+
+def save_detector_cache(
+    state_path: Path,
+    detectors: Mapping[str, Any],
+    *,
+    previous_fingerprint: str = "",
+) -> str:
+    """Write the detector-cache artifact and return the fingerprint on disk.
+
+    The artifact lives beside ``state-<lang>.json`` (``cache-<lang>.json``) so
+    multi-megabyte, fully regenerable detector payloads stop riding in the
+    document every command parses and every mutation rewrites. Callers write it
+    while holding the state lock (the scan merge does), and the write stays
+    atomic — temp file + ``os.replace`` — but skips the fsync: ARCHITECTURE §5
+    reserves durable writes for artifacts that cannot be regenerated.
+
+    The envelope fingerprint covers the whole ``detectors`` subtree; an
+    unchanged cache is left untouched instead of being rewritten every scan.
+    """
+    payload = json.dumps(
+        detectors, sort_keys=True, separators=(",", ":"), default=json_default
+    )
+    fingerprint = hashlib.blake2b(
+        payload.encode("utf-8"), digest_size=16
+    ).hexdigest()
+    if fingerprint == previous_fingerprint:
+        return fingerprint
+    content = (
+        '{"version": %d, "fingerprint": "%s", "detectors": %s}\n'
+        % (_DETECTOR_CACHE_FORMAT_VERSION, fingerprint, payload)
+    )
+    path = detector_cache_path(state_path)
+    safe_write_text(path, content)
+    return fingerprint
 
 
 _STATE_DOCUMENT_KEYS = ("work_items", "issues")
@@ -715,6 +803,7 @@ def mutate_state(
     timeout: float = 30.0,
     subjective_integrity_target: float | None = None,
     rotate_backup: bool = True,
+    stats_fresh: bool = False,
 ) -> T:
     """Lock, load, mutate, save, unlock — the only safe read-modify-write door.
 
@@ -724,6 +813,14 @@ def mutate_state(
 
     ``fn`` may mutate the loaded document in place or return a rebuilt one; see
     :func:`_adopt_mutator_result` for the contract.
+
+    ``stats_fresh=True`` asserts that ``fn`` ran the stats pipeline after its
+    last scoring-relevant mutation (for instance because it calls
+    :func:`~amussis.engine._state.merge.merge_scan`, which recomputes, and then
+    only touches fields that do not feed scoring). The final write then skips
+    the redundant recompute; see :func:`_serialize_state`. It does not relax
+    any crash-safety step: the write is still temp+fsync+replace, and the
+    on-disk comparison still runs.
 
     A mutation that leaves the document byte-identical to what is already on
     disk does not write at all. The write would be a no-op, and it would rotate
@@ -739,6 +836,7 @@ def mutate_state(
             document,
             state_path,
             subjective_integrity_target=subjective_integrity_target,
+            stats_fresh=stats_fresh,
         )
         if not persistence_io._content_is_on_disk(state_path, content):
             persistence_io._write_state_file(
