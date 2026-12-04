@@ -16,7 +16,7 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root, is_within
 from amussis.base.exception_sets import UntrustedStateDirectoryError
-from amussis.engine._state.persistence import resolve_state_path
+from amussis.state_io import resolve_state_path
 
 
 def _refuse_state_entry(

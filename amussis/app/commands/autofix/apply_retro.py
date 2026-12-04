@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.languages.framework import FixResult
 
 if TYPE_CHECKING:

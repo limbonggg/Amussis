@@ -28,11 +28,11 @@ from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
-from amussis.engine._state.filtering import (
+from amussis.state_compat import (
     issue_suppression_fingerprint,
     matched_ignore_pattern,
 )
-from amussis.engine._state.schema import utc_now, work_items_of
+from amussis.state_io import utc_now, work_items_of
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.state_io import get_state_file
 

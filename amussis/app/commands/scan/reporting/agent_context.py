@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from amussis import state as state_mod
-import amussis.engine._scoring.results.core as scoring_mod
-from amussis.engine._scoring.results.core import compute_health_breakdown
+import amussis.state_scoring as scoring_mod
+from amussis.state_scoring import compute_health_breakdown
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
 from amussis.base.output.user_message import print_user_message
 from amussis.base import registry as registry_mod
@@ -23,8 +23,8 @@ from amussis.base.output.terminal import (
 )
 from amussis.base.rounding import display_delta, display_score
 from amussis.base.discovery.paths import get_project_root
-from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-from amussis.engine._state.schema import StateModel
+from amussis.state_scoring import DISPLAY_NAMES
+from amussis.state_io import StateModel
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 from amussis.engine.planning import scorecard_projection as scorecard_projection_mod

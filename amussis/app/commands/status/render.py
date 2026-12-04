@@ -21,16 +21,16 @@ from amussis.base.coercions import (
 )
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.rounding import display_score
-from amussis.engine._scoring.detection import merge_potentials
-from amussis.engine._scoring.policy.core import DIMENSIONS
-from amussis.engine._scoring.results.core import (
+from amussis.state_scoring import merge_potentials
+from amussis.state_scoring import DIMENSIONS
+from amussis.state_scoring import (
     channel_scoring_view,
     compute_score_impact,
 )
-from amussis.engine._scoring.state_integration import (
+from amussis.state_scoring import (
     rebuild_strict_dimension_payload,
 )
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.state_io import StateModel, work_items_of
 
 from .render_dimensions import find_lowest_dimension as _find_lowest_dimension
 from .render_dimensions import open_review_issue_counts as _open_review_issue_counts

@@ -10,7 +10,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import load_plan, plan_path_for_state
-from amussis.engine._state.recovery import (
+from amussis.state_compat import (
     has_saved_plan_without_scan,
     reconcile_saved_plan_skips,
     reconstruct_state_from_saved_plan,

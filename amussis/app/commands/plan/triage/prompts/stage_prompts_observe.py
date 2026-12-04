@@ -19,7 +19,7 @@ from amussis.base.prompt_text import (
     render_untrusted_data_notice,
     single_line,
 )
-from amussis.engine._state.schema import WorkItem
+from amussis.state_io import WorkItem
 
 from .stage_prompts_instruction_shared import (
     observe_example_report_quality,

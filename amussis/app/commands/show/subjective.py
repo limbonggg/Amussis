@@ -21,7 +21,7 @@ from amussis.base.config import target_strict_score_from_config
 from amussis.base.output.terminal import colorize
 from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
 from amussis.base.subjective_dimensions_constants import normalize_dimension_name
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.planning.scorecard_projection import dimension_cli_key
 
 from .dimension_views import _render_subjective_views_guide

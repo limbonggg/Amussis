@@ -16,8 +16,8 @@ from amussis.app.commands.helpers.queue_progress_render import (
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.scope import objective_backlog_count, scan_path_of
-from amussis.engine._state.schema import work_items_of
+from amussis.state_compat import objective_backlog_count, scan_path_of
+from amussis.state_io import work_items_of
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.helpers import is_subjective_queue_item

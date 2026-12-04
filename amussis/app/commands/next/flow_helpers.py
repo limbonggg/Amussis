@@ -10,7 +10,7 @@ from amussis.app.commands.helpers.queue_progress import (
     plan_aware_queue_breakdown,
 )
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, UsageError
-from amussis.engine._scoring.detection import merge_potentials
+from amussis.state_scoring import merge_potentials
 from amussis.engine.work_queue import cluster_exists
 
 if TYPE_CHECKING:

@@ -8,8 +8,8 @@ from typing import TypeVar
 
 from amussis.base import config as config_mod
 from amussis.base.exception_sets import CommandError
-from amussis.engine._state.persistence import mutate_state
-from amussis.engine._state.schema_types import StateModel
+from amussis.state_io import mutate_state
+from amussis.state_io import StateModel
 
 T = TypeVar("T")
 

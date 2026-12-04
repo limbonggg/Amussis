@@ -9,8 +9,8 @@ from amussis.base.coercions import coerce_confidence, coerce_count, coerce_mappi
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_delta
-from amussis.engine._state.issue_semantics import is_assessment_request
-from amussis.engine._state.schema import StateModel
+from amussis.state_compat import is_assessment_request
+from amussis.state_io import StateModel
 from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
 

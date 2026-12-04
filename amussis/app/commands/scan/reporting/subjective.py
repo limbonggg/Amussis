@@ -9,8 +9,8 @@ from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, coerce_target_score
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import safe_display
 from amussis.base.rounding import display_score
-from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-from amussis.engine._state.schema import work_items_of
+from amussis.state_scoring import DISPLAY_NAMES
+from amussis.state_io import work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 
 BLIND_PACKET_POINTER = (

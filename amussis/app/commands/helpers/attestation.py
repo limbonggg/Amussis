@@ -15,7 +15,7 @@ from amussis.app.commands.helpers.state_persistence import (
 )
 from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.schema import utc_now
+from amussis.state_io import utc_now
 from amussis.state_io import get_state_file
 
 _REQUIRED_ATTESTATION_PHRASES = ("i have actually", "not gaming")

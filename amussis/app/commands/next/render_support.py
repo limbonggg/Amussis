@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.queue_progress import format_plan_delta
 from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.engine._state.issue_semantics import is_review_finding
+from amussis.state_compat import is_review_finding
 from amussis.engine._work_queue.helpers import is_auto_fix_item
 from amussis.engine.planning.scorecard_projection import (
     scorecard_subjective_entries,

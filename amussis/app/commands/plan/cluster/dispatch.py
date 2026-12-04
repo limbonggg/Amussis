@@ -10,7 +10,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_sequence
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import (
     load_plan,
     plan_lock,

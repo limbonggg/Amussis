@@ -11,8 +11,8 @@ from amussis.app.commands.helpers.query import (
     write_query_best_effort as _write_query_best_effort,
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._state.resolution import match_issues
-from amussis.engine._state.schema import work_items_of
+from amussis.state_compat import match_issues
+from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,

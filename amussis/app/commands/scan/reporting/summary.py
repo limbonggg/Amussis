@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from amussis import state as state_mod
-import amussis.engine._scoring.results.core as scoring_mod
+import amussis.state_scoring as scoring_mod
 from amussis.app.commands.helpers.score_update import print_strict_target_nudge
 from amussis.base.output.terminal import format_score_delta
 from amussis.base.rounding import display_score
@@ -21,7 +21,7 @@ from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.engine._concerns.generators import generate_concerns
-from amussis.engine._state.schema import StateModel
+from amussis.state_io import StateModel
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,7 @@ def _subjective_score_composition(
         return 0, 0, 0
 
     try:
-        import amussis.engine._scoring.results.core as scoring_mod
+        import amussis.state_scoring as scoring_mod
 
         breakdown = scoring_mod.compute_health_breakdown(dim_scores)
     except (ImportError, TypeError, ValueError):

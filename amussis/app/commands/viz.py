@@ -13,7 +13,7 @@ from amussis.app.output.visualize import (
 )
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.schema import get_state_dir
+from amussis.state_io import get_state_dir
 
 
 def _cmd_viz(args: argparse.Namespace) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
 from amussis.base.output.terminal import format_count_cell, format_percent_cell
-from amussis.engine._state.issue_semantics import is_review_finding
+from amussis.state_compat import is_review_finding
 
 
 def _normalized_dimension_key(value: str | None) -> str:

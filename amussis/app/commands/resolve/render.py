@@ -10,7 +10,7 @@ from amussis.base.config import load_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.git_context import detect_git_context
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import get_uncommitted_issues, suggest_commit_message
 
 

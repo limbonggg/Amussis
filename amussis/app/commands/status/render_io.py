@@ -17,9 +17,9 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     print_table,
 )
-from amussis.engine._state.filtering import open_scope_breakdown
-from amussis.engine._scoring.results.core import compute_health_breakdown
-from amussis.engine._state.schema import work_items_of
+from amussis.state_compat import open_scope_breakdown
+from amussis.state_scoring import compute_health_breakdown
+from amussis.state_io import work_items_of
 
 
 def _status_plan_payload(plan: dict | None) -> dict:

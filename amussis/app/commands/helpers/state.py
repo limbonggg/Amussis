@@ -11,8 +11,8 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.discovery.paths import get_project_root, is_within
-from amussis.engine._state.persistence import is_addressable_state_path
-from amussis.engine._state.schema import (
+from amussis.state_io import is_addressable_state_path
+from amussis.state_io import (
     scan_inventory_available,
     scan_metrics_available,
 )

@@ -18,8 +18,8 @@ from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
 from amussis.base.output.user_message import print_user_message
-from amussis.engine._scoring.results.core import compute_health_breakdown
-from amussis.engine._state.issue_semantics import is_assessment_request
+from amussis.state_scoring import compute_health_breakdown
+from amussis.state_compat import is_assessment_request
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine._work_queue.helpers import is_auto_fix_item
 from amussis.intelligence.integrity import (

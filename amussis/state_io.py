@@ -13,6 +13,7 @@ from amussis.engine._state.persistence import (
     mutate_state_and_plan,
     resolve_state_path,
     save_state,
+    state_dir_anchor,
 )
 from amussis.engine._state.schema import (
     CURRENT_VERSION,
@@ -69,6 +70,7 @@ __all__ = [
     "scan_metrics_available",
     "scan_reconstructed_issue_count",
     "scan_source",
+    "state_dir_anchor",
     "utc_now",
     "validate_state_invariants",
     "work_items_of",

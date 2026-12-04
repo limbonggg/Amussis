@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.engine._scoring.results.core as scoring_mod
+import amussis.state_scoring as scoring_mod
 from amussis import state as state_mod
 from amussis.app.commands.scan.reporting.subjective import (
     SubjectiveFollowup,
@@ -18,7 +18,7 @@ from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base import registry as registry_mod
 from amussis.base.output.terminal import colorize, format_percent_cell, safe_display
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.planning.scorecard_projection import (
     dimension_cli_key,
     scorecard_dimension_cli_keys,

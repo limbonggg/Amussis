@@ -6,7 +6,7 @@ import argparse
 from typing import NamedTuple
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.app.commands.helpers.attestation import (
     show_note_length_requirement,
@@ -24,7 +24,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.resolution import coerce_assessment_score
+from amussis.state_compat import coerce_assessment_score
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,

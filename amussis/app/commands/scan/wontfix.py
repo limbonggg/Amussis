@@ -8,7 +8,7 @@ from typing import Any
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import resolve_path
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 
 _STRUCTURAL_COMPLEXITY_GROWTH_THRESHOLD = 10
 _STRUCTURAL_LOC_GROWTH_THRESHOLD = 50

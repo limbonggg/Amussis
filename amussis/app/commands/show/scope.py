@@ -9,9 +9,9 @@ from amussis import state as state_mod
 from amussis.base import registry as registry_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
-from amussis.engine._scoring.policy.core import DIMENSIONS
-from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.state_scoring import DIMENSIONS
+from amussis.state_scoring import DISPLAY_NAMES
+from amussis.state_io import StateModel, work_items_of
 from amussis.engine._work_queue.core import (
     QueueBuildOptions,
     build_work_queue,

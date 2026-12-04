@@ -12,8 +12,8 @@ from amussis.base.output.terminal import (
     safe_display,
 )
 from amussis.base.registry import dimension_action_type
-from amussis.engine._scoring.policy.core import DIMENSIONS
-from amussis.engine._state.schema import work_items_of
+from amussis.state_scoring import DIMENSIONS
+from amussis.state_io import work_items_of
 from amussis.engine.planning.scorecard_projection import (
     scorecard_subjective_entries,
 )

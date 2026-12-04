@@ -8,7 +8,7 @@ from typing import TypeVar
 
 from amussis.base.exception_sets import CommandError
 from amussis.engine.plan_state import PlanModel
-from amussis.engine._state.persistence import mutate_state_and_plan
+from amussis.state_io import mutate_state_and_plan
 from amussis.engine.plan_state import plan_path_for_state
 from amussis.state_io import StateModel, get_state_file
 

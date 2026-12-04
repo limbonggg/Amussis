@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 import amussis.languages.framework as lang_api
 from amussis.base.discovery.file_paths import rel_to_project, resolve_scan_file
 from amussis.base.discovery.source import find_source_files

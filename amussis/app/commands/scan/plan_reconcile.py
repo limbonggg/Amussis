@@ -51,9 +51,9 @@ from amussis.engine.plan_ops import (
     reconcile_plan,
     reconcile_plan_after_scan,
 )
-from amussis.engine._scoring.state_integration import recompute_stats
-from amussis.engine._state.merge_history import refresh_scan_history_scores
-from amussis.engine._state.progression import (
+from amussis.state_scoring import recompute_stats
+from amussis.state_compat import refresh_scan_history_scores
+from amussis.state_compat import (
     execution_log_ids_since,
     append_progression_event,
     build_plan_checkpoint_event,
@@ -61,7 +61,7 @@ from amussis.engine._state.progression import (
     last_plan_checkpoint_timestamp,
     maybe_append_entered_planning,
 )
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan, plan_lock, save_plan
 
 logger = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import format_name_list, safe_display
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.state_io import StateModel, work_items_of
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )

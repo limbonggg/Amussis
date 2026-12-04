@@ -7,7 +7,7 @@ import logging
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import load_config
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine._work_queue.context import (
     queue_context,
 )

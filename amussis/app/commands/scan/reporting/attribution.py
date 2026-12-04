@@ -20,7 +20,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._state.schema import StateModel
+from amussis.state_io import StateModel
 
 MAX_MOVER_LINES = 4
 

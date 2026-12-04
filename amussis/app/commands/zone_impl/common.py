@@ -13,7 +13,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.contracts.zones import ZONE_POLICIES, Zone, normalize_zone
 
 

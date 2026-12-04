@@ -69,7 +69,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 from amussis.base.search.query import write_query
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.detectors.test_coverage.io import (
     CoverageReadLoss,
     track_coverage_read_loss,

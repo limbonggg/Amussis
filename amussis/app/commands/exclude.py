@@ -32,7 +32,7 @@ from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 

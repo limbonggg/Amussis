@@ -10,9 +10,9 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
 from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.persistence import mutate_state
-from amussis.engine._state.schema import StateModel, utc_now
-from amussis.engine._state.schema_scores import (
+from amussis.state_io import mutate_state
+from amussis.state_io import StateModel, utc_now
+from amussis.state_score_snapshot import (
     get_objective_score,
     get_overall_score,
     get_strict_score,

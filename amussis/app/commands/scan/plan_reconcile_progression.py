@@ -7,11 +7,11 @@ import logging
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.progression import (
+from amussis.state_compat import (
     append_progression_event,
     build_postflight_scan_event,
 )
-from amussis.engine._state.issue_semantics import is_synthetic_id
+from amussis.state_compat import is_synthetic_id
 from amussis.engine.plan_ops import (
     ReconcileResult,
     clear_create_plan_sentinel,

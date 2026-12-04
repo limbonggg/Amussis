@@ -13,12 +13,12 @@ from amussis.base.output.terminal import (
     safe_display,
 )
 from amussis.base.output.user_message import print_user_message
-from amussis.engine._scoring.results.core import (
+from amussis.state_scoring import (
     compute_health_breakdown,
     compute_score_impact,
     get_dimension_for_detector,
 )
-from amussis.engine._state.issue_semantics import (
+from amussis.state_compat import (
     is_assessment_request,
     is_review_finding,
 )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from amussis.engine._state.schema import utc_now
+from amussis.state_io import utc_now
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
     NormalizedReviewImportPayload,
