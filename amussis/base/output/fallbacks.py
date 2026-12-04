@@ -6,7 +6,6 @@ import contextlib
 import logging
 import sys
 from collections.abc import Callable, Mapping
-from pathlib import Path
 
 from amussis.base.output.terminal import colorize
 
@@ -50,22 +49,12 @@ def log_best_effort(logger: logging.Logger, level: int, message: str) -> None:
 
 def print_error(message: str) -> None:
     """Print a user-facing error message to stderr in a consistent format."""
-    print(colorize(f"  Error: {message}", "red"), file=sys.stderr)
+    print(colorize(f"  Error: {message}", "red", stream=sys.stderr), file=sys.stderr)
 
 
 def warn_best_effort(message: str) -> None:
     """Emit a consistent user-facing warning for non-fatal fallback failures."""
-    print(colorize(f"  WARNING: {message}", "yellow"), file=sys.stderr)
-
-
-def print_write_error(
-    path: str | Path,
-    exc: Exception,
-    *,
-    label: str = "output",
-) -> None:
-    """Print a standardized write-failure error for command output files."""
-    print_error(f"Could not write {label} to {path}: {exc}")
+    print(colorize(f"  WARNING: {message}", "yellow", stream=sys.stderr), file=sys.stderr)
 
 
 def restore_files_best_effort(
@@ -86,7 +75,6 @@ __all__ = [
     "log_best_effort",
     "log_best_effort_failure",
     "print_error",
-    "print_write_error",
     "restore_files_best_effort",
     "stderr_best_effort",
     "warn_best_effort",

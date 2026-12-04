@@ -12,10 +12,9 @@ from amussis.app.output.visualize_data import (
     _issues_by_file,
 )
 from amussis.app.output.tree_text import render_tree_lines
-from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
-from amussis.base.output.fallbacks import print_write_error
 from amussis.base.rounding import display_score
 from amussis.state_scoring import score_snapshot
 
@@ -98,10 +97,6 @@ def generate_visualization(
 
     if output:
         write_result = _write_visualization_output(output, html)
-        if not write_result.ok:
-            message = write_result.message or "unknown write failure"
-            print_write_error(output, OSError(message), label="visualization")
-            return html, write_result
         return html, write_result
 
     return html, OutputResult(
@@ -121,6 +116,59 @@ class TreeTextOptions:
     detail: bool = False
 
 
+def _tree_node_parts(parts: list[str]) -> list[str]:
+    """Drop the virtual ``src`` root the tree builder strips from every key."""
+    return parts[1:] if parts[:1] == ["src"] else parts
+
+
+def _scan_prefix_parts(path: Path) -> list[str]:
+    """Project-relative segments of the scan target, minus the virtual root."""
+    rel = rel_to_project(path)
+    return _tree_node_parts([part for part in rel.split("/") if part not in ("", ".")])
+
+
+def _focus_candidates(focus_parts: list[str], scan_prefix: list[str]) -> list[list[str]]:
+    """Candidate node paths: scan-target-relative first, project-relative after."""
+    candidates: list[list[str]] = []
+    for prefix in (scan_prefix, []):
+        candidate = _tree_node_parts([*prefix, *focus_parts])
+        if candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
+
+
+def _resolve_focus(tree: dict, focus: str, path: Path) -> dict:
+    """Resolve ``--focus`` to a tree node.
+
+    The focus is documented relative to the scan target, but the tree keeps its
+    discovery keys project-root-relative, so scanning ``lib/`` renders
+    ``lib/pkg`` while the caller names ``pkg``. The scan target's
+    project-relative prefix is cut before matching; the project-relative
+    spelling (``lib/pkg``) still resolves for the caller that already knows it.
+    """
+    focus_parts = [part for part in focus.strip("/").split("/") if part]
+    if not focus_parts:
+        raise UsageError(
+            f"Directory not found: {focus} (use a path relative to {path})"
+        )
+    for candidate in _focus_candidates(focus_parts, _scan_prefix_parts(path)):
+        node = tree
+        for part in candidate:
+            match = next(
+                (child for child in node.get("children", []) if child["name"] == part),
+                None,
+            )
+            if match is None:
+                node = None
+                break
+            node = match
+        if node is not None:
+            return node
+    raise UsageError(
+        f"Directory not found: {focus} (use a path relative to {path})"
+    )
+
+
 def generate_tree_text(
     path: Path,
     state: dict | None = None,
@@ -136,21 +184,7 @@ def generate_tree_text(
 
     root = tree
     if resolved_options.focus:
-        parts = resolved_options.focus.strip("/").split("/")
-        if parts and parts[0] == "src":
-            parts = parts[1:]
-        for part in parts:
-            found = None
-            for child in root.get("children", []):
-                if child["name"] == part:
-                    found = child
-                    break
-            if found is None:
-                raise UsageError(
-                    f"Directory not found: {resolved_options.focus} "
-                    f"(use a path relative to {path})"
-                )
-            root = found
+        root = _resolve_focus(tree, resolved_options.focus, path)
 
     lines = render_tree_lines(
         root,

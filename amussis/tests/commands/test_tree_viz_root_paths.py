@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from amussis import cli
 from amussis.app.output.visualize_data import _collect_file_data
 
@@ -108,3 +110,39 @@ def test_viz_cli_embeds_project_relative_paths(tmp_path, monkeypatch, capsys):
     assert code == 0, err
     tree = _embedded_tree(output.read_text(encoding="utf-8"))
     assert _tree_paths(tree) == ["pkg/a.py"]
+
+
+def _make_lib_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "project"
+    package = project / "lib" / "pkg"
+    package.mkdir(parents=True)
+    (package / "a.py").write_text("x = 1\n", encoding="utf-8")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    return project, cwd
+
+
+@pytest.mark.parametrize("focus", ["pkg", "lib/pkg"])
+def test_tree_focus_is_relative_to_the_scanned_directory(
+    tmp_path, monkeypatch, capsys, focus
+):
+    """``--focus`` names a path below ``--path``, not below the project root.
+
+    The tree keeps its discovery keys project-root-relative, so scanning
+    ``lib/`` rendered ``lib/pkg`` while the documented focus spelling is
+    ``pkg``. The project-relative prefix of the scan target must be cut before
+    matching, or a library-root layout refuses a focus that exists.
+    """
+    project, cwd = _make_lib_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--path", "lib", "--focus", focus, "--depth", "3"],
+    )
+
+    assert code == 0, err
+    assert "pkg/" in out
+    assert "a.py" in out

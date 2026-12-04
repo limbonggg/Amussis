@@ -62,6 +62,26 @@ def test_log_and_emit_error_pass_stderr_to_the_tty_gate(monkeypatch) -> None:
     assert fake_out.buf == []
 
 
+def test_fallback_error_and_warning_helpers_gate_on_stderr(monkeypatch) -> None:
+    """The fallback emitters print to stderr, so their colour gate must use it."""
+    from amussis.base.output import fallbacks
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    fake_out = _FakeStream(False)
+    fake_err = _FakeStream(True)
+    monkeypatch.setattr(terminal.sys, "stdout", fake_out)
+    monkeypatch.setattr(terminal.sys, "stderr", fake_err)
+
+    fallbacks.print_error("boom")
+    fallbacks.warn_best_effort("careful")
+
+    err = "".join(fake_err.buf)
+    assert "\x1b[31m" in err
+    assert "\x1b[33m" in err
+    assert "boom" in err and "careful" in err
+    assert fake_out.buf == []
+
+
 def test_safe_display_neutralises_control_characters() -> None:
     """A repo- or agent-supplied name cannot move the cursor or forge a line."""
     hostile = "\x1b[2J\x1b[1;31mFAKE\x07\u202e\nnext line"

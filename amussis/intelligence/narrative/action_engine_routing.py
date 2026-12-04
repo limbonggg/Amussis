@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from amussis.base.output.pluralize import pluralize
 from amussis.engine._scoring.results.core import get_dimension_for_detector
 from amussis.engine._state.issue_semantics import (
     ASSESSMENT_REQUEST,
@@ -41,7 +42,7 @@ def _append_reorganize_actions(
                 "type": "reorganize",
                 "detector": detector,
                 "count": count,
-                "description": f"{count} {detector} issues — {guidance}",
+                "description": f"{pluralize(count, f'{detector} issue')} — {guidance}",
                 "command": f"amussis show {detector} --status open",
                 "impact": round(impact_for(detector, count), 1),
                 "dimension": _dimension_name(detector),
@@ -173,7 +174,8 @@ def _annotate_with_clusters(actions: list[ActionItem], clusters: dict | None) ->
             count = action.get("count", 0)
             display = action.get("detector", "unknown")
             action["description"] = (
-                f"{count} {display} issues in {len(matching)} cluster(s) — "
+                f"{pluralize(count, f'{display} issue')} in "
+                f"{pluralize(len(matching), 'cluster')} — "
                 "run `amussis next`"
             )
 

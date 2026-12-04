@@ -20,7 +20,7 @@ from amussis.base.coercions import coerce_line_numbers, coerce_mapping
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.enums import canonical_issue_status
-from amussis.base.output.fallbacks import print_write_error
+from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.engine.planning import CONFIDENCE_ORDER
 
@@ -47,8 +47,9 @@ def write_show_output_file(output_file: str, payload: dict, surfaced_count: int)
         )
     except OSError as exc:
         payload["output_error"] = str(exc)
-        print_write_error(output_file, exc, label="show output")
-        return False
+        raise CommandError(
+            f"Could not write show output to {output_file}: {exc}"
+        ) from exc
     return True
 
 

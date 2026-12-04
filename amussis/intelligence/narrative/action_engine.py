@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.output.pluralize import pluralize
 from amussis.engine._scoring.detection import merge_potentials
 from amussis.engine._scoring.results.core import compute_score_impact
 from amussis.engine._state.schema import work_items_of
@@ -111,7 +112,7 @@ def _append_auto_fix_actions(
                     "detector": detector,
                     "count": count,
                     "description": (
-                        f"{count} {detector} issues — inspect with "
+                        f"{pluralize(count, f'{detector} issue')} — inspect with "
                         "`amussis next` and fix manually"
                     ),
                     "command": f"amussis show {detector} --status open",
@@ -128,7 +129,7 @@ def _append_auto_fix_actions(
                 "detector": detector,
                 "count": count,
                 "description": (
-                    f"{count} {detector} issues — run "
+                    f"{pluralize(count, f'{detector} issue')} — run "
                     f"`amussis autofix {fixer} --dry-run` to preview, then apply"
                 ),
                 "command": f"amussis autofix {fixer} --dry-run",

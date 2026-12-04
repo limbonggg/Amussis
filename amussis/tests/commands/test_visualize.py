@@ -357,7 +357,7 @@ class TestPrintTree:
         assert "components/" in lines[0]
         assert "2 files" in lines[0]
         assert "300 LOC" in lines[0]
-        assert "1 issues" in lines[0]
+        assert lines[0] == "components/  (2 files, 300 LOC, 1 issue)"
 
     def test_depth_limit_stops_recursion(self):
         tree = {

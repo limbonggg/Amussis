@@ -14,6 +14,8 @@ from amussis.base.config import (
     load_config as _load_config,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.output.pluralize import pluralize
+from amussis.base.rounding import display_score
 from amussis.base.subjective_dimensions_constants import normalize_dimension_name
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._state.issue_semantics import (
@@ -86,7 +88,7 @@ def compute_strict_target(strict_score: float | None, config: dict | None) -> St
             "warning": warning,
         }
 
-    current = round(float(strict_score), 1)
+    current = display_score(float(strict_score))
     gap = round(float(target) - current, 1)
     if gap > 0:
         state = "below"
@@ -293,7 +295,7 @@ def compute_risk_flags(state: StateModel, debt: dict) -> list[RiskFlag]:
                 "severity": severity,
                 "message": (
                     f"Strict/lenient gap is {overall_gap:.1f} pts with "
-                    f"{wontfix_count} wontfix issues"
+                    f"{pluralize(wontfix_count, 'wontfix issue')}"
                 ),
             }
         )

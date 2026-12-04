@@ -15,6 +15,7 @@ from amussis.base.output.user_message import print_user_message
 from amussis.base import registry as registry_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import (
     format_count_cell,
     format_percent_cell,
@@ -401,7 +402,7 @@ def _print_living_plan_notice(plan_snapshot: dict[str, object]) -> None:
         remaining = sum(1 for fid in issue_ids if fid in queue_set) if isinstance(issue_ids, list) else 0
         print(
             f"Focused on: {safe_display(active, limit=0)} "
-            f"({remaining} items remaining)."
+            f"({pluralize(remaining, 'item')} remaining)."
         )
     print("The plan is the single source of truth for work order.")
     print("Use `amussis next` which respects the plan.")

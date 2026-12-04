@@ -110,7 +110,7 @@ def test_living_plan_notice_sanitizes_active_cluster(capsys):
     )
     out = capsys.readouterr().out
     _assert_neutralised(out)
-    assert f"Focused on: {_CLEAN} (1 items remaining)." in out
+    assert f"Focused on: {_CLEAN} (1 item remaining)." in out
 
 
 def test_print_llm_summary_sanitizes_every_repo_controlled_field(

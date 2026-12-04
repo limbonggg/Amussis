@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from amussis.base.output.pluralize import pluralize
+
 
 def _aggregate(node: dict) -> dict:
     """Compute aggregate stats for a tree node."""
@@ -72,7 +74,8 @@ def _render_branch_node(
 
     lines.append(
         f"{prefix}{node['name']}/  "
-        f"({agg['files']} files, {agg['loc']:,} LOC, {agg['issues']} issues)"
+        f"({pluralize(agg['files'], 'file')}, {agg['loc']:,} LOC, "
+        f"{pluralize(agg['issues'], 'issue')})"
     )
     if indent >= max_depth:
         return True

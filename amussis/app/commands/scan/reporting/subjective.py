@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, coerce_target_score
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import safe_display
+from amussis.base.rounding import display_score
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
@@ -63,7 +65,7 @@ def _entry_strict(entry: dict) -> float | None:
 
 def _strict_cell(value: float | None) -> str:
     """Format a strict score for display; an unreadable one prints ``n/a``."""
-    return "n/a" if value is None else f"{value:.1f}%"
+    return "n/a" if value is None else f"{display_score(value):.1f}%"
 
 
 def render_subjective_scores(entries: list[dict], *, max_items: int = 3) -> str:
@@ -481,7 +483,8 @@ def _subjective_summary_parts(
     if stale_count:
         parts.append(f"{stale_count} stale")
     if coverage_global > 0:
-        parts.append(f"{coverage_global} files need review")
+        verb = "needs" if coverage_global == 1 else "need"
+        parts.append(f"{pluralize(coverage_global, 'file')} {verb} review")
     return parts
 
 

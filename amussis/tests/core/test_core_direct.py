@@ -111,7 +111,7 @@ def test_warn_best_effort_uses_warning_style(monkeypatch, capsys):
     monkeypatch.setattr(
         fallbacks_mod,
         "colorize",
-        lambda text, style: styles.append(style) or text,
+        lambda text, style, **_kwargs: styles.append(style) or text,
     )
 
     fallbacks_mod.warn_best_effort("partial fallback path in use")

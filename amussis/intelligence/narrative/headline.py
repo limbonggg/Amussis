@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_percent
+from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import safe_display
 from amussis.base.rounding import display_score
 
@@ -92,12 +93,11 @@ def _compute_headline_inner(
     if phase == "first_scan":
         open_count = stats.get("open", 0)
         if open_count and open_dimension_count > 0:
-            noun = "dimension" if open_dimension_count == 1 else "dimensions"
             return (
-                f"First scan complete. {open_count} open issues; "
-                f"{open_dimension_count} {noun} affected."
+                f"First scan complete. {pluralize(open_count, 'open issue')}; "
+                f"{pluralize(open_dimension_count, 'dimension')} affected."
             )
-        return f"First scan complete. {open_count} open issues."
+        return f"First scan complete. {pluralize(open_count, 'open issue')}."
 
     if phase == "regression":
         prev = _history_strict(history[-2])
@@ -122,7 +122,7 @@ def _compute_headline_inner(
                     return (
                         f"Score plateaued at {strict_score:.1f} for {stuck_scans} scans. "
                         f"{safe_display(dim['name'])} ({dim_cell}) is where the breakthrough is. "
-                        f"{wontfix} wontfix items may also be worth revisiting."
+                        f"{pluralize(wontfix, 'wontfix item')} may also be worth revisiting."
                     )
                 return (
                     f"Score plateaued at {strict_score:.1f} for {stuck_scans} scans. "
@@ -131,7 +131,7 @@ def _compute_headline_inner(
             if wontfix > 0:
                 return (
                     f"Score plateaued at {strict_score:.1f} for {stuck_scans} scans. "
-                    f"{wontfix} wontfix items — revisit?"
+                    f"{pluralize(wontfix, 'wontfix item')} — revisit?"
                 )
             return (
                 f"Score plateaued at {strict_score:.1f} for {stuck_scans} scans. "
@@ -146,7 +146,7 @@ def _compute_headline_inner(
             return f"{safe_display(top['name'])} is your biggest lever: +{top['impact']} pts"
         return (
             f"{safe_display(top['name'])} is your biggest lever: "
-            f"{failing} items → +{top['impact']} pts"
+            f"{pluralize(failing, 'item')} → +{top['impact']} pts"
         )
 
     if debt.get("overall_gap", 0) > 5.0:
@@ -168,14 +168,21 @@ def _compute_headline_inner(
         if lowest:
             top = lowest[0]
             return (
-                f"{open_count} issues open. {safe_display(top['name'])} ({top['strict']}%) "
+                f"{pluralize(open_count, 'issue')} open. "
+                f"{safe_display(top['name'])} ({top['strict']}%) "
                 f"needs attention — run `amussis next` to start."
             )
         if open_count > 0:
-            return f"{open_count} issues open. Run `amussis next` for the highest-priority item."
+            return (
+                f"{pluralize(open_count, 'issue')} open. "
+                "Run `amussis next` for the highest-priority item."
+            )
 
     if phase == "early_momentum" and strict_score is not None:
         open_count = stats.get("open", 0)
-        return f"Score {strict_score:.1f}/100 with {open_count} issues open. Keep the momentum going."
+        return (
+            f"Score {strict_score:.1f}/100 with {pluralize(open_count, 'issue')} open. "
+            "Keep the momentum going."
+        )
 
     return None

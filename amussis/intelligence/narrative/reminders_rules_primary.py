@@ -8,6 +8,7 @@ from datetime import datetime as _dt
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.output.pluralize import pluralize
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import _FEEDBACK_URL, STRUCTURAL_MERGE
 from amussis.state_io import StateModel
@@ -48,7 +49,10 @@ def _auto_fixer_reminder(actions: list[dict]) -> list[dict]:
     return [
         {
             "type": "auto_fixers_available",
-            "message": f"{total} issues are auto-fixable. Run `{first_cmd}`.",
+            "message": (
+                f"{pluralize(total, 'issue')} {'is' if total == 1 else 'are'} auto-fixable. "
+                f"Run `{first_cmd}`."
+            ),
             "command": first_cmd,
         }
     ]
@@ -213,7 +217,7 @@ def _zone_classification_reminder(state: StateModel) -> list[dict]:
         {
             "type": "zone_classification",
             "message": (
-                f"{non_prod} of {total} files classified as non-production "
+                f"{non_prod} of {pluralize(total, 'file')} classified as non-production "
                 f"({', '.join(parts)}). Override with `amussis zone set <file> production` "
                 "if any are misclassified."
             ),

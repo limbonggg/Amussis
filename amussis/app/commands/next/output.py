@@ -10,7 +10,6 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
-from amussis.base.output.fallbacks import print_write_error
 from amussis.engine._work_queue.types import (
     SerializedClusterMember,
     SerializedQueueItem,
@@ -251,12 +250,16 @@ def write_output_file(
     items: Sequence[WorkQueueItem] = (),
     command: str = "next",
 ) -> bool:
-    """Persist payload to file and print success/failure hints.
+    """Persist payload to file and print a success hint.
 
     The confirmation goes to **stderr**: ``--output`` means the payload is the
     file, so stdout has nothing to carry. Printing it there made
     ``amussis next --output F | jq`` fail on prose, and a caller that asked
     for a file has no reason to expect a document on the pipe.
+
+    A write failure does not print here: the caller's ``CommandError`` funnel
+    prints exactly one error, so the detail travels in the exception rather
+    than in a stderr line the funnel would duplicate.
     """
     try:
         safe_write_text_fn(
@@ -271,8 +274,9 @@ def write_output_file(
         )
     except OSError as exc:
         payload["output_error"] = str(exc)
-        print_write_error(output_file, exc, label=label)
-        return False
+        raise CommandError(
+            f"Could not write {label} to {output_file}: {exc}"
+        ) from exc
     return True
 
 

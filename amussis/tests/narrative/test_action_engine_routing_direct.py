@@ -135,4 +135,4 @@ def test_assign_priorities_and_cluster_annotation() -> None:
     auto = prioritized[0]
     assert auto["clusters"] == ["clusterA"]
     assert auto["command"] == "amussis next"
-    assert "cluster(s)" in auto["description"]
+    assert auto["description"] == "1 unused issue in 1 cluster — run `amussis next`"
