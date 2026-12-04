@@ -319,3 +319,42 @@ def test_uncorrectable_violations_are_not_auto_resolved(kotlin_project):
     assert "removed" not in result.entries[0]
     assert "remaining violations" in result.entries[0]["summary"]
     assert source.read_text() == 'fun BAD_NAME() {\n    println("hello")\n}\n'
+
+
+def test_format_source_routes_both_passes_through_the_injected_runner(tmp_path):
+    """Both ktlint invocations share one runner door, not two bare subprocess calls."""
+    from amussis.languages.kotlin import fixers
+
+    filepath = tmp_path / "Sample.kt"
+    calls = []
+
+    def run(argv, **options):
+        calls.append((list(argv), dict(options)))
+        if "--format" in argv:
+            return subprocess.CompletedProcess(argv, 0, "formatted\n", "")
+        return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+    result = fixers._format_source(
+        filepath, "raw\n", tmp_path, run_subprocess=run
+    )
+    assert result == ("formatted\n", True)
+    assert len(calls) == 2
+    argv, options = calls[0]
+    assert argv[0] == "ktlint"
+    assert "--format" in argv
+    assert argv[argv.index("--stdin-path") + 1] == str(filepath)
+    assert options["input"] == "raw\n"
+    assert "--reporter=json" in calls[1][0]
+    assert calls[1][1]["input"] == "formatted\n"
+
+
+def test_format_source_refuses_empty_formatter_output(tmp_path):
+    """An empty formatter pass is not treated as valid output."""
+    from amussis.languages.kotlin import fixers
+
+    filepath = tmp_path / "Sample.kt"
+
+    def empty_pass(argv, **options):
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    assert fixers._format_source(filepath, "raw\n", tmp_path, run_subprocess=empty_pass) is None
