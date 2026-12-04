@@ -135,7 +135,9 @@ def _emit_tool_entries(args, *, label: str, result: ToolRunResult) -> None:
             payload["message"] = result.message
         print(json.dumps(payload, indent=2))
         if failed:
-            raise CommandError(_tool_refusal_message(label, result))
+            raise CommandError(
+                _tool_refusal_message(label, result), document_emitted=True
+            )
         return
 
     if result.entries:

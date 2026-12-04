@@ -345,14 +345,24 @@ def _warn_if_running_installed_package_from_checkout() -> None:
 
 
 def _wants_error_document(
-    args: argparse.Namespace, *, handler_started: bool = False
+    args: argparse.Namespace,
+    *,
+    handler_started: bool = False,
+    document_emitted: bool = False,
 ) -> bool:
     """Whether this invocation's JSON refusal is the funnel's to write.
 
     Gated on the command rather than applied to every JSON-shaped flag.
     ``detect --json`` and ``backlog --format json`` have no in-command
-    emission, so the funnel owns their refusal -- including one raised before
-    the handler runs.
+    emission on their *validation* paths, so the funnel owns those refusals
+    -- including one raised before the handler runs.  But ``detect`` also has
+    a self-emitting failure path: an external tool (cargo check, cppcheck)
+    that printed real findings and then died mid-run.  There the payload
+    itself is the machine document -- it already carries
+    ``status``/``error_kind``/``message`` -- the refusal travels on stderr
+    and the exit code, and a funnel error envelope appended after it would
+    corrupt stdout into two JSON documents.  Those raises carry
+    ``CommandError(document_emitted=True)``, and the funnel stays out.
 
     ``status --json`` and ``next --format json`` have handler-time refusal
     paths that write their own document and then re-raise (the scan-required
@@ -363,8 +373,11 @@ def _wants_error_document(
     raised *before* dispatch (an empty ``--state``, an untrusted state entry)
     never reaches the in-command emission, so the funnel fills that gap and
     the caller still gets exactly one document.  ``handler_started`` is the
-    seam; ``main`` sets it immediately before invoking the resolved handler.
+    seam for those two; ``main`` sets it immediately before invoking the
+    resolved handler.
     """
+    if document_emitted:
+        return False
     command = getattr(args, "command", None)
     if command == "detect":
         return bool(getattr(args, "json", False))
@@ -480,7 +493,9 @@ def main() -> None:
             else:
                 handler(args)
     except CommandError as exc:
-        if _wants_error_document(args, handler_started=handler_started):
+        if _wants_error_document(
+            args, handler_started=handler_started, document_emitted=exc.document_emitted
+        ):
             emit_document(_command_error_document(exc))
         emit_error(exc.message)
         sys.exit(exc.exit_code)

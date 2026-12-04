@@ -15,16 +15,24 @@ not say which.
 The fix is one funnel-level emit in ``cli.main``: a refusal is written
 through ``emit_document`` in the same shape ``status`` writes
 (``{"error": {code, exit_code, message, details}}``), the prose still goes to
-stderr, and the exit code still says it a third way.  ``detect --json`` and
-``backlog --format json`` have no in-command emission, so the funnel owns
-every refusal of theirs.  ``status --json`` and ``next --format json`` have
-self-emitting handler-time refusals (the scan-required gate) that write their
-own document and re-raise; for those the funnel owns only the refusals raised
-*before* dispatch, where nothing has emitted yet.  The seam assumes the
-handler-time refusals on those commands are the self-emitting ones; a
-handler-time refusal raised before that emission is outside this contract.
-An ungated funnel would put two documents on stdout for one request; a silent
-one leaves stdout empty for a refusal the handler never saw.
+stderr, and the exit code still says it a third way.  ``backlog --format
+json`` has no in-command emission, so the funnel owns every refusal of it;
+``detect --json`` is the same on its validation paths, but has one
+self-emitting failure path: an external tool that printed real findings and
+then died mid-run.  There the findings payload is already the complete
+machine document (``count``/``entries``/``status``/``error_kind``/
+``message``) and the refusal is the exit code plus stderr prose, so those
+raises carry ``document_emitted=True`` and the funnel stays out -- an
+envelope appended there corrupts stdout into two documents, which is the
+regression these tests pin in both directions.  ``status --json`` and
+``next --format json`` have self-emitting handler-time refusals (the
+scan-required gate) that write their own document and re-raise; for those
+the funnel owns only the refusals raised *before* dispatch, where nothing
+has emitted yet.  The seam assumes the handler-time refusals on those
+commands are the self-emitting ones; a handler-time refusal raised before
+that emission is outside this contract.  An ungated funnel would put two
+documents on stdout for one request; a silent one leaves stdout empty for
+a refusal the handler never saw.
 """
 
 from __future__ import annotations
@@ -38,7 +46,8 @@ import pytest
 
 import amussis.app.commands.status.cmd as status_cmd_mod
 import amussis.cli as cli_mod
-from amussis.base.exception_sets import EXIT_BLOCKED, EXIT_USAGE
+from amussis.base.exception_sets import EXIT_BLOCKED, EXIT_FAILURE, EXIT_USAGE
+from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 
 
 @pytest.fixture
@@ -169,10 +178,12 @@ def test_the_details_reach_the_document_as_a_copy() -> None:
 
 
 def test_the_gate_owns_the_commands_that_do_not_self_emit() -> None:
-    """``detect``/``backlog`` never write their own refusal document.
+    """``detect``/``backlog`` never write their own *refusal* document.
 
-    A command with no in-command emission must be in the gate in JSON mode
-    only, whether the refusal was raised before or after dispatch.
+    ``detect`` does self-emit the findings payload when a tool dies mid-run,
+    but that path carries ``document_emitted`` and is pinned separately; the
+    *refusal* envelope is always the funnel's, in JSON mode only, whether the
+    refusal was raised before or after dispatch.
     """
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=True)) is True
     assert cli_mod._wants_error_document(SimpleNamespace(command="detect", json=False)) is False

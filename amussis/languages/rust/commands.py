@@ -209,7 +209,10 @@ def _make_tool_detect_command(
         )
         if not failed:
             return
-        raise CommandError(_tool_refusal_message(label, result))
+        raise CommandError(
+            _tool_refusal_message(label, result),
+            document_emitted=bool(getattr(args, "json", False)),
+        )
 
     command.__module__ = __name__
     return command

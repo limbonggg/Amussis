@@ -55,6 +55,13 @@ class CommandError(Exception):
 
     ``exit_code`` defaults to the class's ``default_exit_code``, so the common
     case is ``raise SomeError("...")`` with no code at all.
+
+    ``document_emitted`` is set when the command already wrote its
+    machine-readable JSON document to stdout *before* raising -- an
+    incomplete tool run that printed real findings and then refuses by exit
+    code.  The CLI funnel reads the marker and stays out of stdout, so one
+    invocation never gets two documents; without it the funnel cannot tell
+    this raise apart from one where nothing has printed yet.
     """
 
     default_exit_code: ClassVar[int] = EXIT_FAILURE
@@ -66,10 +73,12 @@ class CommandError(Exception):
         *,
         exit_code: int | None = None,
         details: dict[str, Any] | None = None,
+        document_emitted: bool = False,
     ) -> None:
         self.message = message
         self.exit_code = self.default_exit_code if exit_code is None else exit_code
         self.details = dict(details or {})
+        self.document_emitted = document_emitted
         super().__init__(message)
 
 
