@@ -39,6 +39,7 @@ from amussis.app.commands.scan.reporting.dimensions import (
     show_scorecard_subjective_measures,
 )
 from amussis.app.commands.scan.reporting.integrity_report import (
+    count_new_assessment_requests,
     show_post_scan_analysis,
 )
 from amussis.app.commands.scan.reporting.summary import (  # noqa: F401
@@ -68,6 +69,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 from amussis.base.search.query import write_query
+from amussis.engine._state.schema import work_items_of
 from amussis.engine.detectors.test_coverage.io import (
     CoverageReadLoss,
     track_coverage_read_loss,
@@ -428,7 +430,13 @@ def cmd_scan(args: argparse.Namespace) -> None:
     with track_coverage_read_loss() as coverage_read_loss:
         issues, potentials, codebase_metrics = orchestrator.generate()
     _record_coverage_read_loss(runtime.lang, coverage_read_loss)
+    pre_scan_work_ids = set(
+        work_items_of(runtime.state) or coerce_mapping(runtime.state.get("issues"))
+    )
     merge = orchestrator.merge(issues, potentials, codebase_metrics)
+    new_assessment_requests = count_new_assessment_requests(
+        issues, pre_scan_work_ids
+    )
     _print_scan_complete_banner()
     runtime_path = getattr(runtime, "path", None) or get_project_root()
     _reconcile_absent_languages(args, Path(runtime_path), rel(str(runtime_path)))
@@ -462,6 +470,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         runtime.lang,
         target_strict_score=target_value,
         config=runtime.config,
+        new_assessment_requests=new_assessment_requests,
     )
     orchestrator.persist_reminders(narrative)
 

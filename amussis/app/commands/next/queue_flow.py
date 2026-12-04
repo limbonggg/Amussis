@@ -301,11 +301,6 @@ def _render_terminal_queue_view(
         opts.explain,
         snapshot=explain_snapshot,
         plan=plan_for_queue,
-        available_total=(
-            None
-            if cluster_filter
-            else (breakdown.display_total if breakdown else None)
-        ),
     )
     strict_score = measured_score_snapshot(state).strict
     if _show_empty_queue(

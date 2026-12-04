@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.app.commands.helpers.by_language import reduced_coverage_message
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
 from amussis.engine._state.filtering import open_scope_breakdown
@@ -70,6 +70,24 @@ def score_summary_lines(
     ]
 
 
+def _codebase_metric_total(metrics: dict, field: str) -> int | None:
+    """Sum one ``codebase_metrics`` field across languages, or ``None`` if unreadable.
+
+    The mapping is persisted input: one non-numeric field used to raise inside
+    ``sum()`` and take the whole ``status`` render down.  Like every other
+    persisted count, an unreadable value reads as *unknown* — never as ``0``,
+    which would silently under-report the totals beside it — so the aggregate
+    degrades to the ``Scans:`` line when any field is missing or corrupt.
+    """
+    total = 0
+    for per_language in metrics.values():
+        count = coerce_count(coerce_mapping(per_language).get(field))
+        if count is None:
+            return None
+        total += count
+    return total
+
+
 def print_scan_metrics(state: dict) -> None:
     """Print aggregate codebase metrics from the last scan."""
     if not scan_metrics_available(state):
@@ -92,10 +110,15 @@ def print_scan_metrics(state: dict) -> None:
         return
 
     metrics = coerce_mapping(state.get("codebase_metrics"))
-    total_files = sum(m.get("total_files", 0) for m in metrics.values())
-    total_loc = sum(m.get("total_loc", 0) for m in metrics.values())
-    total_dirs = sum(m.get("total_directories", 0) for m in metrics.values())
-    if total_files:
+    total_files = _codebase_metric_total(metrics, "total_files")
+    total_loc = _codebase_metric_total(metrics, "total_loc")
+    total_dirs = _codebase_metric_total(metrics, "total_directories")
+    if (
+        total_files is not None
+        and total_loc is not None
+        and total_dirs is not None
+        and total_files
+    ):
         loc_str = f"{total_loc:,}" if total_loc < LOC_COMPACT_THRESHOLD else f"{total_loc // 1000}K"
         print(
             colorize(

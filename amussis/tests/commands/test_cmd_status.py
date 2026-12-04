@@ -170,8 +170,13 @@ class TestShowStructuralAreas:
         out = capsys.readouterr().out
         assert "Structural Debt" in out
 
-    def test_handles_empty_file_path_without_crashing(self, capsys):
-        """Empty file paths should bucket into unknown area instead of crashing."""
+    def test_skips_fileless_issues_instead_of_an_unknown_area(self, capsys):
+        """Fileless work has no area to decompose, so the row is dropped.
+
+        The panel used to bucket it under ``(unknown)`` and print a workflow
+        targeting a directory that does not exist.  Only the real area remains,
+        and one area is below the panel's two-area threshold.
+        """
         issues = {
             "a0": self._make_issue("a0", file="", tier=3),
             "a1": self._make_issue("a1", file="", tier=3),
@@ -182,9 +187,7 @@ class TestShowStructuralAreas:
         }
         state = {"issues": issues}
         show_structural_areas(state)
-        out = capsys.readouterr().out
-        assert "Structural Debt" in out
-        assert "(unknown)" in out
+        assert capsys.readouterr().out == ""
 
 
 class TestShowIgnoreSummary:

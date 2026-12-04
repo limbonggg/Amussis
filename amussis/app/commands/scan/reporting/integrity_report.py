@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from amussis import state as state_mod
-from amussis.base.coercions import coerce_confidence, coerce_mapping, coerce_percent
+from amussis.base.coercions import coerce_confidence, coerce_count, coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_delta
+from amussis.engine._state.issue_semantics import is_assessment_request
 from amussis.engine._state.schema import StateModel
 from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
@@ -54,17 +55,59 @@ def _coverage_reduction_warnings(state: StateModel, lang) -> list[str]:
     return warnings
 
 
-def _post_scan_warnings(diff: dict[str, Any], state: StateModel, lang) -> list[str]:
+def count_new_assessment_requests(
+    current_issues: list[dict[str, Any]], pre_scan_ids: set[str]
+) -> int:
+    """Count assessment requests the merge had never seen before.
+
+    The ID delta is the only exact answer.  ``make_issue`` stamps
+    ``first_seen`` during the detector phase while ``merge_scan`` stamps
+    ``last_scan`` later, and both use second precision, so comparing
+    timestamps silently subtracts 0 on any scan that crosses a second
+    boundary.  An item only counts when its stable ID was absent from the
+    pre-merge snapshot, so a regenerated request for an already-tracked
+    dimension is not "new" cascade evidence.
+
+    Ignored requests are counted here even though ``diff["new"]`` excludes
+    them; an operator who suppresses synthetic review work has already
+    declared it noise, so discounting it from the cascade heuristic is the
+    semantically correct direction.  The caller clamps at zero.
+    """
+    return sum(
+        1
+        for issue in current_issues
+        if isinstance(issue, dict)
+        and issue.get("id") not in pre_scan_ids
+        and is_assessment_request(issue)
+    )
+
+
+def _post_scan_warnings(
+    diff: dict[str, Any],
+    state: StateModel,
+    lang,
+    *,
+    new_assessment_requests: int = 0,
+) -> list[str]:
     """Build post-scan warning list shown above narrative output."""
     warnings: list[str] = []
     if diff["reopened"] > 5:
         warnings.append(
             f"{diff['reopened']} issues reopened — was a previous fix reverted?"
         )
-    if diff["new"] > 10 and diff["auto_resolved"] < 3:
-        warnings.append(
-            f"{diff['new']} new issues with few resolutions — likely cascading."
-        )
+    # A cascade is by definition new issues *following an earlier scan*.  On
+    # the first scan every issue is new, so the heuristic below cannot say
+    # anything — ``scan_count`` is read after the merge advanced it, so 1
+    # means this scan is the project's first.  A corrupt count reads as 0 and
+    # degrades the same way: a warning is never better than silence.
+    prior_scans = coerce_count(state.get("scan_count")) or 0
+    new_count = coerce_count(diff.get("new")) or 0
+    if prior_scans > 1:
+        new_count = max(new_count - (coerce_count(new_assessment_requests) or 0), 0)
+        if new_count > 10 and diff["auto_resolved"] < 3:
+            warnings.append(
+                f"{new_count} new issues with few resolutions — likely cascading."
+            )
     chronic = diff.get("chronic_reopeners", [])
     chronic_count = len(chronic) if isinstance(chronic, list) else chronic
     if chronic_count > 0:
@@ -91,14 +134,19 @@ def show_post_scan_analysis(
     *,
     target_strict_score: float = DEFAULT_TARGET_STRICT_SCORE,
     config: dict[str, Any] | None = None,
+    new_assessment_requests: int = 0,
 ) -> tuple[list[str], dict[str, Any]]:
     """Print critical warnings + headline + pointers. Returns (warnings, narrative).
 
     *config* is forwarded to the narrative so config-driven reminders (review
     staleness in particular) honour the operator's settings instead of the
-    built-in defaults.
+    built-in defaults.  *new_assessment_requests* is the exact ID delta the
+    scan command measured before the merge; the cascade heuristic discounts
+    those synthetic review units.
     """
-    warnings = _post_scan_warnings(diff, state, lang)
+    warnings = _post_scan_warnings(
+        diff, state, lang, new_assessment_requests=new_assessment_requests
+    )
 
     for warning in warnings:
         # Coverage warnings embed the detector name plus its summary, impact

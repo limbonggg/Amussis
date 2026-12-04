@@ -247,31 +247,33 @@ def render_queue_header(
     *,
     snapshot: QueueSnapshot | None = None,
     plan: dict | None = None,
-    available_total: int | None = None,
 ) -> None:
     """Print the queue header.
 
-    *available_total* is the size of the queue before ``--count`` truncation.
-    Without it a ``next`` that shows one item announced "Queue: 1 item" above a
-    breakdown line stating the real size; with it the header says "1 of 5".
+    ``queue["total"]`` is the size of the *rendered* view before ``--count``
+    truncation — scope and cluster narrowing already applied — and
+    ``queue["shown_total"]`` is the page size when truncation happened.  The
+    header therefore derives both halves of "N of M" from the queue itself: an
+    injected denominator would describe some queue other than the one the
+    items came from (the unscoped plan queue once made a 1-item scoped view
+    announce "1 of 2").
 
-    ``queue["shown_total"]`` is the page size when truncation happened; the
-    header shows it and names ``available_total`` (or ``total``) as the full
-    queue.  ``total`` itself is never overwritten with the page size, so the
-    JSON payload and ``status`` keep describing the same queue.
+    The explanation is not part of either count branch: ``--explain`` is a
+    request for stdout content, and the truncated "N of M" view is exactly
+    when an agent needs the context block it used to lose here.
     """
     total = queue.get("shown_total", queue.get("total", 0))
-    available = available_total if available_total is not None else queue.get("total", 0)
+    available = queue.get("total", 0)
     if available > total:
         print(
             colorize(
                 f"\n  Queue: {total} of {available} items", "bold"
             )
         )
-        return
-    print(colorize(f"\n  Queue: {total} item{'s' if total != 1 else ''}", "bold"))
-    if total > 5:
-        print(colorize("  (Skip items only when explicitly requested.)", "dim"))
+    else:
+        print(colorize(f"\n  Queue: {total} item{'s' if total != 1 else ''}", "bold"))
+        if total > 5:
+            print(colorize("  (Skip items only when explicitly requested.)", "dim"))
     if explain and snapshot is not None:
         render_queue_explanation(snapshot, plan)
 

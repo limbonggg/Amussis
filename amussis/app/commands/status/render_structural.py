@@ -8,20 +8,32 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.discovery.paths import get_area
 from amussis.engine._state.filtering import path_scoped_issues
+from amussis.engine._state.issue_semantics import is_assessment_request
 from amussis.engine._state.schema import work_items_of
 
 
 def collect_structural_areas(
     state: dict,
 ) -> list[tuple[str, list]] | None:
-    """Collect T3/T4 structural issues grouped by area."""
+    """Collect file-backed T3/T4 structural issues grouped by area.
+
+    Assessment requests (``subjective_review`` items) are T4 and open, but they
+    are review work with no project file — ``file`` is ``"."``.  They do not
+    belong to any directory area, and the workflow this panel prints
+    (``amussis show <area>``) cannot target them; bucketing them under the
+    ``(unknown)`` row told agents to decompose a directory that does not exist
+    instead of running ``review --prepare``.  Items that still resolve to
+    ``(unknown)`` are skipped for the same reason.
+    """
     issues = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
     structural = [
         issue
         for issue in issues.values()
-        if issue["tier"] in (3, 4) and issue["status"] in ("open", "wontfix")
+        if issue["tier"] in (3, 4)
+        and issue["status"] in ("open", "wontfix")
+        and not is_assessment_request(issue)
     ]
     if len(structural) < 5:
         return None
@@ -29,6 +41,12 @@ def collect_structural_areas(
     areas: dict[str, list] = defaultdict(list)
     for issue in structural:
         area = get_area(str(issue.get("file", "")))
+        if area == "(unknown)":
+            # Fileless persisted work has no directory to decompose, and the
+            # workflow below cannot target the placeholder.  Rendering that row
+            # sent agents to create a task doc for a directory that does not
+            # exist; it carries no usable structural signal.
+            continue
         areas[area].append(issue)
     if len(areas) < 2:
         return None
@@ -73,7 +91,10 @@ def render_area_workflow(
         print(colorize(f"\n  ... and {remaining} more areas", "dim"))
 
     print(colorize("\n  Workflow:", "dim"))
-    print(colorize("    1. amussis show <area> --status wontfix --top 50", "dim"))
+    # The table counts open and wontfix together, so the command must show
+    # both: `--status wontfix` alone renders nothing for an all-open area, and
+    # `--status open` hides the debt column the operator is about to plan.
+    print(colorize("    1. amussis show <area> --status all --top 50", "dim"))
     print(
         colorize(
             "    2. Create tasks/<date>-<area-name>.md with decomposition plan",

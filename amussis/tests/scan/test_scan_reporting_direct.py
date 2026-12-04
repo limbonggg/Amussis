@@ -353,7 +353,7 @@ def test_show_post_scan_analysis_surfaces_warnings_and_headline(monkeypatch, cap
             "reopened": 6,
             "chronic_reopeners": ["x", "y"],
         },
-        state={"issues": {}, "scan_path": ".", "review_cache": {"files": {}}},
+        state={"issues": {}, "scan_path": ".", "review_cache": {"files": {}}, "scan_count": 2},
         lang=SimpleNamespace(name="python"),
     )
     out = capsys.readouterr().out

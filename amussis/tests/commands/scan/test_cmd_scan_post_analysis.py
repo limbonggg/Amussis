@@ -34,6 +34,7 @@ class TestShowPostScanAnalysis:
         assert any("reopened" in w.lower() for w in warnings)
 
     def test_cascade_warning(self, monkeypatch, capsys):
+        """A genuine rescan with many new mechanical items still warns."""
         monkeypatch.setattr(
             narrative_mod,
             "compute_narrative",
@@ -49,9 +50,89 @@ class TestShowPostScanAnalysis:
             "overall_score": 50,
             "objective_score": 50,
             "strict_score": 50,
+            # scan_count is read *after* the merge advanced it: 2 means this
+            # scan had a prior scan to cascade from. Below it the "new"
+            # count is structurally meaningless.
+            "scan_count": 2,
         }
         warnings, _ = show_post_scan_analysis(diff, state, FakeLang())
         assert any("cascading" in w.lower() for w in warnings)
+
+    def test_first_scan_never_warns_phantom_cascade(self, monkeypatch, capsys):
+        """Every issue is new on the first scan — no cascade can have happened."""
+        monkeypatch.setattr(
+            narrative_mod,
+            "compute_narrative",
+            lambda state, **kw: {"headline": None, "actions": []},
+        )
+
+        class FakeLang:
+            name = "python"
+
+        diff = {"new": 26, "auto_resolved": 0, "reopened": 0, "chronic_reopeners": []}
+        state = {
+            "issues": {},
+            "overall_score": 50,
+            "objective_score": 50,
+            "strict_score": 50,
+            "scan_count": 1,
+        }
+        warnings, _ = show_post_scan_analysis(diff, state, FakeLang())
+        assert not any("cascading" in w.lower() for w in warnings)
+
+    def test_cascade_heuristic_discounts_synthetic_assessment_requests(
+        self, monkeypatch, capsys
+    ):
+        """The scan command passes the exact ID delta; 26 - 20 is below the gate.
+
+        Timestamps cannot carry this: detector stamps and merge stamps use
+        second precision and are taken at different points.
+        """
+        monkeypatch.setattr(
+            narrative_mod,
+            "compute_narrative",
+            lambda state, **kw: {"headline": None, "actions": []},
+        )
+
+        class FakeLang:
+            name = "python"
+
+        diff = {"new": 26, "auto_resolved": 0, "reopened": 0, "chronic_reopeners": []}
+        state = {
+            "issues": {},
+            "overall_score": 50,
+            "objective_score": 50,
+            "strict_score": 50,
+            "scan_count": 2,
+        }
+        warnings, _ = show_post_scan_analysis(
+            diff, state, FakeLang(), new_assessment_requests=20
+        )
+        assert not any("cascading" in w.lower() for w in warnings)
+
+    def test_new_assessment_count_is_an_id_delta_not_a_timestamp_guess(self):
+        """A regenerated request keeps an old-looking stamp but an existing ID."""
+        from amussis.app.commands.scan.reporting.integrity_report import (
+            count_new_assessment_requests,
+        )
+
+        current = [
+            {
+                "id": "subjective_review::.::naming_quality",
+                "detector": "subjective_review",
+                "first_seen": "1999-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "subjective_review::.::logic_clarity",
+                "detector": "subjective_review",
+                "first_seen": "1999-01-01T00:00:00+00:00",
+            },
+            {"id": "smells::src/a.py::unused", "detector": "smells"},
+        ]
+
+        pre_scan_ids = {"subjective_review::.::naming_quality"}
+
+        assert count_new_assessment_requests(current, pre_scan_ids) == 1
 
     def test_chronic_reopeners_warning(self, monkeypatch, capsys):
         monkeypatch.setattr(

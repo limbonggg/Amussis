@@ -122,7 +122,10 @@ def test_footer_does_not_report_plan_focus_for_scope(capsys) -> None:
     _run(plan, _state(*issues), scope="src/b.py")
 
     out = capsys.readouterr().out
-    assert "Queue: 2 of 3 items" in out
+    # The denominator is the scoped pre-slice total, not the unscoped plan
+    # queue: with no --count truncation there is no "of M" at all.
+    assert "Queue: 2 items" in out
+    assert "Queue: 2 of 3 items" not in out
     assert "Focus:" not in out
     assert "Cluster: a" not in out
     assert "2 of 1 remaining" not in out

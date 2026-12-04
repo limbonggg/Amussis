@@ -171,7 +171,7 @@ def test_render_area_workflow_reports_overflow_and_workflow(capsys) -> None:
     out = capsys.readouterr().out
     assert "... and 3 more areas" in out
     assert "Workflow:" in out
-    assert "1. amussis show <area> --status wontfix --top 50" in out
+    assert "1. amussis show <area> --status all --top 50" in out
     assert "2. Create tasks/<date>-<area-name>.md with decomposition plan" in out
     assert "3. Farm each task doc to a sub-agent for implementation" in out
 
