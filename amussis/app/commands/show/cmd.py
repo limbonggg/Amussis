@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.config import target_strict_score_from_config
-from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, CommandError
+from amussis.base.exception_sets import EXIT_USAGE, PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.emit import emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
@@ -28,7 +28,7 @@ from .dimension_views import (
     _render_subjective_dimension,
     _render_subjective_views_guide,
 )
-from .payload import ShowPayloadMeta, build_show_payload
+from .payload import ShowPayloadMeta, build_show_document
 from .render import (
     render_issues,
     show_agent_plan,
@@ -84,6 +84,13 @@ def _handle_special_entity_views(
     return False
 
 
+def _view_has_no_payload(entity) -> bool:
+    """True for early-return views that never produce a JSON payload."""
+    return entity.kind == "special_view" or (
+        entity.kind == "dimension" and entity.is_subjective
+    )
+
+
 def _load_entity_matches(
     *,
     state: dict,
@@ -92,6 +99,7 @@ def _load_entity_matches(
     status_filter: str,
     scope: str | None,
     chronic: bool,
+    output_file: str | None,
 ) -> tuple[str, list[dict]] | None:
     if entity.kind != "dimension" or entity.is_subjective:
         return pattern, load_matches(
@@ -99,6 +107,11 @@ def _load_entity_matches(
         )
     matches = _load_dimension_issues(state, entity, status_filter)
     if not matches:
+        if output_file:
+            # A clean mechanical dimension is a zero-match *query*, not a
+            # payloadless view: the same view writes a payload when issues
+            # exist, so --output must get the empty zero-match schema.
+            return entity.display_name, []
         _render_clean_mechanical_dimension(state, entity)
         return None
     return entity.display_name, matches
@@ -143,6 +156,12 @@ def cmd_show(args: argparse.Namespace) -> None:
     )
 
     entity = resolve_entity(pattern, state)
+    if opts.output_file and _view_has_no_payload(entity):
+        raise CommandError(
+            f"show --output is not available for '{entity.pattern}': "
+            "this view has no JSON payload",
+            exit_code=EXIT_USAGE,
+        )
     if _handle_special_entity_views(
         entity=entity,
         state=state,
@@ -159,13 +178,42 @@ def cmd_show(args: argparse.Namespace) -> None:
         status_filter=status_filter,
         scope=scope,
         chronic=opts.chronic,
+        output_file=opts.output_file,
     )
     if match_result is None:
         return
     pattern, matches = match_result
 
     if not matches:
-        _render_no_matches(entity, pattern, status_filter, narrative, state, config)
+        _, _, zero_noise_budget, zero_global_noise_budget, _ = resolve_noise(
+            config,
+            [],
+            no_budget=opts.no_budget,
+        )
+        zero_query = (
+            "chronic"
+            if not pattern
+            and entity.kind == "file_or_pattern"
+            and status_filter == "open"
+            else pattern
+        )
+        zero_document = build_show_document(
+            [],
+            zero_query,
+            status_filter,
+            narrative=narrative,
+            meta=ShowPayloadMeta(
+                total_matches=0,
+                noise_budget=zero_noise_budget,
+                global_noise_budget=zero_global_noise_budget,
+            ),
+        )
+        write_query(zero_document)
+        if opts.output_file:
+            if write_show_output_file(opts.output_file, zero_document, 0):
+                return
+            raise CommandError("Failed to write output file")
+        _render_no_matches(entity, pattern, status_filter, state, config)
         return
 
     (
@@ -181,21 +229,22 @@ def cmd_show(args: argparse.Namespace) -> None:
     )
     hidden_total = sum(hidden_by_detector.values())
 
-    payload = build_show_payload(
+    document = build_show_document(
         surfaced_matches,
         pattern,
         status_filter,
-        ShowPayloadMeta(
+        narrative=narrative,
+        meta=ShowPayloadMeta(
             total_matches=len(matches),
             hidden_by_detector=hidden_by_detector,
             noise_budget=noise_budget,
             global_noise_budget=global_noise_budget,
         ),
     )
-    write_query({"command": "show", **payload, "narrative": narrative})
+    write_query(document)
 
     if opts.output_file:
-        if write_show_output_file(opts.output_file, payload, len(surfaced_matches)):
+        if write_show_output_file(opts.output_file, document, len(surfaced_matches)):
             return
         raise CommandError("Failed to write output file")
 

@@ -100,9 +100,9 @@ def _wontfix_debt_reminders(
                 "type": "wontfix_growing",
                 "message": (
                     "Wontfix debt is growing. Review stale decisions: "
-                    "`amussis show --status wontfix`."
+                    '`amussis show "*" --status wontfix`.'
                 ),
-                "command": "amussis show --status wontfix",
+                "command": 'amussis show "*" --status wontfix',
             }
         )
 
@@ -154,7 +154,7 @@ def _ignore_suppression_reminder(state: StateModel) -> list[dict]:
                 f"Ignore suppression is high ({ignored} ignored, {suppressed_pct:.1f}% "
                 "suppressed). Revisit broad ignore patterns and resolve stale suppressions."
             ),
-            "command": "amussis show --status wontfix",
+            "command": 'amussis show "*" --status wontfix',
         }
     ]
 

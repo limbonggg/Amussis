@@ -115,7 +115,7 @@ def _append_debt_action(actions: list[ActionItem], debt: dict[str, float]) -> No
             "type": "debt_review",
             "detector": None,
             "description": f"{gap} pts of wontfix debt — review stale decisions",
-            "command": "amussis show --status wontfix",
+            "command": 'amussis show "*" --status wontfix',
             "gap": gap,
         }
     )

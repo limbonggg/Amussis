@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.output.terminal import colorize, safe_display
@@ -160,8 +159,13 @@ def _load_dimension_issues(
     return unique
 
 
-def _render_no_matches(entity, pattern, status_filter, narrative, state, config):
-    """Handle no-issues case for normal and subjective views."""
+def _render_no_matches(entity, pattern, status_filter, state, config):
+    """Print the no-issues prose for normal and subjective views.
+
+    The payload (query.json / ``--output``) is written by ``cmd_show`` through
+    the single document writer; this function only renders prose for the
+    terminal path.
+    """
     if not pattern and entity.kind == "file_or_pattern" and status_filter == "open":
         print(
             colorize(
@@ -170,28 +174,8 @@ def _render_no_matches(entity, pattern, status_filter, narrative, state, config)
                 "green",
             )
         )
-        write_query(
-            {
-                "command": "show",
-                "query": "chronic",
-                "status_filter": status_filter,
-                "total": 0,
-                "issues": [],
-                "narrative": narrative,
-            }
-        )
         return
     print(colorize(f"No {status_filter} issues matching: {pattern}", "yellow"))
-    write_query(
-        {
-            "command": "show",
-            "query": pattern,
-            "status_filter": status_filter,
-            "total": 0,
-            "issues": [],
-            "narrative": narrative,
-        }
-    )
     if entity.kind == "special_view":
         show_subjective_followup(
             state,
