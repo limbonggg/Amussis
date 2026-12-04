@@ -10,7 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 
-from amussis.base.discovery.source import read_file_text
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
 from amussis.languages.python._zones import is_test_basename, is_test_file
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, Zone
@@ -66,7 +66,7 @@ def detect_private_imports(
             if zone in EXCLUDED_ZONES:
                 continue
 
-        content = read_file_text(filepath)
+        content = read_python_source(filepath)
         if content is None:
             continue
 

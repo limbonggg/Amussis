@@ -15,7 +15,6 @@ from amussis.languages._framework.base.pattern_smells import (
 )
 from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast
-from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages.python.detectors.smells_ast._dispatch import (
     detect_ast_smells,
 )

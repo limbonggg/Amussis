@@ -6,7 +6,6 @@ import ast
 import logging
 from pathlib import Path
 
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
 from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import (
@@ -20,13 +19,6 @@ from amussis.languages.python.detectors.mutable_state_ast import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_python_path(filepath: str) -> Path:
-    p = Path(filepath)
-    if p.is_absolute():
-        return p
-    return get_project_root() / filepath
 
 
 def _parse_python_file(filepath: str, *, log_context: str) -> ast.Module | None:
