@@ -39,6 +39,7 @@ def new_item_ids(state: StateModel) -> set[str]:
 def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
     """Stamp plan description, note, and cluster info from overrides."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
+    cluster_payloads: dict[Any, dict[str, Any]] = {}
 
     for item in items:
         issue_id = item["id"]
@@ -51,13 +52,17 @@ def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
             item["plan_note"] = note
         if override.get("cluster"):
             cluster_name = override["cluster"]
-            cluster_data = coerce_mapping(clusters.get(cluster_name))
-            item["plan_cluster"] = {
-                "name": cluster_name,
-                "description": cluster_data.get("description"),
-                "total_items": len(cluster_issue_ids(cluster_data)),
-                "action_steps": coerce_sequence(cluster_data.get("action_steps")),
-            }
+            payload = cluster_payloads.get(cluster_name)
+            if payload is None:
+                cluster_data = coerce_mapping(clusters.get(cluster_name))
+                payload = {
+                    "name": cluster_name,
+                    "description": cluster_data.get("description"),
+                    "total_items": len(cluster_issue_ids(cluster_data)),
+                    "action_steps": coerce_sequence(cluster_data.get("action_steps")),
+                }
+                cluster_payloads[cluster_name] = payload
+            item["plan_cluster"] = dict(payload)
 
 
 def stamp_plan_sort_keys(

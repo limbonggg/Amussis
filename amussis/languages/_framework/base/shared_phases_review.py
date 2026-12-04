@@ -21,6 +21,7 @@ from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
 from amussis.engine.contracts.zones import EXCLUDED_ZONES, filter_entries
 from amussis.languages._framework.base.shared_phases_cache import (
     _boilerplate_cache,
+    _detector_cache,
     _detector_tool_key,
     _dupes_cache,
     _file_fingerprint,
@@ -211,6 +212,32 @@ def _unreadable_file_count(scanned: object) -> int:
     except (TypeError, ValueError):
         return 0
 
+
+_SECURITY_GENERIC_CACHE_DETECTOR = "security_generic"
+_SECURITY_GENERIC_SKIPPED_KEY = "skipped"
+
+
+def _security_generic_cache(
+    review_cache: object, lang_name: str
+) -> dict[str, object] | None:
+    """Cache slot for the cross-language (generic) security detector.
+
+    Kept apart from the language-specific ``security`` slot: that slot's store
+    clears its payload whenever the language result is degraded (e.g. bandit
+    missing), which must not wipe a complete generic result and re-run it on
+    every unchanged scan.  Both slots are keyed by the same fingerprint.
+    """
+    return _detector_cache(review_cache, _SECURITY_GENERIC_CACHE_DETECTOR, lang_name)
+
+
+def _cached_unreadable_file_count(cache: dict[str, object]) -> int:
+    """Replay the skipped-file count stored beside the cached generic entries."""
+    try:
+        return max(0, int(cache.get(_SECURITY_GENERIC_SKIPPED_KEY, 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def phase_security(
     path: Path,
     lang: LangRuntimeContract,
@@ -238,18 +265,42 @@ def phase_security(
             include_zone=True,
             salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang)}",
         )
-    entries, cross_lang_scanned = detect_security_issues(
-        files,
-        zone_map,
-        lang.name,
-        scan_root=path,
+    review_cache = getattr(lang, "review_cache", None)
+    lang_name = str(getattr(lang, "name", ""))
+    security_cache = _security_cache(review_cache, lang_name)
+    generic_cache = _security_generic_cache(review_cache, lang_name)
+    generic_result = (
+        _load_cached_security_result(
+            generic_cache,
+            fingerprint=security_fingerprint,
+        )
+        if isinstance(generic_cache, dict)
+        else None
     )
-    skipped_files = _unreadable_file_count(cross_lang_scanned)
+    if generic_result is not None:
+        entries = list(generic_result.entries)
+        cross_lang_scanned = generic_result.files_scanned
+        skipped_files = _cached_unreadable_file_count(generic_cache)
+    else:
+        entries, cross_lang_scanned = detect_security_issues(
+            files,
+            zone_map,
+            lang.name,
+            scan_root=path,
+        )
+        skipped_files = _unreadable_file_count(cross_lang_scanned)
+        if isinstance(generic_cache, dict):
+            _store_cached_security_result(
+                generic_cache,
+                fingerprint=security_fingerprint,
+                result=LangSecurityResult(
+                    entries=list(entries),
+                    files_scanned=max(0, int(cross_lang_scanned)),
+                ),
+            )
+            generic_cache[_SECURITY_GENERIC_SKIPPED_KEY] = skipped_files
     lang_scanned = 0
 
-    security_cache = _security_cache(
-        getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
-    )
     lang_result = (
         _load_cached_security_result(
             security_cache,
