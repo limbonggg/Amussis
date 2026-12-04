@@ -345,3 +345,204 @@ def test_a_predispatch_refusal_in_json_mode_is_the_same_document(invoke) -> None
     assert "--state must name a file" in document["error"]["message"]
     assert document["error"]["details"] == {}
     assert "--state must name a file" in err
+
+
+def _rust_project(root: Path) -> Path:
+    """A Rust crate inside the invoked project root.
+
+    ``refuse_target_outside_state_root`` refuses a ``--path`` outside the
+    project the invocation anchored, so the crate has to be written *into*
+    the fixture project, not beside it.
+    """
+    (root / "src").mkdir(exist_ok=True)
+    (root / "Cargo.toml").write_text(
+        '[package]\nname = "probe"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (root / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+    return root
+
+
+def _failed_tool_result(file: str) -> ToolRunResult:
+    """A tool that printed one diagnostic and then died mid-run."""
+    return ToolRunResult(
+        entries=[
+            {
+                "file": file,
+                "line": 1,
+                "message": "example diagnostic",
+            }
+        ],
+        status="error",
+        error_kind="tool_failed",
+        message="the tool exited with code 101 after printing 1 diagnostics",
+        returncode=101,
+    )
+
+
+def test_a_rust_tool_failure_answers_with_exactly_one_document(
+    invoke, project, monkeypatch
+) -> None:
+    """The handler prints the findings payload *then* refuses by exit code.
+
+    ``cargo check`` exits non-zero *because* it found errors, so the findings
+    must keep reaching stdout -- they are real.  The refusal is then the
+    process exit, which makes this run a handler-time self-emitting path:
+    the payload already carries ``status``/``error_kind``/``message``, and a
+    funnel that appends the error envelope corrupts stdout into two JSON
+    documents.  ``json.loads`` of the whole stdout is the proof there is only
+    one.
+    """
+    root = _rust_project(project)
+    from amussis.languages.rust import commands as rust_commands
+
+    def fake_run(command, scan_path, parser, **kwargs):
+        del command, scan_path, parser, kwargs
+        return _failed_tool_result("src/main.rs")
+
+    monkeypatch.setattr(rust_commands, "run_cargo_result", fake_run)
+
+    code, out, err = invoke(
+        "--lang", "rust", "detect", "cargo_error", "--json", "--path", str(root)
+    )
+
+    assert code == EXIT_FAILURE
+    document = json.loads(out)
+    assert document["count"] == 1
+    assert document["entries"][0]["file"] == "src/main.rs"
+    assert document["status"] == "error"
+    assert document["error_kind"] == "tool_failed"
+    assert "error" not in document
+    assert "did not finish" in err
+    assert "NOT a clean result" in err
+
+
+def test_a_cxx_tool_failure_answers_with_exactly_one_document(
+    invoke, project, monkeypatch
+) -> None:
+    """The cxx tool commands share the print-then-refuse shape.
+
+    ``cppcheck`` parsing output and then exiting non-zero is the same
+    incomplete-run contract as the rust tools, through a different module, so
+    the single-document proof has to hold for both.
+    """
+    root = project
+    (root / "main.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    from amussis.languages.cxx import commands as cxx_commands
+
+    def fake_run(cmd, scan_path, parser, **kwargs):
+        del cmd, scan_path, parser, kwargs
+        return _failed_tool_result("main.c")
+
+    monkeypatch.setattr(cxx_commands, "run_tool_result", fake_run)
+
+    code, out, err = invoke(
+        "--lang", "cxx", "detect", "cppcheck", "--json", "--path", str(root)
+    )
+
+    assert code == EXIT_FAILURE
+    document = json.loads(out)
+    assert document["count"] == 1
+    assert document["entries"][0]["file"] == "main.c"
+    assert document["status"] == "error"
+    assert document["error_kind"] == "tool_failed"
+    assert "error" not in document
+    assert "did not run to completion" in err
+
+
+def test_a_missing_tool_still_answers_with_the_error_document(
+    invoke, project, monkeypatch
+) -> None:
+    """A tool that never printed anything is the funnel's refusal, not the
+    handler's: nothing emitted a document yet, so the funnel owes one.
+
+    This is the other half of the single-document seam -- a gate that went
+    silent for every handler-time ``detect`` failure would make *this* stdout
+    empty, trading one corruption for another.
+    """
+    root = _rust_project(project)
+    from amussis.languages.rust import commands as rust_commands
+
+    def fake_run(command, scan_path, parser, **kwargs):
+        del command, scan_path, parser, kwargs
+        return ToolRunResult(
+            entries=[],
+            status="error",
+            error_kind="tool_not_found",
+            message="`cargo` is not installed",
+        )
+
+    monkeypatch.setattr(rust_commands, "run_cargo_result", fake_run)
+
+    code, out, err = invoke(
+        "--lang", "rust", "detect", "cargo_error", "--json", "--path", str(root)
+    )
+
+    assert code == EXIT_FAILURE
+    document = json.loads(out)
+    assert document["error"]["code"] == "failure"
+    assert document["error"]["exit_code"] == EXIT_FAILURE
+    assert "tool_not_found" in document["error"]["message"]
+    assert "did not run to completion" in err
+
+
+def test_a_successful_tool_run_still_answers_with_one_document(
+    invoke, project, monkeypatch
+) -> None:
+    """The seam must not regress the clean path: one payload, exit 0."""
+    root = _rust_project(project)
+    from amussis.languages.rust import commands as rust_commands
+
+    def fake_run(command, scan_path, parser, **kwargs):
+        del command, scan_path, parser, kwargs
+        return ToolRunResult(
+            entries=[{"file": "src/main.rs", "line": 1, "message": "a warning"}],
+            status="ok",
+        )
+
+    monkeypatch.setattr(rust_commands, "run_cargo_result", fake_run)
+
+    code, out, _err = invoke(
+        "--lang", "rust", "detect", "cargo_error", "--json", "--path", str(root)
+    )
+
+    assert code == 0, out
+    document = json.loads(out)
+    assert "error" not in document
+    assert document["count"] == 1
+    assert document["entries"][0]["file"] == "src/main.rs"
+
+
+def test_the_gate_defers_to_a_document_already_emitted() -> None:
+    """The marker is the seam: a raise that already wrote the payload owns
+    stdout for that invocation, so the funnel must stay out.
+
+    A raise that follows no emission -- the marker absent, the default -- keeps
+    the funnel in exactly as before, whichever command it is: the suppression
+    is about what happened, not about the command.
+    """
+    detect_json = SimpleNamespace(command="detect", json=True)
+    backlog_json = SimpleNamespace(command="backlog", format="json")
+
+    assert cli_mod._wants_error_document(detect_json, document_emitted=True) is False
+    assert cli_mod._wants_error_document(detect_json) is True
+    assert cli_mod._wants_error_document(backlog_json, document_emitted=True) is False
+    assert cli_mod._wants_error_document(backlog_json) is True
+
+
+def test_the_error_carries_the_emission_marker() -> None:
+    """The funnel reads the marker off the exception, so it has to be there.
+
+    Pinning the attribute (rather than trusting the integration tests alone)
+    keeps a renamed or dropped constructor kwarg from silently reverting the
+    gate to ``False``-as-default behaviour -- which would look fine for every
+    refusal and only corrupt the print-then-refuse path.
+    """
+    from amussis.base.exception_sets import CommandError
+
+    assert CommandError("boom").document_emitted is False
+    assert CommandError("boom", document_emitted=True).document_emitted is True
+    exc = CommandError("boom", document_emitted=True)
+    assert cli_mod._wants_error_document(
+        SimpleNamespace(command="detect", json=True),
+        document_emitted=exc.document_emitted,
+    ) is False
