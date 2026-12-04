@@ -479,3 +479,61 @@ def test_initial_review_with_open_work_blocks_scan():
         with pytest.raises(CommandError) as exc_info:
             scan_queue_preflight(args)
     assert "remaining in your queue" in str(exc_info.value)
+
+
+def test_snapshot_probe_failure_blocks_instead_of_allowing(caplog):
+    """A snapshot that cannot be probed is reduced coverage, not an allow.
+
+    The pre-B110-fix ``except Exception: pass`` produced the same verdict
+    silently; the fix must keep the conservative blocked outcome while
+    recording the degradation.
+    """
+    import logging
+
+    from amussis.app.commands.helpers.queue_progress import (
+        QueueBreakdown,
+        ScoreDisplayMode,
+    )
+
+    args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
+    plan = {"plan_start_scores": {"strict": 80.0}}
+    breakdown = QueueBreakdown(queue_total=3, objective_backlog=3)
+
+    class BrokenSnapshot:
+        @property
+        def execution_items(self):
+            raise RuntimeError("snapshot unavailable")
+
+    with (
+        patch(
+            "amussis.app.commands.scan.preflight.resolve_plan_load_status",
+            return_value=_plan_status(plan),
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.state_path",
+            return_value="/tmp/test-state.json",
+        ),
+        patch("amussis.app.commands.scan.preflight.state_mod") as mock_state_mod,
+        patch(
+            "amussis.app.commands.scan.preflight.plan_aware_queue_breakdown",
+            return_value=breakdown,
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.score_display_mode",
+            return_value=ScoreDisplayMode.PHASE_TRANSITION,
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.live_planned_queue_empty",
+            return_value=False,
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.queue_context",
+            return_value=SimpleNamespace(snapshot=BrokenSnapshot()),
+        ),
+        patch("amussis.app.commands.scan.preflight.load_config", return_value={}),
+        caplog.at_level(logging.DEBUG, logger="amussis.app.commands.scan.preflight"),
+    ):
+        mock_state_mod.load_state.return_value = {"issues": {}}
+        with pytest.raises(ScanQueueBlockedError):
+            scan_queue_preflight(args)
+    assert "snapshot queue probe degraded" in caplog.text

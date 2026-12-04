@@ -131,11 +131,18 @@ def scan_queue_preflight(args: object) -> None:
         _log_preflight(plan, "allowed", "live planned queue empty", 0)
         return
     try:
-        if len(ctx.snapshot.execution_items) == 0 and nothing_actionable:
-            _log_preflight(plan, "allowed", "snapshot execution queue empty", 0)
-            return
-    except Exception:
-        pass
+        snapshot_queue_empty = len(ctx.snapshot.execution_items) == 0
+    except Exception as exc:
+        # A snapshot that cannot be read is reduced coverage, not a licence to
+        # allow the scan: without the probe the queue cannot be shown empty, so
+        # the gate falls through to its conservative blocked verdict.
+        _logger.debug(
+            "scan preflight snapshot queue probe degraded: %s", exc, exc_info=True
+        )
+        snapshot_queue_empty = False
+    if snapshot_queue_empty and nothing_actionable:
+        _log_preflight(plan, "allowed", "snapshot execution queue empty", 0)
+        return
 
     remaining = breakdown.queue_total
     _log_preflight(plan, "blocked", f"{remaining} item(s) remaining", remaining)

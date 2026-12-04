@@ -78,7 +78,7 @@ def kotlin_project(tmp_path):
         yield tmp_path, files
 
 
-def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project, monkeypatch):
+def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project):
     from amussis.languages.kotlin import fixers
 
     root, files = kotlin_project
@@ -94,11 +94,11 @@ def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project, m
         assert argv[argv.index("--stdin-path") + 1] == str(files["Example.kt"])
         return subprocess.CompletedProcess(argv, 0, formatted if "--format" in argv else "", "[]")
 
-    monkeypatch.setattr(fixers.subprocess, "run", run)
+    fixer = fixers.make_ktlint_fixer(get_lang("kotlin").file_finder, run_subprocess=run)
     entries = [{"file": str(files[name]), "line": 1} for name in (
         "Example.kt", "generated/Bindings.kt", "build/Generated.kt",
     )]
-    result = get_lang("kotlin").fixers["ktlint-violation"].fix(entries)
+    result = fixer.fix(entries)
     assert len(calls) == 2
     assert len(result.entries) == 1
     assert result.skip_reasons == {"excluded_file": 2}
@@ -109,7 +109,7 @@ def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project, m
 
 
 @pytest.mark.parametrize("failure", ["empty", "bad-json", "timeout", "missing-tool"])
-def test_formatter_failures_preserve_source(kotlin_project, monkeypatch, failure):
+def test_formatter_failures_preserve_source(kotlin_project, failure):
     from amussis.languages.kotlin import fixers
 
     root, files = kotlin_project
@@ -124,8 +124,8 @@ def test_formatter_failures_preserve_source(kotlin_project, monkeypatch, failure
         stdout = "" if failure == "empty" else "fun sample() = Unit\n"
         return subprocess.CompletedProcess(argv, 0, stdout, "not JSON")
 
-    monkeypatch.setattr(fixers.subprocess, "run", run)
-    result = get_lang("kotlin").fixers["ktlint-violation"].fix(
+    fixer = fixers.make_ktlint_fixer(get_lang("kotlin").file_finder, run_subprocess=run)
+    result = fixer.fix(
         [{"file": str(source), "line": 1}],
     )
     assert result.entries == []

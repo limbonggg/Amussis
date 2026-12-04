@@ -851,3 +851,21 @@ def test_cluster_reorder_before_after_requires_valid_target(monkeypatch, capsys)
 
     assert capsys.readouterr().out == ""
     assert plan["queue_order"] == ["i1", "i2"]
+
+
+def test_member_offset_moves_down_one_member() -> None:
+    result = cluster_reorder_mod._resolve_member_offset(
+        "down", "1", ["alpha", "x", "y"], {"alpha"}
+    )
+    assert result == ("after", "x", None)
+
+
+def test_member_offset_without_resolved_offset_raises_command_error(monkeypatch) -> None:
+    """The production assert is an explicit invariant raise in the taxonomy."""
+    monkeypatch.setattr(
+        cluster_reorder_mod,
+        "_resolve_offset_position",
+        lambda *args: ("up", None, None),
+    )
+    with pytest.raises(CommandError, match="internal error"):
+        cluster_reorder_mod._resolve_member_offset("up", "1", ["alpha"], set())

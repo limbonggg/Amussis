@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import http.client as _httpclient
 import json as _json
 import logging
 import os as _os
-import urllib.error as _urlerr
-import urllib.request as _urlreq
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import load_config
@@ -36,33 +35,53 @@ def _hermes_port() -> int:
         return 47823
 
 
+def _hermes_request(
+    method: str,
+    path: str,
+    *,
+    body: bytes | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict:
+    """Send one request to the loopback control API.
+
+    The endpoint is the fixed ``http://127.0.0.1:<port>`` address below and
+    the path is supplied by this module, so there is no URL to parse and no
+    scheme to permit. ``http.client`` speaks only plain HTTP to that host:
+    unlike ``urlopen`` it cannot follow a redirect, consult a proxy, or be
+    steered to ``file:`` or another scheme by a compromised local server.
+    """
+    connection = _httpclient.HTTPConnection(
+        "127.0.0.1", _hermes_port(), timeout=5
+    )
+    request_headers = {"X-Hermes-Control": "1", **(headers or {})}
+    try:
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        payload = response.read()
+    finally:
+        connection.close()
+    return _json.loads(payload)
+
+
 def hermes_get(path: str) -> dict:
     """GET a Hermes control API endpoint. Stdlib-only, no deps."""
-    url = f"http://127.0.0.1:{_hermes_port()}{path}"
-    req = _urlreq.Request(url, method="GET",
-                          headers={"X-Hermes-Control": "1"})
     try:
-        with _urlreq.urlopen(req, timeout=5) as resp:
-            return _json.loads(resp.read())
-    except _urlerr.HTTPError as e:
-        return _json.loads(e.read())
-    except (_urlerr.URLError, OSError) as e:
+        return _hermes_request("GET", path)
+    except (OSError, _httpclient.HTTPException) as e:
         return {"error": str(e)}
 
 
 def hermes_send_message(text: str, mode: str = "queue") -> dict:
     """Send a message/command to the running Hermes agent. Stdlib-only, no deps."""
-    url = f"http://127.0.0.1:{_hermes_port()}/sessions/_any/message"
     data = _json.dumps({"text": text, "mode": mode}).encode()
-    req = _urlreq.Request(url, data=data, method="POST",
-                          headers={"Content-Type": "application/json",
-                                   "X-Hermes-Control": "1"})
     try:
-        with _urlreq.urlopen(req, timeout=5) as resp:
-            return _json.loads(resp.read())
-    except _urlerr.HTTPError as e:
-        return _json.loads(e.read())
-    except (_urlerr.URLError, OSError) as e:
+        return _hermes_request(
+            "POST",
+            "/sessions/_any/message",
+            body=data,
+            headers={"Content-Type": "application/json"},
+        )
+    except (OSError, _httpclient.HTTPException) as e:
         return {"error": str(e)}
 
 

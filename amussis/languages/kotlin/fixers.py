@@ -18,19 +18,34 @@ from amussis.languages._framework.generic_parts.parsers import (
 from amussis.languages._framework.generic_parts.tool_factories import (
     tool_failure_message,
 )
-from amussis.languages._framework.generic_parts.tool_runner import run_tool_result
+from amussis.languages._framework.generic_parts.tool_runner import (
+    SubprocessRun,
+    run_tool_result,
+)
 
 KTLINT_COMMAND = "ktlint --reporter=json --log-level=none"
 
 
-def _format_source(filepath: Path, source: str, root: Path) -> tuple[str, bool] | None:
-    """Use stdin so file names are never interpreted as formatting globs."""
+def _format_source(
+    filepath: Path,
+    source: str,
+    root: Path,
+    *,
+    run_subprocess: SubprocessRun | None = None,
+) -> tuple[str, bool] | None:
+    """Use stdin so file names are never interpreted as formatting globs.
+
+    Both ktlint passes go through one injectable runner, matching
+    :func:`run_tool_result`; tests can exercise the two-pass flow without a
+    ktlint install.
+    """
+    runner = run_subprocess or subprocess.run
     common = ["ktlint", "--stdin", "--stdin-path", str(filepath), "--log-level=none"]
     options = {"cwd": str(root), "capture_output": True, "text": True, "timeout": 120}
-    formatted = subprocess.run([*common, "--format"], input=source, **options)
+    formatted = runner([*common, "--format"], input=source, **options)
     if formatted.returncode not in (0, 1) or not formatted.stdout:
         return None
-    checked = subprocess.run([*common, "--reporter=json"], input=formatted.stdout, **options)
+    checked = runner([*common, "--reporter=json"], input=formatted.stdout, **options)
     report = checked.stdout if checked.stdout.strip() else checked.stderr
     remaining = parse_ktlint(report, root)
     if (
@@ -42,8 +57,17 @@ def _format_source(filepath: Path, source: str, root: Path) -> tuple[str, bool] 
     return formatted.stdout, not remaining
 
 
-def make_ktlint_fixer(file_finder: Callable[[Path], list[str]]) -> FixerConfig:
-    """Build a Kotlin-only fixer; generic tool behavior remains unchanged."""
+def make_ktlint_fixer(
+    file_finder: Callable[[Path], list[str]],
+    *,
+    run_subprocess: SubprocessRun | None = None,
+) -> FixerConfig:
+    """Build a Kotlin-only fixer; generic tool behavior remains unchanged.
+
+    ``run_subprocess`` matches :func:`make_generic_fixer`: one injected runner
+    is threaded through every tool invocation (detection and both formatting
+    passes), so tests exercise the full fixer without patching subprocess.
+    """
     def eligible_files(path: Path) -> set[Path]:
         root = get_project_root()
         candidates = (root / filename for filename in file_finder(path))
@@ -66,7 +90,9 @@ def make_ktlint_fixer(file_finder: Callable[[Path], list[str]]) -> FixerConfig:
                     "  Run from the project root, or pass a path inside it."
                 )
         eligible = eligible_files(scan_path)
-        result = run_tool_result(KTLINT_COMMAND, scan_path, parse_ktlint)
+        result = run_tool_result(
+            KTLINT_COMMAND, scan_path, parse_ktlint, run_subprocess=run_subprocess
+        )
         if from_command and result.status == "error":
             raise CommandError(tool_failure_message(KTLINT_COMMAND, result))
         entries = []
@@ -93,7 +119,9 @@ def make_ktlint_fixer(file_finder: Callable[[Path], list[str]]) -> FixerConfig:
             try:
                 with filepath.open(encoding="utf-8", newline="") as handle:
                     source = handle.read()
-                formatted = _format_source(filepath, source, root)
+                formatted = _format_source(
+                    filepath, source, root, run_subprocess=run_subprocess
+                )
                 if formatted is None:
                     skipped["tool_failed"] += len(file_entries)
                     continue

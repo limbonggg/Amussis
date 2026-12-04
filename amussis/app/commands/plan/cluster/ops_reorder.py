@@ -8,7 +8,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
 from amussis.app.commands.plan.reorder_handlers import resolve_target
-from amussis.base.exception_sets import UsageError
+from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
     load_plan,
@@ -144,7 +144,10 @@ def _resolve_member_offset(
     which raw-index arithmetic cannot express.
     """
     _position, _target, offset = _resolve_offset_position(position, target)
-    assert offset is not None
+    if offset is None:
+        raise CommandError(
+            f"internal error: no offset resolved for cluster move {position!r}"
+        )
 
     clean = [fid for fid in ordered_slice if fid not in item_set]
     anchor_raw = next(

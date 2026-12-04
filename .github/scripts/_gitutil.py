@@ -7,6 +7,7 @@ nothing first.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -15,8 +16,28 @@ class GitError(RuntimeError):
     pass
 
 
+_GIT = shutil.which("git")
+
+
+def _git_executable() -> str:
+    """Absolute git path resolved once, or a clear failure.
+
+    CI runs this plumbing from the repository checkout, so a bare ``"git"``
+    would let the runner's ``PATH`` (or, on Windows, the working directory)
+    decide which binary executes. ``shutil.which`` returns relative hits
+    verbatim when ``PATH`` carries empty or relative entries -- precisely the
+    partial-path hazard above -- so anything that is not absolute is refused
+    the same way an unresolved git is: loudly, before any process spawns.
+    """
+    if _GIT is None or not os.path.isabs(_GIT):
+        raise GitError("git executable not resolved to an absolute path on PATH")
+    return _GIT
+
+
 def git(root: Path, *args: str) -> bytes:
-    proc = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False)
+    proc = subprocess.run(
+        [_git_executable(), *args], cwd=root, capture_output=True, check=False
+    )
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", "replace").strip()
         raise GitError(f"git {' '.join(args)} failed: {detail}")
@@ -67,7 +88,7 @@ def read_blobs(root: Path, specs: list[str]) -> list[bytes | None]:
     if not specs:
         return []
     proc = subprocess.run(
-        ["git", "cat-file", "--batch"],
+        [_git_executable(), "cat-file", "--batch"],
         cwd=root,
         input=("\n".join(specs) + "\n").encode(),
         capture_output=True,

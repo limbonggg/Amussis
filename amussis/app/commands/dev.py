@@ -172,7 +172,7 @@ def _cmd_scaffold_lang(args: object) -> None:
 
 def _cmd_test_hermes() -> None:
     """Test Hermes model switching — switch to a random model and back."""
-    import random
+    import secrets
     import time
 
     from amussis.app.commands.helpers.hermes import (
@@ -199,7 +199,7 @@ def _cmd_test_hermes() -> None:
         ("openrouter", "meta-llama/llama-4-scout"),
         ("openrouter", "mistralai/mistral-medium-3"),
     ]
-    test_provider, test_model = random.choice(test_models)
+    test_provider, test_model = secrets.choice(test_models)
 
     print(f"  Switching to: {test_provider}:{test_model}")
     result = hermes_send_message(f"/model {test_provider}:{test_model}", mode="queue")
