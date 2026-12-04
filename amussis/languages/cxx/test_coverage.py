@@ -98,31 +98,92 @@ def has_testable_logic(filepath: str, content: str) -> bool:
     return False
 
 
-def _match_candidate(candidate: Path, production_files: set[str]) -> str | None:
+class _ProductionIndex:
+    """Per-run lookup tables over one immutable production-file scope.
+
+    Coverage mapping resolves every test candidate against the same production
+    set, so rescanning that set per candidate is quadratic in the number of
+    production files. The index is keyed by value (the set contents), so a
+    caller mutating or rebuilding the scope simply builds a fresh index.
+    """
+
+    __slots__ = ("by_import_basename", "by_name", "by_normcase_abspath", "by_stem")
+
+    def __init__(self, production_files: frozenset[str]) -> None:
+        by_normcase_abspath: dict[str, list[str]] = {}
+        by_name: dict[str, list[str]] = {}
+        by_import_basename: dict[str, list[str]] = {}
+        by_stem: dict[str, list[str]] = {}
+        for production in production_files:
+            key = os.path.normcase(os.path.abspath(production))
+            by_normcase_abspath.setdefault(key, []).append(production)
+            by_name.setdefault(Path(production).name, []).append(production)
+            normalized = production.replace("\\", "/")
+            by_import_basename.setdefault(normalized.rsplit("/", 1)[-1], []).append(
+                production
+            )
+            by_stem.setdefault(Path(production).stem, []).append(production)
+        self.by_normcase_abspath = by_normcase_abspath
+        self.by_name = by_name
+        self.by_import_basename = by_import_basename
+        self.by_stem = by_stem
+
+
+@lru_cache(maxsize=8)
+def _production_index_for(production_files: frozenset[str]) -> _ProductionIndex:
+    """Build the production index once per production scope, bounded per run."""
+    return _ProductionIndex(production_files)
+
+
+def _match_candidate(
+    candidate: Path,
+    production_files: set[str],
+    *,
+    production_index: _ProductionIndex | None = None,
+) -> str | None:
     absolute = os.path.abspath(candidate)
     if absolute in production_files:
         return absolute
 
     normalized_candidate = os.path.normcase(absolute)
-    matches = [
-        production
-        for production in production_files
-        if os.path.normcase(os.path.abspath(production)) == normalized_candidate
-    ]
+    if production_index is None:
+        production_index = _production_index_for(frozenset(production_files))
+    matches = production_index.by_normcase_abspath.get(normalized_candidate, [])
     if len(matches) == 1:
         return matches[0]
     return None
 
 
-def _unique_suffix_match(spec: str, production_files: set[str]) -> str | None:
+
+def _unique_suffix_match(
+    spec: str,
+    production_files: set[str],
+    *,
+    production_index: _ProductionIndex | None = None,
+) -> str | None:
     normalized_spec = spec.replace("\\", "/").lstrip("./")
+    basename = normalized_spec.rsplit("/", 1)[-1]
+    if not basename:
+        # Degenerate specs (empty or trailing slash) cannot narrow by basename;
+        # fall back to the original full scan so exotic matches stay exact.
+        matches = [
+            production
+            for production in production_files
+            if production.replace("\\", "/") == normalized_spec
+            or production.replace("\\", "/").endswith(f"/{normalized_spec}")
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    if production_index is None:
+        production_index = _production_index_for(frozenset(production_files))
     matches = [
         production
-        for production in production_files
+        for production in production_index.by_import_basename.get(basename, [])
         if production.replace("\\", "/") == normalized_spec
         or production.replace("\\", "/").endswith(f"/{normalized_spec}")
     ]
     return matches[0] if len(matches) == 1 else None
+
 
 
 def _build_declared_header_symbols(
@@ -216,19 +277,22 @@ def _unique_source_companion(
     production_files: set[str],
     *,
     read_text_fn: Callable[[str], str | None] | None = None,
+    production_index: _ProductionIndex | None = None,
 ) -> str | None:
     header = Path(header_path)
     if header.suffix.lower() not in _HEADER_EXTENSIONS:
         return None
     if not _test_references_declared_symbol(header_path, test_path, read_text_fn):
         return None
+    if production_index is None:
+        production_index = _production_index_for(frozenset(production_files))
     matches = [
         production
-        for production in production_files
+        for production in production_index.by_stem.get(header.stem, [])
         if Path(production).suffix.lower() in _SOURCE_EXTENSIONS
-        and Path(production).stem == header.stem
     ]
     return matches[0] if len(matches) == 1 else None
+
 
 
 def resolve_import_spec(
@@ -245,24 +309,38 @@ def resolve_import_spec(
 
     test_file = Path(os.path.abspath(test_path))
     candidate = test_file.parent / cleaned
-    matched = _match_candidate(candidate, production_files)
+    production_index = _production_index_for(frozenset(production_files))
+    matched = _match_candidate(
+        candidate, production_files, production_index=production_index
+    )
     if matched:
         return (
             _unique_source_companion(
-                matched, test_path, production_files, read_text_fn=read_text_fn
+                matched,
+                test_path,
+                production_files,
+                read_text_fn=read_text_fn,
+                production_index=production_index,
             )
             or matched
         )
 
-    matched = _unique_suffix_match(cleaned, production_files)
+    matched = _unique_suffix_match(
+        cleaned, production_files, production_index=production_index
+    )
     if matched:
         return (
             _unique_source_companion(
-                matched, test_path, production_files, read_text_fn=read_text_fn
+                matched,
+                test_path,
+                production_files,
+                read_text_fn=read_text_fn,
+                production_index=production_index,
             )
             or matched
         )
     return None
+
 
 
 def resolve_barrel_reexports(filepath: str, production_files: set[str]) -> set[str]:
@@ -345,16 +423,18 @@ def map_test_to_source(test_path: str, production_set: set[str]) -> str | None:
         test_file.parent.parent / "source" / src_name,
         test_file.parent.parent / "lib" / src_name,
     ]
+    production_index = _production_index_for(frozenset(production_set))
     for candidate in candidates:
-        matched = _match_candidate(candidate, production_set)
+        matched = _match_candidate(
+            candidate, production_set, production_index=production_index
+        )
         if matched:
             return matched
 
     non_test_candidates = {
         production
-        for production in production_set
-        if Path(production).name == src_name
-        and not re.search(r"(?:^|[\\/])tests?(?:[\\/]|$)", production)
+        for production in production_index.by_name.get(src_name, [])
+        if not re.search(r"(?:^|[\\/])tests?(?:[\\/]|$)", production)
     }
     return match_production_by_basename(test_path, non_test_candidates, {src_name})
 
