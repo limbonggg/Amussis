@@ -133,6 +133,132 @@ def test_to_security_entry_reports_when_line_has_no_noqa(tmp_path):
     assert isinstance(entry, dict)
 
 
+def test_noqa_index_reads_each_source_once_per_run(tmp_path, monkeypatch):
+    """Multiple findings on one file parse it once, not once per finding."""
+    src = tmp_path / "q.py"
+    src.write_text(
+        "a = 1  # noqa: S608\nb = 2\nc = 3  # noqa\n",
+        encoding="utf-8",
+    )
+    opens = 0
+    original_open = Path.open
+
+    def counting_open(self, *args, **kwargs):
+        nonlocal opens
+        if self == src:
+            opens += 1
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    index = adapter_mod._NoqaIndex()
+
+    assert index.suppressed(str(src), 1, "B608") is True
+    assert index.suppressed(str(src), 2, "B608") is False
+    assert index.suppressed(str(src), 3, "B101") is True
+    assert index.suppressed(str(src), 1, "B101") is False
+    assert opens == 1
+
+
+def test_noqa_index_is_scoped_to_its_run(tmp_path):
+    """A fresh run re-reads the file; no state leaks across runs."""
+    src = tmp_path / "q.py"
+    src.write_text("a = 1  # noqa: S608\n")
+    first = adapter_mod._NoqaIndex()
+    assert first.suppressed(str(src), 1, "B608") is True
+
+    src.write_text("a = 1\n")
+    second = adapter_mod._NoqaIndex()
+    assert second.suppressed(str(src), 1, "B608") is False
+    assert first.suppressed(str(src), 1, "B608") is True
+
+
+def test_detect_with_bandit_shares_one_noqa_index_across_findings(monkeypatch, tmp_path):
+    """Two findings in the same file must not parse it twice in one scan."""
+    src = tmp_path / "q.py"
+    src.write_text("a = 1  # noqa: S608\nb = 2  # noqa: S608\n")
+
+    def finding(line_number: int) -> dict[str, object]:
+        return {
+            "filename": str(src),
+            "test_id": "B608",
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "sql expression",
+            "line_number": line_number,
+            "test_name": "hardcoded_sql_expressions",
+            "code": "a = 1",
+            "more_info": "https://example.test/B608",
+        }
+
+    class _FakeCompleted:
+        stdout = json.dumps(
+            {
+                "results": [finding(1), finding(2)],
+                "metrics": {str(src.resolve()): {}},
+            }
+        )
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    opens = 0
+    original_open = Path.open
+
+    def counting_open(self, *args, **kwargs):
+        nonlocal opens
+        if self == src:
+            opens += 1
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+
+    result = adapter_mod.detect_with_bandit(Path("."), None, files=[src])
+
+    assert result.status.state == "ok"
+    assert result.entries == []
+    assert opens == 1
+
+
+def test_detect_with_bandit_recursive_shares_one_noqa_index(monkeypatch, tmp_path):
+    """The recursive entry path shares the run's noqa index across findings."""
+    src = tmp_path / "q.py"
+    src.write_text("a = 1  # noqa: S608\nb = 2  # noqa: S608\n")
+
+    def finding(line_number: int) -> dict[str, object]:
+        return {
+            "filename": str(src),
+            "test_id": "B608",
+            "issue_severity": "HIGH",
+            "issue_confidence": "HIGH",
+            "issue_text": "sql expression",
+            "line_number": line_number,
+            "test_name": "hardcoded_sql_expressions",
+            "code": "a = 1",
+            "more_info": "https://example.test/B608",
+        }
+
+    class _FakeCompleted:
+        stdout = json.dumps({"results": [finding(1), finding(2)], "metrics": {}})
+
+    monkeypatch.setattr(adapter_mod.subprocess, "run", lambda *_args, **_kwargs: _FakeCompleted())
+
+    opens = 0
+    original_open = Path.open
+
+    def counting_open(self, *args, **kwargs):
+        nonlocal opens
+        if self == src:
+            opens += 1
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+
+    result = adapter_mod.detect_with_bandit(tmp_path, None)
+
+    assert result.status.state == "ok"
+    assert result.entries == []
+    assert opens == 1
+
+
 def test_detect_with_bandit_uses_absolute_scan_path(monkeypatch):
     captured: dict[str, object] = {}
 

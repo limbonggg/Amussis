@@ -167,10 +167,8 @@ _NOQA_RE = re.compile(
 )
 
 
-def _line_suppressed_by_ruff_noqa(
-    filepath: str, line_number: int, test_id: str
-) -> bool:
-    """Return True if the flagged source line carries a ruff ``noqa`` for *test_id*.
+class _NoqaIndex:
+    """Per-run cache of ruff ``noqa`` suppressions, parsed once per path.
 
     Honors ruff's flake8-bandit suppressions the way Bandit honors its own
     ``nosec``: a bare ``noqa`` suppresses every check on the line, and
@@ -179,35 +177,63 @@ def _line_suppressed_by_ruff_noqa(
     reported twice: silenced by ruff, re-flagged by Bandit. Bandit strips its own
     ``nosec`` lines before results reach this adapter, so only the ruff form is
     handled here.
+
+    A scan reports many findings per file, so each path is parsed once per run
+    and lookups become dict reads instead of fresh file reads. Entries map a
+    line number to ``None`` for a bare noqa or to the casefolded codes otherwise.
     """
-    if line_number <= 0 or not (test_id.startswith("B") and test_id[1:].isdigit()):
-        return False
-    path = Path(filepath)
-    if not path.is_absolute():
-        path = get_project_root() / filepath
-    try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            line = next(
-                (text for i, text in enumerate(handle, start=1) if i == line_number),
-                "",
-            )
-    except OSError:
-        return False
-    match = _NOQA_RE.search(line)
-    if match is None:
-        return False
-    codes = match.group("codes")
-    if codes is None:
-        return True
-    ruff_code = f"S{test_id[1:]}"
-    return ruff_code.casefold() in {
-        token.casefold() for token in re.split(r"[,\s]+", codes.strip()) if token
-    }
+
+    def __init__(self) -> None:
+        self._lines: dict[Path, dict[int, frozenset[str] | None]] = {}
+
+    def suppressed(self, filepath: str, line_number: int, test_id: str) -> bool:
+        """Return True if the source line carries a ruff ``noqa`` for *test_id*."""
+        if line_number <= 0 or not (test_id.startswith("B") and test_id[1:].isdigit()):
+            return False
+        path = Path(filepath)
+        if not path.is_absolute():
+            path = get_project_root() / filepath
+        lines = self._lines.get(path)
+        if lines is None:
+            lines = self._parse(path)
+            self._lines[path] = lines
+        if line_number not in lines:
+            return False
+        codes = lines[line_number]
+        if codes is None:
+            return True
+        ruff_code = f"S{test_id[1:]}"
+        return ruff_code.casefold() in codes
+
+    @staticmethod
+    def _parse(path: Path) -> dict[int, frozenset[str] | None]:
+        """Map noqa-bearing lines of *path*; unreadable files index as empty."""
+        lines: dict[int, frozenset[str] | None] = {}
+        try:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                for number, text in enumerate(handle, start=1):
+                    match = _NOQA_RE.search(text)
+                    if match is None:
+                        continue
+                    codes = match.group("codes")
+                    lines[number] = (
+                        None
+                        if codes is None
+                        else frozenset(
+                            token.casefold()
+                            for token in re.split(r"[,\s]+", codes.strip())
+                            if token
+                        )
+                    )
+        except OSError:
+            pass
+        return lines
 
 
 def _to_security_entry(
     result: dict,
     zone_map: FileZoneMap | None,
+    noqa_index: _NoqaIndex | None = None,
 ) -> dict | None:
     """Convert a single bandit result dict to a security entry, or None to skip."""
     filepath = str(result.get("filename", "") or "")
@@ -226,7 +252,9 @@ def _to_security_entry(
         return None
 
     line = result.get("line_number", 0)
-    if _line_suppressed_by_ruff_noqa(filepath, line, test_id):
+    if noqa_index is None:
+        noqa_index = _NoqaIndex()
+    if noqa_index.suppressed(filepath, line, test_id):
         return None
 
     raw_severity = result.get("issue_severity", "MEDIUM").upper()
@@ -320,6 +348,7 @@ def _run_bandit(
     skip_tests: list[str] | None = None,
     require_target_metrics: bool = False,
     recursive: bool = False,
+    noqa_index: _NoqaIndex | None = None,
 ) -> BanditScanResult:
     """Run Bandit for one non-empty set of explicit targets."""
     try:
@@ -437,10 +466,13 @@ def _run_bandit(
     )
 
     entries: list[dict] = []
+    if noqa_index is None:
+        noqa_index = _NoqaIndex()
+
     for res in raw_results:
         if not isinstance(res, dict):
             continue
-        entry = _to_security_entry(res, zone_map)
+        entry = _to_security_entry(res, zone_map, noqa_index)
         if entry is not None:
             entries.append(entry)
 
@@ -510,6 +542,8 @@ def detect_with_bandit(
         traversal; Bandit's own exclusions filter files but do not prune
         directory walks.
     """
+    noqa_index = _NoqaIndex()
+
     if files is not None:
         return _detect_discovered_targets(
             files,
@@ -517,6 +551,7 @@ def detect_with_bandit(
             timeout=timeout,
             exclude_dirs=exclude_dirs,
             skip_tests=skip_tests,
+            noqa_index=noqa_index,
         )
     return _run_bandit(
         [path.resolve()],
@@ -524,6 +559,7 @@ def detect_with_bandit(
         timeout=timeout,
         exclude_dirs=exclude_dirs,
         skip_tests=skip_tests,
+        noqa_index=noqa_index,
         recursive=True,
     )
 
@@ -535,6 +571,7 @@ def _detect_discovered_targets(
     timeout: int,
     exclude_dirs: list[str] | None,
     skip_tests: list[str] | None,
+    noqa_index: _NoqaIndex | None = None,
 ) -> BanditScanResult:
     """Scan explicitly discovered files in byte-bounded batches.
 
@@ -547,6 +584,9 @@ def _detect_discovered_targets(
     substring match cannot swallow ``build_tools/`` for an exclude of
     ``build``.
     """
+
+    if noqa_index is None:
+        noqa_index = _NoqaIndex()
     project_root = get_project_root()
     targets = sorted({str((project_root / filename).resolve()) for filename in files})
     if not targets:
@@ -587,6 +627,7 @@ def _detect_discovered_targets(
             exclude_dirs=exclude_dirs,
             skip_tests=skip_tests,
             require_target_metrics=True,
+            noqa_index=noqa_index,
         )
         files_scanned += result.files_scanned
         for entry in result.entries:
