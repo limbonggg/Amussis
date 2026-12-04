@@ -59,11 +59,17 @@ def plan_queue_context(
     context: QueueContext | None = None,
     focus: str | None = None,
 ) -> tuple[float | None, QueueBreakdown | None]:
+    """Plan-start score and breakdown for the already-resolved cluster focus.
+
+    ``focus`` is *resolved*: ``None`` is the selection itself (``--scope``),
+    not "unknown", so the breakdown never falls back to the plan's persisted
+    ``active_cluster``.
+    """
     effective_plan = context.plan if context is not None else plan_data
     plan_start_strict = get_plan_start_strict(effective_plan)
     try:
         breakdown = plan_aware_queue_breakdown(
-            state, plan_data, context=context, focus=focus
+            state, plan_data, context=context, focus=focus, focus_resolved=True
         )
     except PLAN_LOAD_EXCEPTIONS as exc:
         logger.debug("Unable to build plan-aware queue breakdown.", exc_info=exc)

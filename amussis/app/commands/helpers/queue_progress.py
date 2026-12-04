@@ -85,6 +85,7 @@ class QueueBreakdown:
     focus_cluster_count: int = 0
     focus_cluster_total: int = 0
     focus_queue_total: int | None = None
+    focus_ephemeral: bool = False
     focus_plan_ordered: int = 0
 
     @property
@@ -178,6 +179,7 @@ def plan_aware_queue_breakdown(
     *,
     context: QueueContext | None = None,
     focus: str | None = None,
+    focus_resolved: bool = False,
 ) -> QueueBreakdown:
     """Build a full :class:`QueueBreakdown` from a single ``build_work_queue`` call.
 
@@ -189,6 +191,13 @@ def plan_aware_queue_breakdown(
     It only affects the display numbers (``display_total`` /
     ``display_plan_ordered``); ``queue_total`` and the lifecycle counts stay
     whole-queue, so gating cannot be fooled by a drained focused cluster.
+
+    The focus banner (``focus_cluster*``) names the cluster the caller is
+    rendering, not whatever ``active_cluster`` the plan happens to carry.
+    With *focus_resolved* the caller asserts *focus* is the resolved
+    selection — a ``None`` then means "no cluster focus" even when the plan
+    has an active one (``next --scope``).  Callers that do not resolve keep
+    the historical fallback to the persisted ``active_cluster``.
     """
     effective_plan = context.plan if context is not None else plan
 
@@ -263,7 +272,7 @@ def plan_aware_queue_breakdown(
     focus_cluster_count = 0
     focus_cluster_total = 0
     if effective_plan:
-        active = effective_plan.get("active_cluster")
+        active = focus if focus_resolved else (focus or effective_plan.get("active_cluster"))
         if active:
             cluster_data = coerce_mapping(coerce_mapping(effective_plan.get("clusters")).get(active))
             cluster_member_ids = set(coerce_sequence(cluster_data.get("issue_ids")))
@@ -290,6 +299,10 @@ def plan_aware_queue_breakdown(
         focus_cluster_count=focus_cluster_count,
         focus_cluster_total=focus_cluster_total,
         focus_queue_total=focus_queue_total,
+        focus_ephemeral=(
+            focus_cluster is not None
+            and focus_cluster != effective_plan.get("active_cluster")
+        ),
         focus_plan_ordered=focus_plan_ordered,
     )
 

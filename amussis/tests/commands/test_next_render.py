@@ -485,7 +485,7 @@ def test_render_grouped_output(monkeypatch, capsys) -> None:
 
 
 def test_cluster_drill_in_first_full_rest_compact(monkeypatch, capsys) -> None:
-    """With active_cluster, first item is full, rest are compact one-liners."""
+    """With a resolved cluster focus, first item is full, rest compact."""
     monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
     monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
@@ -502,6 +502,7 @@ def test_cluster_drill_in_first_full_rest_compact(monkeypatch, capsys) -> None:
 
     render_mod.render_terminal_items(
         items, {}, {}, group="item", explain=False, plan=plan,
+        cluster_filter="import-cleanup",
     )
     out = capsys.readouterr().out
 
@@ -550,3 +551,92 @@ def test_render_plan_note_shown(monkeypatch, capsys) -> None:
     )
     out = capsys.readouterr().out
     assert "Note: Handle edge case first" in out
+
+
+def test_no_focus_resolved_does_not_read_plan_active_cluster(monkeypatch, capsys) -> None:
+    """A ``--scope`` selection resolves to *no* cluster focus.
+
+    The renderer used to fall back to the plan's persisted ``active_cluster``
+    whenever ``cluster_filter`` was unset, so a scope that excluded the
+    cluster rendered a fabricated drill header ("2 of 1 remaining") and a
+    compact ``[2/2]`` one-liner for a non-member.
+    """
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    items = [
+        _issue_item(id="smells::src/b.py::one", summary="First scoped", file="src/b.py"),
+        _issue_item(id="smells::src/b.py::two", summary="Second scoped", file="src/b.py"),
+    ]
+    plan = {
+        "active_cluster": "a",
+        "clusters": {"a": {"issue_ids": ["smells::src/a.py::x"]}},
+    }
+
+    render_mod.render_terminal_items(
+        items, {}, {}, group="item", explain=False, plan=plan, cluster_filter=None,
+    )
+    out = capsys.readouterr().out
+    assert "Cluster: a" not in out
+    assert "2 of 1 remaining" not in out
+    assert "[2/2] [medium]" not in out
+
+
+def test_explicit_cluster_focus_overrides_plan_active_cluster(monkeypatch, capsys) -> None:
+    """``--cluster b`` must drill ``b`` even when the plan's focus is ``a``."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    items = [
+        _issue_item(id="smells::src/b.py::one", summary="First in b", file="src/b.py"),
+        _issue_item(id="smells::src/b.py::two", summary="Second in b", file="src/b.py"),
+    ]
+    plan = {
+        "active_cluster": "a",
+        "clusters": {
+            "a": {"issue_ids": ["smells::src/a.py::x"]},
+            "b": {"issue_ids": ["smells::src/b.py::one", "smells::src/b.py::two"]},
+        },
+    }
+
+    render_mod.render_terminal_items(
+        items, {}, {}, group="item", explain=False, plan=plan, cluster_filter="b",
+    )
+    out = capsys.readouterr().out
+    assert "Cluster: b" in out
+    assert "Cluster: a" not in out
+    assert "[2/2]" in out
+
+
+def test_drill_header_denominator_counts_plan_items_in_view(monkeypatch, capsys) -> None:
+    """Plan-level items share the drill view and must count in its denominator.
+
+    ``filter_cluster_focus`` deliberately keeps ``workflow_stage`` and other
+    plan-level items in a cluster drill even though they are not members.
+    The header used ``len(issue_ids)`` as the denominator, so one member plus
+    one workflow item rendered the impossible "2 of 1 remaining" — the same
+    fabricated-count class as the ``--scope`` fallback, with the focus itself
+    entirely correct.
+    """
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    items = [
+        _issue_item(id="smells::src/a.py::one", summary="Member issue", file="src/a.py"),
+        _workflow_stage_item(id="triage::observe"),
+    ]
+    plan = {
+        "active_cluster": "a",
+        "clusters": {"a": {"issue_ids": ["smells::src/a.py::one"]}},
+    }
+
+    render_mod.render_terminal_items(
+        items, {}, {}, group="item", explain=False, plan=plan,
+        cluster_filter="a", drill_total=2,
+    )
+    out = capsys.readouterr().out
+    assert "2 of 1 remaining" not in out
+    assert "2 of 2 remaining" in out

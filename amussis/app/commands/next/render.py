@@ -330,10 +330,20 @@ def _render_cluster_drill_header(
     items: list[dict],
     plan: dict,
     cluster_name: str,
+    drill_total: int | None = None,
 ) -> bool:
     clusters = coerce_mapping(plan.get("clusters"))
     cluster_data = clusters.get(cluster_name, {})
-    total = len(coerce_sequence(cluster_data.get("issue_ids")))
+    # The denominator is the drill *view* size, threaded in by the command as
+    # the pre-slice queue total: the view deliberately keeps plan-level items
+    # (workflow/triage/subjective) that are not cluster members, so counting
+    # only ``issue_ids`` rendered impossible claims like "2 of 1 remaining".
+    # Direct callers without a threaded total fall back to membership size.
+    total = (
+        drill_total
+        if drill_total is not None
+        else len(coerce_sequence(cluster_data.get("issue_ids")))
+    )
     desc = cluster_data.get("description") or ""
     print(colorize(f"\n  ┌─ Cluster: {cluster_name} ({len(items)} of {total} remaining) ─┐", "cyan"))
     if desc:
@@ -364,19 +374,22 @@ def render_terminal_items(
     potentials: dict | None = None,
     plan: dict | None = None,
     cluster_filter: str | None = None,
+    drill_total: int | None = None,
 ) -> None:
+    # ``cluster_filter`` is the resolved selection, threaded in by the
+    # command (``--cluster`` or the plan's active cluster for plain ``next``;
+    # ``None`` for a ``--scope`` selection).  The renderer never falls back to
+    # ``plan["active_cluster"]``: that re-read is what rendered a fabricated
+    # drill header ("2 of 1 remaining", ``[2/2]`` for non-members) whenever
+    # the selection resolved to no cluster focus.
     header_showed_plan = False
-    active_cluster = plan.get("active_cluster") if plan else None
-    effective_cluster = cluster_filter or (
-        active_cluster
-        if plan and active_cluster in coerce_mapping(plan.get("clusters"))
-        else None
-    )
+    effective_cluster = cluster_filter
     if effective_cluster and plan:
         header_showed_plan = _render_cluster_drill_header(
             items=items,
             plan=plan,
             cluster_name=effective_cluster,
+            drill_total=drill_total,
         )
 
     if group != "item":

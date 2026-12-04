@@ -326,6 +326,7 @@ def _render_terminal_queue_view(
         potentials=potentials,
         plan=plan_data,
         cluster_filter=cluster_filter,
+        drill_total=queue.get("total"),
     )
     next_nudges_mod.render_single_item_resolution_hint(items)
     if show_plan_context:

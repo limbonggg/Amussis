@@ -87,13 +87,22 @@ def format_queue_block(
         )
 
     if breakdown.focus_cluster:
-        lines.append(
-            (
-                f"  Unfocus: `amussis plan focus --clear`"
-                f" \u00b7 Cluster details: `amussis next --cluster {breakdown.focus_cluster} --count 10`",
-                "dim",
+        if getattr(breakdown, "focus_ephemeral", False):
+            lines.append(
+                (
+                    f"  Drill-in is ephemeral (--cluster) — exit by dropping the flag."
+                    f" · Cluster details: `amussis next --cluster {breakdown.focus_cluster} --count 10`",
+                    "dim",
+                )
             )
-        )
+        else:
+            lines.append(
+                (
+                    f"  Unfocus: `amussis plan focus --clear`"
+                    f" · Cluster details: `amussis next --cluster {breakdown.focus_cluster} --count 10`",
+                    "dim",
+                )
+            )
     elif (
         breakdown.plan_ordered > 0
         or getattr(breakdown, "stale_plan_ordered", 0) > 0
