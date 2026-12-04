@@ -31,20 +31,5 @@ class LifecycleSignals:
     has_reassessment_blockers: bool = False
     has_promoted_execution: bool = False
 
-    def as_kwargs(self) -> dict[str, bool]:
-        """Return the legacy keyword form accepted by ``refresh_lifecycle``."""
-        return {
-            "has_initial_review": self.has_initial_review,
-            "has_postflight_assessment": self.has_postflight_assessment,
-            "has_workflow": self.has_workflow,
-            "has_triage": self.has_triage,
-            "has_review_postflight": self.has_review_postflight,
-            "has_execution": self.has_execution,
-            "fresh_boundary": self.fresh_boundary,
-            "prefer_scan": self.prefer_scan,
-            "has_reassessment_blockers": self.has_reassessment_blockers,
-            "has_promoted_execution": self.has_promoted_execution,
-        }
-
 
 __all__ = ["LifecycleSignals"]

@@ -45,7 +45,7 @@ Assignment is mechanical:
 
 | Layer | Packages | `layer_of` rule |
 | --- | --- | --- |
-| **L0 base** | `amussis.base` and every subpackage (`config/`, `discovery/`, `output/`, `registry/`, `search/`, `text/`) | `top == "base"` |
+| **L0 base** | `amussis.base` and every subpackage (`config/`, `discovery/`, `output/`, `registry/`, `search/`) | `top == "base"` |
 | **L1 contracts** | `engine.contracts`, `engine.detectors` | `top == "engine"` and third part in `{detectors, contracts}` |
 | **L2 framework** | `languages`, `languages._framework` | `top == "languages"` and (`len < 3` or third part is `_framework`) |
 | **L3 plugin** | `languages.<lang>` — 31 packages | every other `languages.*` |

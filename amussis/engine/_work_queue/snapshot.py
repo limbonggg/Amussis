@@ -20,23 +20,13 @@ from amussis.engine._plan.refresh_lifecycle import (
 )
 from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
 from amussis.engine._state.schema import StateModel
-from amussis.engine._work_queue.snapshot_partitions import (  # noqa: F401  (facade re-exports)
-    _option_value,
-    _resolved_scan_path,
-    _is_fresh_boundary,
-    _is_objective_item,
-    _review_issue_items,
-    _assessment_request_items,
-    _all_cluster_issue_ids,
-    _queued_work_ids,
-    _assessment_request_queue_id,
+from amussis.engine._work_queue.snapshot_partitions import (
     _assessment_item_queue_id,
-    _merge_execution_candidates,
-    _executable_review_issue_items,
-    _subjective_partitions,
-    _workflow_partitions,
-    _Partitions,
     _build_item_partitions,
+    _is_fresh_boundary,
+    _option_value,
+    _Partitions,
+    _queued_work_ids,
 )
 from amussis.engine._work_queue.types import WorkQueueItem
 from amussis.engine.plan_state import (

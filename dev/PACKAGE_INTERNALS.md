@@ -19,8 +19,7 @@ amussis/
 │   ├── discovery/      # Path resolution, file discovery, atomic writes
 │   ├── output/         # Colorize, issues rendering, best-effort failure log
 │   ├── registry/       # Canonical detector registry
-│   ├── search/         # Grep, query engine
-│   └── text/           # Text API, rel(), is_numeric()
+│   └── search/         # Grep, query engine
 ├── engine/             # L1/L4  Scan, score, plan, queue internals
 │   ├── contracts/      # L1  Zone-classification contract (zones.py, zones_data.py)
 │   ├── detectors/      # L1  Generic algorithms (zero language knowledge)

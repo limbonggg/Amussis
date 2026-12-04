@@ -1054,7 +1054,7 @@ def test_force_rescan_carry_forward_keeps_below_target_review_suppressed() -> No
 def test_completed_triage_keeps_unplanned_mechanical_items_in_backlog():
     """Triage eligibility must not turn objective backlog into review execution."""
     from amussis.engine._plan.schema import empty_plan
-    from amussis.engine._work_queue.snapshot import _review_issue_items
+    from amussis.engine._work_queue.snapshot_partitions import _review_issue_items
 
     planned = _issue("smells::src/a.py::planned")
     unplanned = _issue("smells::src/b.py::unplanned")
