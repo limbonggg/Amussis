@@ -18,6 +18,7 @@ from amussis.app.cli_support.parser import create_parser as _create_parser
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
+    refuse_empty_output_arg,
     refuse_empty_target_args,
     state_path,
 )
@@ -442,6 +443,7 @@ def main() -> None:
     handler_started = False
     try:
         refuse_empty_target_args(args)
+        refuse_empty_output_arg(args)
         with runtime_scope() as runtime:
             explicit_state = getattr(args, "state", None)
             pre_anchor_root = get_project_root()

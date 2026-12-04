@@ -55,6 +55,24 @@ def refuse_empty_target_args(args: argparse.Namespace) -> None:
             "Pass a real file, or omit --state to use the inferred state file."
         )
 
+def refuse_empty_output_arg(args: argparse.Namespace) -> None:
+    """Refuse an empty ``--output`` instead of absorbing it as "no output".
+
+    ``--output "$OUT"`` with an unset shell variable used to reach commands
+    whose ``None``/falsy checks treated the empty string as if the flag had
+    never been passed: the payload printed to stdout, the promised file was
+    never written, and the invocation exited 0.  ``plan`` already refuses it
+    inside its command, but every ``--output`` declaration shares the same
+    meaning, so the guard lives once here and ``cli.main`` applies it before
+    any state is loaded or dispatched.
+    """
+    output = getattr(args, "output", None)
+    if output is not None and not output.strip():
+        raise UsageError(
+            "--output must name a file; an empty value is not a path. "
+            "Pass a real file, or omit --output to print to stdout."
+        )
+
 
 def state_path(args: argparse.Namespace) -> Path | None:
     """Get state file path from args, or None for default.
@@ -308,6 +326,7 @@ def require_scan_metrics(state: dict) -> None:
 
 
 __all__ = [
+    "refuse_empty_output_arg",
     "refuse_empty_target_args",
     "refuse_move_path_outside_project",
     "refuse_move_source_outside_source_dir",

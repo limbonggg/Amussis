@@ -10,7 +10,7 @@ from typing import Any
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._state.schema import work_items_of
 import amussis.languages.framework as lang_api
-from amussis.base.discovery.file_paths import rel, resolve_scan_file
+from amussis.base.discovery.file_paths import rel_to_project, resolve_scan_file
 from amussis.base.discovery.source import find_source_files
 from amussis.base.output.fallbacks import (
     log_best_effort_failure,
@@ -114,7 +114,7 @@ def _collect_file_data(path: Path, lang=None) -> list[dict]:
             loc = len(content.splitlines())
             files.append(
                 {
-                    "path": rel(filepath),
+                    "path": rel_to_project(filepath),
                     "abs_path": str(p.resolve()),
                     "loc": loc,
                 }

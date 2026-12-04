@@ -1,0 +1,110 @@
+"""``tree``/``viz`` paths are anchored at the project root, not the CWD.
+
+Discovery keys are project-root relative (``pkg/a.py``).  The visualization
+data layer re-anchored them with the CWD-based ``rel()``, so a run from outside
+the project (``AMUSSIS_ROOT=<project>``) turned every key into a ``../``
+detour: ``tree`` rendered the process CWD as a directory below ``src/`` and the
+treemap embedded paths that resolve against the wrong tree.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from amussis import cli
+from amussis.app.output.visualize_data import _collect_file_data
+
+
+def _make_project(tmp_path: Path) -> tuple[Path, Path]:
+    project = tmp_path / "project"
+    package = project / "pkg"
+    package.mkdir(parents=True)
+    (package / "a.py").write_text("print(1)\nprint(2)\n", encoding="utf-8")
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    return project, cwd
+
+
+def _run_cli(
+    monkeypatch,
+    capsys,
+    *,
+    cwd: Path,
+    project: Path,
+    argv: list[str],
+) -> tuple[int, str, str]:
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("AMUSSIS_ROOT", str(project))
+    monkeypatch.setattr(sys, "argv", ["amussis", *argv])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    else:
+        code = 0
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _embedded_tree(html: str) -> dict:
+    marker = "const data = "
+    start = html.index(marker) + len(marker)
+    tree, _ = json.JSONDecoder().raw_decode(html[start:])
+    return tree
+
+
+def _tree_paths(node: dict) -> list[str]:
+    paths = [node["path"]] if "path" in node else []
+    for child in node.get("children", []):
+        paths.extend(_tree_paths(child))
+    return paths
+
+
+def test_collect_file_data_emits_project_relative_paths(tmp_path, monkeypatch):
+    project, cwd = _make_project(tmp_path)
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("AMUSSIS_ROOT", str(project))
+    lang = SimpleNamespace(file_finder=lambda _path: ["pkg/a.py"])
+
+    rows = _collect_file_data(project, lang=lang)
+
+    assert [row["path"] for row in rows] == ["pkg/a.py"]
+    assert Path(rows[0]["abs_path"]) == (project / "pkg/a.py").resolve()
+
+
+def test_tree_cli_renders_project_layout_from_outside_cwd(
+    tmp_path, monkeypatch, capsys
+):
+    project, cwd = _make_project(tmp_path)
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["tree", "--depth", "3"],
+    )
+
+    assert code == 0, err
+    assert "pkg/" in out
+    assert "../" not in out
+
+
+def test_viz_cli_embeds_project_relative_paths(tmp_path, monkeypatch, capsys):
+    project, cwd = _make_project(tmp_path)
+    output = tmp_path / "treemap.html"
+
+    code, out, err = _run_cli(
+        monkeypatch,
+        capsys,
+        cwd=cwd,
+        project=project,
+        argv=["viz", "--output", str(output)],
+    )
+
+    assert code == 0, err
+    tree = _embedded_tree(output.read_text(encoding="utf-8"))
+    assert _tree_paths(tree) == ["pkg/a.py"]
