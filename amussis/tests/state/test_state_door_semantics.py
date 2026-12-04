@@ -14,6 +14,8 @@ Three properties, each one a defect that shipped silently:
 
 from __future__ import annotations
 
+from amussis.engine._state import persistence as state_persistence
+
 from pathlib import Path
 
 import pytest
@@ -205,7 +207,7 @@ class TestTransactionRollbackIsDurable:
         monkeypatch.setattr(state_persistence, "save_plan_state", _fail_plan_write)
 
         def _mutate(state, plan) -> None:
-            state["scan_count"] = 99
+            state["work_items"]["demo::1"] = _item("demo::1")
             plan["queue_order"] = ["doomed::1"]
 
         with pytest.raises(OSError, match="plan write failed"):
@@ -217,3 +219,53 @@ class TestTransactionRollbackIsDurable:
             ("plan.json", True),
         ]
         assert state_path.read_text(encoding="utf-8") == state_before
+
+
+class TestMixedTransactionRotation:
+    def test_rotate_backup_false_suppresses_both_rotations(
+        self, tmp_path: Path
+    ) -> None:
+        """``mutate_state_and_plan`` accepts the same rotation switch as its
+        single-file doors so a stage that already saved the plan once keeps
+        one ``.bak`` per file, not one per write."""
+        state_path = tmp_path / "state.json"
+        plan_path = tmp_path / "plan.json"
+        _seed_state(state_path)
+        _seed_state(state_path)
+        _seed_plan(plan_path)
+        _seed_plan(plan_path)
+        # The second seed of each file rotated a backup into place.
+        state_backup = tmp_path / "state.json.bak"
+        plan_backup = tmp_path / "plan.json.bak"
+        state_backup_bytes = state_backup.read_bytes()
+        plan_backup_bytes = plan_backup.read_bytes()
+
+        def _mutate(state, plan) -> None:
+            state["work_items"]["demo::1"] = _item("demo::1")
+            plan["queue_order"] = ["doomed::1"]
+
+        mutate_state_and_plan(
+            _mutate, state_path, plan_path=plan_path, rotate_backup=False
+        )
+
+        assert state_backup.read_bytes() == state_backup_bytes
+        assert plan_backup.read_bytes() == plan_backup_bytes
+        # The primary writes still landed.
+        assert "demo::1" in load_state(state_path)["work_items"]
+
+    def test_rotate_backup_defaults_to_one_rotation_per_file(
+        self, tmp_path: Path
+    ) -> None:
+        state_path = tmp_path / "state.json"
+        plan_path = tmp_path / "plan.json"
+        _seed_state(state_path)
+        _seed_plan(plan_path)
+
+        def _mutate(state, plan) -> None:
+            state["work_items"]["demo::1"] = _item("demo::1")
+            plan["queue_order"] = ["doomed::1"]
+
+        mutate_state_and_plan(_mutate, state_path, plan_path=plan_path)
+
+        assert (tmp_path / "state.json.bak").exists()
+        assert (tmp_path / "plan.json.bak").exists()

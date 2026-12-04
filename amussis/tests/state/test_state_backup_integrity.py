@@ -7,6 +7,8 @@ the next write refuses to promote an unparseable document over the backup.
 
 from __future__ import annotations
 
+from amussis.engine._state import persistence as state_persistence
+
 import json
 import os
 import stat

@@ -299,6 +299,11 @@ def _commit_strategize_stage(
             created=created,
         )
 
+    save = resolved_services.save_plan
+    already_saved = (
+        isinstance(save, PlanSaveTransaction) and save.rotated_at(plan_path)
+    )
+
     if not strategic_issues:
         def _apply_plan(current_plan: dict) -> _StrategizeCommit:
             return _apply(getattr(runtime, "state", None) or {}, current_plan)
@@ -307,7 +312,12 @@ def _commit_strategize_stage(
 
     if state_file is None:
         raise CommandError("strategize cannot persist work items without a state file.")
-    return mutate_state_and_plan(_apply, state_file, plan_path=plan_path)
+    return mutate_state_and_plan(
+        _apply,
+        state_file,
+        plan_path=plan_path,
+        rotate_backup=not already_saved,
+    )
 
 
 def cmd_stage_strategize(

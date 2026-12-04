@@ -15,6 +15,8 @@ payload on top.
 
 from __future__ import annotations
 
+from amussis.engine._state import persistence as state_persistence
+
 from pathlib import Path
 
 import pytest

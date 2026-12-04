@@ -14,6 +14,8 @@ Covers, by area:
 
 from __future__ import annotations
 
+from amussis.engine._state import persistence as state_persistence
+
 import argparse
 import json
 import logging

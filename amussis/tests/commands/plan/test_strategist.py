@@ -313,3 +313,63 @@ def test_strategize_commit_still_rotates_for_a_custom_state_path(tmp_path) -> No
     )
 
     assert custom_plan.with_suffix(".json.bak").read_bytes() == before
+
+
+def test_strategize_mixed_commit_does_not_rerotate_plan_after_transaction_save(
+    tmp_path,
+) -> None:
+    """The state+plan door joins the plan transaction's rotation suppression.
+
+    ``strategize`` with strategic work items saves through
+    ``mutate_state_and_plan`` after an earlier lifecycle save may already have
+    rotated ``plan.json.bak``. Without the switch the mixed save rotated it
+    again, replacing the command-start document with the injected intermediate.
+    """
+    from amussis.app.commands.plan.save_transaction import PlanSaveTransaction
+    from amussis.engine._state.persistence import load_state, save_state
+    from amussis.engine._state.schema import empty_state
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_file = state_dir / "state-python.json"
+    plan_file = state_dir / "plan.json"
+
+    state = empty_state()
+    state["last_scan"] = "2026-03-01T00:00:00+00:00"
+    state["scan_count"] = 1
+    save_state(state, state_file)
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {"triage_stages": {}}
+    save_plan(plan)
+    save_plan(plan)
+
+    transaction = PlanSaveTransaction(save_plan)
+    injected = load_plan()
+    injected["queue_order"] = ["triage::strategize"]
+    transaction(injected)
+    before = plan_file.with_suffix(".json.bak").read_bytes()
+
+    services = SimpleNamespace(
+        save_plan=transaction,
+        append_log_entry=lambda *_args, **_kwargs: None,
+    )
+    commit = strategize_mod._commit_strategize_stage(
+        resolved_services=services,
+        runtime=SimpleNamespace(state=state, state_path=state_file),
+        report="{}",
+        briefing={"score_trend": "stable"},
+        is_reuse=False,
+        strategic_issues=[
+            {
+                "identifier": "demo",
+                "priority": "high",
+                "summary": "s",
+                "recommendation": "r",
+                "dimensions_affected": ["naming"],
+            }
+        ],
+    )
+
+    assert commit.created == 1
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before
+    assert "strategy::demo" in load_state(state_file)["work_items"]

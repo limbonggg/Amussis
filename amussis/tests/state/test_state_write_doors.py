@@ -239,7 +239,9 @@ def test_a_timeout_from_the_acquire_seam_is_not_reported_as_an_open_failure(
     state lock … Fix the permission or disk problem" would both stop the degrade
     and point the user at a problem that does not exist.
     """
-    persistence_mod = importlib.import_module("amussis.engine._state.persistence")
+    persistence_mod = importlib.import_module(
+        "amussis.engine._state.persistence"
+    )
     state_path = tmp_path / "state.json"
     _seed_state(state_path)
 
