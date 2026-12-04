@@ -10,6 +10,7 @@ import difflib
 import os
 import sys
 import time
+from collections.abc import Iterator
 from typing import TypeAlias, TypedDict
 
 from amussis.engine.detectors.base import FunctionInfo
@@ -279,6 +280,46 @@ def _collect_exact_duplicate_pairs(
     return exact_pairs
 
 
+def _iter_near_pair_positions(
+    large_idx: list[tuple[int, FunctionInfo]],
+    active_indices: set[int] | None,
+) -> Iterator[tuple[int, int]]:
+    """Yield near-pass candidate positions ``(left, right)`` with ``left < right``.
+
+    The LOC window matches the full pass: a pair is eligible when the larger
+    function is at most 1.5x the smaller one. In incremental mode only pairs
+    touching an active (changed) function are yielded, so unchanged pairs never
+    reach ``_pair_key`` or the similarity matcher.
+    """
+    if active_indices is None:
+        for left in range(len(large_idx)):
+            loc_left = large_idx[left][1].loc
+            for right in range(left + 1, len(large_idx)):
+                if large_idx[right][1].loc > loc_left * 1.5:
+                    break
+                yield left, right
+        return
+
+    active_positions = [
+        pos for pos, (idx, _fn) in enumerate(large_idx) if idx in active_indices
+    ]
+    for left in active_positions:
+        loc_left = large_idx[left][1].loc
+        for right in range(left + 1, len(large_idx)):
+            if large_idx[right][1].loc > loc_left * 1.5:
+                break
+            yield left, right
+        for right in range(left - 1, -1, -1):
+            idx_right, fn_right = large_idx[right]
+            if fn_right.loc * 1.5 < loc_left:
+                break
+            # Two active endpoints are emitted by the lower position's forward
+            # scan; yielding them here too would duplicate the pair.
+            if idx_right in active_indices:
+                continue
+            yield right, left
+
+
 def _collect_near_duplicate_pairs(
     functions: list[FunctionInfo],
     threshold: float,
@@ -316,58 +357,63 @@ def _collect_near_duplicate_pairs(
             file=sys.stderr,
         )
 
-    for i_pos in range(len(large_idx)):
+    last_left: int | None = None
+    for i_pos, j_pos in _iter_near_pair_positions(large_idx, active_indices):
+        if i_pos != last_left:
+            if (
+                debug
+                and last_left is not None
+                and last_left
+                and last_left % debug_every == 0
+            ):
+                elapsed = time.perf_counter() - near_start
+                print(
+                    f"[dupes] progress i={last_left}/{len(large_idx)} "
+                    f"candidate_pairs={near_candidates} "
+                    f"ratio_calls={near_ratio_calls} "
+                    f"matches={len(near_pairs)} elapsed={elapsed:.2f}s",
+                    file=sys.stderr,
+                )
+            last_left = i_pos
         idx_a, fn_a = large_idx[i_pos]
-        for j_pos in range(i_pos + 1, len(large_idx)):
-            idx_b, fn_b = large_idx[j_pos]
-            if fn_b.loc > fn_a.loc * 1.5:
-                break
-            near_candidates += 1
+        idx_b, fn_b = large_idx[j_pos]
+        near_candidates += 1
 
-            pair_key = _pair_key(fn_a, fn_b)
-            if _overlapping_source_spans(fn_a, fn_b):
-                continue
-            if pair_key in seen_pairs or fn_a.body_hash == fn_b.body_hash:
-                continue
-            if active_indices is not None:
-                if idx_a not in active_indices and idx_b not in active_indices:
-                    continue
+        # Incremental iteration yielded only pairs touching an active
+        # (changed/fingerprint) function, so the active gate already ran
+        # before this pair key is built.
+        pair_key = _pair_key(fn_a, fn_b)
+        if _overlapping_source_spans(fn_a, fn_b):
+            continue
+        if pair_key in seen_pairs or fn_a.body_hash == fn_b.body_hash:
+            continue
 
-            len_a = normalized_line_counts[idx_a]
-            len_b = normalized_line_counts[idx_b]
-            if not len_a or not len_b:
-                near_pruned_by_length += 1
-                continue
-            max_possible = (2 * min(len_a, len_b)) / (len_a + len_b)
-            if max_possible < threshold:
-                near_pruned_by_length += 1
-                continue
+        len_a = normalized_line_counts[idx_a]
+        len_b = normalized_line_counts[idx_b]
+        if not len_a or not len_b:
+            near_pruned_by_length += 1
+            continue
+        max_possible = (2 * min(len_a, len_b)) / (len_a + len_b)
+        if max_possible < threshold:
+            near_pruned_by_length += 1
+            continue
 
-            matcher = difflib.SequenceMatcher(
-                None,
-                normalized_lines[idx_a],
-                normalized_lines[idx_b],
-                autojunk=len_a >= _DUPES_AUTOJUNK_MIN_LINES and len_b >= _DUPES_AUTOJUNK_MIN_LINES,
-            )
-            if matcher.real_quick_ratio() < threshold:
-                continue
-            if matcher.quick_ratio() < threshold:
-                continue
+        matcher = difflib.SequenceMatcher(
+            None,
+            normalized_lines[idx_a],
+            normalized_lines[idx_b],
+            autojunk=len_a >= _DUPES_AUTOJUNK_MIN_LINES and len_b >= _DUPES_AUTOJUNK_MIN_LINES,
+        )
+        if matcher.real_quick_ratio() < threshold:
+            continue
+        if matcher.quick_ratio() < threshold:
+            continue
 
-            near_ratio_calls += 1
-            ratio = matcher.ratio()
-            if ratio >= threshold:
-                seen_pairs.add(pair_key)
-                near_pairs.append((idx_a, idx_b, ratio, "near-duplicate"))
-
-        if debug and i_pos and i_pos % debug_every == 0:
-            elapsed = time.perf_counter() - near_start
-            print(
-                f"[dupes] progress i={i_pos}/{len(large_idx)} "
-                f"candidate_pairs={near_candidates} ratio_calls={near_ratio_calls} "
-                f"matches={len(near_pairs)} elapsed={elapsed:.2f}s",
-                file=sys.stderr,
-            )
+        near_ratio_calls += 1
+        ratio = matcher.ratio()
+        if ratio >= threshold:
+            seen_pairs.add(pair_key)
+            near_pairs.append((idx_a, idx_b, ratio, "near-duplicate"))
 
     if debug:
         elapsed = time.perf_counter() - near_start
