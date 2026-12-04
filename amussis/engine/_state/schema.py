@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from amussis.base.coercions import coerce_number, coerce_percent, rename_key
+from amussis.base.coercions import (
+    coerce_count,
+    coerce_mapping,
+    coerce_number,
+    coerce_percent,
+    rename_key,
+)
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.enums import Status, canonical_issue_status, issue_status_tokens
 from amussis.base.repair import RepairReport, discarded_shape
@@ -407,6 +413,87 @@ def _repair_optional_collections(
         state["attestation_log"] = []
 
 
+_CODEBASE_METRIC_COUNT_FIELDS = ("total_files", "total_loc", "total_directories")
+
+
+def _coerce_metric_language_entry(
+    language: str, entry: dict[str, Any], report: RepairReport | None
+) -> dict[str, Any]:
+    """Coerce one per-language metrics mapping's count fields in a copy."""
+    clean: dict[str, Any] = dict(entry)
+    for field_name in _CODEBASE_METRIC_COUNT_FIELDS:
+        if field_name not in clean:
+            continue
+        raw_value = clean[field_name]
+        count = coerce_count(raw_value)
+        if count is None:
+            clean.pop(field_name)
+            if report is not None:
+                report.replaced[f"codebase_metrics.{language}.{field_name}"] = (
+                    discarded_shape(raw_value)
+                )
+        else:
+            clean[field_name] = count
+            if count != raw_value and report is not None:
+                report.fields_fixed.append(
+                    (f"codebase_metrics.{language}", field_name)
+                )
+    return clean
+
+
+def _normalize_codebase_metrics(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Coerce the ``codebase_metrics`` counts to non-negative ints.
+
+    The declared shape is ``dict[str, dict[str, Any]]`` and every reader sums
+    ``total_files``/``total_loc``/``total_directories`` across languages.  The
+    optional-collection repair above only guarantees the top-level mapping, so
+    a persisted ``{"python": {"total_files": "12"}}`` reached the aggregate
+    with a string — and one such value crashed the whole ``status`` render
+    inside ``sum()``.  A numeric string is a measurement and is coerced (the
+    reader boundary treats it the same), and anything that stays unreadable is
+    dropped so the aggregate's existing *unknown* path — never a silent zero —
+    carries the count.
+
+    Two shapes are live input, and both are preserved rather than erased:
+
+    * the canonical per-language mapping, coerced field by field;
+    * the legacy *flat* shape ``{"total_files": 12, ...}`` — the collector's
+      own keys persisted at the top level — which
+      ``review/importing/holistic_cache._resolve_total_files`` deliberately
+      reads as a fallback source.  Count-named scalar entries are therefore
+      coerced in place, never dropped as if they were corrupt languages.
+
+    A non-mapping value under any other key is corrupt shape; it is coerced to
+    the empty mapping every reader already sees for it (``coerce_mapping``)
+    and the replacement is reported.
+    """
+    metrics = state.get("codebase_metrics")
+    if not isinstance(metrics, dict):
+        return
+    normalized: dict[str, Any] = {}
+    for key, raw_entry in metrics.items():
+        if isinstance(raw_entry, dict):
+            normalized[key] = _coerce_metric_language_entry(key, raw_entry, report)
+        elif key in _CODEBASE_METRIC_COUNT_FIELDS:
+            count = coerce_count(raw_entry)
+            if count is None:
+                if report is not None:
+                    report.replaced[f"codebase_metrics.{key}"] = discarded_shape(
+                        raw_entry
+                    )
+                continue
+            normalized[key] = count
+            if count != raw_entry and report is not None:
+                report.fields_fixed.append(("codebase_metrics", key))
+        else:
+            normalized[key] = {}
+            if report is not None:
+                report.replaced[f"codebase_metrics.{key}"] = discarded_shape(raw_entry)
+    state["codebase_metrics"] = normalized
+
+
 def _apply_work_item_semantics(
     issue: dict[str, Any], issue_id: str, report: RepairReport | None
 ) -> None:
@@ -595,6 +682,7 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
     _seed_state_defaults_and_version(state)
     _repair_declared_containers(state, report)
     _repair_optional_collections(state, report)
+    _normalize_codebase_metrics(state, report)
     _normalize_ignore_integrity(state, report)
     _normalize_scan_metadata(state)
     _normalize_work_items(state, report)

@@ -123,3 +123,90 @@ def test_scan_history_entry_non_dict_scores_coerced() -> None:
     state = _state(scan_history=[{"timestamp": "t", "dimension_scores": 5}])
     ensure_state_defaults(state)
     assert state["scan_history"][0]["dimension_scores"] == {}
+
+
+def test_codebase_metrics_nested_counts_are_coerced_per_language() -> None:
+    """A numeric string is a measurement; readers sum these fields directly."""
+    state = _state(
+        codebase_metrics={
+            "python": {
+                "total_files": "12",
+                "total_loc": "900",
+                "total_directories": 2,
+            },
+            "rust": {"total_files": 1, "total_loc": 100, "total_directories": 1},
+        }
+    )
+    report = RepairReport()
+
+    ensure_state_defaults(state, report=report)
+
+    assert state["codebase_metrics"] == {
+        "python": {"total_files": 12, "total_loc": 900, "total_directories": 2},
+        "rust": {"total_files": 1, "total_loc": 100, "total_directories": 1},
+    }
+    assert ("codebase_metrics.python", "total_files") in report.fields_fixed
+
+
+def test_codebase_metrics_unreadable_count_is_dropped_and_reported() -> None:
+    """An unreadable field is unknown, never a silent zero in the aggregate."""
+    state = _state(
+        codebase_metrics={
+            "python": {"total_files": "many", "total_loc": 10, "total_directories": 2}
+        }
+    )
+    report = RepairReport()
+
+    ensure_state_defaults(state, report=report)
+
+    assert state["codebase_metrics"]["python"] == {
+        "total_loc": 10,
+        "total_directories": 2,
+    }
+    assert "codebase_metrics.python.total_files" in report.replaced
+
+
+def test_codebase_metrics_non_mapping_language_entry_becomes_empty_mapping() -> None:
+    """Every reader already coerces a non-dict language entry to ``{}`` —
+    normalization makes the persisted shape match what readers see."""
+    state = _state(
+        codebase_metrics={"python": {"total_files": 3}, "rust": ["junk"]}
+    )
+    report = RepairReport()
+
+    ensure_state_defaults(state, report=report)
+
+    assert state["codebase_metrics"] == {
+        "python": {"total_files": 3},
+        "rust": {},
+    }
+    assert "codebase_metrics.rust" in report.replaced
+
+
+def test_codebase_metrics_flat_legacy_counts_are_coerced_in_place() -> None:
+    """The flat shape is live input, not corruption: the holistic review door
+    reads ``codebase_metrics["total_files"]`` as a fallback source, so
+    normalization must coerce the value, never erase the key."""
+    state = _state(
+        codebase_metrics={"total_files": "12", "total_loc": 900, "total_directories": 2}
+    )
+    report = RepairReport()
+
+    ensure_state_defaults(state, report=report)
+
+    assert state["codebase_metrics"] == {
+        "total_files": 12,
+        "total_loc": 900,
+        "total_directories": 2,
+    }
+    assert ("codebase_metrics", "total_files") in report.fields_fixed
+
+
+def test_codebase_metrics_flat_unreadable_count_is_dropped_and_reported() -> None:
+    state = _state(codebase_metrics={"total_files": "many", "total_loc": 900})
+    report = RepairReport()
+
+    ensure_state_defaults(state, report=report)
+
+    assert state["codebase_metrics"] == {"total_loc": 900}
+    assert "codebase_metrics.total_files" in report.replaced
