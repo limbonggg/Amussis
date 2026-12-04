@@ -15,20 +15,47 @@ except ImportError:
     setuptools = None  # type: ignore[assignment]
 
 from amussis.base.discovery.file_paths import rel
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.tooling import compute_tool_hash
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages import get_lang
 from amussis.languages._framework.structure_validation import validate_lang_structure
 from amussis.tests.lang_contracts import full_langs
 
+# Layout assertions are anchored to the repository that contains this file,
+# never to the process CWD: ``get_project_root()`` resolves through the
+# runtime context and falls back to the caller's working directory, so the
+# suite used to fail or, worse, scan the wrong tree when pytest was invoked
+# from anywhere but the checkout root.
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
 
 def _load_pyproject() -> dict:
-    return tomllib.loads((get_project_root() / "pyproject.toml").read_text())
+    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
 
 
 def _lang_test_rel_path(lang: str) -> str:
     return f"amussis/languages/{lang}/tests"
+
+
+def test_full_langs_pins_the_exact_full_depth_registry():
+    """A silent demotion must fail here, not quietly thin eleven contracts.
+
+    ``full_langs()`` is the population behind the cross-language contract
+    tests.  Demoting one plugin's ``integration_depth`` removes it from every
+    one of those loops with no other failing assertion — the exact silent
+    shrinkage the accessor's non-empty guard cannot detect.  Pin the reviewed
+    set; admitting or demoting a language is a deliberate edit here.
+    """
+    assert sorted(full_langs()) == [
+        "csharp",
+        "cxx",
+        "dart",
+        "gdscript",
+        "go",
+        "python",
+        "rust",
+        "typescript",
+    ]
 
 
 def test_pyproject_discovers_lang_test_paths():
@@ -47,7 +74,7 @@ def test_pyproject_collects_every_colocated_lang_test_dir():
     tests were outside the suite and one of them was already failing.
     """
     testpaths = set(_load_pyproject()["tool"]["pytest"]["ini_options"]["testpaths"])
-    languages_dir = get_project_root() / "amussis" / "languages"
+    languages_dir = REPO_ROOT / "amussis" / "languages"
     colocated = {
         f"amussis/languages/{path.parent.name}/tests"
         for path in languages_dir.glob("*/tests")
@@ -70,7 +97,7 @@ def test_pyproject_excludes_tests_from_packages():
 
 def test_each_lang_has_colocated_tests_dir():
     for lang in full_langs():
-        test_dir = get_project_root() / _lang_test_rel_path(lang)
+        test_dir = REPO_ROOT / _lang_test_rel_path(lang)
         assert test_dir.is_dir(), f"missing tests dir for {lang}: {test_dir}"
         init_file = test_dir / "__init__.py"
         assert init_file.is_file(), f"missing tests/__init__.py for {lang}"
@@ -79,13 +106,17 @@ def test_each_lang_has_colocated_tests_dir():
 def test_colocated_lang_tests_are_classified_as_test_zone():
     for lang in full_langs():
         cfg = get_lang(lang)
-        test_dir = get_project_root() / _lang_test_rel_path(lang)
+        test_dir = REPO_ROOT / _lang_test_rel_path(lang)
         files = sorted(str(p) for p in test_dir.glob("test_*.py"))
         files += [str(test_dir / "__init__.py")]
         files = [f for f in files if Path(f).exists()]
         assert files, f"expected colocated language test files for {lang}"
 
-        zm = FileZoneMap(files, cfg.zone_rules, rel_fn=rel)
+        zm = FileZoneMap(
+            files,
+            cfg.zone_rules,
+            rel_fn=lambda path: rel(path, project_root=REPO_ROOT),
+        )
         assert all(zm.get(f) == Zone.TEST for f in files), (
             f"{lang} tests not in test zone"
         )
@@ -111,7 +142,7 @@ def test_packaging_includes_lang_plugin_tests():
     excludes = find_cfg.get("exclude", [])
 
     pkgs = set(
-        setuptools.find_packages(str(get_project_root()), include=includes, exclude=excludes)
+        setuptools.find_packages(str(REPO_ROOT), include=includes, exclude=excludes)
     )
 
     missing = [
@@ -132,7 +163,7 @@ def test_packaging_includes_lang_plugin_tests():
 def test_validate_lang_structure_against_importlib_resolved_path():
     """validate_lang_structure passes at the path Python actually resolves.
 
-    test_each_lang_has_colocated_tests_dir checks get_project_root(), which always
+    test_each_lang_has_colocated_tests_dir checks the repository root, which always
     passes in source mode even after a bad wheel build. This test uses importlib
     to find where Python has actually resolved each language package — in a wheel
     install that excluded tests/, that's site-packages/amussis/languages/{lang}/

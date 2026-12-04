@@ -195,8 +195,36 @@ def test_every_workflow_pins_its_pip_installs() -> None:
     assert offenders == [], "pin dependencies in requirements/ and install with -r"
 
 
+def _jobs_without_timeout(workflows: list[Path]) -> list[str]:
+    """Return ``workflow:job`` labels for jobs with no ``timeout-minutes``."""
+    missing = []
+    for workflow in workflows:
+        for name, job in _load_yaml(workflow).get("jobs", {}).items():
+            if "timeout-minutes" not in job:
+                missing.append(f"{workflow.name}:{name}")
+    return missing
+
+
 def test_every_ci_job_declares_a_timeout() -> None:
-    """A hung job otherwise burns GitHub's 360-minute default ceiling."""
-    jobs = _load_yaml(CI_WORKFLOW)["jobs"]
-    missing = sorted(name for name, job in jobs.items() if "timeout-minutes" not in job)
+    """A hung job otherwise burns GitHub's 360-minute default ceiling.
+
+    The contract walks every workflow in the directory, not just ``ci.yml``:
+    ``integration.yml``'s roslyn job once ran with no timeout, invisible to a
+    ci.yml-only check.  Same discipline as the pip-pin contract above.
+    """
+    missing = _jobs_without_timeout(_workflow_files())
     assert missing == [], f"CI jobs without timeout-minutes: {missing}"
+
+
+def test_timeout_contract_covers_workflows_outside_ci_yml(tmp_path: Path) -> None:
+    """Proof the walk is directory-wide: a probe workflow with a hung job fails."""
+    probe = tmp_path / "integration-probe.yml"
+    probe.write_text(
+        "jobs:\n"
+        "  roslyn:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps: []\n",
+        encoding="utf-8",
+    )
+
+    assert _jobs_without_timeout([probe]) == ["integration-probe.yml:roslyn"]

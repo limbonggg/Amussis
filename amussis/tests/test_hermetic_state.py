@@ -45,7 +45,16 @@ _ALLOWED_LITERAL_SITES: dict[str, set[str]] = {
 }
 
 _PATH_CONSTRUCTORS = frozenset(
-    {"Path", "PurePath", "PosixPath", "WindowsPath", "join", "abspath", "realpath"}
+    {
+        "Path",
+        "PurePath",
+        "PosixPath",
+        "WindowsPath",
+        "join",
+        "joinpath",
+        "abspath",
+        "realpath",
+    }
 )
 
 
@@ -126,6 +135,22 @@ def test_builds_state_path_sees_fstring_constructions() -> None:
     """
     assert _builds_state_path(_first_expression('f"{root}/.amussis/plan.json"'))
     assert not _builds_state_path(_first_expression('f"wrote nothing to .amussis yet"'))
+
+
+def test_builds_state_path_sees_joinpath_constructions() -> None:
+    """``Path(root).joinpath(".amussis/...")`` is the same construction.
+
+    ``joinpath`` was missing from ``_PATH_CONSTRUCTORS``: the audit saw
+    ``Path(".amussis/...")`` and ``x / ".amussis"`` but wrote through
+    ``Path(root).joinpath(".amussis/plan.json")`` without a finding, so a new
+    production site could escape the sandbox ratchet through the method form.
+    """
+    assert _builds_state_path(
+        _first_expression('Path("root").joinpath(".amussis/plan.json")')
+    )
+    assert not _builds_state_path(
+        _first_expression('Path("root").joinpath("plan.json")')
+    )
 
 
 def _production_literal_sites() -> set[tuple[str, str]]:

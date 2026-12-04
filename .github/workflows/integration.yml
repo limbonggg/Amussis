@@ -16,6 +16,7 @@ jobs:
   roslyn-integration:
     name: roslyn-integration
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       AMUSSIS_TEST_CSHARP_ROSLYN_CMD: "python .github/scripts/roslyn_stub.py"
     steps:

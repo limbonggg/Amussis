@@ -40,7 +40,11 @@ def _time_min(args: tuple[str, ...], runs: int = 5) -> float:
     for _ in range(runs):
         start = time.perf_counter()
         proc = subprocess.run(
-            [sys.executable, *args], cwd=REPO, capture_output=True, text=True
+            [sys.executable, *args],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
         timings.append((time.perf_counter() - start) * 1000)
         assert proc.returncode == 0, proc.stderr[:500]
@@ -60,7 +64,11 @@ def test_import_cli_stays_lean() -> None:
         "print(sum(1 for m in sys.modules if m.startswith('amussis.languages.')))"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True
+        [sys.executable, "-c", code],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert proc.returncode == 0, proc.stderr[:500]
     plugin_modules = int(proc.stdout.strip())

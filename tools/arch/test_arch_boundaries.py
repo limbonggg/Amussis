@@ -159,7 +159,11 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
             "print(sum(1 for m in sys.modules if m.startswith('amussis.languages')))"
         )
         proc = subprocess.run(
-            [sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True
+            [sys.executable, "-c", code],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
         assert proc.returncode == 0, proc.stderr[:500]
         assert proc.stdout.strip() == "0", (
@@ -327,7 +331,11 @@ def test_lang_manifest_matches_registry() -> None:
         " 'registry': sorted(available_langs())}))"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True
+        [sys.executable, "-c", code],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert proc.returncode == 0, proc.stderr[:500]
     payload = json.loads(proc.stdout)
@@ -349,6 +357,7 @@ def test_help_text_lists_every_language() -> None:
         cwd=REPO,
         capture_output=True,
         text=True,
+        timeout=120,
     )
     assert proc.returncode == 0, proc.stderr[:500]
     missing = [name for name in LANG_NAMES if name not in proc.stdout]

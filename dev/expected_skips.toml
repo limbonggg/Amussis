@@ -305,6 +305,24 @@ tool = "ruff"
 missing = "ruff"
 reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`, so the package alone would let these tests run."
 
+[[skip]]
+module = "amussis.languages.python.tests.test_py_ruff_exclusions"
+# The sibling of test_py_unused: same conjunction guard
+# (`shutil.which("ruff") is None AND importlib.util.find_spec("ruff") is None`),
+# same unit skip.
+tool = "ruff"
+missing = "ruff"
+reason = "neither a `ruff` binary on PATH nor the `ruff` distribution is available; the detector falls back to `python -m ruff`, so the package alone would let these tests run."
+
+[[skip]]
+module = "amussis.tests.ci.test_ci_contracts"
+# Module-scope pytest.importorskip("yaml"): when the guard fires, JUnit
+# records one skip under the module id. On CI PyYAML is installed, so the
+# guard is silent and an unregistered skip would merge unreviewed. PyYAML
+# comes from requirements/ci.txt, not a project extra.
+missing = "PyYAML"
+reason = "PyYAML (from requirements/ci.txt, not a project extra) is not installed, so the YAML-backed CI contracts cannot even import."
+
 # --- missing-bandit ---
 
 [[skip]]
