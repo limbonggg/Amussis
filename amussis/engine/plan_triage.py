@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.constants import (
     TRIAGE_IDS,
@@ -90,6 +92,69 @@ from amussis.engine._plan.refresh_lifecycle import (
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
 from amussis.engine._plan.sync.dimensions import current_unscored_ids
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    name: (module, name)
+    for module, names in _LAZY_EXPORT_GROUPS
+    for name in names
+}
+# The completion-decision helpers the application adapters genuinely need: the
+# engine keeps them private, this facade owns the stable public name for each.
+_COMPLETION_DECISION_EXPORTS = (
+    "auto_confirm_enrich_for_complete",
+    "auto_confirm_stage_for_complete",
+    "completion_clusters_valid",
+    "completion_strategy_valid",
+    "confirm_existing_stages_valid",
+    "confirm_note_valid",
+    "confirm_strategy_valid",
+    "confirmed_text_or_error",
+    "find_all_trivial_clusters",
+    "first_missing_recorded_stage",
+    "manual_cluster_names",
+    "note_cites_new_issues_or_error",
+    "require_enrich_stage_for_complete",
+    "require_organize_stage_for_complete",
+    "require_prior_strategy_for_confirm",
+    "require_sense_check_stage_for_complete",
+    "resolve_completion_strategy",
+    "resolve_confirm_existing_strategy",
+    "resolve_strategy_input",
+    "required_completion_stages_valid",
+    "strategy_valid_or_error",
+    "validate_cluster_dependency_cycles",
+)
+_LAZY_EXPORTS.update(
+    {
+        name: (
+            "amussis.engine._plan.triage.validation.completion_decisions",
+            f"_{name}",
+        )
+        for name in _COMPLETION_DECISION_EXPORTS
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    """Lazily re-export triage names that must not load eagerly (PEP 562).
+
+    ``_plan.triage.review_coverage``, ``plan_state_access`` and friends import
+    this facade for their own shared primitives, so eager imports here would
+    close a loop while the facade is only partially initialized.  Deferring to
+    first access keeps every module in the chain fully initialized by the time
+    the name is bound.  Same pattern as ``plan_ops``.
+
+    The lookup deliberately does NOT cache: monkeypatch seams in this
+    repository target the engine module that owns the function, and a cached
+    re-export would freeze the pre-patch object — a function-local
+    ``from ... import`` used to re-resolve through the private module at call
+    time, and routing through this facade must preserve exactly that.
+    """
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = target
+    return getattr(import_module(module_name), attr)
 
 
 def triage_phase_banner(
@@ -227,5 +292,6 @@ __all__ = [
     "triage_manual_stage_command",
     "triage_stage_prompt_command",
     "undispositioned_triage_issue_ids",
+    *_LAZY_EXPORTS,
 ]
 

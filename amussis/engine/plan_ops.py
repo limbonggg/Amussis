@@ -38,9 +38,13 @@ from amussis.engine._plan.operations.skip import (
     unskip_items,
 )
 from amussis.engine._plan.refresh_lifecycle import (
+    LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
     carry_forward_subjective_review,
     current_lifecycle_phase,
+    has_live_triaged_execution_board,
+    invalidate_postflight_scan,
     mark_postflight_scan_completed,
+    mark_subjective_review_completed,
 )
 from amussis.engine._plan.skip_policy import (
     SKIP_KIND_LABELS,

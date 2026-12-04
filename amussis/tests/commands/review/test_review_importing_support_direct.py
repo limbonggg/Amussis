@@ -95,8 +95,13 @@ def test_plan_sync_uses_narrow_plan_facades() -> None:
         "import_payload",
     ]
 
-    imported = imports_under(plan_sync_mod, "amussis.engine._plan")
-    assert "amussis.engine._plan.persistence" in imported
+    # The wave-4B facade boundary: ``_plan`` internals are reachable only
+    # through the narrow public facades, so plan_sync must not import any
+    # ``_plan`` module directly; its plan-state reads come from plan_state.
+    assert not imports_under(plan_sync_mod, "amussis.engine._plan")
+    assert "amussis.engine.plan_state" in imports_under(
+        plan_sync_mod, "amussis.engine"
+    )
 
 
 def test_flags_validation_and_assessment_state_helpers() -> None:

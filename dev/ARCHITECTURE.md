@@ -165,7 +165,7 @@ not real.
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
 | `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
-| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended) | 188 bypass pairs |
+| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
 | `engine._state` | `state_io`, `state_compat`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 331 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 50 bypass pairs |
 

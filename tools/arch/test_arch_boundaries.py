@@ -424,29 +424,42 @@ def test_deprecated_rule_set_is_pinned() -> None:
     )
 
 
+REVOKED_PLAN_EXEMPTIONS = (
+    "amussis.engine._plan.triage.plan_state_access",
+    "amussis.engine._plan.triage.review_coverage",
+    "amussis.engine._plan.triage.observe_batches",
+    "amussis.engine._plan.triage.stage_queue",
+    "amussis.engine._plan.triage.stages.records",
+    "amussis.engine._plan.triage.stages.evidence_parsing",
+    "amussis.engine._plan.triage.stages.helpers",
+    "amussis.engine._plan.triage.validation.reflect_accounting",
+    "amussis.engine._plan.triage.validation.backlog_decisions",
+    "amussis.engine._plan.triage.validation.enrich_checks",
+    "amussis.engine._plan.triage.validation.enrich_quality",
+    "amussis.engine._plan.triage.validation.organize_policy",
+    "amussis.engine._plan.triage.validation.decision_messages",
+    "amussis.engine._plan.triage.validation.completion_decisions",
+    "amussis.engine._plan.triage.validation.stage_decisions",
+)
+
+
 def test_plan_rule_exemptions_are_pinned() -> None:
-    """The sanctioned private-plan imports are policy, not a config tweak."""
+    """The only sanctioned private-plan import is lifecycle derivation."""
     plan_rule = next(rule for rule in facade_lint.RULES if rule["name"] == "plan")
     exempt = plan_rule.get("exempt")
     assert isinstance(exempt, list)
-    assert set(exempt) == {
-        "amussis.engine._plan.lifecycle",
-        "amussis.engine._plan.triage.plan_state_access",
-        "amussis.engine._plan.triage.review_coverage",
-        "amussis.engine._plan.triage.observe_batches",
-        "amussis.engine._plan.triage.stage_queue",
-        "amussis.engine._plan.triage.stages.records",
-        "amussis.engine._plan.triage.stages.evidence_parsing",
-        "amussis.engine._plan.triage.stages.helpers",
-        "amussis.engine._plan.triage.validation.reflect_accounting",
-        "amussis.engine._plan.triage.validation.backlog_decisions",
-        "amussis.engine._plan.triage.validation.enrich_checks",
-        "amussis.engine._plan.triage.validation.enrich_quality",
-        "amussis.engine._plan.triage.validation.organize_policy",
-        "amussis.engine._plan.triage.validation.decision_messages",
-        "amussis.engine._plan.triage.validation.completion_decisions",
-        "amussis.engine._plan.triage.validation.stage_decisions",
-    }
+    assert set(exempt) == {"amussis.engine._plan.lifecycle"}
+
+
+@pytest.mark.parametrize("target", REVOKED_PLAN_EXEMPTIONS)
+def test_plan_rule_revokes_triage_exemptions(target: str) -> None:
+    """Triage internals are reachable only through the public plan facades."""
+    plan_rule = next(rule for rule in facade_lint.RULES if rule["name"] == "plan")
+    exempt = plan_rule.get("exempt") or ()
+    assert target not in exempt, (
+        f"{target} is still exempt from the plan facade ratchet; only "
+        "amussis.engine._plan.lifecycle may be exempt"
+    )
 
 
 def test_baseline_entries_are_importer_to_target_pairs() -> None:
@@ -498,6 +511,7 @@ RATCHET_TESTS = frozenset(
         "test_baseline_keys_are_ratcheted_rules_only",
         "test_deprecated_rule_set_is_pinned",
         "test_plan_rule_exemptions_are_pinned",
+        "test_plan_rule_revokes_triage_exemptions",
         "test_baseline_entries_are_importer_to_target_pairs",
         "test_baseline_sizes_do_not_grow",
     }
