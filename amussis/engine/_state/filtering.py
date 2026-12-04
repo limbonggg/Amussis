@@ -15,6 +15,7 @@ __all__ = [
     "path_scoped_issues",
     "is_ignored",
     "matched_ignore_pattern",
+    "IgnoreSet",
     "issue_suppression_fingerprint",
     "remove_ignored_issues",
     "make_issue",
@@ -157,6 +158,80 @@ def is_ignored(
     )
 
 
+class IgnoreSet:
+    """An ignore-pattern list compiled once for a batch of match calls.
+
+    ``matched_ignore_pattern`` re-anchored every path pattern with
+    :func:`~amussis.base.discovery.file_paths.rel` on every call — per issue,
+    per pattern — although neither the pattern list nor the project root
+    changes during a merge. Compiling hoists the ``rel()`` resolution and the
+    metadata-fingerprint extraction out of the loop. Pattern order, the
+    first-match-wins rule and the returned *original* pattern string are
+    unchanged, so ``suppression_pattern`` records exactly what it recorded
+    before. The suppression fingerprint stays lazy: it is a pure function of
+    the issue and computing it only when a ``::`` pattern is actually reached
+    cannot change any outcome.
+    """
+
+    __slots__ = ("_entries",)
+
+    def __init__(
+        self,
+        ignore_patterns: list[str],
+        ignore_metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        entries = []
+        for pattern in ignore_patterns:
+            if "*" in pattern:
+                kind = "glob_id" if "::" in pattern else "glob_file"
+                entries.append((kind, pattern, pattern))
+                continue
+            if "::" in pattern:
+                entries.append(
+                    ("prefix", pattern, _metadata_fingerprints(pattern, ignore_metadata))
+                )
+                continue
+            raw_base = pattern.rstrip("/")
+            rel_base = rel(pattern).rstrip("/")
+            entries.append(
+                ("path", pattern, tuple(base for base in (raw_base, rel_base) if base))
+            )
+        self._entries = tuple(entries)
+
+    def match(
+        self,
+        issue_id: str,
+        file: str,
+        *,
+        issue: Mapping[str, Any] | None = None,
+    ) -> str | None:
+        """Return the original ignore pattern that matched, if any."""
+        fingerprint: str | None = None
+        fingerprint_computed = False
+        for kind, pattern, data in self._entries:
+            if kind == "glob_id":
+                if fnmatch.fnmatch(issue_id, data):
+                    return pattern
+                continue
+            if kind == "glob_file":
+                if fnmatch.fnmatch(file, data):
+                    return pattern
+                continue
+            if kind == "prefix":
+                if issue_id.startswith(pattern):
+                    return pattern
+                if not fingerprint_computed:
+                    fingerprint = issue_suppression_fingerprint(issue) if issue else None
+                    fingerprint_computed = True
+                if fingerprint and fingerprint in data:
+                    return pattern
+                continue
+            for base in data:
+                if file == base or file.startswith(base + "/"):
+                    return pattern
+        return None
+
+
 def matched_ignore_pattern(
     issue_id: str,
     file: str,
@@ -166,39 +241,17 @@ def matched_ignore_pattern(
     ignore_metadata: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Return the ignore pattern that matched, if any."""
-    fingerprint = issue_suppression_fingerprint(issue) if issue else None
-    for pattern in ignore_patterns:
-        if "*" in pattern:
-            target = issue_id if "::" in pattern else file
-            if fnmatch.fnmatch(target, pattern):
-                return pattern
-            continue
-
-        if "::" in pattern:
-            if issue_id.startswith(pattern):
-                return pattern
-            if fingerprint and fingerprint in _metadata_fingerprints(pattern, ignore_metadata):
-                return pattern
-            continue
-
-        raw_base = pattern.rstrip("/")
-        rel_base = rel(pattern).rstrip("/")
-        for base in (raw_base, rel_base):
-            if not base:
-                continue
-            if file == base or file.startswith(base + "/"):
-                return pattern
-
-    return None
+    return IgnoreSet(ignore_patterns, ignore_metadata).match(issue_id, file, issue=issue)
 
 
 def remove_ignored_issues(state: StateModel, pattern: str) -> int:
     """Suppress issues matching an ignore pattern. Returns count affected."""
     ensure_state_defaults(state)
+    matcher = IgnoreSet([pattern])
     matched_ids = [
         issue_id
         for issue_id, issue in state["work_items"].items()
-        if is_ignored(issue_id, issue["file"], [pattern])
+        if matcher.match(issue_id, issue["file"]) is not None
     ]
     now = utc_now()
     for issue_id in matched_ids:

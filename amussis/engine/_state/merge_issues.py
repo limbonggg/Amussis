@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_text
-from amussis.base.discovery.file_paths import matches_exclusion
+from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.engine._state.filtering import (
+    IgnoreSet,
     issue_suppression_fingerprint,
-    matched_ignore_pattern,
 )
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
@@ -22,6 +24,62 @@ _SCAN_CORROBORATED_KIND = "scan_corroborated"
 _SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"
 _ATTESTED_STATUSES = ("fixed", "false_positive")
 _LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
+
+class _ExclusionSet:
+    """A fixed exclusion-pattern tuple compiled once for a whole merge pass.
+
+    ``matches_exclusion`` re-normalises its pattern argument on every call, so
+    a merge checking ``issues × patterns`` repeated the same string work for
+    every issue even though the patterns never change during the pass. The
+    normalisation happens once here (lazily, so invalid patterns fail at the
+    same first-match point as before); matching mirrors ``matches_exclusion``
+    branch for branch and the behaviour tests compare the two over a matrix
+    of paths and patterns.
+    """
+
+    __slots__ = ("_raw", "_compiled")
+
+    def __init__(self, patterns: tuple[str, ...] | list[str]) -> None:
+        self._raw = tuple(patterns)
+        self._compiled: tuple[tuple[str, bool, bool], ...] | None = None
+
+    def _patterns(self) -> tuple[tuple[str, bool, bool], ...]:
+        if self._compiled is None:
+            compiled = []
+            for exclusion in self._raw:
+                pattern = _normalize_exclusion(exclusion)
+                if pattern:
+                    compiled.append((pattern, "*" in pattern, "/" in pattern))
+            self._compiled = tuple(compiled)
+        return self._compiled
+
+    def matches(self, rel_path: str) -> bool:
+        patterns = self._patterns()
+        if not patterns:
+            return False
+        parts = Path(rel_path).parts
+        normalized_path: str | None = None
+        for pattern, has_star, has_slash in patterns:
+            if pattern in parts:
+                return True
+            if has_star:
+                if any(fnmatch.fnmatch(part, pattern) for part in parts):
+                    return True
+                if has_slash:
+                    if normalized_path is None:
+                        normalized_path = rel_path.removeprefix("./")
+                    if fnmatch.fnmatch(normalized_path, pattern):
+                        return True
+            if has_slash:
+                if normalized_path is None:
+                    normalized_path = rel_path.removeprefix("./")
+                if (
+                    normalized_path == pattern
+                    or normalized_path.startswith(pattern + "/")
+                ):
+                    return True
+        return False
+
 
 
 def find_suspect_detectors(
@@ -275,13 +333,14 @@ def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[st
     """
     if not attested_excludes:
         return 0
+    attested_matcher = _ExclusionSet(attested_excludes)
     promoted = 0
     for previous in existing.values():
         if previous.get("status") != "auto_resolved":
             continue
         if previous.get("resolution_kind") != "scan_excluded":
             continue
-        if not any(matches_exclusion(coerce_text(previous.get("file")), ex) for ex in attested_excludes):
+        if not attested_matcher.matches(coerce_text(previous.get("file"))):
             continue
         previous["resolution_kind"] = "excluded"
         previous["note"] = "Auto-resolved: file excluded from scan scope"
@@ -334,6 +393,23 @@ def verify_disappeared(
     _backfill_resolution_kinds(existing)
     _attest_stranded_scan_exclusions(existing, attested_excludes)
 
+    # The pattern tuples are fixed for the whole pass, so they are compiled
+    # once here instead of re-normalising every pattern per issue. File
+    # existence probes repeat whenever several findings share a file; the
+    # cache is scoped to this single pass, so a file created or deleted
+    # between merges is always re-probed.
+    exclusions = _ExclusionSet(exclude)
+    attested_exclusions = _ExclusionSet(attested_excludes)
+    existence_cache: dict[str, bool] = {}
+
+    def file_still_exists(rel_file: str) -> bool:
+        cached = existence_cache.get(rel_file)
+        if cached is None:
+            cached = os.path.exists(os.path.join(project_root, rel_file))
+            existence_cache[rel_file] = cached
+        return cached
+
+
     for issue_id, previous in existing.items():
         if semantic_correction_ids and issue_id in semantic_correction_ids:
             continue
@@ -366,16 +442,10 @@ def verify_disappeared(
         # import door, and a scan-time exclusion must not auto-resolve
         # user-held review work. They fall through to the deletion probe (a
         # scan merge still resolves a gone file) and the suspect guard.
-        if (
-            previous_status == "open"
-            and not is_import_only_issue(previous)
-            and exclude
-            and any(matches_exclusion(previous_file, ex) for ex in exclude)
-        ):
-            attested = any(
-                matches_exclusion(previous_file, ex)
-                for ex in attested_excludes
-            )
+        open_mechanical = previous_status == "open" and not is_import_only_issue(previous)
+        excluded = exclusions.matches(previous_file) if open_mechanical else None
+        if open_mechanical and excluded:
+            attested = attested_exclusions.matches(previous_file)
             previous["status"] = "auto_resolved"
             previous["resolved_at"] = now
             previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
@@ -420,9 +490,7 @@ def verify_disappeared(
             if (
                 early_file_path
                 and early_file_path != "."
-                and not os.path.exists(
-                    os.path.join(project_root, early_file_path)
-                )
+                and not file_still_exists(early_file_path)
             ):
                 previous["status"] = "auto_resolved"
                 previous["resolved_at"] = now
@@ -463,12 +531,11 @@ def verify_disappeared(
         # exclusion guard here, after the narrowed-scope branch has had its
         # chance to attest ``scan_out_of_scope``. An excluded file must never
         # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
-        if exclude and any(matches_exclusion(previous_file, ex) for ex in exclude):
+        if excluded is None:
+            excluded = exclusions.matches(previous_file)
+        if excluded:
             if previous_status == "open":
-                attested = any(
-                    matches_exclusion(previous_file, ex)
-                    for ex in attested_excludes
-                )
+                attested = attested_exclusions.matches(previous_file)
                 previous["status"] = "auto_resolved"
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
@@ -520,14 +587,79 @@ def verify_disappeared(
     return resolved, skipped_other_lang, resolved_out_of_scope, resolved_detectors
 
 
-def _merged_duplicate_primary_id(previous: dict, existing: dict) -> str:
+class _MergedFromIndex:
+    """Incremental ``duplicate_id -> primary`` lookup for one upsert pass.
+
+    Deriving a legacy merge link used to scan every primary's
+    ``detail.merged_from`` per reappearing duplicate — quadratic over a pass
+    with many merged rows. The claims are indexed once here and maintained as
+    each upsert inserts or replaces issue details. Claimant order follows the
+    insertion order of the ``existing`` mapping — the order the linear scan
+    used — so the first claimant wins exactly as before, and keyed mutations
+    keep the index in lockstep with the state the scan would have seen.
+    """
+
+    __slots__ = ("_order", "_candidate_ids", "_claims", "_by_duplicate", "_next_seq")
+
+    def __init__(self) -> None:
+        self._order: dict[str, int] = {}
+        self._candidate_ids: dict[str, str] = {}
+        self._claims: dict[str, frozenset[str]] = {}
+        self._by_duplicate: dict[str, list[str]] = {}
+        self._next_seq = 0
+
+    @classmethod
+    def build(cls, existing: Mapping[str, Any]) -> _MergedFromIndex:
+        index = cls()
+        for key, candidate in existing.items():
+            if isinstance(candidate, dict):
+                index.register(key, candidate)
+        return index
+
+    def register(self, key: str, candidate: Mapping[str, Any]) -> None:
+        """Record the current ``merged_from`` claims of one primary."""
+        if key not in self._order:
+            self._order[key] = self._next_seq
+            self._next_seq += 1
+        self._candidate_ids[key] = str(candidate.get("id", "") or "").strip()
+        for duplicate_id in self._claims.pop(key, ()):
+            claimants = self._by_duplicate.get(duplicate_id)
+            if claimants is not None and key in claimants:
+                claimants.remove(key)
+                if not claimants:
+                    del self._by_duplicate[duplicate_id]
+        merged_from = coerce_mapping(candidate.get("detail")).get("merged_from")
+        if not isinstance(merged_from, list):
+            return
+        claims = frozenset(v for v in merged_from if isinstance(v, str) and v)
+        if not claims:
+            return
+        self._claims[key] = claims
+        position = self._order[key]
+        for duplicate_id in claims:
+            claimants = self._by_duplicate.setdefault(duplicate_id, [])
+            slot = 0
+            while slot < len(claimants) and self._order[claimants[slot]] < position:
+                slot += 1
+            claimants.insert(slot, key)
+
+    def primary_of(self, duplicate_id: str) -> str:
+        """First claimant of ``duplicate_id`` in scan order, mirroring the linear scan."""
+        for key in self._by_duplicate.get(duplicate_id, ()):
+            candidate_id = self._candidate_ids.get(key, "")
+            if candidate_id and candidate_id != duplicate_id:
+                return candidate_id
+        return ""
+
+
+def _merged_duplicate_primary_id(previous: dict, merged_from_index: _MergedFromIndex) -> str:
     """Return the primary id an ``issue_merge`` resolution points at.
 
     Rows resolved by the current merge carry it in
     ``resolution_attestation.merged_into``. Legacy rows recorded the link only
-    in the surviving primary's ``detail.merged_from``; derive it from there so
-    old state keeps honoring its merges. Empty when this is not an
-    ``issue_merge`` resolution or no primary is recorded.
+    in the surviving primary's ``detail.merged_from``; derive it from the
+    per-upsert index so old state keeps honoring its merges. Empty when this
+    is not an ``issue_merge`` resolution or no primary is recorded.
     """
     attestation = coerce_mapping(previous.get("resolution_attestation"))
     if attestation.get("kind") != "issue_merge":
@@ -538,15 +670,7 @@ def _merged_duplicate_primary_id(previous: dict, existing: dict) -> str:
     duplicate_id = str(previous.get("id", "")).strip()
     if not duplicate_id:
         return ""
-    for candidate in existing.values():
-        if not isinstance(candidate, dict) or candidate is previous:
-            continue
-        merged_from = coerce_mapping(candidate.get("detail")).get("merged_from")
-        if isinstance(merged_from, list) and duplicate_id in merged_from:
-            candidate_id = str(candidate.get("id", "") or "").strip()
-            if candidate_id and candidate_id != duplicate_id:
-                return candidate_id
-    return ""
+    return merged_from_index.primary_of(duplicate_id)
 
 def upsert_issues(
     existing: dict,
@@ -571,6 +695,9 @@ def upsert_issues(
         ignore_metadata,
     )
 
+    merged_from_index = _MergedFromIndex.build(existing)
+    ignore_set = IgnoreSet(ignore, effective_ignore_metadata)
+
     for issue in current_issues:
         issue_id = issue["id"]
         detector = coerce_text(issue.get("detector")) or "unknown"
@@ -581,12 +708,10 @@ def upsert_issues(
             issue["note"] = None
         current_ids.add(issue_id)
         by_detector[detector] = by_detector.get(detector, 0) + 1
-        matched_ignore = matched_ignore_pattern(
+        matched_ignore = ignore_set.match(
             issue_id,
             issue["file"],
-            ignore,
             issue=issue,
-            ignore_metadata=effective_ignore_metadata,
         )
         if matched_ignore:
             ignored_count += 1
@@ -596,6 +721,7 @@ def upsert_issues(
 
         if issue_id not in existing:
             existing[issue_id] = dict(issue)
+            merged_from_index.register(issue_id, existing[issue_id])
             if matched_ignore:
                 existing[issue_id]["suppressed"] = True
                 existing[issue_id]["suppressed_at"] = now
@@ -613,6 +739,7 @@ def upsert_issues(
             summary=issue["summary"],
             detail=issue.get("detail", {}),
         )
+        merged_from_index.register(issue_id, previous)
         if "zone" in issue:
             previous["zone"] = issue["zone"]
         if lang and not previous.get("lang"):
@@ -651,7 +778,7 @@ def upsert_issues(
             ):
                 continue
             if previous["status"] == "auto_resolved":
-                primary_id = _merged_duplicate_primary_id(previous, existing)
+                primary_id = _merged_duplicate_primary_id(previous, merged_from_index)
                 if primary_id and primary_id != issue_id and primary_id in existing:
                     continue
             previous_status = previous["status"]
