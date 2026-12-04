@@ -533,6 +533,7 @@ def _cmd_scan_by_language(args: argparse.Namespace) -> None:
         lang_args.lang = lang_name
         lang_args.state = None
         lang_args._by_language_child = True
+        lang_args._badge_language = lang_name
         lang_args.runtime = None
         try:
             cmd_scan(lang_args)
