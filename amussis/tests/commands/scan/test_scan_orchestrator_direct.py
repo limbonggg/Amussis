@@ -159,7 +159,7 @@ def test_prepare_scan_runtime_resets_script_import_caches(monkeypatch, tmp_path)
     monkeypatch.setattr(
         scan_workflow_mod,
         "_configure_lang_runtime",
-        lambda _args, _config, _state, _lang: None,
+        lambda _args, _config, _state, _lang, **_kw: None,
     )
     monkeypatch.setattr(
         scan_workflow_mod,

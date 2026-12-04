@@ -760,3 +760,59 @@ def test_deeply_nested_sibling_state_is_unreadable_not_a_crash(tmp_path: Path) -
     assert known_ids == set()
     assert has_unreadable is True
     assert sibling.read_bytes() == before
+
+
+class TestPersistStateOnlyAfterStatusSync:
+    """The reconciler writes state only when it actually changed a status.
+
+    The scan already persisted the merged document; rewriting it unconditionally
+    here made every scan pay a second serialization + backup-exempt write for a
+    document that was already on disk.
+    """
+
+    def _run(self, monkeypatch, tmp_path: Path, sync):
+        runtime = SimpleNamespace(
+            state=_make_state(issues={"issue-a": _make_issue(status="open")}),
+            state_path=tmp_path / "state-python.json",
+            config={},
+            force_rescan=False,
+        )
+        progression_file = tmp_path / "progression.jsonl"
+        monkeypatch.setattr(
+            "amussis.engine._state.progression_io.progression_path",
+            lambda: progression_file,
+        )
+        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path: empty_plan())
+        monkeypatch.setattr(
+            reconcile_mod, "save_plan", lambda _plan, _path=None: None
+        )
+        monkeypatch.setattr(
+            reconcile_mod, "_sync_post_scan_without_policy", sync
+        )
+        calls: list[int] = []
+        reconcile_mod._reconcile_plan_post_scan_locked(
+            runtime,
+            plan_path=tmp_path / "plan.json",
+            persist_state=lambda: calls.append(1),
+        )
+        return calls
+
+    def test_no_write_when_the_sync_changed_nothing(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        calls = self._run(
+            monkeypatch, tmp_path, lambda **kw: (True, 0)
+        )
+        assert calls == []
+
+    def test_write_when_the_sync_changed_a_status(
+        self, monkeypatch, tmp_path: Path
+    ) -> None:
+        def sync(**kw):
+            state = kw["state"]
+            items = state.get("work_items") or state.get("issues") or {}
+            items["issue-a"]["status"] = "auto_resolved"
+            return True, 0
+
+        calls = self._run(monkeypatch, tmp_path, sync)
+        assert calls == [1]

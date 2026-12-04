@@ -20,18 +20,22 @@ import pytest
 from amussis.engine._state import persistence
 
 PUBLIC_NAMES = {
+    "detector_cache_path",
     "is_addressable_state_path",
     "is_in_state_dir",
     "is_state_artifact_name",
+    "load_detector_cache",
     "load_state",
     "mutate_state",
     "mutate_state_and_plan",
     "resolve_state_path",
+    "save_detector_cache",
     "save_state",
     "state_dir_anchor",
 }
 
 PUBLIC_OWNERS = {
+    "detector_cache_path": "persistence_paths",
     "is_addressable_state_path": "persistence_paths",
     "is_in_state_dir": "persistence_paths",
     "is_state_artifact_name": "persistence_paths",

@@ -53,6 +53,8 @@ from amussis.state_io import (
     save_state,
     utc_now,
 )
+
+logger = logging.getLogger(__name__)
 from amussis.state_scoring import ScoreSnapshot, score_snapshot
 
 _ISSUE_STATE_KEYS = frozenset({"work_items", "issues"})
