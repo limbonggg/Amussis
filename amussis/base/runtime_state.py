@@ -6,12 +6,19 @@ import errno
 import os
 import stat
 
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
 _MAX_READ_BYTES = 64 * 1024 * 1024
+
+# Byte budget for FileTextCache. Text is the whole retention cost here (no
+# tree/object graph rides along), so the budget can match the per-read ceiling:
+# a scan touching more source than one maximum-sized read still gets cache
+# hits inside its working window, and a 10k-file corpus stops pinning ~200 MB.
+_DEFAULT_FILE_TEXT_CACHE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -27,12 +34,34 @@ class FileTextReadResult:
 
 
 class FileTextCache:
-    """Optional read-through file-text cache used by scan/review passes."""
+    """Optional read-through file-text cache used by scan/review passes.
 
-    def __init__(self, runtime: RuntimeContext | None = None) -> None:
+    Capacity invariant
+    ------------------
+    Retained text is bounded by ``max_bytes`` of source bytes, evicting the
+    least-recently-read entry the moment a store would cross the budget — so
+    memory is handed back as scan/review passes advance instead of
+    accumulating until ``disable``. The byte cost is ``st_size`` (already
+    measured by the read guard) floored at 1, so empty files and error
+    entries cannot pile up unaccounted. A single entry larger than the whole
+    budget is served but never retained: caching it would evict the entire
+    working set for one outlier. Eviction only decides what gets re-read,
+    never what gets returned — ``read_result`` yields the same outcome for a
+    cached, evicted, or never-stored path.
+    """
+
+    def __init__(
+        self,
+        runtime: RuntimeContext | None = None,
+        *,
+        max_bytes: int = _DEFAULT_FILE_TEXT_CACHE_BYTES,
+    ) -> None:
         self._runtime = runtime
         self._enabled = False
-        self._values: dict[str, FileTextReadResult] = {}
+        self.max_bytes = max_bytes
+        self._values: OrderedDict[str, FileTextReadResult] = OrderedDict()
+        self._sizes: dict[str, int] = {}
+        self._total_bytes = 0
         self._last_result: tuple[str, FileTextReadResult] | None = None
 
     def bind_runtime(self, runtime: RuntimeContext) -> None:
@@ -59,21 +88,40 @@ class FileTextCache:
             return str(p)
         return str((Path(root) / p).resolve())
 
+    def _reset_entries(self) -> None:
+        self._values.clear()
+        self._sizes.clear()
+        self._total_bytes = 0
+
     def enable(self) -> None:
         self._enabled = True
-        self._values.clear()
+        self._reset_entries()
         self._last_result = None
 
     def disable(self) -> None:
         self._enabled = False
-        self._values.clear()
+        self._reset_entries()
         self._last_result = None
+
+    def _evict_to_budget(self) -> None:
+        while self._total_bytes > self.max_bytes and self._values:
+            evicted_key, _result = self._values.popitem(last=False)
+            self._total_bytes -= self._sizes.pop(evicted_key, 0)
+
+    def _store(self, filepath: str, result: FileTextReadResult, size: int) -> None:
+        if size > self.max_bytes:
+            return
+        self._values[filepath] = result
+        self._sizes[filepath] = size
+        self._total_bytes += size
+        self._evict_to_budget()
 
     def read_result(
         self, filepath: str, *, project_root: Path | str | None = None
     ) -> FileTextReadResult:
         if self._enabled and filepath in self._values:
             result = self._values[filepath]
+            self._values.move_to_end(filepath)
             self._last_result = (filepath, result)
             return result
 
@@ -90,11 +138,13 @@ class FileTextCache:
                 ),
                 error_kind=None,
             )
+            size = max(1, st.st_size)
         except OSError as exc:
             result = FileTextReadResult(content=None, error_kind=exc.__class__.__name__)
+            size = 1
         self._last_result = (filepath, result)
         if self._enabled:
-            self._values[filepath] = result
+            self._store(filepath, result, size)
         return result
 
     def read(

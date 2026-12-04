@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CONTAINMENT_REFUSAL_KIND = "outside_scan_root"
+
+# Byte budget for the parse cache, counted in source bytes. Every entry pins a
+# tree costing a multiple of its source bytes on top (the sibling Python AST
+# cache measures ~34x), so the budget is half the text cache's 64 MB: 32 MB of
+# source bounds the scan's tree retention to a few hundred MB at worst while
+# leaving typical repositories (a few MB of source) entirely inside the cache.
+_DEFAULT_PARSE_TREE_CACHE_BYTES = 32 * 1024 * 1024
 
 
 def _resolved_boundary(root: Path | str) -> Path:
@@ -36,12 +44,34 @@ class ParseTreeCache:
 
     Key: (resolved absolute path, grammar_name) -> (source_bytes, parsed_tree)
     Stores source_bytes so callers can use them without re-reading.
+
+    Capacity invariant
+    ------------------
+    Retained source bytes are bounded by ``max_bytes``, evicting the
+    least-recently-parsed entry the moment a store would cross the budget —
+    memory is handed back as the scan's phases advance rather than
+    accumulating until ``disable``, and the cache never spans runs: it lives
+    only between ``enable`` and ``disable`` of one scan. The byte cost is the
+    entry's source length floored at 1, so empty files cannot pile up
+    unaccounted. A single file larger than the whole budget is parsed and
+    served but never retained: caching it would evict the entire working set
+    for one outlier. Eviction only decides what gets re-parsed, never what
+    gets returned — an evicted file simply parses again with identical
+    results.
     """
 
-    def __init__(self, runtime: RuntimeContext | None = None) -> None:
+    def __init__(
+        self,
+        runtime: RuntimeContext | None = None,
+        *,
+        max_bytes: int = _DEFAULT_PARSE_TREE_CACHE_BYTES,
+    ) -> None:
         self._runtime = runtime
         self._enabled: bool = False
-        self._trees: dict[tuple[str, str], tuple[bytes, object]] = {}
+        self.max_bytes = max_bytes
+        self._trees: OrderedDict[tuple[str, str], tuple[bytes, object]] = OrderedDict()
+        self._sizes: dict[tuple[str, str], int] = {}
+        self._total_bytes = 0
         self._resolved: dict[str, str] = {}
         self._read_failures: dict[str, str] = {}
         self._scan_root: Path | None = None
@@ -56,17 +86,46 @@ class ParseTreeCache:
         keeps the direct-API fallback to the project root.
         """
         self._enabled = True
-        self._trees = {}
+        self._trees = OrderedDict()
+        self._sizes = {}
+        self._total_bytes = 0
         self._resolved = {}
         self._read_failures = {}
         self._scan_root = None if root is None else _resolved_boundary(root)
 
     def disable(self) -> None:
         self._enabled = False
-        self._trees = {}
+        self._trees = OrderedDict()
+        self._sizes = {}
+        self._total_bytes = 0
         self._resolved = {}
         self._read_failures = {}
         self._scan_root = None
+
+    def _evict_to_budget(self) -> None:
+        while self._total_bytes > self.max_bytes and self._trees:
+            evicted_key, _entry = self._trees.popitem(last=False)
+            self._total_bytes -= self._sizes.pop(evicted_key, 0)
+
+    def trim(self) -> None:
+        """Evict least-recently-parsed entries until the byte budget holds.
+
+        Insertion already enforces the budget, so this only bites when the
+        budget was lowered mid-scan or an entry bypassed the store path. It
+        runs at every phase drain (``take_read_failures``) — the
+        between-phases point of a scan — so retention is reconciled to the
+        budget there even if it drifted inside a phase.
+        """
+        self._evict_to_budget()
+
+    def _store(self, key: tuple[str, str], source: bytes, tree: object) -> None:
+        size = max(1, len(source))
+        if size > self.max_bytes:
+            return
+        self._trees[key] = (source, tree)
+        self._sizes[key] = size
+        self._total_bytes += size
+        self._evict_to_budget()
 
     def resolve(self, filepath: str) -> str:
         """Return the absolute path for a discovery key.
@@ -126,6 +185,7 @@ class ParseTreeCache:
         resolved = self.resolve(filepath)
         key = (resolved, grammar)
         if self._enabled and key in self._trees:
+            self._trees.move_to_end(key)
             return self._trees[key]
 
         boundary = self._containment_root()
@@ -151,7 +211,7 @@ class ParseTreeCache:
 
         tree = parser.parse(source)
         if self._enabled:
-            self._trees[key] = (source, tree)
+            self._store(key, source, tree)
         return source, tree
 
     def read_failures(self) -> dict[str, str]:
@@ -162,6 +222,7 @@ class ParseTreeCache:
         """Return and clear the recorded read failures."""
         failures = self._read_failures
         self._read_failures = {}
+        self.trim()
         return failures
 
 def current_parse_tree_cache(
