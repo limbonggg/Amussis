@@ -1261,7 +1261,7 @@ class TestMigrateFromStateFiles:
         def _raise_save(*_args, **_kwargs):
             raise OSError("disk full")
 
-        monkeypatch.setattr(config_mod, "save_config", _raise_save)
+        monkeypatch.setattr("amussis.base.config.load.save_config", _raise_save)
 
         result = _migrate_from_state_files(config_path)
         assert result.get("review_batch_max_files") == 90

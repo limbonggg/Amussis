@@ -6,6 +6,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.constants import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
+    TRIAGE_STAGE_NAMES,
     QueueSyncResult,
     confirmed_triage_stage_names,
     normalize_queue_workflow_and_triage_prefix,
@@ -72,18 +73,9 @@ def _inject_pending_triage_stages(
     Always appends to the back — new items never reorder existing queue.
     Returns list of injected stage IDs.
     """
-    stage_names = (
-        "strategize",
-        "observe",
-        "reflect",
-        "organize",
-        "enrich",
-        "sense-check",
-        "commit",
-    )
     existing = set(order)
     injected: list[str] = []
-    for sid, name in zip(TRIAGE_STAGE_IDS, stage_names, strict=False):
+    for sid, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True):
         if name not in confirmed and sid not in existing:
             if skipped is not None:
                 skipped.pop(sid, None)

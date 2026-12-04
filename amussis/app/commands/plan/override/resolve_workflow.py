@@ -46,6 +46,7 @@ from amussis.engine.plan_state import (
 )
 from amussis.engine.plan_triage import (
     TRIAGE_PREFIX,
+    TRIAGE_STAGE_NAMES,
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
     triage_manual_stage_command,
@@ -85,22 +86,28 @@ class StageCoaching:
     footer: tuple[str, ...] = ()
 
 
-STAGE_COACHING = {
-    "strategize": StageCoaching(
+# Workflow-gate stages: the full vocabulary minus ``sense-check`` (which is
+# confirmed inside the stage flow rather than blocking these gates). Names
+# come from the single owner; the tuple order is the canonical order.
+_TRIAGE_GATE_REQUIRED_STAGES: tuple[str, ...] = tuple(
+    name for name in TRIAGE_STAGE_NAMES if name != "sense-check"
+)
+_STAGE_COACHING_VALUES: tuple[StageCoaching, ...] = (
+    StageCoaching(
         headline="  Start with the strategist briefing before issue triage.",
         details=("  Review cross-cycle history, score churn, and rework loops first:",),
         footer=("  The report must be valid strategist JSON.",),
     ),
-    "observe": StageCoaching(
+    StageCoaching(
         headline="  You must analyze the findings before resolving this.",
         details=("  Start by examining themes, root causes, and contradictions:",),
         footer=("  The report must be 100+ chars describing what you found.",),
     ),
-    "reflect": StageCoaching(
+    StageCoaching(
         headline="  Observe is done. Now compare against previously completed work:",
         footer=("  The report must mention recurring dimensions if any exist.",),
     ),
-    "organize": StageCoaching(
+    StageCoaching(
         headline="  Reflect is done. Now create clusters and prioritize:",
         commands=(
             '    amussis plan cluster create <name> --description "..."',
@@ -110,16 +117,37 @@ STAGE_COACHING = {
         ),
         footer=("  All manual clusters must have descriptions and action_steps.",),
     ),
-    "enrich": StageCoaching(
+    StageCoaching(
         headline="  Organize is done. Now enrich steps with detail and issue refs:",
         commands=(
             '    amussis plan cluster update <name> --update-step N --detail "sub-details"',
         ),
     ),
-    "commit": StageCoaching(
+    StageCoaching(
         headline="  Enrich is done. Finalize the execution plan:",
     ),
-}
+)
+STAGE_COACHING = dict(
+    zip(_TRIAGE_GATE_REQUIRED_STAGES, _STAGE_COACHING_VALUES, strict=True)
+)
+
+
+def _resolve_required_triage_stages() -> set[str]:
+    """Stages that must be confirmed before workflow items may resolve."""
+    return set(_TRIAGE_GATE_REQUIRED_STAGES)
+
+
+def _triage_gate_stage_order() -> list[str]:
+    """Stages scanned first when picking the next coaching target.
+
+    ``strategize`` is excluded because the gate starts coaching at ``observe``;
+    ``sense-check`` is confirmed inside the stage flow, not at the gate.
+    """
+    return [
+        name
+        for name in TRIAGE_STAGE_NAMES
+        if name not in {"strategize", "sense-check"}
+    ]
 
 
 def _print_stage_prompt_guidance(next_stage: str) -> None:
@@ -156,14 +184,7 @@ def _resolve_missing_triage_stages(plan: dict) -> set[str]:
     if meta.get("last_completed_at"):
         return set()
     confirmed_stages = confirmed_triage_stage_names(meta)
-    required_stages = {
-        "strategize",
-        "observe",
-        "reflect",
-        "organize",
-        "enrich",
-        "commit",
-    }
+    required_stages = _resolve_required_triage_stages()
     return required_stages - confirmed_stages
 
 
@@ -260,7 +281,7 @@ def _handle_missing_triage_stages(
         return None
 
     _ensure_triage_queue(plan, save)
-    stage_order = ["observe", "reflect", "organize", "enrich", "commit"]
+    stage_order = _triage_gate_stage_order()
     next_stage = next((stage for stage in stage_order if stage in missing), "observe")
     _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
     _log_workflow_blocked(

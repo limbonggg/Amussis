@@ -11,6 +11,11 @@ def _add_triage_subparser(plan_sub) -> None:
     from amussis.app.commands.plan.triage.confirmations.basic import (  # noqa: PLC0415
         MIN_ATTESTATION_LEN,
     )
+    from amussis.engine.plan_triage import (  # noqa: PLC0415
+        TRIAGE_PRE_COMMIT_STAGE_NAMES,
+    )
+
+    stage_choices = list(TRIAGE_PRE_COMMIT_STAGE_NAMES)
 
     p_triage = plan_sub.add_parser(
         "triage",
@@ -27,7 +32,7 @@ examples:
     p_triage.add_argument(
         "--stage",
         type=str,
-        choices=["strategize", "observe", "reflect", "organize", "enrich", "sense-check"],
+        choices=stage_choices,
         default=None,
         help="Stage to record",
     )
@@ -63,7 +68,7 @@ examples:
     p_triage.add_argument(
         "--confirm",
         type=str,
-        choices=["strategize", "observe", "reflect", "organize", "enrich", "sense-check"],
+        choices=stage_choices,
         default=None,
         help="Confirm a completed stage (shows summary, requires --attestation)",
     )
@@ -97,14 +102,14 @@ examples:
     stage_prompt_options.add_argument(
         "--stage-prompt",
         type=str,
-        choices=["strategize", "observe", "reflect", "organize", "enrich", "sense-check"],
+        choices=stage_choices,
         default=None,
         help="Print the raw current prompt for a stage (for agent consumption)",
     )
     stage_prompt_options.add_argument(
         "--stage-prompt-preview",
         type=str,
-        choices=["strategize", "observe", "reflect", "organize", "enrich", "sense-check"],
+        choices=stage_choices,
         default=None,
         help="Print a terminal-safe human preview of the current prompt for a stage",
     )

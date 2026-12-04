@@ -53,7 +53,7 @@ REPO_STATE_DIR_LINK = REPO_ROOT / ".amussis"
 STATE_PATH_RESOLVERS: tuple[tuple[str, str], ...] = (
     ("amussis.engine._state.schema", "get_state_dir"),
     ("amussis.base.search.query_paths", "query_file_path"),
-    ("amussis.base.config", "_default_config_file"),
+    ("amussis.base.config.paths", "_default_config_file"),
     ("amussis.engine._plan.policy.project", "_default_policy_path"),
     ("amussis.intelligence.review.runtime.paths", "review_packet_dir"),
     ("amussis.intelligence.review.runtime.paths", "blind_packet_path"),

@@ -1169,6 +1169,42 @@ class TestScorecardDimensionDisplay:
         assert "Type safety" in names
         assert "Contracts" not in names
 
+    def test_limit_scorecard_dimensions_reads_the_policy_table(self, monkeypatch):
+        """The language order comes from ``_SCORECARD_DIMENSIONS_BY_LANG``.
+
+        Mutating the table must change the subjective pick order; a second
+        hardcoded copy would silently keep the stale order and fail here.
+        """
+        import amussis.engine.planning.scorecard_policy as scorecard_policy_mod
+
+        monkeypatch.setitem(
+            scorecard_policy_mod._SCORECARD_DIMENSIONS_BY_LANG,
+            "python",
+            (
+                "File health",
+                "Code quality",
+                "Duplication",
+                "Test health",
+                "Security",
+                "Custom B",
+                "Custom A",
+            ),
+        )
+        active_dims = [
+            ("File health", _mk_dim(99, subjective=False)),
+            ("Custom A", _mk_dim(90)),
+            ("Custom B", _mk_dim(10)),
+            ("Custom C", _mk_dim(50)),
+        ]
+        limited = limit_scorecard_dimensions(
+            active_dims, lang_key="python", max_rows=3
+        )
+        assert [name for name, _ in limited] == [
+            "File health",
+            "Custom B",
+            "Custom A",
+        ]
+
     def test_prepare_scorecard_dimensions_collapses_elegance(self):
         state = {
             "scan_history": [{"lang": "typescript"}],

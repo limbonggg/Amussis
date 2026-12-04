@@ -148,18 +148,18 @@ def test_config_migrate_project_prune_failure_names_project_config(
     failed and exit 1 like any real write failure.
     """
     import amussis.base.config as base_config
+    import amussis.base.config.scope_migration as scope_migration_mod
 
     project_config = tmp_path / "config.json"
     project_config.write_text(
         json.dumps({"target_strict_score": 90}), encoding="utf-8"
     )
-    monkeypatch.setattr(base_config, "load_operator_config", lambda *a, **k: {})
-    monkeypatch.setattr(base_config, "save_operator_config", lambda *a, **k: None)
+    monkeypatch.setattr(scope_migration_mod, "load_operator_config", lambda *a, **k: {})
 
     def _boom(*args, **kwargs):
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(base_config, "safe_write_text", _boom)
+    monkeypatch.setattr(scope_migration_mod, "safe_write_text", _boom)
 
     with pytest.raises(CommandError) as exc_info:
         base_config.migrate_operator_scope(project_config, prune=True)

@@ -87,6 +87,7 @@ def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
     """Migrate v5 -> v6 unified queue IDs and plan gate."""
     from amussis.engine._plan.constants import (
         TRIAGE_STAGE_IDS,
+        TRIAGE_STAGE_NAMES,
         WORKFLOW_CREATE_PLAN_ID,
     )
 
@@ -102,10 +103,9 @@ def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
             confirmed = set(
                 (coerce_mapping(meta.get("triage_stages")) or coerce_mapping(meta.get("synthesis_stages"))).keys()
             )
-            stage_names = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check", "commit")
             to_inject = [
                 stage_id
-                for stage_id, name in zip(TRIAGE_STAGE_IDS, stage_names, strict=False)
+                for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
                 if name not in confirmed and stage_id not in order
             ]
             for offset, stage_id in enumerate(to_inject):

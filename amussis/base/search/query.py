@@ -9,6 +9,7 @@ from pathlib import Path
 
 from amussis.base.config import config_for_query, load_config
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.base.output.write_result import write_text_result
 from amussis.base.output.contract import OutputResult
 from amussis.state_io import json_default
 
@@ -254,28 +255,24 @@ def write_query(data: dict, *, query_file: Path) -> OutputResult:
             logger.debug("Skipping config injection into query payload: %s", exc)
 
     payload, truncation_notes = _enforce_payload_budget(payload)
-    try:
-        safe_write_text(query_file, json.dumps(payload, indent=2, default=json_default) + "\n")
-        print("  → query.json updated", file=sys.stderr)
-        if truncation_notes:
-            print(
-                "  ⚠ query.json payload exceeded budget; wrote truncated artifact.",
-                file=sys.stderr,
-            )
-        return OutputResult(
-            ok=True,
-            status="written",
-            message=f"query payload written to {query_file}",
+    result = write_text_result(
+        query_file,
+        json.dumps(payload, indent=2, default=json_default) + "\n",
+        error_kind="query_write_error",
+        written_message=f"query payload written to {query_file}",
+        write_fn=safe_write_text,
+    )
+    if not result.ok:
+        payload["query_write_error"] = result.message or ""
+        print(f"  ⚠ Could not write query.json: {result.message}", file=sys.stderr)
+        return result
+    print("  → query.json updated", file=sys.stderr)
+    if truncation_notes:
+        print(
+            "  ⚠ query.json payload exceeded budget; wrote truncated artifact.",
+            file=sys.stderr,
         )
-    except OSError as exc:
-        payload["query_write_error"] = str(exc)
-        print(f"  ⚠ Could not write query.json: {exc}", file=sys.stderr)
-        return OutputResult(
-            ok=False,
-            status="error",
-            message=str(exc),
-            error_kind="query_write_error",
-        )
+    return result
 
 
 __all__ = ["write_query"]

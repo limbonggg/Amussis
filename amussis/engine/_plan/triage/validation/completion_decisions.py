@@ -17,6 +17,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
+
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import safe_display
 from amussis.engine.plan_state import cluster_issue_ids
@@ -157,7 +159,7 @@ def _completion_clusters_valid(
 
 def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
     """Validate that the triage completion stages are present and confirmed."""
-    for required in ("strategize", "observe", "reflect", "organize", "enrich", "sense-check"):
+    for required in TRIAGE_PRE_COMMIT_STAGE_NAMES:
         if required not in stages:
             return False, f"Stage {required} not recorded."
         if not coerce_mapping(stages[required]).get("confirmed_at"):

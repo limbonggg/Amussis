@@ -19,6 +19,7 @@ from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
+    TRIAGE_STAGE_NAMES,
     TRIAGE_STAGE_PREREQUISITES,
     ProtectedIdsCorrupt,
     confirmed_triage_stage_names,
@@ -149,18 +150,9 @@ def resolve_synthetic_ids(patterns: list[str]) -> tuple[list[str], list[str]]:
 def blocked_triage_stages(plan: dict) -> dict[str, list[str]]:
     """Return triage stages that are blocked by unmet dependencies."""
     order_set = set(coerce_sequence(plan.get("queue_order")))
-    stage_names = (
-        "strategize",
-        "observe",
-        "reflect",
-        "organize",
-        "enrich",
-        "sense-check",
-        "commit",
-    )
     present_names = {
         name
-        for stage_id, name in zip(TRIAGE_STAGE_IDS, stage_names, strict=False)
+        for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
         if stage_id in (order_set & TRIAGE_IDS)
     }
     present_names.update(recorded_unconfirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta"))))
@@ -170,7 +162,7 @@ def blocked_triage_stages(plan: dict) -> dict[str, list[str]]:
     confirmed = confirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta")))
 
     blocked: dict[str, list[str]] = {}
-    for stage_id, name in zip(TRIAGE_STAGE_IDS, stage_names, strict=False):
+    for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True):
         if name not in present_names or name in confirmed:
             continue
         unmet = [

@@ -12,25 +12,33 @@ AUTO_PREFIX = "auto/"
 SUBJECTIVE_PREFIX = "subjective::"
 
 TRIAGE_PREFIX = "triage::"
-TRIAGE_STAGE_IDS = (
-    "triage::strategize",
-    "triage::observe",
-    "triage::reflect",
-    "triage::organize",
-    "triage::enrich",
-    "triage::sense-check",
-    "triage::commit",
+# The ordered triage stage vocabulary. This tuple is the single owner: every
+# other module derives its stage-ordered data (labels, queue order, gate
+# subsets) from these names instead of restating them.
+TRIAGE_STAGE_NAMES: tuple[str, ...] = (
+    "strategize",
+    "observe",
+    "reflect",
+    "organize",
+    "enrich",
+    "sense-check",
+    "commit",
 )
+
+# Every stage except ``commit``: the stages an operator records or is
+# prompted for before the final ``--complete`` seam. Derived, never restated.
+TRIAGE_PRE_COMMIT_STAGE_NAMES: tuple[str, ...] = tuple(
+    name for name in TRIAGE_STAGE_NAMES if name != "commit"
+)
+TRIAGE_STAGE_IDS = tuple(f"{TRIAGE_PREFIX}{name}" for name in TRIAGE_STAGE_NAMES)
 TRIAGE_STAGE_SPECS = tuple(
-    (stage_id.removeprefix("triage::"), stage_id) for stage_id in TRIAGE_STAGE_IDS
+    (name, f"{TRIAGE_PREFIX}{name}") for name in TRIAGE_STAGE_NAMES
 )
 TRIAGE_STAGE_ORDER = {
     stage_name: index for index, (stage_name, _stage_id) in enumerate(TRIAGE_STAGE_SPECS)
 }
 TRIAGE_IDS = set(TRIAGE_STAGE_IDS)
-_TRIAGE_STAGE_NAMES = {
-    stage_id.removeprefix("triage::") for stage_id in TRIAGE_STAGE_IDS
-}
+_TRIAGE_STAGE_NAMES = set(TRIAGE_STAGE_NAMES)
 WORKFLOW_CREATE_PLAN_ID = "workflow::create-plan"
 WORKFLOW_SCORE_CHECKPOINT_ID = "workflow::score-checkpoint"
 WORKFLOW_IMPORT_SCORES_ID = "workflow::import-scores"
@@ -183,6 +191,8 @@ __all__ = [
     "TRIAGE_PREFIX",
     "TRIAGE_STAGE_ORDER",
     "TRIAGE_STAGE_IDS",
+    "TRIAGE_STAGE_NAMES",
+    "TRIAGE_PRE_COMMIT_STAGE_NAMES",
     "TRIAGE_STAGE_SPECS",
     "WORKFLOW_COMMUNICATE_SCORE_ID",
     "WORKFLOW_DEFERRED_DISPOSITION_ID",

@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Literal
 
 from amussis.base.prompt_text import single_line
+from amussis.engine.plan_triage import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
-_STAGES = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check")
+_STAGES = TRIAGE_PRE_COMMIT_STAGE_NAMES
 PromptMode = Literal["self_record", "output_only"]
 
 _OBSERVE_FALSE_POSITIVE_GUIDANCE = """\

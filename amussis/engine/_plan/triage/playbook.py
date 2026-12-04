@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-TRIAGE_STAGE_LABELS: tuple[tuple[str, str], ...] = (
-    ("strategize", "Analyse cross-cycle trends & set strategic focus"),
-    ("observe", "Analyse issues & spot contradictions"),
-    ("reflect", "Form strategy & present to user"),
-    ("organize", "Defer contradictions, cluster, & prioritize"),
-    ("enrich", "Make steps executor-ready (detail, refs)"),
-    ("sense-check", "Verify accuracy, structure & value"),
-    ("commit", "Write strategy & confirm"),
+from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+
+_STAGE_LABEL_TEXT: tuple[str, ...] = (
+    "Analyse cross-cycle trends & set strategic focus",
+    "Analyse issues & spot contradictions",
+    "Form strategy & present to user",
+    "Defer contradictions, cluster, & prioritize",
+    "Make steps executor-ready (detail, refs)",
+    "Verify accuracy, structure & value",
+    "Write strategy & confirm",
+)
+TRIAGE_STAGE_LABELS: tuple[tuple[str, str], ...] = tuple(
+    zip(TRIAGE_STAGE_NAMES, _STAGE_LABEL_TEXT, strict=True)
 )
 
 TRIAGE_CMD_STRATEGIZE = (
@@ -63,15 +68,21 @@ TRIAGE_CMD_CLUSTER_STEPS = (
 _PROMPTABLE_STAGES = frozenset(
     stage_name for stage_name, _label in TRIAGE_STAGE_LABELS if stage_name != "commit"
 )
-_MANUAL_STAGE_COMMANDS: dict[str, str] = {
-    "strategize": TRIAGE_CMD_STRATEGIZE,
-    "observe": TRIAGE_CMD_OBSERVE,
-    "reflect": TRIAGE_CMD_REFLECT,
-    "organize": TRIAGE_CMD_ORGANIZE,
-    "enrich": TRIAGE_CMD_ENRICH,
-    "sense-check": TRIAGE_CMD_SENSE_CHECK,
-    "commit": TRIAGE_CMD_COMPLETE,
-}
+_MANUAL_STAGE_COMMANDS: dict[str, str] = dict(
+    zip(
+        TRIAGE_STAGE_NAMES,
+        (
+            TRIAGE_CMD_STRATEGIZE,
+            TRIAGE_CMD_OBSERVE,
+            TRIAGE_CMD_REFLECT,
+            TRIAGE_CMD_ORGANIZE,
+            TRIAGE_CMD_ENRICH,
+            TRIAGE_CMD_SENSE_CHECK,
+            TRIAGE_CMD_COMPLETE,
+        ),
+        strict=True,
+    )
+)
 
 
 @dataclass(frozen=True)

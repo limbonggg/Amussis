@@ -15,8 +15,11 @@ from amussis.engine._plan.triage.protection import (
 )
 from amussis.engine.plan_ops import purge_ids
 from amussis.engine.plan_state import PlanModel
+from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
-STAGE_ORDER = ["strategize", "observe", "reflect", "organize", "enrich", "sense-check"]
+# Confirmation cascade order: every stage except ``commit``, which has no
+# downstream stage to cascade into. Derived from the single vocabulary owner.
+STAGE_ORDER = list(TRIAGE_PRE_COMMIT_STAGE_NAMES)
 
 
 def purge_triage_stage(plan: PlanModel, stage_name: str) -> None:

@@ -8,8 +8,7 @@ from amussis.engine.planning.scorecard_policy import (
     DEFAULT_ELEGANCE_COMPONENTS,
     ELEGANCE_COMPONENTS_BY_LANG,
     SCORECARD_MAX_DIMENSIONS,
-    SUBJECTIVE_SCORECARD_ORDER_BY_LANG,
-    SUBJECTIVE_SCORECARD_ORDER_DEFAULT,
+    subjective_scorecard_order,
 )
 
 
@@ -154,10 +153,7 @@ def limit_scorecard_dimensions(
         return mechanical[:max_rows]
 
     budget = max_rows - len(mechanical)
-    preferred_order = SUBJECTIVE_SCORECARD_ORDER_BY_LANG.get(
-        lang_key or "",
-        SUBJECTIVE_SCORECARD_ORDER_DEFAULT,
-    )
+    preferred_order = subjective_scorecard_order(lang_key)
 
     remaining = {name: (name, data) for name, data in subjective}
     selected: list[tuple[str, dict]] = []

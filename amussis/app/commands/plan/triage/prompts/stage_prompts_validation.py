@@ -7,8 +7,9 @@ from amussis.app.commands.plan.triage.stages.strategize import (
     MIN_EXECUTIVE_SUMMARY_LEN,
     MIN_GUIDANCE_LEN,
 )
+from amussis.engine.plan_triage import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
-_STAGES = ("strategize", "observe", "reflect", "organize", "enrich", "sense-check")
+_STAGES = TRIAGE_PRE_COMMIT_STAGE_NAMES
 
 _SCORE_TREND_VALUES = ("improving", "stable", "declining", "recovering")
 _DEBT_TREND_VALUES = ("growing", "stable", "shrinking")

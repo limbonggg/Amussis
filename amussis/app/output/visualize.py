@@ -15,6 +15,7 @@ from amussis.app.output.tree_text import render_tree_lines
 from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
+from amussis.base.output.write_result import write_text_result
 from amussis.base.rounding import display_score
 from amussis.state_scoring import score_snapshot
 
@@ -31,16 +32,12 @@ __all__ = [
 
 def _write_visualization_output(output: Path, html: str) -> OutputResult:
     """Write visualization HTML to disk using the shared output-result contract."""
-    try:
-        safe_write_text(output, html)
-    except OSError as exc:
-        return OutputResult(
-            ok=False,
-            status="error",
-            message=str(exc),
-            error_kind="visualization_write_error",
-        )
-    return OutputResult(ok=True, status="written", message=f"wrote {output}")
+    return write_text_result(
+        output,
+        html,
+        error_kind="visualization_write_error",
+        write_fn=safe_write_text,
+    )
 
 
 def generate_visualization(

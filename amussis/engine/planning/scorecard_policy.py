@@ -34,46 +34,6 @@ SUBJECTIVE_SCORECARD_ORDER_DEFAULT: tuple[str, ...] = (
     "Type safety",
     "Contracts",
 )
-SUBJECTIVE_SCORECARD_ORDER_BY_LANG: dict[str, tuple[str, ...]] = {
-    "python": (
-        "Elegance",
-        "Abstraction fit",
-        "Error consistency",
-        "AI generated debt",
-        "Cross-module arch",
-        "Convention drift",
-        "Dep health",
-        "Test strategy",
-        "Structure nav",
-        "Design coherence",
-    ),
-    "typescript": (
-        "Elegance",
-        "Abstraction fit",
-        "Error consistency",
-        "AI generated debt",
-        "Cross-module arch",
-        "Convention drift",
-        "API coherence",
-        "Auth consistency",
-        "Stale migration",
-        "Structure nav",
-        "Design coherence",
-    ),
-    "csharp": (
-        "Elegance",
-        "Abstraction fit",
-        "Error consistency",
-        "AI generated debt",
-        "Cross-module arch",
-        "Convention drift",
-        "API coherence",
-        "Auth consistency",
-        "Stale migration",
-        "Structure nav",
-        "Design coherence",
-    ),
-}
 _MECHANICAL_SCORECARD_DIMENSIONS: tuple[str, ...] = (
     "File health",
     "Code quality",
@@ -91,11 +51,69 @@ def _compose_scorecard_dimensions(subjective_order: tuple[str, ...]) -> tuple[st
     return tuple(merged[:SCORECARD_MAX_DIMENSIONS])
 
 
+# Single source of truth for each language's dimension order: the mechanical
+# prefix followed by that language's subjective priority. Callers that need
+# only the subjective tail read it through ``subjective_scorecard_order``.
 _SCORECARD_DIMENSIONS_BY_LANG: dict[str, tuple[str, ...]] = {
-    "python": _compose_scorecard_dimensions(SUBJECTIVE_SCORECARD_ORDER_BY_LANG["python"]),
-    "typescript": _compose_scorecard_dimensions(SUBJECTIVE_SCORECARD_ORDER_BY_LANG["typescript"]),
-    "csharp": _compose_scorecard_dimensions(SUBJECTIVE_SCORECARD_ORDER_BY_LANG["csharp"]),
+    "python": _compose_scorecard_dimensions(
+        (
+            "Elegance",
+            "Abstraction fit",
+            "Error consistency",
+            "AI generated debt",
+            "Cross-module arch",
+            "Convention drift",
+            "Dep health",
+            "Test strategy",
+            "Structure nav",
+            "Design coherence",
+        )
+    ),
+    "typescript": _compose_scorecard_dimensions(
+        (
+            "Elegance",
+            "Abstraction fit",
+            "Error consistency",
+            "AI generated debt",
+            "Cross-module arch",
+            "Convention drift",
+            "API coherence",
+            "Auth consistency",
+            "Stale migration",
+            "Structure nav",
+            "Design coherence",
+        )
+    ),
+    "csharp": _compose_scorecard_dimensions(
+        (
+            "Elegance",
+            "Abstraction fit",
+            "Error consistency",
+            "AI generated debt",
+            "Cross-module arch",
+            "Convention drift",
+            "API coherence",
+            "Auth consistency",
+            "Stale migration",
+            "Structure nav",
+            "Design coherence",
+        )
+    ),
 }
+
+
+def subjective_scorecard_order(lang_key: str | None) -> tuple[str, ...]:
+    """Return the subjective priority order defined for *lang_key*.
+
+    The composed per-language table is the only per-language dimension-order
+    source; unknown languages fall back to the default order.
+    """
+    composed = _SCORECARD_DIMENSIONS_BY_LANG.get(lang_key or "")
+    if composed is None:
+        return SUBJECTIVE_SCORECARD_ORDER_DEFAULT
+    return tuple(
+        name for name in composed if name not in _MECHANICAL_SCORECARD_DIMENSIONS
+    )
 
 
 __all__ = [
@@ -104,6 +122,6 @@ __all__ = [
     "_MECHANICAL_SCORECARD_DIMENSIONS",
     "_SCORECARD_DIMENSIONS_BY_LANG",
     "SCORECARD_MAX_DIMENSIONS",
-    "SUBJECTIVE_SCORECARD_ORDER_BY_LANG",
     "SUBJECTIVE_SCORECARD_ORDER_DEFAULT",
+    "subjective_scorecard_order",
 ]
