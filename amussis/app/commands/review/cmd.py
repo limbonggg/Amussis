@@ -45,6 +45,7 @@ class ReviewOptions:
     manual_override: bool = False
     attested_external: bool = False
     attest: str | None = None
+    prepare: bool = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> ReviewOptions:
@@ -59,6 +60,7 @@ class ReviewOptions:
             manual_override=bool(getattr(args, "manual_override", False)),
             attested_external=bool(getattr(args, "attested_external", False)),
             attest=getattr(args, "attest", None),
+            prepare=bool(getattr(args, "prepare", False)),
         )
 
 
@@ -121,6 +123,22 @@ def _validate_mode_selection(
         raise CommandError(
             "Error: choose one review mode per command "
             "(--merge | --import | --validate-import).",
+            exit_code=EXIT_USAGE,
+        )
+    if opts.prepare and any(mode_flags):
+        explicit_modes = []
+        if opts.merge:
+            explicit_modes.append("--merge")
+        if opts.import_file:
+            explicit_modes.append("--import")
+        if opts.validate_import_file:
+            explicit_modes.append("--validate-import")
+        modes = ", ".join(explicit_modes)
+        raise CommandError(
+            f"Error: --prepare cannot be combined with {modes}. --prepare is "
+            "the default review flow spelled out loud, not a step that feeds "
+            "another mode -- run `amussis review` (or `--prepare`) alone to "
+            "prepare, then choose one mode per command.",
             exit_code=EXIT_USAGE,
         )
 

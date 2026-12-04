@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.by_language import (
     reduced_coverage_message,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.state import (
     ScanRequiredError,
     require_issue_inventory,
@@ -23,7 +24,7 @@ from amussis.base.coercions import (
     coerce_percent,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -39,8 +40,53 @@ from amussis.state_io import load_state
 from .flow import render_terminal_status
 
 
+def _refuse_flags_by_language_ignores(args: argparse.Namespace) -> None:
+    """Refuse a flag the per-language view would silently discard.
+
+    ``--by-language`` reads one ``state-<lang>.json`` per detected language,
+    so neither a pinned ``--state`` file nor a pinned ``--lang`` selection can
+    ever shape its rows.  Accepting them -- as ``scan --by-language`` used to
+    for the same pair -- lets a wrapper believe it scoped the view while the
+    output covered everything; the refusal names the discarded flag.
+    """
+    if getattr(args, "state", None):
+        raise UsageError(
+            "--state cannot be combined with --by-language: the view reads "
+            "one state-<lang>.json per detected language, so the pinned file "
+            "would be ignored. Drop --state, or run "
+            "`status --lang <name> --state <file>` for a single language."
+        )
+    if getattr(args, "lang", None):
+        raise UsageError(
+            "--lang cannot be combined with --by-language: the view covers "
+            "every detected language, so the selection would be ignored. "
+            "Drop --lang, or run `status --lang <name>` for one language."
+        )
+
+
+def _refuse_unknown_explicit_lang(args: argparse.Namespace) -> None:
+    """Resolve an explicit ``--lang`` so an unknown name refuses, not falls back.
+
+    ``state_path`` falls back to the sole existing language state file when
+    the named one does not exist -- the right default for auto-detection, the
+    wrong answer for a name the caller typed.  The JSON form returned before
+    the terminal renderer ever resolved the language, so ``status --json
+    --lang klingon`` answered with another language's scores and exit ``0``.
+    Resolving the explicit name up front makes the JSON form refuse exactly
+    what the terminal form already refused.
+    """
+    if getattr(args, "lang", None) is None:
+        return
+    resolve_lang(args)
+
+
 def cmd_status(args: argparse.Namespace) -> None:
     """Show score dashboard."""
+    if getattr(args, "by_language", False):
+        _refuse_flags_by_language_ignores(args)
+    else:
+        _refuse_unknown_explicit_lang(args)
+
     if getattr(args, "by_language", False):
         _cmd_status_by_language(args)
         return

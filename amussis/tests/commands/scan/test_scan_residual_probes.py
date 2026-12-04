@@ -276,3 +276,63 @@ def test_force_rescan_message_does_not_claim_reconciliation_is_skipped(capsys):
     assert "bypassing queue completion check" in out
     assert "will be skipped" not in out
     assert "still runs" in out
+
+
+def test_by_language_children_tag_their_language_for_the_badge(
+    monkeypatch, tmp_path
+):
+    """Each sweep child must know its language, or badges collide on one path.
+
+    Without a per-language identity every child scan rendered the badge for
+    its own state into the SAME resolved path, so the language scanned last
+    silently overwrote the badge of every language before it.
+    """
+    captured = []
+    monkeypatch.setattr(
+        scan_cmd_mod,
+        "detect_present_languages",
+        lambda _path: ["python", "rust"],
+    )
+    monkeypatch.setattr(
+        scan_cmd_mod, "cmd_scan", lambda args: captured.append(args)
+    )
+
+    scan_cmd_mod._cmd_scan_by_language(
+        SimpleNamespace(path=str(tmp_path), by_language=True)
+    )
+
+    assert [getattr(a, "_badge_language", None) for a in captured] == [
+        "python",
+        "rust",
+    ]
+
+
+def test_badge_path_is_derived_per_language_in_a_sweep(monkeypatch, tmp_path):
+    """A sweep child writes ``scorecard-python.png``, not ``scorecard.png``.
+
+    One language state, one badge: the derivation inserts the language into
+    the resolved path (before the extension), so a project's single scan keeps
+    ``scorecard.png`` while a ``--by-language`` sweep leaves one artifact per
+    language instead of a stack of overwrites.
+    """
+    import amussis.app.commands.scan.artifacts as scan_artifacts_mod
+
+    written = []
+
+    def _fake_generate(_state, badge_path):
+        written.append(badge_path)
+
+    monkeypatch.setattr(
+        scan_artifacts_mod,
+        "_load_scorecard_helpers",
+        lambda: (
+            _fake_generate,
+            lambda _args, _config: (tmp_path / "scorecard.png", False),
+        ),
+    )
+
+    scan_artifacts_mod.emit_scorecard_badge(
+        SimpleNamespace(badge_path=None, _badge_language="python"), {}, {}
+    )
+
+    assert written == [tmp_path / "scorecard-python.png"]

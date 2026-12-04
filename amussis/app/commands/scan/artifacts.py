@@ -178,7 +178,16 @@ def _badge_remedy_hint(args) -> str:
 def emit_scorecard_badge(
     args, config: dict[str, object], state: dict[str, object]
 ) -> tuple[Path | None, OutputResult]:
-    """Generate a scorecard image badge and print usage hints."""
+    """Generate a scorecard image badge and print usage hints.
+
+    One badge belongs to one state. A ``scan --by-language`` child carries
+    its language in ``args._badge_language`` (set by the sweep orchestrator),
+    and the resolved path is derived per language --
+    ``scorecard.png`` becomes ``scorecard-python.png`` -- because a badge
+    rendered from python's state must never overwrite the one rendered from
+    rust's. A plain scan carries no marker and keeps the single documented
+    path unchanged.
+    """
     try:
         generate_scorecard, get_badge_config = _load_scorecard_helpers()
     except Exception as exc:
@@ -202,6 +211,12 @@ def emit_scorecard_badge(
         )
     if disabled or not badge_path:
         return None, OutputResult(ok=True, status="skipped", message="badge generation disabled")
+
+    badge_language = getattr(args, "_badge_language", None)
+    if badge_language:
+        badge_path = badge_path.with_name(
+            f"{badge_path.stem}-{badge_language}{badge_path.suffix}"
+        )
 
     try:
         generate_scorecard(state, badge_path)

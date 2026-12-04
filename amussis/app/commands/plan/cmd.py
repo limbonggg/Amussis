@@ -94,8 +94,8 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
         if output_path.exists():
             raise UsageError(
                 f"{output} already exists — refusing to overwrite. "
-                f"Delete it first (`amussis plan reset` or `rm {output}`), "
-                f"or choose a different filename."
+                f"Choose a different filename with `--output <file>`, or move "
+                f"the existing file aside first (`mv {output} {output}.bak`)."
             )
 
     config_warning = check_config_staleness(runtime.config)

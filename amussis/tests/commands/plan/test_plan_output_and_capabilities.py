@@ -547,3 +547,40 @@ def test_plan_cluster_export_with_no_steps_writes_no_output_file(
     assert not target.exists()
     assert captured.out == ""
     assert "no steps to export" in captured.err
+
+
+def test_overwrite_refusal_guides_away_from_destructive_commands(
+    monkeypatch, tmp_path
+):
+    """The overwrite refusal must not recommend destroying the plan.
+
+    `amussis plan reset` does not remove the blocking output file at all —
+    it discards the plan (ordering, clusters, annotations). Pointing a user
+    at it from a file-collision message trades a filename problem for a data
+    loss. The guidance belongs to the file itself: move it aside or pick
+    another name with `--output`.
+    """
+    target = tmp_path / "plan.md"
+    target.write_text("keep me", encoding="utf-8")
+    monkeypatch.setattr(
+        plan_cmd,
+        "command_runtime",
+        lambda args: type(
+            "Ctx",
+            (),
+            {
+                "state": {"issues": {}, "last_scan": "2026-01-01"},
+                "config": {},
+            },
+        )(),
+    )
+    args = type("Args", (), {"lang": None, "path": ".", "output": str(target)})()
+
+    with pytest.raises(UsageError) as excinfo:
+        plan_cmd.cmd_plan_output(args)
+
+    message = excinfo.value.message
+    assert "already exists" in message
+    assert "plan reset" not in message
+    assert "--output" in message
+    assert target.read_text(encoding="utf-8") == "keep me"
