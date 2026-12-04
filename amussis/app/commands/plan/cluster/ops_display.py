@@ -9,7 +9,7 @@ from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 
 from .steps import print_step
@@ -281,7 +281,7 @@ def _cmd_cluster_list(args: argparse.Namespace) -> None:
     sorted_clusters, min_pos_cache = _sorted_clusters_by_queue_pos(clusters, queue_order)
 
     if missing_steps:
-        from amussis.engine._plan.triage.stages.helpers import unenriched_clusters
+        from amussis.engine.plan_triage import unenriched_clusters
 
         gaps = unenriched_clusters(plan)
         if not gaps:

@@ -6,33 +6,33 @@ import argparse
 
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
-from amussis.engine._plan.triage.protection import (
+from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
     protected_review_issue_ids,
 )
 from amussis.state_io import utc_now
 
 from ..display.dashboard import print_reflect_result
-from amussis.engine._plan.triage.plan_state_access import require_readable_protection
+from amussis.engine.plan_triage import require_readable_protection
 from ..services import TriageServices, default_triage_services, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import (
+from amussis.engine.plan_triage import (
     cascade_clear_dispositions,
     cascade_clear_later_confirmations,
     has_triage_in_queue,
 )
-from amussis.engine._plan.triage.validation.backlog_decisions import (
+from amussis.engine.plan_triage import (
     BacklogDecision,
     parse_backlog_decisions,
     validate_backlog_decisions,
 )
-from amussis.engine._plan.triage.validation.reflect_accounting import (
+from amussis.engine.plan_triage import (
     ReflectDisposition,
     parse_reflect_dispositions,
 )
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from ..validation.stage_policy import auto_confirm_observe_if_attested
 from .flow_helpers import validate_stage_report_length
-from amussis.engine._plan.triage.stages.records import resolve_reusable_report
+from amussis.engine.plan_triage import resolve_reusable_report
 from .rendering import (
     _print_reflect_report_requirement,
     validate_and_report_reflect_accounting,
@@ -174,7 +174,7 @@ def _validate_reflect_submission(
             or "Reflect report must account for every open review issue exactly once."
         )
 
-    from amussis.engine._plan.triage.stages.evidence_parsing import (
+    from amussis.engine.plan_triage import (
         format_evidence_failures_for_display,
         validate_reflect_skip_evidence,
     )

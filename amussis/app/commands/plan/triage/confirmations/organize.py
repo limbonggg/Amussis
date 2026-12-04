@@ -10,7 +10,7 @@ from amussis.base.output.user_message import print_user_message
 from ..completion_flow import count_log_activity_since
 from ..display.dashboard import show_plan_summary
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     triage_coverage,
     triage_open_review_ids_from_state,
 )
@@ -36,7 +36,7 @@ def _require_enriched_clusters(plan: dict, state: dict | None = None) -> bool:
     The gap is in the plan state, not in the caller's argument, so it is a
     workflow gate (exit 3): enrich the clusters, then confirm again.
     """
-    from amussis.engine._plan.triage.stages.helpers import unenriched_clusters  # noqa: PLC0415
+    from amussis.engine.plan_triage import unenriched_clusters  # noqa: PLC0415
 
     gaps = unenriched_clusters(plan, state)
     if not gaps:
@@ -55,7 +55,7 @@ def _require_enriched_clusters(plan: dict, state: dict | None = None) -> bool:
 
 def _require_clustered_review_issues(plan: dict, state: dict) -> bool:
     """Refuse confirmation while any review issue has no action plan."""
-    from amussis.engine._plan.triage.stages.helpers import unclustered_review_issues  # noqa: PLC0415
+    from amussis.engine.plan_triage import unclustered_review_issues  # noqa: PLC0415
 
     unclustered = unclustered_review_issues(plan, state)
     if not unclustered:

@@ -2,8 +2,25 @@
 
 from __future__ import annotations
 
-import amussis.engine._plan.triage.validation.completion_decisions as _core
-from amussis.engine._plan.triage.validation.completion_decisions import CompletionReadiness
+from amussis.engine.plan_triage import (
+    CompletionReadiness,
+    completion_clusters_valid,
+    completion_strategy_valid,
+    confirm_existing_stages_valid,
+    confirm_note_valid,
+    confirm_strategy_valid,
+    confirmed_text_or_error,
+    evaluate_completion_readiness as _engine_completion_readiness,
+    find_all_trivial_clusters,
+    note_cites_new_issues_or_error,
+    require_prior_strategy_for_confirm,
+    required_completion_stages_valid,
+    resolve_completion_strategy,
+    resolve_confirm_existing_strategy,
+    resolve_strategy_input,
+    strategy_valid_or_error,
+    validate_cluster_dependency_cycles,
+)
 
 from ..display.dashboard import show_plan_summary
 from ..display.decisions import render_decision_message
@@ -21,7 +38,7 @@ def _resolve_strategy_input(
     meta: dict,
     has_only_additions: bool = False,
 ) -> str | None:
-    return _core._resolve_strategy_input(
+    return resolve_strategy_input(
         strategy,
         meta=meta,
         has_only_additions=has_only_additions,
@@ -34,7 +51,7 @@ def _strategy_valid_or_error(
     *,
     include_guidance: bool,
 ) -> bool:
-    return _core._strategy_valid_or_error(
+    return strategy_valid_or_error(
         strategy,
         include_guidance=include_guidance,
         emit=render_decision_message,
@@ -42,7 +59,7 @@ def _strategy_valid_or_error(
 
 
 def _completion_clusters_valid(plan: dict, state: dict | None = None) -> bool:
-    return _core._completion_clusters_valid(
+    return completion_clusters_valid(
         plan,
         state,
         emit=render_decision_message,
@@ -51,17 +68,17 @@ def _completion_clusters_valid(plan: dict, state: dict | None = None) -> bool:
 
 def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
     """Validate that the triage completion stages are present and confirmed."""
-    return _core._required_completion_stages_valid(stages)
+    return required_completion_stages_valid(stages)
 
 
 def _validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
     """Reject self-referential cluster dependencies."""
-    return _core._validate_cluster_dependency_cycles(clusters)
+    return validate_cluster_dependency_cycles(clusters)
 
 
 def _find_all_trivial_clusters(clusters: dict) -> list[str]:
     """Return manual clusters whose action steps are all marked trivial."""
-    return _core._find_all_trivial_clusters(clusters)
+    return find_all_trivial_clusters(clusters)
 
 
 def evaluate_completion_readiness(
@@ -71,7 +88,7 @@ def evaluate_completion_readiness(
     require_confirmed_stages: bool = False,
 ) -> CompletionReadiness:
     """Evaluate whether triage completion is ready from one owned boundary."""
-    return _core.evaluate_completion_readiness(
+    return _engine_completion_readiness(
         plan,
         state,
         require_confirmed_stages=require_confirmed_stages,
@@ -80,7 +97,7 @@ def evaluate_completion_readiness(
 
 
 def _resolve_completion_strategy(strategy: str | None, *, meta: dict) -> str | None:
-    return _core._resolve_completion_strategy(
+    return resolve_completion_strategy(
         strategy,
         meta=meta,
         emit=render_decision_message,
@@ -88,14 +105,14 @@ def _resolve_completion_strategy(strategy: str | None, *, meta: dict) -> str | N
 
 
 def _completion_strategy_valid(strategy: str) -> bool:
-    return _core._completion_strategy_valid(
+    return completion_strategy_valid(
         strategy,
         emit=render_decision_message,
     )
 
 
 def _require_prior_strategy_for_confirm(meta: dict) -> bool:
-    return _core._require_prior_strategy_for_confirm(
+    return require_prior_strategy_for_confirm(
         meta,
         emit=render_decision_message,
     )
@@ -104,7 +121,7 @@ def _require_prior_strategy_for_confirm(meta: dict) -> bool:
 def _confirm_existing_stages_valid(*, stages: dict, has_only_additions: bool, si) -> bool:
     from ..stages.rendering import _print_new_issues_since_last  # noqa: PLC0415
 
-    return _core._confirm_existing_stages_valid(
+    return confirm_existing_stages_valid(
         stages=stages,
         has_only_additions=has_only_additions,
         si=si,
@@ -114,7 +131,7 @@ def _confirm_existing_stages_valid(*, stages: dict, has_only_additions: bool, si
 
 
 def _confirm_note_valid(note: str | None) -> bool:
-    return _core._confirm_note_valid(
+    return confirm_note_valid(
         note,
         emit=render_decision_message,
     )
@@ -126,7 +143,7 @@ def _resolve_confirm_existing_strategy(
     has_only_additions: bool,
     meta: dict,
 ) -> str | None:
-    return _core._resolve_confirm_existing_strategy(
+    return resolve_confirm_existing_strategy(
         strategy,
         has_only_additions=has_only_additions,
         meta=meta,
@@ -135,7 +152,7 @@ def _resolve_confirm_existing_strategy(
 
 
 def _confirm_strategy_valid(strategy: str) -> bool:
-    return _core._confirm_strategy_valid(
+    return confirm_strategy_valid(
         strategy,
         emit=render_decision_message,
     )
@@ -144,7 +161,7 @@ def _confirm_strategy_valid(strategy: str) -> bool:
 def _confirmed_text_or_error(*, plan: dict, state: dict, confirmed: str | None) -> str | None:
     from ..confirmations.basic import MIN_ATTESTATION_LEN  # noqa: PLC0415
 
-    return _core._confirmed_text_or_error(
+    return confirmed_text_or_error(
         plan=plan,
         state=state,
         confirmed=confirmed,
@@ -155,7 +172,7 @@ def _confirmed_text_or_error(*, plan: dict, state: dict, confirmed: str | None) 
 
 
 def _note_cites_new_issues_or_error(note: str, si) -> bool:
-    return _core._note_cites_new_issues_or_error(
+    return note_cites_new_issues_or_error(
         note,
         si,
         emit=render_decision_message,

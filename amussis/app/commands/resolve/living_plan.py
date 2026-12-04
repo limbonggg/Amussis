@@ -13,15 +13,15 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import target_strict_for_state
 from amussis.base.exception_sets import CommandError, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
-from amussis.engine._state.schema import work_items_of
+from amussis.engine.plan_state import EXECUTION_STATUS_DONE
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import plan_lock
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
     current_lifecycle_phase,
     invalidate_postflight_scan,
 )
-from amussis.engine._plan.sync import live_planned_queue_empty, reconcile_plan
-from amussis.engine._state.progression import (
+from amussis.engine.plan_ops import live_planned_queue_empty, reconcile_plan
+from amussis.state_compat import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )

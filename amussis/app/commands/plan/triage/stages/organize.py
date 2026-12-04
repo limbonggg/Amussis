@@ -8,9 +8,9 @@ from amussis.base.output.terminal import colorize, safe_display
 
 from ..completion_flow import count_log_activity_since
 from ..display.dashboard import print_organize_result
-from amussis.engine._plan.triage.review_coverage import triage_open_review_ids_from_state
+from amussis.engine.plan_triage import triage_open_review_ids_from_state
 from ..services import TriageServices, default_triage_services, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
+from amussis.engine.plan_triage import has_triage_in_queue
 from ..validation.refusals import refuse_blocked, refuse_usage
 from ..validation.organize_rendering import (
     _clusters_enriched_or_error,
@@ -19,16 +19,16 @@ from ..validation.organize_rendering import (
     _unclustered_review_issues_or_error,
     _validate_organize_against_ledger_or_error,
 )
-from amussis.engine._plan.triage.validation.organize_policy import (
+from amussis.engine.plan_triage import (
     validate_backlog_promotions_executed,
 )
-from amussis.engine._plan.triage.stages.helpers import triage_scoped_plan
+from amussis.engine.plan_triage import triage_scoped_plan
 from ..validation.stage_policy import (
     ReflectAutoConfirmDeps,
     auto_confirm_reflect_for_organize,
     require_prerequisite,
 )
-from amussis.engine._plan.triage.stages.records import record_organize_stage
+from amussis.engine.plan_triage import record_organize_stage
 from amussis.base.coercions import coerce_mapping
 
 
@@ -139,7 +139,7 @@ def _validate_organize_submission(
 
     normalized_report = _organize_report_or_error(report)
 
-    from amussis.engine._plan.triage.stages.evidence_parsing import (
+    from amussis.engine.plan_triage import (
         format_evidence_failures_for_display,
         validate_report_references_clusters,
     )

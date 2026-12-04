@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-import amussis.engine._plan.triage.validation.completion_decisions as _core
+from amussis.engine.plan_triage import (
+    auto_confirm_enrich_for_complete,
+    auto_confirm_stage_for_complete,
+    first_missing_recorded_stage,
+    manual_cluster_names,
+    require_enrich_stage_for_complete,
+    require_organize_stage_for_complete,
+    require_sense_check_stage_for_complete,
+)
 
 from ..display.decisions import render_decision_message
 from .stage_policy import confirm_stage
 
 
 def _manual_cluster_names(plan: dict) -> list[str]:
-    return _core._manual_cluster_names(plan)
+    return manual_cluster_names(plan)
 
 
 def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
-    return _core._first_missing_recorded_stage(stages, through_stage=through_stage)
+    return first_missing_recorded_stage(stages, through_stage=through_stage)
 
 
 def _auto_confirm_stage_for_complete(
@@ -24,7 +32,7 @@ def _auto_confirm_stage_for_complete(
     attestation: str | None,
     save_plan_fn=None,
 ) -> bool:
-    return _core._auto_confirm_stage_for_complete(
+    return auto_confirm_stage_for_complete(
         plan=plan,
         stages=stages,
         stage=stage,
@@ -41,7 +49,7 @@ def _require_enrich_stage_for_complete(
     stages: dict,
     underspec: list[tuple[str, int, int]] | None = None,
 ) -> bool:
-    return _core._require_enrich_stage_for_complete(
+    return require_enrich_stage_for_complete(
         plan=plan,
         meta=meta,
         stages=stages,
@@ -58,7 +66,7 @@ def _auto_confirm_enrich_for_complete(
     save_plan_fn=None,
     underspec: list[tuple[str, int, int]] | None = None,
 ) -> bool:
-    return _core._auto_confirm_enrich_for_complete(
+    return auto_confirm_enrich_for_complete(
         plan=plan,
         stages=stages,
         attestation=attestation,
@@ -75,7 +83,7 @@ def _require_sense_check_stage_for_complete(
     meta: dict,
     stages: dict,
 ) -> bool:
-    return _core._require_sense_check_stage_for_complete(
+    return require_sense_check_stage_for_complete(
         plan=plan,
         meta=meta,
         stages=stages,
@@ -89,7 +97,7 @@ def _require_organize_stage_for_complete(
     meta: dict,
     stages: dict,
 ) -> bool:
-    return _core._require_organize_stage_for_complete(
+    return require_organize_stage_for_complete(
         plan=plan,
         meta=meta,
         stages=stages,

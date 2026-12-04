@@ -373,7 +373,7 @@ def test_facade_bypass_ratchet() -> None:
     assert facade_lint.main(["--check"]) == 0
 
 
-MAX_BASELINE_PAIRS = {"work_queue": 111, "plan": 231}
+MAX_BASELINE_PAIRS = {"work_queue": 104, "plan": 64, "state": 331, "scoring": 50}
 
 
 def test_facade_baseline_lives_beside_its_linter() -> None:

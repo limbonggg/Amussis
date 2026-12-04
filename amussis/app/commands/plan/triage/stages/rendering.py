@@ -5,8 +5,8 @@ from __future__ import annotations
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.output.terminal import colorize, safe_display
 
-from amussis.engine._plan.triage.review_coverage import manual_clusters_with_issues
-from amussis.engine._plan.triage.validation.reflect_accounting import (
+from amussis.engine.plan_triage import manual_clusters_with_issues
+from amussis.engine.plan_triage import (
     display_reflect_issue_tokens,
     validate_reflect_accounting,
 )

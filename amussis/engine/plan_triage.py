@@ -93,6 +93,124 @@ from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycl
 from amussis.engine._plan.sync.dimensions import current_unscored_ids
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults
 
+
+_LAZY_EXPORT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("amussis.engine._plan.triage.observe_batches", ("observe_dimension_breakdown",)),
+    (
+        "amussis.engine._plan.triage.plan_state_access",
+        ("ensure_execution_log", "ensure_triage_meta", "require_readable_protection"),
+    ),
+    (
+        "amussis.engine._plan.triage.review_coverage",
+        (
+            "clear_active_triage_issue_tracking",
+            "ensure_active_triage_issue_ids",
+            "has_open_review_issues",
+            "open_review_ids_from_state",
+            "sync_undispositioned_triage_meta",
+            "triage_open_review_ids_from_state",
+        ),
+    ),
+    (
+        "amussis.engine._plan.policy.subjective",
+        ("SubjectiveVisibility", "compute_subjective_visibility"),
+    ),
+    (
+        "amussis.engine._plan.triage.strategist_data",
+        ("StrategistInput", "collect_strategist_input"),
+    ),
+    (
+        "amussis.engine._plan.triage.stage_queue",
+        (
+            "STAGE_ORDER",
+            "cascade_clear_dispositions",
+            "cascade_clear_later_confirmations",
+            "has_triage_in_queue",
+            "inject_triage_stages",
+            "purge_triage_stage",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.stages.evidence_parsing",
+        (
+            "EvidenceFailure",
+            "ObserveAssessment",
+            "ObserveEvidence",
+            "format_evidence_failures",
+            "format_evidence_failures_for_display",
+            "parse_cluster_verdicts",
+            "parse_observe_evidence",
+            "resolve_short_hash_to_full_id",
+            "validate_observe_evidence",
+            "validate_reflect_skip_evidence",
+            "validate_report_has_file_paths",
+            "validate_report_references_clusters",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.stages.helpers",
+        (
+            "active_triage_issue_scope",
+            "scoped_manual_clusters_with_issues",
+            "triage_scoped_plan",
+            "unclustered_review_issues",
+            "unenriched_clusters",
+            "value_check_targets",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.stages.records",
+        (
+            "TriageStages",
+            "record_confirm_existing_completion",
+            "record_enrich_stage",
+            "record_observe_stage",
+            "record_organize_stage",
+            "record_sense_check_stage",
+            "record_strategize_stage",
+            "resolve_reusable_report",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.backlog_decisions",
+        ("BacklogDecision", "parse_backlog_decisions", "validate_backlog_decisions"),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.completion_decisions",
+        ("AutoConfirmStageRequest", "CompletionReadiness", "evaluate_completion_readiness"),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.decision_messages",
+        ("DecisionMessage",),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.enrich_quality",
+        ("EnrichQualityIssue", "EnrichQualityReport", "evaluate_enrich_quality"),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.organize_policy",
+        (
+            "validate_backlog_promotions_executed",
+            "validate_organize_against_dispositions",
+            "validate_organize_against_reflect_ledger",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.reflect_accounting",
+        (
+            "ReflectDisposition",
+            "display_reflect_issue_tokens",
+            "parse_reflect_dispositions",
+            "required_reflect_issue_tokens",
+            "validate_reflect_accounting",
+        ),
+    ),
+    (
+        "amussis.engine._plan.triage.validation.stage_decisions",
+        ("require_prerequisite",),
+    ),
+)
+
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     name: (module, name)
     for module, names in _LAZY_EXPORT_GROUPS

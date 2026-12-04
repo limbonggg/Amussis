@@ -11,7 +11,7 @@ from ..diagnostics import Diagnostic
 
 from amussis.base.coercions import coerce_mapping
 
-from amussis.engine._plan.triage.stage_queue import purge_triage_stage
+from amussis.engine.plan_triage import purge_triage_stage
 from ..validation.refusals import refuse_blocked, refuse_usage
 
 _STAGE_LABELS = {

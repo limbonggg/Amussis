@@ -8,14 +8,14 @@ from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.user_message import print_user_message
 
 from ..services import TriageServices, default_triage_services
-from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope, scoped_manual_clusters_with_issues
-from amussis.engine._plan.triage.validation.enrich_quality import (
+from amussis.engine.plan_triage import active_triage_issue_scope, scoped_manual_clusters_with_issues
+from amussis.engine.plan_triage import (
     EnrichQualityIssue as _ConfirmationCheckIssue,
 )
-from amussis.engine._plan.triage.validation.enrich_quality import (
+from amussis.engine.plan_triage import (
     EnrichQualityReport as _ConfirmationCheckReport,
 )
-from amussis.engine._plan.triage.validation.enrich_quality import (
+from amussis.engine.plan_triage import (
     evaluate_enrich_quality,
 )
 from .basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic

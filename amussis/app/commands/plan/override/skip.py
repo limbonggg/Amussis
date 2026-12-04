@@ -28,12 +28,12 @@ from amussis.base.exception_sets import (
 )
 from amussis.base.output.terminal import colorize
 from amussis.base.output.user_message import print_user_message
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.state_io import StateModel
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
 )
-from amussis.engine._plan.sync import reconcile_plan
+from amussis.engine.plan_ops import reconcile_plan
 from amussis.engine.plan_ops import (
     SKIP_KIND_LABELS,
     append_log_entry,

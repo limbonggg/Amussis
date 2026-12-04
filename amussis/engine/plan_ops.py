@@ -65,6 +65,7 @@ from amussis.engine._plan.step_parser import (
 
 
 if TYPE_CHECKING:
+    from amussis.engine._plan.promoted_ids import add_promoted_ids
     from amussis.engine._plan.scan_issue_reconcile import (
         active_false_positive_skip_ids,
         reconcile_plan_after_scan,
@@ -74,9 +75,19 @@ if TYPE_CHECKING:
         live_planned_queue_empty,
         reconcile_plan,
     )
+    from amussis.engine._plan.sync.review_import import (
+        ReviewImportSyncResult,
+        sync_plan_after_review_import,
+    )
+    from amussis.engine._plan.sync.triage import compute_new_issue_ids
     from amussis.engine._plan.sync.workflow import (
         clear_create_plan_sentinel,
         clear_score_communicated_sentinel,
+    )
+    from amussis.engine._plan.sync.workflow_gates import (
+        import_scores_meta_matches,
+        pending_import_scores_meta,
+        sync_import_scores_needed,
     )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -102,6 +113,34 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "amussis.engine._plan.sync.workflow",
         "clear_score_communicated_sentinel",
     ),
+    "ReviewImportSyncResult": (
+        "amussis.engine._plan.sync.review_import",
+        "ReviewImportSyncResult",
+    ),
+    "sync_plan_after_review_import": (
+        "amussis.engine._plan.sync.review_import",
+        "sync_plan_after_review_import",
+    ),
+    "compute_new_issue_ids": (
+        "amussis.engine._plan.sync.triage",
+        "compute_new_issue_ids",
+    ),
+    "import_scores_meta_matches": (
+        "amussis.engine._plan.sync.workflow_gates",
+        "import_scores_meta_matches",
+    ),
+    "pending_import_scores_meta": (
+        "amussis.engine._plan.sync.workflow_gates",
+        "pending_import_scores_meta",
+    ),
+    "sync_import_scores_needed": (
+        "amussis.engine._plan.sync.workflow_gates",
+        "sync_import_scores_needed",
+    ),
+    "add_promoted_ids": (
+        "amussis.engine._plan.promoted_ids",
+        "add_promoted_ids",
+    ),
 }
 
 
@@ -119,9 +158,7 @@ def __getattr__(name: str) -> object:
     if target is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module_name, attr = target
-    value = getattr(import_module(module_name), attr)
-    globals()[name] = value
-    return value
+    return getattr(import_module(module_name), attr)
 
 
 def refresh_generated_description(description: str, count: int) -> str:
@@ -140,11 +177,14 @@ def refresh_generated_description(description: str, count: int) -> str:
 
 
 __all__ = [
+    "LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT",
     "ReconcileResult",
+    "ReviewImportSyncResult",
     "SKIP_KIND_LABELS",
     "SKIP_KIND_SECTION_LABELS",
     "USER_SKIP_KINDS",
     "active_false_positive_skip_ids",
+    "add_promoted_ids",
     "add_to_cluster",
     "annotate_issue",
     "annotation_counts",
@@ -155,6 +195,7 @@ __all__ = [
     "clear_create_plan_sentinel",
     "clear_focus",
     "clear_score_communicated_sentinel",
+    "compute_new_issue_ids",
     "create_cluster",
     "current_lifecycle_phase",
     "delete_cluster",
@@ -163,13 +204,18 @@ __all__ = [
     "get_issue_description",
     "get_issue_note",
     "get_issue_override",
+    "has_live_triaged_execution_board",
+    "import_scores_meta_matches",
+    "invalidate_postflight_scan",
     "live_planned_queue_empty",
     "mark_postflight_scan_completed",
+    "mark_subjective_review_completed",
     "merge_clusters",
     "move_cluster",
     "move_items",
     "normalize_step",
     "parse_steps_file",
+    "pending_import_scores_meta",
     "purge_ids",
     "reconcile_plan",
     "reconcile_plan_after_scan",
@@ -185,5 +231,7 @@ __all__ = [
     "skip_kind_requires_note",
     "skip_kind_state_status",
     "step_summary",
+    "sync_import_scores_needed",
+    "sync_plan_after_review_import",
     "unskip_items",
 ]

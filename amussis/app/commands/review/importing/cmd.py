@@ -24,13 +24,13 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._plan.constants import WORKFLOW_IMPORT_SCORES_ID
-from amussis.engine._plan.persistence import (
+from amussis.engine.plan_state import WORKFLOW_IMPORT_SCORES_ID
+from amussis.engine.plan_state import (
     has_living_plan,
     load_plan,
     plan_path_for_state,
 )
-from amussis.engine._plan.sync.workflow_gates import (
+from amussis.engine.plan_ops import (
     import_scores_meta_matches,
     pending_import_scores_meta,
 )
@@ -39,8 +39,8 @@ from amussis.engine.plan_triage import (
     protection_refusal_detail,
     require_protected_review_issue_ids,
 )
-from amussis.engine._state.persistence import load_state, mutate_state
-from amussis.engine._state.schema import utc_now, work_items_of
+from amussis.state_io import load_state, mutate_state
+from amussis.state_io import utc_now, work_items_of
 from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,

@@ -10,8 +10,8 @@ from pathlib import Path
 from amussis.base.output.terminal import colorize, safe_display
 from ..validation.refusals import refuse_blocked, refuse_usage
 
-from amussis.engine._plan.triage.stages.records import record_sense_check_stage, resolve_reusable_report
-from amussis.engine._plan.triage.stages.helpers import (
+from amussis.engine.plan_triage import record_sense_check_stage, resolve_reusable_report
+from amussis.engine.plan_triage import (
     active_triage_issue_scope,
     scoped_manual_clusters_with_issues,
     value_check_targets,
@@ -23,9 +23,9 @@ from amussis.engine.plan_triage import (
     steps_without_effort,
     underspecified_steps,
 )
-from amussis.engine._plan.triage.validation.enrich_quality import evaluate_enrich_quality
-from amussis.engine._plan.triage.review_coverage import open_review_ids_from_state
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
+from amussis.engine.plan_triage import evaluate_enrich_quality
+from amussis.engine.plan_triage import open_review_ids_from_state
+from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback
 from ..services import TriageServices, default_triage_services, plan_lock_scope
 from .enrich import ColorizeFn
@@ -116,7 +116,7 @@ def _sense_check_evidence_failures(
     plan: dict,
     state: dict,
 ) -> tuple[list[object], list[object]]:
-    from amussis.engine._plan.triage.stages.evidence_parsing import (
+    from amussis.engine.plan_triage import (
         validate_report_has_file_paths,
         validate_report_references_clusters,
     )
@@ -145,7 +145,7 @@ def _print_evidence_failures(
     colorize_fn: ColorizeFn,
     style: str,
 ) -> None:
-    from amussis.engine._plan.triage.stages.evidence_parsing import format_evidence_failures_for_display
+    from amussis.engine.plan_triage import format_evidence_failures_for_display
 
     if not failures:
         return
@@ -193,7 +193,7 @@ def run_stage_sense_check(
 
     blocking_ev, advisory_ev = _sense_check_evidence_failures(report, plan=plan, state=state)
     if blocking_ev:
-        from amussis.engine._plan.triage.stages.evidence_parsing import (
+        from amussis.engine.plan_triage import (
             format_evidence_failures_for_display,
         )
 

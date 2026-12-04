@@ -9,22 +9,20 @@ from typing import Literal
 from amussis.engine.plan_state import PlanModel
 from amussis.engine.plan_triage import (
     TRIAGE_STAGE_IDS,
-    TriageStartDecision,
-    decide_triage_start,
-)
-from amussis.engine._plan.policy.subjective import (
     SubjectiveVisibility,
+    TriageStartDecision,
     compute_subjective_visibility,
+    decide_triage_start,
 )
 from amussis.base.output.terminal import colorize
 from amussis.state_io import StateModel
 from amussis.base.coercions import coerce_mapping
 
-from amussis.engine._plan.triage.plan_state_access import ensure_triage_meta
-from amussis.engine._plan.triage.review_coverage import ensure_active_triage_issue_ids
+from amussis.engine.plan_triage import ensure_triage_meta
+from amussis.engine.plan_triage import ensure_active_triage_issue_ids
 from .confirmations.basic import MIN_ATTESTATION_LEN
 from .services import TriageServices
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue, inject_triage_stages
+from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 
 TriageStartStatus = Literal["started", "blocked", "already_active"]
 

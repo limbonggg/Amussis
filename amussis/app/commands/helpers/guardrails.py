@@ -11,8 +11,8 @@ from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, PlanGateBlockedError
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
-from amussis.engine._state.schema import work_items_of
+from amussis.engine.plan_triage import has_objective_backlog, is_mid_cycle
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 from amussis.engine.plan_triage import (
     TriageSnapshot,

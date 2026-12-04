@@ -326,7 +326,7 @@ def build_sense_check_value_prompt(
     cli_command: str = "amussis",
 ) -> str:
     """Build a value-check prompt for the YAGNI/KISS pass as sense-check's 3rd subagent."""
-    from amussis.engine._plan.triage.stages.helpers import value_check_targets
+    from amussis.engine.plan_triage import value_check_targets
 
     targets = value_check_targets(plan, state)
     clusters = {name: c for name, c in coerce_mapping(plan.get("clusters")).items() if not c.get("auto")}

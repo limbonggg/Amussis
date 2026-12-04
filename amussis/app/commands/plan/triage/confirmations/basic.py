@@ -8,13 +8,13 @@ from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.user_message import print_user_message
 from ..diagnostics import Diagnostic
-from amussis.engine._plan.triage.protection import (
+from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
 )
 
-from amussis.engine._plan.triage.plan_state_access import require_readable_protection
+from amussis.engine.plan_triage import require_readable_protection
 from ..services import TriageServices, default_triage_services
-from amussis.engine._plan.triage.stages.records import TriageStages
+from amussis.engine.plan_triage import TriageStages
 from .shared import (
     StageConfirmationRequest,
     ensure_stage_is_confirmable,

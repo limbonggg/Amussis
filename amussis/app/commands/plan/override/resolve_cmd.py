@@ -18,7 +18,7 @@ from amussis.base.exception_sets import (
     PLAN_LOAD_EXCEPTIONS,
     PlanGateBlockedError,
 )
-from amussis.engine._plan.constants import STRATEGY_PREFIX
+from amussis.engine.plan_state import STRATEGY_PREFIX
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 

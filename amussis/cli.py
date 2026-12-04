@@ -45,8 +45,8 @@ from amussis.base.output.terminal import colorize
 from amussis.base.registry import detector_names, on_detector_registered
 from amussis.base.runtime_state import runtime_scope
 from amussis.base.tooling import tool_hash_memo_scope
-from amussis.engine._plan.persistence import plan_path_for_state
-from amussis.engine._state.persistence import resolve_state_path, state_dir_anchor
+from amussis.engine.plan_state import plan_path_for_state
+from amussis.state_io import resolve_state_path, state_dir_anchor
 from amussis.state_io import load_state
 
 logger = logging.getLogger(__name__)

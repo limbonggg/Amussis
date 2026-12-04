@@ -1,6 +1,6 @@
 """Stage record/render/evidence helpers for triage workflows."""
 
-from amussis.engine._plan.triage.stages.evidence_parsing import (
+from amussis.engine.plan_triage import (
     EvidenceFailure,
     ObserveAssessment,
     ObserveEvidence,
@@ -12,11 +12,11 @@ from amussis.engine._plan.triage.stages.evidence_parsing import (
     validate_report_has_file_paths,
     validate_report_references_clusters,
 )
-from amussis.engine._plan.triage.stages.helpers import (
+from amussis.engine.plan_triage import (
     unclustered_review_issues,
     unenriched_clusters,
 )
-from amussis.engine._plan.triage.stages.records import (
+from amussis.engine.plan_triage import (
     record_confirm_existing_completion,
     record_enrich_stage,
     record_observe_stage,

@@ -12,14 +12,14 @@ from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.user_message import print_user_message
 
 from ..completion_flow import apply_completion
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     manual_clusters_with_issues,
     sync_undispositioned_triage_meta,
     triage_coverage,
     triage_open_review_ids_from_state,
 )
 from ..services import TriageServices, default_triage_services, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
+from amussis.engine.plan_triage import has_triage_in_queue
 from ..validation.completion_policy import (
     _completion_strategy_valid,
     _confirm_existing_stages_valid,
@@ -45,8 +45,8 @@ from ..validation.refusals import (
     refuse_usage,
 )
 from amussis.engine.plan_triage import underspecified_steps
-from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope, triage_scoped_plan
-from amussis.engine._plan.triage.stages.records import record_confirm_existing_completion
+from amussis.engine.plan_triage import active_triage_issue_scope, triage_scoped_plan
+from amussis.engine.plan_triage import record_confirm_existing_completion
 from .rendering import _print_complete_summary
 from amussis.base.coercions import coerce_mapping
 

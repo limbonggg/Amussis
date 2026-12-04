@@ -15,7 +15,7 @@ from .organize import confirm_organize
 from .strategize import confirm_strategize
 from amussis.base.coercions import coerce_mapping
 
-from amussis.engine._plan.triage.plan_state_access import ensure_triage_meta
+from amussis.engine.plan_triage import ensure_triage_meta
 from ..services import TriageServices, default_triage_services, plan_lock_scope
 
 

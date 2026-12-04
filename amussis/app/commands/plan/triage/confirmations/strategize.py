@@ -19,7 +19,7 @@ from .shared import (
 )
 from ..validation.refusals import refuse_blocked
 from ..services import TriageServices, default_triage_services
-from amussis.engine._plan.triage.stages.records import TriageStages
+from amussis.engine.plan_triage import TriageStages
 from amussis.base.coercions import coerce_mapping
 from ..diagnostics import Diagnostic
 

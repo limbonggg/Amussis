@@ -11,7 +11,7 @@ from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import (
     load_plan,
     plan_lock,
@@ -21,7 +21,7 @@ from amussis.engine.plan_ops import (
     append_log_entry,
     move_items,
 )
-from amussis.engine._plan.promoted_ids import add_promoted_ids
+from amussis.engine.plan_ops import add_promoted_ids
 
 _ACTIONABLE_PROMOTE_STATUSES = {"open", "deferred", "triaged_out"}
 

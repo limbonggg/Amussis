@@ -13,12 +13,12 @@ from __future__ import annotations
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import safe_display
 
-from amussis.engine._plan.triage.review_coverage import manual_clusters_with_issues
-from amussis.engine._plan.triage.stages.helpers import (
+from amussis.engine.plan_triage import manual_clusters_with_issues
+from amussis.engine.plan_triage import (
     unclustered_review_issues,
     unenriched_clusters,
 )
-from amussis.engine._plan.triage.validation.organize_policy import (
+from amussis.engine.plan_triage import (
     validate_organize_against_dispositions,
     validate_organize_against_reflect_ledger,
 )

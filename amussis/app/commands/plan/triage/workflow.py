@@ -13,11 +13,11 @@ from amussis.engine.plan_triage import TRIAGE_CMD_STRATEGIZE
 from .confirmations.router import cmd_confirm_stage
 from .display.dashboard import cmd_triage_dashboard
 from .lifecycle import ensure_triage_started
-from amussis.engine._plan.triage.review_coverage import ensure_active_triage_issue_ids
+from amussis.engine.plan_triage import ensure_active_triage_issue_ids
 from .prompts.stage_prompts import cmd_stage_prompt
 from .prompts.stage_prompts_validation import render_validation_requirements
 from .services import TriageServices, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue, inject_triage_stages
+from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 from .stages.completion import cmd_confirm_existing, cmd_triage_complete
 from .stages.commands import run_stage_command
 from amussis.base.coercions import coerce_mapping

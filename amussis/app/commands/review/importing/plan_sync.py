@@ -17,35 +17,35 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._plan.persistence import (
+from amussis.engine.plan_ops import append_log_entry
+from amussis.engine.plan_state import (
     has_living_plan,
     load_plan,
     plan_path_for_state,
     save_plan,
 )
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_state import plan_lock
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
     current_lifecycle_phase,
     mark_subjective_review_completed,
 )
-from amussis.engine._plan.sync import (
+from amussis.engine.plan_ops import (
     ReconcileResult,
     live_planned_queue_empty,
     reconcile_plan,
 )
-from amussis.engine._plan.sync.review_import import (
+from amussis.engine.plan_ops import (
     ReviewImportSyncResult,
     sync_plan_after_review_import,
 )
 from amussis.engine.plan_ops import refresh_generated_description
-from amussis.engine._plan.sync.workflow import (
+from amussis.engine.plan_ops import (
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
 )
-from amussis.engine._plan.sync.workflow_gates import sync_import_scores_needed
-from amussis.engine._state.progression import (
+from amussis.engine.plan_ops import sync_import_scores_needed
+from amussis.state_compat import (
     execution_log_ids_since,
     extract_review_payload_detail,
     append_progression_event,

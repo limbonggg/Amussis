@@ -10,7 +10,7 @@ from amussis.base.output.user_message import print_user_message
 from amussis.engine.plan_triage import build_triage_snapshot
 
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     triage_coverage,
 )
 from ..services import TriageServices, default_triage_services

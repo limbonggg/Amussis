@@ -14,9 +14,9 @@ from amussis.engine.plan_triage import (
     triage_stage_prompt_command,
 )
 
-from amussis.engine._plan.triage.review_coverage import manual_clusters_with_issues
-from amussis.engine._plan.triage.stages.helpers import unenriched_clusters
-from amussis.engine._plan.triage.stage_queue import STAGE_ORDER
+from amussis.engine.plan_triage import manual_clusters_with_issues
+from amussis.engine.plan_triage import unenriched_clusters
+from amussis.engine.plan_triage import STAGE_ORDER
 
 
 def print_stage_progress(stages: dict, plan: dict | None = None) -> None:

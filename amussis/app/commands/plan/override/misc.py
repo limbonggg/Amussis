@@ -13,11 +13,11 @@ from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
 )
-from amussis.engine._plan.sync import reconcile_plan
-from amussis.engine._plan.triage.protection import (
+from amussis.engine.plan_ops import reconcile_plan
+from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
 )
 from amussis.engine.plan_triage import (
@@ -25,8 +25,8 @@ from amussis.engine.plan_triage import (
     protection_refusal_detail,
     require_protected_review_issue_ids,
 )
-from amussis.engine._state.issue_semantics import is_review_finding
-from amussis.engine._state.resolution import resolve_issues
+from amussis.state_compat import is_review_finding
+from amussis.state_compat import resolve_issues
 from amussis.engine.work_queue import update_investigation
 from amussis.engine.plan_ops import (
     annotate_issue,

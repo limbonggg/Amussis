@@ -24,19 +24,19 @@ from amussis.base.prompt_text import (
     render_untrusted_data_notice,
     single_line,
 )
-from amussis.engine._plan.triage.strategist_data import collect_strategist_input
-from amussis.engine._state.progression import load_progression
+from amussis.engine.plan_triage import collect_strategist_input
+from amussis.state_compat import load_progression
 from amussis.engine.plan_triage import (
     TriageInput,
     build_triage_prompt,
 )
 
 from amussis.app.commands.plan.triage.services import TriageServices, default_triage_services
-from amussis.engine._plan.triage.stages.helpers import (
+from amussis.engine.plan_triage import (
     active_triage_issue_scope,
     scoped_manual_clusters_with_issues,
 )
-from amussis.engine._plan.triage.validation.reflect_accounting import required_reflect_issue_tokens
+from amussis.engine.plan_triage import required_reflect_issue_tokens
 from .stage_prompts_instruction_blocks import _STAGE_INSTRUCTIONS
 from .stage_prompts_instruction_shared import (
     _STAGES,

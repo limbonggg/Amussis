@@ -9,20 +9,20 @@ from typing import Any
 
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_state import (
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_SCORE_CHECKPOINT_ID,
     is_synthetic_id,
 )
-from amussis.engine._plan.operations.queue import remove_queue_entries
-from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import remove_queue_entries
+from amussis.engine.plan_state import triage_review_issue_snapshot_hash
+from amussis.engine.plan_ops import (
     current_lifecycle_phase,
     has_live_triaged_execution_board,
     mark_postflight_scan_completed,
 )
-from amussis.engine._plan.sync import reconcile_plan
-from amussis.engine._state.progression import (
+from amussis.engine.plan_ops import reconcile_plan
+from amussis.state_compat import (
     append_progression_event,
     build_triage_complete_event,
 )
@@ -31,9 +31,9 @@ from amussis.engine.plan_state import Cluster, PlanModel
 from amussis.engine.plan_triage import TRIAGE_IDS
 from amussis.state_io import StateModel, utc_now
 
-from amussis.engine._plan.triage.plan_state_access import ensure_execution_log, ensure_triage_meta
+from amussis.engine.plan_triage import ensure_execution_log, ensure_triage_meta
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     clear_active_triage_issue_tracking,
     coverage_open_ids,
     triage_coverage,

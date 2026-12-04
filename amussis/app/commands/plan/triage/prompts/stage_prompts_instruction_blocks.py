@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.policy.execution_constraints import render_constraints
+from amussis.engine.plan_state import render_constraints
 
 from .stage_prompts_instruction_shared import (
     PromptMode,

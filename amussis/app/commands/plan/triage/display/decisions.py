@@ -8,7 +8,7 @@ how it looks.  A core therefore hands the application a
 from __future__ import annotations
 
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.triage.validation.decision_messages import DecisionMessage
+from amussis.engine.plan_triage import DecisionMessage
 
 
 def render_decision_message(message: DecisionMessage) -> None:

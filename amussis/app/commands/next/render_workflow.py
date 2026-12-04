@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import safe_display
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_state import (
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_DEFERRED_DISPOSITION_ID,

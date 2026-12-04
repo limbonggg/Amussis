@@ -11,17 +11,17 @@ from typing import NamedTuple
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_display
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
-from amussis.engine._plan.triage.strategist_data import collect_strategist_input
-from amussis.engine._state.persistence import mutate_state_and_plan
-from amussis.engine._state.progression import append_progression_event, load_progression
-from amussis.engine._state.schema import utc_now
+from amussis.engine.plan_triage import collect_strategist_input
+from amussis.state_io import mutate_state_and_plan
+from amussis.state_compat import append_progression_event, load_progression
+from amussis.state_io import utc_now
 from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 
 from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
 from ..services import TriageServices, default_triage_services, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import has_triage_in_queue, inject_triage_stages
+from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 from ..display.primitives import print_cascade_clear_feedback
-from amussis.engine._plan.triage.stages.records import record_strategize_stage, resolve_reusable_report
+from amussis.engine.plan_triage import record_strategize_stage, resolve_reusable_report
 from amussis.base.coercions import coerce_mapping
 
 _logger = logging.getLogger(__name__)
@@ -215,7 +215,7 @@ def _create_strategic_work_items(
     if new_ids:
         non_strategy = [fid for fid in queue_order if not fid.startswith("strategy::")]
         queue_order[:] = new_ids + non_strategy
-        from amussis.engine._plan.constants import normalize_queue_workflow_and_triage_prefix
+        from amussis.engine.plan_state import normalize_queue_workflow_and_triage_prefix
         normalize_queue_workflow_and_triage_prefix(queue_order)
     return created
 

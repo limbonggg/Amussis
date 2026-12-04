@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     triage_coverage,
 )
 from amussis.base.output.terminal import colorize, safe_display

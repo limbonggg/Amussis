@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from amussis.base.prompt_text import single_line
-from amussis.engine._plan.triage.strategist_data import StrategistInput
+from amussis.engine.plan_triage import StrategistInput
 
 
 def _json_block(payload: object) -> str:

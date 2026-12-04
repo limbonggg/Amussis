@@ -19,12 +19,12 @@ from amussis.engine.plan_triage import collect_triage_input, detect_recurring_pa
 from amussis.state_io import utc_now
 
 from ..confirmations.basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
-from amussis.engine._plan.triage.observe_batches import observe_dimension_breakdown
-import amussis.engine._plan.triage.validation.stage_decisions as stage_decisions
-from amussis.engine._plan.triage.validation.completion_decisions import (
+from amussis.engine.plan_triage import observe_dimension_breakdown
+from amussis.engine.plan_triage import (
     AutoConfirmStageRequest,
+    require_prerequisite as _engine_require_prerequisite,
 )
-from amussis.engine._plan.triage.validation.decision_messages import DecisionMessage
+from amussis.engine.plan_triage import DecisionMessage
 from ..stages.rendering import validate_and_report_reflect_accounting
 from amussis.base.coercions import coerce_mapping
 from .refusals import captured_stdout, refuse_blocked, refuse_usage, refusal_from_lines
@@ -54,7 +54,7 @@ def require_prerequisite(
     them keeps the refusal on the exception, where the CLI puts it on stderr.
     """
     emitted: list[DecisionMessage] = []
-    ok = stage_decisions.require_prerequisite(
+    ok = _engine_require_prerequisite(
         stages,
         flow=flow,
         messages=messages,

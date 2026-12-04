@@ -12,25 +12,25 @@ from amussis import state as state_mod
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     has_open_review_issues,
 )
-from amussis.engine._plan.triage.stage_queue import (
+from amussis.engine.plan_triage import (
     has_triage_in_queue,
     inject_triage_stages,
 )
 from amussis.base.config import target_strict_for_state
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_state import (
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_SCORE_CHECKPOINT_ID,
 )
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine.plan_ops import (
     current_lifecycle_phase,
 )
-from amussis.engine._plan.sync import live_planned_queue_empty, reconcile_plan
-from amussis.engine._state.progression import (
+from amussis.engine.plan_ops import live_planned_queue_empty, reconcile_plan
+from amussis.state_compat import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )

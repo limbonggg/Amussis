@@ -16,10 +16,10 @@ from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.exception_sets import ScanQueueBlockedError, UsageError
 from amussis.base.config import load_config
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
-from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
-from amussis.engine._plan.sync.pipeline import live_planned_queue_empty
-from amussis.engine._state.progression import (
+from amussis.engine.plan_state import WORKFLOW_RUN_SCAN_ID
+from amussis.engine.plan_ops import current_lifecycle_phase
+from amussis.engine.plan_ops import live_planned_queue_empty
+from amussis.state_compat import (
     append_progression_event,
     build_scan_preflight_event,
 )

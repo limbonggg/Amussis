@@ -18,7 +18,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, print_table, safe_display
-from amussis.engine._plan.sync.triage import compute_new_issue_ids
+from amussis.engine.plan_ops import compute_new_issue_ids
 from amussis.engine._work_queue.core import (
     QueueBuildOptions,
 )

@@ -7,8 +7,8 @@ from collections import defaultdict
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_block, safe_display
-from amussis.engine._plan.constants import is_synthetic_id
-from amussis.engine._state.schema import work_items_of
+from amussis.engine.plan_state import is_synthetic_id
+from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     TRIAGE_CMD_CLUSTER_ADD,
     TRIAGE_CMD_CLUSTER_CREATE,
@@ -25,13 +25,13 @@ from amussis.engine.plan_triage import (
 )
 
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine.plan_triage import (
     find_cluster_for,
     manual_clusters_with_issues,
     triage_coverage,
     triage_open_review_ids_from_state,
 )
-from amussis.engine._plan.triage.stages.helpers import unenriched_clusters
+from amussis.engine.plan_triage import unenriched_clusters
 from .primitives import print_stage_progress
 
 

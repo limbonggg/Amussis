@@ -6,17 +6,17 @@ import argparse
 
 from amussis.base.output.terminal import colorize
 from amussis.base.output.user_message import print_user_message
-from amussis.engine._plan.triage.protection import (
+from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
     protected_review_issue_ids,
 )
 from amussis.base.coercions import coerce_mapping
 
 from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
-from amussis.engine._plan.triage.observe_batches import observe_dimension_breakdown
-from amussis.engine._plan.triage.plan_state_access import ensure_triage_meta, require_readable_protection
+from amussis.engine.plan_triage import observe_dimension_breakdown
+from amussis.engine.plan_triage import ensure_triage_meta, require_readable_protection
 from ..services import TriageServices, default_triage_services, plan_lock_scope
-from amussis.engine._plan.triage.stage_queue import (
+from amussis.engine.plan_triage import (
     cascade_clear_dispositions,
     has_triage_in_queue,
     inject_triage_stages,
@@ -24,7 +24,7 @@ from amussis.engine._plan.triage.stage_queue import (
 from ..display.primitives import print_cascade_clear_feedback
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from .flow_helpers import validate_stage_report_length
-from amussis.engine._plan.triage.stages.records import record_observe_stage, resolve_reusable_report
+from amussis.engine.plan_triage import record_observe_stage, resolve_reusable_report
 from .rendering import _print_observe_report_requirement
 
 
@@ -130,7 +130,7 @@ def _observe_stage_locked(
     if not length_ok:
         raise refuse_usage(short_report or "Report too short for the issue volume.")
 
-    from amussis.engine._plan.triage.stages.evidence_parsing import (
+    from amussis.engine.plan_triage import (
         format_evidence_failures_for_display,
         parse_cluster_verdicts,
         parse_observe_evidence,

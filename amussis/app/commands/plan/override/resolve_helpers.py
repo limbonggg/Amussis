@@ -11,11 +11,11 @@ from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_state import (
     STRATEGY_PREFIX,
     is_synthetic_id,
 )
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,

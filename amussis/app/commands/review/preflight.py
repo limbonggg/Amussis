@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.query import load_query_result
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
-from amussis.engine._plan.refresh_lifecycle import LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
+from amussis.engine.plan_ops import LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.review_scope import (
     normalize_dimension_key as _normalize_dimension_key,

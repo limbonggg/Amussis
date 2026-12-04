@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import (
+    STRATEGY_PREFIX,
     SUBJECTIVE_PREFIX,
     WORKFLOW_COMMUNICATE_SCORE_ID,
+    WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
+    WORKFLOW_IMPORT_SCORES_ID,
     WORKFLOW_RUN_SCAN_ID,
+    WORKFLOW_SCORE_CHECKPOINT_ID,
     is_synthetic_id,
+    normalize_queue_workflow_and_triage_prefix,
 )
 from amussis.engine._plan.commit_tracking import (
     add_uncommitted_issues,
@@ -64,6 +72,44 @@ from amussis.engine._plan.schema import (
     validate_plan,
 )
 
+if TYPE_CHECKING:
+    from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
+    from amussis.engine._plan.policy.execution_constraints import render_constraints
+    from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "EXECUTION_STATUS_DONE": (
+        "amussis.engine._plan.cluster_semantics",
+        "EXECUTION_STATUS_DONE",
+    ),
+    "render_constraints": (
+        "amussis.engine._plan.policy.execution_constraints",
+        "render_constraints",
+    ),
+    "triage_review_issue_snapshot_hash": (
+        "amussis.engine._plan.policy.stale",
+        "triage_review_issue_snapshot_hash",
+    ),
+}
+
+
+def __getattr__(name: str) -> object:
+    """Lazily re-export policy/cluster names that must not load eagerly (PEP 562).
+
+    ``policy.stale`` reaches ``_work_queue`` modules that reach back into the
+    plan packages, so an eager re-export here can close a loop while this
+    facade is only partially initialized.  The lookup deliberately does NOT
+    cache: monkeypatch seams target the engine module that owns the function,
+    and a cached re-export would freeze the pre-patch object.  Same pattern as
+    ``plan_ops``/``plan_triage``.
+    """
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = target
+    return getattr(import_module(module_name), attr)
+
+
 __all__ = [
     "ActionStep",
     "Cluster",
@@ -79,12 +125,17 @@ __all__ = [
     "PlanModel",
     "SkipEntry",
     "SUBJECTIVE_PREFIX",
+    "STRATEGY_PREFIX",
     "SupersededEntry",
     "VALID_EPIC_DIRECTIONS",
     "VALID_SKIP_KINDS",
+    "EXECUTION_STATUS_DONE",
     "WORKFLOW_COMMUNICATE_SCORE_ID",
+    "WORKFLOW_CREATE_PLAN_ID",
     "WORKFLOW_DEFERRED_DISPOSITION_ID",
+    "WORKFLOW_IMPORT_SCORES_ID",
     "WORKFLOW_RUN_SCAN_ID",
+    "WORKFLOW_SCORE_CHECKPOINT_ID",
     "add_rule",
     "add_uncommitted_issues",
     "cluster_issue_ids",
@@ -104,16 +155,19 @@ __all__ = [
     "load_policy_result",
     "live_planned_queue_ids",
     "mutate_plan",
+    "normalize_queue_workflow_and_triage_prefix",
     "plan_lock",
     "plan_path_for_state",
     "purge_uncommitted_ids",
     "record_commit",
     "remove_rule",
+    "render_constraints",
     "render_policy_block",
     "resolve_plan_load_status",
     "save_plan",
     "save_policy",
     "suggest_commit_message",
     "triage_clusters",
+    "triage_review_issue_snapshot_hash",
     "validate_plan",
 ]
