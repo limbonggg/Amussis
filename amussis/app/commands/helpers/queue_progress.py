@@ -201,6 +201,7 @@ def plan_aware_queue_breakdown(
     """
     effective_plan = context.plan if context is not None else plan
 
+    ctx = context if context is not None else queue_context(state, plan=effective_plan)
     result = build_execution_queue(
         state,
         options=QueueBuildOptions(
@@ -213,16 +214,12 @@ def plan_aware_queue_breakdown(
                 if context is not None
                 else QueueBuildOptions().subjective_threshold
             ),
-            context=context,
+            context=ctx,
         ),
     )
 
     items = result.get("items", [])
-    snapshot = (
-        context.snapshot
-        if context is not None
-        else queue_context(state, plan=effective_plan).snapshot
-    )
+    snapshot = ctx.snapshot
     lifecycle_phase = snapshot.phase
     canonical_items = items
     if effective_plan and not effective_plan.get("active_cluster"):

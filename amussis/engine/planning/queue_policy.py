@@ -66,6 +66,9 @@ def build_execution_queue(
         state,
         plan=_queue_plan_from_options(options),
         target_strict=resolved_threshold,
+        scan_path=options.scan_path,
+        scope=options.scope,
+        chronic=options.chronic,
     )
     return _build_work_queue_with_visibility(
         state,
@@ -90,6 +93,9 @@ def build_backlog_queue(
         state,
         plan=_queue_plan_from_options(options),
         target_strict=resolved_threshold,
+        scan_path=options.scan_path,
+        scope=options.scope,
+        chronic=options.chronic,
     )
     resolved_threshold = (
         options.subjective_threshold

@@ -43,6 +43,7 @@ from amussis.engine.planning.render_sections import (
     summary_lines as _summary_lines,
 )
 from amussis.engine.planning.types import PlanState
+from amussis.engine.work_queue import QueueContext, queue_context
 from amussis.state_scoring import score_snapshot
 
 
@@ -228,9 +229,10 @@ def _plan_item_sections(
     *,
     state: PlanState | None = None,
     plan: dict | None = None,
+    context: QueueContext | None = None,
 ) -> list[str]:
     """Build per-file sections from the shared work-queue backend."""
-    return _plan_item_sections_core(issues, state=state, plan=plan)
+    return _plan_item_sections_core(issues, state=state, plan=plan, context=context)
 
 
 def _backlog_item_section(items: list[dict]) -> list[str]:
@@ -297,6 +299,10 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     lines.extend(_plan_dimension_table(state))
     lines.extend(_summary_lines(stats))
 
+    # One canonical snapshot for the whole render: every queue build below
+    # shares it through the context instead of re-deriving partitions.
+    queue_ctx = queue_context(state, plan=plan if has_plan else None)
+
     if has_plan:
         execution_queue = build_execution_queue(
             state,
@@ -305,11 +311,14 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 status="open",
                 include_subjective=True,
                 plan=plan,
+                context=queue_ctx,
             ),
         )
         execution_items = execution_queue.get("items", [])
         lines.extend(_plan_user_ordered_section(execution_items, plan))
-        lines.extend(_plan_item_sections(issues, state=state, plan=plan))
+        lines.extend(
+            _plan_item_sections(issues, state=state, plan=plan, context=queue_ctx)
+        )
 
         backlog_queue = build_backlog_queue(
             state,
@@ -318,8 +327,10 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 status="open",
                 include_subjective=True,
                 plan=plan,
+                context=queue_ctx,
             ),
         )
+
         backlog_items = _untracked_backlog_items(
             backlog_queue.get("items", []), execution_items
         )
@@ -336,10 +347,11 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 status="open",
                 include_subjective=True,
                 plan=None,
+                context=queue_ctx,
             ),
         )
         execution_items = execution_queue.get("items", [])
-        lines.extend(_plan_item_sections(issues, state=state))
+        lines.extend(_plan_item_sections(issues, state=state, context=queue_ctx))
 
         backlog_queue = build_backlog_queue(
             state,
@@ -348,6 +360,7 @@ def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
                 status="open",
                 include_subjective=True,
                 plan=None,
+                context=queue_ctx,
             ),
         )
         backlog_items = _untracked_backlog_items(

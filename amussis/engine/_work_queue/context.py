@@ -19,6 +19,13 @@ from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
 
 
+class _ScanPathUnset:
+    """Sentinel type: leave scan_path resolution to the snapshot builder."""
+
+
+_SCAN_PATH_UNSET = _ScanPathUnset()
+
+
 class _PlanAutoLoad:
     """Sentinel type: auto-load plan from disk."""
 
@@ -40,6 +47,9 @@ class QueueContext:
     target_strict: float
     plan_load_status: PlanLoadStatus
     snapshot: QueueSnapshot
+    snapshot_scan_path: str | None = None
+    snapshot_scope: str | None = None
+    snapshot_chronic: bool = False
 
 
 def resolve_plan_load_status(
@@ -58,6 +68,9 @@ def queue_context(
     config: dict | None = None,
     plan: PlanOption = _PLAN_AUTO_LOAD,
     target_strict: float | None = None,
+    scan_path: object = _SCAN_PATH_UNSET,
+    scope: str | None = None,
+    chronic: bool = False,
 ) -> QueueContext:
     """Build a :class:`QueueContext` with all parameters resolved.
 
@@ -70,7 +83,10 @@ def queue_context(
        state's ``subjective_integrity.target_score``, then
        ``DEFAULT_TARGET_STRICT_SCORE`` (85.0).
     3. **snapshot** — canonical queue phase and partitions derived from the
-       resolved plan and target_strict.
+       resolved plan and target_strict. ``scan_path`` / ``scope`` /
+       ``chronic`` pin the partition inputs the snapshot is built with, so
+       callers that already know their queue options build one snapshot that
+       every downstream queue view can share.
     """
     plan_load_status = resolve_plan_load_status(plan=plan)
     resolved_plan = plan_load_status.plan
@@ -80,17 +96,31 @@ def queue_context(
     else:
         resolved_target = target_strict_for_state(state, config=config)
 
+    snapshot_kwargs: dict[str, object] = {"scope": scope, "chronic": chronic}
+    if scan_path is not _SCAN_PATH_UNSET:
+        snapshot_kwargs["scan_path"] = scan_path
     snapshot = build_queue_snapshot(
         state,
         plan=resolved_plan,
         target_strict=resolved_target,
+        **snapshot_kwargs,
     )
+
+    resolved_scan_path = snapshot_kwargs.get("scan_path", state.get("scan_path"))
+    if (
+        hasattr(resolved_scan_path, "__class__")
+        and resolved_scan_path.__class__.__name__ == "_ScanPathFromState"
+    ):
+        resolved_scan_path = state.get("scan_path")
 
     return QueueContext(
         plan=resolved_plan,
         target_strict=resolved_target,
         plan_load_status=plan_load_status,
         snapshot=snapshot,
+        snapshot_scan_path=resolved_scan_path,
+        snapshot_scope=scope,
+        snapshot_chronic=chronic,
     )
 
 

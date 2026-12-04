@@ -6,6 +6,7 @@ exposes a stable surface for app/intelligence callers.
 
 from __future__ import annotations
 
+from amussis.engine._work_queue.context import QueueContext, queue_context
 from amussis.engine._work_queue.core import (
     ATTEST_EXAMPLE,
     QueueBuildOptions,
@@ -30,6 +31,7 @@ from amussis.engine._work_queue.synthetic_workflow import (
 __all__ = [
     "ATTEST_EXAMPLE",
     "QueueBuildOptions",
+    "QueueContext",
     "WorkQueueResult",
     "build_deferred_disposition_item",
     "build_work_queue",
@@ -39,5 +41,6 @@ __all__ = [
     "group_queue_items",
     "list_open_review_issues",
     "mark_stale_holistic",
+    "queue_context",
     "update_investigation",
 ]

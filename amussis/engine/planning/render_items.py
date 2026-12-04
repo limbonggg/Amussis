@@ -8,6 +8,7 @@ from amussis.base.config import target_strict_for_state
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine.planning.queue_policy import build_execution_queue
 from amussis.engine.planning.types import PlanState
+from amussis.engine.work_queue import QueueContext
 
 build_work_queue = build_execution_queue
 
@@ -66,6 +67,7 @@ def plan_item_sections(
     *,
     state: PlanState | None = None,
     plan: dict | None = None,
+    context: QueueContext | None = None,
 ) -> list[str]:
     """Build per-file sections from the execution queue."""
     queue_state: PlanState | dict = state or {"issues": issues}
@@ -80,6 +82,7 @@ def plan_item_sections(
             include_subjective=True,
             subjective_threshold=_subjective_threshold_for_state(state),
             plan=plan,
+            context=context,
         ),
     )
     return render_queue_item_sections(queue.get("items", []))

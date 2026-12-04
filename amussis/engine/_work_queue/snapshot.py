@@ -242,27 +242,56 @@ def _build_backlog(
     return backlog
 
 
+_UNSET = object()
+
+
 def build_queue_snapshot(
     state: StateModel,
     *,
     options: object | None = None,
     plan: dict | None = None,
     target_strict: float = DEFAULT_TARGET_STRICT_SCORE,
+    scan_path: object = _UNSET,
+    scope: object = _UNSET,
+    chronic: object = _UNSET,
 ) -> QueueSnapshot:
-    """Build the canonical queue snapshot for the current state."""
+    """Build the canonical queue snapshot for the current state.
+
+    ``scan_path`` / ``scope`` / ``chronic`` explicitly pin the partition
+    inputs when given; unset, they are read from *options* as before. The
+    keyword seam lets ``queue_context`` build a snapshot whose inputs match
+    the queue options it will serve, so one snapshot can be threaded through
+    every consumer of a single invocation.
+    """
     context = _option_value(options, "context", None)
     effective_plan = (
         context.plan
         if context is not None
         else (plan if plan is not None else _option_value(options, "plan", None))
     )
+    effective_scan_path = (
+        scan_path
+        if scan_path is not _UNSET
+        else _option_value(options, "scan_path", state.get("scan_path"))
+    )
+    if (
+        hasattr(effective_scan_path, "__class__")
+        and effective_scan_path.__class__.__name__ == "_ScanPathFromState"
+    ):
+        effective_scan_path = state.get("scan_path")
 
     p = _build_item_partitions(
         state,
         effective_plan=effective_plan,
-        scan_path=_resolved_scan_path(options, state),
-        scope=_option_value(options, "scope", None),
-        chronic=bool(_option_value(options, "chronic", False)),
+        scan_path=effective_scan_path,
+        scope=(
+            scope if scope is not _UNSET else _option_value(options, "scope", None)
+        ),
+        chronic=bool(
+            chronic
+            if chronic is not _UNSET
+            else _option_value(options, "chronic", False)
+        ),
         target_strict=target_strict,
     )
 

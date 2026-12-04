@@ -516,15 +516,19 @@ def _build_and_render_queue_view(
 
     explain_snapshot = None
     if opts.explain:
-        explain_snapshot = build_queue_snapshot(
-            state,
-            options=QueueBuildOptions(
-                scope=opts.scope,
-                status=opts.status,
-                include_skipped=opts.include_skipped,
-                context=ctx,
-            ),
-            target_strict=target_strict,
+        explain_snapshot = (
+            ctx.snapshot
+            if opts.scope is None
+            else build_queue_snapshot(
+                state,
+                options=QueueBuildOptions(
+                    scope=opts.scope,
+                    status=opts.status,
+                    include_skipped=opts.include_skipped,
+                    context=ctx,
+                ),
+                target_strict=target_strict,
+            )
         )
 
     if not items:

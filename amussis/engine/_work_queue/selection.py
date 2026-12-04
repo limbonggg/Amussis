@@ -14,6 +14,34 @@ from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine._work_queue.types import WorkQueueItem
 
 
+_PROVENANCE_MISSING = object()
+
+
+def _context_snapshot_matches(opts: QueueBuildOptions, scan_path: str | None) -> bool:
+    """Whether the threaded context snapshot was built from these exact inputs.
+
+    ``plan`` and ``target_strict`` are already authoritative on the context
+    itself; the partition inputs that can diverge are ``scan_path``, ``scope``
+    and ``chronic``. A context without provenance (a duck-typed stand-in)
+    never matches, preserving the historical rebuild behavior.
+    """
+    ctx = opts.context
+    if ctx is None:
+        return False
+    provenance = (
+        getattr(ctx, "snapshot_scan_path", _PROVENANCE_MISSING),
+        getattr(ctx, "snapshot_scope", _PROVENANCE_MISSING),
+        getattr(ctx, "snapshot_chronic", _PROVENANCE_MISSING),
+    )
+    if any(value is _PROVENANCE_MISSING for value in provenance):
+        return False
+    return (
+        provenance[0] == scan_path
+        and provenance[1] == opts.scope
+        and provenance[2] == bool(opts.chronic)
+    )
+
+
 def select_queue_items(
     state: StateModel,
     *,
@@ -26,11 +54,15 @@ def select_queue_items(
 ) -> list[WorkQueueItem]:
     """Select the raw queue item list before ranking/finalization."""
     if status == "open" and not opts.chronic:
-        snapshot = build_queue_snapshot(
-            state,
-            options=opts,
-            plan=plan,
-            target_strict=threshold,
+        snapshot = (
+            opts.context.snapshot
+            if _context_snapshot_matches(opts, scan_path)
+            else build_queue_snapshot(
+                state,
+                options=opts,
+                plan=plan,
+                target_strict=threshold,
+            )
         )
         items = filter_snapshot_items(
             items_for_visibility(snapshot=snapshot, visibility=visibility),
