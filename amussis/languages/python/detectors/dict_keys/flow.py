@@ -8,6 +8,7 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import parse_python_ast
 
 logger = logging.getLogger(__name__)
@@ -25,16 +26,13 @@ def detect_dict_key_flow(path: Path) -> tuple[list[dict], int]:
     all_issues: list[dict] = []
 
     for filepath in files:
-        try:
-            file_path = (
-                Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            )
-            source = file_path.read_text()
-        except (OSError, UnicodeDecodeError) as exc:
+        file_path = (
+            Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+        )
+        source = read_python_source(str(file_path))
+        if source is None:
             logger.debug(
-                "Skipping unreadable python file %s in dict-key pass: %s",
-                filepath,
-                exc,
+                "Skipping unreadable python file %s in dict-key pass", filepath
             )
             continue
 

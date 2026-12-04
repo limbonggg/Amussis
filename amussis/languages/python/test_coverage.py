@@ -11,6 +11,7 @@ from pathlib import Path
 from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
+from amussis.languages.python._source_cache import read_python_source
 
 _PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+", re.MULTILINE)
 
@@ -253,9 +254,8 @@ def resolve_barrel_reexports(
         if content is None:
             return set()
     else:
-        try:
-            content = Path(filepath).read_text()
-        except (OSError, UnicodeDecodeError):
+        content = read_python_source(filepath)
+        if content is None:
             return set()
 
     results: set[str] = set()
@@ -763,10 +763,7 @@ def promote_owner_covered_files(
                 return read_text_fn(source)
             except OSError:
                 return None
-        try:
-            return Path(source).read_text()
-        except (OSError, UnicodeDecodeError):
-            return None
+        return read_python_source(source)
 
     promoted: set[str] = set()
     for owner in directly_tested:

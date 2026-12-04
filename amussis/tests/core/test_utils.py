@@ -552,3 +552,331 @@ def test_verbatim_string_end_matcher_shape_rules():
     assert utils_text_mod._verbatim_string_end('"plain"', 0) is None
     assert utils_text_mod._verbatim_string_end('@" unterminated', 1) is None
     assert utils_text_mod._verbatim_string_end('$"not verbatim"', 2) is None
+
+
+def _reference_mask_string_literals(text: str) -> str:
+    """Pre-optimization character-walking implementation, kept as the oracle.
+
+    The optimized ``mask_string_literals`` must reproduce this output exactly
+    for every input, including unterminated strings, escaped quotes, and
+    interpolation restores, because security detectors key off the positions
+    it blanks.
+    """
+    masked = list(text)
+    length = len(text)
+    index = 0
+    while index < length:
+        quote = text[index]
+        if quote not in ("'", '"', "`"):
+            index += 1
+            continue
+
+        if quote == '"':
+            raw_end = utils_text_mod._raw_string_end(text, index)
+            if raw_end is not None:
+                utils_text_mod._mask_range(masked, index, raw_end)
+                index = raw_end
+                continue
+            verbatim_end = utils_text_mod._verbatim_string_end(text, index)
+            if verbatim_end is not None:
+                utils_text_mod._mask_range(masked, index, verbatim_end)
+                prefix_start = index - 1
+                while prefix_start >= 0 and (
+                    text[prefix_start].isalpha()
+                    or text[prefix_start] in ("$", "@")
+                ):
+                    prefix_start -= 1
+                prefix = text[prefix_start + 1 : index].lower()
+                is_interpolated = prefix in {"$", "$@", "@$"} or (
+                    prefix.rstrip("@") in {"f", "fr", "rf"}
+                )
+                if is_interpolated:
+                    _reference_restore_interpolations(
+                        text, masked, index, verbatim_end, "{"
+                    )
+                index = verbatim_end
+                continue
+
+        triple = text.startswith(quote * 3, index)
+        delimiter = quote * 3 if triple else quote
+        cursor = index + len(delimiter)
+        boundary = text.find("\n", cursor) if not triple else -1
+        if boundary != -1:
+            limit = boundary
+            while limit != -1:
+                run = 0
+                scan = limit - 1
+                while scan >= index + len(delimiter) and text[scan] == "\\":
+                    run += 1
+                    scan -= 1
+                if run % 2 == 1:
+                    limit = text.find("\n", limit + 1)
+                else:
+                    break
+            if limit == -1:
+                limit = length
+        else:
+            limit = length
+        while cursor < limit:
+            if text[cursor] == "\\":
+                cursor += 1
+                if cursor < length and text[cursor] == "\n":
+                    cursor += 1
+                    continue
+                cursor += 1
+                continue
+            if text.startswith(delimiter, cursor):
+                cursor += len(delimiter)
+                break
+            cursor += 1
+        else:
+            index = boundary + 1 if boundary != -1 else length
+            continue
+        utils_text_mod._mask_range(masked, index, cursor)
+        prefix_start = index - 1
+        while prefix_start >= 0 and (
+            text[prefix_start].isalpha()
+            or text[prefix_start] in ("$", "@")
+        ):
+            prefix_start -= 1
+        prefix = text[prefix_start + 1 : index].lower()
+        if quote == "`" or prefix in {"f", "fr", "rf", "$", "$@", "@$"}:
+            _reference_restore_interpolations(
+                text, masked, index, cursor, "${" if quote == "`" else "{"
+            )
+        index = cursor
+    return "".join(masked)
+
+
+def _reference_restore_interpolations(
+    source: str, masked: list, start: int, end: int, opener: str
+) -> None:
+    """Absolute-coordinate interpolation restore of the reference oracle."""
+    index = start
+    while index < end - len(opener) + 1:
+        if not source.startswith(opener, index):
+            index += 1
+            continue
+        depth = 1
+        cursor = index + len(opener)
+        while cursor < end and depth:
+            if source[cursor] == "{" and not source.startswith("{{", cursor):
+                depth += 1
+            elif source[cursor] == "}" and not source.startswith("}}", cursor):
+                depth -= 1
+            cursor += 1
+        if depth == 0:
+            for position in range(index, cursor):
+                masked[position] = source[position]
+            index = cursor
+        else:
+            index += len(opener)
+
+
+_MASK_EQUIVALENCE_CORPUS = [
+    "",
+    "no quotes at all\njust prose 123\n",
+    "x = 'a'\n",
+    'x = "a"\n',
+    "x = `a`\n",
+    'x = "a\\"b"\n',
+    'x = "a\\\\"\n',
+    'x = "a\\\nb"\n',
+    'x = "a\\n"\n',
+    'x = "unterminated\nnext()\n',
+    "x = 'unterminated\n",
+    'x = """triple\nline rand()\nend"""\n',
+    "x = '''triple\nline'''\n",
+    'x = R"(raw rand() "q" )" ; rand(x)\n',
+    'x = R"d(a)d";\n',
+    'x = R"unterminated(abc\nnext()\n',
+    's = @"verbatim ""x"" rand()"; rand(y)\n',
+    's = $@"v {new Rand()} rand()"; rand(y)\n',
+    's = @$"v {new Rand()} rand()"; rand(y)\n',
+    'msg = f"@{rand(secret)}"\n',
+    'msg = f"{a{b}c} rand()"\n',
+    'msg = f"{{literal}} {code()}"\n',
+    'msg = rf"x {code()} rand()"\n',
+    'msg = fr"x {code()}"\n',
+    'msg = F"x {code()}"\n',
+    "// don't use \"x\" here; rand()\n",
+    "// don't mask me; rand() for secrets\n",
+    "a = 'it''s' ; b = \"x\"\n",
+    "a = '\\\\' ; b = \"x\"\n",
+    "x = 'abc' + \"def\" + `ghi`\n",
+    "x = \"✓ unicode ünïcode \"\n",
+    "x = '✓' ; y = \"rand()\"\n",
+    "x = \"a\" # trailing ' quote\n",
+    "x = \"\"\n",
+    "x = ''\n",
+    "x = \"\"\"\"\"\"\n",
+    "x = ''''''\n",
+    "x = \"\"\"\"\"\n",
+    "x = 'a\\\n",
+    'x = "a\\\r\nb"\n',
+    "prefix_\"not a prefix\"\n",
+    "$ 'x'\n",
+    "@ 'x'\n",
+    "R \"x\"\n",
+    'x = "a" ; y = R"(b)" ; z = @"c"\n',
+]
+
+
+@pytest.mark.parametrize("case", _MASK_EQUIVALENCE_CORPUS)
+def test_mask_string_literals_matches_reference_oracle(case):
+    """Every literal shape the security detector meets masks identically."""
+    assert utils_text_mod.mask_string_literals(case) == (
+        _reference_mask_string_literals(case)
+    )
+
+
+def test_mask_string_literals_matches_reference_oracle_generated():
+    """Generated combinatorial sources mask identically for both scanners."""
+    import random
+
+    alphabet = [
+        '"', "'", "`", "\\", "\n", "\r", "{", "}", "$", "@", "R", "f", "r",
+        "a", " ", "(", ")", "✓", "", "1",
+    ]
+    rng = random.Random(1234)
+    for _ in range(1500):
+        n = rng.randrange(0, 40)
+        case = "".join(rng.choice(alphabet) for _ in range(n))
+        assert utils_text_mod.mask_string_literals(case) == (
+            _reference_mask_string_literals(case)
+        )
+
+
+def _mask_benchmark_source(size: int = 1_000_000) -> str:
+    """Deterministic quote-dense source blob used for the throughput pin."""
+    chunk = (
+        'def f_@(x):\n'
+        '    """Docstring with rand() and unicode ✓ and do not prose."""\n'
+        '    s = "literal @ with \\"escaped\\" quotes and rand()"\n'
+        "    t = 'single @ text'\n"
+        '    u = f"value {x + @} and rand(secret)"\n'
+        '    # comment with // and /* markers */ and rand()\n'
+        '    return system(f"cmd @")  # tail comment\n'
+    )
+    parts = []
+    total = 0
+    i = 0
+    while total < size:
+        part = chunk.replace("@", str(i))
+        parts.append(part)
+        total += len(part)
+        i += 1
+    return "".join(parts)
+
+
+def test_mask_string_literals_throughput_beats_reference():
+    """The span-jumping scanner is measurably faster than the char walker.
+
+    The pre-optimization scanner walked every character and materialised the
+    input as a list (~11 MB/s on this blob). The replacement jumps between
+    quote characters; the pin requires a conservative 2x improvement measured
+    on the same input in the same process.
+    """
+    text = _mask_benchmark_source()
+    for _ in range(2):
+        utils_text_mod.mask_string_literals(text)
+        _reference_mask_string_literals(text)
+
+    def _best(fn, runs=3):
+        times = []
+        for _ in range(runs):
+            start = time.perf_counter()
+            fn(text)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    reference = _best(_reference_mask_string_literals)
+    optimized = _best(utils_text_mod.mask_string_literals)
+    assert utils_text_mod.mask_string_literals(text) == (
+        _reference_mask_string_literals(text)
+    )
+    assert optimized < reference / 2, (
+        f"mask regression: optimized={optimized:.4f}s reference={reference:.4f}s"
+    )
+
+
+def test_mask_string_literals_no_quote_input_returns_input():
+    """Files without a single quote skip masking entirely."""
+    text = "x = 1\nreturn x\n"
+    assert utils_text_mod.mask_string_literals(text) == text
+
+
+def test_strip_c_style_comments_cache_never_retains_input_text():
+    """The digest-keyed cache stores only stripped results, not the input."""
+    utils_text_mod.clear_text_caches()
+    body = "int x = 1; // comment\n" * 40
+    utils_text_mod.strip_c_style_comments(body)
+
+    digest = utils_text_mod.hashlib.blake2b(
+        body.encode("utf-8", "surrogatepass"), digest_size=16
+    ).digest()
+    assert digest in utils_text_mod._strip_cache
+    assert utils_text_mod._strip_cache[digest] == (
+        utils_text_mod._strip_c_style_comments_uncached(body)
+    )
+    for key in utils_text_mod._strip_cache:
+        assert isinstance(key, bytes)
+        assert len(key) == 16
+
+
+def test_strip_c_style_comments_cache_bounds_retained_bytes():
+    """Eviction keeps retained bytes within the documented budget."""
+    utils_text_mod.clear_text_caches()
+    body = "int x = 1; // comment\n" * 900
+    texts = [f"/* file {i} */\n" + body for i in range(2000)]
+    for text in texts:
+        utils_text_mod.strip_c_style_comments(text)
+
+    assert utils_text_mod._strip_cache_bytes <= utils_text_mod._STRIP_CACHE_BYTES
+    assert len(utils_text_mod._strip_cache) < len(texts)
+    # Every digest still produced a correct stripped result, evicted or not.
+    sample = texts[0]
+    assert utils_text_mod.strip_c_style_comments(sample) == (
+        utils_text_mod._strip_c_style_comments_uncached(sample)
+    )
+    utils_text_mod.clear_text_caches()
+
+
+def test_strip_c_style_comments_cache_hit_is_identical_to_uncached():
+    """A warm hit returns the same string object the miss computed."""
+    utils_text_mod.clear_text_caches()
+    text = "keep(); /* drop */ // gone\n"
+    first = utils_text_mod.strip_c_style_comments(text)
+    second = utils_text_mod.strip_c_style_comments(text)
+    assert first is second
+    assert first == utils_text_mod._strip_c_style_comments_uncached(text)
+    utils_text_mod.clear_text_caches()
+
+
+def test_strip_c_style_comments_cache_clear_empties_entries():
+    """``clear_text_caches`` frees the stripped-text cache for scan boundaries."""
+    utils_text_mod.clear_text_caches()
+    utils_text_mod.strip_c_style_comments("a // b\n")
+    assert utils_text_mod._strip_cache_bytes > 0
+    utils_text_mod.clear_text_caches()
+    assert len(utils_text_mod._strip_cache) == 0
+    assert utils_text_mod._strip_cache_bytes == 0
+
+
+def test_scan_cache_boundaries_clear_text_caches(tmp_path):
+    """``enable_file_cache``/``disable_file_cache`` drop stripped text too."""
+    from amussis.base.discovery.source import disable_file_cache, enable_file_cache
+
+    utils_text_mod.clear_text_caches()
+    enable_file_cache()
+    utils_text_mod.strip_c_style_comments("int a; // c\n")
+    assert utils_text_mod._strip_cache_bytes > 0
+    disable_file_cache()
+    assert len(utils_text_mod._strip_cache) == 0
+    assert utils_text_mod._strip_cache_bytes == 0
+    # Enabling a fresh pass also starts clean even if a previous pass leaked.
+    utils_text_mod.strip_c_style_comments("int a; // c\n")
+    assert utils_text_mod._strip_cache_bytes > 0
+    enable_file_cache()
+    assert len(utils_text_mod._strip_cache) == 0
+    disable_file_cache()

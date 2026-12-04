@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from amussis.base.discovery.paths import is_within
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import (
     FUNCTION_NODES,
     parse_python_ast,
@@ -159,14 +160,12 @@ def detect_star_import_no_all(
         if target is None:
             continue
 
-        try:
-            target_content = target.read_text()
-        except (OSError, UnicodeDecodeError) as exc:
+        target_content = read_python_source(str(target))
+        if target_content is None:
             logger.debug(
-                "Skipping unreadable import target %s referenced by %s: %s",
+                "Skipping unreadable import target %s referenced by %s",
                 target,
                 filepath,
-                exc,
             )
             continue
 

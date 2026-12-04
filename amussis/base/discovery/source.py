@@ -25,6 +25,7 @@ from amussis.base.runtime_state import (
     SourceFileCache,
     resolve_runtime_context,
 )
+from amussis.base.text_utils import clear_text_caches
 
 DEFAULT_EXCLUSIONS = frozenset(
     {
@@ -101,6 +102,7 @@ def enable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
     resolved_runtime = resolve_runtime_context(runtime)
     resolved_runtime.source_file_cache.clear()
     resolved_runtime.file_text_cache.enable()
+    clear_text_caches()
     resolved_runtime.cache_enabled = True
 
 
@@ -110,6 +112,7 @@ def disable_file_cache(*, runtime: RuntimeContext | None = None) -> None:
     resolved_runtime.cache_enabled = False
     resolved_runtime.file_text_cache.disable()
     resolved_runtime.source_file_cache.clear()
+    clear_text_caches()
 
 
 @contextmanager

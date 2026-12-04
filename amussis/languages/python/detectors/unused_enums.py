@@ -9,6 +9,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 
 from amussis.base.discovery.source import find_py_files
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
 
 logger = logging.getLogger(__name__)
@@ -27,11 +28,10 @@ def detect_unused_enums(path: Path) -> tuple[list[dict], int]:
     imports_by_file: dict[str, set[str]] = {}
 
     for filepath in files:
-        try:
-            p = Path(filepath) if Path(filepath).is_absolute() else path / filepath
-            content = p.read_text()
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable python source %s: %s", filepath, exc)
+        p = Path(filepath) if Path(filepath).is_absolute() else path / filepath
+        content = read_python_source(str(p))
+        if content is None:
+            logger.debug("Skipping unreadable python source %s", filepath)
             continue
         try:
             tree = parse_python_ast(content, filename=filepath)

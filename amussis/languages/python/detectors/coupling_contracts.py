@@ -12,6 +12,7 @@ from amussis.languages.python._ast_cache import (
     walk_nodes,
 )
 from amussis.base.discovery.paths import get_project_root
+from amussis.languages.python._source_cache import read_python_source
 
 _IGNORED_SELF_ATTRS = {"logger"}
 _STORE_OR_DEL_NODES: tuple[type[ast.AST], ...] = (ast.Store, ast.Del)
@@ -84,11 +85,12 @@ def detect_implicit_mixin_contracts(
 
     for filepath in find_py_files(path):
         full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+        content = read_python_source(str(full))
+        if content is None:
+            continue
         try:
-            content = full.read_text()
             tree = parse_python_ast(content, filename=str(full))
-        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
-            _ = (full, exc)
+        except SyntaxError:
             continue
 
         for node in tree.body:

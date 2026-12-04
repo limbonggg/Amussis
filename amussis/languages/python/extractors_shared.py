@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from amussis.base.discovery.paths import get_project_root
+from amussis.languages.python._source_cache import read_python_source
 
 
 def read_file(filepath: str) -> str | None:
     """Read a file, returning None on error."""
-    path = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-    try:
-        return path.read_text()
-    except (OSError, UnicodeDecodeError):
-        return None
+    return read_python_source(filepath)
 
 
 def find_block_end(

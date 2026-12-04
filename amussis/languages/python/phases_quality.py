@@ -12,6 +12,7 @@ from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
+from amussis.languages.python._source_cache import source_cache_scope
 from amussis.languages.python.detectors import dict_keys as dict_keys_detector_mod
 from amussis.languages.python.detectors.dict_keys.schema import (
     detect_schema_drift_with_semantic_corrections,
@@ -127,6 +128,13 @@ def phase_layer_violation(path: Path, lang: LangRuntimeContract) -> tuple[list[I
 
 def phase_dict_keys(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
     """Run dict-key flow and schema-drift analysis."""
+    with source_cache_scope(path):
+        return _phase_dict_keys(path, lang)
+
+
+def _phase_dict_keys(
+    path: Path, lang: LangRuntimeContract
+) -> tuple[list[Issue], dict[str, int]]:
     flow_entries, files_checked = dict_keys_detector_mod.detect_dict_key_flow(path)
     flow_entries = filter_entries(lang.zone_map, flow_entries, "dict_keys")
 

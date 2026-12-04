@@ -11,14 +11,17 @@ from amussis.languages._framework.facade_common import (
     detect_reexport_facades_common,
 )
 from amussis.languages.python._ast_cache import IMPORT_NODES, parse_python_ast
+from amussis.languages.python._source_cache import read_python_source
 
 
 def is_py_facade(filepath: str) -> dict | None:
     """Check if a Python file is a pure re-export facade."""
+    content = read_python_source(filepath)
+    if content is None:
+        return None
     try:
-        content = Path(filepath).read_text()
         tree = parse_python_ast(content, filename=filepath)
-    except (OSError, SyntaxError, UnicodeDecodeError):
+    except SyntaxError:
         return None
 
     if not tree.body:

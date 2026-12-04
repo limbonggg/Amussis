@@ -13,6 +13,7 @@ from amussis.languages._framework.base.pattern_smells import (
     SEVERITY_ORDER,
     build_sorted_entries,
 )
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import FUNCTION_NODES, parse_python_ast
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages.python.detectors.smells_ast._dispatch import (
@@ -210,19 +211,11 @@ def _read_smell_source_file(
     logger,
 ) -> tuple[str, list[str]] | None:
     """Load one source file for smell detection."""
-    try:
-        file_path = (
-            Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-        )
-        content = file_path.read_text()
-        return content, content.splitlines()
-    except (OSError, UnicodeDecodeError) as exc:
-        log_best_effort_failure(
-            logger,
-            f"read Python file for smell scan {filepath}",
-            exc,
-        )
+    content = read_python_source(filepath)
+    if content is None:
+        logger.debug("Skipping unreadable Python file for smell scan %s", filepath)
         return None
+    return content, content.splitlines()
 
 
 def _resolve_smell_source_path(filepath: str) -> Path:

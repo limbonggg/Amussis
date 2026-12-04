@@ -8,6 +8,7 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import (
     FUNCTION_NODES,
     parse_python_ast,
@@ -223,11 +224,17 @@ def find_python_dynamic_imports(path: Path, extensions: list[str]) -> set[str]:
     project_root = get_project_root()
     for filename in find_py_files(path):
         py_file = project_root / filename
-        try:
-            tree = parse_python_ast(py_file.read_text(), filename=str(py_file))
-        except (SyntaxError, UnicodeDecodeError, OSError) as exc:
+        content = read_python_source(str(py_file))
+        if content is None:
             logger.debug(
-                "Skipping unreadable file %s in dynamic import scan: %s",
+                "Skipping unreadable file %s in dynamic import scan", py_file
+            )
+            continue
+        try:
+            tree = parse_python_ast(content, filename=str(py_file))
+        except SyntaxError as exc:
+            logger.debug(
+                "Skipping unparseable file %s in dynamic import scan: %s",
                 py_file,
                 exc,
             )

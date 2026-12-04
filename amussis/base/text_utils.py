@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
-from functools import lru_cache
+import re
+import sys
+from collections import OrderedDict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TypeGuard
 
@@ -111,19 +115,33 @@ def _skip_comment(text: str, index: int) -> int | None:
     return None
 
 
-@lru_cache(maxsize=4096)
-def strip_c_style_comments(text: str) -> str:
-    """Strip // and /* */ comments while preserving string literals.
+_STRIP_CACHE_BYTES = 16 * 1024 * 1024
+_STRIP_CACHE_ENTRY_OVERHEAD = 96
 
-    The result has exactly the same length and newline positions as the input:
-    comment spans are blanked with spaces (newlines inside block comments are
-    kept) so line numbers in the stripped text still point at the original
-    lines. String literals are left untouched; C++ raw strings (``R"delim(
-    ...)delim"``) and C# verbatim/interpolated strings (``@"..."``,
-    ``$"..."``, ``@$"..."``) are recognized so their contents cannot open or
-    close comments. An unterminated ``/*`` blanks everything to end of text
-    (newlines preserved) instead of truncating it.
+_strip_cache: OrderedDict[bytes, str] = OrderedDict()
+_strip_cache_bytes = 0
+
+
+def clear_text_caches() -> None:
+    """Drop process-wide text caches at a scan boundary.
+
+    ``strip_c_style_comments`` retains stripped results across callers. The
+    cache is process-wide by design (the same file text is stripped by several
+    language detectors), so a scan boundary is the only place that can know the
+    previous pass is over and hand the memory back.
     """
+    global _strip_cache_bytes
+    _strip_cache.clear()
+    _strip_cache_bytes = 0
+
+
+def _strip_cache_entry_size(digest: bytes, result: str) -> int:
+    """Bytes retained by one cache entry (digest + stripped text + overhead)."""
+    return sys.getsizeof(digest) + sys.getsizeof(result) + _STRIP_CACHE_ENTRY_OVERHEAD
+
+
+def _strip_c_style_comments_uncached(text: str) -> str:
+    """Strip comments from one text; see :func:`strip_c_style_comments`."""
     chars = list(text)
     i = 0
     length = len(text)
@@ -166,27 +184,104 @@ def strip_c_style_comments(text: str) -> str:
     return "".join(chars)
 
 
+def strip_c_style_comments(text: str) -> str:
+    """Strip // and /* */ comments while preserving string literals.
+
+    The result has exactly the same length and newline positions as the input:
+    comment spans are blanked with spaces (newlines inside block comments are
+    kept) so line numbers in the stripped text still point at the original
+    lines. String literals are left untouched; C++ raw strings (``R"delim(
+    ...)delim"``) and C# verbatim/interpolated strings (``@"..."``,
+    ``$"..."``, ``@$"..."``) are recognized so their contents cannot open or
+    close comments. An unterminated ``/*`` blanks everything to end of text
+    (newlines preserved) instead of truncating it.
+
+    Results are cached by a 128-bit digest of the input, so the cache never
+    pins the input text: retained bytes count the stripped result only and are
+    bounded by ``_STRIP_CACHE_BYTES``. ``clear_text_caches`` empties the cache
+    at scan boundaries.
+    """
+    global _strip_cache_bytes
+    digest = hashlib.blake2b(
+        text.encode("utf-8", "surrogatepass"), digest_size=16
+    ).digest()
+    cached = _strip_cache.get(digest)
+    if cached is not None:
+        _strip_cache.move_to_end(digest)
+        return cached
+
+    result = _strip_c_style_comments_uncached(text)
+    entry_size = _strip_cache_entry_size(digest, result)
+    if entry_size <= _STRIP_CACHE_BYTES:
+        _strip_cache[digest] = result
+        _strip_cache_bytes += entry_size
+        while _strip_cache_bytes > _STRIP_CACHE_BYTES and _strip_cache:
+            evicted_digest, evicted_result = _strip_cache.popitem(last=False)
+            _strip_cache_bytes -= _strip_cache_entry_size(
+                evicted_digest, evicted_result
+            )
+    return result
+
+
 def _mask_range(text: list[str], start: int, end: int) -> None:
     """Blank a half-open range while preserving its line structure."""
     for index in range(start, end):
         if text[index] != "\n":
             text[index] = " "
 
-def _restore_interpolations(
+_QUOTE_RE = re.compile(r"[\"'`]")
+_NON_NEWLINE_RE = re.compile(r"[^\n]")
+
+
+def _advance_quotes(matches: Iterator[re.Match[str]], position: int) -> int:
+    """Consume quote matches until one starts at or after ``position``."""
+    for match in matches:
+        if match.start() >= position:
+            return match.start()
+    return -1
+
+
+def _mask_span(span: str) -> str:
+    """Blank every character except newlines, preserving offsets."""
+    if "\n" not in span:
+        return " " * len(span)
+    return _NON_NEWLINE_RE.sub(" ", span)
+
+
+def _mask_span_chars(span: str) -> list[str]:
+    """Mutable variant of :func:`_mask_span` for interpolation restore."""
+    if "\n" not in span:
+        return [" "] * len(span)
+    return list(_NON_NEWLINE_RE.sub(" ", span))
+
+
+def _literal_prefix(text: str, quote_index: int) -> str:
+    """Return the lower-cased identifier/sigil prefix immediately before a quote."""
+    if quote_index == 0:
+        return ""
+    prefix_start = quote_index - 1
+    char = text[prefix_start]
+    if not (char.isalpha() or char in ("$", "@")):
+        return ""
+    while prefix_start >= 0 and (
+        text[prefix_start].isalpha() or text[prefix_start] in ("$", "@")
+    ):
+        prefix_start -= 1
+    return text[prefix_start + 1 : quote_index].lower()
+
+
+def _restore_interpolations_span(
     source: str,
     masked: list[str],
-    start: int,
-    end: int,
     opener: str,
 ) -> None:
     """Keep executable ``${...}`` / ``{...}`` expressions visible in masked text."""
-    index = start
-    while index < end - len(opener) + 1:
-        if not source.startswith(opener, index):
-            index += 1
-            continue
+    opener_len = len(opener)
+    end = len(source)
+    index = source.find(opener)
+    while index != -1:
         depth = 1
-        cursor = index + len(opener)
+        cursor = index + opener_len
         while cursor < end and depth:
             if source[cursor] == "{" and not source.startswith("{{", cursor):
                 depth += 1
@@ -196,9 +291,9 @@ def _restore_interpolations(
         if depth == 0:
             for position in range(index, cursor):
                 masked[position] = source[position]
-            index = cursor
+            index = source.find(opener, cursor)
         else:
-            index += len(opener)
+            index = source.find(opener, index + opener_len)
 
 def mask_string_literals(text: str) -> str:
     """Blank string-literal contents, preserving offsets and newlines.
@@ -216,37 +311,43 @@ def mask_string_literals(text: str) -> str:
     already skips comment-only lines, and masking ``//``/``#`` here would
     misparse floor division and private fields.
     """
-    masked = list(text)
     length = len(text)
-    index = 0
-    while index < length:
+    matches = _QUOTE_RE.finditer(text)
+    index = _advance_quotes(matches, 0)
+    if index < 0:
+        return text
+
+    # Assemble untouched and masked spans instead of materialising the whole
+    # file as a list of characters: the old loop paid one Python iteration per
+    # character even for prose and whitespace. Only literal spans are rewritten.
+    parts: list[str] = []
+    last = 0
+    while index >= 0:
         quote = text[index]
-        if quote not in ("'", '"', "`"):
-            index += 1
-            continue
 
         if quote == '"':
             raw_end = _raw_string_end(text, index)
             if raw_end is not None:
-                _mask_range(masked, index, raw_end)
-                index = raw_end
+                parts.append(text[last:index])
+                parts.append(_mask_span(text[index:raw_end]))
+                last = raw_end
+                index = _advance_quotes(matches, raw_end)
                 continue
             verbatim_end = _verbatim_string_end(text, index)
             if verbatim_end is not None:
-                _mask_range(masked, index, verbatim_end)
-                prefix_start = index - 1
-                while prefix_start >= 0 and (
-                    text[prefix_start].isalpha()
-                    or text[prefix_start] in ("$", "@")
-                ):
-                    prefix_start -= 1
-                prefix = text[prefix_start + 1 : index].lower()
-                is_interpolated = prefix in {"$", "$@", "@$"} or (
-                    prefix.rstrip("@") in {"f", "fr", "rf"}
-                )
-                if is_interpolated:
-                    _restore_interpolations(text, masked, index, verbatim_end, "{")
-                index = verbatim_end
+                span = text[index:verbatim_end]
+                masked_span = _mask_span_chars(span)
+                prefix = _literal_prefix(text, index)
+                if prefix in {"$", "$@", "@$"} or prefix.rstrip("@") in {
+                    "f",
+                    "fr",
+                    "rf",
+                }:
+                    _restore_interpolations_span(span, masked_span, "{")
+                parts.append(text[last:index])
+                parts.append("".join(masked_span))
+                last = verbatim_end
+                index = _advance_quotes(matches, verbatim_end)
                 continue
 
         triple = text.startswith(quote * 3, index)
@@ -272,37 +373,44 @@ def mask_string_literals(text: str) -> str:
         else:
             limit = length
         while cursor < limit:
-            if text[cursor] == "\\":
-                cursor += 1
-                if cursor < length and text[cursor] == "\n":
-                    cursor += 1  # escaped newline: the literal continues
-                    continue
-                cursor += 1
-                continue
-            if text.startswith(delimiter, cursor):
-                cursor += len(delimiter)
+            close = text.find(delimiter, cursor, limit)
+            backslash = text.find(
+                "\\", cursor, limit if close == -1 else close
+            )
+            if backslash == -1:
+                if close == -1:
+                    cursor = limit
+                    continue  # loop exits; the while-else marks it unmatched
+                cursor = close + len(delimiter)
                 break
+            cursor = backslash + 1
+            if cursor < length and text[cursor] == "\n":
+                cursor += 1  # escaped newline: the literal continues
+                continue
             cursor += 1
         else:
             # An unmatched quote (common in prose comments such as ``don't``)
             # is not a string: leave the whole line untouched instead of
             # letting it swallow code further down the file.
-            index = boundary + 1 if boundary != -1 else length
+            index = _advance_quotes(matches, boundary + 1 if boundary != -1 else length)
             continue
-        _mask_range(masked, index, cursor)
-        prefix_start = index - 1
-        while prefix_start >= 0 and (
-            text[prefix_start].isalpha()
-            or text[prefix_start] in ("$", "@")
-        ):
-            prefix_start -= 1
-        prefix = text[prefix_start + 1 : index].lower()
+
+        span = text[index:cursor]
+        prefix = _literal_prefix(text, index)
+        parts.append(text[last:index])
         if quote == "`" or prefix in {"f", "fr", "rf", "$", "$@", "@$"}:
-            _restore_interpolations(
-                text, masked, index, cursor, "${" if quote == "`" else "{"
+            masked_span = _mask_span_chars(span)
+            _restore_interpolations_span(
+                span, masked_span, "${" if quote == "`" else "{"
             )
-        index = cursor
-    return "".join(masked)
+            parts.append("".join(masked_span))
+        else:
+            parts.append(_mask_span(span))
+        last = cursor
+        index = _advance_quotes(matches, cursor)
+
+    parts.append(text[last:])
+    return "".join(parts)
 
 def is_numeric(value: object) -> TypeGuard[int | float]:
     """Return True if *value* is a finite int or float but NOT a bool.
@@ -323,6 +431,7 @@ def is_numeric(value: object) -> TypeGuard[int | float]:
 
 
 __all__ = [
+    "clear_text_caches",
     "is_numeric",
     "mask_string_literals",
     "read_code_snippet",

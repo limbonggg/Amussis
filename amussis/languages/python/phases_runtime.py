@@ -27,6 +27,7 @@ from amussis.languages._framework.issue_factories import (
     make_single_use_issues,
 )
 from amussis.languages._framework.runtime_support.runtime import LangRun
+from amussis.languages.python._source_cache import source_cache_scope
 from amussis.languages.python.detectors import (
     coupling_contracts as coupling_contracts_detector_mod,
 )
@@ -112,6 +113,13 @@ def run_phase_structural(
 
 def run_phase_coupling(path: Path, lang: LangRun, *, log_fn) -> tuple[list[Issue], dict[str, int]]:
     """Run coupling-related detectors and return issues/potentials."""
+    with source_cache_scope(path):
+        return _run_phase_coupling(path, lang, log_fn=log_fn)
+
+
+def _run_phase_coupling(
+    path: Path, lang: LangRun, *, log_fn
+) -> tuple[list[Issue], dict[str, int]]:
     graph = deps_detector_mod.build_dep_graph(path)
     lang.dep_graph = graph
     zone_map = lang.zone_map

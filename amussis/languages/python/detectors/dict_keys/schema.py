@@ -10,6 +10,7 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
 
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import parse_python_ast, walk_nodes
 from .shared import _is_singular_plural, _levenshtein
 
@@ -27,18 +28,10 @@ def _jaccard(a: frozenset, b: frozenset) -> float:
 
 
 def _read_python_file(filepath: str) -> str | None:
-    try:
-        file_path = (
-            Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-        )
-        return file_path.read_text()
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.debug(
-            "Skipping unreadable python file %s in schema-drift pass: %s",
-            filepath,
-            exc,
-        )
-        return None
+    file_path = (
+        Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+    )
+    return read_python_source(str(file_path))
 
 
 def _parse_python_ast(source: str, *, filepath: str) -> ast.AST | None:

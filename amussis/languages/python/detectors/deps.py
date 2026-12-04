@@ -19,6 +19,7 @@ from amussis.languages.python._ast_cache import (
     walk_nodes,
 )
 from amussis.engine.detectors.graph import finalize_graph
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python.detectors.deps_dynamic import (
     find_python_dynamic_imports,
 )
@@ -85,9 +86,14 @@ def _collect_graph_edges(
             filepath if Path(filepath).is_absolute() else str(get_project_root() / filepath)
         )
         try:
-            content = Path(abs_path).read_text()
+            content = read_python_source(abs_path)
+            if content is None:
+                logger.debug(
+                    "Skipping unreadable python file %s in deps detector", filepath
+                )
+                continue
             tree = parse_python_ast(content, filename=abs_path)
-        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+        except SyntaxError as exc:
             logger.debug(
                 "Skipping unreadable/unparseable python file %s in deps detector: %s",
                 filepath,

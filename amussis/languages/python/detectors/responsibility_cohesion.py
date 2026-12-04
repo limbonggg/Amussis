@@ -7,6 +7,7 @@ from pathlib import Path
 
 from amussis.base.discovery.source import find_py_files
 from amussis.base.discovery.paths import get_project_root
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import (
     FUNCTION_NODES,
     parse_python_ast,
@@ -95,11 +96,12 @@ def detect_responsibility_cohesion(
 
     for filepath in find_py_files(path):
         full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+        source = read_python_source(str(full))
+        if source is None:
+            continue
         try:
-            source = full.read_text()
             tree = parse_python_ast(source, filename=str(full))
-        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-            _ = (full, exc)
+        except SyntaxError:
             continue
 
         loc = len(source.splitlines())

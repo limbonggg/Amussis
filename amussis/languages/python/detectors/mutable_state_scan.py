@@ -8,6 +8,7 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_py_files
+from amussis.languages.python._source_cache import read_python_source
 from amussis.languages.python._ast_cache import (
     FUNCTION_NODES,
     parse_python_ast,
@@ -30,10 +31,9 @@ def _resolve_python_path(filepath: str) -> Path:
 
 def _parse_python_file(filepath: str, *, log_context: str) -> ast.Module | None:
     """Read and parse a Python source file; return ``None`` on recoverable errors."""
-    try:
-        content = _resolve_python_path(filepath).read_text()
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.debug("Skipping unreadable python file %s in %s: %s", filepath, log_context, exc)
+    content = read_python_source(filepath)
+    if content is None:
+        logger.debug("Skipping unreadable python file %s in %s", filepath, log_context)
         return None
 
     try:
