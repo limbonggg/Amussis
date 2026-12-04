@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.command_runtime import (
     CommandRuntime,
     command_runtime,
 )
+from amussis.app.commands.plan.save_transaction import PlanSaveTransaction
 from amussis.engine.plan_state import (
     PlanModel,
     load_plan,
@@ -55,6 +56,10 @@ class TriageServices:
     ``plan_lock`` guards the whole load-mutate-save sequence of one stage
     command. It is non-reentrant, so it is taken exactly once at the command
     entry point and the helpers those commands call must assume it is held.
+    ``save_plan`` rotates ``plan.json.bak`` once per bundle: the default
+    factory hands out a :class:`PlanSaveTransaction`, so the first save of
+    the command owns the rotation and the stage-record/log-entry saves that
+    follow cannot overwrite the pre-transaction backup.
     """
 
     command_runtime: Callable[[argparse.Namespace], CommandRuntime]
@@ -80,10 +85,11 @@ def plan_lock_scope(services: TriageServices) -> AbstractContextManager[None]:
 
 def default_triage_services() -> TriageServices:
     """Return the default runtime triage service bundle."""
+    save_once = PlanSaveTransaction(save_plan)
     return TriageServices(
         command_runtime=command_runtime,
         load_plan=load_plan,
-        save_plan=save_plan,
+        save_plan=save_once,
         collect_triage_input=collect_triage_input,
         detect_recurring_patterns=detect_recurring_patterns,
         append_log_entry=append_log_entry,

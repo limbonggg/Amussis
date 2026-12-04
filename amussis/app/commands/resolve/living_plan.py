@@ -275,8 +275,16 @@ def update_living_plan_after_resolve(
     attestation: str | None,
     state: dict | None = None,
     state_file: Path | str | None = None,
+    save_transaction=None,
 ) -> tuple[dict | None, ClusterContext]:
-    """Apply resolve side effects to the living plan when it exists."""
+    """Apply resolve side effects to the living plan when it exists.
+
+    ``save_transaction`` is the invocation's :class:`PlanSaveTransaction` when
+    the caller already wrote the plan (a mixed ``plan resolve`` batch whose
+    synthetic half saved under the plan lock). Routing this save through it
+    keeps ``plan.json.bak`` at the pre-invocation document; without it the
+    living-plan save rotates a second time over the workflow intermediate.
+    """
     plan_path = plan_path_for_state(Path(state_file)) if state_file else None
     plan = None
     ctx = ClusterContext(
@@ -348,7 +356,10 @@ def update_living_plan_after_resolve(
                 if result.lifecycle_phase_changed:
                     transition_phase = result.lifecycle_phase
             try:
-                save_plan(plan, plan_path)
+                if save_transaction is not None:
+                    save_transaction(plan, plan_path)
+                else:
+                    save_plan(plan, plan_path)
             except (OSError, ValueError) as exc:
                 raise CommandError(
                     f"could not save plan {plan_path}: {exc}"

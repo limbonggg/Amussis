@@ -19,6 +19,7 @@ from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 
 from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
 from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ...save_transaction import PlanSaveTransaction
 from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 from ..display.primitives import print_cascade_clear_feedback
 from amussis.engine.plan_triage import record_strategize_stage, resolve_reusable_report
@@ -302,7 +303,7 @@ def _commit_strategize_stage(
         def _apply_plan(current_plan: dict) -> _StrategizeCommit:
             return _apply(getattr(runtime, "state", None) or {}, current_plan)
 
-        return mutate_plan(_apply_plan, plan_path)
+        return mutate_plan(_apply_plan, plan_path, rotate_backup=not already_saved)
 
     if state_file is None:
         raise CommandError("strategize cannot persist work items without a state file.")

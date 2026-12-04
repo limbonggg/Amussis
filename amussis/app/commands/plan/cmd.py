@@ -79,6 +79,19 @@ def _refuse_empty_output(output: str | None) -> None:
         )
 
 
+def _write_plan_artifact(output: str, content: str, *, what: str) -> None:
+    """Write ``content`` to ``output``, converting an I/O failure once.
+
+    Both ``plan --output`` paths used to open this door by hand; the caller
+    owns the exists-refusal and the confirmation text, this helper owns the
+    write. ``what`` is the noun in the error message ("plan", "plan output").
+    """
+    try:
+        safe_write_text(output, content)
+    except OSError as exc:
+        raise CommandError(f"Could not write {what} to {output}: {exc}") from exc
+
+
 def cmd_plan_output(args: argparse.Namespace) -> None:
     """Generate a prioritized markdown plan from state."""
     runtime = command_runtime(args)
@@ -110,19 +123,16 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
     next_command = "amussis next --count 20"
 
     if output_path is not None:
-        try:
-            safe_write_text(output, plan_md)
-            print(
-                colorize(f"Plan written to {output}", "green", stream=sys.stderr),
-                file=sys.stderr,
+        _write_plan_artifact(output, plan_md, what="plan")
+        print(
+            colorize(f"Plan written to {output}", "green", stream=sys.stderr),
+            file=sys.stderr,
+        )
+        with contextlib.redirect_stdout(sys.stderr):
+            print_agent_plan(
+                ["Inspect and execute the generated plan."],
+                next_command=next_command,
             )
-            with contextlib.redirect_stdout(sys.stderr):
-                print_agent_plan(
-                    ["Inspect and execute the generated plan."],
-                    next_command=next_command,
-                )
-        except OSError as e:
-            raise CommandError(f"Could not write plan to {output}: {e}") from e
     else:
         print(plan_md)
         print()
@@ -315,10 +325,7 @@ def _write_report_to_file(
     buffer = io.StringIO()
     with contextlib.redirect_stdout(buffer):
         handler(args)
-    try:
-        safe_write_text(output, buffer.getvalue())
-    except OSError as exc:
-        raise CommandError(f"Could not write plan output to {output}: {exc}") from exc
+    _write_plan_artifact(output, buffer.getvalue(), what="plan output")
     print(
         colorize(f"  Plan output written to {output}", "green", stream=sys.stderr),
         file=sys.stderr,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from amussis import state as state_mod
@@ -53,6 +53,7 @@ from amussis.engine.plan_triage import (
 )
 
 from .resolve_helpers import blocked_triage_stages, preflight_real_patterns
+from ..save_transaction import PlanSaveTransaction
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 _logger = logging.getLogger(__name__)
@@ -63,8 +64,17 @@ _WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
 
 @dataclass(frozen=True)
 class WorkflowResolveOutcome:
+    """Result of the synthetic half of ``plan resolve``.
+
+    ``save_transaction`` is the invocation's rotation ledger whenever this
+    call saved the plan. ``cmd_plan_resolve`` hands it to ``cmd_resolve`` so
+    the real-half living-plan save joins the same transaction instead of
+    rotating ``plan.json.bak`` over the workflow intermediate.
+    """
+
     status: Literal["handled", "blocked", "fall_through"]
     remaining_patterns: list[str]
+    save_transaction: PlanSaveTransaction | None = None
 
 
 @dataclass(frozen=True)
@@ -157,14 +167,14 @@ def _resolve_missing_triage_stages(plan: dict) -> set[str]:
     return required_stages - confirmed_stages
 
 
-def _ensure_triage_queue(plan: dict) -> None:
+def _ensure_triage_queue(plan: dict, save: PlanSaveTransaction) -> None:
     if has_triage_in_queue(plan):
         return
     inject_triage_stages(plan)
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
     plan["epic_triage_meta"] = meta
-    save_plan(plan)
+    save(plan)
 
 
 def _log_workflow_blocked(
@@ -174,6 +184,7 @@ def _log_workflow_blocked(
     note: str | None,
     missing: set[str],
     next_stage: str,
+    save: PlanSaveTransaction,
 ) -> None:
     append_log_entry(
         plan,
@@ -183,7 +194,7 @@ def _log_workflow_blocked(
         note=note,
         detail={"missing_stages": sorted(missing), "next_stage": next_stage},
     )
-    save_plan(plan)
+    save(plan)
 
 
 def _print_triage_gate_block(
@@ -217,6 +228,7 @@ def _handle_missing_triage_stages(
     gated_ids: list[str],
     note: str | None,
     force: bool,
+    save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
     missing = _resolve_missing_triage_stages(plan)
     if not missing:
@@ -244,10 +256,10 @@ def _handle_missing_triage_stages(
             note=note,
             detail={"forced": True, "missing_stages": sorted(missing)},
         )
-        save_plan(plan)
+        save(plan)
         return None
 
-    _ensure_triage_queue(plan)
+    _ensure_triage_queue(plan, save)
     stage_order = ["observe", "reflect", "organize", "enrich", "commit"]
     next_stage = next((stage for stage in stage_order if stage in missing), "observe")
     _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
@@ -257,6 +269,7 @@ def _handle_missing_triage_stages(
         note=note,
         missing=missing,
         next_stage=next_stage,
+        save=save,
     )
     return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
@@ -325,6 +338,7 @@ def _handle_scan_gate(
     gated_ids: list[str],
     note: str | None,
     force: bool,
+    save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
     status = _scan_gate_status(args, plan)
     if status is None:
@@ -350,7 +364,7 @@ def _handle_scan_gate(
             "current_scan_count": current_scan_count,
         },
     )
-    save_plan(plan)
+    save(plan)
     return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
 
@@ -359,13 +373,14 @@ def _finalize_workflow_resolution(
     *,
     synthetic_ids: list[str],
     note: str | None,
+    save: PlanSaveTransaction,
 ) -> None:
     purge_ids(plan, synthetic_ids)
     step_messages = auto_complete_steps(plan)
     for message in step_messages:
         print(colorize(message, "green"))
     append_log_entry(plan, "done", issue_ids=synthetic_ids, actor="user", note=note)
-    save_plan(plan)
+    save(plan)
     for synthetic_id in synthetic_ids:
         print(colorize(f"  Resolved: {synthetic_id}", "green"))
 
@@ -376,6 +391,7 @@ def _reconcile_if_queue_drained(
     *,
     synthetic_ids: list[str],
     phase_before: str | None,
+    save: PlanSaveTransaction,
 ) -> None:
     """Advance postflight when resolving a workflow item drains the live queue."""
     if not live_planned_queue_empty(plan):
@@ -391,7 +407,7 @@ def _reconcile_if_queue_drained(
         state_data,
         target_strict=target_strict_for_state(state_data),
     )
-    save_plan(plan)
+    save(plan)
     try:
         maybe_append_execution_drain(
             state_data,
@@ -425,20 +441,29 @@ def resolve_workflow_patterns(
     note: str | None,
     state: dict | None = None,
 ) -> WorkflowResolveOutcome:
-    """Resolve synthetic workflow IDs and return whether normal resolution should continue."""
+    """Resolve synthetic workflow IDs and return whether normal resolution should continue.
+
+    The returned outcome carries this invocation's rotation ledger so the
+    caller can join later saves to it (``plan resolve`` passes it on to the
+    real-half living-plan save, keeping ``.bak`` at the pre-invocation
+    document).
+    """
     if not synthetic_ids:
         return WorkflowResolveOutcome(
             status="fall_through", remaining_patterns=real_patterns
         )
 
+    save_once = PlanSaveTransaction(save_plan)
     with plan_lock():
-        return _resolve_workflow_patterns_locked(
+        outcome = _resolve_workflow_patterns_locked(
             args,
             synthetic_ids=synthetic_ids,
             real_patterns=real_patterns,
             note=note,
             state=state,
+            save_transaction=save_once,
         )
+    return replace(outcome, save_transaction=save_once)
 
 def _resolvable_synthetic_ids(plan: dict) -> set[str]:
     """Return the synthetic ids the plan still treats as live work.
@@ -521,9 +546,11 @@ def _resolve_workflow_patterns_locked(
     real_patterns: list[str],
     note: str | None,
     state: dict | None = None,
+    save_transaction: PlanSaveTransaction | None = None,
 ) -> WorkflowResolveOutcome:
     plan = load_plan()
     force = getattr(args, "force_resolve", False)
+    save_once = save_transaction or PlanSaveTransaction(save_plan)
 
     resolvable = _resolvable_synthetic_ids(plan)
     synthetic_ids = _expand_synthetic_patterns(synthetic_ids, resolvable)
@@ -566,6 +593,7 @@ def _resolve_workflow_patterns_locked(
             gated_ids=gated_ids,
             note=note,
             force=force,
+            save=save_once,
         )
         if blocked is not None:
             return blocked
@@ -575,6 +603,7 @@ def _resolve_workflow_patterns_locked(
             gated_ids=gated_ids,
             note=note,
             force=force,
+            save=save_once,
         )
         if blocked is not None:
             return blocked
@@ -584,9 +613,14 @@ def _resolve_workflow_patterns_locked(
         plan,
         synthetic_ids=synthetic_ids,
         note=note,
+        save=save_once,
     )
     _reconcile_if_queue_drained(
-        args, plan, synthetic_ids=synthetic_ids, phase_before=phase_before
+        args,
+        plan,
+        synthetic_ids=synthetic_ids,
+        phase_before=phase_before,
+        save=save_once,
     )
 
     if not real_patterns:

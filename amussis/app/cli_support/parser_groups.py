@@ -260,7 +260,7 @@ examples:
     )
     p_next.add_argument("--state", type=str, default=None, help="Path to state file")
     p_next.add_argument(
-        "--count", type=int, default=1, help="Number of items to show (default: 1)"
+        "--count", type=positive_int, default=1, help="Number of items to show (default: 1)"
     )
     p_next.add_argument(
         "--scope",

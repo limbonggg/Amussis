@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine.plan_state import cluster_issue_ids, empty_plan, save_plan
 from amussis.engine._plan.triage.plan_state_access import ensure_execution_log
 import amussis.app.commands.plan.triage.command as triage_command_mod
 from amussis.app.commands.plan.triage.completion_flow import count_log_activity_since
@@ -110,3 +110,24 @@ def test_ensure_execution_log_replaces_malformed_entries_in_plan() -> None:
 
     assert normalized == [{"timestamp": "2026-01-01T00:00:00Z", "action": "resolve"}]
     assert plan["execution_log"] == normalized
+
+
+def test_default_triage_services_rotates_backup_once(tmp_path) -> None:
+    """A triage command saves several times; only the first may rotate.
+
+    Every stage command takes one services bundle and saves the stage record
+    and then its log entry. The bundle owns the transaction, so ``.bak`` stays
+    the document the command started from instead of the intermediate record.
+    """
+    services = triage_services_mod.default_triage_services()
+    plan = empty_plan()
+    plan["queue_order"] = ["review::a.py::issue-1"]
+    save_plan(plan)
+    plan_file = tmp_path / ".amussis" / "plan.json"
+    before = plan_file.read_bytes()
+    plan["queue_order"].append("review::a.py::issue-2")
+    services.save_plan(plan)
+    plan["queue_order"].append("review::a.py::issue-3")
+    services.save_plan(plan)
+
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before

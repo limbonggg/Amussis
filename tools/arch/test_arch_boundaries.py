@@ -491,6 +491,85 @@ def test_baseline_sizes_do_not_grow() -> None:
         f"{name} {now} > {budget}" for name, (now, budget) in grown.items()
     )
 
+def test_upward_edge_budgets_match_the_architecture_record() -> None:
+    """The upward-edge ceilings are policy values, pinned once here.
+
+    They are not measurements: the ratchets above read them as allowances, so
+    editing one silently widens what passes. dev/ARCHITECTURE.md §3 tabulates
+    the same numbers; a change here must move the doc table in the same commit.
+    """
+    assert MAX_RUNTIME_UPWARD_EDGES == 27, (
+        "upward-edge ceiling changed — update dev/ARCHITECTURE.md §3 "
+        "(the ≤27 cap and the direction-rule prose) in the same change"
+    )
+    assert RUNTIME_UPWARD_BY_TARGET == {
+        "amussis.engine._state.filtering": 17,
+        "amussis.engine.hook_registry": 3,
+        "amussis.engine._scoring.policy.core": 1,
+        "amussis.intelligence.review.dimensions.data": 2,
+        "amussis.engine._state.schema_types_issues": 2,
+        "amussis.intelligence.integrity": 1,
+        "amussis.languages.framework": 1,
+    }, (
+        "per-target upward ceilings changed — update dev/ARCHITECTURE.md §3 "
+        "(the Target/Ceiling table) in the same change"
+    )
+
+
+def test_cycle_budgets_match_the_architecture_record() -> None:
+    """The cycle ceilings are policy values, not the measured graph state."""
+    assert MAX_RUNTIME_MODULES_IN_CYCLES == 13, (
+        "runtime cycle module budget changed — update dev/ARCHITECTURE.md §3 "
+        "('4 runtime SCCs holding 13 modules (largest 6)' sentence) in the "
+        "same change"
+    )
+    assert MAX_RUNTIME_LARGEST_SCC == 6, (
+        "largest runtime SCC budget changed — update dev/ARCHITECTURE.md §3 "
+        "('4 runtime SCCs holding 13 modules (largest 6)' sentence) in the "
+        "same change"
+    )
+    assert MAX_STATIC_CROSS_LAYER_MODULES == 36, (
+        "annotation-only cycle budget changed — update dev/ARCHITECTURE.md §3 "
+        "('The budget is 36') in the same change"
+    )
+
+
+def test_root_edge_budgets_match_the_architecture_record() -> None:
+    """Per-layer root-edge ceilings, matching the §3 table exactly."""
+    assert arch_graph.MAX_ROOT_EDGES == {
+        "runtime": {
+            "L0 base": 1,
+            "L2 languages/_framework": 10,
+            "L3 languages/<lang>": 13,
+            "L4 engine": 7,
+            "L5 intelligence": 13,
+        },
+    }, (
+        "root-edge ceilings changed — update dev/ARCHITECTURE.md §3 "
+        "(the per-layer ceiling row) in the same change"
+    )
+    # L6 app and root are the entry-point layers; adding any other layer here
+    # would silently exempt its root edges from the budget above.
+    assert UNBUDGETED_ROOT_SOURCES == {"L6 app", "root"}, (
+        "root-edge exemption set changed — update dev/ARCHITECTURE.md §3 "
+        "('L6 and root-to-root edges are measured and printed but deliberately "
+        "unbudgeted' paragraph and its `UNBUDGETED_ROOT_SOURCES` sentence) in "
+        "the same change"
+    )
+
+
+def test_facade_budgets_match_the_architecture_record() -> None:
+    """Facade bypass ceilings, matching the §4 private-package table exactly."""
+    assert MAX_BASELINE_PAIRS == {
+        "work_queue": 104,
+        "plan": 64,
+        "state": 331,
+        "scoring": 50,
+    }, (
+        "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
+        "(the Budget column) in the same change"
+    )
+
 
 RATCHET_TESTS = frozenset(
     {
@@ -514,6 +593,10 @@ RATCHET_TESTS = frozenset(
         "test_plan_rule_revokes_triage_exemptions",
         "test_baseline_entries_are_importer_to_target_pairs",
         "test_baseline_sizes_do_not_grow",
+        "test_upward_edge_budgets_match_the_architecture_record",
+        "test_cycle_budgets_match_the_architecture_record",
+        "test_root_edge_budgets_match_the_architecture_record",
+        "test_facade_budgets_match_the_architecture_record",
     }
 )
 

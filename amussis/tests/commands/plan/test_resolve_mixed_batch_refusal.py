@@ -290,3 +290,26 @@ def test_synthetic_only_batch_is_unchanged_and_loads_no_runtime(
     assert "Resolved: workflow::run-scan" in capsys.readouterr().out
     assert state_mod.load_state(state_file)["work_items"][real_id]["status"] == "open"
     assert load_plan(plan_file)["queue_order"] == [real_id]
+
+
+def test_valid_mixed_batch_keeps_the_pre_invocation_backup(
+    set_project_root, monkeypatch, capsys
+) -> None:
+    """The real half saves again after the workflow; ``.bak`` must not move.
+
+    ``plan resolve`` writes ``plan.json`` twice in a mixed batch: the workflow
+    transaction save for the synthetic half, then the living-plan save for the
+    real half. The second write used to rotate too, leaving ``.bak`` with the
+    post-workflow intermediate (synthetic purged, real item still queued)
+    instead of the document the invocation started from.
+    """
+    root = set_project_root
+    monkeypatch.chdir(root)
+    state_file, plan_file, real_id = _seed_project(root)
+    state = state_mod.load_state(state_file)
+    before = plan_file.read_bytes()
+
+    cmd_plan_resolve(_args(state_file, root, [_SYNTHETIC, real_id], state))
+    capsys.readouterr()
+
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before

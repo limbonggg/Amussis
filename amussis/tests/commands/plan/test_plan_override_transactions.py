@@ -15,9 +15,15 @@ from amussis.app.commands.plan.override import io as override_io
 from amussis.app.commands.plan.override import resolve_cmd as override_resolve
 from amussis.app.commands.plan.override import skip as override_skip
 from amussis.app.commands.plan.override import resolve_cmd as override_resolve
+from amussis.app.commands.plan.override import resolve_workflow as override_resolve_workflow
 from amussis.base.exception_sets import CommandError
 from amussis.engine.plan_ops import skip_items
-from amussis.engine.plan_state import empty_plan, load_plan, save_plan
+from amussis.engine.plan_state import (
+    WORKFLOW_CREATE_PLAN_ID,
+    empty_plan,
+    load_plan,
+    save_plan,
+)
 
 _ATTEST = "I have actually reviewed this and I am not gaming the score."
 
@@ -238,3 +244,37 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
     assert state_after["work_items"][second_id]["status"] == "open"
     assert plan_after["queue_order"] == before_plan["queue_order"]
     assert plan_after["execution_log"] == before_plan["execution_log"]
+
+
+def test_resolve_workflow_two_saves_keep_pretransaction_backup(tmp_path) -> None:
+    """The second save in one command must not rotate over the first.
+
+    ``plan resolve`` on a gated workflow item injects the triage stages and
+    saves, then logs the block and saves again. The first save owns the
+    rotation, so ``plan.json.bak`` holds the document the command started
+    from. A second rotation replaces it with the injected-stage intermediate,
+    which is not a recoverable pre-transaction copy.
+    """
+    plan = empty_plan()
+    plan["queue_order"] = [WORKFLOW_CREATE_PLAN_ID]
+    save_plan(plan)
+    plan_file = tmp_path / ".amussis" / "plan.json"
+    before = plan_file.read_bytes()
+
+    args = argparse.Namespace(
+        force_resolve=False, state=None, lang=None, path=".", exclude=None
+    )
+    outcome = override_resolve_workflow.resolve_workflow_patterns(
+        args,
+        synthetic_ids=[WORKFLOW_CREATE_PLAN_ID],
+        real_patterns=[],
+        note=None,
+    )
+
+    assert outcome.status == "blocked"
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before
+    written = load_plan(plan_file)
+    assert any(issue_id.startswith("triage::") for issue_id in written["queue_order"])
+    assert any(
+        entry["action"] == "workflow_blocked" for entry in written["execution_log"]
+    )

@@ -23,6 +23,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Latin-1-only default bitmap font when no system TrueType font is
   available, normalizing report punctuation and escaping unsupported
   project-name codepoints instead of crashing.
+- `next --count` now validates its value at argument parsing with the same
+  `positive_int` rule as `backlog --count`, so zero and negative counts are
+  refused immediately (usage exit 2) instead of after state is loaded.
 
 ### Removed
 
@@ -95,6 +98,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Coverage hook contract: `parse_test_import_specs` now receives the test file
   path, enabling package-relative import resolution. Custom language plugins
   defining this hook must accept the new `test_path` argument.
+- `plan.json.bak` keeps the document a multi-save command started from.
+  Triage stage commands and mixed `plan resolve` batches save the plan more
+  than once per invocation; only the first save now rotates the backup, so
+  recovery no longer lands on an intermediate state.
 
 ### Added
 

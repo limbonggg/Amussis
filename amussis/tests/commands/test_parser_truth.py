@@ -239,6 +239,7 @@ _BOUNDED_NUMERIC_FLAGS = [
     pytest.param(("tree",), ["tree"], "--min-loc", 0, id="tree-min-loc"),
     pytest.param(("show",), ["show", "unused"], "--top", 1, id="show-top"),
     pytest.param(("backlog",), ["backlog"], "--count", 1, id="backlog-count"),
+    pytest.param(("next",), ["next"], "--count", 1, id="next-count"),
     pytest.param(("detect",), ["detect", "unused"], "--top", 1, id="detect-top"),
     pytest.param(("plan", "queue"), ["plan", "queue"], "--top", 0, id="plan-queue-top"),
     pytest.param(

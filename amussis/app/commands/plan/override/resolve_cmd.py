@@ -65,6 +65,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
                 exit_code=EXIT_USAGE,
             )
 
+    save_once = None
     if synthetic_ids:
         workflow_state = strategy_state
         if real_patterns and workflow_state is None:
@@ -83,6 +84,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
         if workflow_outcome.status == "handled":
             return
         patterns = workflow_outcome.remaining_patterns
+        save_once = workflow_outcome.save_transaction
         args.patterns = patterns
 
     plan: dict | None = None
@@ -110,6 +112,8 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
         exclude=getattr(args, "exclude", None),
     )
 
+    if save_once is not None:
+        resolve_args.plan_save_transaction = save_once
     cmd_resolve(resolve_args)
 
 

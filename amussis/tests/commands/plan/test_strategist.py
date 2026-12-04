@@ -238,3 +238,78 @@ def test_show_requirements_prints_stage_without_loading_state(capsys) -> None:
     assert "# reflect" in out
     assert "Coverage Ledger" in out
     assert calls["runtime"] == 0
+
+
+def test_strategize_commit_does_not_rerotate_after_a_lifecycle_save(tmp_path) -> None:
+    """Auto-start owns the rotation; the commit save must not overwrite ``.bak``.
+
+    The lifecycle save inside one command is the transaction's first write, so
+    ``plan.json.bak`` already holds the document the command started from when
+    the commit lands. A second rotation would replace it with the injected
+    intermediate.
+    """
+    from amussis.app.commands.plan.save_transaction import PlanSaveTransaction
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    state_file = state_dir / "state-python.json"
+    plan_file = state_dir / "plan.json"
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {"triage_stages": {}}
+    save_plan(plan)
+    before = plan_file.read_bytes()
+
+    transaction = PlanSaveTransaction(save_plan)
+    injected = load_plan()
+    injected["queue_order"] = ["triage::strategize"]
+    transaction(injected)
+
+    services = SimpleNamespace(
+        save_plan=transaction,
+        append_log_entry=lambda *_args, **_kwargs: None,
+    )
+    strategize_mod._commit_strategize_stage(
+        resolved_services=services,
+        runtime=SimpleNamespace(state={}, state_path=state_file),
+        report="{}",
+        briefing={"score_trend": "stable"},
+        is_reuse=False,
+        strategic_issues=[],
+    )
+
+    assert plan_file.with_suffix(".json.bak").read_bytes() == before
+
+
+def test_strategize_commit_still_rotates_for_a_custom_state_path(tmp_path) -> None:
+    """Rotation suppression must not leak across files.
+
+    With ``--state`` outside the default directory the commit writes a
+    different ``plan.json`` than the lifecycle save did. That file has no
+    backup yet, so the commit must rotate normally.
+    """
+    from amussis.app.commands.plan.save_transaction import PlanSaveTransaction
+
+    state_file = tmp_path / "state.json"
+    custom_plan = tmp_path / "plan.json"
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {"triage_stages": {}}
+    save_plan(plan, custom_plan)
+    before = custom_plan.read_bytes()
+
+    transaction = PlanSaveTransaction(save_plan)
+    transaction(empty_plan())
+
+    services = SimpleNamespace(
+        save_plan=transaction,
+        append_log_entry=lambda *_args, **_kwargs: None,
+    )
+    strategize_mod._commit_strategize_stage(
+        resolved_services=services,
+        runtime=SimpleNamespace(state={}, state_path=state_file),
+        report="{}",
+        briefing={"score_trend": "stable"},
+        is_reuse=False,
+        strategic_issues=[],
+    )
+
+    assert custom_plan.with_suffix(".json.bak").read_bytes() == before

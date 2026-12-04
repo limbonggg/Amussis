@@ -182,7 +182,12 @@ def _refuse_protected_targets(
 
 
 def cmd_resolve(args: argparse.Namespace) -> None:
-    """Resolve issue(s) matching one or more patterns."""
+    """Resolve issue(s) matching one or more patterns.
+
+    ``plan resolve`` attaches ``args.plan_save_transaction`` when its
+    synthetic half already saved the plan in this invocation; the living-plan
+    save then joins that transaction instead of rotating ``.bak`` again.
+    """
     attestation = getattr(args, "attest", None)
     _validate_resolve_inputs(args, attestation)
     if not _validate_fixed_note(args):
@@ -216,6 +221,7 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         attestation=attestation,
         state=state,
         state_file=state_file,
+        save_transaction=getattr(args, "plan_save_transaction", None),
     )
     mid_cluster = (
         cluster_ctx.cluster_name is not None and not cluster_ctx.cluster_completed
