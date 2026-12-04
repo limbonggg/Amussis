@@ -20,7 +20,6 @@ from pathlib import Path
 import pytest
 
 from amussis.engine._plan import persistence as plan_persistence
-from amussis.engine._state import persistence as state_persistence
 
 
 @pytest.fixture

@@ -17,7 +17,6 @@ from typing import Any
 import pytest
 
 from amussis.base.discovery.backup_rotation import parses_as_json_object
-from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.state_io import load_state, save_state
 

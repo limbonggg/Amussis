@@ -24,7 +24,6 @@ from amussis.engine._plan.persistence import (
     save_plan,
 )
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.persistence import (
     load_state,
     mutate_state,

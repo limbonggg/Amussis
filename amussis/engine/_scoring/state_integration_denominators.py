@@ -20,34 +20,17 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _detector_payload,
     _subjective_dimension_assessment_key,
 )
-from amussis.engine._scoring.subjective.core import (
-    _normalize_dimension_key,
-    _placeholder_assessment,
-)
+from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine._scoring.subjective.core import _placeholder_assessment
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine._state.schema import StateModel
+from amussis.engine.state_lang import resolve_state_lang
 
 _SYNTHESIS_MODES: tuple[ScoreMode, ...] = ("lenient", "strict")
 
-def _resolve_lang_from_state(state: StateModel) -> str | None:
-    """Best-effort language detection from state (scan_history > lang_capabilities)."""
-    history = state.get("scan_history")
-    if isinstance(history, list):
-        for entry in reversed(history):
-            if isinstance(entry, dict):
-                lang = entry.get("lang")
-                if isinstance(lang, str) and lang.strip():
-                    return lang.strip().lower()
-    capabilities = state.get("lang_capabilities")
-    if isinstance(capabilities, dict) and len(capabilities) == 1:
-        only_lang = next(iter(capabilities.keys()))
-        if isinstance(only_lang, str) and only_lang.strip():
-            return only_lang.strip().lower()
-    return None
-
 def _scorecard_dimensions(state: StateModel) -> set[str] | None:
     """The subjective dimensions this language's scorecard defines, if known."""
-    lang_name = _resolve_lang_from_state(state)
+    lang_name = resolve_state_lang(state)
     if not lang_name:
         return None
     try:
@@ -92,7 +75,7 @@ def _subjective_pool(
         {
             name: payload
             for name, payload in assessments.items()
-            if _normalize_dimension_key(name) in allowed
+            if normalize_dimension_name(name) in allowed
         },
         allowed,
     )

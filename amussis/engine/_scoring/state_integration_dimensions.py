@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.rounding import display_score
+from amussis.base.subjective_dimensions_constants import normalize_dimension_name
 from amussis.engine._scoring.results.core import ScoreBundle, compute_health_score
 from amussis.engine._scoring.state_coverage import (
     apply_scan_coverage_to_dimension_scores as _apply_scan_coverage_to_dimension_scores,
 )
 from amussis.engine._scoring.subjective.core import (
     DISPLAY_NAMES,
-    _normalize_dimension_key,
     _placeholder_assessment,
 )
 from amussis.engine._state.schema import StateModel
@@ -292,12 +292,12 @@ def _subjective_dimension_assessment_key(name: str, data: dict) -> str:
     )
     key = meta.get("dimension_key")
     if isinstance(key, str) and key.strip():
-        return _normalize_dimension_key(key)
+        return normalize_dimension_name(key)
     display_name = " ".join(name.lower().split())
     for dimension_key, display in DISPLAY_NAMES.items():
         if " ".join(display.lower().split()) == display_name:
             return dimension_key
-    return _normalize_dimension_key(name)
+    return normalize_dimension_name(name)
 
 def _measured_subjective_dimensions(state: StateModel) -> dict[str, dict]:
     """Prior subjective rows whose assessment is still a real measurement."""

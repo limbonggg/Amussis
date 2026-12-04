@@ -27,7 +27,6 @@ from amussis.base.discovery import file_paths
 from amussis.base.exception_sets import CommandError, ForwardIncompatibleWriteRefused
 from amussis.base.output import logging_setup
 from amussis.engine._plan import persistence as plan_persistence
-from amussis.engine._state import persistence as state_persistence
 from amussis.engine._state.schema import (
     CURRENT_VERSION,
     STATE_MIGRATIONS,

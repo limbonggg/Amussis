@@ -7,6 +7,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_percent
 from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.base.subjective_dimensions_constants import normalize_dimension_name
 from amussis.base.subjective_dimensions_metadata import (
     default_dimension_keys,
     dimension_display_name,
@@ -16,6 +17,7 @@ from amussis.base.text_utils import is_numeric
 from amussis.engine._scoring.policy.core import SUBJECTIVE_CHECKS
 from amussis.base.rounding import display_score
 from amussis.engine._state.issue_semantics import _detail_dict, is_review_work_item
+from amussis.engine.state_lang import lang_from_issue_majority
 
 
 def _display_fallback(dim_name: str) -> str:
@@ -23,25 +25,9 @@ def _display_fallback(dim_name: str) -> str:
     return words[0].upper() + words[1:] if words else words
 
 
-def _normalize_dimension_key(dim_name: object) -> str:
-    if not isinstance(dim_name, str):
-        return ""
-    return "_".join(dim_name.strip().lower().replace("-", "_").split())
-
-
 def _primary_lang_from_issues(issues: dict) -> str | None:
-    counts: dict[str, int] = {}
-    for issue in issues.values():
-        if not isinstance(issue, dict):
-            continue
-        raw_lang = issue.get("lang")
-        if not isinstance(raw_lang, str) or not raw_lang.strip():
-            continue
-        key = raw_lang.strip().lower()
-        counts[key] = counts.get(key, 0) + 1
-    if not counts:
-        return None
-    return max(counts, key=lambda name: counts[name])
+    """Majority language among findings; the shared last-resort evidence."""
+    return lang_from_issue_majority(issues)
 
 
 def _dimension_display_name(dim_name: str, *, lang_name: str | None) -> str:
@@ -125,13 +111,13 @@ def _normalized_allowed_dimensions(
 ) -> set[str] | None:
     if allowed_dimensions is None:
         return None
-    return {_normalize_dimension_key(name) for name in allowed_dimensions}
+    return {normalize_dimension_name(name) for name in allowed_dimensions}
 
 
 def _default_dimensions(allowed: set[str] | None) -> list[str]:
     default_dimensions: list[str] = []
     for raw_dim in default_dimension_keys():
-        dim = _normalize_dimension_key(raw_dim)
+        dim = normalize_dimension_name(raw_dim)
         if not dim:
             continue
         if allowed is not None and dim not in allowed:
@@ -155,7 +141,7 @@ def _normalized_assessments(
 ) -> dict[str, dict]:
     assessed: dict[str, dict] = {}
     for raw_dim, payload in (assessments or {}).items():
-        dim = _normalize_dimension_key(raw_dim)
+        dim = normalize_dimension_name(raw_dim)
         if not dim:
             continue
         if _placeholder_assessment(payload) and allowed is not None and dim not in allowed:
@@ -199,7 +185,7 @@ def _subjective_issue_counts_by_dimension(
             continue
         if not is_failure_fn(issue):
             continue
-        dim = _normalize_dimension_key(_detail_dict(issue).get("dimension"))
+        dim = normalize_dimension_name(_detail_dict(issue).get("dimension"))
         if not dim:
             continue
         counts[dim] = counts.get(dim, 0) + 1

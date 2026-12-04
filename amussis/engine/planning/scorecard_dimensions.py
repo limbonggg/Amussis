@@ -13,54 +13,19 @@ from amussis.engine.planning.scorecard_policy import (
 )
 
 
-def _lang_from_scan_history(state: dict) -> str | None:
-    history = state.get("scan_history")
-    if not isinstance(history, list):
-        return None
-    for entry in reversed(history):
-        if not isinstance(entry, dict):
-            continue
-        lang = entry.get("lang")
-        if isinstance(lang, str) and lang.strip():
-            return lang.strip().lower()
-    return None
-
-
-def _lang_from_capabilities(state: dict) -> str | None:
-    capabilities = state.get("lang_capabilities")
-    if not isinstance(capabilities, dict) or len(capabilities) != 1:
-        return None
-    only_lang = next(iter(capabilities.keys()))
-    if isinstance(only_lang, str) and only_lang.strip():
-        return only_lang.strip().lower()
-    return None
-
-
-def _lang_from_issues(state: dict) -> str | None:
-    issues = state.get("work_items")
-    if not isinstance(issues, dict):
-        return None
-    counts: dict[str, int] = {}
-    for issue in issues.values():
-        if not isinstance(issue, dict):
-            continue
-        lang = issue.get("lang")
-        if not isinstance(lang, str) or not lang.strip():
-            continue
-        key = lang.strip().lower()
-        counts[key] = counts.get(key, 0) + 1
-    if counts:
-        return max(counts, key=counts.get)
-    return None
+from amussis.engine.state_lang import resolve_state_lang
 
 
 def resolve_scorecard_lang(state: dict) -> str | None:
-    """Best-effort current scan language key for scorecard display policy."""
-    return (
-        _lang_from_scan_history(state)
-        or _lang_from_capabilities(state)
-        or _lang_from_issues(state)
-    )
+    """Best-effort current scan language key for scorecard display policy.
+
+    One precedence for every state-language question lives in
+    :func:`amussis.engine.state_lang.resolve_state_lang`
+    (``scan_history`` > lone ``lang_capabilities`` key > ``work_items``
+    majority); this entry point delegates so the scorecard can never drift
+    from the scoring side again.
+    """
+    return resolve_state_lang(state)
 
 
 def is_unassessed_subjective_placeholder(data: dict) -> bool:
