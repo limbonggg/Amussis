@@ -548,6 +548,13 @@ def _repair_history_entry_fields(
             report.fields_fixed.append(
                 (f"scan_history[{entry_index}]", "dimension_scores")
             )
+    attribution = entry.get("score_attribution")
+    if attribution is not None and not isinstance(attribution, dict):
+        entry["score_attribution"] = None
+        if report is not None:
+            report.fields_fixed.append(
+                (f"scan_history[{entry_index}]", "score_attribution")
+            )
 
 
 def _normalize_scan_history(

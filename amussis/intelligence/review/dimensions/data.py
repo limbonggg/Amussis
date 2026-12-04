@@ -24,12 +24,12 @@ def _load_json_payload_from_path(path: Path) -> dict:
     """Load a JSON payload from *path* and return a dict."""
     try:
         raw = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise RuntimeError(f"Unable to read dimensions payload: {path}") from exc
 
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError(f"Invalid JSON in dimensions payload: {path}") from exc
 
     if not isinstance(payload, dict):

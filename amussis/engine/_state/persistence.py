@@ -794,14 +794,15 @@ def _write_state_file(state_path: Path, content: str, *, rotate_backup: bool) ->
 
     A rotation ``OSError`` propagates from :func:`_take_backup_once` before the
     primary write starts: a save that cannot leave a good ``state.json.bak``
-    behind must not replace the primary either.
+    behind must not replace the primary either. It goes through the same
+    warning, logged error and re-raise as a failed primary write -- the
+    rotation read is exactly where an unreadable primary surfaces, and a raw
+    traceback there told the user nothing.
     """
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if rotate_backup and state_path.exists():
-        _take_backup_once(state_path)
-
     try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        if rotate_backup and state_path.exists():
+            _take_backup_once(state_path)
         safe_write_text(state_path, content, durable=True)
     except OSError as ex:
         logger.error("Failed to write state to %s: %s", state_path, ex)

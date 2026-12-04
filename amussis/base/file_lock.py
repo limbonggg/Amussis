@@ -21,7 +21,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from amussis.base.exception_sets import EXIT_FAILURE, CommandError
+from amussis.base.exception_sets import EXIT_FAILURE, CommandError, LockTimeoutError
 
 LOCK_RETRY_ERRNOS = frozenset(
     {
@@ -161,8 +161,10 @@ def exclusive_file_lock(
       whose final component is a symbolic link is refused the same way instead
       of being followed: the path is derived, so a repository can ship the link
       and the target may be outside the scanned tree;
-    - another holder keeps it past ``timeout`` -> ``TimeoutError``, so callers
-      that can degrade still can.
+    - another holder keeps it past ``timeout`` -> :class:`LockTimeoutError`,
+      a ``TimeoutError`` subclass in the CLI taxonomy (exit ``3``), so
+      ``cli.main`` reports the lock wait instead of a traceback and callers
+      that can degrade still catch ``TimeoutError``.
 
     Always releases, including on the error path: an exception while the
     document is half-mutated must not strand the lock for the next invocation.
@@ -187,9 +189,10 @@ def exclusive_file_lock(
                 if exc.errno not in LOCK_RETRY_ERRNOS:
                     raise lock_error(lock_path, exc, label=label) from exc
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(
+                    raise LockTimeoutError(
                         f"Could not acquire {label} lock within {timeout}s. "
-                        "Another amussis command may be running."
+                        "Another amussis command may be running.",
+                        details={"lock": label, "timeout_seconds": timeout},
                     ) from None
                 time.sleep(0.1)
         yield

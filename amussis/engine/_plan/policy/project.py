@@ -31,20 +31,22 @@ def load_policy_result(path: Path | None = None) -> PolicyLoadResult:
     if not p.exists():
         return PolicyLoadResult(ok=True, policy={"rules": []})
     try:
-        data = json.loads(p.read_text())
-    except json.JSONDecodeError as exc:
-        return PolicyLoadResult(
-            ok=False,
-            policy={"rules": []},
-            message=str(exc),
-            error_kind="policy_parse_error",
-        )
-    except OSError as exc:
+        raw = p.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
         return PolicyLoadResult(
             ok=False,
             policy={"rules": []},
             message=str(exc),
             error_kind="policy_read_error",
+        )
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return PolicyLoadResult(
+            ok=False,
+            policy={"rules": []},
+            message=str(exc),
+            error_kind="policy_parse_error",
         )
     if not isinstance(data, dict):
         return PolicyLoadResult(

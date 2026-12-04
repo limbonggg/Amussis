@@ -33,8 +33,6 @@ if TYPE_CHECKING:
 
 class ScanMetadataModel(TypedDict, total=False):
     source: Required[str]
-    inventory_available: NotRequired[bool]
-    metrics_available: NotRequired[bool]
     plan_queue_available: bool
     reconstructed_issue_count: int
 

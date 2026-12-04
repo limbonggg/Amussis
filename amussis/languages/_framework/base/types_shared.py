@@ -63,6 +63,7 @@ class ScanCoverageRecord(TypedDict, total=False):
     detectors: dict[str, DetectorCoverageRecord]
     warnings: list[DetectorCoverageRecord]
     external_test_file_count: int
+    coverage_seq: int
     updated_at: str
 
 

@@ -176,7 +176,16 @@ def persist_scan_coverage(
         confidence = 1.0
         status = "full"
 
-    state.setdefault("scan_coverage", {})[lang.name] = {
+    coverage = state.setdefault("scan_coverage", {})
+    next_sequence = 1
+    for record in coverage.values():
+        if not isinstance(record, dict):
+            continue
+        sequence = record.get("coverage_seq")
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            next_sequence = max(next_sequence, sequence + 1)
+
+    coverage[lang.name] = {
         "status": status,
         "confidence": round(max(0.0, min(1.0, confidence)), 2),
         "detectors": detectors,
@@ -184,6 +193,7 @@ def persist_scan_coverage(
         "external_test_file_count": coerce_int(
             getattr(lang, "external_test_file_count", 0), default=0
         ),
+        "coverage_seq": next_sequence,
         "updated_at": state_mod.utc_now(),
     }
 

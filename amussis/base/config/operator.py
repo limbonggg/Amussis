@@ -449,10 +449,10 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
     subclass to split it from genuine write failures (ENOSPC, EACCES), which
     the exit-code taxonomy prices as failures (1), not usage errors (2).
 
-    Contention on the lock fails loudly and retryably -- ``TimeoutError``
-    (an ``OSError``) past ``_OPERATOR_LOCK_TIMEOUT``, or the shared lock
-    primitive's ``CommandError`` for an unusable lock path -- never as a
-    traceback and never as a silent lost update.
+    Contention on the lock fails loudly and retryably -- ``LockTimeoutError``
+    (the shared primitive's ``CommandError`` that is also a ``TimeoutError``)
+    past ``_OPERATOR_LOCK_TIMEOUT``, exactly as an unusable lock path does --
+    never as a traceback and never as a silent lost update.
     """
     p = path or operator_config_path()
     if operator_config_in_project(p):

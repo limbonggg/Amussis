@@ -541,10 +541,9 @@ def save_plan(
 
     content = _serialized_plan_bytes(plan)
 
-    if rotate_backup and plan_path.exists():
-        _take_backup_once(plan_path)
-
     try:
+        if rotate_backup and plan_path.exists():
+            _take_backup_once(plan_path)
         plan_path.parent.mkdir(parents=True, exist_ok=True)
         safe_write_text(plan_path, content, durable=True)
     except OSError as ex:

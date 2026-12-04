@@ -432,7 +432,7 @@ def _load_import_json(import_file: str) -> tuple[object | None, list[str]]:
         return None, [f"file not found: {import_file}"]
     try:
         return json.loads(issues_path.read_text()), []
-    except (json.JSONDecodeError, OSError) as exc:
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, RecursionError) as exc:
         return None, [f"error reading issues: {exc}"]
 
 

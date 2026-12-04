@@ -8,7 +8,7 @@ from typing import Any
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.discovery.file_paths import safe_write_text
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
 from amussis.base.output.terminal import colorize, format_name_list
 
 from amussis.intelligence.review.packet.build import (
@@ -106,7 +106,7 @@ def _verify_blind_packet_matches_query(blind_path: Path, data: dict[str, Any]) -
     """Refuse a blind packet that does not describe the packet just prepared."""
     try:
         blind_payload = json.loads(blind_path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except JSON_PARSE_EXCEPTIONS as exc:
         raise CommandError(
             f"Error: could not read back the blind review packet {blind_path}: {exc}",
             exit_code=1,

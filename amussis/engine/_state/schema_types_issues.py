@@ -126,6 +126,7 @@ class ScanHistoryEntry(TypedDict, total=False):
     subjective_integrity: dict[str, Any] | None
     dimension_scores: dict[str, dict[str, float | None]] | None
     score_confidence: ScoreConfidenceModel | None
+    score_attribution: dict[str, Any] | None
 
 
 __all__ = [

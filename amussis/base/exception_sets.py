@@ -192,6 +192,25 @@ class RunnerTimeoutError(CommandError):
     code: ClassVar[str] = "failure"
 
 
+class LockTimeoutError(CommandError, TimeoutError):
+    """Another amussis command held a state/plan lock past the wait deadline.
+
+    The invocation is well-formed and nothing is broken -- the write is
+    blocked until the holder releases, and retrying unchanged before then is
+    pointless. That is the ``blocked`` category (``3``), not a failure: a
+    wrapper can wait for the other command to finish and retry.
+
+    The dual inheritance follows :class:`ForwardIncompatibleWriteRefused` and
+    is load-bearing both ways: the CLI funnel only maps :class:`CommandError`
+    to an exit code, so contention must be one to reach ``3`` instead of a
+    traceback, while degrade-capable callers (the review-import plan sync)
+    already catch ``TimeoutError`` around lock waits and must keep catching it.
+    """
+
+    default_exit_code: ClassVar[int] = EXIT_BLOCKED
+    code: ClassVar[str] = "blocked"
+
+
 class ForwardIncompatibleWriteRefused(CommandError, ValueError):
     """A write door refused a document written by a newer amussis version.
 
@@ -329,6 +348,7 @@ __all__ = [
     "ForwardIncompatibleWriteRefused",
     "GrammarUnavailable",
     "JSON_PARSE_EXCEPTIONS",
+    "LockTimeoutError",
     "PLAN_LOAD_EXCEPTIONS",
     "PacketValidationError",
     "PlanGateBlockedError",

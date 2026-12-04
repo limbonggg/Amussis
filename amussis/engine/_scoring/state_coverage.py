@@ -12,14 +12,51 @@ if TYPE_CHECKING:
 
 
 def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
+    """Select the one language coverage record this score recompute is about.
+
+    ``scan_coverage`` is a per-language map persisted by
+    ``persist_scan_coverage`` under the language actually scanned; nothing
+    ever writes ``state["lang"]``, so keying the lookup on it dropped every
+    reduction in a multi-language project -- the recompute fell through to
+    the empty record and republished ``full``/``1.0`` for the language just
+    scanned. The keys that *are* written decide instead: the highest
+    ``coverage_seq`` wins (``persist_scan_coverage`` stamps it before scoring
+    runs, and it stays ordered even when two writes share one second), then
+    the newest ``updated_at`` for legacy payloads, then the language on the
+    latest history row, then the single entry of a one-language state.
+    """
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
     if not isinstance(scan_coverage, dict) or not scan_coverage:
         return {}
 
-    lang_name = state.get("lang")
-    if isinstance(lang_name, str) and lang_name:
-        payload = scan_coverage.get(lang_name, {})
+    latest_name: str | None = None
+    latest_key: tuple[int, int | str] | None = None
+    for name, payload in scan_coverage.items():
+        if not isinstance(payload, dict):
+            continue
+        sequence = payload.get("coverage_seq")
+        if isinstance(sequence, int) and not isinstance(sequence, bool):
+            key: tuple[int, int | str] = (1, sequence)
+        else:
+            stamp = payload.get("updated_at")
+            if not isinstance(stamp, str) or not stamp:
+                continue
+            key = (0, stamp)
+        if latest_key is None or key > latest_key:
+            latest_name, latest_key = str(name), key
+    if latest_name is not None:
+        payload = scan_coverage[latest_name]
         return payload if isinstance(payload, dict) else {}
+
+    history = state.get("scan_history")
+    if isinstance(history, list) and history:
+        latest = history[-1]
+        if isinstance(latest, dict):
+            lang_name = latest.get("lang")
+            if isinstance(lang_name, str) and lang_name:
+                payload = scan_coverage.get(lang_name)
+                if isinstance(payload, dict):
+                    return payload
 
     if len(scan_coverage) == 1:
         only = next(iter(scan_coverage.values()))

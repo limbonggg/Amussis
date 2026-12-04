@@ -56,7 +56,7 @@ def load_query_result() -> QueryLoadResult:
     path = query_file_path()
     try:
         raw = path.read_text()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return QueryLoadResult(
             ok=False,
             payload=None,
@@ -65,7 +65,7 @@ def load_query_result() -> QueryLoadResult:
         )
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         return QueryLoadResult(
             ok=False,
             payload=None,

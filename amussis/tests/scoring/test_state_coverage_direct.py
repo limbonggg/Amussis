@@ -5,18 +5,71 @@ from __future__ import annotations
 import amussis.engine._scoring.state_coverage as coverage_mod
 
 
-def test_active_scan_coverage_prefers_state_lang_payload() -> None:
+def test_active_scan_coverage_selects_the_language_written_most_recently() -> None:
+    """``state["lang"]`` is never written; the persisted stamp decides."""
     state = {
-        "lang": "python",
         "scan_coverage": {
-            "python": {"detectors": {"security": {"status": "reduced"}}},
-            "typescript": {"detectors": {"smells": {"status": "full"}}},
+            "python": {
+                "updated_at": "2026-01-02T00:00:00+00:00",
+                "detectors": {"security": {"status": "reduced"}},
+            },
+            "typescript": {
+                "updated_at": "2026-01-03T00:00:00+00:00",
+                "detectors": {"smells": {"status": "full"}},
+            },
         },
     }
 
     payload = coverage_mod._active_scan_coverage(state)
 
+    assert payload == {
+        "updated_at": "2026-01-03T00:00:00+00:00",
+        "detectors": {"smells": {"status": "full"}},
+    }
+
+
+def test_active_scan_coverage_falls_back_to_the_latest_history_language() -> None:
+    """Payloads written before the stamp use the last scanned language."""
+    state = {
+        "scan_coverage": {
+            "python": {"detectors": {"security": {"status": "reduced"}}},
+            "typescript": {"detectors": {"smells": {"status": "full"}}},
+        },
+        "scan_history": [{"lang": "python"}],
+    }
+
+    payload = coverage_mod._active_scan_coverage(state)
+
     assert payload == {"detectors": {"security": {"status": "reduced"}}}
+
+
+def test_apply_scan_coverage_does_not_publish_full_for_a_reduced_latest_scan() -> None:
+    """The reported bug: a multi-language state must not degrade silently."""
+    state = {
+        "scan_coverage": {
+            "python": {
+                "updated_at": "2026-01-02T00:00:00+00:00",
+                "status": "full",
+                "confidence": 1.0,
+                "detectors": {},
+            },
+            "typescript": {
+                "updated_at": "2026-01-03T00:00:00+00:00",
+                "status": "reduced",
+                "confidence": 0.6,
+                "detectors": {"smells": {"status": "reduced", "confidence": 0.6}},
+            },
+        },
+    }
+    dimension_scores = {"Code quality": {"detectors": {"smells": {}}}}
+
+    coverage_mod.apply_scan_coverage_to_dimension_scores(
+        state,
+        dimension_scores=dimension_scores,
+    )
+
+    assert state["score_confidence"]["status"] == "reduced"
+    assert dimension_scores["Code quality"]["coverage_status"] == "reduced"
 
 
 def test_active_scan_coverage_falls_back_when_only_one_entry() -> None:

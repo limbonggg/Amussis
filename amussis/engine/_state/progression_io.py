@@ -45,7 +45,7 @@ def load_progression(path: Path | None = None) -> list[dict[str, Any]]:
                     continue
                 try:
                     event = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
+                except (json.JSONDecodeError, ValueError, RecursionError):
                     logger.warning(
                         "progression.jsonl line %d corrupt — skipped", lineno
                     )

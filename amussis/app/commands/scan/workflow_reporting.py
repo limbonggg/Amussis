@@ -30,6 +30,7 @@ from amussis.base.discovery.file_paths import rel
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exception_sets import EXIT_BLOCKED
+from amussis.base.output.emit import emit_warning
 from amussis.base.subjective_dimensions_metadata import (
     resettable_default_dimensions,
 )
@@ -96,8 +97,11 @@ def _clear_needs_rescan_flag(config: dict[str, object]) -> None:
         config["needs_rescan"] = False
         _save_config(config)
     except OSError as exc:
-        _ = exc
         config["needs_rescan"] = True
+        emit_warning(
+            "Warning: could not clear the 'needs_rescan' marker after scan "
+            f"({exc}); it stays set, so the stale-scores disclosure keeps firing."
+        )
 
 def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
     """Reconcile plan queue metadata and stale subjective review dimensions."""
