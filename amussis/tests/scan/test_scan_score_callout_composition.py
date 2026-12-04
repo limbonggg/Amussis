@@ -117,12 +117,12 @@ def test_unreadable_breakdown_stays_neutral(monkeypatch) -> None:
     "mechanical detectors only" — claims about a number that was never read.
     The callout must say only that the dimensions are unassessed.
     """
-    import amussis.engine._scoring.results.core as core_mod
+    import amussis.state_scoring as scoring_facade
 
     def _boom(*_a, **_k):
         raise ValueError("unreadable")
 
-    monkeypatch.setattr(core_mod, "compute_health_breakdown", _boom)
+    monkeypatch.setattr(scoring_facade, "compute_health_breakdown", _boom)
 
     dim_scores = {
         "Abstraction fit": _subjective(0.0, placeholder=True, configured_weight=0.0),

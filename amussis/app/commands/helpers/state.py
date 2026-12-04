@@ -151,7 +151,7 @@ def refuse_state_path_outside_project(path: Path | str, *, command: str) -> None
     and truncated in place: the same loss the quarantine rename gate prevents,
     one step earlier and without the rename.  Addressing and ownership are now
     the same test (see
-    :func:`amussis.engine._state.persistence.is_addressable_state_path`), so
+    :func:`amussis.state_io.is_addressable_state_path`), so
     a nominal name licenses nothing.
     """
     inside, shown, project_root = _outside_project(path)

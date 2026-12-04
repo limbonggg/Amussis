@@ -55,7 +55,7 @@ def _resolve_state_link(link: Path, *, root: Path) -> Path:
     """Resolve a state-path link, refusing one that cannot be resolved.
 
     The resolution is the same strict-second-pass rule as
-    :func:`amussis.engine._state.persistence.resolve_state_path`: a missing
+    :func:`amussis.state_io.resolve_state_path`: a missing
     path keeps its resolved spelling because a state file (and even its
     ``.amussis`` parent) may be created by the first scan, but a symlink loop
     -- including the partially resolved path Python 3.13+ returns for one in
