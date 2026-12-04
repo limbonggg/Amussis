@@ -21,11 +21,30 @@ from amussis.tests._hermetic_state import (
     set_guard_active,
 )
 
+# Every ``AMUSSIS_*`` variable production code reads, enumerated from the
+# package itself.  Test-only overrides such as ``AMUSSIS_TEST_*`` are
+# excluded; operator exports (``AMUSSIS_NO_BADGE`` was the observed repro)
+# must not change test outcomes.  Both pytest_configure and the autouse
+# fixture consume this one list, so collection-time imports and test bodies
+# stay hermetic.
 _HOSTILE_ENV = (
-    "AMUSSIS_TRUST_PLUGINS",
-    "AMUSSIS_ROOT",
-    "AMUSSIS_OPERATOR_CONFIG",
+    "AMUSSIS_AGENT",
+    "AMUSSIS_BADGE_PATH",
+    "AMUSSIS_CSHARP_ROSLYN_CMD",
+    "AMUSSIS_CSHARP_ROSLYN_MAX_EDGES",
+    "AMUSSIS_CSHARP_ROSLYN_MAX_OUTPUT_BYTES",
+    "AMUSSIS_CSHARP_ROSLYN_TIMEOUT_SECONDS",
+    "AMUSSIS_DUPES_DEBUG",
+    "AMUSSIS_DUPES_DEBUG_EVERY",
+    "AMUSSIS_JSCPD_TIMEOUT_SECONDS",
     "AMUSSIS_LOG_LEVEL",
+    "AMUSSIS_NO_BADGE",
+    "AMUSSIS_OPERATOR_CONFIG",
+    "AMUSSIS_PMD_THREADS",
+    "AMUSSIS_ROOT",
+    "AMUSSIS_RUST_TOOL_TIMEOUT",
+    "AMUSSIS_SRC",
+    "AMUSSIS_TRUST_PLUGINS",
 )
 
 _SESSION_SANDBOX: Path | None = None
@@ -71,10 +90,11 @@ def isolated_operator_config(tmp_path: Path, monkeypatch):
     ``load_config()`` assertions fail. Autouse because the failure mode is silent:
     the value simply arrives from somewhere the test did not put it.
     """
-    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "operator-config.json"))
-    monkeypatch.delenv("AMUSSIS_TRUST_PLUGINS", raising=False)
-    monkeypatch.delenv("AMUSSIS_LOG_LEVEL", raising=False)
-    monkeypatch.delenv("AMUSSIS_ROOT", raising=False)
+    for name in _HOSTILE_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(
+        "AMUSSIS_OPERATOR_CONFIG", str(tmp_path / "operator-config.json")
+    )
     reset_runtime_trust()
     yield
     reset_runtime_trust()

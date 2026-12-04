@@ -443,6 +443,37 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
     if event == "os.truncate":
         _check(event, args[0])
 
+_ORIGINAL_OS_OPEN: Any = None
+
+def _install_os_open_guard() -> None:
+    """Make ``os.open`` carry the ``dir_fd`` its audit event drops.
+
+    The ``open`` audit event carries ``(path, mode, flags)`` but never
+    ``dir_fd``, so a write through a descriptor of the real state directory
+    looked like an ordinary relative path.  Patching ``os.open`` in place
+    keeps every ``os.open(...)`` caller on the guarded implementation while
+    the closure over ``original`` makes double installation impossible.  The
+    wrapper only checks writes: reads stay untouched, matching the write-only
+    guard contract.
+    """
+    global _ORIGINAL_OS_OPEN
+    if _ORIGINAL_OS_OPEN is not None:
+        return
+    original = os.open
+    _ORIGINAL_OS_OPEN = original
+
+    @functools.wraps(original)
+    def guarded_open(
+        path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        if _GUARD_ACTIVE and dir_fd is not None and flags & _WRITE_FLAGS:
+            _check("open", path, dir_fd)
+        if dir_fd is None:
+            return original(path, flags, mode)
+        return original(path, flags, mode, dir_fd=dir_fd)
+
+    os.open = guarded_open
+
 def install_state_write_guard() -> None:
     """Fail the running test on any write into the real ``.amussis/``.
 
@@ -452,6 +483,7 @@ def install_state_write_guard() -> None:
     global _GUARD_INSTALLED
     if not _GUARD_INSTALLED:
         sys.addaudithook(_audit_hook)
+        _install_os_open_guard()
         _GUARD_INSTALLED = True
 
 def set_guard_active(active: bool, *, test_id: str | None = None) -> None:

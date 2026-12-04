@@ -12,6 +12,7 @@ import importlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -789,3 +790,109 @@ def test_write_guard_rejects_a_real_state_write() -> None:
     with pytest.raises(StateWriteViolation, match="writes real user state"):
         probe.write_text("{}", encoding="utf-8")
     assert not probe.exists()
+
+_ENV_LITERAL = re.compile(r"\bAMUSSIS_[A-Z0-9_]+\b")
+
+def _production_environment_variables() -> set[str]:
+    """Every ``AMUSSIS_*`` variable named by production code.
+
+    Derived from the source instead of restated, so adding a new operator
+    control without sandboxing it fails here rather than leaking silently.
+    """
+    names: set[str] = set()
+    package = REPO_ROOT / "amussis"
+    for path in sorted(package.rglob("*.py")):
+        relative = path.relative_to(package)
+        if "tests" in relative.parts or path.name == "conftest.py":
+            continue
+        names.update(_ENV_LITERAL.findall(path.read_text(encoding="utf-8")))
+    return names
+
+def test_hostile_env_covers_every_production_environment_variable() -> None:
+    """Every production ``AMUSSIS_*`` control must be neutralized by the suite."""
+    from amussis import conftest
+
+    missing = sorted(
+        _production_environment_variables() - set(conftest._HOSTILE_ENV)
+    )
+    assert missing == [], (
+        "production environment variables not neutralized by conftest:\n"
+        + "\n".join(f"  {name}" for name in missing)
+        + "\nAdd them to conftest._HOSTILE_ENV."
+    )
+
+def test_isolated_operator_config_clears_every_production_environment_variable(
+    tmp_path: Path,
+) -> None:
+    """The per-test fixture must erase operator exports, not only four of them.
+
+    ``AMUSSIS_NO_BADGE`` was the observed leak: an operator export reached the
+    test process because the neutralization list only named four variables.
+    """
+    from amussis import conftest
+
+    names = _production_environment_variables()
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        for name in names:
+            monkeypatch.setenv(name, "operator-poison")
+        fixture = conftest.isolated_operator_config.__wrapped__(
+            tmp_path, monkeypatch
+        )
+        next(fixture)
+        try:
+            leftovers = sorted(
+                name
+                for name in names - {"AMUSSIS_OPERATOR_CONFIG"}
+                if name in os.environ
+            )
+            assert leftovers == [], (
+                "operator environment leaked into the test process:\n"
+                + "\n".join(f"  {name}" for name in leftovers)
+            )
+            assert os.environ["AMUSSIS_OPERATOR_CONFIG"] == str(
+                tmp_path / "operator-config.json"
+            )
+        finally:
+            fixture.close()
+    finally:
+        monkeypatch.undo()
+
+@pytest.mark.skipif(
+    os.name != "posix", reason="dir_fd and /proc/self/fd are POSIX-only"
+)
+def test_guard_refuses_os_open_through_a_dir_fd(
+    tmp_path: Path, fake_state_dir: Path
+) -> None:
+    """``os.open`` drops ``dir_fd`` from the audit event, so the sandbox wraps it.
+
+    The probe uses a fake state directory: even on regression the write lands in
+    ``tmp_path``, never in the checkout's real ``.amussis/``.
+    """
+    fd = os.open(fake_state_dir, os.O_RDONLY)
+    try:
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            os.open(
+                "guard-probe-dirfd.tmp",
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+                dir_fd=fd,
+            )
+    finally:
+        os.close(fd)
+    assert not (fake_state_dir / "guard-probe-dirfd.tmp").exists()
+
+    ordinary = tmp_path / "ordinary"
+    ordinary.mkdir()
+    ordinary_fd = os.open(ordinary, os.O_RDONLY)
+    try:
+        probe_fd = os.open(
+            "allowed.tmp",
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+            0o600,
+            dir_fd=ordinary_fd,
+        )
+        os.close(probe_fd)
+    finally:
+        os.close(ordinary_fd)
+    assert (ordinary / "allowed.tmp").exists()
