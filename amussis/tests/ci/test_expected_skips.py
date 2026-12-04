@@ -19,6 +19,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ from amussis.tests.ci import skip_manifest as sm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = REPO_ROOT / "dev" / "expected_skips.toml"
+COLLECTION_BASELINE = REPO_ROOT / "dev" / "collection_baseline.toml"
 
 DEGRADATION_POSITIVE_GUARDS = (
     "amussis.tests.lang.common.test_treesitter_degradation.TestFullPluginCapabilityHonesty.test_full_plugin_reports_every_phase_it_lost[cxx]",
@@ -526,6 +528,18 @@ def test_a_manifest_without_a_collection_floor_is_refused(tmp_path: Path) -> Non
 def test_the_manifest_declares_a_floor_for_both_profiles() -> None:
     """CI runs both profiles; a floor on one of them leaves the other half-open."""
     assert set(sm.load_gate_floors(MANIFEST)) == {"core", "full"}
+
+
+def test_gate_floors_equal_the_checked_in_collection_baseline() -> None:
+    """A floor below the baseline is a deselection allowance nobody reviewed.
+
+    The measured baseline is checked in so the floor's provenance is visible
+    and reviewable: it must move in the same commit as the tests it counts.
+    Any difference means one of the two was edited alone.
+    """
+    measured = tomllib.loads(COLLECTION_BASELINE.read_text(encoding="utf-8"))["baseline"]
+    assert set(measured) == {"core", "full"}
+    assert sm.load_gate_floors(MANIFEST) == measured
 
 
 def test_every_manifest_target_still_exists_in_the_tree() -> None:

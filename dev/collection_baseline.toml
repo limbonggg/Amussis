@@ -1,0 +1,14 @@
+# Measured collection baseline for the [gate] floors in dev/expected_skips.toml.
+#
+# These are the actual per-profile collected counts the skip gate compares
+# against — the testcase count of a real run's JUnit report, read back with
+# the gate's own counter. (NOT the "--collect-only" summary: a module-level
+# pytest.importorskip adds nothing to collection but one skipped testcase to
+# the report.) They are minimums, not targets: the manifest floor must equal
+# them, and amussis/tests/ci/test_expected_skips.py enforces that equality.
+# The regeneration procedure lives in the [gate] comment of
+# dev/expected_skips.toml, next to the floors it produces.
+
+[baseline]
+core = 12052
+full = 12061
