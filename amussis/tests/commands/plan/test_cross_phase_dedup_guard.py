@@ -80,7 +80,7 @@ def _violations_in(languages_dir: Path) -> tuple[list[Path], list[str]]:
                 if _registers_shared_factory(
                     phase_file, detector, languages_dir=languages_dir
                 ):
-                    rel = phase_file.relative_to(languages_dir.parent)
+                    rel = phase_file.relative_to(languages_dir.parent).as_posix()
                     violations.append(f"{rel} imports '{imp}'")
     return phase_files, violations
 

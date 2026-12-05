@@ -55,7 +55,7 @@ def load_query_result() -> QueryLoadResult:
     """Load the active query payload with explicit error contract."""
     path = query_file_path()
     try:
-        raw = path.read_text()
+        raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return QueryLoadResult(
             ok=False,

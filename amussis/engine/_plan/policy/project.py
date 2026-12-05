@@ -31,7 +31,7 @@ def load_policy_result(path: Path | None = None) -> PolicyLoadResult:
     if not p.exists():
         return PolicyLoadResult(ok=True, policy={"rules": []})
     try:
-        raw = p.read_text()
+        raw = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return PolicyLoadResult(
             ok=False,

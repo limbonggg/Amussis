@@ -11,6 +11,7 @@ Every test here fails on the pre-fix code.
 
 from __future__ import annotations
 
+import os
 import importlib.util
 import json
 import threading
@@ -496,7 +497,10 @@ class TestPluginExecutionProof:
         )
         link = plugin_dir / "linked.py"
         try:
-            link.symlink_to("../../real_target.py")
+            # os.path.join yields backslash-separated targets on Windows;
+            # a forward-slash string creates a reparse point Windows cannot
+            # resolve for a relative symlink target.
+            link.symlink_to(os.path.join("..", "..", "real_target.py"))
         except (OSError, NotImplementedError):
             pytest.skip("symlinks unavailable on this platform")
 

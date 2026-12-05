@@ -52,7 +52,17 @@ def _fake_repo_read(payload: str):
     real_stat = os.stat
 
     def _stat(path, *args, **kwargs):
-        if os.fspath(path).startswith("/fake/"):
+        try:
+            text = os.fspath(path)
+        except TypeError:
+            return real_stat(path, *args, **kwargs)
+        if isinstance(text, bytes):
+            return real_stat(path, *args, **kwargs)
+        # Windows resolves "/fake/..." as relative (no drive letter), so the
+        # cache resolve prefixes the project root; match the segment, not a
+        # leading anchor, after normalizing separators.
+        normalized = text.replace("\\", "/")
+        if "/fake/" in normalized:
             return os.stat_result((stat.S_IFREG | 0o644,) + (0,) * 9)
         return real_stat(path, *args, **kwargs)
 

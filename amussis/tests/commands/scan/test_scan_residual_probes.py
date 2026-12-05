@@ -81,18 +81,15 @@ def test_disabled_badge_is_skipped_not_failed(monkeypatch):
     ``get_badge_config`` returns ``(None, True)`` for ``--no-badge``,
     ``generate_scorecard: false`` and ``AMUSSIS_NO_BADGE``, so
     ``emit_scorecard_badge`` answers ``ok=True, status="skipped"`` and
-    ``enforce_explicit_badge_request`` early-returns.  The only branch that
-    could report a failure for a disabled badge is ``_missing_scorecard_result``,
-    which is unreachable: ``amussis.app.output.scorecard`` imports without PIL
-    (PIL is deferred to render time), so ``load_optional_scorecard_module``
-    never returns ``None`` on a base install.
+    ``enforce_explicit_badge_request`` early-returns.  On a base install
+    ``load_optional_scorecard_module`` returns ``None`` because it gates on
+    PIL availability, so ``emit_scorecard_badge`` falls to
+    ``_missing_scorecard_result`` -- whose non-explicit branch is also
+    ``ok=True, status="skipped"``.  The disabled-badge outcome is therefore
+    identical in both install profiles, which is what the cases below prove.
     """
-    from amussis.app.commands.helpers.dynamic_loaders import (
-        load_optional_scorecard_module,
-    )
     from amussis.app.commands.scan.artifacts import emit_scorecard_badge
 
-    assert load_optional_scorecard_module() is not None
 
     cases = [
         (SimpleNamespace(badge_path="out.png", no_badge=True), {}, {}),
