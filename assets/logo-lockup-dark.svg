@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Amussis">
+<title>Amussis</title>
+<defs><clipPath id="aperture"><circle cx="0" cy="0" r="124.0"/></clipPath></defs>
+<g transform="translate(170 170) scale(0.78)">
+  <g clip-path="url(#aperture)">
+    <rect x="48" y="-90" width="256" height="38" rx="6" fill="#2FB692"/>
+    <rect x="48" y="-2" width="256" height="38" rx="6" fill="#2FB692"/>
+    <rect x="48" y="86" width="256" height="38" rx="6" fill="#2FB692"/>
+  </g>
+  <circle cx="0" cy="0" r="150" fill="none" stroke="#E8EDEA" stroke-width="46"/>
+  <path d="M124.5 124.5 L198.0 198.0" fill="none" stroke="#E8EDEA" stroke-width="46" stroke-linecap="round"/>
+</g>
+<text x="380" y="232" font-family="'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif" font-size="190" font-weight="500" letter-spacing="2" fill="#E8EDEA">Amussis</text>
+</svg>

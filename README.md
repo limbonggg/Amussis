@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo-lockup.png" alt="Amussis" width="340">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-lockup-dark.png">
+    <img src="assets/logo-lockup.png" alt="Amussis" width="340">
+  </picture>
 </p>
 
 <h3 align="center">Codebase health, scored — and fixed one honest step at a time.</h3>
@@ -82,7 +85,10 @@ $ amussis next
 ```
 
 <p align="center">
-  <img src="assets/explained.png" alt="The Amussis honest loop: scan the codebase, check the target score, fix mechanical and subjective issues through plan, fix and update, then rescan to verify every fix." width="960">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/explained-dark.png">
+    <img src="assets/explained.png" alt="The Amussis honest loop: scan the codebase, assess the strict score against your target, fix one queue item at a time, then rescan — every fix re-measured, repeated until the score clears your target." width="960">
+  </picture>
 </p>
 <p align="center">
   <sub>Scan → review → plan → execute → rescan. The rescan is what verifies a fix.</sub>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="408" viewBox="0 0 1600 408" role="img" aria-label="The Amussis honest loop: scan, assess, fix, rescan — repeat until the score clears your target">
+<title>Amussis — the honest loop</title>
+<style>
+  .caps  { font: 600 22px 'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif; fill: #2FB692; letter-spacing: 3px; }
+  .verb  { font: 600 42px 'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif; fill: #E8EDEA; }
+  .note  { font: 400 23px 'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif; fill: #9AA8A2; }
+  .mantra{ font: 600 24px 'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif; fill: #E8EDEA; letter-spacing: 5px; }
+  .arc   { font: 400 22px 'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif; fill: #9AA8A2; letter-spacing: 1px; }
+</style>
+
+<text x="800" y="50" text-anchor="middle" class="mantra">THE SCORE IS THE NORTH STAR</text>
+
+<!-- return path first (under everything): elbows OUTSIDE all text columns at x120/x1480 -->
+<path d="M 1498 192 L 1498 284 Q 1498 318 1460 318 L 140 318 Q 102 318 102 284 L 102 206"
+      fill="none" stroke="#2FB692" stroke-width="2"/>
+<path d="M 102 190 L 94 208 L 110 208 Z" fill="#2FB692"/>
+
+<!-- forward path: one continuous line, endpoints are the loop junctions -->
+<line x1="102" y1="190" x2="1498" y2="190" stroke="#E8EDEA" stroke-width="2"/>
+
+<!-- forward chevrons on the straight line, zero tangent ambiguity -->
+<g fill="#0d1117">
+  <rect x="432" y="181" width="16" height="18"/>
+  <rect x="792" y="181" width="16" height="18"/>
+  <rect x="1152" y="181" width="16" height="18"/>
+</g>
+<g fill="#E8EDEA">
+  <path d="M 432 181 L 450 190 L 432 199 Z"/>
+  <path d="M 792 181 L 810 190 L 792 199 Z"/>
+  <path d="M 1152 181 L 1170 190 L 1152 199 Z"/>
+</g>
+
+<!-- station dots -->
+<g fill="#2FB692">
+  <circle cx="260" cy="190" r="7"/>
+  <circle cx="620" cy="190" r="7"/>
+  <circle cx="980" cy="190" r="7"/>
+  <circle cx="1340" cy="190" r="7"/>
+</g>
+
+<!-- stations -->
+<text x="260" y="106" text-anchor="middle" class="caps">01</text>
+<text x="260" y="152" text-anchor="middle" class="verb">Scan</text>
+<text x="260" y="228" text-anchor="middle" class="note">the tree becomes state</text>
+
+<text x="620" y="106" text-anchor="middle" class="caps">02</text>
+<text x="620" y="152" text-anchor="middle" class="verb">Assess</text>
+<text x="620" y="228" text-anchor="middle" class="note">strict score vs target</text>
+
+<text x="980" y="106" text-anchor="middle" class="caps">03</text>
+<text x="980" y="152" text-anchor="middle" class="verb">Fix</text>
+<text x="980" y="228" text-anchor="middle" class="note">one item at a time</text>
+
+<text x="1340" y="106" text-anchor="middle" class="caps">04</text>
+<text x="1340" y="152" text-anchor="middle" class="verb">Rescan</text>
+<text x="1340" y="228" text-anchor="middle" class="note">every fix re-measured</text>
+
+<text x="800" y="362" text-anchor="middle" class="arc">repeat until the score clears your target</text>
+</svg>
