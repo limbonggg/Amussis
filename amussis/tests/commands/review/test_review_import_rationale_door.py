@@ -104,3 +104,19 @@ def test_import_door_without_rationale_fields_writes_no_empty_keys(
     assert assessment["score"] == 92
     assert "judgment" not in assessment
     assert persisted.get("dimension_contexts", {}) == {}
+
+
+def test_clean_judgment_accepts_prose_string_strengths() -> None:
+    from amussis.intelligence.review.importing.assessments import _clean_judgment
+
+    cleaned = _clean_judgment({"strengths": "Disciplined verb families; facades stay pinned."})
+
+    assert cleaned == {"strengths": ["Disciplined verb families; facades stay pinned."]}
+
+
+def test_clean_judgment_drops_blank_string_strengths_and_keeps_rationale() -> None:
+    from amussis.intelligence.review.importing.assessments import _clean_judgment
+
+    cleaned = _clean_judgment({"strengths": "   ", "score_rationale": "mixed evidence, scored lower"})
+
+    assert cleaned == {"score_rationale": "mixed evidence, scored lower"}

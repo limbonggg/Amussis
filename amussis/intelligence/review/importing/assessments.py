@@ -19,7 +19,12 @@ def _clean_judgment(raw: dict[str, Any]) -> dict[str, Any] | None:
     """Validate and clean a dimension judgment payload. Returns None if empty."""
     strengths_raw = raw.get("strengths")
     strengths: list[str] = []
-    if isinstance(strengths_raw, list):
+    if isinstance(strengths_raw, str):
+        # A bare prose string is a common single-entry shape (reviewers
+        # write one paragraph); accept it rather than dropping it silently.
+        if strengths_raw.strip():
+            strengths = [strengths_raw.strip()]
+    elif isinstance(strengths_raw, list):
         strengths = [
             str(s).strip()
             for s in strengths_raw[:5]
