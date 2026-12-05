@@ -11,7 +11,6 @@ import argparse
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.app.commands.scan import workflow
 from amussis.app.commands.scan import workflow_reporting
 from amussis.app.commands.scan.coverage import reduced_detector_ids
 from amussis.app.commands.scan.workflow import ScanRuntime, merge_scan_results

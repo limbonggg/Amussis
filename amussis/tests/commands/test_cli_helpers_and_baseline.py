@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +17,9 @@ from amussis.base.config import (
     target_strict_score_from_config,
 )
 from amussis.cli import _apply_persisted_exclusions, create_parser
+from amussis.cli import main as cli_main
+
+_SMOKE_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "cli_smoke_project"
 
 
 class TestTargetScoreHelpers:
@@ -158,32 +163,59 @@ class TestApplyPersistedExclusions:
 
 
 class TestCliSmokeBaseline:
-    def test_smoke_fixture_commands_parse(self):
-        parser = create_parser()
+    def test_smoke_fixture_scan_and_followup_commands(self, tmp_path, monkeypatch):
+        """Run a real scan over the checked-in fixture, then parse follow-ups.
 
-        scan_args = parser.parse_args(
+        The fixture is the only end-to-end baseline in the suite. Copy it into
+        ``tmp_path`` so the scan, its state, and the plan it creates never
+        touch this checkout, then assert the state contract the scan exists to
+        produce.
+        """
+        project = tmp_path / "cli_smoke_project"
+        shutil.copytree(_SMOKE_PROJECT, project)
+        monkeypatch.chdir(project)
+        state_file = project / ".amussis" / "state.json"
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
             [
-                "--lang",
-                "python",
+                "amussis",
                 "scan",
-                "--path",
-                "amussis/tests/fixtures/cli_smoke_project/src",
-                "--state",
-                "amussis/tests/snapshots/cli_smoke/state-python.json",
-                "--no-badge",
-            ]
-        )
-        assert scan_args.command == "scan"
-        assert scan_args.no_badge is True
-
-        status_args = parser.parse_args(
-            [
                 "--lang",
                 "python",
-                "status",
+                "--path",
+                "src",
                 "--state",
-                "amussis/tests/snapshots/cli_smoke/state-python.json",
-            ]
+                ".amussis/state.json",
+                "--skip-slow",
+                "--no-badge",
+            ],
+        )
+        cli_main()
+
+        assert state_file.is_file()
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        work_items = state["work_items"]
+        assert state["scan_count"] == 1
+        assert state["scan_path"] == "src"
+        assert state["stats"]["total"] == len(work_items)
+        assert work_items
+        assert state["dimension_scores"]
+        assert 0.0 <= state["overall_score"] <= 100.0
+        assert 0.0 <= state["strict_score"] <= 100.0
+        assert state["tool_version"]
+        for item_id, item in work_items.items():
+            assert item["id"] == item_id
+            assert item["status"] == "open"
+            assert item["detector"]
+            assert item["file"]
+            assert isinstance(item["tier"], int)
+
+        parser = create_parser()
+        state_arg = str(state_file)
+        status_args = parser.parse_args(
+            ["--lang", "python", "status", "--state", state_arg]
         )
         assert status_args.command == "status"
 
@@ -194,9 +226,9 @@ class TestCliSmokeBaseline:
                 "review",
                 "--prepare",
                 "--path",
-                "tests/fixtures/cli_smoke_project/src",
+                "src",
                 "--state",
-                "tests/snapshots/cli_smoke/state-python.json",
+                state_arg,
             ]
         )
         assert review_args.command == "review"

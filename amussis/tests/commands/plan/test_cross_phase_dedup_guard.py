@@ -1,25 +1,37 @@
-"""Guard: shared detectors with dedicated phases must not be called from language-specific phases.
+"""Guard: a shared detector must not run twice from a language phase list.
 
 The shared phase factories in phase_builders.py wrap certain detectors
 (signature, security, test_coverage, etc.) so they run exactly once per scan.
-If a language-specific phase file also imports and calls one of those detectors
-directly, issues get duplicated under different namespaces — and because the
-IDs differ, wontfix/resolve on one copy leaves the other as a ghost.
+A language normally registers the shared factory for those detectors. If the
+same language also imports the detector from a language-specific phase file,
+the scan runs the detector twice and the two result sets can drift (one copy
+resolved, the other left open).
 
-This test statically checks that no language-specific phase file imports a
-detector module listed in EXCLUSIVE_DETECTOR_MODULES.
+A language may instead replace a shared phase with a custom phase that reuses
+the detector (Rust's signature phase adds an idiomatic-name allowlist and does
+not register the shared signature factory). That is not duplication, so the
+guard only flags a language that registers the shared factory *and* imports
+the detector from a language-specific phase file.
 """
 
 from __future__ import annotations
 
 import ast
+import textwrap
 from pathlib import Path
 
 from amussis.languages._framework.base.phase_builders import (
     EXCLUSIVE_DETECTOR_MODULES,
+    SHARED_PHASE_FACTORIES,
 )
 
-_LANGUAGES_DIR = Path(__file__).resolve().parents[2] / "languages"
+_LANGUAGES_DIR = Path(__file__).resolve().parents[3] / "languages"
+
+_FACTORY_CALL_NAME_BY_DETECTOR = {
+    factory.exclusive_detector: f"detector_phase_{name}"
+    for name, factory in SHARED_PHASE_FACTORIES.items()
+    if factory.exclusive_detector is not None
+}
 
 
 def _detector_imports_in(source: str) -> list[str]:
@@ -42,27 +54,103 @@ def _detector_imports_in(source: str) -> list[str]:
     return modules
 
 
-def test_no_language_phase_imports_shared_detector():
-    """Language-specific phase files must not import detectors owned by shared phases.
+def _registers_shared_factory(
+    phase_file: Path, detector: str, *, languages_dir: Path
+) -> bool:
+    """Whether the phase file's language registers the shared factory for *detector*."""
+    language = phase_file.relative_to(languages_dir).parts[0]
+    init_file = languages_dir / language / "__init__.py"
+    if not init_file.is_file():
+        return False
+    factory_name = _FACTORY_CALL_NAME_BY_DETECTOR[detector]
+    return f"{factory_name}(" in init_file.read_text()
 
-    If this test fails, a language-specific phase is importing a shared detector
-    that already runs via a shared phase factory. Remove the direct detector
-    call and ensure the shared phase is registered in the language's phase list.
 
-    The authoritative list lives in phase_builders.EXCLUSIVE_DETECTOR_MODULES.
-    """
+def _violations_in(languages_dir: Path) -> tuple[list[Path], list[str]]:
+    """Return the phase files inspected and the duplicate-phase violations."""
     phase_files = sorted(
-        p for p in _LANGUAGES_DIR.rglob("phases*.py")
-        if "_framework" not in p.parts
+        p for p in languages_dir.rglob("phases*.py") if "_framework" not in p.parts
     )
     violations = []
     for phase_file in phase_files:
         for imp in _detector_imports_in(phase_file.read_text()):
-            if any(imp.startswith(m) for m in EXCLUSIVE_DETECTOR_MODULES):
-                rel = phase_file.relative_to(_LANGUAGES_DIR.parent)
-                violations.append(f"{rel} imports '{imp}'")
+            for detector in EXCLUSIVE_DETECTOR_MODULES:
+                if imp != detector and not imp.startswith(f"{detector}."):
+                    continue
+                if _registers_shared_factory(
+                    phase_file, detector, languages_dir=languages_dir
+                ):
+                    rel = phase_file.relative_to(languages_dir.parent)
+                    violations.append(f"{rel} imports '{imp}'")
+    return phase_files, violations
 
+
+def test_no_language_phase_imports_shared_detector():
+    """A language must not run a shared detector from two phase sources.
+
+    If this test fails, a language registers a shared phase factory and also
+    imports the same detector from a language-specific phase file. Remove the
+    direct detector call from the language phase; custom replacement phases
+    that do not register the shared factory are allowed.
+
+    The authoritative list lives in phase_builders.EXCLUSIVE_DETECTOR_MODULES.
+    """
+    phase_files, violations = _violations_in(_LANGUAGES_DIR)
+    assert phase_files, (
+        f"Guard inspected no language phase files under {_LANGUAGES_DIR}; "
+        "the anchor is wrong again, so this check would pass vacuously."
+    )
     assert violations == [], (
-        "Shared detector imported from language-specific phase file(s):\n"
+        "Shared detector imported from a language that also registers its "
+        "shared phase factory:\n"
         + "\n".join(f"  - {v}" for v in violations)
     )
+
+
+def test_guard_flags_a_language_that_registers_the_shared_phase(tmp_path):
+    """A real duplicate (shared factory plus direct import) is detected."""
+    languages = tmp_path / "languages"
+    fake = languages / "fake"
+    fake.mkdir(parents=True)
+    (fake / "__init__.py").write_text(
+        textwrap.dedent(
+            """\
+            from amussis.languages._framework.base.phase_builders import (
+                detector_phase_signature,
+            )
+
+            PHASES = [detector_phase_signature()]
+            """
+        ),
+        encoding="utf-8",
+    )
+    (fake / "phases.py").write_text(
+        "from amussis.engine.detectors.signature import detect_signature_variance\n",
+        encoding="utf-8",
+    )
+
+    phase_files, violations = _violations_in(languages)
+
+    assert phase_files == [fake / "phases.py"]
+    assert len(violations) == 1
+    assert violations[0].endswith(
+        "fake/phases.py imports 'amussis.engine.detectors.signature'"
+    )
+
+
+def test_guard_allows_a_replacement_phase(tmp_path):
+    """A custom phase that does not register the shared factory is not duplication."""
+    languages = tmp_path / "languages"
+    fake = languages / "fake"
+    fake.mkdir(parents=True)
+    (fake / "__init__.py").write_text(
+        "PHASES = [custom_phase_signature()]\n", encoding="utf-8"
+    )
+    (fake / "phases.py").write_text(
+        "from amussis.engine.detectors.signature import detect_signature_variance\n",
+        encoding="utf-8",
+    )
+
+    _phase_files, violations = _violations_in(languages)
+
+    assert violations == []

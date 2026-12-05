@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from amussis.languages.python.detectors.facade import is_py_facade
+from amussis.languages.python.detectors.facade import detect_py_facade
 
 
 def _detect(tmp_path: Path, source: str) -> dict | None:
     path = tmp_path / "__init__.py"
     path.write_text(source)
-    return is_py_facade(str(path))
+    return detect_py_facade(str(path))
 
 
 def test_future_import_only_package_marker_is_not_a_facade(tmp_path: Path):

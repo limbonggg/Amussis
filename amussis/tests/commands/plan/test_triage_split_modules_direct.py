@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import os
-import shlex
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,8 +13,6 @@ import amussis.app.commands.plan.triage.confirmations.basic as confirmations_bas
 import amussis.app.commands.plan.triage.confirmations.enrich as confirmations_enrich_mod
 import amussis.app.commands.plan.triage.confirmations.organize as confirmations_organize_mod
 import amussis.app.commands.plan.triage.display.layout as display_layout_mod
-import amussis.app.commands.plan.triage.lifecycle as triage_lifecycle_mod
-import amussis.app.commands.plan.triage.stages.commands as stage_commands_mod
 import amussis.engine._plan.triage.stages.helpers as stage_helpers_mod
 import amussis.app.commands.plan.triage.stages.organize as organize_stage_mod
 import amussis.app.commands.plan.triage.validation.completion_policy as completion_policy_mod
@@ -27,9 +22,7 @@ import amussis.engine._plan.triage.validation.enrich_checks as enrich_checks_mod
 import amussis.app.commands.plan.triage.validation.enrich_rendering as enrich_rendering_mod
 import amussis.app.commands.plan.triage.validation.organize_rendering as organize_rendering_mod
 import amussis.engine._plan.triage.validation.organize_policy as organize_policy_mod
-from amussis.app.commands.plan.triage.diagnostics import Diagnostic
 from amussis.base.exception_sets import (
-    CommandError,
     PlanGateBlockedError,
     TriageValidationError,
 )

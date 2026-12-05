@@ -17,7 +17,6 @@ from unittest.mock import patch
 
 from amussis.base.discovery.source import set_exclusions
 from amussis.base.runtime_state import runtime_scope
-from amussis.engine._work_queue import snapshot
 from amussis.engine._work_queue import snapshot_partitions
 from amussis.languages.python import _security
 from amussis.languages.python.detectors import bandit_adapter as bandit

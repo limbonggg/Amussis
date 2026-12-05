@@ -15,8 +15,6 @@ the plan document is left exactly as it was read.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import argparse
 import json
 from contextlib import nullcontext

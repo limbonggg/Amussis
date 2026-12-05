@@ -771,7 +771,6 @@ class TestConditionalHelpers:
     ) -> None:
         """scan_complete is unconditional — fires even when phase_before == phase_after."""
         state = _mock_state()
-        plan = _mock_plan(phase="execute")
         event = build_scan_complete_event(
             state,
             {"new": 0, "auto_resolved": 0, "reopened": 0, "total_current": 5},

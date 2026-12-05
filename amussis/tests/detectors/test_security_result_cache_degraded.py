@@ -15,7 +15,6 @@ from __future__ import annotations
 import os
 from types import SimpleNamespace
 
-import amussis.languages._framework.base.shared_phases_review as review_mod
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.languages._framework.base.shared_phases_cache import (
     _file_fingerprint,

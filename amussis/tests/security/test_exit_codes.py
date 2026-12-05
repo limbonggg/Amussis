@@ -9,7 +9,6 @@ usage" indistinguishable from "the check found problems".
 from __future__ import annotations
 
 import inspect
-from unittest.mock import MagicMock
 
 import pytest
 

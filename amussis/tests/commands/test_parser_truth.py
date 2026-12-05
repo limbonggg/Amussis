@@ -28,14 +28,11 @@ a parse path.
 from __future__ import annotations
 
 import argparse
-import ast
-import inspect
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 

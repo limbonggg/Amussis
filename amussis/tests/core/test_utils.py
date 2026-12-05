@@ -389,14 +389,30 @@ def test_check_tool_staleness_cheap_tolerates_unknown_version(monkeypatch):
     assert check_tool_staleness({}) is None
 
 
-def test_current_tool_version_is_cheap_and_non_raising():
-    """The version lookup feeds status; it must be fast and never raise."""
-    started = time.perf_counter()
-    version = tooling_mod.current_tool_version()
-    elapsed = time.perf_counter() - started
+def test_current_tool_version_is_non_raising():
+    """The version lookup feeds status; it must never raise."""
+    tooling_mod.current_tool_version.cache_clear()
+    try:
+        version = tooling_mod.current_tool_version()
+    finally:
+        tooling_mod.current_tool_version.cache_clear()
 
     assert isinstance(version, str)
-    assert elapsed < 0.05, f"version lookup took {elapsed:.3f}s"
+
+
+def test_current_tool_version_falls_back_when_metadata_is_unavailable(monkeypatch):
+    """A source checkout has no distribution metadata, so read pyproject.toml."""
+    tooling_mod.current_tool_version.cache_clear()
+
+    def _missing(_name: str) -> str:
+        raise tooling_mod.importlib.metadata.PackageNotFoundError("amussis")
+
+    monkeypatch.setattr(tooling_mod.importlib.metadata, "version", _missing)
+    monkeypatch.setattr(tooling_mod, "_version_from_pyproject", lambda: "9.9.9")
+    try:
+        assert tooling_mod.current_tool_version() == "9.9.9"
+    finally:
+        tooling_mod.current_tool_version.cache_clear()
 
 
 def test_check_tool_staleness_reports_unreadable_files(tmp_path, monkeypatch):

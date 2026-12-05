@@ -6,7 +6,6 @@ import argparse
 import copy
 import io
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 

@@ -20,15 +20,20 @@ def test_python_security_prerequisites_and_detection_flow(monkeypatch, tmp_path)
     assert missing.status == "reduced"
     assert missing.reason == "missing_dependency"
 
-    monkeypatch.setattr(py_security_mod.shutil, "which", lambda _cmd: None)
+    # PATH is deliberately not probed: the adapter runs sys.executable -m bandit.
     monkeypatch.setattr(py_security_mod.importlib.util, "find_spec", lambda _name: None)
     prereqs = py_security_mod.python_scan_coverage_prerequisites()
     assert len(prereqs) == 1
+    assert prereqs[0].reason == "missing_dependency"
 
-    monkeypatch.setattr(py_security_mod.shutil, "which", lambda _cmd: "/usr/bin/bandit")
-    assert py_security_mod.python_scan_coverage_prerequisites() == []
+    def _broken_find_spec(_name):
+        raise ImportError("broken import hook")
 
-    monkeypatch.setattr(py_security_mod.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(py_security_mod.importlib.util, "find_spec", _broken_find_spec)
+    prereqs = py_security_mod.python_scan_coverage_prerequisites()
+    assert len(prereqs) == 1
+    assert prereqs[0].reason == "missing_dependency"
+
     monkeypatch.setattr(
         py_security_mod.importlib.util, "find_spec", lambda _name: object()
     )
