@@ -243,7 +243,10 @@ jobs:
 <hr>
 
 <p align="center">
-  <img src="assets/favicon.svg" alt="Amussis logo" width="28" height="28">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/favicon-dark.svg">
+    <img src="assets/favicon.svg" alt="Amussis logo" width="28" height="28">
+  </picture>
 </p>
 
 <p align="center">
