@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from amussis.base.coercions import coerce_percent
+
+
+class ScoreSnapshot(NamedTuple):
+    """All four canonical scores from a single state dict."""
+
+    overall: float | None
+    objective: float | None
+    strict: float | None
+    verified: float | None
 
 
 def json_default(obj: Any) -> Any:
@@ -41,6 +50,7 @@ def get_verified_strict_score(state: dict[str, Any]) -> float | None:
 
 
 __all__ = [
+    "ScoreSnapshot",
     "get_objective_score",
     "get_overall_score",
     "get_strict_score",

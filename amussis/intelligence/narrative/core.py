@@ -86,7 +86,8 @@ def compute_narrative(
     history = _history_for_lang(raw_history, lang)
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     stats = coerce_mapping(state.get("stats"))
-    strict_score, overall_score = _score_snapshot(state)
+    scores = _score_snapshot(state)
+    strict_score, overall_score = scores.strict, scores.overall
     issues = _scoped_issues(state)
 
     by_detector = _count_open_by_detector(issues)

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from .workflow import (
     PendingImportScoresMeta,
-    ScoreSnapshot,
     import_scores_meta_matches,
     pending_import_scores_meta,
     sync_communicate_score_needed,
@@ -18,7 +17,6 @@ from .workflow import (
 
 __all__ = [
     "PendingImportScoresMeta",
-    "ScoreSnapshot",
     "import_scores_meta_matches",
     "pending_import_scores_meta",
     "sync_communicate_score_needed",

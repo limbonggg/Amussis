@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.constants import (
@@ -27,6 +27,9 @@ from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import StateModel
 
 from .context import has_objective_backlog
+
+if TYPE_CHECKING:
+    from amussis.state_score_snapshot import ScoreSnapshot
 
 _PENDING_IMPORT_SCORES_KEY = "pending_import_scores"
 
@@ -442,25 +445,6 @@ def sync_import_scores_needed(
     return result
 
 
-class ScoreSnapshot:
-    """Minimal score snapshot for rebaseline — avoids importing state.py."""
-
-    __slots__ = ("strict", "overall", "objective", "verified")
-
-    def __init__(
-        self,
-        *,
-        strict: float | None,
-        overall: float | None,
-        objective: float | None,
-        verified: float | None,
-    ) -> None:
-        self.strict = strict
-        self.overall = overall
-        self.objective = objective
-        self.verified = verified
-
-
 def sync_communicate_score_needed(
     plan: PlanModel,
     state: StateModel,
@@ -525,7 +509,6 @@ def _rebaseline_plan_start_scores(
 
 __all__ = [
     "PendingImportScoresMeta",
-    "ScoreSnapshot",
     "clear_create_plan_sentinel",
     "clear_score_communicated_sentinel",
     "import_scores_meta_matches",

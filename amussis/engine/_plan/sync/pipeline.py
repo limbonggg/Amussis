@@ -37,7 +37,6 @@ from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.workflow import (
-    ScoreSnapshot,
     sync_communicate_score_needed,
     sync_create_plan_needed,
 )
@@ -48,7 +47,7 @@ from amussis.engine._state.issue_semantics import is_triage_finding
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import review_blockers, scored_dimensions
 from amussis.engine._work_queue.synthetic import build_subjective_items
-from amussis.state_scoring import measured_score_snapshot
+from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 _SCAN_PHASE_WORKFLOW_IDS = {
     WORKFLOW_DEFERRED_DISPOSITION_ID,
@@ -117,13 +116,7 @@ def _current_scores(state: StateModel) -> ScoreSnapshot:
     unless a scan measured the scores, which is the same abstention contract
     the writer already encodes.
     """
-    snapshot = measured_score_snapshot(state)
-    return ScoreSnapshot(
-        strict=snapshot.strict,
-        overall=snapshot.overall,
-        objective=snapshot.objective,
-        verified=snapshot.verified,
-    )
+    return measured_score_snapshot(state)
 
 
 def _log_gate_changes(plan: dict, action: str, detail: dict[str, object]) -> None:

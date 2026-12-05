@@ -36,7 +36,7 @@ from amussis.intelligence.narrative.types import (
 )
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.state_io import Issue, StateModel
-from amussis.state_scoring import score_snapshot as state_score_snapshot
+from amussis.state_scoring import score_snapshot
 
 _RISK_SEVERITY_ORDER = {
     "critical": 0,
@@ -314,11 +314,6 @@ def scoped_issues(state: StateModel) -> dict[str, Issue]:
     return path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
-
-
-def score_snapshot(state: StateModel) -> tuple[float | None, float | None]:
-    scores = state_score_snapshot(state)
-    return scores.strict, scores.overall
 
 
 __all__ = [
