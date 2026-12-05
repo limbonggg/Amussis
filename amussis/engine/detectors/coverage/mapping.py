@@ -134,7 +134,7 @@ def import_based_mapping(
         graph, test_files, production_files, prod_by_module, lang_name
     )
 
-    barrel_basenames = getattr(mod, "BARREL_BASENAMES", set())
+    barrel_basenames: set[str] = getattr(mod, "BARREL_BASENAMES", set())
     if barrel_basenames:
         tested |= _expand_barrel_targets(
             tested=tested,

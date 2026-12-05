@@ -67,7 +67,9 @@ def build_scan_query_payload(
         "open_scope": open_scope,
         "warnings": warnings,
         "dimension_scores": coerce_optional_mapping(state.get("dimension_scores")),
-        "score_breakdown": compute_health_breakdown(dim_scores) if dim_scores else None,
+        "score_breakdown": (
+            dict(compute_health_breakdown(dim_scores)) if dim_scores else None
+        ),
         "subjective_integrity": coerce_optional_mapping(state.get("subjective_integrity")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "potentials": coerce_optional_mapping(state.get("potentials")),

@@ -103,9 +103,9 @@ def _overlapping_source_spans(fn_a: FunctionInfo, fn_b: FunctionInfo) -> bool:
     """Whether two functions in one file claim overlapping valid source lines."""
     if fn_a.file != fn_b.file:
         return False
-    a_start, a_end = fn_a.line, getattr(fn_a, "end_line", None)
-    b_start, b_end = fn_b.line, getattr(fn_b, "end_line", None)
-    if not all(isinstance(value, int) for value in (a_start, a_end, b_start, b_end)):
+    a_start, a_end = fn_a.line, fn_a.end_line
+    b_start, b_end = fn_b.line, fn_b.end_line
+    if not isinstance(a_end, int) or not isinstance(b_end, int):
         return False
     if a_start < 1 or b_start < 1 or a_end < a_start or b_end < b_start:
         return False
@@ -114,9 +114,9 @@ def _overlapping_source_spans(fn_a: FunctionInfo, fn_b: FunctionInfo) -> bool:
 
 def _function_identity(fn: FunctionInfo) -> str:
     """Build a stable identity token for one function."""
-    end_line = getattr(fn, "end_line", None)
+    end_line = fn.end_line
     if not isinstance(end_line, int):
-        end_line = int(getattr(fn, "line", 0)) + int(getattr(fn, "loc", 0))
+        end_line = fn.line + fn.loc
     return f"{fn.file}:{fn.name}:{fn.line}:{end_line}"
 
 
@@ -458,13 +458,10 @@ def _build_duplicate_entries(
             for right, (similarity, kind) in pair_lookup.get(left, {}).items():
                 if right not in cluster:
                     continue
-                pair_key = tuple(
-                    sorted(
-                        (
-                            _function_identity(functions[left]),
-                            _function_identity(functions[right]),
-                        )
-                    )
+                left_id = _function_identity(functions[left])
+                right_id = _function_identity(functions[right])
+                pair_key: PairKey = (
+                    (left_id, right_id) if left_id <= right_id else (right_id, left_id)
                 )
                 if similarity < best_similarity:
                     continue
@@ -482,7 +479,7 @@ def _build_duplicate_entries(
                     best_a, best_b = right, left
 
         fn_a, fn_b = functions[best_a], functions[best_b]
-        members = [
+        members: list[DuplicateMember] = [
             {
                 "file": functions[idx].file,
                 "name": functions[idx].name,

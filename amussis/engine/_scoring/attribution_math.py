@@ -31,7 +31,7 @@ _EPSILON = 1e-9
 
 
 def _channel_dimensions(
-    items: Mapping[str, Mapping[str, Any]],
+    items: dict[str, Mapping[str, Any]],
     potentials: Mapping[str, int],
 ) -> dict[ScoreMode, dict[str, dict]]:
     """Per-mode mechanical dimension maps, computed once for all three modes.
@@ -146,10 +146,8 @@ def _score_pair(
     unscanned = 100.0 if previous_score is None else float(previous_score)
     before = _score_or_none(before_dimensions)
     after = _score_or_none(after_dimensions)
-    if before is None and after is None:
-        return unscanned, unscanned
     if before is None:
-        return unscanned, float(after)
+        return unscanned, (unscanned if after is None else float(after))
     if after is None:
         return float(before), float(before)
     return float(before), float(after)

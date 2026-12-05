@@ -157,7 +157,8 @@ def _detect_nextjs_project(path: Path) -> bool:
 
 def _nextjs_project_root(directory: Path, cache: dict[Path, Path | None]) -> Path | None:
     """Find the nearest Next config without crossing another package boundary."""
-    visited = []
+    visited: list[Path] = []
+    root: Path | None = None
     current = directory
     while current not in cache:
         visited.append(current)

@@ -33,7 +33,7 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 # Shrink-only: the current 20 entries expand to 142 package files.  Each wave
 # raises this to the expanded union after its directories are clean.
-ALLOWLISTED_FILE_FLOOR = 142
+ALLOWLISTED_FILE_FLOOR = 199
 
 # Measured isolated error counts for packages that are not yet in the mypy
 # allowlist.  Budgets never rise; a wave fixes its package and sets the entry
@@ -43,8 +43,8 @@ WAVE_BUDGETS: dict[str, int] = {
     "amussis/engine/planning": 0,
     "amussis/app/commands/review": 0,
     "amussis/app/commands/helpers": 0,
-    "amussis/engine/_scoring": 16,
-    "amussis/engine/detectors": 23,
+    "amussis/engine/_scoring": 0,
+    "amussis/engine/detectors": 0,
     "amussis/engine/_state": 70,
     "amussis/app/commands/plan": 41,
     "amussis/engine/_plan": 144,

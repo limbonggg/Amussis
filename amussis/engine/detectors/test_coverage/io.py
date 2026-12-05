@@ -176,7 +176,7 @@ def read_coverage_file(
             store[key] = result
 
     if loss is not None and not result.ok:
-        loss.failures[key] = result.error_kind
+        loss.failures[key] = result.error_kind or "unreadable"
     if not result.ok:
         log_best_effort_failure(
             logger,
@@ -231,6 +231,8 @@ def accepts_read_text_fn(hook: object) -> bool:
     are stable module-level functions and a pass resolves a spec per import,
     so ``inspect.signature`` would otherwise run on every spec.
     """
+    if not callable(hook):
+        return False
     try:
         return "read_text_fn" in inspect.signature(hook).parameters
     except (TypeError, ValueError):

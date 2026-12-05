@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
@@ -112,7 +113,7 @@ def _score_confidence_detector_entry(
 def apply_scan_coverage_to_dimension_scores(
     state: StateModel,
     *,
-    dimension_scores: dict[str, dict],
+    dimension_scores: Mapping[str, object],
 ) -> None:
     coverage_payload = _active_scan_coverage(state)
     detectors_payload = coerce_mapping(coverage_payload.get("detectors"))

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from amussis.base.coercions import coerce_number
 from amussis.base.enums import Tier
 from amussis.base.registry import DETECTORS, on_detector_unregistered
 from amussis.base.registry.reset_hooks import register_reset_hook
@@ -239,13 +240,11 @@ def matches_target_score(
     tolerance: float = SUBJECTIVE_TARGET_MATCH_TOLERANCE,
 ) -> bool:
     """Return True when score is within tolerance of target."""
-    try:
-        score_value = float(score)
-        target_value = float(target)
-        tolerance_value = max(0.0, float(tolerance))
-    except (TypeError, ValueError):
+    score_value = coerce_number(score)
+    target_value = coerce_number(target)
+    if score_value is None or target_value is None:
         return False
-    return abs(score_value - target_value) <= tolerance_value
+    return abs(score_value - target_value) <= max(0.0, tolerance)
 
 
 def register_scoring_policy(policy: DetectorScoringPolicy) -> None:

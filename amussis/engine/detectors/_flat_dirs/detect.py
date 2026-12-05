@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from .config import (
     DEFAULT_THIN_WRAPPER_NAMES,
@@ -19,6 +20,19 @@ from .entries import (
 from .stats import all_tracked_dirs, build_dir_stats
 
 
+_LegacyNumber = int | float | str
+
+
+def _pop_int(settings: dict[str, object], name: str, default: int) -> int:
+    """Pop one legacy integer threshold; ``int`` keeps its exact failure contract."""
+    return int(cast(_LegacyNumber, settings.pop(name, default)))
+
+
+def _pop_float(settings: dict[str, object], name: str, default: float) -> float:
+    """Pop one legacy float threshold; ``float`` keeps its exact failure contract."""
+    return float(cast(_LegacyNumber, settings.pop(name, default)))
+
+
 def detect_flat_dirs(
     path: Path,
     file_finder,
@@ -33,30 +47,30 @@ def detect_flat_dirs(
         )
 
     if config is None and legacy_settings:
-        threshold = int(legacy_settings.pop("threshold", 20))
-        child_dir_threshold = int(legacy_settings.pop("child_dir_threshold", 10))
-        child_dir_weight = int(legacy_settings.pop("child_dir_weight", 3))
-        combined_threshold = int(legacy_settings.pop("combined_threshold", 30))
-        sparse_parent_child_threshold = int(
-            legacy_settings.pop("sparse_parent_child_threshold", 8)
+        threshold = _pop_int(legacy_settings, "threshold", 20)
+        child_dir_threshold = _pop_int(legacy_settings, "child_dir_threshold", 10)
+        child_dir_weight = _pop_int(legacy_settings, "child_dir_weight", 3)
+        combined_threshold = _pop_int(legacy_settings, "combined_threshold", 30)
+        sparse_parent_child_threshold = _pop_int(
+            legacy_settings, "sparse_parent_child_threshold", 8
         )
-        sparse_child_file_threshold = int(
-            legacy_settings.pop("sparse_child_file_threshold", 1)
+        sparse_child_file_threshold = _pop_int(
+            legacy_settings, "sparse_child_file_threshold", 1
         )
-        sparse_child_count_threshold = int(
-            legacy_settings.pop("sparse_child_count_threshold", 6)
+        sparse_child_count_threshold = _pop_int(
+            legacy_settings, "sparse_child_count_threshold", 6
         )
-        sparse_child_ratio_threshold = float(
-            legacy_settings.pop("sparse_child_ratio_threshold", 0.7)
+        sparse_child_ratio_threshold = _pop_float(
+            legacy_settings, "sparse_child_ratio_threshold", 0.7
         )
-        thin_wrapper_parent_sibling_threshold = int(
-            legacy_settings.pop("thin_wrapper_parent_sibling_threshold", 10)
+        thin_wrapper_parent_sibling_threshold = _pop_int(
+            legacy_settings, "thin_wrapper_parent_sibling_threshold", 10
         )
-        thin_wrapper_max_file_count = int(
-            legacy_settings.pop("thin_wrapper_max_file_count", 1)
+        thin_wrapper_max_file_count = _pop_int(
+            legacy_settings, "thin_wrapper_max_file_count", 1
         )
-        thin_wrapper_max_child_dir_count = int(
-            legacy_settings.pop("thin_wrapper_max_child_dir_count", 1)
+        thin_wrapper_max_child_dir_count = _pop_int(
+            legacy_settings, "thin_wrapper_max_child_dir_count", 1
         )
         thin_wrapper_names = legacy_settings.pop(
             "thin_wrapper_names",

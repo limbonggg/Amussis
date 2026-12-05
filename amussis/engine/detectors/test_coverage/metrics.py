@@ -19,7 +19,7 @@ def _file_loc(filepath: str) -> int:
     return len(read_result.content.splitlines())
 
 
-def _loc_weight(loc: int) -> float:
+def _loc_weight(loc: float) -> float:
     """Compute LOC weight for a file: sqrt(loc) capped at 50."""
     return min(math.sqrt(loc), 50)
 

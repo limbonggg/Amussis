@@ -189,8 +189,6 @@ def _subjective_score_composition(
 
     weights: dict[str, float] = {}
     for entry in breakdown.get("entries", ()):
-        if not isinstance(entry, dict):
-            continue
         try:
             weights[str(entry.get("name"))] = float(
                 entry.get("effective_weight") or 0.0
