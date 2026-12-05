@@ -39,7 +39,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   red-to-green by `test_code_after_raise_in_except_star_block`.
 - The `treesitter` and `scorecard` extras pin a floor of 0.25
   (both had drifted to APIs requiring it; 0.21 no longer imports).
-]
+- The `treesitter` extra now tracks the verified tree-sitter-language-pack
+  1.x line (`>=1.29,<2.0`); the `<1.0` cap targeted the early Rust rewrite,
+  whose course changed to host-native passthrough. The zig and nim
+  tree-sitter specs were rewritten for the newer grammars' standardized
+  node names. The CI toolchain moved to PyYAML 6.0.4, twine 7.x and
+  mypy 2.x.
 
 ### Removed
 
@@ -122,6 +127,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Triage stage commands and mixed `plan resolve` batches save the plan more
   than once per invocation; only the first save now rotates the backup, so
   recovery no longer lands on an intermediate state.
+- A disabled badge (`--no-badge`, `generate_scorecard: false`, or
+  `AMUSSIS_NO_BADGE`) no longer errors on installs without Pillow when a
+  badge path is also set: a cycle-8 regression gated the scorecard module
+  import on Pillow presence, so the disabled evaluation never ran and the
+  emit fell through to the missing-dependency error. The gate is reverted;
+  all three disable routes skip uniformly in both install profiles.
 
 ### Added
 
