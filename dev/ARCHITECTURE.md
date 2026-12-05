@@ -127,12 +127,17 @@ SCCs, and 4 runtime SCCs holding 13 modules (largest 6).
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured counts equal those ceilings; L6-to-root and
-root-to-root edges are deliberately unbudgeted.
+root-to-root edges are deliberately unbudgeted. The L5 ceiling moved 13 → 16
+in cycle 8 as a deliberate direction change: intelligence/review narrative
+callers now import the sanctioned root state facades (`state_compat`,
+`state_scoring`) instead of private `engine._scoring`/`engine._state`
+internals — facade bypasses shrank (state 331 → 323, scoring 50 → 46) while
+the sanctioned-facade edge budget grew.
 
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| budget (ceiling) | 1 | 10 | 13 | 7 | 13 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 13 | 62 | 4 |
+| budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
+| measured now | 1 | 10 | 13 | 7 | 16 | 62 | 4 |
 
 L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
 the app layer wiring state is the designed direction, and budgeting it would
@@ -166,8 +171,8 @@ not real.
 | --- | --- | --- | --- |
 | `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_compat`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 331 bypass pairs |
-| `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 50 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_compat`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 323 bypass pairs |
+| `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
 `facade_lint.py --check` prints the current count beside each one and fails on

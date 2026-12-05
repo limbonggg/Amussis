@@ -373,7 +373,7 @@ def test_facade_bypass_ratchet() -> None:
     assert facade_lint.main(["--check"]) == 0
 
 
-MAX_BASELINE_PAIRS = {"work_queue": 104, "plan": 64, "state": 331, "scoring": 50}
+MAX_BASELINE_PAIRS = {"work_queue": 104, "plan": 64, "state": 323, "scoring": 46}
 
 
 def test_facade_baseline_lives_beside_its_linter() -> None:
@@ -542,7 +542,7 @@ def test_root_edge_budgets_match_the_architecture_record() -> None:
             "L2 languages/_framework": 10,
             "L3 languages/<lang>": 13,
             "L4 engine": 7,
-            "L5 intelligence": 13,
+            "L5 intelligence": 16,
         },
     }, (
         "root-edge ceilings changed — update dev/ARCHITECTURE.md §3 "
@@ -563,8 +563,8 @@ def test_facade_budgets_match_the_architecture_record() -> None:
     assert MAX_BASELINE_PAIRS == {
         "work_queue": 104,
         "plan": 64,
-        "state": 331,
-        "scoring": 50,
+        "state": 323,
+        "scoring": 46,
     }, (
         "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
         "(the Budget column) in the same change"

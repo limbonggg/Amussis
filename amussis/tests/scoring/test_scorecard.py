@@ -20,14 +20,13 @@ from amussis.app.output.scorecard import (
     prepare_scorecard_dimensions,
     resolve_scorecard_lang,
     load_font,
-    scale,
     score_color,
 )
 from amussis.app.output.scorecard_parts.meta import (
     resolve_package_version,
     resolve_project_name,
 )
-from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER
+from amussis.app.output.scorecard_parts.theme import SURFACE_BORDER, scale
 from amussis.base.discovery.paths import get_project_root
 
 

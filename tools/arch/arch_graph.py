@@ -59,7 +59,7 @@ MAX_ROOT_EDGES = {
         "L2 languages/_framework": 10,
         "L3 languages/<lang>": 13,
         "L4 engine": 7,
-        "L5 intelligence": 13,
+        "L5 intelligence": 16,
     },
 }
 

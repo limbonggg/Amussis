@@ -535,8 +535,8 @@ def test_sync_plan_after_import_handles_plan_exceptions(monkeypatch, capsys) -> 
         diff={"new": 1, "reopened": 0},
         assessment_mode="issues_only",
     )
-    out = capsys.readouterr().out
-    assert "Plan sync degraded" in out
+    err = capsys.readouterr().err
+    assert "Plan sync degraded" in err
     assert outcome.status == "degraded"
 
 

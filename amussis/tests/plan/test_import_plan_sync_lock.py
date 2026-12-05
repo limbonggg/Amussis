@@ -153,7 +153,7 @@ def test_a_contended_plan_lock_degrades_the_sync_instead_of_crashing(
 
     assert outcome.status == "degraded"
     assert outcome.message is not None and "lock" in outcome.message
-    assert "Plan sync degraded" in capsys.readouterr().out
+    assert "Plan sync degraded" in capsys.readouterr().err
     with plan_lock(plan_path, timeout=1.0):
         pass
     assert load_plan(plan_path)["queue_order"] == ["review::a.py::issue-1"]

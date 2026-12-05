@@ -155,7 +155,7 @@ def test_deferred_scan_after_import_records_no_scan(tmp_path, capsys) -> None:
 
     assert code == 0
     assert calls == []
-    assert "deferred" in capsys.readouterr().out.lower()
+    assert "deferred" in capsys.readouterr().err.lower()
     after = load_state(state_path)
     assert _ledger(after) == before
     assert after["subjective_assessments"]["naming_quality"]["score"] == 100.0

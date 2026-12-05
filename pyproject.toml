@@ -111,11 +111,6 @@ pretty = true
 files = [
   "amussis/app/commands/review/cmd.py",
   "amussis/app/commands/review/prepare.py",
-  "amussis/intelligence/review/batch/core_models.py",
-  "amussis/intelligence/review/batch/core_parse.py",
-  "amussis/intelligence/review/batch/core_normalize.py",
-  "amussis/intelligence/review/batch/core_normalize_assessments.py",
-  "amussis/intelligence/review/batch/core_merge_support.py",
   "amussis/app/commands/review/importing/cmd.py",
   "amussis/app/commands/review/runtime/__init__.py",
   "amussis/app/commands/scan/",

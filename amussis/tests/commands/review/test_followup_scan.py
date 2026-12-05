@@ -53,6 +53,6 @@ def test_followup_scan_defers_when_imported_review_work_remains(
     )
 
     assert code == 0
-    assert "Follow-up scan deferred" in capsys.readouterr().out
+    assert "Follow-up scan deferred" in capsys.readouterr().err
     assert state_path.read_bytes() == state_before
     assert plan_path.read_bytes() == plan_before

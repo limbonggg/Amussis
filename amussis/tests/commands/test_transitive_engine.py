@@ -2,7 +2,7 @@
 
 Covers:
 - amussis.engine._state.merge (MergeScanOptions, merge_scan)
-- amussis.intelligence.review.context_holistic.readers (_abs, _read_file_contents)
+- amussis.intelligence.review.context_holistic.readers (_read_file_contents)
 - amussis.app.cli_support.parser_groups_admin/parser_groups (parser builders, helpers)
 - amussis.app.commands.move.apply (rollback, apply helpers)
 - amussis.languages._framework.base.shared_phases{,_helpers} (log, find_external, entries_to_issues)
@@ -237,13 +237,6 @@ class TestMergeScan:
 
 class TestReaders:
     """Tests for holistic review readers."""
-
-    @patch("amussis.intelligence.review.context_holistic.readers.resolve_path")
-    def test_abs_delegates_to_resolve_path(self, mock_resolve):
-        mock_resolve.return_value = "/abs/path/to/file.py"
-        result = readers_mod._abs("file.py")
-        assert result == "/abs/path/to/file.py"
-        mock_resolve.assert_called_once_with("file.py")
 
     @patch("amussis.intelligence.review.context_holistic.readers.read_file_text")
     @patch("amussis.intelligence.review.context_holistic.readers.resolve_path")

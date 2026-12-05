@@ -972,13 +972,16 @@ def test_config_set_lever_attestation_accepts_the_reviewed_spelling(
     )
 
 
-def test_config_unset_operator_lever_stays_a_plain_reset(monkeypatch, tmp_path):
-    """``unset`` restores the shipped default, so it needs no attestation.
+def test_config_unset_stamps_staleness_for_scored_lever(monkeypatch, tmp_path):
+    """``unset`` restores the shipped default without attestation, and the
+    scored lever carries its own staleness disclosure.
 
-    Resetting a lever can only move it back to the baseline the tool ships with
-    -- it cannot authorise code execution or widen reach -- and it never clears
-    ``needs_rescan``, which lives in the project config, so the staleness
-    disclosure a gated write raised survives the reset until the next scan.
+    Resetting a lever can only move it back to the baseline the tool ships
+    with -- it cannot authorise code execution or widen reach -- so no
+    attestation is needed. Resetting the pass-mark lever changes what the
+    score measures, so the reset stamps a fresh ``needs_rescan`` *before*
+    the lever moves: a failed pop then leaves only a benign extra marker,
+    never a changed pass mark with no disclosure.
     """
     _config, state_path, operator_path, saved_project = _lever_scope(monkeypatch, tmp_path)
     operator_path.write_text(
@@ -991,7 +994,8 @@ def test_config_unset_operator_lever_stays_a_plain_reset(monkeypatch, tmp_path):
     payload = json.loads(operator_path.read_text(encoding="utf-8"))
     assert "target_strict_score" not in payload
     assert payload["badge_path"] == "svg/badge.svg", "unset rewrote a key it was not given"
-    assert saved_project == [], "unset touched the project config"
+    assert saved_project, "resetting the scored lever must stamp its staleness marker"
+    assert saved_project[0]["needs_rescan"] is True, "the stamp is the disclosure itself"
     assert _audit_entries(state_path) == []
 
 
