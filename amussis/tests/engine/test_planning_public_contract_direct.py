@@ -94,3 +94,64 @@ def test_plan_state_cluster_membership_public_import() -> None:
         ],
         check=True,
     )
+
+
+def _legacy_state_importers(root: Path) -> list[str]:
+    """Runtime modules importing ``amussis.state``, by either import form."""
+    offenders: list[str] = []
+    for module_path in sorted(root.rglob("*.py")):
+        if "tests" in module_path.parts:
+            continue
+        tree = ast.parse(module_path.read_text(encoding="utf-8"))
+        uses_legacy = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "amussis.state":
+                    uses_legacy = True
+                    break
+                if mod == "amussis" and any(
+                    alias.name == "state" for alias in node.names
+                ):
+                    uses_legacy = True
+                    break
+            elif isinstance(node, ast.Import) and any(
+                alias.name == "amussis.state" for alias in node.names
+            ):
+                uses_legacy = True
+                break
+        if uses_legacy:
+            offenders.append(str(module_path.relative_to(root)))
+    return offenders
+
+
+def test_legacy_state_umbrella_importer_count_is_ratcheted() -> None:
+    """``amussis.state`` is a frozen legacy surface; the migration may only shrink.
+
+    Twenty-one runtime modules still import the legacy umbrella.  New code must
+    use the canonical facades (``state_io`` / ``state_scoring`` /
+    ``state_score_snapshot`` / ``state_compat``); pinning the count keeps the
+    legacy door visible and monotone shrinking instead of silently re-growing.
+    """
+    package_root = Path(__file__).resolve().parents[2]
+    offenders = _legacy_state_importers(package_root)
+
+    assert len(offenders) <= 21, (
+        f"{len(offenders)} runtime modules import the legacy amussis.state"
+        " umbrella; budget is 21 and may only shrink:\n" + "\n".join(offenders)
+    )
+
+
+def test_legacy_state_pin_counts_both_import_forms(tmp_path) -> None:
+    """Both idioms count; a ``state_compat`` import must not be mistaken for one."""
+    (tmp_path / "a_plain.py").write_text(
+        "import amussis.state as m\n", encoding="utf-8"
+    )
+    (tmp_path / "b_from.py").write_text(
+        "from amussis import state as m\n", encoding="utf-8"
+    )
+    (tmp_path / "c_compat.py").write_text(
+        "import amussis.state_compat as m\n", encoding="utf-8"
+    )
+
+    assert _legacy_state_importers(tmp_path) == ["a_plain.py", "b_from.py"]

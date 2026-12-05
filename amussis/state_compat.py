@@ -1,11 +1,11 @@
-"""Compatibility facade for legacy `amussis.state` imports.
+"""Public door for the state operations commands need.
 
-New code should prefer narrower modules such as `amussis.state_io` and
-`amussis.state_score_snapshot`, but this module preserves the historical
-surface for callers that still import the old umbrella API.  It is also the
-public door for the state operations commands need — filtering, merging,
-noise budgets, progression events, recovery and scan-scope helpers — so
-callers never reach into `amussis.engine._state` directly.
+Filtering, merging, noise budgets, progression events, recovery and scan-scope
+helpers, so callers never reach into ``amussis.engine._state`` directly.  New
+code should prefer the narrower ``amussis.state_io`` /
+``amussis.state_scoring`` / ``amussis.state_score_snapshot`` facades when they
+carry the needed read.  The ``state_compat`` name is historical: this module
+also remains the compatibility surface behind legacy ``amussis.state`` imports.
 """
 
 from amussis.engine._state.filtering import (

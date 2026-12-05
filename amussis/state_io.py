@@ -1,7 +1,8 @@
 """State I/O and schema facade.
 
 Prefer this module when callers need persistence and schema contracts.
-Use ``amussis.state_scoring`` for score-only access.
+Use ``amussis.state_score_snapshot`` for score-only access (re-exported by
+``amussis.state_scoring`` alongside the scoring policy reads).
 """
 
 from __future__ import annotations

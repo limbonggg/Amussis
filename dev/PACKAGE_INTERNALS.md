@@ -7,7 +7,7 @@ Traditional tools catch mechanical issues — linters, formatters, dead code fin
 ```
 amussis/
 ├── cli.py              # Argparse, main(), CommandError → exit-code mapping
-├── state.py            # Legacy wildcard wrapper over state_compat
+├── state.py            # Legacy frozen re-export surface over state_compat
 ├── state_io.py         # Public state persistence + schema facade
 ├── state_scoring.py    # Public score-only state facade
 ├── app/                # L6  CLI layer

@@ -309,7 +309,8 @@ loader uses the primitive directly.
 The schema owners are `engine/_state/schema.py` and `engine/_plan/schema/`.
 `amussis/state_io.py` (persistence + schema) and
 `amussis/state_scoring.py` (score-only) are the public facades;
-`amussis/state.py` is a legacy wildcard wrapper over `state_compat.py`.
+`amussis/state.py` is a frozen legacy re-export surface over `state_compat.py`
+(explicit names, migration pending — it may only shrink, never grow).
 Command modules do not introduce ad-hoc persisted fields.
 
 ---
