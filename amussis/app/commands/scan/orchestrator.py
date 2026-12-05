@@ -28,10 +28,10 @@ class ScanOrchestrator:
     runtime: ScanRuntime
     run_scan_generation_fn: Callable[
         [ScanRuntime],
-        tuple[list[dict[str, Any]], dict[str, object], dict[str, object] | None],
+        tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None],
     ] = run_scan_generation
     merge_scan_results_fn: Callable[
-        [ScanRuntime, list[dict[str, Any]], dict[str, object], dict[str, object] | None],
+        [ScanRuntime, list[dict[str, Any]], dict[str, int], dict[str, Any] | None],
         ScanMergeResult,
     ] = merge_scan_results
     resolve_noise_snapshot_fn: Callable[
@@ -45,15 +45,15 @@ class ScanOrchestrator:
 
     def generate(
         self,
-    ) -> tuple[list[dict[str, object]], dict[str, object], dict[str, object] | None]:
+    ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
         """Run detector generation and lifecycle augmenters."""
         return self.run_scan_generation_fn(self.runtime)
 
     def merge(
         self,
-        issues: list[dict[str, object]],
-        potentials: dict[str, object],
-        codebase_metrics: dict[str, object] | None,
+        issues: list[dict[str, Any]],
+        potentials: dict[str, int],
+        codebase_metrics: dict[str, Any] | None,
     ) -> ScanMergeResult:
         """Merge generated issues and persist scan state updates."""
         return self.merge_scan_results_fn(

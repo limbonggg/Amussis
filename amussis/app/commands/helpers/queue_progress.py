@@ -300,8 +300,7 @@ def plan_aware_queue_breakdown(
         focus_queue_total=focus_queue_total,
         focus_ephemeral=(
             focus_cluster is not None
-            and effective_plan is not None
-            and focus_cluster != effective_plan.get("active_cluster")
+            and focus_cluster != (effective_plan or {}).get("active_cluster")
         ),
         focus_plan_ordered=focus_plan_ordered,
     )
@@ -437,6 +436,8 @@ def print_execution_or_reveal(
     mode = score_display_mode(breakdown, frozen_strict)
 
     if mode is ScoreDisplayMode.FROZEN:
+        assert frozen_strict is not None
+        assert breakdown is not None
         print_frozen_score_with_queue_context(
             breakdown,
             frozen_strict=frozen_strict,
@@ -448,6 +449,7 @@ def print_execution_or_reveal(
     score_update_mod.print_score_update(state, prev)
 
     if mode is ScoreDisplayMode.PHASE_TRANSITION:
+        assert frozen_strict is not None and breakdown is not None
         print_objective_drained_banner(frozen_strict, breakdown.queue_total, breakdown)
 
 

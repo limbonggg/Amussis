@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
-from amussis.base.text_utils import is_numeric
 
 
 def extract_prompt_meta(entry: object) -> dict[str, object]:
@@ -20,7 +19,7 @@ def extract_prompt_meta(entry: object) -> dict[str, object]:
         out["display_name"] = display_name.strip()
 
     weight = meta.get("weight")
-    if is_numeric(weight):
+    if isinstance(weight, (int, float)) and not isinstance(weight, bool):
         out["weight"] = max(0.0, float(weight))
 
     enabled = meta.get("enabled_by_default")

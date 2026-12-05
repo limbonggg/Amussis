@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.rounding import display_score
 from amussis.engine.planning.scorecard_policy import (
@@ -93,7 +95,7 @@ def collapse_elegance_dimensions(
         label = "Elegance (combined)"
 
     pass_rate = round(score_avg / 100.0, 4)
-    combined_entry = {
+    combined_entry: dict[str, Any] = {
         "score": score_avg,
         "strict": strict_avg,
         "checks": checks_total,

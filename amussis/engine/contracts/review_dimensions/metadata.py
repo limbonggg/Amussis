@@ -28,7 +28,6 @@ from amussis.engine.contracts.review_dimensions.providers import (
     PROVIDER_STATE,
     default_load_dimensions_payload_for_lang,
 )
-from amussis.base.text_utils import is_numeric
 
 DISPLAY_NAMES: dict[str, str] = {
     "cross_module_architecture": "Cross-module arch",
@@ -186,7 +185,7 @@ def dimension_display_name(dimension_name: str, *, lang_name: str | None = None)
 def dimension_weight(dimension_name: str, *, lang_name: str | None = None) -> float:
     meta = get_dimension_metadata(dimension_name, lang_name=lang_name)
     raw = meta.get("weight", 1.0)
-    if is_numeric(raw):
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return max(0.0, float(raw))
     return 1.0
 

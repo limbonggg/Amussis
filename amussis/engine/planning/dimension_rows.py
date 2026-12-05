@@ -6,6 +6,9 @@ App-layer scorecard renderers import this to keep dependency direction clean.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.policy.core import DIMENSIONS
 from amussis.engine.planning.scorecard_dimensions import (
@@ -14,7 +17,7 @@ from amussis.engine.planning.scorecard_dimensions import (
 
 
 def scorecard_dimension_rows(
-    state: dict,
+    state: Mapping[str, Any],
     *,
     dim_scores: dict | None = None,
 ) -> list[tuple[str, dict]]:
@@ -27,7 +30,7 @@ def scorecard_dimension_rows(
         dim_scores = (
             coerce_mapping(state.get("dimension_scores")) if isinstance(state, dict) else {}
         )
-        projected_state = state
+        projected_state = dict(state)
     else:
         projected_state = dict(state)
         projected_state["dimension_scores"] = dim_scores
@@ -37,8 +40,6 @@ def scorecard_dimension_rows(
         return rows
 
     fallback_dim_scores = dim_scores or {}
-    if not isinstance(fallback_dim_scores, dict):
-        return []
 
     mechanical_names = [dimension.name for dimension in DIMENSIONS]
     fallback_rows: list[tuple[str, dict]] = []

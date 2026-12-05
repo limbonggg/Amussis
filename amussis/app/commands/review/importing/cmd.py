@@ -389,8 +389,6 @@ def _has_refreshable_scorecard_context(state: dict) -> bool:
         if not isinstance(data, dict):
             continue
         detectors = coerce_mapping(data.get("detectors"))
-        if not isinstance(detectors, dict):
-            continue
         if "subjective_assessment" in detectors:
             continue
         if (coerce_count(data.get("checks")) or 0) <= 0:

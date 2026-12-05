@@ -41,6 +41,7 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from amussis.base.config.operator import (
     load_operator_config,
@@ -187,7 +188,7 @@ def trust_plugin_path(path: str | Path) -> tuple[Path, ...]:
     if not pinned:
         raise ValueError(f"Could not read any plugin file at {resolved}")
 
-    def _apply_pins(current: dict[str, str]) -> None:
+    def _apply_pins(current: dict[str, Any]) -> None:
         stored = current.get(TRUSTED_PLUGINS_KEY)
         if not isinstance(stored, dict):
             stored = {}
@@ -202,7 +203,7 @@ def untrust_plugin_path(path: str | Path) -> int:
     """Unpin *path* (or every pinned file directly under it). Returns the count."""
     resolved = Path(path).expanduser().resolve()
 
-    def _drop_pins(current: dict[str, str]) -> int:
+    def _drop_pins(current: dict[str, Any]) -> int:
         pins = current.get(TRUSTED_PLUGINS_KEY)
         if not isinstance(pins, dict):
             return 0

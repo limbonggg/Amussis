@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import sys
 from argparse import Namespace
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from amussis.app.commands.scan.preflight import scan_queue_preflight
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError, ScanQueueBlockedError
@@ -27,9 +29,9 @@ class FollowupScanDeps:
     project_root: Path
     timeout_seconds: int
     python_executable: str
-    subprocess_run: object
+    subprocess_run: Callable[..., Any]
     timeout_error: type[BaseException]
-    colorize_fn: object
+    colorize_fn: Callable[[str, str], str]
 
 
 def run_followup_scan(

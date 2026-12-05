@@ -152,7 +152,12 @@ def default_config() -> dict[str, Any]:
 def _coerce_target_strict_score(value: object) -> tuple[int, bool]:
     """Coerce target strict score and report whether it is in range."""
     try:
-        parsed = int(value)
+        if isinstance(value, bool):
+            parsed = int(value)
+        elif isinstance(value, (str, bytes, int, float)):
+            parsed = int(value)
+        else:
+            return MIN_TARGET_STRICT_SCORE, False
     except (TypeError, ValueError):
         return MIN_TARGET_STRICT_SCORE, False
     valid = MIN_TARGET_STRICT_SCORE <= parsed <= MAX_TARGET_STRICT_SCORE

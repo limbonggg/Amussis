@@ -163,7 +163,7 @@ def resolve_lang(args: object) -> LangConfig | None:
     return load_lang_config(lang_name)
 
 
-def resolve_lang_settings(config: dict, lang: LangConfig) -> dict[str, object]:
+def resolve_lang_settings(config: object, lang: LangConfig) -> dict[str, object]:
     """Resolve persisted per-language settings from config.languages.<lang>."""
     if not isinstance(config, dict):
         return lang.normalize_settings({})

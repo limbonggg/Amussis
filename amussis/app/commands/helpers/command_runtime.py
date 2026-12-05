@@ -29,8 +29,6 @@ def command_runtime(args: argparse.Namespace) -> CommandRuntime:
 
     config = load_config()
     state_file = state_path(args)
-    if isinstance(state_file, str):
-        state_file = Path(state_file)
 
     state = load_state(state_file)
 

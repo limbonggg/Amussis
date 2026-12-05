@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import amussis.state_scoring as scoring_mod
 from amussis import state as state_mod
 from amussis.app.commands.helpers.subjective import (
@@ -36,7 +38,7 @@ def show_detector_progress(state: dict) -> None:
         state,
         state_mod=state_mod,
         narrative_mod=narrative_constants_mod,
-        registry_mod=registry_mod,
+        registry_mod=cast(presentation_mod._RegistryMod, registry_mod),
         colorize_fn=colorize,
     )
 

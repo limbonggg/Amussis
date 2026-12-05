@@ -31,18 +31,18 @@ from repo_root import repo_root  # noqa: E402
 REPO_ROOT = repo_root(__file__)
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 
-# Shrink-only: the current 18 entries expand to 42 package files.  Each wave
+# Shrink-only: the current 20 entries expand to 142 package files.  Each wave
 # raises this to the expanded union after its directories are clean.
-ALLOWLISTED_FILE_FLOOR = 42
+ALLOWLISTED_FILE_FLOOR = 142
 
 # Measured isolated error counts for packages that are not yet in the mypy
 # allowlist.  Budgets never rise; a wave fixes its package and sets the entry
 # to 0, then adds the directory to [tool.mypy].files.
 WAVE_BUDGETS: dict[str, int] = {
-    "amussis/base": 9,
-    "amussis/engine/planning": 2,
-    "amussis/app/commands/review": 6,
-    "amussis/app/commands/helpers": 8,
+    "amussis/base": 0,
+    "amussis/engine/planning": 0,
+    "amussis/app/commands/review": 0,
+    "amussis/app/commands/helpers": 0,
     "amussis/engine/_scoring": 16,
     "amussis/engine/detectors": 23,
     "amussis/engine/_state": 70,

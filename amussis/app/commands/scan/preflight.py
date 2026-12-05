@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 
 from amussis import state as state_mod
@@ -62,7 +63,7 @@ def _log_preflight(plan: dict | None, result: str, reason: str, queue_count: int
         _logger.warning("Failed to append scan_preflight progression event", exc_info=True)
 
 
-def scan_queue_preflight(args: object) -> None:
+def scan_queue_preflight(args: argparse.Namespace) -> None:
     """Warn and gate scan when queue has unfinished items."""
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""

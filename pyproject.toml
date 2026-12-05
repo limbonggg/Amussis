@@ -109,18 +109,19 @@ ignore_missing_imports = true
 follow_imports = "skip"
 pretty = true
 files = [
-  "amussis/app/commands/review/cmd.py",
-  "amussis/app/commands/review/prepare.py",
-  "amussis/app/commands/review/importing/cmd.py",
-  "amussis/app/commands/review/runtime/__init__.py",
+  "amussis/app/commands/review/",
   "amussis/app/commands/scan/",
   "amussis/app/cli_support/parser.py",
   "amussis/app/cli_support/parser_groups.py",
-  "amussis/engine/planning/render_sections.py",
-  "amussis/app/commands/helpers/score_update.py",
-  "amussis/app/commands/helpers/subjective.py",
+  "amussis/engine/planning/",
+  "amussis/app/commands/helpers/",
   "amussis/app/commands/resolve/render.py",
-  "amussis/base/optional_deps.py",
+  "amussis/base/",
+  "amussis/engine/contracts/review_dimensions/__init__.py",
+  "amussis/engine/contracts/review_dimensions/keys.py",
+  "amussis/engine/contracts/review_dimensions/merge.py",
+  "amussis/engine/contracts/review_dimensions/metadata.py",
+  "amussis/engine/contracts/review_dimensions/providers.py",
   "amussis/engine/_scoring/state_integration.py",
   "amussis/engine/_scoring/state_integration_dimensions.py",
   "amussis/engine/_scoring/state_integration_denominators.py",
@@ -129,3 +130,20 @@ files = [
   "amussis/state_score_snapshot.py",
   "amussis/state_scoring.py",
 ]
+
+# Untyped bodies in the newly allowlisted packages are checked too; keep this
+# scoped (a global check_untyped_defs exposes the whole-tree error surface).
+[[tool.mypy.overrides]]
+module = [
+  "amussis.base",
+  "amussis.base.*",
+  "amussis.engine.planning",
+  "amussis.engine.planning.*",
+  "amussis.app.commands.review",
+  "amussis.app.commands.review.*",
+  "amussis.app.commands.helpers",
+  "amussis.app.commands.helpers.*",
+  "amussis.engine.contracts.review_dimensions",
+  "amussis.engine.contracts.review_dimensions.*",
+]
+check_untyped_defs = true

@@ -265,7 +265,7 @@ class ScanRuntime:
     lang_label: str
     profile: str
     effective_include_slow: bool
-    zone_overrides: dict[str, object] | None
+    zone_overrides: dict[str, str] | None
     reset_subjective_count: int = 0
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
@@ -402,8 +402,8 @@ def _reset_subjective_assessments_for_scan_reset(
 def merge_scan_results(
     runtime: ScanRuntime,
     issues: list[dict[str, Any]],
-    potentials: dict[str, object],
-    codebase_metrics: dict[str, object] | None,
+    potentials: dict[str, int],
+    codebase_metrics: dict[str, Any] | None,
 ) -> ScanMergeResult:
     """Merge issues into persistent state and return diff + previous score snapshot.
 

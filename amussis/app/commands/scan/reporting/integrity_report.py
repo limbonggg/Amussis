@@ -17,8 +17,6 @@ import amussis.intelligence.narrative.core as narrative_mod
 
 def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
-    if not isinstance(scan_coverage, dict):
-        return {}
     lang_name = getattr(lang, "name", None) if lang is not None else None
     if isinstance(lang_name, str) and lang_name:
         entry = scan_coverage.get(lang_name, {})
@@ -29,8 +27,6 @@ def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
 def _coverage_reduction_warnings(state: StateModel, lang) -> list[str]:
     coverage = _current_scan_coverage(state, lang)
     detectors = coerce_mapping(coverage.get("detectors"))
-    if not isinstance(detectors, dict):
-        return []
 
     warnings: list[str] = []
     for detector, payload in detectors.items():
@@ -210,8 +206,6 @@ def _print_dimension_gap_summary(state: StateModel) -> None:
     gap is simply not a gap to report.
     """
     dim_scores = coerce_mapping(state.get("dimension_scores"))
-    if not isinstance(dim_scores, dict):
-        return
     gaps: list[tuple[str, float]] = []
     for name, data in dim_scores.items():
         if not isinstance(data, dict):

@@ -273,7 +273,7 @@ def _augment_with_stale_wontfix_issues(
 
 def run_scan_generation(
     runtime: ScanRuntime,
-) -> tuple[list[dict[str, Any]], dict[str, object], dict[str, object] | None]:
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
     """Run detector pipeline and return issues, potentials, and codebase metrics."""
     enable_file_cache()
     enable_parse_cache(root=runtime.path)

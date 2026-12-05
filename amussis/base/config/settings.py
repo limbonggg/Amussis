@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 from .operator import OPERATOR_SCOPE_KEYS
 from .paths import _default_config_file
@@ -69,7 +70,7 @@ def set_ignore_metadata(
     if not isinstance(meta, dict):
         meta = {}
         config["ignore_metadata"] = meta
-    entry = {"note": note, "added_at": added_at}
+    entry: dict[str, Any] = {"note": note, "added_at": added_at}
     if fingerprints:
         entry["fingerprints"] = sorted(set(fingerprints))
     meta[pattern] = entry

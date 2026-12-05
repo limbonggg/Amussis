@@ -145,7 +145,7 @@ def is_within(path: Path, root: Path) -> bool:
 
 
 def read_contained_code_snippet(
-    filepath: str,
+    filepath: object,
     line: int,
     context: int = 1,
     *,

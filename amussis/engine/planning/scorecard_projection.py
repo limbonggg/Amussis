@@ -75,7 +75,7 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
 
 
 def _subjective_entry(
-    name: object,
+    name: str,
     data: dict,
     *,
     assessments: dict,
