@@ -51,7 +51,17 @@ def test_treesitter_extra_declares_runtime_and_language_pack() -> None:
     assert "tree-sitter-language-pack" in package_names
 
 
-def test_treesitter_language_pack_is_capped_below_incompatible_release() -> None:
+def test_treesitter_language_pack_is_pinned_to_the_verified_major_line() -> None:
+    """The pack spec must stay inside the verified host-native 1.x line.
+
+    History: the 1.0 rewrite (Rust-native bindings) broke API compatibility,
+    which is why the spec was capped ``<1.0``.  The modern 1.x line changed
+    course to host-native passthrough -- verified empirically against 1.29.0:
+    ``get_language``/``get_parser`` return genuine ``tree_sitter`` types,
+    ``Query``/``QueryCursor`` interop works, and every grammar this project
+    uses loads offline.  The floor sits at the verified version and the cap
+    keeps the same protection against the next major rewrite.
+    """
     optional = _optional_dependencies()
     treesitter_specs = optional.get("treesitter")
     assert isinstance(treesitter_specs, list), "optional extra 'treesitter' must be a list"
@@ -62,4 +72,4 @@ def test_treesitter_language_pack_is_capped_below_incompatible_release() -> None
         if str(spec).startswith("tree-sitter-language-pack")
     ]
 
-    assert language_pack_specs == ["tree-sitter-language-pack>=0.3,<1.0"]
+    assert language_pack_specs == ["tree-sitter-language-pack>=1.29,<2.0"]

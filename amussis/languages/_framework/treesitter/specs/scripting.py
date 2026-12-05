@@ -167,19 +167,17 @@ PERL_SPEC = TreeSitterLangSpec(
 ZIG_SPEC = TreeSitterLangSpec(
     grammar="zig",
     function_query="""
-        (Decl
-            (FnProto
-                function: (IDENTIFIER) @name)
-            (Block) @body) @func
+        (function_declaration
+            (identifier) @name
+            (block) @body) @func
     """,
-    comment_node_types=frozenset({"line_comment"}),
+    comment_node_types=frozenset({"comment"}),
     import_query="""
-        (SuffixExpr
-            (BUILTINIDENTIFIER) @_bi
-            (FnCallArguments
-                (ErrorUnionExpr
-                    (SuffixExpr
-                        (STRINGLITERALSINGLE) @path)))) @import
+        (variable_declaration
+            (builtin_function
+                (builtin_identifier) @_bi
+                (arguments
+                    (string) @path))) @import
     """,
     resolve_import=resolve_zig_import,
     log_patterns=(
@@ -190,9 +188,9 @@ ZIG_SPEC = TreeSitterLangSpec(
 NIM_SPEC = TreeSitterLangSpec(
     grammar="nim",
     function_query="""
-        (proc_declaration
-            name: (identifier) @name
-            body: (statement_list) @body) @func
+        (routine
+            (symbol (ident) @name)
+            (block) @body) @func
     """,
     comment_node_types=frozenset({"comment"}),
     log_patterns=(
