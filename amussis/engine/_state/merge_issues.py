@@ -321,6 +321,29 @@ def _repair_legacy_out_of_scope_stamp(previous: dict) -> None:
     previous["resolution_kind"] = _SCAN_OUT_OF_SCOPE_KIND
 
 
+def _exclusion_resolution_note(attested: bool) -> str:
+    """Operator-facing note for an exclusion resolution."""
+    if attested:
+        return "Auto-resolved: file excluded from scan scope"
+    return (
+        "Auto-resolved: file excluded from scan scope "
+        "(scan-time exclude, not attested)"
+    )
+
+
+def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> None:
+    """Resolve an excluded record, feeding the scan_excluded -> excluded chain.
+
+    An attested ``amussis exclude`` stamps ``excluded`` (strict exempts the
+    record); a scan-time exclude stamps ``scan_excluded`` so a later
+    attestation can still promote it (see ``_attest_stranded_scan_exclusions``).
+    """
+    previous["status"] = "auto_resolved"
+    previous["resolved_at"] = now
+    previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
+    previous["note"] = _exclusion_resolution_note(attested)
+
+
 def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[str, ...]) -> int:
     """Promote stranded ``scan_excluded`` records the operator has attested.
 
@@ -343,7 +366,7 @@ def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[st
         if not attested_matcher.matches(coerce_text(previous.get("file"))):
             continue
         previous["resolution_kind"] = "excluded"
-        previous["note"] = "Auto-resolved: file excluded from scan scope"
+        previous["note"] = _exclusion_resolution_note(True)
         promoted += 1
     return promoted
 
@@ -446,15 +469,7 @@ def verify_disappeared(
         excluded = exclusions.matches(previous_file) if open_mechanical else None
         if open_mechanical and excluded:
             attested = attested_exclusions.matches(previous_file)
-            previous["status"] = "auto_resolved"
-            previous["resolved_at"] = now
-            previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
-            previous["note"] = (
-                "Auto-resolved: file excluded from scan scope"
-                if attested
-                else "Auto-resolved: file excluded from scan scope "
-                "(scan-time exclude, not attested)"
-            )
+            _stamp_excluded_resolution(previous, attested=attested, now=now)
             resolved_detectors.add(detector_key)
             resolved += 1
             continue
@@ -536,15 +551,7 @@ def verify_disappeared(
         if excluded:
             if previous_status == "open":
                 attested = attested_exclusions.matches(previous_file)
-                previous["status"] = "auto_resolved"
-                previous["resolved_at"] = now
-                previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
-                previous["note"] = (
-                    "Auto-resolved: file excluded from scan scope"
-                    if attested
-                    else "Auto-resolved: file excluded from scan scope "
-                    "(scan-time exclude, not attested)"
-                )
+                _stamp_excluded_resolution(previous, attested=attested, now=now)
                 resolved_detectors.add(detector_key)
                 resolved += 1
             continue
@@ -704,7 +711,10 @@ def upsert_issues(
         fingerprints=suppression_fingerprints,
     )
 
-    for issue in current_issues:
+    for caller_issue in current_issues:
+        # Normalise on a copy: filling in detector/file/note/lang must not
+        # leak into dicts the caller may reuse after the merge.
+        issue = dict(caller_issue)
         issue_id = issue["id"]
         detector = coerce_text(issue.get("detector")) or "unknown"
         issue["detector"] = detector

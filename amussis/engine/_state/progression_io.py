@@ -78,7 +78,16 @@ def append_progression_event(
     *,
     path: Path | None = None,
 ) -> None:
-    """Append a single event to the progression log with advisory file lock."""
+    """Append a single event to the progression log with advisory file lock.
+
+    A failed write raises ``OSError``: every caller wraps this in
+    ``except Exception`` as a best-effort audit seam, so swallowing the error
+    here would make a lost event indistinguishable from a recorded one.  Only
+    lock *acquisition* degrades (with a warning) to an unlocked append, since
+    the event itself is still written.  A failed *trim* never raises: the
+    event is already durable by then, so trim degradation logs its own
+    warning instead of masquerading as an append failure.
+    """
     target = path or progression_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     line = json.dumps(event, separators=(",", ":"), default=str) + "\n"
@@ -105,8 +114,6 @@ def append_progression_event(
                 if fh.read(1) != b"\n":
                     fh.write(b"\n")
             fh.write(line.encode("utf-8"))
-    except OSError as exc:
-        logger.warning("Failed to append progression event: %s", exc)
     finally:
         if lock_fd is not None:
             _release_lock(lock_fd)
@@ -114,7 +121,16 @@ def append_progression_event(
 
     scan_count = event.get("scan_count")
     if isinstance(scan_count, int) and scan_count > 0 and scan_count % 50 == 0:
-        _trim_if_needed(target)
+        try:
+            _trim_if_needed(target)
+        except OSError as exc:
+            # The event is already durably appended; a failed trim is log
+            # maintenance degrading, not an append failure.  Propagating it
+            # would let callers mislabel it as a lost event (or swallow it in
+            # their best-effort except), so it surfaces here as its own warning.
+            logger.warning(
+                "Progression trim failed after a successful append: %s", exc
+            )
 
 
 _MAX_LINES = 2000

@@ -63,7 +63,7 @@ def test_plan_and_next_queue_heads_agree_at_the_resolved_target(target: float):
     )
 
     assert _ids(state, plan_options) == _ids(state, next_options)
-    assert plan_options.subjective_threshold == 100.0
+    assert plan_options.subjective_threshold is None
 
 
 def test_default_subjective_threshold_uses_explicit_context_target():

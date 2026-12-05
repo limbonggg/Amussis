@@ -338,7 +338,7 @@ def test_queue_build_options_defaults():
     assert opts.scope is None
     assert opts.status == "open"
     assert opts.include_subjective is True
-    assert opts.subjective_threshold == 100.0
+    assert opts.subjective_threshold is None
     assert opts.chronic is False
     assert opts.explain is False
 

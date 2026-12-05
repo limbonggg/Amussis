@@ -168,10 +168,10 @@ def test_large_batch_normalizes_recomputes_and_validates_once(monkeypatch):
     state = state_mod.empty_state()
     ids = [_add(state, str(index))["id"] for index in range(500)]
     normalize = Mock(wraps=resolution.ensure_state_defaults)
-    recompute = Mock(wraps=resolution._recompute_stats)
+    recompute = Mock(wraps=resolution.recompute_stats)
     validate = Mock(wraps=resolution.validate_state_invariants)
     monkeypatch.setattr(resolution, "ensure_state_defaults", normalize)
-    monkeypatch.setattr(resolution, "_recompute_stats", recompute)
+    monkeypatch.setattr(resolution, "recompute_stats", recompute)
     monkeypatch.setattr(resolution, "validate_state_invariants", validate)
     monkeypatch.setattr(
         resolution,
@@ -196,8 +196,8 @@ def test_skip_resolves_selected_ids_as_one_canonical_batch(monkeypatch, kind, st
     state = state_mod.empty_state()
     ids = [_add(state, str(index))["id"] for index in range(25)]
     neighbor = _add(state, "unselected")
-    recompute = Mock(wraps=resolution._recompute_stats)
-    monkeypatch.setattr(resolution, "_recompute_stats", recompute)
+    recompute = Mock(wraps=resolution.recompute_stats)
+    monkeypatch.setattr(resolution, "recompute_stats", recompute)
     monkeypatch.setattr(
         skip_mod.state_mod,
         "resolve_issues",

@@ -20,7 +20,7 @@ def resolve_queue_inputs(
 
     scan_path: str | None = (
         state.get("scan_path")
-        if opts.scan_path.__class__.__name__ == "_ScanPathFromState"
+        if isinstance(opts.scan_path, _ScanPathFromState)
         else opts.scan_path
     )
 

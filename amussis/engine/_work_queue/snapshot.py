@@ -264,10 +264,7 @@ def build_queue_snapshot(
         if scan_path is not _UNSET
         else _option_value(options, "scan_path", state.get("scan_path"))
     )
-    if (
-        hasattr(effective_scan_path, "__class__")
-        and effective_scan_path.__class__.__name__ == "_ScanPathFromState"
-    ):
+    if isinstance(effective_scan_path, _ScanPathFromState):
         effective_scan_path = state.get("scan_path")
 
     p = _build_item_partitions(

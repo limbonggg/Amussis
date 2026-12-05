@@ -67,7 +67,7 @@ def reset_plan(plan: PlanModel) -> None:
     plan["created"] = created
     plan["plan_start_scores"] = {"reset": True}
     if forward_incompatible:
-        plan["_forward_incompatible"] = forward_incompatible  # type: ignore[typeddict-unknown-key]
+        plan["_forward_incompatible"] = forward_incompatible
 
 
 def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:

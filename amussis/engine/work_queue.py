@@ -13,6 +13,12 @@ from amussis.engine._work_queue.core import (
     WorkQueueResult,
     build_work_queue,
 )
+from amussis.engine._work_queue.helpers import (
+    fixer_matches_issue,
+    is_auto_fix_item,
+    is_subjective_queue_item,
+    workflow_stage_name,
+)
 from amussis.engine._work_queue.issues import (
     list_open_review_issues,
     mark_stale_holistic,
@@ -23,24 +29,44 @@ from amussis.engine._work_queue.plan_order import (
     collapse_clusters,
     filter_cluster_focus,
 )
+from amussis.engine._work_queue.policy import explain_queue
 from amussis.engine._work_queue.ranking import group_queue_items
+from amussis.engine._work_queue.review_scope import review_blockers, scored_dimensions
+from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
 from amussis.engine._work_queue.synthetic_workflow import (
     build_deferred_disposition_item,
+)
+from amussis.engine._work_queue.types import (
+    SerializedClusterMember,
+    SerializedQueueItem,
+    WorkQueueItem,
 )
 
 __all__ = [
     "ATTEST_EXAMPLE",
     "QueueBuildOptions",
     "QueueContext",
+    "QueueSnapshot",
+    "SerializedClusterMember",
+    "SerializedQueueItem",
+    "WorkQueueItem",
     "WorkQueueResult",
     "build_deferred_disposition_item",
+    "build_queue_snapshot",
     "build_work_queue",
     "cluster_exists",
     "collapse_clusters",
+    "explain_queue",
     "filter_cluster_focus",
+    "fixer_matches_issue",
     "group_queue_items",
+    "is_auto_fix_item",
+    "is_subjective_queue_item",
     "list_open_review_issues",
     "mark_stale_holistic",
     "queue_context",
+    "review_blockers",
+    "scored_dimensions",
     "update_investigation",
+    "workflow_stage_name",
 ]

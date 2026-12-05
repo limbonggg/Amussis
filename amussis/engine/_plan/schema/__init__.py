@@ -257,6 +257,7 @@ class PlanModel(TypedDict, total=False):
     uncommitted_issues: list[str]
     commit_tracking_branch: str | None
     completed_clusters: NotRequired[list[dict[str, Any]]]
+    _forward_incompatible: bool
 
 
 def empty_plan() -> PlanModel:

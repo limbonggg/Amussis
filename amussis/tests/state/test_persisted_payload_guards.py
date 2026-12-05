@@ -65,7 +65,7 @@ from amussis.engine._state.merge_history import (
     _scan_score_snapshot,
     _subjective_integrity_snapshot,
 )
-from amussis.engine._state.progression import _dimensions_snapshot
+from amussis.engine._state.progression_events import _dimensions_snapshot
 from amussis.engine._state.progression import build_scan_complete_event
 from amussis.engine._state.scoring import suppression_metrics
 from amussis.base.output.terminal import format_percent_cell, format_score_delta

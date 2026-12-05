@@ -37,8 +37,13 @@ class DetectorScoringPolicy:
     excluded_zones: frozenset[str] = frozenset(EXCLUDED_ZONE_VALUES)
 
 
-SECURITY_EXCLUDED_ZONES = frozenset({"test", "config", "generated", "vendor"})
 _DEFAULT_EXCLUDED_ZONES = frozenset(EXCLUDED_ZONE_VALUES)
+SECURITY_EXCLUDED_ZONES = _DEFAULT_EXCLUDED_ZONES
+"""Security policy excludes the same zones as every other detector default.
+
+Derived from ``Zone`` (via ``EXCLUDED_ZONE_VALUES``) so a zone rename cannot
+leave this literal silently behind.
+"""
 
 _FILE_BASED_POLICY_DETECTORS = frozenset(
     {

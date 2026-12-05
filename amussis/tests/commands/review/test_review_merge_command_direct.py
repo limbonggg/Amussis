@@ -328,3 +328,32 @@ def test_upsert_keeps_merged_duplicate_resolved_until_primary_disappears() -> No
     )
     assert result[2] == 1, "the merged duplicate was not reopened after its primary disappeared"
     assert existing_alone[duplicate_id_alone]["status"] == "open"
+
+
+def test_upsert_issues_does_not_mutate_caller_issue_dicts() -> None:
+    """Normalisation must not leak into the caller's objects.
+
+    ``upsert_issues`` fills in ``detector``/``file``/``note``/``lang`` while
+    merging; doing that on the caller's own dicts means any code reusing them
+    after the merge sees values it never set.
+    """
+    issue = {
+        "id": "i1",
+        "detector": 0,
+        "file": None,
+        "note": 42,
+        "tier": 1,
+        "confidence": "high",
+        "summary": "s",
+        "detail": {},
+    }
+    snapshot = copy.deepcopy(issue)
+    existing: dict = {}
+
+    upsert_issues(existing, [issue], [], _RESCAN_TIMESTAMP, lang="python")
+
+    assert issue == snapshot, "upsert_issues mutated the caller's issue dict"
+    assert existing["i1"]["detector"] == "unknown"
+    assert existing["i1"]["file"] == ""
+    assert existing["i1"]["note"] is None
+    assert existing["i1"]["lang"] == "python"

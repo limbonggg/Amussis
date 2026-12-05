@@ -9,14 +9,6 @@ from amussis.engine._work_queue.context import QueueContext
 from amussis.engine._work_queue.types import WorkQueueItem
 
 
-class _ScanPathFromState:
-    """Sentinel type: resolve scan_path from state."""
-
-
-_SCAN_PATH_FROM_STATE = _ScanPathFromState()
-ScanPathOption = str | None | _ScanPathFromState
-
-
 @dataclass(frozen=True)
 class QueueBuildOptions:
     """Configuration for queue construction."""
@@ -28,7 +20,8 @@ class QueueBuildOptions:
     status: str = "open"
     chronic: bool = False
     include_subjective: bool = True
-    subjective_threshold: float = 100.0
+    subjective_threshold: float | None = None
+    """None means "derive from state's strict target"; an explicit float wins."""
     plan: dict | None = None
     include_skipped: bool = False
     context: QueueContext | None = None

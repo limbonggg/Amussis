@@ -68,7 +68,7 @@ def queue_context(
     config: dict | None = None,
     plan: PlanOption = _PLAN_AUTO_LOAD,
     target_strict: float | None = None,
-    scan_path: object = _SCAN_PATH_UNSET,
+    scan_path: ScanPathOption | _ScanPathUnset = _SCAN_PATH_UNSET,
     scope: str | None = None,
     chronic: bool = False,
 ) -> QueueContext:
@@ -107,10 +107,7 @@ def queue_context(
     )
 
     resolved_scan_path = snapshot_kwargs.get("scan_path", state.get("scan_path"))
-    if (
-        hasattr(resolved_scan_path, "__class__")
-        and resolved_scan_path.__class__.__name__ == "_ScanPathFromState"
-    ):
+    if isinstance(resolved_scan_path, _ScanPathFromState):
         resolved_scan_path = state.get("scan_path")
 
     return QueueContext(

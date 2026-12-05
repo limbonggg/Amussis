@@ -53,10 +53,7 @@ def _option_value(options: object | None, name: str, default: Any) -> Any:
 
 def _resolved_scan_path(options: object | None, state: StateModel) -> str | None:
     scan_path = _option_value(options, "scan_path", state.get("scan_path"))
-    if (
-        hasattr(scan_path, "__class__")
-        and scan_path.__class__.__name__ == "_ScanPathFromState"
-    ):
+    if isinstance(scan_path, _ScanPathFromState):
         return state.get("scan_path")
     return scan_path
 

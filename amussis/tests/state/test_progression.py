@@ -12,7 +12,6 @@ import pytest
 from amussis.engine._state.progression import (
     PROGRESSION_VERSION,
     _queue_summary,
-    _trim_if_needed,
     append_progression_event,
     build_execution_drain_event,
     build_plan_checkpoint_event,
@@ -26,6 +25,7 @@ from amussis.engine._state.progression import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )
+from amussis.engine._state.progression_io import _trim_if_needed
 
 
 @pytest.fixture()
@@ -255,6 +255,22 @@ class TestAppendAndLoad:
         events = load_progression(progression_file)
         assert len(events) == 1
 
+    def test_append_write_failure_raises(
+        self, tmp_path: Path
+    ) -> None:
+        """A failed append write surfaces OSError instead of vanishing silently.
+
+        Callers wrap the append in ``except Exception`` precisely because a
+        failed write is supposed to raise; swallowing it means audit events
+        disappear while state and plan mutations persist.
+        """
+        target_dir = tmp_path / "progression.jsonl"
+        target_dir.mkdir()
+        event = {"event_type": "test", "schema_version": 1, "payload": {}}
+
+        with pytest.raises(OSError):
+            append_progression_event(event, path=target_dir)
+
 
 class TestTrim:
     def test_trim_enforcement(self, progression_file: Path) -> None:
@@ -368,10 +384,18 @@ class TestTrim:
         assert progression_file.read_bytes() == before
         assert not list(progression_file.parent.glob("*.tmp"))
 
-    def test_append_surfaces_trim_failure(
-        self, progression_file: Path, monkeypatch: pytest.MonkeyPatch
+    def test_append_logs_trim_failure_without_raising(
+        self,
+        progression_file: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """The append path does not swallow a trim rewrite failure."""
+        """A trim rewrite failure is maintenance degradation, not a lost event.
+
+        The append already succeeded, so raising would let callers mislabel it
+        as an append failure; the trim failure surfaces as its own warning and
+        the appended event survives.
+        """
         import amussis.engine._state.progression_io as progression_mod
 
         lines = [
@@ -384,11 +408,11 @@ class TestTrim:
 
         monkeypatch.setattr(progression_mod, "safe_write_text", boom)
 
-        with pytest.raises(OSError, match="disk full"):
-            progression_mod.append_progression_event(
-                {"event_type": "e", "scan_count": 50}, path=progression_file
-            )
+        progression_mod.append_progression_event(
+            {"event_type": "e", "scan_count": 50}, path=progression_file
+        )
 
+        assert "trim failed after a successful append" in caplog.text.lower()
         assert len(progression_mod.load_progression(progression_file)) == 2002
 
     def test_trim_waits_for_a_concurrent_lock_holder(

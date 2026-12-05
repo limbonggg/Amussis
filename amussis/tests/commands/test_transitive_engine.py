@@ -85,7 +85,7 @@ class TestMergeScan:
         state["stats"]["open"] = 0
         return state
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_empty_scan_into_empty_state(self, mock_recompute):
         """Merging zero issues into empty state produces a clean diff."""
         mock_recompute.return_value = None
@@ -99,7 +99,7 @@ class TestMergeScan:
         assert diff["raw_issues"] == 0
         assert diff["suppressed_pct"] == 0.0
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_new_issues(self, mock_recompute):
         """New issues are counted correctly."""
         mock_recompute.return_value = None
@@ -126,7 +126,7 @@ class TestMergeScan:
         assert diff["total_current"] == 1
         assert "smells::foo.py::debug_tag" in state["work_items"]
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_keeps_disappeared_open_issue_when_file_exists(self, mock_recompute, tmp_path):
         """Open issues whose file still exists stay open even if absent from scan."""
         mock_recompute.return_value = None
@@ -154,7 +154,7 @@ class TestMergeScan:
         assert diff["auto_resolved"] == 0
         assert state["work_items"]["smells::old.py::leftover"]["status"] == "open"
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_auto_resolves_issue_when_file_deleted(self, mock_recompute, tmp_path):
         """Open issues for files that no longer exist on disk are auto-resolved."""
         mock_recompute.return_value = None
@@ -183,7 +183,7 @@ class TestMergeScan:
         assert item["status"] == "auto_resolved"
         assert "no longer exists" in item["note"]
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_with_ignore_patterns(self, mock_recompute):
         """Issues matching ignore patterns are suppressed but still counted."""
         mock_recompute.return_value = None
@@ -215,7 +215,7 @@ class TestMergeScan:
         f = state["work_items"]["smells::vendor/lib.py::debug"]
         assert f["suppressed"] is True
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_merge_none_options_uses_defaults(self, mock_recompute):
         """Passing options=None still works (uses default MergeScanOptions)."""
         mock_recompute.return_value = None
@@ -224,7 +224,7 @@ class TestMergeScan:
         diff = merge_scan(state, [])
         assert diff["new"] == 0
 
-    @patch.object(merge_mod, "_recompute_stats")
+    @patch.object(merge_mod, "recompute_stats")
     def test_scan_history_capped_at_20(self, mock_recompute):
         """Scan history is capped at 20 entries."""
         mock_recompute.return_value = None

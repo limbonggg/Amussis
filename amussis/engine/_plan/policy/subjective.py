@@ -73,19 +73,11 @@ def _is_evidence_only(issue: dict) -> bool:
     return False
 
 
-class _ScanPathFromStatePolicy:
-    """Sentinel type: resolve scan_path from state."""
-
-
-_SCAN_PATH_FROM_STATE_POLICY = _ScanPathFromStatePolicy()
-ScanPathPolicyOption = str | None | _ScanPathFromStatePolicy
-
-
 def compute_subjective_visibility(
     state: StateModel,
     *,
     target_strict: float = DEFAULT_TARGET_STRICT_SCORE,
-    scan_path: ScanPathPolicyOption = _SCAN_PATH_FROM_STATE_POLICY,
+    scan_path: ScanPathOption = _SCAN_PATH_FROM_STATE,
     plan: dict | None = None,
 ) -> SubjectiveVisibility:
     """Build the policy snapshot from current state.
@@ -106,7 +98,7 @@ def compute_subjective_visibility(
 
     resolved_scan_path: str | None = (
         state.get("scan_path")
-        if isinstance(scan_path, _ScanPathFromStatePolicy)
+        if isinstance(scan_path, _ScanPathFromState)
         else scan_path
     )
 

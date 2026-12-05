@@ -322,6 +322,9 @@ def sync_triage_needed(
     if not isinstance(meta, dict):
         meta = {}
         plan["epic_triage_meta"] = meta
+    # ``ensure_plan_defaults`` only ``setdefault``s the key: a persisted non-dict
+    # value stays corrupt unless the coerced mapping is written back in place.
+    plan["epic_triage_meta"] = meta
     confirmed = confirmed_triage_stage_names(meta)
     recorded_unconfirmed = recorded_unconfirmed_triage_stage_names(meta)
 

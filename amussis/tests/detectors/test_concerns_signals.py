@@ -220,3 +220,38 @@ class TestParseComplexitySignalsEdgeCases:
         assert result["max_params"] == 0
         issues = [{"detector": "structural", "detail": detail}]
         assert _has_elevated_signals(issues) is False
+
+
+class TestStructuredComplexityMeasurements:
+    """Structured measurements are authoritative over label re-parsing."""
+
+    def test_reads_measurements_without_labels(self):
+        detail = {
+            "complexity_measurements": [
+                {"name": "many_params", "count": 11},
+                {"name": "deep nesting", "count": 6},
+            ]
+        }
+        assert _parse_complexity_signals(detail) == {
+            "max_params": 11.0,
+            "max_nesting": 6.0,
+        }
+
+    def test_ignores_bool_and_non_numeric_counts(self):
+        detail = {
+            "complexity_measurements": [
+                {"name": "many_params", "count": True},
+                {"name": "deep_nesting", "count": "5"},
+            ]
+        }
+        assert _parse_complexity_signals(detail) == {}
+
+    def test_labels_still_fill_metrics_missing_from_measurements(self):
+        detail = {
+            "complexity_measurements": [{"name": "many_params", "count": 9}],
+            "complexity_signals": ["nesting depth 7"],
+        }
+        assert _parse_complexity_signals(detail) == {
+            "max_params": 9.0,
+            "max_nesting": 7.0,
+        }

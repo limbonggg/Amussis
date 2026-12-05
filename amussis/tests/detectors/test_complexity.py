@@ -269,3 +269,28 @@ def test_entry_contains_loc(tmp_path):
 
     entries, _ = detect_complexity(tmp_path, signals, finder, threshold=1, min_loc=10)
     assert entries[0]["loc"] == 60
+
+
+def test_entries_carry_structured_signal_measurements(tmp_path):
+    """Every counted signal crosses the boundary with name and count."""
+    content = "if True:\n" * 20 + "x = 1\n" * 40
+    fp = _write_file(tmp_path, "measured.py", content)
+
+    signals = [
+        ComplexitySignal(name="conditionals", pattern=r"^if\b", weight=1, threshold=5),
+        ComplexitySignal(
+            name="many_params",
+            compute=lambda _content, _lines: (9, "function with 9 params"),
+            weight=1,
+            threshold=0,
+        ),
+    ]
+
+    entries, _ = detect_complexity(
+        tmp_path, signals, _file_finder_for(fp), threshold=0, min_loc=10
+    )
+
+    assert entries[0]["signal_measurements"] == [
+        {"name": "conditionals", "count": 20},
+        {"name": "many_params", "count": 9},
+    ]

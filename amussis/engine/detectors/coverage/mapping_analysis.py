@@ -4,12 +4,26 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections import deque
 from collections.abc import Callable
 from typing import Any
 
 OVER_MOCKED_SURPLUS_PER_TEST = 10
 """Mocks per test function above which a file is over-mocked regardless of assertion padding."""
+
+_NEVER_MATCHING_RE = re.compile(r"(?!)")
+"""Fallback for a language module without ``TEST_FUNCTION_RE``: matches nothing."""
+
+
+def _identity_strip_comments(text: str) -> str:
+    """Fallback for a language module without a ``strip_comments`` hook."""
+    return text
+
+
+def _never_placeholder(_content: str, **_hooks: object) -> bool:
+    """Fallback for a language module without an ``is_placeholder_test`` hook."""
+    return False
 
 
 def transitive_coverage(
@@ -52,21 +66,11 @@ def analyze_test_quality(
     placeholder_classifier = getattr(mod, "is_placeholder_test", None)
 
     if test_func_re is None or not hasattr(test_func_re, "findall"):
-        import re
-
-        test_func_re = re.compile(r"$^")
+        test_func_re = _NEVER_MATCHING_RE
     if not callable(strip_comments):
-
-        def strip_comments(text: str) -> str:
-            return text
+        strip_comments = _identity_strip_comments
     if not callable(placeholder_classifier):
-
-        def placeholder_classifier(
-            _content: str, *, assertions: int, test_functions: int
-        ) -> bool:
-            _ = assertions
-            _ = test_functions
-            return False
+        placeholder_classifier = _never_placeholder
 
     quality_map: dict[str, dict] = {}
 

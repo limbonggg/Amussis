@@ -74,8 +74,9 @@ class ZoneRule:
     Patterns are matched against relative file paths. First matching rule wins.
     Pattern types (auto-detected from shape):
       - "/dir/"   → substring match on full path (directory marker)
-      - ".ext"    → basename ends-with (suffix/extension, e.g. ".d.ts", ".test.")
+      - ".ext"    → substring match on the basename (contains, e.g. ".d.ts")
       - "prefix_" → basename starts-with (trailing underscore)
+      - "_suffix" → basename ends-with (leading underscore)
       - "name.py" → basename exact match (has extension, no /)
       - "*_tests/*" → glob match on the full relative path
       - fallback  → substring on full path
@@ -260,7 +261,12 @@ class FileZoneMap:
         if self._rel_fn is not None:
             try:
                 rel_path = self._rel_fn(path)
-            except (OSError, TypeError, ValueError):
+            except (OSError, TypeError, ValueError) as exc:
+                log_best_effort_failure(
+                    logger,
+                    f"resolve a repo-relative path for {path!r} (zone lookup)",
+                    exc,
+                )
                 rel_path = path
             rel_zone = self._rel_map.get(rel_path)
             if rel_zone is not None:
@@ -274,8 +280,12 @@ class FileZoneMap:
         if self._rel_fn is not None:
             try:
                 rel_path = self._rel_fn(path)
-            except (OSError, TypeError, ValueError):
-                pass
+            except (OSError, TypeError, ValueError) as exc:
+                log_best_effort_failure(
+                    logger,
+                    f"resolve a repo-relative path for {path!r} (directory zone)",
+                    exc,
+                )
 
         directory = PurePath(rel_path)
         zones = {

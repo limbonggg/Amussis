@@ -310,10 +310,10 @@ def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateM
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         log_best_effort_failure(logger, "normalize a newer-version state file", exc)
         fresh = cast(StateModel, empty_state())
-        fresh["_forward_incompatible"] = True  # type: ignore[typeddict-unknown-key]
+        fresh["_forward_incompatible"] = True
         return fresh
     state = cast(StateModel, data)
-    state["_forward_incompatible"] = True  # type: ignore[typeddict-unknown-key]
+    state["_forward_incompatible"] = True
     return state
 
 
@@ -635,7 +635,7 @@ def _serialize_state(
 
     migrate_state_version(state)
     if not stats_fresh:
-        # ``_recompute_stats`` runs ``ensure_state_defaults`` itself; calling it
+        # ``recompute_stats`` runs ``ensure_state_defaults`` itself; calling it
         # here too normalized a 10k-item document twice per save.
         _recompute_stats(
             state,

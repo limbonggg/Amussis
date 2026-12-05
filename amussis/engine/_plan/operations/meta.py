@@ -89,6 +89,7 @@ def append_log_entry(
         "note": append_options.note,
         "detail": append_options.detail or {},
     }
+    log = coerce_sequence(plan.get("execution_log"))
     log.append(entry)
     cap = _get_log_cap()
     if cap > 0 and len(log) > cap:
