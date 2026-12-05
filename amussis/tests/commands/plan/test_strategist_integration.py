@@ -19,12 +19,6 @@ def _triage_input() -> SimpleNamespace:
                 "detail": {"dimension": "naming", "file_path": "src/a.py", "description": "rename oldThing"},
             }
         },
-        open_issues={
-            "review::src/a.py::id1": {
-                "summary": "Rename symbol",
-                "detail": {"dimension": "naming", "file_path": "src/a.py", "description": "rename oldThing"},
-            }
-        },
         new_since_last=set(),
         resolved_since_last=set(),
         resolved_issues={},

@@ -60,13 +60,13 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 def _required_issue_tokens(triage_input: TriageInput) -> list[str]:
     """Return the exact ledger token required for each open review issue."""
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     return required_reflect_issue_tokens(set(review_issues))
 
 
 def _compact_issue_summary(triage_input: TriageInput) -> str:
     """Return a compact issue summary for later triage stages."""
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     by_dim: Counter[str] = Counter()
     for issue in review_issues.values():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}

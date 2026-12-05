@@ -21,6 +21,7 @@ from amussis.engine.plan_triage import (
     TRIAGE_CMD_ORGANIZE,
     TRIAGE_CMD_REFLECT,
     TRIAGE_CMD_STRATEGIZE,
+    TriageInput,
     TriageSnapshot,
 )
 
@@ -51,7 +52,7 @@ def _print_stage_paths(
 
 
 def print_dashboard_header(
-    si: object,
+    si: TriageInput,
     stages: dict,
     meta: dict,
     plan: dict,
@@ -59,7 +60,7 @@ def print_dashboard_header(
     snapshot: TriageSnapshot | None = None,
 ) -> None:
     """Print the header section: title, open issues count, stage progress, overall status."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     print(colorize("  Cluster triage", "bold"))
     print(colorize("  " + "─" * 60, "dim"))
     print(f"  Open review issues: {len(review_issues)}")

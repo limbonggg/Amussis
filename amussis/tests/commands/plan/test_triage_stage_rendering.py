@@ -58,7 +58,7 @@ def test_print_new_issues_since_last_lists_ids_and_summaries(monkeypatch, capsys
 
     si = SimpleNamespace(
         new_since_last={"review::abc123"},
-        open_issues={"review::abc123": {"summary": "new summary"}},
+        review_issues={"review::abc123": {"summary": "new summary"}},
     )
 
     stage_rendering_mod._print_new_issues_since_last(si)

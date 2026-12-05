@@ -59,7 +59,7 @@ def _fake_services(plan: dict, state: dict | None = None, saved: list | None = N
         load_plan=lambda: plan,
         save_plan=lambda p: saved_plans.append(p),
         collect_triage_input=lambda _p, _s: SimpleNamespace(
-            review_issues={}, open_issues={}, resolved_issues={}
+            review_issues={}, resolved_issues={}
         ),
         detect_recurring_patterns=lambda _a, _b: {},
         append_log_entry=lambda *_a, **_kw: None,
@@ -319,7 +319,7 @@ def test_auto_confirm_helpers_return_false_on_null_payload(fn_name, capsys):
     from amussis.app.commands.plan.triage.validation import stage_policy
 
     fn = getattr(stage_policy, fn_name)
-    triage_input = SimpleNamespace(review_issues={}, open_issues={}, resolved_issues={})
+    triage_input = SimpleNamespace(review_issues={}, resolved_issues={})
     with pytest.raises(PlanGateBlockedError) as excinfo:
         if fn_name == "auto_confirm_observe_if_attested":
             fn(plan={}, stages={"observe": None}, attestation=None, triage_input=triage_input)

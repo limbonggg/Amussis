@@ -88,7 +88,7 @@ def _start_triage_locked(
         return
 
     si = services.collect_triage_input(plan, state)
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     print(f"  Open review issues: {len(review_issues)}")
     print(colorize("  Begin with strategize:", "dim"))
     print(colorize(f"    {TRIAGE_CMD_STRATEGIZE}", "dim"))
@@ -105,7 +105,7 @@ def _run_dry_run(
     existing_clusters = si.existing_clusters
     print(colorize("  Cluster triage - dry run", "bold"))
     print(colorize("  " + "─" * 60, "dim"))
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     print(f"  Open review issues: {len(review_issues)}")
     print(f"  Existing clusters: {len(existing_clusters)}")
     print(f"  New since last: {len(si.new_since_last)}")

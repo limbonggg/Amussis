@@ -89,7 +89,6 @@ def _fake_services(plan: dict, saved: list[dict], *, review_issues: dict | None 
         save_plan=lambda current: saved.append(current),
         collect_triage_input=lambda _plan, _state: SimpleNamespace(
             review_issues=review_issues or {},
-            open_issues=review_issues or {},
             resolved_issues={},
             new_since_last=[],
             resolved_since_last=[],

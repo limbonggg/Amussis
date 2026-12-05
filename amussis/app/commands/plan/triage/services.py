@@ -83,6 +83,19 @@ def plan_lock_scope(services: TriageServices) -> AbstractContextManager[None]:
     lock = getattr(services, "plan_lock", None)
     return lock() if lock is not None else nullcontext()
 
+
+def save_plan_with_log(
+    services: TriageServices,
+    plan: PlanModel,
+    action: str,
+    *,
+    detail: Mapping[str, object] | None = None,
+) -> None:
+    """Persist a stage record and its execution-log entry in one write."""
+    services.append_log_entry(plan, action, actor="user", detail=detail)
+    services.save_plan(plan)
+
+
 def default_triage_services() -> TriageServices:
     """Return the default runtime triage service bundle."""
     save_once = PlanSaveTransaction(save_plan)
@@ -102,4 +115,5 @@ __all__ = [
     "TriageServices",
     "default_triage_services",
     "plan_lock_scope",
+    "save_plan_with_log",
 ]

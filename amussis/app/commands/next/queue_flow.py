@@ -61,6 +61,26 @@ class QueueRenderDeps:
     write_query_fn: Callable[..., None] = write_query
 
 
+@dataclass(frozen=True, slots=True)
+class QueueViewInvocation:
+    """One queue-view invocation: the inputs shared by every render path."""
+
+    args: argparse.Namespace
+    state: dict
+    plan_for_queue: dict
+    plan_data: dict | None
+    ctx: object
+    queue: dict
+    items: list[dict]
+    cluster_filter: str | None
+    opts: NextOptions
+    target_strict: float
+    guardrail_warnings: list[str]
+    explain_snapshot: object | None
+    view: QueueViewConfig
+    deps: QueueRenderDeps
+
+
 EXECUTION_QUEUE_VIEW = QueueViewConfig(
     command_name="next",
     show_plan_context=True,
@@ -188,25 +208,7 @@ def _write_next_payload(
     return payload
 
 
-def _render_empty_queue_view(
-    *,
-    args: argparse.Namespace,
-    queue: dict,
-    items: list[dict],
-    state: dict,
-    plan_for_queue: dict,
-    plan_data: dict | None,
-    ctx,
-    target_strict: float,
-    opts: NextOptions,
-    cluster_filter: str | None,
-    guardrail_warnings: list[str],
-    write_query_fn,
-    command_name: str,
-    show_plan_context: bool,
-    resolve_lang_fn,
-    explain_snapshot=None,
-) -> None:
+def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
     """Render and persist the empty queue state.
 
     The machine-output flags are honoured *first* and the narrative is computed,
@@ -216,6 +218,22 @@ def _render_empty_queue_view(
     loop most needs the artifact to be refreshed, not the moment it silently
     stops.
     """
+    args = inv.args
+    queue = inv.queue
+    items = inv.items
+    state = inv.state
+    plan_for_queue = inv.plan_for_queue
+    plan_data = inv.plan_data
+    ctx = inv.ctx
+    target_strict = inv.target_strict
+    opts = inv.opts
+    cluster_filter = inv.cluster_filter
+    guardrail_warnings = inv.guardrail_warnings
+    write_query_fn = inv.deps.write_query_fn
+    command_name = inv.view.command_name
+    show_plan_context = inv.view.show_plan_context
+    resolve_lang_fn = inv.deps.resolve_lang_fn
+    explain_snapshot = inv.explain_snapshot
     strict_score = measured_score_snapshot(state).strict
     plan_start_strict = None
     breakdown = None
@@ -264,22 +282,20 @@ def _render_empty_queue_view(
     )
 
 
-def _render_terminal_queue_view(
-    *,
-    queue: dict,
-    items: list[dict],
-    state: dict,
-    opts: NextOptions,
-    plan_for_queue: dict,
-    plan_data: dict | None,
-    cluster_filter: str | None,
-    target_strict: float,
-    ctx,
-    show_plan_context: bool,
-    show_execution_prompt: bool,
-    explain_snapshot=None,
-) -> None:
+def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
     """Render terminal output for a non-empty queue."""
+    queue = inv.queue
+    items = inv.items
+    state = inv.state
+    opts = inv.opts
+    plan_for_queue = inv.plan_for_queue
+    plan_data = inv.plan_data
+    cluster_filter = inv.cluster_filter
+    target_strict = inv.target_strict
+    ctx = inv.ctx
+    show_plan_context = inv.view.show_plan_context
+    show_execution_prompt = inv.view.show_execution_prompt
+    explain_snapshot = inv.explain_snapshot
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     issues_scoped = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))),
@@ -418,25 +434,20 @@ def _apply_queue_view_transforms(
     return visible
 
 
-def _render_non_empty_queue(
-    *,
-    args: argparse.Namespace,
-    state: dict,
-    items: list[dict],
-    queue: dict,
-    plan_data: dict | None,
-    guardrail_warnings: list[str],
-    write_query_fn,
-    view: QueueViewConfig,
-    opts: NextOptions,
-    plan_for_queue: dict,
-    effective_cluster: str | None,
-    target_strict: float,
-    ctx,
-    resolve_lang_fn,
-    explain_snapshot=None,
-) -> None:
-    cluster_filter = effective_cluster if view.collapse_plan_clusters else None
+def _render_non_empty_queue(*, inv: QueueViewInvocation) -> None:
+    args = inv.args
+    state = inv.state
+    items = inv.items
+    queue = inv.queue
+    plan_data = inv.plan_data
+    guardrail_warnings = inv.guardrail_warnings
+    write_query_fn = inv.deps.write_query_fn
+    view = inv.view
+    opts = inv.opts
+    plan_for_queue = inv.plan_for_queue
+    cluster_filter = inv.cluster_filter
+    resolve_lang_fn = inv.deps.resolve_lang_fn
+    explain_snapshot = inv.explain_snapshot
     lang = resolve_lang_fn(args)
     lang_name = lang.name if lang else None
     narrative = compute_narrative(
@@ -460,20 +471,7 @@ def _render_non_empty_queue(
     if _emit_requested_output(opts, payload, items, command_name=view.command_name):
         return
 
-    _render_terminal_queue_view(
-        queue=queue,
-        items=items,
-        state=state,
-        opts=opts,
-        plan_for_queue=plan_for_queue,
-        plan_data=plan_data,
-        cluster_filter=cluster_filter,
-        target_strict=target_strict,
-        ctx=ctx,
-        show_plan_context=view.show_plan_context,
-        show_execution_prompt=view.show_execution_prompt,
-        explain_snapshot=explain_snapshot,
-    )
+    _render_terminal_queue_view(inv=inv)
 
 
 def _build_and_render_queue_view(
@@ -526,46 +524,28 @@ def _build_and_render_queue_view(
             )
         )
 
-    if not items:
-        _render_empty_queue_view(
-            args=args,
-            queue=queue,
-            items=items,
-            state=state,
-            plan_for_queue=plan_for_queue,
-            plan_data=plan_data,
-            ctx=ctx,
-            target_strict=target_strict,
-            opts=opts,
-            cluster_filter=(
-                effective_cluster if view.collapse_plan_clusters else None
-            ),
-            guardrail_warnings=guardrail_warnings,
-            write_query_fn=deps.write_query_fn,
-            command_name=view.command_name,
-            show_plan_context=view.show_plan_context,
-            resolve_lang_fn=deps.resolve_lang_fn,
-            explain_snapshot=explain_snapshot,
-        )
-        return
-
-    _render_non_empty_queue(
+    inv = QueueViewInvocation(
         args=args,
         state=state,
-        items=items,
-        queue=queue,
-        plan_data=plan_data,
-        guardrail_warnings=guardrail_warnings,
-        write_query_fn=deps.write_query_fn,
-        view=view,
-        opts=opts,
         plan_for_queue=plan_for_queue,
-        effective_cluster=effective_cluster,
-        target_strict=target_strict,
+        plan_data=plan_data,
         ctx=ctx,
-        resolve_lang_fn=deps.resolve_lang_fn,
+        queue=queue,
+        items=items,
+        cluster_filter=effective_cluster if view.collapse_plan_clusters else None,
+        opts=opts,
+        target_strict=target_strict,
+        guardrail_warnings=guardrail_warnings,
         explain_snapshot=explain_snapshot,
+        view=view,
+        deps=deps,
     )
+
+    if not items:
+        _render_empty_queue_view(inv=inv)
+        return
+
+    _render_non_empty_queue(inv=inv)
 
 
 def build_and_render_execution_queue(

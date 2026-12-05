@@ -119,7 +119,6 @@ def test_confirm_reflect_sanitizes_report_preview_without_rewriting_report(capsy
         command_runtime=lambda _args: SimpleNamespace(state={}),
         collect_triage_input=lambda *_args: SimpleNamespace(
             review_issues={},
-            open_issues={},
             resolved_issues={},
         ),
         detect_recurring_patterns=lambda *_args: {},
@@ -152,7 +151,6 @@ def test_confirm_reflect_keeps_canonical_preview_bytes(capsys) -> None:
         command_runtime=lambda _args: SimpleNamespace(state={}),
         collect_triage_input=lambda *_args: SimpleNamespace(
             review_issues={},
-            open_issues={},
             resolved_issues={},
         ),
         detect_recurring_patterns=lambda *_args: {},
@@ -483,7 +481,6 @@ def test_observe_evidence_diagnostics_preserve_canonical_multiline(
         load_plan=lambda: plan,
         collect_triage_input=lambda *_args: SimpleNamespace(
             review_issues=issues,
-            open_issues=issues,
             resolved_issues={},
         ),
         extract_issue_citations=lambda *_args: set(),
@@ -906,7 +903,7 @@ def _reflect_flow_services(plan: dict, open_issues: dict) -> tuple[SimpleNamespa
         load_plan=lambda: plan,
         save_plan=lambda current: saved.append(current.copy()),
         collect_triage_input=lambda _plan, _state: SimpleNamespace(
-            open_issues=open_issues, resolved_issues={}
+            review_issues=open_issues, resolved_issues={}
         ),
         extract_issue_citations=lambda _report, _valid_ids: set(),
         append_log_entry=_noop,
@@ -1074,7 +1071,7 @@ def test_observe_refusal_carries_sanitized_presence_failure(monkeypatch, capsys)
         command_runtime=lambda _args: SimpleNamespace(state={}),
         load_plan=lambda: plan,
         collect_triage_input=lambda *_args: SimpleNamespace(
-            review_issues=issues, open_issues=issues, resolved_issues={}
+            review_issues=issues, resolved_issues={}
         ),
         extract_issue_citations=lambda *_args: set(),
         save_plan=lambda current_plan: saved.append(copy.deepcopy(current_plan)),

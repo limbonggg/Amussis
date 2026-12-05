@@ -1041,7 +1041,7 @@ def test_auto_start_preserves_existing_stages(monkeypatch, capsys) -> None:
             saved_plans.append(dict(p))
         def collect_triage_input(self, plan, state):
             from types import SimpleNamespace
-            return SimpleNamespace(open_issues={}, resolved_issues={})
+            return SimpleNamespace(review_issues={}, resolved_issues={})
         def extract_issue_citations(self, report, valid_ids):
             return set()
         def append_log_entry(self, plan, action, **kw):

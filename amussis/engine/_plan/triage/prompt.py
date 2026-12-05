@@ -73,25 +73,10 @@ class TriageInput:
         resolved_issues: dict[str, dict],
         completed_clusters: list[dict],
         value_check_targets: list[str] | None = None,
-        open_issues: dict[str, dict] | None = None,
-        mechanical_issues: dict[str, dict] | None = None,
     ) -> None:
-        if review_issues is not None and open_issues is not None:
-            raise TypeError("Pass either review_issues or open_issues, not both.")
-        if objective_backlog_issues is not None and mechanical_issues is not None:
-            raise TypeError(
-                "Pass either objective_backlog_issues or mechanical_issues, not both."
-            )
-
-        self.review_issues = (
-            review_issues
-            if review_issues is not None
-            else (open_issues if open_issues is not None else {})
-        )
+        self.review_issues = review_issues if review_issues is not None else {}
         self.objective_backlog_issues = (
-            objective_backlog_issues
-            if objective_backlog_issues is not None
-            else (mechanical_issues if mechanical_issues is not None else {})
+            objective_backlog_issues if objective_backlog_issues is not None else {}
         )
         self.auto_clusters = auto_clusters if auto_clusters is not None else {}
         self.existing_clusters = existing_clusters
@@ -104,15 +89,6 @@ class TriageInput:
         self.completed_clusters = completed_clusters
         self.value_check_targets = value_check_targets
 
-    @property
-    def open_issues(self) -> dict[str, dict]:
-        """Backward-compatible alias for older triage callsites."""
-        return self.review_issues
-
-    @property
-    def mechanical_issues(self) -> dict[str, dict]:
-        """Backward-compatible alias for older triage callsites."""
-        return self.objective_backlog_issues
 
 def _issue_dimension(issue: dict) -> str:
     detail = coerce_mapping(issue.get("detail"))

@@ -12,7 +12,7 @@ from amussis.base.coercions import coerce_mapping
 
 def observe_dimension_breakdown(si: TriageInput) -> tuple[dict[str, int], list[str]]:
     """Count open triage issues by review dimension."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     by_dim: dict[str, int] = defaultdict(int)
     for issue in review_issues.values():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
@@ -27,7 +27,7 @@ def group_issues_into_observe_batches(
     max_batches: int = 5,
 ) -> list[tuple[list[str], dict[str, Issue]]]:
     """Group observe issues into dimension-balanced batches."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     by_dim, dim_names = observe_dimension_breakdown(si)
     if len(dim_names) <= 1:
         return [(dim_names, dict(review_issues))]
@@ -78,10 +78,7 @@ def sample_auto_clusters(
     higher severity) so the observe stage can spot-check false-positive rates.
     """
     auto_clusters = getattr(si, "auto_clusters", {})
-    backlog = getattr(
-        si, "objective_backlog_issues",
-        getattr(si, "mechanical_issues", {}),
-    )
+    backlog = si.objective_backlog_issues
     samples: list[AutoClusterSample] = []
     for name, cluster in sorted(auto_clusters.items()):
         issue_ids = cluster.get("issue_ids", [])

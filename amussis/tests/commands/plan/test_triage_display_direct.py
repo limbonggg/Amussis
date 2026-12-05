@@ -54,7 +54,7 @@ def _stub_si(*, new_since_last=None, resolved_since_last=None, **kwargs):
     return SimpleNamespace(
         new_since_last=new_since_last or set(),
         resolved_since_last=resolved_since_last or {},
-        open_issues=kwargs.get("open_issues", {}),
+        review_issues=kwargs.get("review_issues", {}),
         existing_clusters=[],
     )
 

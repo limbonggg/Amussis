@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .prepare_holistic_scope import (
     file_in_allowed_scope,
@@ -14,16 +15,66 @@ from .prepare_holistic_scope import (
 _CONCERN_BATCH_DIMENSION = "design_coherence"
 
 
+class BuildInvestigationBatchesFn(Protocol):
+    """Contract for the per-dimension investigation batch builder."""
+
+    def __call__(
+        self,
+        holistic_ctx,
+        lang: object,
+        *,
+        repo_root: Path | None = None,
+        max_files_per_batch: int | None = None,
+        state: dict | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+
+class BatchConcernsFn(Protocol):
+    """Contract for building an investigation batch from concern signals."""
+
+    def __call__(
+        self,
+        concerns: list,
+        *,
+        max_files: int | None = None,
+        active_dimensions: list[str] | None = None,
+    ) -> dict | None: ...
+
+
+class FilterBatchesToDimensionsFn(Protocol):
+    """Contract for filtering batches down to the active dimension set."""
+
+    def __call__(
+        self,
+        batches: list[dict],
+        dimensions: list[str],
+        *,
+        fallback_max_files: int | None = 80,
+    ) -> list[dict]: ...
+
+
+class AppendFullSweepBatchFn(Protocol):
+    """Contract for appending the cross-cutting full-codebase batch."""
+
+    def __call__(self, *, batches: list[dict[str, Any]], dims: list[str]) -> None: ...
+
+
+class LogBestEffortFailureFn(Protocol):
+    """Contract for recording non-fatal fallback failures."""
+
+    def __call__(self, logger: logging.Logger, action: str, exc: Exception) -> None: ...
+
+
 @dataclass(frozen=True)
 class HolisticBatchAssemblyDependencies:
     """Injected collaborators for holistic batch assembly."""
 
-    build_investigation_batches_fn: object
-    batch_concerns_fn: object
-    filter_batches_to_dimensions_fn: object
-    append_full_sweep_batch_fn: object
-    log_best_effort_failure_fn: object
-    logger: object
+    build_investigation_batches_fn: BuildInvestigationBatchesFn
+    batch_concerns_fn: BatchConcernsFn
+    filter_batches_to_dimensions_fn: FilterBatchesToDimensionsFn
+    append_full_sweep_batch_fn: AppendFullSweepBatchFn
+    log_best_effort_failure_fn: LogBestEffortFailureFn
+    logger: logging.Logger
 
 
 def _merge_batch_payload(
@@ -53,9 +104,9 @@ def _append_concerns_batch(
     allowed_review_files: set[str],
     max_files_per_batch: int | None,
     *,
-    batch_concerns_fn,
-    log_best_effort_failure_fn,
-    log: object,
+    batch_concerns_fn: BatchConcernsFn,
+    log_best_effort_failure_fn: LogBestEffortFailureFn,
+    log: logging.Logger,
 ) -> None:
     """Append concern-signal evidence when the active dimensions can consume it."""
     if _CONCERN_BATCH_DIMENSION not in dims:

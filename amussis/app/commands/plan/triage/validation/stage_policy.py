@@ -9,11 +9,12 @@ gate it believes it cleared. See ``validation.refusals`` for the taxonomy.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.base.output.terminal import colorize
-from amussis.engine.plan_triage import StagePrerequisite
+from amussis.engine.plan_triage import StagePrerequisite, TriageInput
 from amussis.engine.plan_state import save_plan
 from amussis.engine.plan_triage import collect_triage_input, detect_recurring_patterns
 from amussis.state_io import utc_now
@@ -34,9 +35,9 @@ from .refusals import captured_stdout, refuse_blocked, refuse_usage, refusal_fro
 class ReflectAutoConfirmDeps:
     """Dependency bundle for reflect auto-confirm flows."""
 
-    triage_input: object | None = None
+    triage_input: TriageInput | None = None
     command_runtime_fn: object | None = None
-    collect_triage_input_fn: object = collect_triage_input
+    collect_triage_input_fn: Callable[..., TriageInput] = collect_triage_input
     detect_recurring_patterns_fn: object = detect_recurring_patterns
     save_plan_fn: object | None = None
 
@@ -173,7 +174,7 @@ def auto_confirm_reflect_for_organize(
         runtime = runtime_factory(args)
         triage_input = resolved_deps.collect_triage_input_fn(plan, runtime.state)
 
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     valid_ids = set(review_issues.keys())
     (accounting_ok, cited_ids, missing_ids, duplicate_ids), accounting_report = captured_stdout(
         validate_and_report_reflect_accounting,

@@ -9,7 +9,12 @@ from amussis.base.output.terminal import colorize, safe_display
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import print_organize_result
 from amussis.engine.plan_triage import triage_open_review_ids_from_state
-from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ..services import (
+    TriageServices,
+    default_triage_services,
+    plan_lock_scope,
+    save_plan_with_log,
+)
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..validation.refusals import refuse_blocked, refuse_usage
 from ..validation.organize_rendering import (
@@ -173,14 +178,12 @@ def _persist_organize_stage(
         existing_stage=existing_stage,
         is_reuse=is_reuse,
     )
-    services.save_plan(plan)
-    services.append_log_entry(
+    save_plan_with_log(
+        services,
         plan,
         "triage_organize",
-        actor="user",
         detail={"cluster_count": len(manual_clusters), "reuse": is_reuse},
     )
-    services.save_plan(plan)
     return cleared, stages
 
 

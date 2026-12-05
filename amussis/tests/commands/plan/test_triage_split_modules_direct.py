@@ -146,7 +146,7 @@ def test_completion_policy_helpers_cover_success_and_fail_paths(monkeypatch, cap
     )
     si = SimpleNamespace(
         new_since_last={"review::a.py::id1"},
-        open_issues={"review::a.py::id1": {}},
+        review_issues={"review::a.py::id1": {}},
     )
     assert completion_policy_mod._note_cites_new_issues_or_error("review::a.py::id1", si) is True
     monkeypatch.setattr(completion_decisions_mod, "extract_issue_citations", lambda _note, _ids: set())
@@ -791,7 +791,7 @@ def test_display_layout_renderers(monkeypatch, capsys) -> None:
     )
 
     si = SimpleNamespace(
-        open_issues={
+        review_issues={
             "review::src/a.py::id1": {
                 "summary": "Issue one",
                 "detail": {"dimension": "naming", "suggestion": "rename value"},
@@ -813,13 +813,13 @@ def test_display_layout_renderers(monkeypatch, capsys) -> None:
         },
         "queue_order": ["review::src/a.py::id1"],
     }
-    state = {"issues": si.open_issues}
+    state = {"issues": si.review_issues}
     snapshot = build_triage_snapshot(plan, state)
 
     display_layout_mod.print_dashboard_header(si, stages, meta, plan, snapshot=snapshot)
     display_layout_mod.print_action_guidance(stages, meta, si, plan, snapshot=snapshot)
     display_layout_mod.print_prior_stage_reports(stages)
-    display_layout_mod.print_issues_by_dimension(si.open_issues)
+    display_layout_mod.print_issues_by_dimension(si.review_issues)
     display_layout_mod.show_plan_summary(plan, state)
 
     out = capsys.readouterr().out

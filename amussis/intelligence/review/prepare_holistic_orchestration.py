@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
 
-from amussis.intelligence.review._context.models import HolisticContext
+from amussis.base.runtime_state import RuntimeContext
+from amussis.intelligence.review._context.models import HolisticContext, ReviewContext
 from amussis.intelligence.review._prepare.helpers import HOLISTIC_WORKFLOW
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 from .prepare_holistic_batches import HolisticBatchAssemblyDependencies
 from .prepare_holistic_payload_parts import (
@@ -81,21 +86,82 @@ class _DimensionContext:
     invalid_default: list[str]
 
 
+class IsFileCacheEnabledFn(Protocol):
+    """Contract for querying the scan-scoped file cache flag."""
+
+    def __call__(self, *, runtime: RuntimeContext | None = None) -> bool: ...
+
+
+class EnableFileCacheFn(Protocol):
+    """Contract for starting a scan-scoped cache pass."""
+
+    def __call__(self, *, runtime: RuntimeContext | None = None) -> None: ...
+
+
+class DisableFileCacheFn(Protocol):
+    """Contract for ending a scan-scoped cache pass."""
+
+    def __call__(self, *, runtime: RuntimeContext | None = None) -> None: ...
+
+
+class BuildHolisticContextFn(Protocol):
+    """Contract for gathering codebase-wide holistic review data."""
+
+    def __call__(
+        self,
+        path: Path,
+        lang: object,
+        state: dict,
+        files: list[str] | None = None,
+    ) -> dict[str, object]: ...
+
+
+class BuildReviewContextFn(Protocol):
+    """Contract for gathering codebase conventions for contextual evaluation."""
+
+    def __call__(
+        self,
+        path: Path,
+        lang: object,
+        state: StateModel,
+        files: list[str] | None = None,
+    ) -> ReviewContext: ...
+
+
+class ResolveDimensionsFn(Protocol):
+    """Contract for resolving review dimensions by precedence policy."""
+
+    def __call__(
+        self,
+        *,
+        cli_dimensions: list[str] | None,
+        lang_name: str | None = None,
+        default_dimensions: list[str] | None = None,
+    ) -> list[str]: ...
+
+
+LoadDimensionsForLangFn = Callable[
+    [str], tuple[list[str], dict[str, dict[str, object]], str]
+]
+GetLangGuidanceFn = Callable[[str], dict[str, object]]
+SerializeContextFn = Callable[[ReviewContext], dict[str, Any]]
+
+
 @dataclass(frozen=True)
 class HolisticPrepareDependencies:
     """Injected collaborators used by holistic payload orchestration."""
 
-    is_file_cache_enabled_fn: object
-    enable_file_cache_fn: object
-    disable_file_cache_fn: object
-    build_holistic_context_fn: object
-    build_review_context_fn: object
-    load_dimensions_for_lang_fn: object
-    resolve_dimensions_fn: object
-    get_lang_guidance_fn: object
+    is_file_cache_enabled_fn: IsFileCacheEnabledFn
+    enable_file_cache_fn: EnableFileCacheFn
+    disable_file_cache_fn: DisableFileCacheFn
+    build_holistic_context_fn: BuildHolisticContextFn
+    build_review_context_fn: BuildReviewContextFn
+    load_dimensions_for_lang_fn: LoadDimensionsForLangFn
+    resolve_dimensions_fn: ResolveDimensionsFn
+    get_lang_guidance_fn: GetLangGuidanceFn
     assemble_holistic_batches_fn: object
     holistic_batch_deps: HolisticBatchAssemblyDependencies
-    serialize_context_fn: object
+    serialize_context_fn: SerializeContextFn
 
 
 def _resolve_dimension_context(

@@ -14,7 +14,12 @@ from amussis.state_io import utc_now
 
 from ..display.dashboard import print_reflect_result
 from amussis.engine.plan_triage import require_readable_protection
-from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ..services import (
+    TriageServices,
+    default_triage_services,
+    plan_lock_scope,
+    save_plan_with_log,
+)
 from amussis.engine.plan_triage import (
     cascade_clear_dispositions,
     cascade_clear_later_confirmations,
@@ -115,7 +120,7 @@ def _validate_reflect_submission(
         save_plan_fn=services.save_plan,
     )
 
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     issue_count = len(review_issues)
     length_ok, short_report = captured_stdout(
         validate_stage_report_length,
@@ -277,14 +282,12 @@ def _persist_reflect_stage(
         reflect_stage["confirmed_text"] = existing_stage.get("confirmed_text", "")
     cleared = cascade_clear_later_confirmations(stages, "reflect")
 
-    services.save_plan(plan)
-    services.append_log_entry(
+    save_plan_with_log(
+        services,
         plan,
         "triage_reflect",
-        actor="user",
         detail={"issue_count": issue_count, "reuse": is_reuse, "recurring_dims": recurring_dims},
     )
-    services.save_plan(plan)
     return reflect_stage, cleared
 
 

@@ -27,7 +27,12 @@ from amussis.engine.plan_triage import evaluate_enrich_quality
 from amussis.engine.plan_triage import open_review_ids_from_state
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback
-from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ..services import (
+    TriageServices,
+    default_triage_services,
+    plan_lock_scope,
+    save_plan_with_log,
+)
 from .enrich import ColorizeFn
 from amussis.base.coercions import coerce_mapping
 
@@ -225,15 +230,9 @@ def run_stage_sense_check(
         value_targets=frozen_value_targets,
     )
 
-    resolved_services.save_plan(plan)
-
-    resolved_services.append_log_entry(
-        plan,
-        "triage_sense_check",
-        actor="user",
-        detail={"reuse": is_reuse},
+    save_plan_with_log(
+        resolved_services, plan, "triage_sense_check", detail={"reuse": is_reuse}
     )
-    resolved_services.save_plan(plan)
 
     print(resolved_deps.colorize("  Sense-check stage recorded.", "green"))
     if is_reuse:

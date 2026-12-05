@@ -17,7 +17,7 @@ from amussis.base.exception_sets import PlanGateBlockedError
 
 def _triage_input(*, dimension: str = "naming") -> SimpleNamespace:
     return SimpleNamespace(
-        open_issues={
+        review_issues={
             "review::test.py::abc12345": {
                 "detail": {"dimension": dimension},
             }
@@ -133,7 +133,7 @@ def test_auto_confirm_reflect_for_organize_blocks_incomplete_accounting(capsys) 
             ),
             deps=ReflectAutoConfirmDeps(
                 triage_input=SimpleNamespace(
-                    open_issues={
+                    review_issues={
                         "review::test.py::abc12345": {"detail": {"dimension": "naming"}},
                         "review::test.py::def45678": {"detail": {"dimension": "naming"}},
                     },
