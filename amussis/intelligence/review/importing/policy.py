@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,9 +19,14 @@ from amussis.intelligence.review.importing.contracts_types import (
     ReviewImportPayload,
 )
 
-from amussis.intelligence.review.runtime.paths import legacy_blind_packet_path, runtime_project_root
+from amussis.intelligence.review.runtime.paths import (
+    legacy_blind_packet_path,
+    review_packet_dir,
+    runtime_project_root,
+)
 
 ASSESSMENT_POLICY_KEY = "_assessment_policy"
+REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
 SUPPORTED_BLIND_REVIEW_RUNNERS = {"codex", "claude", "opencode", "rovodev"}
 ATTESTED_EXTERNAL_RUNNERS = {"claude"}
@@ -44,12 +51,28 @@ def _is_sha256_hex(raw: object) -> bool:
     )
 
 
-def _hash_file_sha256(path: Path) -> str | None:
+def review_anchor_key() -> bytes | None:
+    """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
+
+    A key shorter than 32 characters is treated as absent: a guessable key
+    would make the anchor look verified while proving nothing.
+    """
+    value = os.environ.get(REVIEW_ANCHOR_ENV, "")
+    if len(value) < 32:
+        return None
+    return value.encode()
+
+
+def packet_hmac_hex(data: bytes, key: bytes) -> str:
+    """Return the HMAC-SHA256 of *data* under *key*, as lowercase hex."""
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
+
+
+def _read_packet_bytes(path: Path) -> bytes | None:
     try:
-        data = path.read_bytes()
+        return path.read_bytes()
     except OSError:
         return None
-    return hashlib.sha256(data).hexdigest()
 
 
 def _resolve_packet_path(raw_path: object) -> Path | None:
@@ -58,8 +81,14 @@ def _resolve_packet_path(raw_path: object) -> Path | None:
     text = raw_path.strip()
     if not text:
         return None
-    path = Path(text)
-    return path if path.is_absolute() else runtime_project_root() / path
+    path = Path(text).expanduser()
+    resolved_path = path if path.is_absolute() else runtime_project_root() / path
+    resolved = resolved_path.resolve()
+    if resolved == legacy_blind_packet_path().resolve():
+        return resolved
+    if resolved.is_relative_to(review_packet_dir().resolve()):
+        return resolved
+    return None
 
 
 def _assessment_provenance_status(
@@ -107,22 +136,26 @@ def _assessment_provenance_status(
             import_file=import_file,
         )
 
-    packet_path = _resolve_packet_path(provenance.get("packet_path"))
-    if packet_path is None:
+    raw_packet_path = provenance.get("packet_path")
+    if isinstance(raw_packet_path, str) and raw_packet_path.strip():
+        packet_path = _resolve_packet_path(raw_packet_path)
+        if packet_path is None:
+            return AssessmentProvenanceModel(
+                trusted=False,
+                reason="blind packet path outside the review packet directory",
+                import_file=import_file,
+            )
+    else:
         packet_path = legacy_blind_packet_path()
-    if not packet_path.exists():
+
+    packet_bytes = _read_packet_bytes(packet_path)
+    if packet_bytes is None:
         return AssessmentProvenanceModel(
             trusted=False,
-            reason=f"blind packet not found: {packet_path}",
+            reason=f"blind packet not found or unreadable: {packet_path}",
             import_file=import_file,
         )
-    observed_hash = _hash_file_sha256(packet_path)
-    if observed_hash is None:
-        return AssessmentProvenanceModel(
-            trusted=False,
-            reason=f"unable to hash blind packet: {packet_path}",
-            import_file=import_file,
-        )
+    observed_hash = hashlib.sha256(packet_bytes).hexdigest()
     if observed_hash != packet_hash:
         return AssessmentProvenanceModel(
             trusted=False,
@@ -130,6 +163,31 @@ def _assessment_provenance_status(
                 "blind packet hash mismatch "
                 f"(expected {packet_hash[:12]}..., got {observed_hash[:12]}...)"
             ),
+            import_file=import_file,
+        )
+
+    packet_hmac = provenance.get("packet_hmac")
+    if not _is_sha256_hex(packet_hmac):
+        return AssessmentProvenanceModel(
+            trusted=False,
+            reason="missing or invalid packet_hmac in provenance",
+            import_file=import_file,
+        )
+    key = review_anchor_key()
+    if key is None:
+        return AssessmentProvenanceModel(
+            trusted=False,
+            reason=(
+                "blind packet HMAC key missing: set "
+                f"{REVIEW_ANCHOR_ENV} to at least 32 characters"
+            ),
+            import_file=import_file,
+        )
+    expected_hmac = packet_hmac_hex(packet_bytes, key)
+    if not hmac.compare_digest(expected_hmac, packet_hmac.lower()):
+        return AssessmentProvenanceModel(
+            trusted=False,
+            reason="blind packet HMAC mismatch",
             import_file=import_file,
         )
 

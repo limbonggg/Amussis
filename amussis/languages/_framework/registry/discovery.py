@@ -446,17 +446,26 @@ def _load_user_plugins(
         if not decision.allowed:
             logger.warning("%s", decision.message)
             continue
+        if decision.source is None:
+            failures[f"user:{f.name}"] = RuntimeError(
+                "trust decision carried no approved source bytes"
+            )
+            continue
         logger.info("%s", decision.message)
-        spec = importlib.util.spec_from_file_location(
-            f"amussis_user_plugin_{f.stem}", decision.resolved or f
-        )
-        if spec and spec.loader:
-            try:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _register_module_entrypoint(mod)
-            except _PLUGIN_IMPORT_ERRORS as ex:
-                failures[f"user:{f.name}"] = ex
+        module_name = f"amussis_user_plugin_{f.stem}"
+        spec = importlib.util.spec_from_loader(module_name, loader=None)
+        if spec is None:
+            failures[f"user:{f.name}"] = RuntimeError(
+                f"cannot build an import spec for plugin module {module_name!r}"
+            )
+            continue
+        mod = importlib.util.module_from_spec(spec)
+        mod.__file__ = decision.resolved or str(f)
+        try:
+            exec(compile(decision.source, mod.__file__, "exec"), mod.__dict__)
+            _register_module_entrypoint(mod)
+        except _PLUGIN_IMPORT_ERRORS as ex:
+            failures[f"user:{f.name}"] = ex
 
 
 def user_plugins_present(project_root: Path | None = None) -> bool:

@@ -79,15 +79,16 @@ class TrustDecision:
 
     ``reason`` is a stable machine token so callers (and tests) can assert the
     *why* without matching prose. ``message`` is what a human reads.
-    ``resolved`` is the canonical path the decision was made about -- the
-    one the loader must execute, so check and use cannot touch different
-    bytes; ``None`` only when the path cannot be resolved at all.
+    ``resolved`` names the approved path; ``source`` holds the exact bytes
+    hashed for the decision, and the loader must execute those bytes instead
+    of reopening the path; ``source`` is ``None`` on refusals.
     """
 
     allowed: bool
     reason: str
     message: str
     resolved: str | None
+    source: bytes | None = None
 
 
 def set_runtime_trust_all(enabled: bool) -> None:
@@ -235,12 +236,23 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             resolved=None,
         )
 
+    try:
+        source = resolved.read_bytes()
+    except OSError:
+        return TrustDecision(
+            allowed=False,
+            reason="unreadable",
+            message=f"Skipping {resolved} — its bytes could not be read.",
+            resolved=str(resolved),
+        )
+
     if trust_all_enabled():
         return TrustDecision(
             allowed=True,
             reason="operator_opt_in",
             message=f"Loading plugin {resolved} ({TRUST_ALL_ENV}=1 or --trust-plugins).",
             resolved=str(resolved),
+            source=source,
         )
 
     if operator_config_in_project():
@@ -264,17 +276,19 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             reason="operator_config",
             message=f"Loading plugin {resolved} (operator config trust_plugins).",
             resolved=str(resolved),
+            source=source,
         )
 
     pinned = trusted_plugin_pins().get(str(resolved))
     if pinned is not None:
-        actual = plugin_digest(resolved)
-        if actual and actual == pinned:
+        actual = hashlib.sha256(source).hexdigest()
+        if actual == pinned:
             return TrustDecision(
                 allowed=True,
                 reason="allowlisted",
                 message=f"Loading plugin {resolved} sha256={actual}.",
                 resolved=str(resolved),
+                source=source,
             )
         return TrustDecision(
             allowed=False,

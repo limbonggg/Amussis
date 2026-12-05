@@ -50,6 +50,7 @@ class ReviewProvenancePayload(TypedDict, total=False):
     runner: str
     packet_sha256: str
     packet_path: str
+    packet_hmac: str
 
 
 class AssessmentProvenanceStatus(TypedDict, total=False):

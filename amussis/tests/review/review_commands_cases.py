@@ -24,7 +24,10 @@ from amussis.intelligence.review import (
 )
 from amussis.intelligence.review.importing.per_file import update_review_cache
 from amussis.state import empty_state as build_empty_state
-from amussis.tests.review.shared_review_fixtures import _as_review_payload
+from amussis.tests.review.shared_review_fixtures import (
+    _as_review_payload,
+    anchored_blind_packet,
+)
 
 
 class TestCmdReviewPrepare:
@@ -288,58 +291,60 @@ class TestCmdReviewPrepare:
             )
 
     def test_do_import_rejects_durable_import_for_mismatched_pending_scores_batch(
-        self, empty_state, tmp_path
+        self, empty_state, tmp_path, monkeypatch
     ):
-        blind_packet = tmp_path / "review_packet_blind.json"
-        blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-        packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
-
-        payload = {
-            "issues": [],
-            "assessments": {"naming_quality": 100},
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-            },
-        }
-        issues_file = tmp_path / "incoming_scores.json"
-        issues_file.write_text(json.dumps(payload))
-
-        lang = MagicMock()
-        lang.name = "typescript"
-        pending_plan = {
-            "queue_order": ["workflow::import-scores"],
-            "refresh_state": {
-                "pending_import_scores": {
-                    "timestamp": "2026-03-10T10:00:00+00:00",
-                    "import_file": str(tmp_path / "expected_scores.json"),
-                    "normalized_import_file": str((tmp_path / "expected_scores.json").resolve()),
-                    "packet_sha256": "expected-sha",
-                }
-            },
-        }
-
-        with (
-            patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None: True),
-            patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None: pending_plan),
+        with anchored_blind_packet(tmp_path, monkeypatch) as (
+            blind_packet,
+            packet_hash,
+            packet_hmac,
         ):
-            with pytest.raises(CommandError) as exc:
-                _do_import(
-                    str(issues_file),
-                    empty_state,
-                    lang,
-                    tmp_path / "state.json",
-                    import_config=ReviewImportConfig(
-                        attested_external=True,
-                        manual_attest=(
-                            "I validated this review was completed without awareness of overall "
-                            "score and is unbiased."
+            payload = {
+                "issues": [],
+                "assessments": {"naming_quality": 100},
+                "provenance": {
+                    "kind": "blind_review_batch_import",
+                    "blind": True,
+                    "runner": "claude",
+                    "packet_path": str(blind_packet),
+                    "packet_sha256": packet_hash,
+                    "packet_hmac": packet_hmac,
+                },
+            }
+            issues_file = tmp_path / "incoming_scores.json"
+            issues_file.write_text(json.dumps(payload))
+
+            lang = MagicMock()
+            lang.name = "typescript"
+            pending_plan = {
+                "queue_order": ["workflow::import-scores"],
+                "refresh_state": {
+                    "pending_import_scores": {
+                        "timestamp": "2026-03-10T10:00:00+00:00",
+                        "import_file": str(tmp_path / "expected_scores.json"),
+                        "normalized_import_file": str((tmp_path / "expected_scores.json").resolve()),
+                        "packet_sha256": "expected-sha",
+                    }
+                },
+            }
+
+            with (
+                patch("amussis.app.commands.review.importing.cmd.has_living_plan", lambda _path=None: True),
+                patch("amussis.app.commands.review.importing.cmd.load_plan", lambda _path=None: pending_plan),
+            ):
+                with pytest.raises(CommandError) as exc:
+                    _do_import(
+                        str(issues_file),
+                        empty_state,
+                        lang,
+                        tmp_path / "state.json",
+                        import_config=ReviewImportConfig(
+                            attested_external=True,
+                            manual_attest=(
+                                "I validated this review was completed without awareness of overall "
+                                "score and is unbiased."
+                            ),
                         ),
-                    ),
-                )
+                    )
 
         assert "different review batch" in str(exc.value)
         assert "expected packet_sha256" in str(exc.value)
@@ -454,47 +459,48 @@ class TestCmdReviewPrepare:
         assert audit[-1]["import_file"] == str(issues_file)
 
     def test_attested_external_import_applies_durable_assessment(
-        self, empty_state, tmp_path
+        self, empty_state, tmp_path, monkeypatch
     ):
         from unittest.mock import MagicMock
 
         from amussis.app.commands.review.importing.cmd import do_import as _do_import
 
-        blind_packet = tmp_path / "review_packet_blind.json"
-        blind_packet.write_text(
-            json.dumps({"command": "review", "dimensions": ["naming_quality"]})
-        )
-        packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
-        payload = {
-            "assessments": {"naming_quality": 100},
-            "issues": [],
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-            },
-        }
-        issues_file = tmp_path / "issues_attested_external.json"
-        issues_file.write_text(json.dumps(payload))
+        with anchored_blind_packet(tmp_path, monkeypatch) as (
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+        ):
+            payload = {
+                "assessments": {"naming_quality": 100},
+                "issues": [],
+                "provenance": {
+                    "kind": "blind_review_batch_import",
+                    "blind": True,
+                    "runner": "claude",
+                    "packet_path": str(blind_packet),
+                    "packet_sha256": packet_hash,
+                    "packet_hmac": packet_hmac,
+                },
+            }
+            issues_file = tmp_path / "issues_attested_external.json"
+            issues_file.write_text(json.dumps(payload))
 
-        lang = MagicMock()
-        lang.name = "typescript"
+            lang = MagicMock()
+            lang.name = "typescript"
 
-        _do_import(
-            str(issues_file),
-            empty_state,
-            lang,
-            tmp_path / "state.json",
-            import_config=ReviewImportConfig(
-                attested_external=True,
-                manual_attest=(
-                    "I validated this review was completed without awareness of overall score "
-                    "and is unbiased."
+            _do_import(
+                str(issues_file),
+                empty_state,
+                lang,
+                tmp_path / "state.json",
+                import_config=ReviewImportConfig(
+                    attested_external=True,
+                    manual_attest=(
+                        "I validated this review was completed without awareness of overall score "
+                        "and is unbiased."
+                    ),
                 ),
-            ),
-        )
+            )
 
         saved = empty_state["subjective_assessments"]["naming_quality"]
         assert saved["score"] == 100
@@ -506,41 +512,42 @@ class TestCmdReviewPrepare:
         assert audit[-1]["packet_sha256"] == packet_hash
 
     def test_do_validate_import_reports_mode_without_state_mutation(
-        self, empty_state, tmp_path, capsys
+        self, empty_state, tmp_path, capsys, monkeypatch
     ):
-        blind_packet = tmp_path / "review_packet_blind.json"
-        blind_packet.write_text(
-            json.dumps({"command": "review", "dimensions": ["naming_quality"]})
-        )
-        packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
-        payload = {
-            "assessments": {"naming_quality": 100},
-            "issues": [],
-            "provenance": {
-                "kind": "blind_review_batch_import",
-                "blind": True,
-                "runner": "claude",
-                "packet_path": str(blind_packet),
-                "packet_sha256": packet_hash,
-            },
-        }
-        issues_file = tmp_path / "validate_issues.json"
-        issues_file.write_text(json.dumps(payload))
+        with anchored_blind_packet(tmp_path, monkeypatch) as (
+            blind_packet,
+            packet_hash,
+            packet_hmac,
+        ):
+            payload = {
+                "assessments": {"naming_quality": 100},
+                "issues": [],
+                "provenance": {
+                    "kind": "blind_review_batch_import",
+                    "blind": True,
+                    "runner": "claude",
+                    "packet_path": str(blind_packet),
+                    "packet_sha256": packet_hash,
+                    "packet_hmac": packet_hmac,
+                },
+            }
+            issues_file = tmp_path / "validate_issues.json"
+            issues_file.write_text(json.dumps(payload))
 
-        lang = MagicMock()
-        lang.name = "typescript"
+            lang = MagicMock()
+            lang.name = "typescript"
 
-        _do_validate_import(
-            str(issues_file),
-            lang,
-            import_config=ReviewImportConfig(
-                attested_external=True,
-                manual_attest=(
-                    "I validated this review was completed without awareness of overall score "
-                    "and is unbiased."
+            _do_validate_import(
+                str(issues_file),
+                lang,
+                import_config=ReviewImportConfig(
+                    attested_external=True,
+                    manual_attest=(
+                        "I validated this review was completed without awareness of overall score "
+                        "and is unbiased."
+                    ),
                 ),
-            ),
-        )
+            )
         out = capsys.readouterr().out
         assert "Assessment import mode: attested external (durable scores)" in out
         assert "Import payload validation passed." in out

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -16,6 +15,8 @@ from amussis.app.commands.review.importing.helpers import (
     print_assessment_mode_banner,
     print_import_load_errors,
 )
+
+from amussis.tests.review.shared_review_fixtures import anchored_blind_packet
 
 
 def _colorize(text: str, _style: str) -> str:
@@ -195,96 +196,28 @@ def test_import_attested_external_rejects_untrusted_provenance(tmp_path, capsys)
     assert "Issues-only fallback" in err
 
 
-def test_import_attested_external_accepts_claude_blind_provenance(tmp_path):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-    packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
+def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monkeypatch):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [],
+            "assessments": {"naming_quality": 100},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "claude",
+                "packet_path": str(blind_packet),
+                "packet_sha256": packet_hash,
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
 
-    payload = {
-        "issues": [],
-        "assessments": {"naming_quality": 100},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "claude",
-            "packet_path": str(blind_packet),
-            "packet_sha256": packet_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
-
-    parsed = load_import_issues_data(
-        str(issues_path),
-        config=ImportLoadConfig(
-            attested_external=True,
-            manual_attest=(
-                "I validated this review was completed without awareness of overall score "
-                "and is unbiased."
-            ),
-        ),
-    )
-    assert parsed["assessments"]["naming_quality"] == 100
-    policy = parsed.get("_assessment_policy", {})
-    assert policy["mode"] == "attested_external"
-    assert policy["trusted"] is True
-
-
-def test_import_attested_external_rejects_negated_attestation(tmp_path, capsys):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-    packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
-
-    payload = {
-        "issues": [],
-        "assessments": {"naming_quality": 100},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "claude",
-            "packet_path": str(blind_packet),
-            "packet_sha256": packet_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
-
-    with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(
-            str(issues_path),
-            config=ImportLoadConfig(
-                attested_external=True,
-                manual_attest=(
-                    "I validated this review was not completed without awareness "
-                    "of overall score and is not unbiased."
-                ),
-            ),
-        )
-    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
-    assert "--attested-external requires --attest containing both" in err
-
-
-def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-    packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
-
-    payload = {
-        "issues": [],
-        "assessments": {"naming_quality": 100},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "codex",
-            "packet_path": str(blind_packet),
-            "packet_sha256": packet_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
-
-    with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(
+        parsed = load_import_issues_data(
             str(issues_path),
             config=ImportLoadConfig(
                 attested_external=True,
@@ -294,41 +227,121 @@ def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys):
                 ),
             ),
         )
+    assert parsed["assessments"]["naming_quality"] == 100
+    policy = parsed.get("_assessment_policy", {})
+    assert policy["mode"] == "attested_external"
+    assert policy["trusted"] is True
+
+
+def test_import_attested_external_rejects_negated_attestation(
+    tmp_path, capsys, monkeypatch
+):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [],
+            "assessments": {"naming_quality": 100},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "claude",
+                "packet_path": str(blind_packet),
+                "packet_sha256": packet_hash,
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
+
+        with pytest.raises(ImportPayloadLoadError) as exc:
+            load_import_issues_data(
+                str(issues_path),
+                config=ImportLoadConfig(
+                    attested_external=True,
+                    manual_attest=(
+                        "I validated this review was not completed without awareness "
+                        "of overall score and is not unbiased."
+                    ),
+                ),
+            )
+    err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
+    assert "--attested-external requires --attest containing both" in err
+
+
+def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, monkeypatch):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [],
+            "assessments": {"naming_quality": 100},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "codex",
+                "packet_path": str(blind_packet),
+                "packet_sha256": packet_hash,
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
+
+        with pytest.raises(ImportPayloadLoadError) as exc:
+            load_import_issues_data(
+                str(issues_path),
+                config=ImportLoadConfig(
+                    attested_external=True,
+                    manual_attest=(
+                        "I validated this review was completed without awareness of overall score "
+                        "and is unbiased."
+                    ),
+                ),
+            )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "supports runner='claude'" in err
     assert "Hint: if provenance is valid, rerun with" in err
 
 
-def test_import_external_opencode_provenance_still_defaults_to_issues_only(tmp_path):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-    packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
+def test_import_external_opencode_provenance_still_defaults_to_issues_only(
+    tmp_path, monkeypatch
+):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [
+                {
+                    "dimension": "naming_quality",
+                    "identifier": "process_data",
+                    "summary": "Function name is generic for a payment-reconciliation path.",
+                    "related_files": ["src/service.ts"],
+                    "evidence": ["Name does not describe side effects or domain operation."],
+                    "suggestion": "Rename to reconcile_customer_payment.",
+                    "confidence": "high",
+                }
+            ],
+            "assessments": {"naming_quality": 95},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "opencode",
+                "packet_path": str(blind_packet),
+                "packet_sha256": packet_hash,
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
 
-    payload = {
-        "issues": [
-            {
-                "dimension": "naming_quality",
-                "identifier": "process_data",
-                "summary": "Function name is generic for a payment-reconciliation path.",
-                "related_files": ["src/service.ts"],
-                "evidence": ["Name does not describe side effects or domain operation."],
-                "suggestion": "Rename to reconcile_customer_payment.",
-                "confidence": "high",
-            }
-        ],
-        "assessments": {"naming_quality": 95},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "opencode",
-            "packet_path": str(blind_packet),
-            "packet_sha256": packet_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
-
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -360,36 +373,40 @@ def test_import_attested_external_rejects_allow_partial_combo(tmp_path, capsys):
     assert "--attested-external cannot be combined with --allow-partial" in err
 
 
-def test_import_external_trusted_provenance_still_defaults_to_issues_only(tmp_path):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review", "dimensions": ["naming_quality"]}))
-    packet_hash = hashlib.sha256(blind_packet.read_bytes()).hexdigest()
+def test_import_external_trusted_provenance_still_defaults_to_issues_only(
+    tmp_path, monkeypatch
+):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (
+        blind_packet,
+        packet_hash,
+        packet_hmac,
+    ):
+        payload = {
+            "issues": [
+                {
+                    "dimension": "naming_quality",
+                    "identifier": "process_data",
+                    "summary": "Function name is generic for a payment-reconciliation path.",
+                    "related_files": ["src/service.ts"],
+                    "evidence": ["Name does not describe side effects or domain operation."],
+                    "suggestion": "Rename to reconcile_customer_payment.",
+                    "confidence": "high",
+                }
+            ],
+            "assessments": {"naming_quality": 95},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "codex",
+                "packet_path": str(blind_packet),
+                "packet_sha256": packet_hash,
+                "packet_hmac": packet_hmac,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
 
-    payload = {
-        "issues": [
-            {
-                "dimension": "naming_quality",
-                "identifier": "process_data",
-                "summary": "Function name is generic for a payment-reconciliation path.",
-                "related_files": ["src/service.ts"],
-                "evidence": ["Name does not describe side effects or domain operation."],
-                "suggestion": "Rename to reconcile_customer_payment.",
-                "confidence": "high",
-            }
-        ],
-        "assessments": {"naming_quality": 95},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "codex",
-            "packet_path": str(blind_packet),
-            "packet_sha256": packet_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
-
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -419,26 +436,26 @@ def test_import_trusted_internal_source_applies_assessments(tmp_path):
     assert policy["reason"] == "internal batch import test"
 
 
-def test_import_hash_mismatch_falls_back_to_issues_only(tmp_path):
-    blind_packet = tmp_path / "review_packet_blind.json"
-    blind_packet.write_text(json.dumps({"command": "review"}))
-    wrong_hash = "0" * 64
+def test_import_hash_mismatch_falls_back_to_issues_only(tmp_path, monkeypatch):
+    with anchored_blind_packet(tmp_path, monkeypatch) as (blind_packet, _hash, _hmac):
+        wrong_hash = "0" * 64
 
-    payload = {
-        "issues": [],
-        "assessments": {"naming_quality": 95},
-        "provenance": {
-            "kind": "blind_review_batch_import",
-            "blind": True,
-            "runner": "codex",
-            "packet_path": str(blind_packet),
-            "packet_sha256": wrong_hash,
-        },
-    }
-    issues_path = tmp_path / "issues.json"
-    issues_path.write_text(json.dumps(payload))
+        payload = {
+            "issues": [],
+            "assessments": {"naming_quality": 95},
+            "provenance": {
+                "kind": "blind_review_batch_import",
+                "blind": True,
+                "runner": "codex",
+                "packet_path": str(blind_packet),
+                # no packet_hmac: the sha256 gate must fire before the HMAC gate
+                "packet_sha256": wrong_hash,
+            },
+        }
+        issues_path = tmp_path / "issues.json"
+        issues_path.write_text(json.dumps(payload))
 
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"

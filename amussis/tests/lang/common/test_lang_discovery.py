@@ -6,6 +6,7 @@ import importlib
 import logging
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -391,9 +392,11 @@ def test_user_plugin_attribute_error_rolls_back_for_retry(monkeypatch, tmp_path)
         return _Registers("pkg_good_lang")
 
     class _Allowed:
-        allowed = True
-        message = "allowed"
-        resolved = None
+        def __init__(self, path) -> None:
+            self.allowed = True
+            self.message = "allowed"
+            self.resolved = str(path)
+            self.source = Path(path).read_bytes()
 
     saved_registry = dict(registry_state.all_items())
     saved_attempted = registry_state.was_load_attempted()
@@ -404,7 +407,7 @@ def test_user_plugin_attribute_error_rolls_back_for_retry(monkeypatch, tmp_path)
     monkeypatch.setattr(discovery_mod, "get_project_root", lambda: tmp_path)
     monkeypatch.setattr(discovery_mod, "_user_plugins_trusted", lambda **_kwargs: True)
     monkeypatch.setattr(
-        discovery_mod, "plugin_trust_decision", lambda _path: _Allowed()
+        discovery_mod, "plugin_trust_decision", lambda _path: _Allowed(_path)
     )
 
     try:

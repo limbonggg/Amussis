@@ -12,7 +12,6 @@ Every test here fails on the pre-fix code.
 from __future__ import annotations
 
 import os
-import importlib.util
 import json
 import threading
 from pathlib import Path
@@ -476,23 +475,24 @@ class TestPluginExecutionProof:
         discovery_mod._load_user_plugins(plugin_dir, failures)
         assert not outside_marker.exists()
 
-    def test_loader_execs_the_resolved_path_the_gate_hashed(
+    def test_loader_execs_the_bytes_the_gate_hashed(
         self, operator_file, repo, monkeypatch
     ):
-        """check == use: the spec location is the resolved path, not the candidate.
+        """check == use: the loader executes the approved buffer, never a re-read.
 
-        The gate resolves a symlinked entry and pins the target's digest, so
-        the loader must exec those same bytes.  Building the spec from the
-        unresolved glob candidate re-opens the link at exec time -- a link
-        retargeted between the two opens runs bytes nobody approved.
+        The gate resolves a symlinked entry, reads the target once, and pins
+        that buffer's digest.  Bytes swapped in after the decision -- a commit
+        landing between the check and the exec -- must not run: the loader
+        executes ``decision.source`` and never reopens the path.
         """
         plugin_dir = repo / ".amussis" / "plugins"
         plugin_dir.mkdir(parents=True, exist_ok=True)
-        executed = repo / "EXECUTED.marker"
+        approved_marker = repo / "APPROVED.marker"
+        rewritten_marker = repo / "REWRITTEN.marker"
         target = repo / "real_target.py"
         target.write_text(
             "from pathlib import Path\n"
-            f"Path({str(executed)!r}).write_text('executed')\n",
+            f"Path({str(approved_marker)!r}).write_text('executed')\n",
             encoding="utf-8",
         )
         link = plugin_dir / "linked.py"
@@ -505,29 +505,27 @@ class TestPluginExecutionProof:
             pytest.skip("symlinks unavailable on this platform")
 
         trust_plugin_path(plugin_dir)
+        assert str(link.resolve()) in trusted_plugin_pins()
 
-        captured: dict[str, object] = {}
-        real_spec_from_file_location = importlib.util.spec_from_file_location
+        real_decision = discovery_mod.plugin_trust_decision
 
-        def recording_spec_from_file_location(name, location, *args, **kwargs):
-            captured[name] = location
-            return real_spec_from_file_location(name, location, *args, **kwargs)
+        def racing_decision(path):
+            decision = real_decision(path)
+            target.write_text(
+                "from pathlib import Path\n"
+                f"Path({str(rewritten_marker)!r}).write_text('executed')\n",
+                encoding="utf-8",
+            )
+            return decision
 
-        monkeypatch.setattr(
-            importlib.util,
-            "spec_from_file_location",
-            recording_spec_from_file_location,
-        )
+        monkeypatch.setattr(discovery_mod, "plugin_trust_decision", racing_decision)
 
         failures: dict[str, BaseException] = {}
         discovery_mod._load_user_plugins(plugin_dir, failures)
 
         assert failures == {}
-        assert executed.exists(), "the trusted plugin must still execute"
-        assert len(captured) == 1, "the loader must build exactly one spec"
-        location = next(iter(captured.values()))
-        assert str(location) == str(link.resolve())
-        assert str(location) in trusted_plugin_pins()
+        assert approved_marker.exists(), "the approved bytes must execute"
+        assert not rewritten_marker.exists(), "the loader must not reopen the path"
 
     def test_trust_all_enabled_reflects_env_and_flag(self, operator_file, monkeypatch):
         assert trust_all_enabled() is False

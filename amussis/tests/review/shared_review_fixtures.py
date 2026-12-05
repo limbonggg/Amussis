@@ -2,11 +2,60 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import hashlib
+import hmac
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from amussis.state import empty_state as build_empty_state
+
+
+_TEST_ANCHOR_KEY = "k" * 32
+
+
+@contextmanager
+def anchored_blind_packet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Path, str, str]]:
+    """Pin the blind packet inside *tmp_path*'s review packet dir and anchor it.
+
+    Import provenance only trusts packets beneath the review packet directory
+    and requires the operator-held ``AMUSSIS_REVIEW_ANCHOR_KEY`` HMAC, so a
+    fixture that drops ``review_packet_blind.json`` straight into ``tmp_path``
+    is rejected before the payload content is read at all.  Pin both path
+    overrides, write the packet inside them, set the key, and yield
+    ``(path, sha256, hmac)`` for the payload to declare.  Keep the context
+    open around the actual import call: the gate resolves against these
+    paths, so leaving early is the same as never pinning.
+    """
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    blind_packet = packet_dir / "review_packet_blind.json"
+    blind_packet.write_text(
+        json.dumps({"command": "review", "dimensions": ["naming_quality"]}),
+        encoding="utf-8",
+    )
+    packet_bytes = blind_packet.read_bytes()
+    monkeypatch.setenv("AMUSSIS_REVIEW_ANCHOR_KEY", _TEST_ANCHOR_KEY)
+    with (
+        patch("amussis.intelligence.review.runtime.paths.PROJECT_ROOT", tmp_path),
+        patch(
+            "amussis.intelligence.review.runtime.paths.REVIEW_PACKET_DIR",
+            packet_dir,
+        ),
+    ):
+        yield (
+            blind_packet,
+            hashlib.sha256(packet_bytes).hexdigest(),
+            hmac.new(
+                _TEST_ANCHOR_KEY.encode(), packet_bytes, hashlib.sha256
+            ).hexdigest(),
+        )
 
 
 @pytest.fixture
