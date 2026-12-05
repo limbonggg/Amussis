@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Amussis — codebase health, scored">
+<title>Amussis — codebase health, scored</title>
+<defs><clipPath id="aperture"><circle cx="0" cy="0" r="124.0"/></clipPath></defs>
+<rect width="1280" height="640" fill="#16231F"/>
+
+<!-- the mark, exact brand geometry, centered above the wordmark -->
+<g transform="translate(628 198) scale(0.52)">
+  <g clip-path="url(#aperture)">
+    <rect x="48" y="-90" width="256" height="38" rx="6" fill="#2FB692"/>
+    <rect x="48" y="-2" width="256" height="38" rx="6" fill="#2FB692"/>
+    <rect x="48" y="86" width="256" height="38" rx="6" fill="#2FB692"/>
+  </g>
+  <circle cx="0" cy="0" r="150" fill="none" stroke="#E8EDEA" stroke-width="46"/>
+  <path d="M124.5 124.5 L198.0 198.0" fill="none" stroke="#E8EDEA" stroke-width="46" stroke-linecap="round"/>
+</g>
+
+<!-- wordmark, center-anchored -->
+<text x="640" y="428" text-anchor="middle" font-family="'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif"
+      font-size="118" font-weight="500" letter-spacing="2" fill="#E8EDEA">Amussis</text>
+
+<!-- tagline, stronger than v1 -->
+<text x="640" y="506" text-anchor="middle" font-family="'Ubuntu Sans','Segoe UI','DejaVu Sans',sans-serif"
+      font-size="36" font-weight="400" letter-spacing="0.5" fill="#A8B5AF">Codebase health, scored — and fixed one honest step at a time.</text>
+</svg>

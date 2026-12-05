@@ -70,7 +70,7 @@ def test_release_template_references_existing_brand_asset() -> None:
 
 
 def test_brand_svgs_are_well_formed() -> None:
-    for ref in PUBLIC_ASSETS:
+    for ref in sorted(set(_readme_local_assets()) | set(PUBLIC_ASSETS)):
         path = REPO_ROOT / ref
         if not path.is_file() or path.suffix != ".svg":
             continue

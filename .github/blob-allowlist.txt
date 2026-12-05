@@ -14,3 +14,4 @@
 115288cd5db63a00134bd38edc409e806ee347ab648264844b14aec701e287fa  assets/explained-dark.png  # the honest-loop explainer (dark theme), added 2026-12
 d1080161509c373ebe397e2a5338975bdf34cd51e0bdfd9e404a8a318e9b63dd  assets/logo-lockup.png  # the lockup (light theme), rebuilt as vector source 2026-12
 c2a9caab53221cd9c56c4fe1750e5fb99decd9b06cd2b9bc5c2abe69bf7e2068  assets/logo-lockup-dark.png  # the lockup (dark theme), added 2026-12
+abb80e23c018695d6c32b6ea3749f074f3b5b84bb929ba2462bd3e5a8f15885c  assets/social-preview.png  # GitHub social preview card source, added 2026-12
