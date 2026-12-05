@@ -6,7 +6,7 @@ import fnmatch
 import sys
 
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import PlanGateBlockedError

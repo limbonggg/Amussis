@@ -9,7 +9,7 @@ from amussis.app.commands.helpers.queue_progress import (
     print_frozen_score_with_queue_context,
     score_display_mode,
 )
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     build_subjective_followup,
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence

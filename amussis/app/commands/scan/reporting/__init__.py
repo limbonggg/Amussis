@@ -5,7 +5,6 @@ __all__ = [
     "dimensions",
     "integrity_report",
     "presentation",
-    "subjective",
     "summary",
     "text",
 ]

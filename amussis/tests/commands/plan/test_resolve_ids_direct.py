@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from amussis.app.commands.plan.shared import patterns as resolve_mod
+from amussis.app.commands.helpers import patterns as resolve_mod
 
 
 def test_resolve_ids_from_patterns_matches_literal_synthetic_queue_id(

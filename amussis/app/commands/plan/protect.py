@@ -29,7 +29,7 @@ from typing import cast
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.plan.override.io import plan_state_transaction
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_ops import append_log_entry

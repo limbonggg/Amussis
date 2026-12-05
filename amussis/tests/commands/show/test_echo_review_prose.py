@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.app.commands.helpers.subjective import print_subjective_followup
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     flatten_cli_keys,
+    print_subjective_followup,
     render_subjective_names,
     render_subjective_scores,
 )

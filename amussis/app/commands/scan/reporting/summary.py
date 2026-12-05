@@ -13,10 +13,8 @@ from amussis.base.rounding import display_score
 from amussis.app.commands.scan.reporting import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
-from amussis.app.commands.scan.reporting.subjective import BLIND_PACKET_POINTER
-from amussis.app.commands.status.strict_target import (
-    format_strict_target_progress,
-)
+from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
+from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize

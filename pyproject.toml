@@ -118,6 +118,7 @@ files = [
   "amussis/app/cli_support/parser_groups.py",
   "amussis/engine/planning/render_sections.py",
   "amussis/app/commands/helpers/score_update.py",
+  "amussis/app/commands/helpers/subjective.py",
   "amussis/app/commands/resolve/render.py",
   "amussis/base/optional_deps.py",
   "amussis/engine/_scoring/state_integration.py",

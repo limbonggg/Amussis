@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.resolve.apply import _resolve_all_patterns
 from amussis.app.commands.resolve.selection import _validate_resolve_inputs
 from amussis.app.commands.scan.reporting.text import build_workflow_guide

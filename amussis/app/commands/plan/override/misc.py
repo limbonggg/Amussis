@@ -9,7 +9,7 @@ from typing import Any
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory, state_path
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize

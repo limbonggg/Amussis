@@ -6,7 +6,7 @@ import argparse
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.plan.reorder_handlers import resolve_target
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize

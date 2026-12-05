@@ -10,9 +10,7 @@ from typing import Any
 
 from amussis import state as state_mod
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
-from amussis.app.commands.plan.triage.completion_flow import (
-    count_log_activity_since,
-)
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.scan.plan_reconcile_progression import (
     _append_postflight_scan_progression,
     _apply_plan_reconciliation,

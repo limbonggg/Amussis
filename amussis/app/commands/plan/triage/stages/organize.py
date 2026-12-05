@@ -6,7 +6,7 @@ import argparse
 
 from amussis.base.output.terminal import colorize, safe_display
 
-from ..completion_flow import count_log_activity_since
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import print_organize_result
 from amussis.engine.plan_triage import triage_open_review_ids_from_state
 from ..services import TriageServices, default_triage_services, plan_lock_scope

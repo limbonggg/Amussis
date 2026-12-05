@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.queue_progress import (
     plan_ordered_in_queue,
 )
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.app.commands.next.render_support import CLUSTER_TYPE_LABELS
+from amussis.app.commands.helpers.rendering import CLUSTER_TYPE_LABELS
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import UsageError

@@ -10,9 +10,7 @@ from typing import Protocol
 
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
-from amussis.app.commands.plan.triage.completion_flow import (
-    count_log_activity_since,
-)
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config

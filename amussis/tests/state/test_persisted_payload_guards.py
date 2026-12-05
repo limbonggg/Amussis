@@ -36,7 +36,7 @@ from amussis.app.commands.scan.reporting.dimensions import (
     show_low_dimension_hints,
     show_score_model_breakdown,
 )
-from amussis.app.commands.scan.reporting.subjective import subjective_rerun_command
+from amussis.app.commands.helpers.subjective import subjective_rerun_command
 from amussis.base.coercions import coerce_count
 from amussis.base.output.terminal import format_count_cell
 from amussis.engine._plan.triage.strategist_data import (

@@ -14,7 +14,7 @@ from amussis.languages._framework.base.types import (
     DetectorPhase,
     LangRuntimeContract,
 )
-from amussis.languages._framework.generic_support.core import make_tool_phase
+from amussis.languages._framework.generic_parts.tool_factories import make_tool_phase
 from amussis.state_io import Issue
 
 from .detection import detect_ecosystem_frameworks

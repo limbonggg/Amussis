@@ -21,7 +21,7 @@ def read_code_snippet(
 ) -> str | None:
     """Read ±context lines around a line number. Returns formatted string or None."""
     try:
-        from amussis.base.discovery.paths import get_project_root
+        from amussis.base.project_root import get_project_root
 
         root = (
             Path(project_root).resolve()

@@ -21,7 +21,7 @@ from amussis.engine.plan_ops import (
     append_log_entry,
     remove_from_cluster,
 )
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
 

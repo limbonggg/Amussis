@@ -16,7 +16,7 @@ from amussis.app.commands.helpers.attestation import (
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_for_state

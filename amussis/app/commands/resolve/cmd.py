@@ -30,7 +30,7 @@ from amussis.engine.plan_triage import (
     protection_refusal_detail,
     require_protected_review_issue_ids,
 )
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 
 from .apply import _resolve_all_patterns, _write_resolve_query_entry
 from .living_plan import update_living_plan_after_resolve

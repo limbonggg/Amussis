@@ -3,10 +3,37 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize
+from amussis.base.rounding import display_score
+
+
+_ACTION_TYPE_LABELS = {
+    "auto_fix": "Auto-fixable batch",
+    "reorganize": "Reorganize batch",
+    "refactor": "Refactor batch",
+    "manual_fix": "Grouped task",
+}
+_CLUSTER_NAME_LABELS = {
+    "auto/initial-review": "Initial subjective review",
+    "auto/stale-review": "Stale subjective review",
+    "auto/under-target-review": "Below-target re-review",
+}
+
+
+@dataclass(frozen=True)
+class ClusterTypeLabels:
+    action_types: dict[str, str]
+    cluster_names: dict[str, str]
+
+
+CLUSTER_TYPE_LABELS = ClusterTypeLabels(
+    action_types=_ACTION_TYPE_LABELS,
+    cluster_names=_CLUSTER_NAME_LABELS,
+)
 
 
 def print_agent_plan(
@@ -103,7 +130,55 @@ def print_ranked_actions(
     return True
 
 
+def format_strict_target_progress(
+    strict_target: dict | None,
+) -> tuple[list[tuple[str, str]], float | None, float | None]:
+    """Return display lines and numeric values for strict target progress."""
+    lines: list[tuple[str, str]] = []
+    if not isinstance(strict_target, dict):
+        return lines, None, None
+
+    warning = strict_target.get("warning")
+    if isinstance(warning, str) and warning.strip():
+        lines.append((f"  * {warning.strip()}", "yellow"))
+
+    target = strict_target.get("target")
+    current = strict_target.get("current")
+    if not isinstance(target, int | float) or isinstance(target, bool):
+        return lines, None, None
+    target_f = float(target)
+
+    if not isinstance(current, int | float) or isinstance(current, bool):
+        lines.append(
+            (
+                f"  Strict target: {target_f:.1f}/100 · current strict score unavailable",
+                "dim",
+            )
+        )
+        return lines, target_f, None
+
+    current_f = display_score(float(current))
+    gap_f = round(target_f - current_f, 1)
+    if gap_f > 0:
+        lines.append((
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 ({gap_f:.1f} below target)",
+            "yellow",
+        ))
+    elif gap_f < 0:
+        lines.append((
+            f"  Strict target: {target_f:.1f}/100 · currently {current_f:.1f}/100 ({abs(gap_f):.1f} above target)",
+            "green",
+        ))
+    else:
+        lines.append((f"  Strict target: {target_f:.1f}/100 · on target", "green"))
+
+    return lines, target_f, gap_f
+
+
 __all__ = [
+    "CLUSTER_TYPE_LABELS",
+    "ClusterTypeLabels",
+    "format_strict_target_progress",
     "print_agent_plan",
     "print_ranked_actions",
     "print_replacement_groups",

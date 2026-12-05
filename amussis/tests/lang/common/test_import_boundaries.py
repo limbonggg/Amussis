@@ -63,7 +63,8 @@ def test_review_entrypoint_wires_the_split_implementations():
 
 def test_scan_reporting_aggregator_uses_split_modules():
     """The aggregator must expose the split module's own callables."""
-    from amussis.app.commands.scan.reporting import dimensions, presentation, subjective
+    from amussis.app.commands.helpers import subjective
+    from amussis.app.commands.scan.reporting import dimensions, presentation
 
     assert dimensions.presentation_mod is presentation
     for name in (

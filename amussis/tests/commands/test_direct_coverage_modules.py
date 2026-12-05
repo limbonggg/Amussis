@@ -72,9 +72,9 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.status.summary", "score_summary_lines", "amussis.app.commands.status.summary"),
     ("amussis.app.commands.scan.reporting.presentation", "show_score_model_breakdown", "amussis.app.commands.scan.reporting.presentation"),
     ("amussis.app.commands.scan.reporting.presentation", "show_detector_progress", "amussis.app.commands.scan.reporting.presentation"),
-    ("amussis.app.commands.scan.reporting.subjective", "subjective_rerun_command", "amussis.app.commands.scan.reporting.subjective"),
-    ("amussis.app.commands.scan.reporting.subjective", "subjective_integrity_followup", "amussis.app.commands.scan.reporting.subjective"),
-    ("amussis.app.commands.scan.reporting.subjective", "build_subjective_followup", "amussis.app.commands.scan.reporting.subjective"),
+    ("amussis.app.commands.helpers.subjective", "subjective_rerun_command", "amussis.app.commands.helpers.subjective"),
+    ("amussis.app.commands.helpers.subjective", "subjective_integrity_followup", "amussis.app.commands.helpers.subjective"),
+    ("amussis.app.commands.helpers.subjective", "build_subjective_followup", "amussis.app.commands.helpers.subjective"),
 )
 
 ENGINE_ENTRY_POINTS = (

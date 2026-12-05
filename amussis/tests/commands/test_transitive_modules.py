@@ -2,7 +2,7 @@
 
 Tests cover:
   1. amussis.app.commands.resolve.render
-  2. amussis.app.commands.status.strict_target
+  2. amussis.app.commands.helpers.rendering (format_strict_target_progress)
   3. amussis.app.commands.autofix.preview
   4. amussis.app.commands.viz
   5. amussis.app.commands.review.cmd
@@ -107,7 +107,7 @@ class TestPrintSubjectiveResetHint:
         assert "Code quality" in out
 
 
-from amussis.app.commands.status.strict_target import (  # noqa: E402
+from amussis.app.commands.helpers.rendering import (  # noqa: E402
     format_strict_target_progress,
 )
 

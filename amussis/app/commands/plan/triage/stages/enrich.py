@@ -25,7 +25,7 @@ from ..validation.enrich_rendering import (
     _require_organize_stage_for_enrich,
 )
 from ..validation.refusals import refuse_blocked
-from ..completion_flow import count_log_activity_since
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.engine.plan_triage import ensure_triage_meta
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback

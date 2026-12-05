@@ -7,7 +7,7 @@ import argparse
 from amussis.engine.plan_state import cluster_issue_ids, empty_plan, save_plan
 from amussis.engine._plan.triage.plan_state_access import ensure_execution_log
 import amussis.app.commands.plan.triage.command as triage_command_mod
-from amussis.app.commands.plan.triage.completion_flow import count_log_activity_since
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.engine._plan.triage.review_coverage import triage_coverage
 from amussis.engine._plan.triage.stage_queue import has_triage_in_queue
 import amussis.app.commands.plan.triage.services as triage_services_mod

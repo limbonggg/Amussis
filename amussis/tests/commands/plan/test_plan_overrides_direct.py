@@ -2377,7 +2377,7 @@ def test_validate_skip_requirements_accepts_i_have_actually_attestation() -> Non
 @pytest.mark.parametrize("inventory_key", ["work_items", "issues"])
 @pytest.mark.parametrize("kind", ["temporary", "permanent", "false_positive"])
 def test_plan_skip_cluster_preserves_resolved_history(monkeypatch, inventory_key, kind):
-    import amussis.app.commands.plan.shared.patterns as patterns_mod
+    import amussis.app.commands.helpers.patterns as patterns_mod
     inventory = {
         key: {"id": key, "status": status, "detector": "unused", "file": "src/example.cpp", "summary": key}
         for key, status in [("fixed-item", "fixed"), ("auto-item", "auto_resolved"),

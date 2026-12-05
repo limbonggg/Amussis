@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import amussis.state_scoring as scoring_mod
 from amussis import state as state_mod
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     SubjectiveFollowup,
     build_subjective_followup,
     flatten_cli_keys,

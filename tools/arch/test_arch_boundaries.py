@@ -79,7 +79,7 @@ def test_runtime_scope_has_no_cross_layer_import_cycles(graph) -> None:
     )
 
 
-MAX_RUNTIME_MODULES_IN_CYCLES = 13
+MAX_RUNTIME_MODULES_IN_CYCLES = 9
 MAX_RUNTIME_LARGEST_SCC = 6
 
 
@@ -149,7 +149,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
     scope.
     """
     guarded = [
-        "amussis.base.subjective_dimensions_providers",
+        "amussis.engine.contracts.review_dimensions.providers",
         "amussis.engine._state.schema_types",
         "amussis.engine._scoring.state_coverage",
     ]
@@ -518,14 +518,14 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
 
 def test_cycle_budgets_match_the_architecture_record() -> None:
     """The cycle ceilings are policy values, not the measured graph state."""
-    assert MAX_RUNTIME_MODULES_IN_CYCLES == 13, (
+    assert MAX_RUNTIME_MODULES_IN_CYCLES == 9, (
         "runtime cycle module budget changed — update dev/ARCHITECTURE.md §3 "
-        "('4 runtime SCCs holding 13 modules (largest 6)' sentence) in the "
+        "('2 runtime SCCs holding 9 modules (largest 6)' sentence) in the "
         "same change"
     )
     assert MAX_RUNTIME_LARGEST_SCC == 6, (
         "largest runtime SCC budget changed — update dev/ARCHITECTURE.md §3 "
-        "('4 runtime SCCs holding 13 modules (largest 6)' sentence) in the "
+        "('2 runtime SCCs holding 9 modules (largest 6)' sentence) in the "
         "same change"
     )
     assert MAX_STATIC_CROSS_LAYER_MODULES == 36, (

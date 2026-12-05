@@ -15,7 +15,7 @@ from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.plan_order import collapse_clusters
 from amussis.engine.planning.queue_policy import build_execution_queue
 
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .plan_load import ResolvePlanAccess, load_resolve_plan_access
 
 _logger = logging.getLogger(__name__)

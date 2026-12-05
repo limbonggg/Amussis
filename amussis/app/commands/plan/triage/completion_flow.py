@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-from collections import defaultdict
 from typing import Any
 
 from amussis.base.config import target_strict_for_state
@@ -31,7 +30,7 @@ from amussis.engine.plan_state import Cluster, PlanModel
 from amussis.engine.plan_triage import TRIAGE_IDS
 from amussis.state_io import StateModel, utc_now
 
-from amussis.engine.plan_triage import ensure_execution_log, ensure_triage_meta
+from amussis.engine.plan_triage import ensure_triage_meta
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
     clear_active_triage_issue_tracking,
@@ -289,23 +288,6 @@ def apply_completion(
     )
 
 
-def count_log_activity_since(plan: PlanModel, since: str | None) -> dict[str, int]:
-    """Count execution-log activity by action since a timestamp, or across all history."""
-    counts: dict[str, int] = defaultdict(int)
-    for raw_entry in ensure_execution_log(plan):
-        if "timestamp" not in raw_entry or "action" not in raw_entry:
-            continue
-        timestamp = raw_entry["timestamp"]
-        action = raw_entry["action"]
-        if not isinstance(timestamp, str) or not isinstance(action, str):
-            continue
-        if since is not None and timestamp < since:
-            continue
-        counts[action] += 1
-    return dict(counts)
-
-
 __all__ = [
     "apply_completion",
-    "count_log_activity_since",
 ]

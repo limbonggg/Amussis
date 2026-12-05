@@ -7,7 +7,7 @@ import argparse
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.user_message import print_user_message
 
-from ..completion_flow import count_log_activity_since
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import show_plan_summary
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
