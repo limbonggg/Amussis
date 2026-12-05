@@ -134,9 +134,19 @@ def test_mixed_project_preserves_cpp_and_header_findings(tmp_path, suffix):
 
     assert len(issues) == len({issue["id"] for issue in issues}) == 3
     assert potentials == {"smells": 2}
-    assert [
+    def _without_volatile_timestamps(entries):
+        # first_seen/last_seen are stamped at detection time; the two phase
+        # runs above can legitimately straddle a second boundary (Windows CI
+        # is slow enough to hit this often), while the property under test is
+        # that the mixed project preserves the standalone findings.
+        return [
+            {k: v for k, v in issue.items() if k not in ("first_seen", "last_seen")}
+            for issue in entries
+        ]
+
+    assert _without_volatile_timestamps(
         issue for issue in issues if issue["file"].endswith(cpp.name)
-    ] == expected_cpp
+    ) == _without_volatile_timestamps(expected_cpp)
 
 
 def test_native_c17_constructs_do_not_produce_smells(tmp_path):
