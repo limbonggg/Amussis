@@ -15,10 +15,25 @@ from amussis.languages._framework.node.frameworks.nextjs.info import (
     nextjs_info_from_evidence,
 )
 from amussis.languages._framework.node.frameworks.nextjs.scanners import (
+    scan_mixed_router_layout,
+    scan_nextjs_app_router_exports_in_pages_router,
+    scan_nextjs_async_client_components,
+    scan_nextjs_browser_globals_missing_use_client,
+    scan_nextjs_client_layouts,
+    scan_nextjs_env_leaks_in_client,
+    scan_nextjs_navigation_hooks_missing_use_client,
+    scan_nextjs_next_document_misuse,
+    scan_nextjs_next_head_in_app_router,
+    scan_nextjs_pages_api_route_handlers,
+    scan_nextjs_pages_router_apis_in_app_router,
+    scan_nextjs_pages_router_artifacts_in_app_router,
+    scan_nextjs_server_exports_in_client,
     scan_nextjs_server_modules_in_pages_router,
     scan_nextjs_server_navigation_apis_in_client,
+    scan_nextjs_use_client_not_first,
     scan_nextjs_use_server_in_client,
     scan_nextjs_use_server_not_first,
+    scan_rsc_missing_use_client,
 )
 from amussis.languages.framework import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
@@ -515,3 +530,236 @@ def test_early_custom_registration_does_not_suppress_builtin_framework_specs():
         FRAMEWORK_SPECS.clear()
         FRAMEWORK_SPECS.update(snapshot)
         _invalidate_extensions_cache()
+
+def _rule(rule_id: str):
+    from amussis.languages._framework.frameworks.specs.nextjs import NEXTJS_SCANNERS
+
+    return next(rule for rule in NEXTJS_SCANNERS if rule.id == rule_id)
+
+
+def _rule_issue(rule_id: str, entry: dict):
+    issue_factory = _rule(rule_id).issue_factory
+    assert issue_factory is not None
+    return issue_factory(entry)
+
+
+def _info_for(tmp_path: Path, dirs: list[str]):
+    _write(tmp_path, "package.json", '{"dependencies": {"next": "14.0.0"}}\n')
+    return nextjs_info_from_evidence(
+        {"marker_dir_hits": dirs},
+        package_root=tmp_path.resolve(),
+        package_json_relpath="package.json",
+    )
+
+
+def test_rule_use_client_not_first_reports_directive_line(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "import Link from 'next/link'\n'use client'\nexport default function Page(){return null}\n",
+    )
+    entries, _ = scan_nextjs_use_client_not_first(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(Path(e["file"]).name, e["line"]) for e in entries] == [("page.tsx", 2)]
+    issue = _rule_issue("use_client_not_first", entries[0])
+    assert issue["id"].endswith("::use_client_not_first")
+    assert issue["detail"] == {"line": 2}
+
+
+def test_rule_pages_router_artifact_in_app_router_reports_name(tmp_path: Path):
+    _write(tmp_path, "app/_app.tsx", "export default function App(){return null}\n")
+    entries, _ = scan_nextjs_pages_router_artifacts_in_app_router(
+        tmp_path, _info_for(tmp_path, ["app"])
+    )
+    assert [(Path(e["file"]).name, e["name"]) for e in entries] == [("_app.tsx", "_app.tsx")]
+    issue = _rule_issue("pages_router_artifact_in_app_router", entries[0])
+    assert issue["id"].endswith("::pages_router_artifact_in_app_router::_app.tsx")
+
+
+def test_rule_missing_use_client_reports_hook(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "import { useState } from 'react'\n"
+        "export default function Page(){ const [x] = useState(0); return null }\n",
+    )
+    entries, _ = scan_rsc_missing_use_client(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(e["hook"], e["line"]) for e in entries] == [("useState", 2)]
+    issue = _rule_issue("missing_use_client", entries[0])
+    assert issue["id"].endswith("::missing_use_client::useState")
+    assert issue["detail"] == {"line": 2, "hook": "useState"}
+
+
+def test_rule_nav_hook_missing_use_client_reports_hook(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/nav.tsx",
+        "import { useRouter } from 'next/navigation'\n"
+        "export default function X(){ const r = useRouter(); return null }\n",
+    )
+    entries, _ = scan_nextjs_navigation_hooks_missing_use_client(
+        tmp_path, _info_for(tmp_path, ["app"])
+    )
+    assert [(e["hook"], e["line"]) for e in entries] == [("useRouter", 2)]
+    assert _rule_issue("nav_hook_missing_use_client", entries[0])["id"].endswith(
+        "::nav_hook_missing_use_client::useRouter"
+    )
+
+
+def test_rule_server_export_in_client_names_export(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/client.tsx",
+        "'use client'\nexport const metadata = { title: 'x' }\n"
+        "export default function X(){return null}\n",
+    )
+    entries, _ = scan_nextjs_server_exports_in_client(tmp_path, _info_for(tmp_path, ["app"]))
+    assert entries[0]["names"] == ["metadata"]
+    issue = _rule_issue("server_export_in_client", entries[0])
+    assert issue["id"].endswith("::server_export_in_client::metadata")
+    assert issue["detail"] == {"line": 2, "export": "metadata"}
+
+
+def test_rule_pages_router_api_in_app_router_names_api(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "export async function getServerSideProps(){ return { props: {} } }\n"
+        "export default function P(){return null}\n",
+    )
+    entries, _ = scan_nextjs_pages_router_apis_in_app_router(
+        tmp_path, _info_for(tmp_path, ["app"])
+    )
+    assert entries[0]["names"] == ["getServerSideProps"]
+    issue = _rule_issue("pages_router_api_in_app_router", entries[0])
+    assert issue["id"].endswith("::pages_router_api_in_app_router::getServerSideProps")
+    assert issue["detail"] == {"line": 1, "api": "getServerSideProps"}
+
+
+def test_rule_next_head_in_app_router_reports_import_line(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "import Head from 'next/head'\nexport default function P(){return null}\n",
+    )
+    entries, _ = scan_nextjs_next_head_in_app_router(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(Path(e["file"]).name, e["line"]) for e in entries] == [("page.tsx", 1)]
+    assert _rule_issue("next_head_in_app_router", entries[0])["id"].endswith(
+        "::next_head_in_app_router"
+    )
+
+
+def test_rule_next_document_misuse_outside_document_file(tmp_path: Path):
+    _write(tmp_path, "app/page.tsx", "import Document from 'next/document'\n")
+    _write(
+        tmp_path,
+        "pages/_document.tsx",
+        "import Document from 'next/document'\nexport default Document\n",
+    )
+    entries, _ = scan_nextjs_next_document_misuse(
+        tmp_path, _info_for(tmp_path, ["app", "pages"])
+    )
+    assert [Path(e["file"]).name for e in entries] == ["page.tsx"]
+    assert _rule_issue("next_document_misuse", entries[0])["id"].endswith(
+        "::app/page.tsx::next_document_misuse"
+    )
+
+
+def test_rule_browser_global_missing_use_client_reports_global(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "export default function P(){ return window.location.pathname }\n",
+    )
+    entries, _ = scan_nextjs_browser_globals_missing_use_client(
+        tmp_path, _info_for(tmp_path, ["app"])
+    )
+    assert [(e["global"], e["line"]) for e in entries] == [("window", 1)]
+    assert _rule_issue("browser_global_missing_use_client", entries[0])["id"].endswith(
+        "::browser_global_missing_use_client::window"
+    )
+
+
+def test_rule_client_layout_smell_flags_use_client_layout(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/layout.tsx",
+        "'use client'\nexport default function Layout({children}){ return children }\n",
+    )
+    entries, _ = scan_nextjs_client_layouts(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(Path(e["file"]).name, e["line"]) for e in entries] == [("layout.tsx", 1)]
+    assert _rule_issue("client_layout_smell", entries[0])["id"].endswith(
+        "::client_layout_smell"
+    )
+
+
+def test_rule_async_client_component_flags_async_default(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/page.tsx",
+        "'use client'\nexport default async function Page(){ return null }\n",
+    )
+    entries, _ = scan_nextjs_async_client_components(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(Path(e["file"]).name, e["line"]) for e in entries] == [("page.tsx", 2)]
+    assert _rule_issue("async_client_component", entries[0])["id"].endswith(
+        "::async_client_component"
+    )
+
+
+def test_rule_env_leak_in_client_names_var_and_allows_public(tmp_path: Path):
+    _write(
+        tmp_path,
+        "app/leak.tsx",
+        "'use client'\nconst token = process.env.SECRET_TOKEN\n",
+    )
+    _write(
+        tmp_path,
+        "app/public.tsx",
+        "'use client'\nconst url = process.env.NEXT_PUBLIC_API_URL\n",
+    )
+    entries, _ = scan_nextjs_env_leaks_in_client(tmp_path, _info_for(tmp_path, ["app"]))
+    assert [(Path(e["file"]).name, e["vars"]) for e in entries] == [
+        ("leak.tsx", ["SECRET_TOKEN"])
+    ]
+    issue = _rule_issue("env_leak_in_client", entries[0])
+    assert issue["id"].endswith("::env_leak_in_client::SECRET_TOKEN")
+    assert issue["detail"]["vars"] == ["SECRET_TOKEN"]
+
+
+def test_rule_pages_api_route_handlers_reports_method(tmp_path: Path):
+    _write(
+        tmp_path,
+        "pages/api/hello.ts",
+        "export async function GET(){ return new Response('ok') }\n",
+    )
+    entries, _ = scan_nextjs_pages_api_route_handlers(
+        tmp_path, _info_for(tmp_path, ["pages"])
+    )
+    assert [(e["method"], e["line"]) for e in entries] == [("GET", 1)]
+    issue = _rule_issue("pages_api_route_handlers", entries[0])
+    assert issue["detail"] == {"line": 1, "method": "GET"}
+
+
+def test_rule_app_router_exports_in_pages_router_names_export(tmp_path: Path):
+    _write(
+        tmp_path,
+        "pages/index.tsx",
+        "export const metadata = { title: 'x' }\nexport default function P(){return null}\n",
+    )
+    entries, _ = scan_nextjs_app_router_exports_in_pages_router(
+        tmp_path, _info_for(tmp_path, ["pages"])
+    )
+    assert entries[0]["names"] == ["metadata"]
+    issue = _rule_issue("app_router_exports_in_pages_router", entries[0])
+    assert issue["id"].endswith("::app_router_exports_in_pages_router::metadata")
+    assert issue["detail"] == {"line": 1, "export": "metadata"}
+
+
+def test_rule_mixed_routers_reports_both_trees(tmp_path: Path):
+    info = _info_for(tmp_path, ["app", "pages"])
+    entries = scan_mixed_router_layout(info)
+    assert [e["file"] for e in entries] == ["package.json"]
+    issue = _rule_issue("mixed_routers", entries[0])
+    assert issue["id"].endswith("::package.json::mixed_routers")
+    assert issue["detail"]["app_roots"] == ["app"]
+    assert issue["detail"]["pages_roots"] == ["pages"]
+
