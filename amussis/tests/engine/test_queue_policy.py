@@ -86,3 +86,23 @@ def test_explicit_subjective_threshold_is_preserved():
     )
 
     assert _ids(state, options) == ["subjective::naming_quality"]
+
+
+def test_explicit_100_threshold_is_honored_not_treated_as_unset():
+    """A caller asking for a 100 gate must get it, not the state's 85 target."""
+    state = _state(85.0)
+    plan = {"queue_order": [], "skipped": {}}
+
+    def _ids_at(threshold: float) -> list[str]:
+        options = QueueBuildOptions(
+            count=None,
+            include_subjective=True,
+            plan=plan,
+            subjective_threshold=threshold,
+        )
+        return _ids(state, options)
+
+    assert _ids_at(85.0) == ["unused::src/a.py::x"], "90 clears an 85 gate"
+    assert _ids_at(100.0) == ["subjective::naming_quality"], (
+        "an explicit 100 gate must not be replaced by the state's 85 target"
+    )
