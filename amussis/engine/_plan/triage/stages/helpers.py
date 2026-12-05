@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import is_synthetic_id
@@ -19,7 +20,7 @@ from ..review_coverage import (
 
 
 def active_triage_issue_scope(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None = None,
 ) -> set[str] | None:
     """Return the active triage issue scope, or None when no scope is frozen.
@@ -42,7 +43,7 @@ def active_triage_issue_scope(
 
 
 def scoped_manual_clusters_with_issues(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None = None,
 ) -> list[str]:
     """Return manual clusters relevant to the current triage session."""
@@ -64,9 +65,9 @@ def scoped_manual_clusters_with_issues(
 
 
 def triage_scoped_plan(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None = None,
-) -> dict:
+) -> PlanModel:
     """Return a plan view filtered to the current triage session when active."""
     scope = active_triage_issue_scope(plan, state)
     if scope is None:
@@ -83,7 +84,7 @@ def triage_scoped_plan(
 
 
 def unenriched_clusters(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Return clusters with issues that are missing required enrichment.
@@ -125,7 +126,7 @@ def unenriched_clusters(
     return gaps
 
 
-def unclustered_review_issues(plan: dict, state: dict | None = None) -> list[str]:
+def unclustered_review_issues(plan: PlanModel, state: dict | None = None) -> list[str]:
     """Return review issue IDs that aren't in any manual cluster.
 
     When *state* is provided, uses open review/concerns issues from state
@@ -166,7 +167,7 @@ def unclustered_review_issues(plan: dict, state: dict | None = None) -> list[str
     ]
 
 
-def value_check_targets(plan: dict, state: dict | None = None) -> list[str]:
+def value_check_targets(plan: PlanModel, state: dict | None = None) -> list[str]:
     """Return the current execution targets that value-check must judge once each."""
     targets = list(scoped_manual_clusters_with_issues(plan, state))
     targets.extend(unclustered_review_issues(plan, state))

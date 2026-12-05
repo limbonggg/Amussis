@@ -176,7 +176,7 @@ def augment_with_stale_wontfix_issues(
             continue
 
         monitored += 1
-        scan_count = int(state.get("scan_count", 0) or 0)
+        scan_count = state["scan_count"]
         since_scan = scan_count - int(previous.get("wontfix_scan_count", scan_count) or 0)
         since_scan = max(since_scan, 0)
 

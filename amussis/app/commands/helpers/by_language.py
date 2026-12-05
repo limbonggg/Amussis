@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from amussis.state_io import StateModel
 from amussis.base.coercions import (
     coerce_confidence,
     coerce_count,
@@ -45,9 +46,9 @@ def language_state_path(lang_name: str) -> Path:
     return get_project_root() / ".amussis" / f"state-{lang_name}.json"
 
 
-def language_score_row(lang_name: str, state: dict) -> dict[str, object]:
+def language_score_row(lang_name: str, state: StateModel) -> dict[str, object]:
     scores = measured_score_snapshot(state)
-    stats = coerce_mapping(state.get("stats")) if isinstance(state.get("stats"), dict) else {}
+    stats = coerce_mapping(state["stats"])
     return {
         "language": lang_name,
         "overall_score": scores.overall,
@@ -55,8 +56,8 @@ def language_score_row(lang_name: str, state: dict) -> dict[str, object]:
         "strict_score": scores.strict,
         "verified_strict_score": scores.verified,
         "open": coerce_count(stats.get("open")),
-        "scan_count": coerce_count(state.get("scan_count")),
-        "last_scan": state.get("last_scan"),
+        "scan_count": coerce_count(state["scan_count"]),
+        "last_scan": state["last_scan"],
         "scan_coverage": coerce_optional_mapping(state.get("scan_coverage")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "state_file": str(language_state_path(lang_name)),

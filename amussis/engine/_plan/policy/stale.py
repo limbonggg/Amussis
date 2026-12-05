@@ -6,6 +6,7 @@ import hashlib
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine._work_queue.helpers import slugify
@@ -63,7 +64,7 @@ def open_review_dimension_ids(
     return covered
 
 
-def triage_open_review_ids(plan: dict, state: StateModel) -> set[str]:
+def triage_open_review_ids(plan: PlanModel, state: StateModel) -> set[str]:
     """Return open review IDs that are in automated triage scope.
 
     Explicitly protected IDs remain open in state.  They are excluded here so
@@ -304,7 +305,7 @@ def review_issue_snapshot_hash(state: StateModel) -> str:
     return hashlib.sha256("|".join(review_ids).encode()).hexdigest()[:16]
 
 
-def triage_review_issue_snapshot_hash(plan: dict, state: StateModel) -> str:
+def triage_review_issue_snapshot_hash(plan: PlanModel, state: StateModel) -> str:
     """Hash only the review IDs that automated triage is allowed to process."""
     review_ids = sorted(triage_open_review_ids(plan, state))
     if not review_ids:
@@ -312,7 +313,7 @@ def triage_review_issue_snapshot_hash(plan: dict, state: StateModel) -> str:
     return hashlib.sha256("|".join(review_ids).encode()).hexdigest()[:16]
 
 
-def compute_new_issue_ids(plan: dict, state: StateModel) -> set[str]:
+def compute_new_issue_ids(plan: PlanModel, state: StateModel) -> set[str]:
     """Return open review/concerns IDs that appeared since the last triage."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     triaged = set(meta.get("triaged_ids", []))

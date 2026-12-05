@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from typing import cast
 from amussis.base.coercions import coerce_mapping
 
 
@@ -30,7 +31,7 @@ def _build_security_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
                 "total": total,
             }
         )
-    results.sort(key=lambda e: (-e["high_severity"], -e["total"]))
+    results.sort(key=lambda e: (-cast(int, e["high_severity"]), -cast(int, e["total"])))
     return results[:20]
 
 

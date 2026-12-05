@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from amussis.state_io import StateModel
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import (
     coerce_count,
@@ -122,7 +123,7 @@ def status_next_command(narrative: dict) -> str:
 
 @dataclass(frozen=True)
 class StatusQueryRequest:
-    state: dict
+    state: StateModel
     stats: dict
     by_tier: dict
     dim_scores: dict
@@ -171,8 +172,8 @@ def write_status_query(request: StatusQueryRequest) -> None:
             "scorecard_dimensions": scorecard_dims,
             "subjective_measures": subjective_measures,
             "stats": stats,
-            "scan_count": state.get("scan_count", 0),
-            "last_scan": state.get("last_scan"),
+            "scan_count": state["scan_count"],
+            "last_scan": state["last_scan"],
             "scan_metadata": coerce_mapping(state.get("scan_metadata")),
             "score_confidence": coerce_optional_mapping(
                 state.get("score_confidence")

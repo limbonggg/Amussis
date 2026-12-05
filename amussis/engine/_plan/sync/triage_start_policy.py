@@ -105,10 +105,7 @@ def decide_triage_start(
 
     has_objective = _has_existing_repairs_before_triage(plan, state, policy)
     refresh_state = plan.get("refresh_state")
-    planning_mode = (
-        isinstance(refresh_state, dict)
-        and refresh_state.get("lifecycle_phase") == "plan"
-    )
+    planning_mode = isinstance(refresh_state, dict) and refresh_state.get("lifecycle_phase") == "plan"
     if not planning_mode and is_mid_cycle(plan) and has_objective:
         if explicit_start and attested_override:
             return TriageStartDecision(action="inject", reason="attested_override")

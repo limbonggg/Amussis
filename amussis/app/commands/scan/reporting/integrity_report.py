@@ -100,7 +100,7 @@ def _post_scan_warnings(
     # anything — ``scan_count`` is read after the merge advanced it, so 1
     # means this scan is the project's first.  A corrupt count reads as 0 and
     # degrades the same way: a warning is never better than silence.
-    prior_scans = coerce_count(state.get("scan_count")) or 0
+    prior_scans = state.get("scan_count", 0)
     new_count = coerce_count(diff.get("new")) or 0
     if prior_scans > 1:
         new_count = max(new_count - (coerce_count(new_assessment_requests) or 0), 0)

@@ -184,7 +184,7 @@ def _resolve_matches(
         original = state["work_items"].get(original_issue_id)
         if not isinstance(original, dict) or original.get("status") != "wontfix":
             return
-        snapshot_scan_count = int(state.get("scan_count", 0) or 0)
+        snapshot_scan_count = state["scan_count"]
         original["wontfix_scan_count"] = snapshot_scan_count
         original["wontfix_snapshot"] = {
             "captured_at": now,
@@ -203,7 +203,7 @@ def _resolve_matches(
 
         extra_updates: dict[str, object] = {}
         if status == "wontfix":
-            snapshot_scan_count = int(state.get("scan_count", 0) or 0)
+            snapshot_scan_count = state["scan_count"]
             extra_updates["wontfix_scan_count"] = snapshot_scan_count
             extra_updates["wontfix_snapshot"] = {
                 "captured_at": now,

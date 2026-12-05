@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.constants import (
@@ -22,7 +22,7 @@ from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine._plan.refresh_lifecycle import (
     subjective_review_completed_for_scan,
 )
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine._plan.schema import PlanModel, RefreshState, ensure_plan_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import StateModel
 
@@ -31,20 +31,15 @@ from .context import has_objective_backlog
 if TYPE_CHECKING:
     from amussis.state_score_snapshot import ScoreSnapshot
 
-_PENDING_IMPORT_SCORES_KEY = "pending_import_scores"
+_PENDING_IMPORT_SCORES_KEY: Literal["pending_import_scores"] = "pending_import_scores"
 
 
-def _get_refresh_state(plan: PlanModel) -> dict[str, Any] | None:
-    refresh_state = plan.get("refresh_state")
-    return refresh_state if isinstance(refresh_state, dict) else None
+def _get_refresh_state(plan: PlanModel) -> RefreshState | None:
+    return plan["refresh_state"]
 
 
-def _ensure_refresh_state(plan: PlanModel) -> dict[str, Any]:
-    refresh_state = plan.get("refresh_state")
-    if not isinstance(refresh_state, dict):
-        refresh_state = {}
-        plan["refresh_state"] = refresh_state
-    return refresh_state
+def _ensure_refresh_state(plan: PlanModel) -> RefreshState:
+    return plan["refresh_state"]
 
 
 @dataclass(frozen=True)
@@ -228,7 +223,7 @@ def _pending_import_scores_stale(
 
 
 def _record_pending_import_scores(
-    refresh_state: dict[str, Any],
+    refresh_state: RefreshState,
     *,
     import_file: str | None,
     import_payload: dict[str, Any] | None,
@@ -291,7 +286,7 @@ def _inject(plan: PlanModel, item_id: str) -> QueueSyncResult:
     if item_id not in order:
         order.append(item_id)
     normalize_queue_workflow_and_triage_prefix(order)
-    skipped = coerce_mapping(plan.get("skipped"))
+    skipped = coerce_mapping(plan["skipped"])
     skipped.pop(item_id, None)
     return QueueSyncResult(injected=[item_id])
 
@@ -363,13 +358,13 @@ def sync_create_plan_needed(
     ensure_plan_defaults(plan)
     order: list[str] = plan["queue_order"]
 
-    triage_meta = coerce_mapping(plan.get("epic_triage_meta"))
+    triage_meta = coerce_mapping(plan["epic_triage_meta"])
     triage_was_completed = bool(triage_meta.get("last_completed_at"))
     if triage_was_completed and not stale_policy_mod.open_review_ids(state):
         if WORKFLOW_CREATE_PLAN_ID not in order:
             return _EMPTY()
         order[:] = [item for item in order if item != WORKFLOW_CREATE_PLAN_ID]
-        skipped = coerce_mapping(plan.get("skipped"))
+        skipped = coerce_mapping(plan["skipped"])
         skipped.pop(WORKFLOW_CREATE_PLAN_ID, None)
         return QueueSyncResult(pruned=[WORKFLOW_CREATE_PLAN_ID])
 
@@ -492,7 +487,7 @@ def _rebaseline_plan_start_scores(
     scores: ScoreSnapshot,
 ) -> None:
     """Snapshot the current score as the new baseline, preserving the old one."""
-    old_start = plan.get("plan_start_scores")
+    old_start = plan["plan_start_scores"]
     if not isinstance(old_start, dict) or not old_start:
         return
     if scores.strict is None:

@@ -9,7 +9,12 @@ calls.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+from amussis.engine.plan_state import PlanModel
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._state.filtering import path_scoped_issues
@@ -18,7 +23,6 @@ from amussis.engine._state.issue_semantics import (
     is_assessment_request,
     is_review_work_item,
 )
-from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine._work_queue.helpers import slugify
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
@@ -59,7 +63,7 @@ def _resolved_scan_path(options: object | None, state: StateModel) -> str | None
     return scan_path
 
 
-def _is_fresh_boundary(plan: dict | None) -> bool:
+def _is_fresh_boundary(plan: PlanModel | None) -> bool:
     if not isinstance(plan, dict):
         return True
     scores = plan.get("plan_start_scores")
@@ -78,7 +82,7 @@ def _is_objective_item(item: WorkQueueItem, *, skipped_ids: set[str]) -> bool:
 
 def _review_issue_items(
     items: Iterable[WorkQueueItem],
-    plan: dict | None = None,
+    plan: PlanModel | None = None,
 ) -> list[WorkQueueItem]:
     """Return review findings visible to automation and queue views.
 
@@ -97,7 +101,7 @@ def _assessment_request_items(items: Iterable[WorkQueueItem]) -> list[WorkQueueI
     return [item for item in items if is_assessment_request(item)]
 
 
-def _all_cluster_issue_ids(plan: dict | None) -> set[str]:
+def _all_cluster_issue_ids(plan: PlanModel | None) -> set[str]:
     """Return issue IDs owned by any cluster (regardless of status)."""
     if not isinstance(plan, dict):
         return set()
@@ -111,7 +115,7 @@ def _all_cluster_issue_ids(plan: dict | None) -> set[str]:
     return all_ids
 
 
-def _queued_work_ids(plan: dict | None) -> set[str]:
+def _queued_work_ids(plan: PlanModel | None) -> set[str]:
     """Return live ``queue_order`` entries, synthetic review units included.
 
     ``live_planned_queue_ids`` deliberately excludes synthetic prefixes so
@@ -156,7 +160,7 @@ def _merge_execution_candidates(
     *,
     all_issue_items: list[WorkQueueItem],
     explicit_objective_items: list[WorkQueueItem],
-    plan: dict | None,
+    plan: PlanModel | None,
     state: StateModel | None,
     review_issue_ids: set[str],
     assessment_request_ids: set[str],
@@ -230,7 +234,7 @@ def _merge_execution_candidates(
 
 
 def _executable_review_issue_items(
-    plan: dict | None,
+    plan: PlanModel | None,
     state: StateModel,
     review_issue_items: list[WorkQueueItem],
 ) -> list[WorkQueueItem]:
@@ -267,7 +271,7 @@ def _subjective_partitions(
     *,
     scoped_issues: dict[str, dict],
     threshold: float,
-    plan: dict | None,
+    plan: PlanModel | None,
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
     candidates = build_subjective_items(
         state, scoped_issues, threshold=threshold, plan=plan
@@ -282,7 +286,7 @@ def _subjective_partitions(
 
 
 def _workflow_partitions(
-    plan: dict | None,
+    plan: PlanModel | None,
     state: StateModel,
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem], list[WorkQueueItem]]:
     if not isinstance(plan, dict):
@@ -331,7 +335,7 @@ class _Partitions(NamedTuple):
 def _build_item_partitions(
     state: StateModel,
     *,
-    effective_plan: dict | None,
+    effective_plan: PlanModel | None,
     scan_path: str | None,
     scope: object | None,
     chronic: bool,
@@ -340,7 +344,7 @@ def _build_item_partitions(
     """Build all item partitions from state and plan."""
     skipped_ids = set(coerce_mapping((effective_plan or {}).get("skipped")).keys())
     scoped_issues = path_scoped_issues(
-        (work_items_of(state) or coerce_mapping(state.get("issues"))),
+        (coerce_mapping(state.get("work_items")) or coerce_mapping(state.get("issues"))),
         scan_path,
     )
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_mapping
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 
 _ACTIVELY_RESOLVED_STATUSES = frozenset({"fixed", "resolved", "done", "auto_resolved"})

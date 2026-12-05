@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 
+from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
     show_note_length_requirement,
@@ -87,7 +88,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
         save_once = workflow_outcome.save_transaction
         args.patterns = patterns
 
-    plan: dict | None = None
+    plan: PlanModel | None = None
     try:
         runtime = command_runtime(args)
         state = runtime.state

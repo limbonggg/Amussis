@@ -6,11 +6,11 @@ import fnmatch
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
-from amussis.engine._plan.schema import CommitRecord
+from amussis.engine._plan.schema import CommitRecord, PlanModel
 from amussis.engine._state.schema import StateModel, utc_now, work_items_of
 
 
-def add_uncommitted_issues(plan: dict[str, Any], issue_ids: list[str]) -> int:
+def add_uncommitted_issues(plan: PlanModel, issue_ids: list[str]) -> int:
     """Add issue IDs to the uncommitted list (deduplicates).  Returns count added."""
     uncommitted: list[str] = plan.setdefault("uncommitted_issues", [])
     existing = set(uncommitted)
@@ -23,22 +23,22 @@ def add_uncommitted_issues(plan: dict[str, Any], issue_ids: list[str]) -> int:
     return added
 
 
-def purge_uncommitted_ids(plan: dict[str, Any], issue_ids: list[str]) -> int:
+def purge_uncommitted_ids(plan: PlanModel, issue_ids: list[str]) -> int:
     """Remove issue IDs from the uncommitted list.  Returns count removed."""
     to_remove = set(issue_ids)
     uncommitted: list[str] = coerce_sequence(plan.get("uncommitted_issues"))
     original = len(uncommitted)
     plan["uncommitted_issues"] = [fid for fid in uncommitted if fid not in to_remove]
-    return original - len(plan["uncommitted_issues"])
+    return original - len(plan.get("uncommitted_issues"))
 
 
-def get_uncommitted_issues(plan: dict[str, Any]) -> list[str]:
+def get_uncommitted_issues(plan: PlanModel) -> list[str]:
     """Return the current uncommitted issue IDs."""
     return list(coerce_sequence(plan.get("uncommitted_issues")))
 
 
 def record_commit(
-    plan: dict[str, Any],
+    plan: PlanModel,
     sha: str,
     *,
     branch: str | None = None,
@@ -77,7 +77,7 @@ def record_commit(
     return record
 
 
-def find_commit_for_issue(plan: dict[str, Any], issue_id: str) -> CommitRecord | None:
+def find_commit_for_issue(plan: PlanModel, issue_id: str) -> CommitRecord | None:
     """Find the CommitRecord that contains a given issue ID."""
     for record in coerce_sequence(plan.get("commit_log")):
         if not isinstance(record, dict):
@@ -87,7 +87,7 @@ def find_commit_for_issue(plan: dict[str, Any], issue_id: str) -> CommitRecord |
     return None
 
 
-def commit_tracking_summary(plan: dict[str, Any]) -> dict[str, int]:
+def commit_tracking_summary(plan: PlanModel) -> dict[str, int]:
     """Return summary counts: uncommitted, committed, total."""
     uncommitted = len(coerce_sequence(plan.get("uncommitted_issues")))
     committed = sum(
@@ -111,7 +111,7 @@ def _issue_summary(state: StateModel, issue_id: str) -> str:
     return issue_id
 
 
-def _score_delta_line(plan: dict[str, Any], state: StateModel) -> str:
+def _score_delta_line(plan: PlanModel, state: StateModel) -> str:
     """Build a score delta summary line from plan_start_scores to current."""
     start = coerce_mapping(plan.get("plan_start_scores"))
     current_dim = coerce_mapping(state.get("dimension_scores"))
@@ -134,7 +134,7 @@ def _score_delta_line(plan: dict[str, Any], state: StateModel) -> str:
     return f"Score: {start_strict:.1f} → {current_strict:.1f} strict ({sign}{delta:.1f})"
 
 
-def generate_pr_body(plan: dict[str, Any], state: StateModel) -> str:
+def generate_pr_body(plan: PlanModel, state: StateModel) -> str:
     """Generate the PR description markdown from commit_log."""
     lines: list[str] = ["## Code Health Improvements", ""]
 
@@ -180,7 +180,7 @@ def generate_pr_body(plan: dict[str, Any], state: StateModel) -> str:
 
 
 def suggest_commit_message(
-    plan: dict[str, Any],
+    plan: PlanModel,
     template: str,
 ) -> str:
     """Generate a suggested commit message from uncommitted issues."""

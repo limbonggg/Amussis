@@ -107,8 +107,8 @@ def _repair_ghost_cluster_refs(plan: PlanModel, now: str) -> int:
     cluster.issue_ids is treated as authoritative when it disagrees with
     the override, because the sync helpers always write issue_ids first.
     """
-    clusters = coerce_mapping(plan.get("clusters"))
-    overrides = coerce_mapping(plan.get("overrides"))
+    clusters = coerce_mapping(plan["clusters"])
+    overrides = coerce_mapping(plan["overrides"])
     repaired = 0
 
     for override in overrides.values():
@@ -190,7 +190,7 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
 
     clusters = [
         cluster
-        for cluster in coerce_mapping(plan.get("clusters")).values()
+        for cluster in coerce_mapping(plan["clusters"]).values()
         if isinstance(cluster, dict)
     ]
     candidate_ids = {
@@ -225,12 +225,12 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
 
 
 def _sync_active_auto_cluster_queue_membership(plan: PlanModel) -> int:
-    order: list[str] = coerce_sequence(plan.get("queue_order"))
-    skipped = set(coerce_mapping(plan.get("skipped")).keys())
+    order: list[str] = coerce_sequence(plan["queue_order"])
+    skipped = set(coerce_mapping(plan["skipped"]).keys())
     existing = set(order)
     active_clusters = [
         cluster
-        for cluster in coerce_mapping(plan.get("clusters")).values()
+        for cluster in coerce_mapping(plan["clusters"]).values()
         if isinstance(cluster, dict)
         and cluster.get("auto")
         and cluster_is_active(cluster)
@@ -287,7 +287,7 @@ def auto_cluster_issues(
         return 0
 
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
 
     now = utc_now()
     changes = _sync_auto_clusters(

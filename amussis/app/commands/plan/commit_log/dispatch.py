@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from amussis.engine.plan_state import PlanModel
 from amussis.engine.plan_state import (
     commit_tracking_summary,
     filter_issue_ids_by_pattern,
@@ -24,7 +25,7 @@ from amussis.state_io import load_state
 from amussis.base.coercions import coerce_sequence
 
 
-def _cmd_commit_log_status(plan: dict) -> None:
+def _cmd_commit_log_status(plan: PlanModel) -> None:
     """Show full commit-log status: uncommitted, committed, git context."""
     git = detect_git_context()
     summary = commit_tracking_summary(plan)
@@ -87,7 +88,7 @@ def _resolve_commit_identity(
 
 
 def _select_commit_issue_ids(
-    plan: dict,
+    plan: PlanModel,
     *,
     only_patterns: list[str] | None,
 ) -> list[str] | None:
@@ -110,7 +111,7 @@ def _select_commit_issue_ids(
     )
 
 
-def _maybe_update_pr_body(plan: dict) -> None:
+def _maybe_update_pr_body(plan: PlanModel) -> None:
     """Update configured PR description with commit-tracking markdown."""
     config = load_config()
     pr_number = config.get("commit_pr", 0)
@@ -136,7 +137,7 @@ def _maybe_update_pr_body(plan: dict) -> None:
         )
 
 
-def _cmd_commit_log_record(args: argparse.Namespace, plan: dict) -> bool:
+def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> bool:
     """Record a commit: capture HEAD, move uncommitted -> committed.
 
     Returns whether a record was written. The caller must hold the plan lock:
@@ -176,7 +177,7 @@ def _cmd_commit_log_record(args: argparse.Namespace, plan: dict) -> bool:
     return True
 
 
-def _cmd_commit_log_history(args: argparse.Namespace, plan: dict) -> None:
+def _cmd_commit_log_history(args: argparse.Namespace, plan: PlanModel) -> None:
     """Show commit records."""
     top = getattr(args, "top", 10)
     commit_log = coerce_sequence(plan.get("commit_log"))
@@ -211,7 +212,7 @@ def _cmd_commit_log_history(args: argparse.Namespace, plan: dict) -> None:
             print(f"    ... and {len(issue_ids) - 5} more")
 
 
-def _cmd_commit_log_pr(plan: dict) -> None:
+def _cmd_commit_log_pr(plan: PlanModel) -> None:
     """Print PR body markdown to stdout (dry run)."""
     try:
         state = load_state()

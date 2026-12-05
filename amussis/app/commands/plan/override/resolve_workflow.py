@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from amussis.engine.plan_state import PlanModel
 from amussis import state as state_mod
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
@@ -179,7 +180,7 @@ def _print_stage_coaching(next_stage: str) -> None:
             print(colorize(line, "dim"))
 
 
-def _resolve_missing_triage_stages(plan: dict) -> set[str]:
+def _resolve_missing_triage_stages(plan: PlanModel) -> set[str]:
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     if meta.get("last_completed_at"):
         return set()
@@ -188,7 +189,7 @@ def _resolve_missing_triage_stages(plan: dict) -> set[str]:
     return required_stages - confirmed_stages
 
 
-def _ensure_triage_queue(plan: dict, save: PlanSaveTransaction) -> None:
+def _ensure_triage_queue(plan: PlanModel, save: PlanSaveTransaction) -> None:
     if has_triage_in_queue(plan):
         return
     inject_triage_stages(plan)
@@ -199,7 +200,7 @@ def _ensure_triage_queue(plan: dict, save: PlanSaveTransaction) -> None:
 
 
 def _log_workflow_blocked(
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
@@ -244,7 +245,7 @@ def _print_triage_gate_block(
 
 
 def _handle_missing_triage_stages(
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
@@ -296,7 +297,7 @@ def _handle_missing_triage_stages(
 
 
 def _scan_gate_status(
-    args: argparse.Namespace, plan: dict
+    args: argparse.Namespace, plan: PlanModel
 ) -> tuple[bool, int, int] | None:
     scan_count_at_start = plan.get("scan_count_at_plan_start")
     if scan_count_at_start is None:
@@ -354,7 +355,7 @@ def _print_scan_gate_block(
 
 def _handle_scan_gate(
     args: argparse.Namespace,
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
@@ -390,7 +391,7 @@ def _handle_scan_gate(
 
 
 def _finalize_workflow_resolution(
-    plan: dict,
+    plan: PlanModel,
     *,
     synthetic_ids: list[str],
     note: str | None,
@@ -408,7 +409,7 @@ def _finalize_workflow_resolution(
 
 def _reconcile_if_queue_drained(
     args: argparse.Namespace,
-    plan: dict,
+    plan: PlanModel,
     *,
     synthetic_ids: list[str],
     phase_before: str | None,
@@ -486,7 +487,7 @@ def resolve_workflow_patterns(
         )
     return replace(outcome, save_transaction=save_once)
 
-def _resolvable_synthetic_ids(plan: dict) -> set[str]:
+def _resolvable_synthetic_ids(plan: PlanModel) -> set[str]:
     """Return the synthetic ids the plan still treats as live work.
 
     Membership mirrors the places ``purge_ids`` can actually remove an id —

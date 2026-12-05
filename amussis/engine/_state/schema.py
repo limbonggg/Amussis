@@ -42,6 +42,7 @@ from amussis.engine._state.schema_types import (
     ScoreConfidenceDetector,
     ScoreConfidenceModel,
     StateModel,
+    StatePayload,
     StateStats,
     SubjectiveAssessment,
     SubjectiveAssessmentJudgment,
@@ -666,7 +667,7 @@ def _normalize_scan_history(
         _repair_history_entry_fields(entry, entry_index, report)
 
 
-def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | None = None) -> None:
+def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, report: RepairReport | None = None) -> None:
     """Normalize loose/legacy state payloads to a valid base shape in-place.
 
     ``report``, when supplied, collects every field this function silently
@@ -678,16 +679,17 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
     fields), then the container shape repairs guarantee the ``work_items``/
     ``scan_history`` collections the per-item and per-entry stages iterate.
     """
-    migrate_state_keys(state)
-    _seed_state_defaults_and_version(state)
-    _repair_declared_containers(state, report)
-    _repair_optional_collections(state, report)
-    _normalize_codebase_metrics(state, report)
-    _normalize_ignore_integrity(state, report)
-    _normalize_scan_metadata(state)
-    _normalize_work_items(state, report)
-    _normalize_scan_history(state, report)
-    state["scan_count"] = _as_non_negative_int(state.get("scan_count", 0), default=0)
+    view = cast(dict[str, Any], state)
+    migrate_state_keys(view)
+    _seed_state_defaults_and_version(view)
+    _repair_declared_containers(view, report)
+    _repair_optional_collections(view, report)
+    _normalize_codebase_metrics(view, report)
+    _normalize_ignore_integrity(view, report)
+    _normalize_scan_metadata(view)
+    _normalize_work_items(view, report)
+    _normalize_scan_history(view, report)
+    view["scan_count"] = _as_non_negative_int(view.get("scan_count", 0), default=0)
 
 
 def validate_work_item(issue_id: str, issue: object) -> list[str]:
@@ -799,8 +801,14 @@ def normalize_and_repair(state: StateModel | dict[str, Any]) -> RepairReport:
     return report
 
 
-def validate_state_invariants(state: StateModel) -> None:
-    """Raise ValueError when core state invariants are violated."""
+def validate_state_invariants(state: StatePayload | StateModel) -> None:
+    """Raise ValueError when core state invariants are violated.
+
+    Typed for the pre-cast payload because the isinstance checks are honest
+    only before normalization is trusted; post-load ``StateModel`` callers
+    validate the same runtime object through the second union arm (mypy does
+    not treat required-key models as subtypes of optional-key payloads).
+    """
     if not isinstance(state.get("work_items"), dict):
         raise ValueError("state.work_items must be a dict")
     if not isinstance(state.get("stats"), dict):

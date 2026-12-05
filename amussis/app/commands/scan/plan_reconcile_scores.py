@@ -43,7 +43,7 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
     if not preserve_score_sentinel:
         clear_score_communicated_sentinel(plan)
     clear_create_plan_sentinel(plan)
-    plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
+    plan["scan_count_at_plan_start"] = state["scan_count"]
     return True
 
 
@@ -73,7 +73,7 @@ def _refresh_plan_start_baseline(
         "objective": scores.objective,
         "verified": scores.verified,
     }
-    plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
+    plan["scan_count_at_plan_start"] = state["scan_count"]
     return True
 
 
@@ -120,7 +120,7 @@ def _mark_postflight_scan_completed_if_ready(
         return False
     return mark_postflight_scan_completed(
         plan,
-        scan_count=int(state.get("scan_count", 0) or 0),
+        scan_count=state["scan_count"],
     )
 
 
@@ -152,7 +152,7 @@ def _sync_postflight_scan_completion_and_log(
     """
     changed = _mark_postflight_scan_completed_if_ready(state, plan)
     if changed:
-        scan_count = int(state.get("scan_count", 0) or 0)
+        scan_count = state["scan_count"]
         append_log_entry(
             plan,
             "complete_postflight_scan",

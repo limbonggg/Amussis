@@ -79,7 +79,7 @@ def _is_issue_alive(state: StateModel, issue_id: str) -> bool:
 
 
 def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
-    entry = coerce_mapping(plan.get("skipped")).get(issue_id, {})
+    entry = coerce_mapping(plan["skipped"]).get(issue_id, {})
     return skip_kind_state_status(str(entry.get("kind", ""))) in {
         "false_positive", "wontfix",
     }
@@ -87,11 +87,11 @@ def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
 
 def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
     """Detach completed work without discarding its deliberate disposition."""
-    order = coerce_sequence(plan.get("queue_order"))
+    order = coerce_sequence(plan["queue_order"])
     if issue_id in order:
         order.remove(issue_id)
     prune_promoted_ids(plan, {issue_id})
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    for cluster in coerce_mapping(plan["clusters"]).values():
         ids = coerce_sequence(cluster.get("issue_ids"))
         if issue_id in ids:
             ids.remove(issue_id)
@@ -99,7 +99,7 @@ def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
             if isinstance(step, dict):
                 refs = coerce_sequence(step.get("issue_refs"))
                 step["issue_refs"] = [fid for fid in refs if fid != issue_id]
-    override = coerce_mapping(plan.get("overrides")).get(issue_id)
+    override = coerce_mapping(plan["overrides"]).get(issue_id)
     if override and override.get("cluster"):
         override["cluster"] = None
         override["updated_at"] = now
@@ -114,13 +114,13 @@ def _origin_cluster_of(plan: PlanModel, issue_id: str) -> str | None:
     membership and execution status through auto-cluster sync, and epic
     clusters through epic reconciliation.
     """
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     for name, cluster in clusters.items():
         if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
             continue
         if issue_id in coerce_sequence(cluster.get("issue_ids")):
             return name
-    override = coerce_mapping(plan.get("overrides")).get(issue_id)
+    override = coerce_mapping(plan["overrides"]).get(issue_id)
     if isinstance(override, dict):
         origin = override.get("cluster")
         if not isinstance(origin, str) or not origin:
@@ -173,14 +173,14 @@ def _supersede_id(
     plan["superseded"][issue_id] = entry
 
     _remove_action_references(plan, issue_id, now)
-    coerce_mapping(plan.get("skipped")).pop(issue_id, None)
+    coerce_mapping(plan["skipped"]).pop(issue_id, None)
 
     return True
 
 
 def _prune_old_superseded(plan: PlanModel, now_dt: datetime) -> list[str]:
     """Remove superseded entries older than TTL. Returns pruned IDs."""
-    superseded = coerce_mapping(plan.get("superseded"))
+    superseded = coerce_mapping(plan["superseded"])
     cutoff = now_dt - timedelta(days=SUPERSEDED_TTL_DAYS)
     to_prune: list[str] = []
 
@@ -197,19 +197,19 @@ def _prune_old_superseded(plan: PlanModel, now_dt: datetime) -> list[str]:
 
     for fid in to_prune:
         superseded.pop(fid, None)
-        coerce_mapping(plan.get("overrides")).pop(fid, None)
+        coerce_mapping(plan["overrides"]).pop(fid, None)
 
     return to_prune
 
 
 def _referenced_plan_issue_ids(plan: PlanModel) -> set[str]:
     referenced_ids: set[str] = set()
-    referenced_ids.update(coerce_sequence(plan.get("queue_order")))
-    referenced_ids.update(coerce_mapping(plan.get("skipped")).keys())
-    referenced_ids.update(coerce_mapping(plan.get("overrides")).keys())
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    referenced_ids.update(coerce_sequence(plan["queue_order"]))
+    referenced_ids.update(coerce_mapping(plan["skipped"]).keys())
+    referenced_ids.update(coerce_mapping(plan["overrides"]).keys())
+    for cluster in coerce_mapping(plan["clusters"]).values():
         referenced_ids.update(coerce_sequence(cluster.get("issue_ids")))
-    already_superseded = set(coerce_mapping(plan.get("superseded")).keys())
+    already_superseded = set(coerce_mapping(plan["superseded"]).keys())
     return {
         fid for fid in referenced_ids - already_superseded
         if not any(fid.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
@@ -224,7 +224,7 @@ def _prune_existing_superseded_references(
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
 ) -> None:
-    superseded = coerce_mapping(plan.get("superseded"))
+    superseded = coerce_mapping(plan["superseded"])
     for fid in list(superseded):
         if not _has_durable_skip(plan, fid):
             continue
@@ -237,30 +237,30 @@ def _prune_existing_superseded_references(
             superseded.pop(fid)
             result.changes += 1
     superseded_ids = {
-        fid for fid in coerce_mapping(plan.get("superseded"))
+        fid for fid in coerce_mapping(plan["superseded"])
         if isinstance(fid, str) and fid
     }
     if not superseded_ids:
         return
 
     changes = 0
-    order = coerce_sequence(plan.get("queue_order"))
+    order = coerce_sequence(plan["queue_order"])
     kept_order = [fid for fid in order if fid not in superseded_ids]
     if len(kept_order) != len(order):
         changes += len(order) - len(kept_order)
         order[:] = kept_order
 
-    skipped = coerce_mapping(plan.get("skipped"))
+    skipped = coerce_mapping(plan["skipped"])
     for fid in list(skipped):
         if fid in superseded_ids:
             skipped.pop(fid, None)
             changes += 1
 
-    promoted_before = len(coerce_sequence(plan.get("promoted_ids")))
+    promoted_before = len(coerce_sequence(plan["promoted_ids"]))
     prune_promoted_ids(plan, superseded_ids)
-    changes += max(0, promoted_before - len(coerce_sequence(plan.get("promoted_ids"))))
+    changes += max(0, promoted_before - len(coerce_sequence(plan["promoted_ids"])))
 
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    for cluster in coerce_mapping(plan["clusters"]).values():
         issue_ids = coerce_sequence(cluster.get("issue_ids"))
         kept_issue_ids = [fid for fid in issue_ids if fid not in superseded_ids]
         if len(kept_issue_ids) != len(issue_ids):
@@ -276,7 +276,7 @@ def _prune_existing_superseded_references(
                 step["issue_refs"] = kept_refs
 
     for fid in superseded_ids:
-        override = coerce_mapping(plan.get("overrides")).get(fid)
+        override = coerce_mapping(plan["overrides"]).get(fid)
         if override and override.get("cluster"):
             override["cluster"] = None
             changes += 1
@@ -311,9 +311,9 @@ def _supersede_dead_references(
 
 def _action_referenced_plan_issue_ids(plan: PlanModel) -> set[str]:
     referenced_ids: set[str] = set()
-    referenced_ids.update(coerce_sequence(plan.get("queue_order")))
-    referenced_ids.update(coerce_sequence(plan.get("promoted_ids")))
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    referenced_ids.update(coerce_sequence(plan["queue_order"]))
+    referenced_ids.update(coerce_sequence(plan["promoted_ids"]))
+    for cluster in coerce_mapping(plan["clusters"]).values():
         referenced_ids.update(coerce_sequence(cluster.get("issue_ids")))
     return {
         fid for fid in referenced_ids
@@ -352,7 +352,7 @@ def _complete_empty_manual_clusters(
     pre_sizes: dict[str, int],
     result: ReconcileResult,
 ) -> None:
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     for name, prev_size in pre_sizes.items():
         if prev_size == 0:
             continue
@@ -382,7 +382,7 @@ def _reconcile_active_clusters_by_item_status(
     result: ReconcileResult,
 ) -> None:
     """Mark active clusters as done when all their items are resolved."""
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for name, cluster in clusters.items():
         if not cluster_is_active(cluster):
@@ -424,10 +424,10 @@ def _restore_reappeared_superseded_ids(
     and re-attached to their original (non-epic) cluster; durable skips
     keep their deliberate disposition and are never restored here.
     """
-    superseded = coerce_mapping(plan.get("superseded"))
+    superseded = coerce_mapping(plan["superseded"])
     if not superseded:
         return
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     for fid in list(superseded):
         if _has_durable_skip(plan, fid):
@@ -466,7 +466,7 @@ def _reactivate_done_clusters_with_actionable_members(
     even if an inconsistent state still reports them as open. Auto-cluster
     execution status is owned by auto-cluster sync and left untouched.
     """
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     for name, cluster in clusters.items():
         if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
@@ -502,7 +502,7 @@ def _reconcile_epic_clusters(
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
 ) -> None:
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     epic_names_to_delete: list[str] = []
     for name, cluster in list(clusters.items()):
         if not name.startswith(EPIC_PREFIX):
@@ -535,10 +535,10 @@ def active_false_positive_skip_ids(plan: PlanModel) -> frozenset[str]:
     Only temporary skips expire via review_after. Explicit false-positive
     skips remain active until removed or superseded.
     """
-    superseded = coerce_mapping(plan.get("superseded"))
+    superseded = coerce_mapping(plan["superseded"])
     return frozenset(
         issue_id
-        for issue_id, entry in coerce_mapping(plan.get("skipped")).items()
+        for issue_id, entry in coerce_mapping(plan["skipped"]).items()
         if issue_id not in superseded
         and isinstance(entry, dict)
         and entry.get("kind") == "false_positive"
@@ -551,7 +551,7 @@ def _sync_skipped_issue_statuses(plan: PlanModel, state: StateModel) -> None:
     Ensures state is authoritative: temporary → deferred, triaged_out → triaged_out.
     Runs on every reconcile so existing data gets migrated on next scan.
     """
-    skipped = coerce_mapping(plan.get("skipped"))
+    skipped = coerce_mapping(plan["skipped"])
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     for fid, entry in skipped.items():
         issue = issues.get(fid)
@@ -572,7 +572,7 @@ def _purge_semantic_correction_uncommitted(
     """Drop system-invalidated findings from the pending commit ledger."""
 
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    uncommitted = coerce_sequence(plan.get("uncommitted_issues"))
+    uncommitted = coerce_sequence(plan["uncommitted_issues"])
     retained: list[str] = []
     removed = 0
     for issue_id in uncommitted:
@@ -629,7 +629,7 @@ def reconcile_plan_after_scan(
     )
     referenced_ids = _referenced_plan_issue_ids(plan)
 
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     pre_sizes: dict[str, int] = {
         name: len(coerce_sequence(cluster.get("issue_ids")))
         for name, cluster in clusters.items()

@@ -9,6 +9,7 @@ import logging
 import sys
 from pathlib import Path
 
+from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.queue_progress import (
     format_queue_headline,
     plan_aware_queue_breakdown,
@@ -147,7 +148,7 @@ def _cmd_plan_generate(args: argparse.Namespace) -> None:
     cmd_plan_output(args)
 
 
-def _plan_queue_line(state: dict, plan: dict) -> str:
+def _plan_queue_line(state: dict, plan: PlanModel) -> str:
     """Build the queue headline with a resilient fallback."""
     try:
         breakdown = plan_aware_queue_breakdown(
@@ -160,7 +161,7 @@ def _plan_queue_line(state: dict, plan: dict) -> str:
         return f"Queue: {ordered} items prioritized"
 
 
-def _skip_kind_counts(plan: dict) -> tuple[int, int, int, int]:
+def _skip_kind_counts(plan: PlanModel) -> tuple[int, int, int, int]:
     """Return total skipped plus temporary/permanent/false-positive counts."""
     skipped = coerce_mapping(plan.get("skipped"))
     total_skipped = len(skipped)
@@ -176,7 +177,7 @@ def _skip_kind_counts(plan: dict) -> tuple[int, int, int, int]:
     )
 
 
-def _print_cluster_summary(plan: dict, *, active: str | None) -> None:
+def _print_cluster_summary(plan: PlanModel, *, active: str | None) -> None:
     """Print cluster counts and focused cluster details."""
     clusters = coerce_mapping(plan.get("clusters"))
     print(f"  Clusters:         {len(clusters)}")
@@ -190,7 +191,7 @@ def _print_cluster_summary(plan: dict, *, active: str | None) -> None:
         print(f"    {name}: {member_count} items{desc_str}{marker}")
 
 
-def _print_commit_tracking(plan: dict) -> None:
+def _print_commit_tracking(plan: PlanModel) -> None:
     """Print commit-tracking summary when enabled and populated."""
     cfg = load_config()
     if not cfg.get("commit_tracking_enabled", True):

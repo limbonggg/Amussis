@@ -7,7 +7,12 @@ subjective dimension items, and subjective score lookups.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from amussis.engine.plan_state import PlanModel
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 from amussis.base.coercions import (
     coerce_count,
@@ -26,7 +31,6 @@ from amussis.engine._plan.refresh_lifecycle import (
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.issue_semantics import is_review_work_item
-from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
@@ -113,7 +117,7 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
     return scores
 
 
-def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
+def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQueueItem]:
     """Build synthetic work items for each ``triage::*`` stage ID in the queue.
 
     Returns an empty list when no triage stages are pending.
@@ -194,7 +198,7 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
 
 def _suppressed_same_cycle_refresh(
     *,
-    state: dict,
+    state: StateModel,
     dimension_key: str,
     stale: bool,
     current_phase: str | None,
@@ -276,11 +280,11 @@ def _needs_subjective_review(
 
 
 def build_subjective_items(
-    state: dict,
+    state: StateModel,
     issues: dict,
     *,
     threshold: float = 100.0,
-    plan: dict | None = None,
+    plan: PlanModel | None = None,
 ) -> list[WorkQueueItem]:
     """Create synthetic subjective work items."""
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}

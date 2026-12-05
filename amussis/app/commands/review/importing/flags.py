@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from amussis.state_io import StateModel
 from amussis.state_io import utc_now
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
@@ -61,19 +62,19 @@ def imported_assessment_keys(issues_data: NormalizedReviewImportPayload) -> set[
 
 
 def mark_manual_override_assessments_provisional(
-    state: dict,
+    state: StateModel,
     *,
     assessment_keys: set[str],
 ) -> int:
     """Mark imported manual override assessments as provisional until next scan."""
     if not assessment_keys:
         return 0
-    store = state.get("subjective_assessments")
+    store = state["subjective_assessments"]
     if not isinstance(store, dict):
         return 0
 
     now = utc_now()
-    expires_scan = int(state.get("scan_count", 0) or 0) + 1
+    expires_scan = state["scan_count"] + 1
     marked = 0
     for key in sorted(assessment_keys):
         payload = store.get(key)
@@ -89,14 +90,14 @@ def mark_manual_override_assessments_provisional(
 
 
 def clear_provisional_override_flags(
-    state: dict,
+    state: StateModel,
     *,
     assessment_keys: set[str],
 ) -> int:
     """Clear provisional override flags when trusted assessments replace them."""
     if not assessment_keys:
         return 0
-    store = state.get("subjective_assessments")
+    store = state["subjective_assessments"]
     if not isinstance(store, dict):
         return 0
 

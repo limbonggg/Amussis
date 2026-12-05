@@ -56,7 +56,7 @@ class ReviewImportSyncResult:
 
 def _has_triage_baseline(plan: PlanModel) -> bool:
     """Return True when triage has recorded at least one baseline issue ID."""
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    meta = coerce_mapping(plan["epic_triage_meta"])
     triaged_ids = meta.get("triaged_ids", [])
     return bool(triaged_ids)
 
@@ -85,7 +85,7 @@ def _review_issue_ids_for_import_sync(
         if open_review_ids is not None
         else compute_open_issue_ids(state)
     )
-    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
+    skipped_ids = set(coerce_mapping(plan["skipped"]).keys())
     return current_ids - protected_review_issue_ids(plan) - skipped_ids
 
 
@@ -117,7 +117,7 @@ def _prune_stale_triage_meta(
     stale_ids: set[str],
 ) -> None:
     """Drop stale review IDs from triage recovery metadata."""
-    meta = plan.get("epic_triage_meta")
+    meta = plan["epic_triage_meta"]
     if not isinstance(meta, dict) or not stale_ids:
         return
 
@@ -174,16 +174,16 @@ def _prune_stale_review_ids_from_plan(
     prune_promoted_ids(plan, stale_set)
     _prune_stale_triage_meta(plan, stale_ids=stale_set)
 
-    deferred = plan.get("deferred")
+    deferred = plan["deferred"]
     if isinstance(deferred, list):
         plan["deferred"] = [issue_id for issue_id in deferred if issue_id not in stale_set]
 
-    skipped = plan.get("skipped")
+    skipped = plan["skipped"]
     if isinstance(skipped, dict):
         for issue_id in stale_set:
             skipped.pop(issue_id, None)
 
-    for cluster in coerce_mapping(plan.get("clusters")).values():
+    for cluster in coerce_mapping(plan["clusters"]).values():
         issue_ids = cluster.get("issue_ids")
         if not isinstance(issue_ids, list):
             continue
@@ -235,7 +235,7 @@ def sync_plan_after_review_import(
         return None
 
     order: list[str] = plan["queue_order"]
-    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
+    skipped_ids = set(coerce_mapping(plan["skipped"]).keys())
     existing = set(order)
     added: list[str] = []
     for issue_id in sorted(queue_ids):

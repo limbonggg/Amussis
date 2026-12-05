@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
 from amussis.base.coercions import coerce_mapping
@@ -144,7 +145,7 @@ def _strategy_valid_or_error(
 
 
 def _completion_clusters_valid(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None = None,
     *,
     emit: Callable[[DecisionMessage], None],
@@ -192,7 +193,7 @@ def _find_all_trivial_clusters(clusters: dict) -> list[str]:
 
 
 def evaluate_completion_readiness(
-    plan: dict,
+    plan: PlanModel,
     state: dict | None,
     *,
     require_confirmed_stages: bool = False,
@@ -218,7 +219,7 @@ def evaluate_completion_readiness(
     manual_clusters = scoped_manual_clusters_with_issues(plan, state)
     if not manual_clusters:
         any_clusters = [
-            name for name, cluster in coerce_mapping(plan.get("clusters")).items()
+            name for name, cluster in coerce_mapping(plan["clusters"]).items()
             if cluster_issue_ids(cluster)
         ]
         if not any_clusters:
@@ -440,11 +441,11 @@ def _confirm_strategy_valid(
 
 def _confirmed_text_or_error(
     *,
-    plan: dict,
+    plan: PlanModel,
     state: dict,
     confirmed: str | None,
     emit: Callable[[DecisionMessage], None],
-    show_plan_summary_fn: Callable[[dict, dict], None],
+    show_plan_summary_fn: Callable[[PlanModel, dict], None],
     min_attestation_len: int,
 ) -> str | None:
     if confirmed and len(confirmed.strip()) >= min_attestation_len:
@@ -486,8 +487,8 @@ def _note_cites_new_issues_or_error(
     return False
 
 
-def _manual_cluster_names(plan: dict) -> list[str]:
-    return [name for name, cluster in coerce_mapping(plan.get("clusters")).items() if not cluster.get("auto")]
+def _manual_cluster_names(plan: PlanModel) -> list[str]:
+    return [name for name, cluster in coerce_mapping(plan["clusters"]).items() if not cluster.get("auto")]
 
 
 def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
@@ -503,7 +504,7 @@ def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | 
 
 def _auto_confirm_stage_for_complete(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
     stage: str,
     attestation: str | None,
@@ -533,7 +534,7 @@ def _auto_confirm_stage_for_complete(
 
 def _require_enrich_stage_for_complete(
     *,
-    plan: dict,
+    plan: PlanModel,
     meta: dict,
     stages: dict,
     underspec: list[tuple[str, int, int]] | None = None,
@@ -588,7 +589,7 @@ def _require_enrich_stage_for_complete(
 
 def _auto_confirm_enrich_for_complete(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
     attestation: str | None,
     save_plan_fn=None,
@@ -631,7 +632,7 @@ def _auto_confirm_enrich_for_complete(
 
 def _require_sense_check_stage_for_complete(
     *,
-    plan: dict,
+    plan: PlanModel,
     meta: dict,
     stages: dict,
     emit: Callable[[DecisionMessage], None],
@@ -654,7 +655,7 @@ def _require_sense_check_stage_for_complete(
 
 def _require_organize_stage_for_complete(
     *,
-    plan: dict,
+    plan: PlanModel,
     meta: dict,
     stages: dict,
     emit: Callable[[DecisionMessage], None],

@@ -192,7 +192,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     """Gather all data needed for the triage LLM prompt."""
     ensure_plan_defaults(plan)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    meta = coerce_mapping(plan["epic_triage_meta"])
     protected_ids = protected_review_issue_ids(plan)
     epics = {
         name: {
@@ -216,7 +216,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         }
         for name, cluster in (
             (name, value)
-            for name, value in coerce_mapping(plan.get("clusters")).items()
+            for name, value in coerce_mapping(plan["clusters"]).items()
             if isinstance(value, dict)
         )
         if cluster.get("auto") and not name.startswith(EPIC_PREFIX)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.cluster_semantics import cluster_is_active
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
@@ -61,7 +62,7 @@ class LedgerMismatch:
         return self.actual.describe(self.intended)
 
 
-def _build_actual_disposition_index(plan: dict) -> dict[str, ActualDisposition]:
+def _build_actual_disposition_index(plan: PlanModel) -> dict[str, ActualDisposition]:
     """Build a lookup from issue ID to its actual disposition in plan state."""
     index: dict[str, ActualDisposition] = {}
 
@@ -94,7 +95,7 @@ def _disposition_matches(intended: ReflectDisposition, actual: ActualDisposition
 
 def validate_organize_against_dispositions(
     *,
-    plan: dict,
+    plan: PlanModel,
 ) -> list[LedgerMismatch]:
     """Check that plan mutations match the unified issue_dispositions map.
 
@@ -137,7 +138,7 @@ def validate_organize_against_dispositions(
 
 def validate_organize_against_reflect_ledger(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
 ) -> list[LedgerMismatch]:
     """Check that plan mutations match the reflect disposition ledger."""
@@ -158,7 +159,7 @@ def validate_organize_against_reflect_ledger(
 
 def validate_backlog_promotions_executed(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
 ) -> list[str]:
     """Warn when reflect requested backlog promotions that organize didn't execute.
@@ -176,7 +177,7 @@ def validate_backlog_promotions_executed(
         return []
 
     clusters = coerce_mapping(plan.get("clusters"))
-    queue_order = plan.get("queue_order")
+    queue_order = plan["queue_order"]
     queued_ids = {
         issue_id
         for issue_id in queue_order

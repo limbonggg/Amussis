@@ -13,6 +13,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.schema import (
     executable_objective_ids as _executable_objective_ids,
 )
@@ -83,7 +84,7 @@ def compute_subjective_visibility(
     *,
     target_strict: float = DEFAULT_TARGET_STRICT_SCORE,
     scan_path: ScanPathOption = _SCAN_PATH_FROM_STATE,
-    plan: dict | None = None,
+    plan: PlanModel | None = None,
 ) -> SubjectiveVisibility:
     """Build the policy snapshot from current state.
 
@@ -108,7 +109,7 @@ def compute_subjective_visibility(
     )
 
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
+    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys()) if plan is not None else set()
     forced_ids = live_planned_queue_ids(plan)
 
     objective_issue_ids = [

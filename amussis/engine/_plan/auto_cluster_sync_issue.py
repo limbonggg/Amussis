@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.cluster_semantics import (
@@ -99,7 +100,7 @@ def _group_clusterable_issues(
 
 
 def _sync_user_modified_cluster_members(
-    plan: dict,
+    plan: PlanModel,
     *,
     clusters: dict,
     existing_name: str,
@@ -115,7 +116,7 @@ def _sync_user_modified_cluster_members(
         cluster["issue_ids"].extend(new_ids)
         cluster["updated_at"] = now
         changes = 1
-    overrides = coerce_mapping(plan.get("overrides"))
+    overrides = coerce_mapping(plan["overrides"])
     for fid in member_ids:
         if fid not in overrides:
             overrides[fid] = {"issue_id": fid, "created_at": now}
@@ -125,7 +126,7 @@ def _sync_user_modified_cluster_members(
 
 
 def _sync_auto_cluster(
-    plan: dict,
+    plan: PlanModel,
     clusters: dict,
     existing_by_key: dict[str, str],
     *,
@@ -194,7 +195,7 @@ def _sync_auto_cluster(
         changes = 1
         created = True
 
-    overrides = coerce_mapping(plan.get("overrides"))
+    overrides = coerce_mapping(plan["overrides"])
     current_name = existing_by_key.get(cluster_key, cluster_name)
     for fid in member_ids:
         if fid not in overrides:
@@ -211,7 +212,7 @@ def _sync_auto_cluster(
 
 
 def sync_issue_clusters(
-    plan: dict,
+    plan: PlanModel,
     issues: dict,
     clusters: dict,
     existing_by_key: dict[str, str],

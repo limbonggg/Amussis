@@ -32,7 +32,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exception_sets import EXIT_BLOCKED
 from amussis.base.output.emit import emit_warning
-from amussis.base.subjective_dimensions_metadata import (
+from amussis.engine.contracts.review_dimensions.metadata import (
     resettable_default_dimensions,
 )
 from amussis.state_compat import path_scoped_issues
@@ -127,7 +127,7 @@ def _state_subjective_assessments(
     state: StateModel,
 ) -> dict[str, object]:
     """Return normalized subjective assessment store from state."""
-    assessments = state.get("subjective_assessments")
+    assessments = state["subjective_assessments"]
     if isinstance(assessments, dict):
         return assessments
     raise ScanStateContractError(
@@ -241,7 +241,7 @@ def _persist_detector_cache(runtime: ScanRuntime) -> None:
 
 def _state_issues(state: StateModel) -> dict[str, dict[str, Any]]:
     """Return normalized issue map from state."""
-    issues = state.get("work_items")
+    issues = state["work_items"]
     if isinstance(issues, dict):
         return issues
     raise ScanStateContractError(
@@ -355,7 +355,7 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     would be half-recognised.
     """
     assessments = _state_subjective_assessments(state)
-    current_scan_index = int(state.get("scan_count", 0) or 0) + 1
+    current_scan_index = state["scan_count"] + 1
     expired: list[str] = []
     for key in sorted(assessments):
         payload = assessments.get(key)
@@ -435,7 +435,7 @@ def merge_scan_results(
         _persist_scan_coverage(runtime.state, runtime.lang)
         unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
 
-        runtime.prev_last_scan = str(runtime.state.get("last_scan", "") or "") or None
+        runtime.prev_last_scan = runtime.state["last_scan"]
 
         runtime.expired_provisional_keys = _expire_provisional_overrides(
             runtime.state,

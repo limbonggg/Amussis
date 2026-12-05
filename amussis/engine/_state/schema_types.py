@@ -82,7 +82,61 @@ class ScoringIntegrity(TypedDict, total=False):
     reason: str
 
 
+class StatePayload(TypedDict, total=False):
+    """Pre-normalization state document.
+
+    Parsed JSON may omit any key; ``ensure_state_defaults`` seeds the keys
+    ``empty_state`` guarantees before the payload becomes a ``StateModel``.
+    """
+
+    version: int
+    created: str
+    last_scan: str | None
+    scan_count: int
+    overall_score: float
+    objective_score: float
+    strict_score: float
+    verified_strict_score: float
+    stats: StateStats
+    work_items: dict[str, WorkItem]
+    issues: dict[str, WorkItem]
+    dimension_scores: dict[str, DimensionScore]
+    scan_path: str | None
+    tool_hash: str
+    tool_version: str
+    scan_completeness: dict[str, str]
+    potentials: dict[str, dict[str, int]]
+    codebase_metrics: dict[str, dict[str, Any]]
+    scan_coverage: dict[str, ScanCoverageRecord]
+    score_confidence: ScoreConfidenceModel
+    scoring_integrity: ScoringIntegrity
+    scan_history: list[ScanHistoryEntry]
+    lang_capabilities: dict[str, LangCapability]
+    zone_distribution: dict[str, int]
+    review_cache: ReviewCacheModel
+    reminder_history: dict[str, int]
+    ignore_integrity: IgnoreIntegrityModel
+    config: dict[str, Any]
+    lang: str
+    subjective_integrity: SubjectiveIntegrity
+    subjective_assessments: dict[str, SubjectiveAssessment]
+    assessment_import_audit: list[AssessmentImportAuditEntry]
+    attestation_log: list[AttestationLogEntry]
+    concern_dismissals: dict[str, ConcernDismissal]
+    dimension_contexts: dict[str, DimensionContext]
+    _plan_start_scores_for_reveal: dict[str, Any]
+    scan_metadata: ScanMetadataModel
+    _forward_incompatible: bool
+
+
 class StateModel(TypedDict, total=False):
+    """Post-load state document: keys ``empty_state`` seeds are Required.
+
+    Standalone rather than a ``StatePayload`` subclass for the same reason as
+    ``PlanModel``: mypy forbids redeclaring an inherited optional key as
+    Required, and models are not structural subtypes of the payload.
+    """
+
     version: Required[int]
     created: Required[str]
     last_scan: Required[str | None]
@@ -163,5 +217,6 @@ __all__ = [
     "ScanMetadataModel",
     "ScoringIntegrity",
     "StateModel",
+    "StatePayload",
     "ScanDiff",
 ]

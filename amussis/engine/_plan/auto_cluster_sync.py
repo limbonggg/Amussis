@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.sync.context import (
@@ -67,7 +68,7 @@ def _subjective_state_sets(
     return stale_ids, under_target_ids, unscored_ids
 
 
-def _skipped_subjective_ids(plan: dict) -> set[str]:
+def _skipped_subjective_ids(plan: PlanModel) -> set[str]:
     """Return skipped subjective IDs so auto-clusters don't re-queue them."""
     skipped = coerce_mapping(plan.get("skipped"))
     return {
@@ -87,7 +88,7 @@ def _subjective_action(issue_ids: list[str]) -> str:
 
 def _sync_subjective_cluster(
     *,
-    plan: dict,
+    plan: PlanModel,
     clusters: dict,
     existing_by_key: dict[str, str],
     active_auto_keys: set[str],
@@ -192,7 +193,7 @@ def _subjective_cluster_specs(
 
 
 def sync_subjective_clusters(
-    plan: dict,
+    plan: PlanModel,
     state: StateModel,
     issues: dict,
     clusters: dict,
@@ -210,7 +211,7 @@ def sync_subjective_clusters(
     """
     changes = 0
     skipped_subjective_ids = _skipped_subjective_ids(plan)
-    order = coerce_sequence(plan.get("queue_order"))
+    order = coerce_sequence(plan["queue_order"])
 
     stale_state_ids, under_target_ids, unscored_state_ids = _subjective_state_sets(
         state, policy=policy, target_strict=target_strict

@@ -18,6 +18,8 @@ from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.state_compat import objective_backlog_count, scan_path_of
 from amussis.state_io import work_items_of
+from amussis.engine.plan_state import PlanModel
+from amussis.state_io import StateModel
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.helpers import is_subjective_queue_item
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
     from amussis.engine._work_queue.context import QueueContext
 
 
-def plan_ordered_in_queue(items, plan: dict) -> int:
+def plan_ordered_in_queue(items, plan: PlanModel) -> int:
     """Count queue entries the plan orders, in **queue** units.
 
     The headline reads ``Queue: N items (M planned)``, so ``M > N`` is a
@@ -174,8 +176,8 @@ def score_display_mode(
 
 
 def plan_aware_queue_breakdown(
-    state: dict,
-    plan: dict | None = None,
+    state: StateModel,
+    plan: PlanModel | None = None,
     *,
     context: QueueContext | None = None,
     focus: str | None = None,
@@ -298,6 +300,7 @@ def plan_aware_queue_breakdown(
         focus_queue_total=focus_queue_total,
         focus_ephemeral=(
             focus_cluster is not None
+            and effective_plan is not None
             and focus_cluster != effective_plan.get("active_cluster")
         ),
         focus_plan_ordered=focus_plan_ordered,
@@ -338,7 +341,7 @@ def _snapshot_item_ids(snapshot: object) -> set[str] | None:
     return item_ids
 
 
-def get_plan_start_strict(plan: dict | None) -> float | None:
+def get_plan_start_strict(plan: PlanModel | None) -> float | None:
     """Extract the frozen plan-start strict score, or None if unset.
 
     ``plan_start_scores`` is persisted input: a hand-edited plan.json, a corrupt
@@ -417,9 +420,9 @@ def print_objective_drained_banner(
 
 
 def print_execution_or_reveal(
-    state: dict,
+    state: StateModel,
     prev,
-    plan: dict | None,
+    plan: PlanModel | None,
 ) -> None:
     """Context-aware score display using :func:`score_display_mode`."""
     frozen_strict = get_plan_start_strict(plan)
@@ -448,7 +451,7 @@ def print_execution_or_reveal(
         print_objective_drained_banner(frozen_strict, breakdown.queue_total, breakdown)
 
 
-def show_score_with_plan_context(state: dict, prev) -> None:
+def show_score_with_plan_context(state: StateModel, prev) -> None:
     """Load plan (best-effort) and show frozen or live score context.
 
     Encapsulates the common load_plan + PLAN_LOAD_EXCEPTIONS + reveal

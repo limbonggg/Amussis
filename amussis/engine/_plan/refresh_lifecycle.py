@@ -36,6 +36,7 @@ non-``execute`` display phases back to the persisted ``"plan"`` mode.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_semantics import cluster_is_active
@@ -54,15 +55,20 @@ from amussis.engine._plan.lifecycle.phase import user_facing_mode
 from amussis.engine._plan.lifecycle.signals import LifecycleSignals
 from amussis.engine._plan.schema import (
     PlanModel,
+    RefreshState,
     ensure_plan_defaults,
     live_planned_queue_ids,
 )
 from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
 from amussis.engine._state.schema import StateModel, work_items_of
 
-_POSTFLIGHT_SCAN_KEY = "postflight_scan_completed_at_scan_count"
-_SUBJECTIVE_REVIEW_KEY = "subjective_review_completed_at_scan_count"
-_LIFECYCLE_PHASE_KEY = "lifecycle_phase"
+_POSTFLIGHT_SCAN_KEY: Literal["postflight_scan_completed_at_scan_count"] = (
+    "postflight_scan_completed_at_scan_count"
+)
+_SUBJECTIVE_REVIEW_KEY: Literal["subjective_review_completed_at_scan_count"] = (
+    "subjective_review_completed_at_scan_count"
+)
+_LIFECYCLE_PHASE_KEY: Literal["lifecycle_phase"] = "lifecycle_phase"
 
 
 _VALID_PHASES = frozenset({"plan", "execute"})
@@ -81,13 +87,17 @@ _LEGACY_PHASE_TO_MODE: dict[str, str] = {
 }
 
 
-def _refresh_state(plan: PlanModel) -> dict[str, object]:
+def _raw_refresh_state(plan: PlanModel) -> object:
+    return cast(dict[str, Any], plan).get("refresh_state")
+
+
+def _refresh_state(plan: PlanModel) -> RefreshState:
     ensure_plan_defaults(plan)
-    refresh_state = plan.get("refresh_state")
+    refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):
-        refresh_state = {}
+        refresh_state = cast(RefreshState, {})
         plan["refresh_state"] = refresh_state
-    return refresh_state
+    return cast(RefreshState, refresh_state)
 
 
 def _is_real_queue_issue(issue_id: str) -> bool:
@@ -123,7 +133,7 @@ def _touches_objective_issue(
 
 def migrate_legacy_phase(plan: PlanModel) -> bool:
     """Normalize legacy persisted lifecycle values in-place once per load."""
-    refresh_state = plan.get("refresh_state")
+    refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):
         return False
 
@@ -137,8 +147,8 @@ def migrate_legacy_phase(plan: PlanModel) -> bool:
     if migrated is None:
         return False
 
-    if migrated == "plan" and plan.get("plan_start_scores"):
-        queue_order = coerce_sequence(plan.get("queue_order"))
+    if migrated == "plan" and plan["plan_start_scores"]:
+        queue_order = coerce_sequence(plan["queue_order"])
         has_plan_work = any(
             isinstance(item_id, str)
             and (item_id.startswith("workflow::") or item_id.startswith("triage::"))
@@ -158,10 +168,9 @@ def current_lifecycle_phase(plan: PlanModel) -> str:
     plan-load time.
     """
     refresh_state = plan.get("refresh_state")
-    if isinstance(refresh_state, dict):
-        phase = refresh_state.get(_LIFECYCLE_PHASE_KEY)
-        if isinstance(phase, str) and phase in _VALID_PHASES:
-            return phase
+    phase = refresh_state.get(_LIFECYCLE_PHASE_KEY) if isinstance(refresh_state, dict) else None
+    if isinstance(phase, str) and phase in _VALID_PHASES:
+        return phase
     if postflight_scan_pending(plan):
         return "plan"
     if plan.get("plan_start_scores"):
@@ -173,13 +182,13 @@ def has_live_triaged_execution_board(plan: PlanModel, state: StateModel) -> bool
     """Return whether completed triage owns a live active review packet."""
     from amussis.engine._plan.policy.stale import open_review_ids
 
-    meta = plan.get("epic_triage_meta")
+    meta = plan["epic_triage_meta"]
     if not isinstance(meta, dict) or not meta.get("last_completed_at"):
         return False
     if meta.get("triage_stages"):
         return False
 
-    queue_order = coerce_sequence(plan.get("queue_order"))
+    queue_order = coerce_sequence(plan["queue_order"])
     if any(
         isinstance(issue_id, str) and issue_id.startswith("triage::")
         for issue_id in queue_order
@@ -198,7 +207,7 @@ def has_live_triaged_execution_board(plan: PlanModel, state: StateModel) -> bool
     if not live_ids:
         return False
 
-    clusters = coerce_mapping(plan.get("clusters"))
+    clusters = coerce_mapping(plan["clusters"])
     for cluster in clusters.values():
         if not isinstance(cluster, dict) or not cluster_is_active(cluster):
             continue
@@ -261,7 +270,7 @@ def _set_lifecycle_phase(plan: PlanModel, phase: str) -> bool:
 
 def postflight_scan_pending(plan: PlanModel) -> bool:
     """Return True when the current empty-queue boundary still needs a scan."""
-    refresh_state = plan.get("refresh_state")
+    refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):
         return True
     return not isinstance(refresh_state.get(_POSTFLIGHT_SCAN_KEY), int)
@@ -290,13 +299,13 @@ def subjective_review_completed_for_scan(
     scan_count: int | None,
 ) -> bool:
     """Return True when postflight subjective review finished for *scan_count*."""
-    refresh_state = plan.get("refresh_state")
-    if not isinstance(refresh_state, dict):
-        return False
     try:
         normalized_scan_count = int(scan_count or 0)
     except (TypeError, ValueError):
         normalized_scan_count = 0
+    refresh_state = _raw_refresh_state(plan)
+    if not isinstance(refresh_state, dict):
+        return False
     return refresh_state.get(_SUBJECTIVE_REVIEW_KEY) == normalized_scan_count
 
 
@@ -324,7 +333,7 @@ def carry_forward_subjective_review(
     new_scan_count: int | None,
 ) -> bool:
     """Promote the review marker only when it belongs to the replaced cycle."""
-    refresh_state = plan.get("refresh_state")
+    refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):
         return False
     if _SUBJECTIVE_REVIEW_KEY not in refresh_state:

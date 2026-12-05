@@ -8,6 +8,7 @@ not a skip, resolution, or disposition.
 from __future__ import annotations
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
+from typing import cast
 
 from amussis.engine._plan.skip_policy import SYSTEM_SKIP_KINDS
 
@@ -179,7 +180,7 @@ def require_protected_review_issue_ids(
 
 
 def clear_protected_triage_artifacts(
-    plan: MutableMapping[str, object],
+    plan: Mapping[str, object],
     state: MutableMapping[str, object] | None = None,
 ) -> None:
     """Remove automated plan artifacts for protected review IDs.
@@ -193,6 +194,7 @@ def clear_protected_triage_artifacts(
     visible to ``next``.  Manual cluster membership is retained, but automated
     cluster membership and all queue/override references are removed.
     """
+    plan = cast(MutableMapping[str, object], plan)
     protected_ids = protected_review_issue_ids(plan)
     if not protected_ids:
         return
