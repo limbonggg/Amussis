@@ -16,7 +16,7 @@ from amussis.engine._scoring.attribution import (
     compute_score_attribution,
     scoring_item_snapshot,
 )
-from amussis.engine._state import _recompute_stats
+from amussis.engine._state import recompute_stats
 from amussis.engine._state.issue_semantics import ensure_work_item_semantics
 from amussis.engine._state.merge_history import (
     _append_scan_history,
@@ -32,6 +32,7 @@ from amussis.engine._state.merge_issues import (
     upsert_issues,
     verify_disappeared,
 )
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import (
     ScanDiff,
     StateModel,
@@ -47,7 +48,7 @@ def _latest_trusted_assessment_import_timestamp(state: StateModel) -> str:
     for raw_entry in reversed(state.get("assessment_import_audit", []) or []):
         if not isinstance(raw_entry, dict):
             continue
-        if raw_entry.get("mode") not in {"trusted_internal", "attested_external"}:
+        if raw_entry.get("mode") not in TRUSTED_ASSESSMENT_MODES:
             continue
         timestamp = str(raw_entry.get("timestamp", "")).strip()
         if timestamp:
@@ -76,7 +77,7 @@ def _preserve_fresh_assessment_on_reconcile(
                 continue
             scan_count = entry.get("reconciled_scan_count")
             return (
-                entry.get("mode") in {"trusted_internal", "attested_external"}
+                entry.get("mode") in TRUSTED_ASSESSMENT_MODES
                 and isinstance(scan_count, int)
                 and not isinstance(scan_count, bool)
                 and (state or {}).get("scan_count") == scan_count + 1
@@ -309,7 +310,7 @@ def merge_scan(
             previous_last_scan=previous_last_scan,
         )
 
-    _recompute_stats(
+    recompute_stats(
         state,
         scan_path=resolved_options.scan_path,
         subjective_integrity_target=resolved_options.subjective_integrity_target,

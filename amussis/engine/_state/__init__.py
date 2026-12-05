@@ -15,18 +15,14 @@ from __future__ import annotations
 from amussis.engine._state.schema import StateModel
 
 
-def _recompute_stats(
 def recompute_stats(
     state: StateModel,
     scan_path: str | None = None,
     *,
     subjective_integrity_target: float | None = None,
 ) -> None:
-    """Shared wrapper to avoid import-time cycles during state bootstrapping."""
-    from amussis.engine._scoring.state_integration import recompute_stats
     """Recompute derived scores for *state* in place.
 
-    recompute_stats(
     The scoring implementation lives in ``engine._scoring.state_integration``;
     importing it at module scope would close the state/scoring import cycle, so
     every state module shares this deferred-import seam.
