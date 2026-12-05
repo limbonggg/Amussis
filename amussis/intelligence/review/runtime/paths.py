@@ -67,9 +67,9 @@ def blind_packet_path(
     filename was the clobber: two concurrent ``review --prepare`` runs wrote
     the same file, the second overwrote the first, and the first reviewer's
     honest submission then failed provenance as a hash mismatch.  Nobody is
-    meant to guess the name — take the path
-    from ``query.json["blind_packet_path"]`` or the printed
-    ``Blind packet: <path>`` line.
+    meant to guess the name — take the path from the printed
+    ``Blind packet: <path>`` line.  Never send a reviewer to query.json for
+    it: that artifact carries the score anchors the blind packet strips.
     """
     token = validate_path_token(stamp, label="blind packet stamp")
     packet_dir = review_packet_dir(project_root_override=project_root_override)

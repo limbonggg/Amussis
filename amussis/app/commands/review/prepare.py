@@ -16,6 +16,7 @@ from amussis.intelligence.review.packet.build import (
     build_import_next_command,
     resolve_review_packet_context,
 )
+from amussis.intelligence.review.blind_packet import blind_workflow
 from .packet.build import run_identity, write_review_packet_snapshot
 from .runtime.setup import setup_lang_concrete
 from amussis.intelligence.review.runtime.paths import (
@@ -218,7 +219,7 @@ def _print_prepare_summary(
         )
     )
     print(colorize("\n  Workflow:", "bold"))
-    for step_i, step in enumerate(data.get("workflow", []), 1):
+    for step_i, step in enumerate(blind_workflow(data.get("workflow", [])), 1):
         print(colorize(f"    {step_i}. {step}", "dim"))
     n_batches = len(data.get("investigation_batches", []))
     print(
@@ -229,7 +230,7 @@ def _print_prepare_summary(
     )
     print(
         colorize(
-            f"  1. Review each investigation batch in query.json ({n_batches} batch(es))",
+            f"  1. Review each investigation batch in this blind packet ({n_batches} batch(es))",
             "dim",
         )
     )
@@ -259,7 +260,7 @@ def _print_prepare_summary(
     )
     print(
         colorize(
-            "\n  → query.json updated. Batches are pre-defined — do NOT regroup dimensions yourself.",
+            "\n  → Blind packet written. Batches are pre-defined — do NOT regroup dimensions yourself.",
             "cyan",
         )
     )

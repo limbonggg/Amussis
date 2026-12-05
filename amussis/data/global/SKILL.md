@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 23 -->
+<!-- amussis-skill-version: 24 -->
 
 # Amussis
 
@@ -44,8 +44,9 @@ After scanning, **always run `amussis next`** — it tells you exactly what to d
 
 The scan will tell you if subjective dimensions need review. Follow its instructions. To trigger a review manually:
 ```bash
-amussis review --prepare                # writes query.json + a blind packet
-# review every investigation batch in query.json (parallel batches are fine),
+amussis review --prepare                # writes a blind packet (score anchors stripped)
+# review every investigation batch in the blind packet it prints — never query.json,
+# which carries the score anchors the blind packet removes (parallel batches are fine),
 # write ALL findings to issues.json, then:
 amussis review --import issues.json --scan-after-import
 ```
@@ -154,7 +155,7 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 
 The review flow is deterministic; the reviewing agent is yours to choose:
 
-- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in `query.json`; write ALL findings to one `issues.json` in the documented format.
+- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
 - **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that reset on the next scan. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.

@@ -1,6 +1,7 @@
 """Blind-review packet construction shared by app runners and intelligence.
 
-Pure transform only: deep-copy the packet, drop score-anchoring keys, and
+Pure transform only: deep-copy the packet, drop score-anchoring keys,
+redirect workflow steps that point at the score-carrying query artifact, and
 sanitize config hints. Lives beside the packet core so the coordinator
 hashes the exact bytes reviewers see without an app-layer import.
 """
@@ -29,12 +30,43 @@ _BLIND_CONFIG_SCORE_HINT_KEYS = {
     "verified_strict_score",
 }
 
+_BLIND_PACKET_REFERENCE = "this blind packet"
+
+
+def blind_workflow(workflow: list[Any]) -> list[Any]:
+    """Return *workflow* with query-artifact pointers redirected to this packet.
+
+    The full packet's step 1 sends the reviewer to ``.amussis/query.json``
+    for context, excerpts, and investigation batches. The blind copy strips
+    the score anchors from that artifact but keeps the packet data itself, so
+    a step that still names query.json would send the reviewer straight back
+    to the anchors the blind copy exists to hide. The replacement refers to
+    the blind packet, which carries the same sections; every other step
+    passes through unchanged.
+    """
+    redirected: list[Any] = []
+    for step in workflow:
+        if isinstance(step, str):
+            redirected.append(
+                step.replace(".amussis/query.json", _BLIND_PACKET_REFERENCE).replace(
+                    "query.json", _BLIND_PACKET_REFERENCE
+                )
+            )
+        else:
+            redirected.append(step)
+    return redirected
+
+
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     """Return a blind-review packet with score anchoring metadata removed."""
     blind = deepcopy(packet)
     for key in _BLIND_PACKET_DROP_KEYS:
         blind.pop(key, None)
+
+    workflow = blind.get("workflow")
+    if isinstance(workflow, list):
+        blind["workflow"] = blind_workflow(workflow)
 
     config = blind.get("config")
     if isinstance(config, dict):
@@ -66,3 +98,6 @@ def _sanitize_blind_config(config: dict[str, Any]) -> dict[str, Any]:
             continue
         sanitized[key] = value
     return sanitized
+
+
+__all__ = ["blind_workflow", "build_blind_packet"]
