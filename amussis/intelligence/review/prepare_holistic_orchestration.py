@@ -170,7 +170,6 @@ def prepare_holistic_review_payload(
         repo_root=path,
         state=state,
         dims=dim_ctx.dims,
-        all_files=scoped_files,
         allowed_review_files=allowed_review_files,
         include_full_sweep=include_full_sweep,
         max_files_per_batch=options.max_files_per_batch,

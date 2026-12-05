@@ -87,7 +87,6 @@ def assemble_holistic_batches(
     repo_root: Path,
     state: dict,
     dims: list[str],
-    all_files: list[str],
     allowed_review_files: set[str],
     include_full_sweep: bool,
     max_files_per_batch: int | None,
