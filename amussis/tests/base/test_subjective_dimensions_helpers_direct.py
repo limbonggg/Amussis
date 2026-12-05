@@ -188,5 +188,20 @@ def test_payload_meta_matches_the_language_independent_weights() -> None:
     assert DISPLAY_NAMES["high_level_elegance"] == "High elegance"
     assert dimension_weight("high_level_elegance") == 22.0
     assert dimension_weight("type_safety") == 12.0
-    assert "package_organization" in resettable_default_dimensions()
-    assert "design_coherence" in resettable_default_dimensions()
+    # Exactly the eleven per-module dimensions reset on scan; the holistic
+    # cross-cutting ones (design_coherence, dependency_health, ...) persist,
+    # because a rescan does not invalidate their evidence.  This pins the
+    # behavior the legacy RESET_ON_SCAN_DIMENSIONS frozenset enforced.
+    assert resettable_default_dimensions() == (
+        "abstraction_fitness",
+        "ai_generated_debt",
+        "contract_coherence",
+        "error_consistency",
+        "high_level_elegance",
+        "logic_clarity",
+        "low_level_elegance",
+        "mid_level_elegance",
+        "naming_quality",
+        "package_organization",
+        "type_safety",
+    )

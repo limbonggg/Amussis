@@ -52,7 +52,6 @@ WAVE_BUDGETS: dict[str, int] = {
     "amussis/languages/_framework": 140,
 }
 
-MYPY_TIMEOUT_SECONDS = 300
 
 
 def _mypy_files() -> list[str]:
@@ -114,7 +113,7 @@ def _run_mypy(*args: str) -> subprocess.CompletedProcess[str]:
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        timeout=MYPY_TIMEOUT_SECONDS,
+        timeout=120,
         check=False,
     )
 
