@@ -66,6 +66,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review-import provenance is now anchored rather than self-declared: an
+  import payload's assessments and issues must be bound to the digests the
+  scan that produced them recorded, so a hand-written or edited review file
+  can no longer claim arbitrary provenance and overwrite scan findings.
+- The plugin trust gate no longer hashes one copy of a file and executes
+  another: the loader runs the same resolved path whose bytes were hashed,
+  closing the check-then-exec window a concurrent write could exploit.
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source
   file, before client or server directives, including before leading comments.
   Sources are read as explicit UTF-8 rather than through the host locale, so
