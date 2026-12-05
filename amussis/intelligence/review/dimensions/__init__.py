@@ -8,7 +8,7 @@ review consumers import this package path.
 
 from __future__ import annotations
 
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 
 __all__ = [
     "normalize_dimension_name",
