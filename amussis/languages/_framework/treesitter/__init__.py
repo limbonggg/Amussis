@@ -223,7 +223,12 @@ phase_registry.set_phase_publisher(_ensure_phases_published)
 
 
 def get_spec(language: str) -> TreeSitterLangSpec | None:
-    """Return tree-sitter spec for a language key, if configured."""
+    """Return tree-sitter spec for a language key, if configured.
+
+    Side effect: the first non-empty lookup runs ``_ensure_phases_published()``,
+    a one-time process-global mutation that registers every spec's phase labels
+    in the shared ``phase_registry``. The lookup itself is read-only thereafter.
+    """
     key = str(language or "").strip().lower()
     if not key:
         return None

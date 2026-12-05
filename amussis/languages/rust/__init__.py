@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from amussis.base.discovery.paths import get_area
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 from amussis.languages._framework.base.phase_builders import (
     detector_phase_security,
     detector_phase_test_coverage,
     shared_subjective_duplicates_tail,
+)
+from amussis.languages._framework.base.shared_phases_review import (
+    phase_signature as shared_phase_signature,
 )
 from amussis.languages._framework.base.types import DetectorPhase, LangConfig
 from amussis.languages._framework.generic_support.capabilities import (
@@ -65,9 +70,9 @@ class RustConfig(LangConfig):
         from amussis.languages.rust.phases import (
             RUST_POLICY_DETECTOR_IDS,
             RUST_POLICY_LABEL,
+            RUST_SIGNATURE_ALLOWLIST,
             phase_coupling,
             phase_custom_policy,
-            phase_signature,
             phase_structural,
             tool_phase_check,
             tool_phase_clippy,
@@ -119,7 +124,11 @@ class RustConfig(LangConfig):
                 *tree_sitter_phases,
                 DetectorPhase(
                     "Signature analysis",
-                    phase_signature,
+                    partial(
+                        shared_phase_signature,
+                        ignore_names=RUST_SIGNATURE_ALLOWLIST,
+                        min_occurrences=4,
+                    ),
                     detector_ids=("signature",),
                 ),
                 detector_phase_test_coverage(),

@@ -46,9 +46,9 @@ def generic_tool_lang(
     ``test_coverage_module``, ``custom_phases``, ``dep_graph_builder``,
     ``frameworks``) passes straight through.
 
-    ``options=`` is rejected: ``generic_lang`` ignores every keyword when it
-    is given an ``options`` bundle (``opts = options or ...``), so a bundle
-    would silently discard the name-resolved spec and all other keywords.
+    ``options=`` is rejected: ``generic_lang`` is keyword-only with no
+    options bundle, so a bundle key would otherwise surface as an opaque
+    unexpected-keyword error deep in the passthrough.
 
     ``treesitter_spec`` handling:
 

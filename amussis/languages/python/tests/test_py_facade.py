@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.languages.python.detectors.facade import (
     detect_reexport_facades,
-    is_py_facade,
+    detect_py_facade,
 )
 
 
@@ -21,7 +21,7 @@ class TestIsPyFacade:
     def test_pure_reexport(self, tmp_path):
         f = tmp_path / "facade.py"
         f.write_text("from .new_module import foo, bar\nfrom .other import baz\n")
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is not None
         assert "new_module" in result["imports_from"]
         assert "other" in result["imports_from"]
@@ -29,43 +29,43 @@ class TestIsPyFacade:
     def test_file_with_logic_not_facade(self, tmp_path):
         f = tmp_path / "real.py"
         f.write_text("from .mod import foo\n\ndef compute():\n    return foo() + 1\n")
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is None
 
     def test_file_with_docstring_and_imports(self, tmp_path):
         f = tmp_path / "facade.py"
         f.write_text('"""This module re-exports."""\nfrom .core import A, B\n')
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is not None
 
     def test_file_with_dunder_all_allowed(self, tmp_path):
         f = tmp_path / "facade.py"
         f.write_text('from .core import A, B\n__all__ = ["A", "B"]\n')
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is not None
 
     def test_file_with_non_all_assignment_not_facade(self, tmp_path):
         f = tmp_path / "real.py"
         f.write_text("from .core import A\nVERSION = '1.0'\n")
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is None
 
     def test_empty_file_not_facade(self, tmp_path):
         f = tmp_path / "empty.py"
         f.write_text("")
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is None
 
     def test_import_statement(self, tmp_path):
         f = tmp_path / "facade.py"
         f.write_text("import os\nimport sys\n")
-        result = is_py_facade(str(f))
+        result = detect_py_facade(str(f))
         assert result is not None
         assert "os" in result["imports_from"]
         assert "sys" in result["imports_from"]
 
     def test_nonexistent_file(self):
-        result = is_py_facade("/nonexistent/path/facade.py")
+        result = detect_py_facade("/nonexistent/path/facade.py")
         assert result is None
 
 

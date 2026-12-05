@@ -41,18 +41,20 @@ def list_framework_specs(*, ecosystem: str | None = None) -> dict[str, Framework
 
 
 def _register_builtin_specs() -> None:
-    """Register built-in framework specs shipped with the repo."""
-    if FRAMEWORK_SPECS:
-        return
+    """Register built-in framework specs shipped with the repo.
+
+    Self-healing per spec: a custom ``register_framework_spec`` call made
+    before the first builtin load must not suppress the builtins, and an
+    existing registration under a builtin id is never clobbered.
+    """
     from .specs.astro import ASTRO_SPEC
     from .specs.nextjs import NEXTJS_SPEC
     from .specs.svelte import SVELTE_SPEC
     from .specs.vue import VUE_SPEC
 
-    register_framework_spec(NEXTJS_SPEC)
-    register_framework_spec(ASTRO_SPEC)
-    register_framework_spec(SVELTE_SPEC)
-    register_framework_spec(VUE_SPEC)
+    for spec in (NEXTJS_SPEC, ASTRO_SPEC, SVELTE_SPEC, VUE_SPEC):
+        if spec.id not in FRAMEWORK_SPECS:
+            register_framework_spec(spec)
 
 
 def ensure_builtin_specs_loaded() -> None:

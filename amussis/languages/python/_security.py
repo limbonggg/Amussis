@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import shutil
 from pathlib import Path
 
 from amussis.base.config import load_config
@@ -37,14 +36,12 @@ def missing_bandit_coverage() -> DetectorCoverageStatus:
 def _bandit_available() -> bool:
     """Whether bandit can actually be run the way the adapter runs it.
 
-    The adapter invokes ``sys.executable -m bandit``, so an importable bandit
-    package is enough — a ``bandit`` console script on PATH is not required.
-    Checking only PATH reports reduced coverage for every installation where
-    amussis lives in its own virtualenv (pipx, ``uv tool install``), even
-    though bandit ran fine and produced findings.
+    The adapter invokes ``sys.executable -m bandit``, so only an importable
+    bandit package under *this* interpreter can run; a ``bandit`` console
+    script on PATH from another environment cannot. Probing PATH would claim
+    coverage and then report a misleading execution error instead of the
+    ``missing_dependency`` remediation.
     """
-    if shutil.which("bandit") is not None:
-        return True
     try:
         return importlib.util.find_spec("bandit") is not None
     except (ImportError, ValueError):

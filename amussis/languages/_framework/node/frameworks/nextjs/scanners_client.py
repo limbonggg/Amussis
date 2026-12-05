@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from pathlib import Path
 
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_js_ts_and_tsx_files
 from amussis.languages._framework.node.js_text import (
     code_text as _code_text,
@@ -15,11 +13,10 @@ from amussis.languages._framework.node.js_text import (
 
 from .info import NextjsFrameworkInfo
 from .scanners_common import (
+    _read_candidate,
     _NEXTJS_SERVER_EXPORT_RE, _NEXTJS_SERVER_ONLY_IMPORTS, _NEXT_NAV_IMPORT_RE,
     _has_use_client_directive, _is_node_builtin, _iter_import_specifiers
 )
-
-logger = logging.getLogger(__name__)
 
 
 _NEXT_NAV_SERVER_API_CALL_RE = re.compile(r"""\b(?P<api>notFound)\s*\(""")
@@ -36,11 +33,8 @@ def scan_nextjs_server_navigation_apis_in_client(
     scanned = 0
     for filepath in find_js_ts_and_tsx_files(path):
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         if not _has_use_client_directive(content):
@@ -72,11 +66,8 @@ def scan_nextjs_server_imports_in_client(
     scanned = 0
     for filepath in find_js_ts_and_tsx_files(path):
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         if not _has_use_client_directive(content):
@@ -116,11 +107,8 @@ def scan_nextjs_server_exports_in_client(
     scanned = 0
     for filepath in find_js_ts_and_tsx_files(path):
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         if not _has_use_client_directive(content):

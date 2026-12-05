@@ -13,7 +13,6 @@ from amussis.engine.detectors.orphaned import (
     OrphanedDetectionOptions,
     detect_orphaned_files,
 )
-from amussis.engine.detectors.signature import detect_signature_variance
 from amussis.engine.detectors.single_use import detect_single_use_abstractions
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.shared_phases import (
@@ -215,36 +214,6 @@ def phase_custom_policy(
     return results, counts
 
 
-def phase_signature(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Run Rust-specific signature analysis with an idiomatic-name allowlist."""
-    functions = [
-        function
-        for function in lang.extract_functions(path)
-        if function.name not in RUST_SIGNATURE_ALLOWLIST
-    ]
-    if not functions:
-        return [], {}
-
-    entries, _ = detect_signature_variance(functions, min_occurrences=4)
-    issues = [
-        make_issue(
-            "signature",
-            entry["files"][0],
-            f"signature_variance::{entry['name']}",
-            tier=3,
-            confidence="medium",
-            summary=(
-                f"'{entry['name']}' has {entry['signature_count']} different signatures "
-                f"across {entry['file_count']} files"
-            ),
-        )
-        for entry in entries
-    ]
-    if entries:
-        log(f"         signature variance: {len(entries)}")
-    return issues, {"signature": len(entries)} if entries else {}
-
-
 ToolResultRunner = Callable[[Path], ToolRunResult]
 
 
@@ -320,7 +289,6 @@ __all__ = [
     "RUST_SIGNATURE_LABEL",
     "phase_coupling",
     "phase_custom_policy",
-    "phase_signature",
     "phase_structural",
     "tool_phase_check",
     "tool_phase_clippy",

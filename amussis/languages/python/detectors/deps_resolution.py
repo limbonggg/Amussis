@@ -14,10 +14,10 @@ _target_cache: dict[str, str | None] = {}
 _cache_depth = 0
 
 
-class resolution_cache_scope:
+class ResolutionCacheScope:
     """Enable the import-resolution cache for one dependency-graph build."""
 
-    def __enter__(self) -> "resolution_cache_scope":
+    def __enter__(self) -> "ResolutionCacheScope":
         global _cache_depth
         _cache_depth += 1
         if _cache_depth == 1:
@@ -258,7 +258,7 @@ def resolve_absolute_import(
 def try_resolve_path(target_base: Path) -> str | None:
     """Try to resolve module base to ``.py`` or package ``__init__.py`` path.
 
-    Memoized while :class:`resolution_cache_scope` is active: one dependency-graph
+    Memoized while :class:`ResolutionCacheScope` is active: one dependency-graph
     build asks the same candidate base repeatedly and the tree does not change
     mid-build. Outside the scope every call stats the filesystem, so callers that
     mutate the tree between calls (unit tests, ``move``/``fix``) stay correct.

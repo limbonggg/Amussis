@@ -14,8 +14,8 @@ from amussis.languages.python._ast_cache import IMPORT_NODES, parse_python_ast
 from amussis.languages.python._source_cache import read_python_source
 
 
-def is_py_facade(filepath: str) -> dict | None:
-    """Check if a Python file is a pure re-export facade."""
+def detect_py_facade(filepath: str) -> dict | None:
+    """Return the re-export payload when *filepath* is a pure facade, else None."""
     content = read_python_source(filepath)
     if content is None:
         return None
@@ -65,7 +65,7 @@ def detect_reexport_facades(
     """Detect Python re-export facade files and directories."""
     entries, total_checked = detect_reexport_facades_common(
         graph,
-        is_facade_fn=is_py_facade,
+        is_facade_fn=detect_py_facade,
     )
 
     facade_files = {e["file"] for e in entries}

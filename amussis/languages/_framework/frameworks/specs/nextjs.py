@@ -111,6 +111,12 @@ def _make_line_issue(
     )
 
 
+def _first_entry_name(entry: dict[str, Any], key: str, default: str) -> str:
+    """First name recorded under *key*, or *default* when the scanner found none."""
+    values = entry.get(key)
+    return values[0] if values else default
+
+
 NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
     ScannerRule(
         id="use_client_not_first",
@@ -229,14 +235,17 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
         issue_factory=lambda entry: make_issue(
             "nextjs",
             entry["file"],
-            f"server_export_in_client::{entry.get('export','export')}",
+            f"server_export_in_client::{_first_entry_name(entry, 'names', 'export')}",
             tier=3,
             confidence="high",
             summary=(
                 "Client component exports server-only Next.js module exports "
-                f"({entry.get('export')})."
+                f"({_first_entry_name(entry, 'names', 'export')})."
             ),
-            detail={"line": entry["line"], "export": entry.get("export")},
+            detail={
+                "line": entry["line"],
+                "export": _first_entry_name(entry, "names", "export"),
+            },
         ),
         log_message=lambda count: (
             "       nextjs: " f"{count} client components export server-only Next.js exports"
@@ -248,14 +257,17 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
         issue_factory=lambda entry: make_issue(
             "nextjs",
             entry["file"],
-            f"pages_router_api_in_app_router::{entry.get('api','api')}",
+            f"pages_router_api_in_app_router::{_first_entry_name(entry, 'names', 'api')}",
             tier=3,
             confidence="high",
             summary=(
                 "App Router module uses Pages Router data-fetching API "
-                f"({entry.get('api')})."
+                f"({_first_entry_name(entry, 'names', 'api')})."
             ),
-            detail={"line": entry["line"], "api": entry.get("api")},
+            detail={
+                "line": entry["line"],
+                "api": _first_entry_name(entry, "names", "api"),
+            },
         ),
         log_message=lambda count: (
             "       nextjs: " f"{count} App Router files use Pages Router APIs"
@@ -342,14 +354,15 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
         issue_factory=lambda entry: make_issue(
             "nextjs",
             entry["file"],
-            f"env_leak_in_client::{entry.get('var','env')}",
+            f"env_leak_in_client::{_first_entry_name(entry, 'vars', 'env')}",
             tier=2,
             confidence="high",
             summary=(
                 "Client module accesses non-public env var "
-                f"process.env.{entry.get('var')} (only NEXT_PUBLIC_* should be used in client)."
+                f"process.env.{_first_entry_name(entry, 'vars', 'env')} "
+                "(only NEXT_PUBLIC_* should be used in client)."
             ),
-            detail={"line": entry["line"], "var": entry.get("var")},
+            detail={"line": entry["line"], "vars": entry.get("vars", [])},
         ),
         log_message=lambda count: (
             "       nextjs: " f"{count} client modules access non-public env vars"
@@ -366,9 +379,9 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
             confidence="high",
             summary=(
                 "Pages Router API route exports App Router route-handler HTTP functions "
-                f"({', '.join(entry.get('exports', [])[:4])})."
+                f"({entry.get('method', 'METHOD')})."
             ),
-            detail={"line": entry["line"], "exports": entry.get("exports", [])},
+            detail={"line": entry["line"], "method": entry.get("method")},
         ),
         log_message=lambda count: (
             "       nextjs: " f"{count} Pages Router API routes export App Router handlers"
@@ -451,14 +464,17 @@ NEXTJS_SCANNERS: tuple[ScannerRule, ...] = (
         issue_factory=lambda entry: make_issue(
             "nextjs",
             entry["file"],
-            f"app_router_exports_in_pages_router::{entry.get('export','export')}",
+            f"app_router_exports_in_pages_router::{_first_entry_name(entry, 'names', 'export')}",
             tier=3,
             confidence="high",
             summary=(
                 "Pages Router module exports App Router-only module export "
-                f"({entry.get('export')})."
+                f"({_first_entry_name(entry, 'names', 'export')})."
             ),
-            detail={"line": entry["line"], "export": entry.get("export")},
+            detail={
+                "line": entry["line"],
+                "export": _first_entry_name(entry, "names", "export"),
+            },
         ),
         log_message=lambda count: (
             "       nextjs: " f"{count} Pages Router files export App Router-only module exports"

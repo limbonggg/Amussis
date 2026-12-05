@@ -42,7 +42,7 @@ def detect_single_use(
     return issues, single_entries, single_candidates
 
 
-def detect_coupling_violations(
+def detect_ts_coupling_violations(
     path: Path,
     graph: dict,
     lang: LangRuntimeContract,
@@ -74,7 +74,7 @@ def detect_coupling_violations(
     return results, coupling_edge_counts.eligible_edges
 
 
-def detect_cross_tool_imports(
+def detect_ts_cross_tool_imports(
     path: Path,
     graph: dict,
     lang: LangRuntimeContract,
@@ -169,7 +169,7 @@ def detect_pattern_anomalies(path: Path) -> tuple[list[Issue], int]:
     return results, total_areas
 
 
-def detect_naming_inconsistencies(
+def detect_ts_naming_inconsistencies(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], int]:
     """Detect naming convention inconsistencies within directories."""
@@ -279,7 +279,7 @@ def phase_coupling(
     shared_prefix = f"{src_path}/shared/"
     tools_prefix = f"{src_path}/tools/"
 
-    coupling_issues, coupling_edges = detect_coupling_violations(
+    coupling_issues, coupling_edges = detect_ts_coupling_violations(
         path, graph, lang, shared_prefix, tools_prefix
     )
     results.extend(coupling_issues)
@@ -289,7 +289,7 @@ def phase_coupling(
     )
     results.extend(boundary_issues)
 
-    cross_tool_issues, cross_edges = detect_cross_tool_imports(
+    cross_tool_issues, cross_edges = detect_ts_cross_tool_imports(
         path, graph, lang, tools_prefix
     )
     results.extend(cross_tool_issues)
@@ -302,7 +302,7 @@ def phase_coupling(
     pattern_issues, total_areas = detect_pattern_anomalies(path)
     results.extend(pattern_issues)
 
-    naming_issues, total_dirs = detect_naming_inconsistencies(path, lang)
+    naming_issues, total_dirs = detect_ts_naming_inconsistencies(path, lang)
     results.extend(naming_issues)
 
     log(f"         → {len(results)} coupling/structural issues total")
@@ -320,11 +320,11 @@ def phase_coupling(
 
 __all__ = [
     "coupling_detector_mod",
-    "detect_coupling_violations",
-    "detect_cross_tool_imports",
+    "detect_ts_coupling_violations",
+    "detect_ts_cross_tool_imports",
     "detect_cycles_and_orphans",
     "detect_facades",
-    "detect_naming_inconsistencies",
+    "detect_ts_naming_inconsistencies",
     "detect_pattern_anomalies",
     "detect_single_use",
     "make_boundary_issues",

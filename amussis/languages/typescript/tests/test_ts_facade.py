@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.languages.typescript.detectors.facade import (
     detect_reexport_facades,
-    is_ts_facade,
+    detect_ts_facade,
 )
 
 
@@ -21,7 +21,7 @@ class TestIsTsFacade:
     def test_pure_reexport(self, tmp_path):
         f = tmp_path / "index.ts"
         f.write_text("export { foo, bar } from './module';\nexport * from './other';\n")
-        result = is_ts_facade(str(f))
+        result = detect_ts_facade(str(f))
         assert result is not None
         assert "./module" in result["imports_from"]
         assert "./other" in result["imports_from"]
@@ -29,29 +29,29 @@ class TestIsTsFacade:
     def test_file_with_logic_not_facade(self, tmp_path):
         f = tmp_path / "real.ts"
         f.write_text("export { foo } from './module';\nconst x = 1;\n")
-        result = is_ts_facade(str(f))
+        result = detect_ts_facade(str(f))
         assert result is None
 
     def test_type_reexport(self, tmp_path):
         f = tmp_path / "types.ts"
         f.write_text("export type { MyType } from './types';\n")
-        result = is_ts_facade(str(f))
+        result = detect_ts_facade(str(f))
         assert result is not None
 
     def test_comments_allowed(self, tmp_path):
         f = tmp_path / "index.ts"
         f.write_text("// Re-exports\nexport { foo } from './module';\n")
-        result = is_ts_facade(str(f))
+        result = detect_ts_facade(str(f))
         assert result is not None
 
     def test_empty_file_not_facade(self, tmp_path):
         f = tmp_path / "empty.ts"
         f.write_text("")
-        result = is_ts_facade(str(f))
+        result = detect_ts_facade(str(f))
         assert result is None
 
     def test_nonexistent_file(self):
-        result = is_ts_facade("/nonexistent/path/index.ts")
+        result = detect_ts_facade("/nonexistent/path/index.ts")
         assert result is None
 
 

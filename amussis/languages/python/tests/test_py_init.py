@@ -105,9 +105,22 @@ class TestPythonConfig:
         assert checks[0].status == "reduced"
 
     def test_scan_coverage_prerequisites_when_bandit_present(self, monkeypatch):
-        monkeypatch.setattr(shutil, "which", lambda _cmd: "/usr/local/bin/bandit")
+        # Availability must match execution: the adapter runs
+        # ``sys.executable -m bandit``, so importability is the signal.
+        monkeypatch.setattr(shutil, "which", lambda _cmd: None)
+        monkeypatch.setattr(importlib.util, "find_spec", lambda _name, *_a, **_k: object())
         config = PythonConfig()
         assert config.scan_coverage_prerequisites() == []
+
+    def test_scan_coverage_prerequisites_ignores_path_only_bandit(self, monkeypatch):
+        """A bandit console script from another interpreter is not runnable here."""
+        monkeypatch.setattr(shutil, "which", lambda _cmd: "/usr/local/bin/bandit")
+        monkeypatch.setattr(importlib.util, "find_spec", lambda _name, *_a, **_k: None)
+        config = PythonConfig()
+        checks = config.scan_coverage_prerequisites()
+        assert checks
+        assert checks[0].tool == "bandit"
+        assert checks[0].reason == "missing_dependency"
 
 
 class TestComplexitySignals:

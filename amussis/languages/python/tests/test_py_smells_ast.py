@@ -299,6 +299,21 @@ class TestUnreachableCode:
         entries, _ = detect_smells(path)
         assert "unreachable_code" in _smell_ids(entries)
 
+    def test_code_after_raise_in_except_star_block(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            def guarded():
+                try:
+                    risky()
+                except* ValueError:
+                    raise ValueError("wrapped")
+                    cleanup()
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unreachable_code" in _smell_ids(entries)
+
     def test_code_after_return_in_match_case(self, tmp_path):
         path = _write_py(
             tmp_path,

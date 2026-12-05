@@ -15,7 +15,12 @@ _MARKER_GLOB_CHARS = ("*", "?", "[")
 
 
 def make_lang_config(name: str, cfg_cls: type) -> LangConfig:
-    """Instantiate and validate a language config."""
+    """Instantiate and validate a language config.
+
+    Raises:
+        ValueError: if the config class cannot be instantiated, or the
+            instance fails :func:`validate_lang_contract` validation.
+    """
     try:
         cfg = cfg_cls()
     except (TypeError, ValueError, AttributeError, RuntimeError, OSError) as ex:
@@ -31,6 +36,15 @@ def get_lang(name: str) -> LangConfig:
 
     All plugins (full and generic) store LangConfig instances in the registry.
     Test doubles that store plain classes are instantiated on demand as a fallback.
+
+    Side effect: this is not a read-only lookup. On a registry miss it calls
+    ``load_all()``, which imports and registers every built-in language plugin
+    and, when the operator trusts them, executes ``.amussis/plugins/*.py`` —
+    so a first call mutates the global language registry and can run
+    repository-provided plugin code.
+
+    Raises:
+        ValueError: if *name* is not a registered language after loading.
     """
     if not state.is_registered(name):
         load_all()
@@ -132,7 +146,11 @@ def _static_marker_match(project_root: Path) -> str | None:
     return lang_name
 
 def available_langs() -> list[str]:
-    """Return list of registered language names."""
+    """Return list of registered language names.
+
+    Side effect: calls ``load_all()``, so a first call imports every built-in
+    plugin and can execute trusted ``.amussis/plugins/*.py`` files.
+    """
     load_all()
     return sorted(state.all_keys())
 

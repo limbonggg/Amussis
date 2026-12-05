@@ -575,8 +575,19 @@ def phase_subjective_review(
     return results, {"subjective_review": potential}
 
 
-def phase_signature(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
-    """Detect declaration variance without changing other function consumers."""
+def phase_signature(
+    path: Path,
+    lang: LangRuntimeContract,
+    *,
+    ignore_names: frozenset[str] = frozenset(),
+    min_occurrences: int = 3,
+) -> tuple[list[Issue], dict[str, int]]:
+    """Detect declaration variance without changing other function consumers.
+
+    ``ignore_names`` is the language's idiomatic-name allowlist and
+    ``min_occurrences`` its reporting threshold; both are explicit so every
+    plugin shares one phase implementation instead of forking it.
+    """
     from amussis.engine.detectors.signature import detect_signature_variance
 
     signature_extractor = getattr(lang, "extract_signature_functions", None)
@@ -604,10 +615,19 @@ def phase_signature(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue],
     issues: list[Issue] = []
     potentials: dict[str, int] = {}
 
+    if ignore_names:
+        functions = [
+            function
+            for function in functions
+            if getattr(function, "name", "") not in ignore_names
+        ]
+
     if not functions:
         return issues, potentials
 
-    entries, _total = detect_signature_variance(functions, min_occurrences=3)
+    entries, _total = detect_signature_variance(
+        functions, min_occurrences=min_occurrences
+    )
     for entry in entries:
         issues.append(
             make_issue(

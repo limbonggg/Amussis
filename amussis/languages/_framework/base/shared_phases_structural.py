@@ -170,6 +170,7 @@ def run_structural_phase(
             {
                 "complexity_score": entry["score"],
                 "complexity_signals": entry["signals"],
+                "complexity_measurements": entry.get("signal_measurements", []),
             },
         )
         lang.complexity_map[entry["file"]] = entry["score"]

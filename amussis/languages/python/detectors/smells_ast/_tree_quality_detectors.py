@@ -67,8 +67,12 @@ def _detect_unreachable_code(
                     child_stmts = [s for s in block if isinstance(s, ast.stmt)]
                     if child_stmts:
                         _check_block(child_stmts)
-            if isinstance(stmt, ast.ExceptHandler):
-                _check_block(stmt.body)
+            if isinstance(stmt, (ast.Try, ast.TryStar)):
+                for handler in stmt.handlers:
+                    _check_block(handler.body)
+            if isinstance(stmt, ast.Match):
+                for case in stmt.cases:
+                    _check_block(case.body)
 
     for node in _iter_nodes(tree, all_nodes, (ast.FunctionDef, ast.AsyncFunctionDef)):
         _check_block(node.body)

@@ -32,6 +32,10 @@ def register_lang(name: str) -> Callable[[T], T]:
 
     Validates structure, instantiates the class, validates the contract,
     and stores the *instance* in the registry.
+
+    Raises:
+        ValueError: if the plugin package layout fails structure validation,
+            or the instantiated config fails contract validation.
     """
 
     def decorator(cls: T) -> T:
@@ -46,7 +50,11 @@ def register_lang(name: str) -> Callable[[T], T]:
 
 
 def register_generic_lang(name: str, cfg: LangConfig) -> None:
-    """Register a pre-built language plugin instance (no package structure required)."""
+    """Register a pre-built language plugin instance (no package structure required).
+
+    Raises:
+        ValueError: if *cfg* fails :func:`validate_lang_contract` validation.
+    """
     validate_lang_contract(name, cfg)
     register(name, cfg)
 

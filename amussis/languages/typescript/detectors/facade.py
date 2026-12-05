@@ -8,8 +8,8 @@ from pathlib import Path
 from amussis.languages._framework.facade_common import detect_reexport_facades_common
 
 
-def is_ts_facade(filepath: str) -> dict | None:
-    """Check if a TypeScript file is a pure re-export facade."""
+def detect_ts_facade(filepath: str) -> dict | None:
+    """Return the re-export payload when *filepath* is a pure facade, else None."""
     try:
         content = Path(filepath).read_text()
         lines = content.splitlines()
@@ -49,7 +49,7 @@ def detect_reexport_facades(
     """Detect TypeScript re-export facade files."""
     entries, total_checked = detect_reexport_facades_common(
         graph,
-        is_facade_fn=is_ts_facade,
+        is_facade_fn=detect_ts_facade,
     )
 
     return sorted(

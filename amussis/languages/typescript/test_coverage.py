@@ -11,6 +11,9 @@ from pathlib import Path
 from amussis.base.discovery.paths import get_project_root, get_src_path
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.text_utils import strip_c_style_comments
+from amussis.languages._framework.base.test_quality import (
+    is_placeholder_test as is_placeholder_test,
+)
 from amussis.languages._framework.base.test_source_mapping import (
     match_production_by_basename,
 )
@@ -63,19 +66,6 @@ SNAPSHOT_PATTERNS = [
     ]
 ]
 TEST_FUNCTION_RE = re.compile(r"""(?:it|test)\s*\(\s*['\"]""")
-PLACEHOLDER_LABEL_PATTERNS = [
-    re.compile(p, re.IGNORECASE)
-    for p in [
-        r"\bcoverage smoke\b",
-        r"\bdirect test coverage entry\b",
-        r"\bplaceholder\b",
-    ]
-]
-EXPECT_COMPARISON_RE = re.compile(
-    r"""expect\(\s*(?P<left>[^)]+?)\s*\)\s*\.(?:toBe|toEqual|toStrictEqual)\(\s*(?P<right>[^)]+?)\s*\)"""
-)
-EXPECT_TO_BE_DEFINED_RE = re.compile(r"""\.toBeDefined\s*\(""")
-
 BARREL_BASENAMES = {"index.ts", "index.tsx"}
 _TS_EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"]
 logger = logging.getLogger(__name__)
@@ -324,52 +314,3 @@ def strip_test_markers(basename: str) -> str | None:
 def strip_comments(content: str) -> str:
     """Strip C-style comments for test quality analysis."""
     return strip_c_style_comments(content)
-
-
-def _normalize_tautology_token(token: str) -> str | None:
-    value = token.strip().rstrip(";")
-    if not value:
-        return None
-    if value in {"true", "false", "null", "undefined"}:
-        return value
-    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
-        return str(float(value)) if "." in value else str(int(value))
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'", "`"}:
-        return f"str:{value[1:-1]}"
-    return None
-
-
-def is_placeholder_test(content: str, *, assertions: int, test_functions: int) -> bool:
-    """Heuristic for synthetic coverage-smoke tests with tautological assertions."""
-    if assertions <= 0 or test_functions <= 0:
-        return False
-
-    tautological = 0
-    weak_to_be_defined = 0
-    for line in content.splitlines():
-        match = EXPECT_COMPARISON_RE.search(line)
-        if not match:
-            if EXPECT_TO_BE_DEFINED_RE.search(line):
-                weak_to_be_defined += 1
-            continue
-        left = _normalize_tautology_token(match.group("left"))
-        right = _normalize_tautology_token(match.group("right"))
-        if left is not None and left == right:
-            tautological += 1
-
-    if tautological == 0 and weak_to_be_defined == 0:
-        return False
-
-    has_placeholder_label = any(p.search(content) for p in PLACEHOLDER_LABEL_PATTERNS)
-    if tautological > 0:
-        if tautological >= assertions and (
-            has_placeholder_label or assertions <= test_functions
-        ):
-            return True
-        if has_placeholder_label and (tautological / max(assertions, 1)) >= 0.5:
-            return True
-    if weak_to_be_defined >= assertions:
-        dynamic_import_calls = len(re.findall(r"\bimport\s*\(", content))
-        if has_placeholder_label or dynamic_import_calls >= 3:
-            return True
-    return False

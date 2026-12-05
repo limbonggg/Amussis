@@ -41,11 +41,8 @@ def _is_conftest_import(source_file: str, target_file: str) -> bool:
 def detect_private_imports(
     dep_graph: dict,
     zone_map=None,
-    file_finder=None,
-    path: Path | None = None,
 ) -> tuple[list[dict], int]:
     """Find _private symbols imported across module boundaries."""
-    del file_finder, path
     entries: list[dict] = []
     files_checked = 0
     project_files = set(dep_graph.keys()) if dep_graph else set()

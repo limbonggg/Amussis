@@ -27,7 +27,6 @@ from amussis.languages.rust.detectors.safety import (
     detect_drop_safety,
     detect_unsafe_api_usage,
 )
-from amussis.languages.rust.phases import phase_signature
 
 
 def _write(path: Path, rel_path: str, content: str) -> Path:
@@ -1204,7 +1203,11 @@ impl Service{index} {{
         )
 
     with runtime_scope(RuntimeContext(project_root=tmp_path)):
-        issues, potentials = phase_signature(tmp_path, get_lang("rust"))
+        cfg = get_lang("rust")
+        phase = next(
+            p for p in cfg.phases if getattr(p, "label", "") == "Signature analysis"
+        )
+        issues, potentials = phase.run(tmp_path, cfg)
 
     assert issues == []
     assert potentials == {}

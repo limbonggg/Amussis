@@ -54,7 +54,6 @@ def generic_lang(
     extensions: list[str],
     tools: list[dict[str, Any]],
     *,
-    options: GenericLangOptions | None = None,
     exclude: list[str] | None = None,
     depth: str = "shallow",
     detect_markers: list[str] | None = None,
@@ -81,9 +80,13 @@ def generic_lang(
     detection), and optionally import analysis (enables coupling/orphan/cycle
     detection and test-coverage analysis) for no additional configuration.
 
+    Configuration is keyword-only: there is no options bundle, so every
+    parameter above is honored exactly as passed.
+
     Returns the built LangConfig (also registered in the language registry).
     """
-    opts = options or GenericLangOptions(
+
+    opts = GenericLangOptions(
         exclude=exclude,
         depth=depth,
         detect_markers=detect_markers,

@@ -27,6 +27,10 @@ def register_lang_class(
 
     ``validate_lang_structure_fn`` is the injectable structure-validation seam:
     it is called with the plugin package directory and the language name.
+
+    Raises:
+        ValueError: if the plugin package layout fails structure validation,
+            or the instantiated config fails contract validation.
     """
     module = inspect.getmodule(config_cls)
     if module and hasattr(module, "__file__"):
@@ -44,7 +48,12 @@ def register_full_plugin(
     *,
     test_coverage: object,
 ) -> None:
-    """Register a full language plugin with uniform hooks + duplicate guard."""
+    """Register a full language plugin with uniform hooks + duplicate guard.
+
+    Raises:
+        ValueError: if the plugin package layout fails structure validation,
+            or the instantiated config fails contract validation.
+    """
     state.register_lang_hooks(name, test_coverage=test_coverage)
     if state.is_registered(name):
         return

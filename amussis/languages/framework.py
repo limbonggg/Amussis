@@ -6,7 +6,9 @@ Use this module from app/engine layers instead of importing
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from amussis.languages._framework.registry import discovery as _discovery_mod
 from amussis.languages._framework.registry import state as registry_state
@@ -94,7 +96,11 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     _reset_script_import_caches(scan_path)
 
 
-def prewarm_review_phase_detectors(path, lang, phases) -> None:
+def prewarm_review_phase_detectors(
+    path: Path,
+    lang: LangRuntimeContract,
+    phases: list[object],
+) -> None:
     """Prime expensive shared review detectors for overlap during scan."""
     from amussis.languages._framework.base.shared_phases_prefetch import (
         prewarm_review_phase_detectors as _prewarm_review_phase_detectors,
@@ -103,7 +109,7 @@ def prewarm_review_phase_detectors(path, lang, phases) -> None:
     _prewarm_review_phase_detectors(path, lang, phases)
 
 
-def clear_review_phase_prefetch(lang) -> None:
+def clear_review_phase_prefetch(lang: object) -> None:
     """Clear in-memory shared review detector prefetch state."""
     from amussis.languages._framework.base.shared_phases_prefetch import (
         clear_review_phase_prefetch as _clear_review_phase_prefetch,
@@ -112,7 +118,11 @@ def clear_review_phase_prefetch(lang) -> None:
     _clear_review_phase_prefetch(lang)
 
 
-def record_phase_failure(lang, phase, exc) -> None:
+def record_phase_failure(
+    lang: LangRuntimeContract | None,
+    phase: DetectorPhase,
+    exc: BaseException,
+) -> None:
     """Record a crashed detector phase as reduced coverage plus one human entry.
 
     Imported lazily so the facade stays importable without loading the shared
@@ -134,7 +144,10 @@ def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
     return _normalize_coverage_record(raw)
 
 
-def record_detector_coverage(lang, coverage) -> None:
+def record_detector_coverage(
+    lang: LangRuntimeContract | None,
+    coverage: DetectorCoverageStatus | DetectorCoverageRecord | Mapping[str, Any] | None,
+) -> None:
     """Merge one detector-coverage record through the public runtime boundary."""
     from amussis.languages._framework.base.shared_phases_helpers import (
         _record_detector_coverage,
@@ -144,10 +157,10 @@ def record_detector_coverage(lang, coverage) -> None:
 
 
 def drop_excluded_entries(
-    entries: list[dict],
-    run_path,
+    entries: list[dict[str, Any]],
+    run_path: Path,
     extra_exclusions: tuple[str, ...] = (),
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Drop external-tool findings for paths the scan excludes.
 
     External linters read their own config, not amussis's, so a tool run at

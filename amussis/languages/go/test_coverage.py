@@ -5,6 +5,8 @@ Originally contributed by tinker495 (KyuSeok Jung) in PR #128.
 
 from __future__ import annotations
 
+from amussis.base.text_utils import strip_c_style_comments as strip_comments
+
 import os
 import re
 
@@ -124,55 +126,3 @@ def strip_test_markers(basename: str) -> str | None:
     if basename.endswith("_test.go"):
         return basename[:-8] + ".go"
     return None
-
-
-def strip_comments(content: str) -> str:
-    """Strip Go comments while preserving string literals."""
-    out: list[str] = []
-    in_block = False
-    in_string: str | None = None
-    i = 0
-    while i < len(content):
-        ch = content[i]
-        nxt = content[i + 1] if i + 1 < len(content) else ""
-
-        if in_block:
-            if ch == "\n":
-                out.append("\n")
-            if ch == "*" and nxt == "/":
-                in_block = False
-                i += 2
-                continue
-            i += 1
-            continue
-
-        if in_string is not None:
-            out.append(ch)
-            if ch == "\\" and i + 1 < len(content):
-                out.append(content[i + 1])
-                i += 2
-                continue
-            if ch == in_string:
-                in_string = None
-            i += 1
-            continue
-
-        if ch in ('"', '`'):
-            in_string = ch
-            out.append(ch)
-            i += 1
-            continue
-
-        if ch == "/" and nxt == "*":
-            in_block = True
-            i += 2
-            continue
-        if ch == "/" and nxt == "/":
-            while i < len(content) and content[i] != "\n":
-                i += 1
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)

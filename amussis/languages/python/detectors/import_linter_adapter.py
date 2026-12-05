@@ -630,6 +630,19 @@ class ImportLinterResult:
     status: ImportLinterRunStatus
     residual_risks: tuple[str, ...] = ()
 
+def _empty_result(
+    state: ImportLinterRunState,
+    detail: str = "",
+    *,
+    reason: str = "",
+    residual_risks: tuple[str, ...] = (),
+) -> ImportLinterResult:
+    """Outcome with no violation entries; centralizes the empty-result shape."""
+    return ImportLinterResult(
+        [], ImportLinterRunStatus(state, detail, reason=reason), residual_risks
+    )
+
+
 def _first_line_number(lines_field: str) -> int:
     """Extract the first concrete line number from an ``(l.1, l.4)`` field."""
     match = _FIRST_LINE_NUMBER_RE.search(lines_field)
@@ -792,59 +805,43 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
     config_dir = _find_importlinter_root(path)
     if config_dir is None:
         logger.debug("import-linter: no .importlinter config found — not applicable")
-        return ImportLinterResult([], ImportLinterRunStatus("no_config"))
+        return _empty_result("no_config")
 
     config_file = _select_config_file(config_dir)
     if config_file is None:
         logger.debug("import-linter: config vanished between discovery and read")
-        return ImportLinterResult([], ImportLinterRunStatus("no_config"))
+        return _empty_result("no_config")
 
     config_bytes = _read_config_bytes(config_file)
     if config_bytes is None:
-        return ImportLinterResult(
-            [],
-            ImportLinterRunStatus(
-                "refused",
-                f"{config_file.name} could not be read",
-                reason="refused_unparseable_config",
-            ),
+        return _empty_result(
+            "refused",
+            f"{config_file.name} could not be read",
+            reason="refused_unparseable_config",
         )
 
     refusal = _refusal_cause(config_dir, config_file, config_bytes)
     if refusal is not None:
         reason, cause = refusal
         logger.debug("import-linter: refusing to run — %s", cause)
-        return ImportLinterResult(
-            [], ImportLinterRunStatus("refused", cause, reason=reason)
-        )
+        return _empty_result("refused", cause, reason=reason)
 
     lint_imports_path = _resolve_import_linter_command(config_dir)
     if lint_imports_path is None:
         if _lint_imports_blocked_inside_scan_root(config_dir):
             cause = "lint-imports resolves to an executable inside the scanned tree"
             logger.debug("import-linter: refusing to run — %s", cause)
-            return ImportLinterResult(
-                [],
-                ImportLinterRunStatus(
-                    "refused", cause, reason="refused_untrusted_tool"
-                ),
+            return _empty_result(
+                "refused", cause, reason="refused_untrusted_tool"
             )
         logger.debug("import-linter: lint-imports not found — not run")
-        return ImportLinterResult(
-            [],
-            ImportLinterRunStatus("missing_tool", "lint-imports is not on PATH"),
-        )
+        return _empty_result("missing_tool", "lint-imports is not on PATH")
 
     try:
         staging = tempfile.TemporaryDirectory(prefix=_STAGING_PREFIX)
     except OSError as exc:
         logger.debug("import-linter: could not create staging directory — %s", exc)
-        return ImportLinterResult(
-            [],
-            ImportLinterRunStatus(
-                "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
-            ),
-        )
+        return _empty_result("error", safe_display(str(exc), limit=_DETAIL_LIMIT))
     with staging:
         stage_dir = Path(staging.name)
         try:
@@ -854,11 +851,8 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
             (stage_dir / config_file.name).write_bytes(config_bytes)
         except OSError as exc:
             logger.debug("import-linter: could not stage config — %s", exc)
-            return ImportLinterResult(
-                [],
-                ImportLinterRunStatus(
-                    "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
-                ),
+            return _empty_result(
+                "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
             )
 
         env = {**os.environ, "COLUMNS": _IMPORT_LINTER_COLUMNS}
@@ -877,30 +871,22 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
             )  # nosec B603
         except FileNotFoundError as exc:
             logger.debug("import-linter: lint-imports could not be executed — %s", exc)
-            return ImportLinterResult(
-                [],
-                ImportLinterRunStatus(
-                    "missing_tool", safe_display(str(exc), limit=_DETAIL_LIMIT)
-                ),
+            return _empty_result(
+                "missing_tool", safe_display(str(exc), limit=_DETAIL_LIMIT)
             )
         except subprocess.TimeoutExpired:
             logger.debug(
                 "import-linter: timed out after %ss", _IMPORT_LINTER_TIMEOUT_SECONDS
             )
-            return ImportLinterResult(
-                [], ImportLinterRunStatus("timeout"), _RESIDUAL_RISKS
-            )
+            return _empty_result("timeout", residual_risks=_RESIDUAL_RISKS)
         except OSError as exc:
             logger.debug("import-linter: execution failed — %s", exc)
-            return ImportLinterResult(
-                [],
-                ImportLinterRunStatus(
-                    "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
-                ),
+            return _empty_result(
+                "error", safe_display(str(exc), limit=_DETAIL_LIMIT)
             )
 
     if result.returncode == 0:
-        return ImportLinterResult([], ImportLinterRunStatus("ran"), _RESIDUAL_RISKS)
+        return _empty_result("ran", residual_risks=_RESIDUAL_RISKS)
 
     output = result.stdout + result.stderr
     entries = _parse_violations(output, config_dir)
@@ -915,9 +901,7 @@ def detect_with_import_linter(path: Path) -> ImportLinterResult:
         else f"exit code {result.returncode}: {safe_display(output, limit=_DETAIL_LIMIT)}"
     )
     logger.debug("import-linter: unparseable output — %s", detail)
-    return ImportLinterResult(
-        [], ImportLinterRunStatus("parse_error", detail), _RESIDUAL_RISKS
-    )
+    return _empty_result("parse_error", detail, residual_risks=_RESIDUAL_RISKS)
 
 __all__ = [
     "ImportLinterResult",

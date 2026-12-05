@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
-from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import find_js_ts_and_tsx_files
 from amussis.languages._framework.node.js_text import (
     code_text as _code_text,
@@ -14,11 +12,10 @@ from amussis.languages._framework.node.js_text import (
 
 from .info import NextjsFrameworkInfo
 from .scanners_common import (
+    _read_candidate,
     _NEXTJS_SERVER_EXPORT_RE, _NEXTJS_SERVER_ONLY_IMPORTS,
     _ROUTE_HANDLER_HTTP_EXPORT_RE, _is_under_any_root, _iter_import_specifiers
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _is_pages_document_module(filepath: str) -> bool:
@@ -35,11 +32,8 @@ def scan_nextjs_next_document_misuse(
 
     for filepath in find_js_ts_and_tsx_files(path):
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         search_text = _strip_ts_comments(content)
@@ -82,11 +76,8 @@ def scan_nextjs_server_modules_in_pages_router(
             continue
 
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         search_text = _strip_ts_comments(content)
@@ -131,11 +122,8 @@ def scan_nextjs_pages_api_route_handlers(
             continue
 
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         search_text = _strip_ts_comments(content)
@@ -164,11 +152,8 @@ def scan_nextjs_app_router_exports_in_pages_router(
             continue
 
         scanned += 1
-        try:
-            full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
-            content = full.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        content = _read_candidate(filepath)
+        if content is None:
             continue
 
         search_text = _strip_ts_comments(content)

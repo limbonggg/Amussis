@@ -11,26 +11,39 @@ if TYPE_CHECKING:
     from amussis.languages._framework.treesitter import TreeSitterLangSpec
 
 
+def _function_matches(
+    spec: TreeSitterLangSpec, cached_parser: dict[str, Any], filepath: str
+) -> list[tuple[int, dict[str, Any]]] | None:
+    """Parse *filepath* once and return the spec's function query matches.
+
+    Shared compute preamble: parser/query cache, tree cache, and the query
+    hand-off. ``None`` means the file could not be parsed, which every metric
+    reports as "no value" rather than zero.
+    """
+    from .extractors import _run_query
+
+    _ensure_parser(cached_parser, spec, with_query=True)
+    parser = cached_parser["parser"]
+    query = cached_parser["query"]
+    cached = get_or_parse_tree(filepath, parser, spec.grammar)
+    if cached is None:
+        return None
+    _source, tree = cached
+    return _run_query(query, tree.root_node)
+
+
 def make_long_functions_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for longest function LOC."""
-    from .extractors import _run_query, _unwrap_node
-
+    from .extractors import _unwrap_node
     _cached_parser: dict[str, Any] = {}
 
     def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
         del content, lines
         if not _filepath:
             return None
-        _ensure_parser(_cached_parser, spec, with_query=True)
-
-        parser = _cached_parser["parser"]
-        query = _cached_parser["query"]
-        cached = get_or_parse_tree(_filepath, parser, spec.grammar)
-        if cached is None:
+        matches = _function_matches(spec, _cached_parser, _filepath)
+        if matches is None:
             return None
-        _source, tree = cached
-
-        matches = _run_query(query, tree.root_node)
         max_loc = 0
         for _pattern_idx, captures in matches:
             func_node = _unwrap_node(captures.get("func"))
@@ -107,24 +120,16 @@ def _count_decisions(node) -> int:
 
 def make_cyclomatic_complexity_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for max per-function cyclomatic score."""
-    from .extractors import _run_query, _unwrap_node
-
+    from .extractors import _unwrap_node
     _cached_parser: dict[str, Any] = {}
 
     def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
         del content, lines
         if not _filepath:
             return None
-        _ensure_parser(_cached_parser, spec, with_query=True)
-
-        parser = _cached_parser["parser"]
-        query = _cached_parser["query"]
-        cached = get_or_parse_tree(_filepath, parser, spec.grammar)
-        if cached is None:
+        matches = _function_matches(spec, _cached_parser, _filepath)
+        if matches is None:
             return None
-        _source, tree = cached
-
-        matches = _run_query(query, tree.root_node)
         max_cc = 0
         for _pattern_idx, captures in matches:
             func_node = _unwrap_node(captures.get("func"))
@@ -143,24 +148,16 @@ def make_cyclomatic_complexity_compute(spec: TreeSitterLangSpec) -> ComputeFn:
 
 def make_max_params_compute(spec: TreeSitterLangSpec) -> ComputeFn:
     """Build a complexity compute callback for max parameter count."""
-    from .extractors import _extract_param_names, _run_query, _unwrap_node
-
+    from .extractors import _extract_param_names, _unwrap_node
     _cached_parser: dict[str, Any] = {}
 
     def compute(content: str, lines: list[str], *, _filepath: str = "") -> tuple[int, str] | None:
         del content, lines
         if not _filepath:
             return None
-        _ensure_parser(_cached_parser, spec, with_query=True)
-
-        parser = _cached_parser["parser"]
-        query = _cached_parser["query"]
-        cached = get_or_parse_tree(_filepath, parser, spec.grammar)
-        if cached is None:
+        matches = _function_matches(spec, _cached_parser, _filepath)
+        if matches is None:
             return None
-        _source, tree = cached
-
-        matches = _run_query(query, tree.root_node)
         max_params = 0
         for _pattern_idx, captures in matches:
             func_node = _unwrap_node(captures.get("func"))

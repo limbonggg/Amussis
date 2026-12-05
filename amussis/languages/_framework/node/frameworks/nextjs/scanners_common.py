@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from pathlib import Path
+
+from amussis.base.discovery.paths import get_project_root
 
 from amussis.languages._framework.node.js_text import (
     strip_js_ts_comments as _strip_ts_comments,
@@ -203,3 +207,21 @@ def _find_misplaced_module_use_server_directive(content: str) -> int | None:
             return idx
 
     return None
+
+
+logger = logging.getLogger(__name__)
+
+
+def _read_candidate(filepath: str) -> str | None:
+    """Read one Next.js candidate source, or None when unreadable.
+
+    Central read policy: resolve repository-relative candidates against the
+    project root and treat unreadable/undecodable files as a debug-level skip
+    instead of aborting the scanner.
+    """
+    try:
+        full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
+        return full.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.debug("Skipping unreadable Next.js candidate %s: %s", filepath, exc)
+        return None

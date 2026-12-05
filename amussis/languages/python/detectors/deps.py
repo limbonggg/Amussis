@@ -24,7 +24,7 @@ from amussis.languages.python.detectors.deps_dynamic import (
     find_python_dynamic_imports,
 )
 from amussis.languages.python.detectors.deps_resolution import (
-    resolution_cache_scope,
+    ResolutionCacheScope,
     resolve_python_from_import as _resolve_python_from_import,
 )
 from amussis.languages.python.detectors.deps_resolution import (
@@ -69,7 +69,7 @@ def build_dep_graph(
         }
     )
 
-    with resolution_cache_scope():
+    with ResolutionCacheScope():
         _collect_graph_edges(py_files, path, graph)
 
     return finalize_graph(dict(graph))

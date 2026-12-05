@@ -148,6 +148,34 @@ def _group_files_by_spec(
     return list(groups.values())
 
 
+def _record_grammar_skip(
+    lang: LangRuntimeContract,
+    *,
+    detector: str,
+    label: str,
+    phase_label: str,
+    error: GrammarUnavailable,
+) -> None:
+    """Record one grammar's reduced coverage and its operator-facing log line."""
+    _record_grammar_unavailable(lang, detector=detector, label=label, error=error)
+    log(f"         {phase_label} skipped for {error.grammar}: {error.cause}")
+
+
+def _finish_treesitter_phase(
+    lang: LangRuntimeContract,
+    issues: list[Issue],
+    detector: str,
+    scanned: int,
+) -> tuple[list[Issue], dict[str, int]]:
+    """Apply the shared potential/read-failure tail every tree-sitter phase uses."""
+    potentials: dict[str, int] = {}
+    population = adjust_potential(lang.zone_map, scanned)
+    if population > 0:
+        potentials[detector] = population
+    _record_parse_read_failures(lang)
+    return issues, potentials
+
+
 def make_ast_smells_phase(
     spec: TreeSitterLangSpec,
     *,
@@ -163,7 +191,6 @@ def make_ast_smells_phase(
 
         groups = _group_files_by_spec(lang.file_finder(path), spec, spec_for_file)
         issues: list[Issue] = []
-        potentials: dict[str, int] = {}
 
         catch_entries: list[dict] = []
         unreachable_entries: list[dict] = []
@@ -175,13 +202,13 @@ def make_ast_smells_phase(
                     files, file_spec
                 )
             except GrammarUnavailable as error:
-                _record_grammar_unavailable(
+                _record_grammar_skip(
                     lang,
                     detector="smells",
                     label="AST smells",
+                    phase_label="AST smells",
                     error=error,
                 )
-                log(f"         AST smells skipped for {error.grammar}: {error.cause}")
                 continue
             catch_entries.extend(group_catches)
             unreachable_entries.extend(group_unreachable)
@@ -215,12 +242,7 @@ def make_ast_smells_phase(
         if unreachable:
             log(f"         unreachable code: {len(unreachable)}")
 
-        population = adjust_potential(lang.zone_map, scanned)
-        if population > 0:
-            potentials["smells"] = population
-
-        _record_parse_read_failures(lang)
-        return issues, potentials
+        return _finish_treesitter_phase(lang, issues, "smells", scanned)
 
     return DetectorPhase("AST smells", run, detector_ids=("smells",))
 
@@ -239,7 +261,6 @@ def make_cohesion_phase(
 
         groups = _group_files_by_spec(lang.file_finder(path), spec, spec_for_file)
         issues: list[Issue] = []
-        potentials: dict[str, int] = {}
 
         entries: list[dict] = []
         scanned = 0
@@ -247,15 +268,12 @@ def make_cohesion_phase(
             try:
                 group_entries, checked = detect_responsibility_cohesion(files, file_spec)
             except GrammarUnavailable as error:
-                _record_grammar_unavailable(
+                _record_grammar_skip(
                     lang,
                     detector="responsibility_cohesion",
                     label="Responsibility cohesion",
+                    phase_label="responsibility cohesion",
                     error=error,
-                )
-                log(
-                    "         responsibility cohesion skipped for "
-                    f"{error.grammar}: {error.cause}"
                 )
                 continue
             entries.extend(group_entries)
@@ -279,12 +297,9 @@ def make_cohesion_phase(
         if entries:
             log(f"         low-cohesion files: {len(entries)}")
 
-        population = adjust_potential(lang.zone_map, scanned)
-        if population > 0:
-            potentials["responsibility_cohesion"] = population
-
-        _record_parse_read_failures(lang)
-        return issues, potentials
+        return _finish_treesitter_phase(
+            lang, issues, "responsibility_cohesion", scanned
+        )
 
     return DetectorPhase(
         "Responsibility cohesion", run, detector_ids=("responsibility_cohesion",)
@@ -301,18 +316,17 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
 
         file_list = lang.file_finder(path)
         issues: list[Issue] = []
-        potentials: dict[str, int] = {}
 
         try:
             entries, scanned = detect_unused_imports(file_list, spec, scan_path=path)
         except GrammarUnavailable as error:
-            _record_grammar_unavailable(
+            _record_grammar_skip(
                 lang,
                 detector="unused",
                 label="Unused imports",
+                phase_label="unused imports",
                 error=error,
             )
-            log(f"         unused imports skipped for {error.grammar}: {error.cause}")
             entries, scanned = [], 0
         for e in entries:
             symbol = e.get("symbol")
@@ -325,12 +339,7 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
         if entries:
             log(f"         unused imports: {len(entries)}")
 
-        population = adjust_potential(lang.zone_map, scanned)
-        if population > 0:
-            potentials["unused"] = population
-
-        _record_parse_read_failures(lang)
-        return issues, potentials
+        return _finish_treesitter_phase(lang, issues, "unused", scanned)
 
     return DetectorPhase("Unused imports", run, detector_ids=("unused",))
 

@@ -6,8 +6,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
-from amussis.base.enums import Tier
+from amussis.base.enums import Confidence, Tier
 from amussis.engine._state.filtering import make_issue
+from amussis.languages._framework.base.smell_contracts import coerce_confidence
 from amussis.engine.detectors.flat_dirs import format_flat_dir_summary
 from amussis.state_io import Issue
 
@@ -190,7 +191,11 @@ def make_orphaned_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     return results
 
 
-SMELL_TIER_MAP = {"high": Tier.QUICK_FIX, "medium": Tier.JUDGMENT, "low": Tier.JUDGMENT}
+SMELL_TIER_MAP = {
+    Confidence.HIGH: Tier.QUICK_FIX,
+    Confidence.MEDIUM: Tier.JUDGMENT,
+    Confidence.LOW: Tier.JUDGMENT,
+}
 
 
 def make_smell_issues(entries: list[dict], stderr_fn) -> list[Issue]:
@@ -205,8 +210,9 @@ def make_smell_issues(entries: list[dict], stderr_fn) -> list[Issue]:
         for m in e["matches"]:
             by_file[m["file"]].append(m)
         for file, matches in by_file.items():
-            conf = "medium" if e["severity"] != "low" else "low"
-            tier = SMELL_TIER_MAP.get(e["severity"], 3)
+            severity = coerce_confidence(e["severity"])
+            conf = Confidence.MEDIUM if severity is not Confidence.LOW else Confidence.LOW
+            tier = SMELL_TIER_MAP.get(severity, 3)
             results.append(
                 make_issue(
                     "smells",

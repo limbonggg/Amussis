@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from amussis.base.enums import Confidence
+
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +41,7 @@ class DetectorEntry(TypedDict):
 
     file: str
     tier: int
-    confidence: str
+    confidence: Confidence
     summary: str
     line: NotRequired[int]
     detail: NotRequired[dict[str, Any]]

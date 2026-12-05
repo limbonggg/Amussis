@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from amussis.languages._framework.base.types import LangSecurityResult
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages.cxx import CxxConfig
-from amussis.languages.cxx.detectors import security as security_mod
 from amussis.languages.cxx.detectors import security_tools as security_tools_mod
 from amussis.languages.cxx.detectors.security import detect_cxx_security
 

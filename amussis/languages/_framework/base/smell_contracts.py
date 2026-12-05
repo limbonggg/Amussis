@@ -4,10 +4,26 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
-SmellSeverity = Literal["high", "medium", "low"]
-_VALID_SEVERITIES: frozenset[str] = frozenset({"high", "medium", "low"})
+from amussis.base.enums import Confidence
+
+SmellSeverity = Confidence
+_VALID_SEVERITIES = frozenset(Confidence)
+
+
+def coerce_confidence(
+    value: object, *, default: Confidence = Confidence.MEDIUM
+) -> Confidence:
+    """Normalize a confidence token to the canonical enum.
+
+    Unknown or malformed values fall back to *default* so callers that key
+    scoring weights on the result never hold an unvalidated string.
+    """
+    try:
+        return Confidence(str(value).strip().lower())
+    except ValueError:
+        return default
 
 
 @dataclass(frozen=True)
@@ -94,9 +110,10 @@ def normalize_smell_entries(raw_entries: Iterable[Mapping[str, Any]]) -> list[Sm
         if not isinstance(label, str) or not label:
             raise ValueError(f"smell entry {smell_id!r} missing string label")
 
-        severity = raw.get("severity")
-        if not isinstance(severity, str) or severity not in _VALID_SEVERITIES:
+        severity_raw = raw.get("severity")
+        if not isinstance(severity_raw, str) or severity_raw not in _VALID_SEVERITIES:
             raise ValueError(f"smell entry {smell_id!r} has invalid severity")
+        severity = Confidence(severity_raw)
 
         matches_raw = raw.get("matches", [])
         if not isinstance(matches_raw, list):
@@ -116,6 +133,7 @@ def normalize_smell_entries(raw_entries: Iterable[Mapping[str, Any]]) -> list[Sm
 
 __all__ = [
     "SmellEntry",
+    "coerce_confidence",
     "SmellMatch",
     "SmellSeverity",
     "normalize_smell_entries",
