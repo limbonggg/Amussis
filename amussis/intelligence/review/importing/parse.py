@@ -51,6 +51,8 @@ class ImportRootPayload(TypedDict, total=False):
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
     dimension_notes: dict[str, Any]
+    dimension_judgment: dict[str, Any]
+    context_updates: dict[str, Any]
     _assessment_policy: dict[str, Any]
 
 
@@ -112,6 +114,8 @@ def _normalize_import_payload_shape(
     review_scope = _coerce_optional_object(payload, key="review_scope", errors=errors)
     provenance = _coerce_optional_object(payload, key="provenance", errors=errors)
     dimension_notes = _coerce_optional_object(payload, key="dimension_notes", errors=errors)
+    dimension_judgment = _coerce_optional_object(payload, key="dimension_judgment", errors=errors)
+    context_updates = _coerce_optional_object(payload, key="context_updates", errors=errors)
 
     policy = payload.get(ASSESSMENT_POLICY_KEY)
     normalized_policy = (
@@ -127,6 +131,8 @@ def _normalize_import_payload_shape(
             "review_scope": review_scope,
             "provenance": provenance,
             "dimension_notes": dimension_notes,
+            "dimension_judgment": dimension_judgment,
+            "context_updates": context_updates,
             ASSESSMENT_POLICY_KEY: normalized_policy,
         },
         [],

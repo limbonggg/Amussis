@@ -84,6 +84,8 @@ class ReviewImportPayload(TypedDict, total=False):
     review_scope: NotRequired[ReviewScopePayload]
     provenance: NotRequired[ReviewProvenancePayload]
     dimension_notes: NotRequired[dict[str, Any]]
+    dimension_judgment: NotRequired[dict[str, Any]]
+    context_updates: NotRequired[dict[str, Any]]
     _assessment_policy: NotRequired[AssessmentImportPolicy]
 
 
@@ -96,6 +98,8 @@ class NormalizedReviewImportPayload(TypedDict):
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
     dimension_notes: dict[str, Any]
+    dimension_judgment: dict[str, Any]
+    context_updates: dict[str, Any]
     _assessment_policy: AssessmentImportPolicy
 
 

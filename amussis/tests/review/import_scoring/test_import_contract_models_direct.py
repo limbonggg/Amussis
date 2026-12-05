@@ -62,6 +62,8 @@ def test_review_import_payload_is_raw_optional_envelope() -> None:
         "review_scope",
         "provenance",
         "dimension_notes",
+        "dimension_judgment",
+        "context_updates",
         "_assessment_policy",
     }.issubset(optional)
 
@@ -75,5 +77,7 @@ def test_normalized_review_import_payload_requires_fully_populated_contract() ->
         "review_scope",
         "provenance",
         "dimension_notes",
+        "dimension_judgment",
+        "context_updates",
         "_assessment_policy",
     }
