@@ -67,6 +67,8 @@ def import_holistic_issues(
     *,
     project_root: Path | str | None = None,
     preserve_open_issue_ids: set[str] | None = None,
+    ignore: list[str] | None = None,
+    ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
 ) -> dict[str, Any]:
     """Import holistic (codebase-wide) issues into state."""
@@ -183,6 +185,8 @@ def import_holistic_issues(
             scan_path=state.get("scan_path"),
             project_root=str(get_project_root()),
             import_merge=True,
+            ignore=ignore,
+            ignore_metadata=ignore_metadata,
             potentials=merge_potentials_dict,
             merge_potentials=True,
             record_scan=False,

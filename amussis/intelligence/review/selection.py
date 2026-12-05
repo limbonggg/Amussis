@@ -13,7 +13,12 @@ from amussis.intelligence.review.selection_cache import (
 
 
 def hash_file(filepath: str) -> str:
-    """Compute a content hash for a file."""
+    """Return the first 16 hex chars of the file's SHA-256 content hash.
+
+    Unreadable files (missing, permission denied, I/O error) return ``""``,
+    the same sentinel cache readers use for absence: callers must treat the
+    empty string as "content hash unavailable", never as a real digest.
+    """
     try:
         content = Path(filepath).read_bytes()
         return hashlib.sha256(content).hexdigest()[:16]

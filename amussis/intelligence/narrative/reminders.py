@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative.reminders_rules_followup import (
     _apply_decay,
     _decorate_reminder_metadata,
@@ -25,14 +24,13 @@ from amussis.intelligence.narrative.reminders_rules_primary import (
     _wontfix_debt_reminders,
     _zone_classification_reminder,
 )
-from amussis.engine._state.filtering import path_scoped_issues
-from amussis.state_io import StateModel
+from amussis.state_compat import path_scoped_issues
+from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import score_snapshot
 
 
 def compute_reminders(
     state: StateModel,
-    lang: str | None,
     phase: str,
     debt: dict,
     actions: list[dict],
@@ -42,7 +40,6 @@ def compute_reminders(
     config: dict | None = None,
 ) -> tuple[list[dict], dict]:
     """Compute context-specific reminders, suppressing those shown too many times."""
-    del lang
 
     strict_score = score_snapshot(state).strict
     reminder_history = coerce_mapping(state.get("reminder_history"))

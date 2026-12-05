@@ -122,9 +122,6 @@ def assemble_holistic_batches(
         deps.append_full_sweep_batch_fn(
             batches=batches,
             dims=dims,
-            all_files=all_files,
-            lang=lang,
-            max_files=max_files_per_batch,
         )
     return filter_batches_to_file_scope(
         batches,

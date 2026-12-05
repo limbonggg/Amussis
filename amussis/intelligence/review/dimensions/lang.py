@@ -13,20 +13,46 @@ def _collect_holistic_dims_by_lang() -> dict[str, list[str]]:
     """Collect per-language holistic dimension defaults from language plugins."""
     out: dict[str, list[str]] = {}
     for lang_name in available_langs():
-        try:
-            dims = list(
-                getattr(get_lang(lang_name), "holistic_review_dimensions", [])
-                or []
-            )
-        except (ValueError, TypeError, AttributeError, ImportError) as exc:
-            logger.debug("Skipping holistic dimensions for %s: %s", lang_name, exc)
-            dims = []
+        dims = get_holistic_dimensions(lang_name)
         if dims:
             out[lang_name] = dims
     return out
 
 
-HOLISTIC_DIMENSIONS_BY_LANG: dict[str, list[str]] = _collect_holistic_dims_by_lang()
+_HOLISTIC_DIMENSIONS_BY_LANG: dict[str, list[str]] | None = None
+
+
+def get_holistic_dimensions_by_lang() -> dict[str, list[str]]:
+    """Return the per-language defaults, collecting them on first use."""
+    global _HOLISTIC_DIMENSIONS_BY_LANG
+    if _HOLISTIC_DIMENSIONS_BY_LANG is None:
+        _HOLISTIC_DIMENSIONS_BY_LANG = _collect_holistic_dims_by_lang()
+    return _HOLISTIC_DIMENSIONS_BY_LANG
+
+
+def get_holistic_dimensions(lang_name: str) -> list[str]:
+    """Return the curated holistic dimensions for *lang_name*.
+
+    Read from the current registry rather than an import-time snapshot so a
+    plugin registered after this module was imported still contributes its
+    dimensions.
+    """
+    try:
+        return list(
+            getattr(get_lang(lang_name), "holistic_review_dimensions", []) or []
+        )
+    except (ValueError, TypeError, AttributeError, ImportError) as exc:
+        logger.debug("Skipping holistic dimensions for %s: %s", lang_name, exc)
+        return []
+
+
+def __getattr__(name: str) -> object:
+    """Resolve the public mapping lazily (PEP 562)."""
+    if name == "HOLISTIC_DIMENSIONS_BY_LANG":
+        value = get_holistic_dimensions_by_lang()
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _collect_lang_guidance() -> dict[str, dict[str, object]]:

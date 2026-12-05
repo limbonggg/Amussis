@@ -129,7 +129,7 @@ def compute_narrative(
         open_dimension_count=open_dimension_count,
     )
     reminders, updated_reminder_history = compute_reminders(
-        state, lang, phase, debt, actions, dimensions, badge, command, config=config
+        state, phase, debt, actions, dimensions, badge, command, config=config
     )
 
     return {

@@ -46,15 +46,15 @@ def compute_headline(
             review_suffix = f" ({review_count} review work item{s} pending)"
 
     headline = _compute_headline_inner(
-        phase,
-        dimensions,
-        debt,
-        milestone,
-        diff,
-        obj_strict,
-        obj_score,
-        stats,
-        history,
+        phase=phase,
+        dimensions=dimensions,
+        debt=debt,
+        milestone=milestone,
+        diff=diff,
+        strict_score=obj_strict,
+        overall_score=obj_score,
+        stats=stats,
+        history=history,
         scan_source=scan_source,
         open_dimension_count=open_dimension_count,
     )

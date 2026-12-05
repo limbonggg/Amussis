@@ -5,8 +5,8 @@ This module exists to keep precedence rules explicit and centralized.
 
 from __future__ import annotations
 
-from amussis.intelligence.review.dimensions.holistic import DIMENSIONS
-from amussis.intelligence.review.dimensions.lang import HOLISTIC_DIMENSIONS_BY_LANG
+from amussis.intelligence.review.dimensions.holistic import get_dimensions
+from amussis.intelligence.review.dimensions.lang import get_holistic_dimensions
 
 
 def _non_empty(values: list[str] | None) -> list[str] | None:
@@ -31,7 +31,7 @@ def resolve_dimensions(
     4) Global defaults from ``dimensions.json``
     """
     lang_dims = (
-        _non_empty(HOLISTIC_DIMENSIONS_BY_LANG.get(lang_name))
+        _non_empty(get_holistic_dimensions(lang_name))
         if lang_name
         else None
     )
@@ -39,5 +39,5 @@ def resolve_dimensions(
         _non_empty(cli_dimensions)
         or lang_dims
         or _non_empty(default_dimensions)
-        or DIMENSIONS
+        or get_dimensions()[0]
     )

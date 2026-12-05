@@ -20,12 +20,8 @@ def append_full_sweep_batch(
     *,
     batches: list[dict[str, Any]],
     dims: list[str],
-    all_files: list[str],
-    lang: Any,
-    max_files: int | None = None,
 ) -> None:
     """Append an optional cross-cutting full-codebase batch."""
-    del all_files, lang, max_files
     if not dims:
         return
     batches.append(

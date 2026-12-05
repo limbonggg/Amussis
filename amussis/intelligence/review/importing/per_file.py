@@ -64,6 +64,8 @@ def import_review_issues(
     lang_name: str,
     *,
     project_root: Path | str | None = None,
+    ignore: list[str] | None = None,
+    ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
 ) -> dict[str, Any]:
     """Import agent-produced per-file review issues into state."""
@@ -166,6 +168,8 @@ def import_review_issues(
             scan_path=state.get("scan_path"),
             project_root=str(get_project_root()),
             import_merge=True,
+            ignore=ignore,
+            ignore_metadata=ignore_metadata,
             potentials={"review": potentials.get("review", 0)},
             merge_potentials=True,
             record_scan=False,

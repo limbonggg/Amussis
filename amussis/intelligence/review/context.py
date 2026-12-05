@@ -33,14 +33,9 @@ from amussis.intelligence.review.context_builder import (
 )
 
 
-def abs_path(filepath: str) -> str:
-    """Resolve filepath to absolute using resolve_path."""
-    return resolve_path(filepath)
-
-
 def file_excerpt(filepath: str, max_lines: int = 30) -> str | None:
     """Read first *max_lines* of a file, returning the text or None."""
-    content = read_file_text(abs_path(filepath))
+    content = read_file_text(resolve_path(filepath))
     if content is None:
         return None
     lines = content.splitlines(keepends=True)
@@ -100,7 +95,7 @@ def build_review_context(
             ctx,
             ReviewContextBuildServices(
                 read_file_text=read_file_text,
-                abs_path=abs_path,
+                abs_path=resolve_path,
                 rel_path=rel,
                 importer_count=importer_count,
                 default_review_module_patterns=default_review_module_patterns,
@@ -151,7 +146,6 @@ def serialize_context(ctx: ReviewContext) -> dict[str, Any]:
 
 __all__ = [
     "ReviewContext",
-    "abs_path",
     "build_review_context",
     "file_excerpt",
     "dep_graph_lookup",

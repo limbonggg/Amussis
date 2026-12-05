@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from copy import deepcopy
 from types import SimpleNamespace
@@ -748,6 +749,22 @@ class TestImportHolisticIssues:
 
         assert "holistic" not in state.get("review_cache", {})
         assert state["work_items"] == before["work_items"]
+
+    def test_zero_result_batch_leaves_review_cache_unchanged(self):
+        state = empty_state()
+        state["review_cache"] = {
+            "files": {"src/a.py": {"reviewed_at": "2026-01-01T00:00:00+00:00"}},
+            "holistic": {
+                "reviewed_at": "2026-01-01T00:00:00+00:00",
+                "file_count_at_review": 12,
+                "issue_count": 3,
+            },
+        }
+        before = json.loads(json.dumps(state["review_cache"]))
+
+        _call_import_holistic_issues({"issues": [], "assessments": {}}, state, "python")
+
+        assert state["review_cache"] == before
 
     def test_public_facade_preserves_explicit_open_issue_ids(self):
         state = empty_state()

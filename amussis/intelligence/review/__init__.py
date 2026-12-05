@@ -116,6 +116,8 @@ def import_review_issues(
     lang_name: str,
     *,
     project_root: Path | str | None = None,
+    ignore: list[str] | None = None,
+    ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
 ) -> dict[str, Any]:
     """Lazy wrapper to avoid import cycles during package initialization."""
@@ -128,6 +130,8 @@ def import_review_issues(
         state,
         lang_name,
         project_root=project_root,
+        ignore=ignore,
+        ignore_metadata=ignore_metadata,
         utc_now_fn=utc_now_fn,
     )
 
@@ -139,6 +143,8 @@ def import_holistic_issues(
     *,
     project_root: Path | str | None = None,
     preserve_open_issue_ids: set[str] | None = None,
+    ignore: list[str] | None = None,
+    ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
 ) -> dict[str, Any]:
     """Lazy wrapper to avoid import cycles during package initialization."""
@@ -152,6 +158,8 @@ def import_holistic_issues(
         lang_name,
         project_root=project_root,
         preserve_open_issue_ids=preserve_open_issue_ids,
+        ignore=ignore,
+        ignore_metadata=ignore_metadata,
         utc_now_fn=utc_now_fn,
     )
 

@@ -8,17 +8,15 @@ from amussis.base.coercions import (
     coerce_number,
     coerce_percent,
 )
-from amussis.engine._scoring.detection import merge_potentials
-from amussis.engine._scoring.policy.core import DIMENSIONS
 from amussis.engine._scoring.results.core import (
     channel_scoring_view,
     compute_score_impact,
 )
 from amussis.engine._scoring.results.health import compute_health_score
-from amussis.engine._state.filtering import path_scoped_issues
-from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
-from amussis.state_io import StateModel
+from amussis.state_compat import path_scoped_issues
+from amussis.state_io import StateModel, work_items_of
+from amussis.state_scoring import DIMENSIONS, merge_potentials
 
 
 def _analyze_dimensions(dim_scores: dict, history: list[dict], state: StateModel) -> dict:
