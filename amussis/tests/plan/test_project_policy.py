@@ -13,7 +13,7 @@ from amussis.engine._plan.policy.project import (
     load_policy,
     load_policy_result,
     remove_rule,
-    render_policy_block,
+    format_policy_block,
     save_policy,
 )
 
@@ -156,26 +156,26 @@ def test_remove_rule_survives_persisted_shapes() -> None:
     assert original["rules"] == []
 
 
-def test_render_policy_block_empty() -> None:
-    assert render_policy_block({"rules": []}) == ""
-    assert render_policy_block({}) == ""
+def test_format_policy_block_empty() -> None:
+    assert format_policy_block({"rules": []}) == ""
+    assert format_policy_block({}) == ""
 
 
-def test_render_policy_block_with_rules() -> None:
+def test_format_policy_block_with_rules() -> None:
     policy = {"rules": [
         {"text": "No re-export facades"},
         {"text": "No dependency injection explosion"},
     ]}
-    block = render_policy_block(policy)
+    block = format_policy_block(policy)
     assert "## Project Policy" in block
     assert "1. No re-export facades" in block
     assert "2. No dependency injection explosion" in block
     assert "MUST be respected" in block
 
 
-def test_render_policy_block_fences_the_rules_and_keeps_them_legible() -> None:
+def test_format_policy_block_fences_the_rules_and_keeps_them_legible() -> None:
     """The heading and instructions are ours; the rules are data inside a fence."""
-    block = render_policy_block(
+    block = format_policy_block(
         {"rules": [{"text": "No re-export facades"}, {"text": "No DI explosion"}]}
     )
     body = _policy_body(block)
@@ -197,7 +197,7 @@ def test_render_policy_block_fences_the_rules_and_keeps_them_legible() -> None:
     ],
 )
 def test_hostile_rule_text_cannot_emit_prompt_structure(text: str) -> None:
-    block = render_policy_block({"rules": [{"text": text}]})
+    block = format_policy_block({"rules": [{"text": text}]})
     _assert_policy_block_safe(block)
     body = _policy_body(block).strip("\n")
     assert body.startswith("1. ")
@@ -205,10 +205,10 @@ def test_hostile_rule_text_cannot_emit_prompt_structure(text: str) -> None:
     assert "\\n" in body, "line breaks must be visible escapes, not boundaries"
 
 
-def test_render_policy_block_is_byte_identical_for_identical_input() -> None:
+def test_format_policy_block_is_byte_identical_for_identical_input() -> None:
     """Review prompts are cached and compared, so the nonce is content-derived."""
     policy = {"rules": [{"text": "Rule A"}, {"text": "Rule B"}]}
-    assert render_policy_block(policy) == render_policy_block(policy)
+    assert format_policy_block(policy) == format_policy_block(policy)
 
 
 def test_non_dict_rules_do_not_crash() -> None:
@@ -222,14 +222,14 @@ def test_non_dict_rules_do_not_crash() -> None:
             {"text": "Keep me"},
         ]
     }
-    block = render_policy_block(policy)
+    block = format_policy_block(policy)
     assert "5. Keep me" in _policy_body(block)
     _assert_policy_block_safe(block)
 
 
 @pytest.mark.parametrize("rules", [None, "not a list", {"text": "x"}, 42])
 def test_rules_that_are_not_a_list_render_nothing(rules: object) -> None:
-    assert render_policy_block({"rules": rules}) == ""
+    assert format_policy_block({"rules": rules}) == ""
 
 
 def test_sense_check_prompt_inherits_fenced_policy() -> None:
@@ -249,7 +249,7 @@ def test_sense_check_prompt_inherits_fenced_policy() -> None:
             }
         },
         repo_root=Path("/tmp/repo"),
-        policy_block=render_policy_block({"rules": [{"text": HOSTILE_RULE}]}),
+        policy_block=format_policy_block({"rules": [{"text": HOSTILE_RULE}]}),
     )
     _assert_no_escape(prompt)
     assert INJECTION in _policy_body(prompt)

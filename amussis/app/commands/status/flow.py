@@ -181,11 +181,11 @@ def print_score_section(
         try:
             from amussis.app.commands.status.sparkline import (
                 extract_strict_trend,
-                render_sparkline,
+                format_sparkline,
             )
             from amussis.state_compat import load_progression
 
-            spark = render_sparkline(extract_strict_trend(load_progression()))
+            spark = format_sparkline(extract_strict_trend(load_progression()))
             if spark:
                 print(colorize(f"  {spark}", "dim"))
         except Exception:

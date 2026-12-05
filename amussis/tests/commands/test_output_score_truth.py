@@ -27,7 +27,7 @@ from amussis.app.commands.scan.reporting import summary as summary_mod
 from amussis.app.commands.scan.reporting import text as text_mod
 from amussis.app.cli_support.parser import create_parser
 from amussis.app.commands.plan.triage.prompts.stage_prompts_validation import (
-    render_validation_requirements,
+    format_validation_requirements,
 )
 
 FAKE_SCORING = __import__(
@@ -144,7 +144,7 @@ class TestAttestationHelp:
 class TestShowRequirements:
     def test_every_listed_score_trend_is_accepted_by_the_stage(self) -> None:
         """--show-requirements must list exactly what the validator accepts."""
-        text = render_validation_requirements("strategize")
+        text = format_validation_requirements("strategize")
         listed = text.split("score_trend must be one of: ", 1)[1]
         listed = listed.split("\n", 1)[0]
         values = [v.strip() for v in listed.split(",")]
@@ -176,4 +176,4 @@ class TestShowRequirements:
         assert set(values) == accepted
 
     def test_recovering_is_listed(self) -> None:
-        assert "recovering" in render_validation_requirements("strategize")
+        assert "recovering" in format_validation_requirements("strategize")

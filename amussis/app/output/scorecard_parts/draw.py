@@ -371,7 +371,7 @@ def _table_footnote_lines(unassessed_count: int, has_tables: bool) -> list[str]:
     return lines
 
 
-def render_scorecard(
+def format_scorecard(
     scores: ScoreSnapshot,
     active_dims: list[tuple[str, dict]],
     project_name: str,
@@ -525,4 +525,4 @@ def render_scorecard(
     return image
 
 
-__all__ = ["render_scorecard"]
+__all__ = ["format_scorecard"]

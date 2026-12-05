@@ -24,7 +24,7 @@ from amussis.base.coercions import (
 )
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 from amussis.engine._plan.cluster_semantics import cluster_autofix_hint
@@ -616,7 +616,7 @@ def build_triage_prompt(
     below are data. Every repository-derived line in the sections that follow is
     fenced; see the module docstring.
     """
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
     _append_existing_clusters_section(parts, si.existing_clusters)
     _append_changed_issue_section(
         parts,

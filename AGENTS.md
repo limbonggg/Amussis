@@ -265,6 +265,8 @@ Practical notes:
 - **Naming/shape contracts.** Detectors: `detect_*(data, config) ->
   list[dict]`. Phase runners: `phase_<name>(path, lang) -> tuple[list[Issue],
   dict[str, int]]`. Commands: `cmd_<name>(args: argparse.Namespace) -> None`.
+  `render_*` writes to stdout and returns `None`; a function that returns text
+  or an object is `format_*`.
   `LangConfig` is the static per-language contract; `LangRun` is the
   per-invocation mutable runtime (zone_map, dep_graph, complexity_map) —
   mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are

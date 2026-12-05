@@ -132,7 +132,7 @@ INTELLIGENCE_ENTRY_POINTS = (
     ("amussis.intelligence.review._context.structure", "compute_structure_context", "amussis.intelligence.review._context.structure"),
     ("amussis.intelligence.review.dimensions.validation", "parse_dimensions_payload", "amussis.intelligence.review.dimensions.validation"),
     ("amussis.intelligence.integrity", "subjective_review_open_breakdown", "amussis.intelligence.integrity"),
-    ("amussis.app.output.scorecard_parts.draw", "render_scorecard", "amussis.app.output.scorecard_parts.draw"),
+    ("amussis.app.output.scorecard_parts.draw", "format_scorecard", "amussis.app.output.scorecard_parts.draw"),
     ("amussis.app.output.scorecard_parts.dimension_tables", "layout_dimension_tables", "amussis.app.output.scorecard_parts.dimension_tables"),
     ("amussis.app.output.scorecard_parts.mark", "draw_scan_lens", "amussis.app.output.scorecard_parts.mark"),
     ("amussis.app.output.scorecard_parts.text_layout", "fit_lines", "amussis.app.output.scorecard_parts.text_layout"),
@@ -679,8 +679,8 @@ def test_build_query_payload_structure():
     assert payload["narrative"] is None
 
 
-def test_render_markdown_for_backlog_uses_backlog_heading():
-    text = next_output.render_markdown_for_command([], command="backlog")
+def test_format_markdown_for_backlog_uses_backlog_heading():
+    text = next_output.format_markdown_for_command([], command="backlog")
     assert "# Amussis Backlog" in text
 
 

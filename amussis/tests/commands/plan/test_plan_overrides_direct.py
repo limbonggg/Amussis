@@ -1114,7 +1114,7 @@ def test_resolve_workflow_patterns_reconciles_when_create_plan_drains_queue(
     monkeypatch.setattr(
         resolve_workflow_mod,
         "has_open_review_issues",
-        lambda _state, _plan=None: True,
+        lambda *_a, **_k: True,
     )
     monkeypatch.setattr(
         resolve_workflow_mod,

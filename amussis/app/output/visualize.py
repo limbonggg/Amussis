@@ -11,7 +11,7 @@ from amussis.app.output.visualize_data import (
     _collect_file_data,
     _issues_by_file,
 )
-from amussis.app.output.tree_text import render_tree_lines
+from amussis.app.output.tree_text import format_tree_lines
 from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
@@ -183,7 +183,7 @@ def generate_tree_text(
     if resolved_options.focus:
         root = _resolve_focus(tree, resolved_options.focus, path)
 
-    lines = render_tree_lines(
+    lines = format_tree_lines(
         root,
         max_depth=resolved_options.max_depth,
         min_loc=resolved_options.min_loc,

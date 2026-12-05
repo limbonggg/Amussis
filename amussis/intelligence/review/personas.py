@@ -52,7 +52,7 @@ def resolve_persona(name: str) -> Persona | None:
     return next((persona for persona in PERSONAS if persona.name.lower() == normalized), None)
 
 
-def render_persona_block(persona: Persona | None) -> str:
+def format_persona_block(persona: Persona | None) -> str:
     """Render prompt guidance for *persona* without changing scoring rules."""
     if persona is None:
         return ""
@@ -69,6 +69,6 @@ __all__ = [
     "PERSONAS",
     "Persona",
     "assign_personas",
-    "render_persona_block",
+    "format_persona_block",
     "resolve_persona",
 ]

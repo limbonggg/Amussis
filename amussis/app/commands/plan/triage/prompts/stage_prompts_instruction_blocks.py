@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine.plan_state import render_constraints
+from amussis.engine.plan_state import format_constraints
 
 from .stage_prompts_instruction_shared import (
     PromptMode,
@@ -488,7 +488,7 @@ The orchestrator records and confirms the stage.
         if mode == "self_record"
         else ""
     )
-    constraints = render_constraints(header="   Also flag steps that:", bullet="   - ")
+    constraints = format_constraints(header="   Also flag steps that:", bullet="   - ")
     return f"""\
 ## SENSE-CHECK Stage Instructions
 

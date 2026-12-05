@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.attestation import (
 )
 
 from .arg_types import positive_int
+from .output_options import add_output_options
 from .parser_groups_admin_review import _add_review_parser  # noqa: F401 (re-export)
 from .target_path_help import TARGET_PATH_HELP
 
@@ -27,7 +28,7 @@ def _add_detect_parser(sub, detector_names: list[str]) -> None:
     p_detect.add_argument("detector", type=str, help="Detector to run")
     p_detect.add_argument("--top", type=positive_int, default=20, help="Max items to show (default: 20)")
     p_detect.add_argument("--path", type=str, default=None, help=TARGET_PATH_HELP)
-    p_detect.add_argument("--json", action="store_true", help="Output as JSON")
+    add_output_options(p_detect, formats=("terminal", "json"))
     p_detect.add_argument(
         "--fix",
         action="store_true",

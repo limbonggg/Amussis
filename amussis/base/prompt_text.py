@@ -61,7 +61,7 @@ __all__ = [
     "fence_untrusted_stable",
     "indent_fenced_block",
     "new_fence_nonce",
-    "render_untrusted_data_notice",
+    "format_untrusted_data_notice",
     "single_line",
 ]
 
@@ -300,7 +300,7 @@ def indent_fenced_block(block: str, *, body_prefix: str = "  ") -> str:
     return "\n".join([lines[0], *body, lines[-1]])
 
 
-def render_untrusted_data_notice() -> str:
+def format_untrusted_data_notice() -> str:
     """Return the standing instruction that explains the fences.
 
     Emitted once per prompt, before any fenced block.

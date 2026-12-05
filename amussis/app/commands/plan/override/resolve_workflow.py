@@ -421,7 +421,7 @@ def _reconcile_if_queue_drained(
     resolved_state_path = state_path(args)
     state_data = state_mod.load_state(resolved_state_path)
     if WORKFLOW_CREATE_PLAN_ID in synthetic_ids and has_open_review_issues(
-        state_data, plan
+        state=state_data, plan=plan
     ):
         plan.setdefault("refresh_state", {})[_WORKFLOW_PLAN_JUST_RESOLVED_KEY] = True
     result = reconcile_plan(

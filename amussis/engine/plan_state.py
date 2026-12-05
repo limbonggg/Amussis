@@ -47,7 +47,7 @@ from amussis.engine._plan.policy.project import (
     load_policy,
     load_policy_result,
     remove_rule,
-    render_policy_block,
+    format_policy_block,
     save_policy,
 )
 from amussis.engine._plan.schema import (
@@ -74,7 +74,7 @@ from amussis.engine._plan.schema import (
 
 if TYPE_CHECKING:
     from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
-    from amussis.engine._plan.policy.execution_constraints import render_constraints
+    from amussis.engine._plan.policy.execution_constraints import format_constraints
     from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -82,9 +82,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "amussis.engine._plan.cluster_semantics",
         "EXECUTION_STATUS_DONE",
     ),
-    "render_constraints": (
+    "format_constraints": (
         "amussis.engine._plan.policy.execution_constraints",
-        "render_constraints",
+        "format_constraints",
     ),
     "triage_review_issue_snapshot_hash": (
         "amussis.engine._plan.policy.stale",
@@ -161,8 +161,8 @@ __all__ = [
     "purge_uncommitted_ids",
     "record_commit",
     "remove_rule",
-    "render_constraints",
-    "render_policy_block",
+    "format_constraints",
+    "format_policy_block",
     "resolve_plan_load_status",
     "save_plan",
     "save_policy",

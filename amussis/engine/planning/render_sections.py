@@ -73,11 +73,11 @@ def addressed_section(issues: dict) -> list[str]:
     return lines
 
 
-def render_plan_item(item: dict, plan: dict) -> list[str]:
+def format_plan_item(item: dict, plan: dict) -> list[str]:
     """Render a single plan item as markdown lines.
 
     Always returns a list, never ``None``: every caller does
-    ``lines.extend(render_plan_item(...))``, so a ``None`` return would raise
+    ``lines.extend(format_plan_item(...))``, so a ``None`` return would raise
     ``TypeError`` instead of rendering a section. ``tests/plan/
     test_render_sections_direct.py`` pins that contract.
     """
@@ -177,7 +177,7 @@ def plan_user_ordered_section(
         for issue_id in member_ids:
             item = by_id.get(issue_id)
             if item:
-                lines.extend(render_plan_item(item, plan))
+                lines.extend(format_plan_item(item, plan))
                 emitted.add(issue_id)
         lines.append("")
 
@@ -193,7 +193,7 @@ def plan_user_ordered_section(
         for issue_id in unclustered:
             item = by_id.get(issue_id)
             if item:
-                lines.extend(render_plan_item(item, plan))
+                lines.extend(format_plan_item(item, plan))
         lines.append("")
 
     if ghost_ids:
@@ -255,7 +255,7 @@ def plan_skipped_section(items: list[dict], plan: dict) -> list[str]:
             entry = coerce_mapping(skipped.get(issue_id))
             item = by_id.get(issue_id)
             if item:
-                lines.extend(render_plan_item(item, plan))
+                lines.extend(format_plan_item(item, plan))
             else:
                 lines.append(f"- ~~{issue_id}~~ (not in current queue)")
             reason = coerce_text(entry.get("reason"))

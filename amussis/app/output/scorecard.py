@@ -58,7 +58,7 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         if isinstance(created, str) and len(created) >= 10
         else None
     )
-    img = scorecard_draw_mod.render_scorecard(
+    img = scorecard_draw_mod.format_scorecard(
         scores,
         active_dims,
         project_name,

@@ -25,7 +25,7 @@ from amussis.engine.planning.render_items import (
     plan_item_sections as _plan_item_sections_core,
 )
 from amussis.engine.planning.render_items import (
-    render_queue_item_sections as _render_queue_item_sections,
+    format_queue_item_sections as _format_queue_item_sections,
 )
 from amussis.engine.planning.render_sections import (
     addressed_section as _addressed_section,
@@ -240,7 +240,7 @@ def _backlog_item_section(items: list[dict]) -> list[str]:
     if not items:
         return []
     lines = ["---", f"## Backlog ({len(items)})", ""]
-    lines.extend(_render_queue_item_sections(items, include_header=False))
+    lines.extend(_format_queue_item_sections(items, include_header=False))
     return lines
 
 

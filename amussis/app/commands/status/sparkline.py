@@ -48,7 +48,7 @@ def _smooth(values: list[float], window: int = 3) -> list[float]:
     return result
 
 
-def render_sparkline(scores: list[float], width: int = 20) -> str:
+def format_sparkline(scores: list[float], width: int = 20) -> str:
     """Render a compact strict-score trend line."""
     if len(scores) < 3 or width <= 0:
         return ""
@@ -92,4 +92,4 @@ def extract_strict_trend(events: list[dict[str, Any]]) -> list[float]:
         trend.append(strict_score)
     return trend
 
-__all__ = ["extract_strict_trend", "render_sparkline"]
+__all__ = ["extract_strict_trend", "format_sparkline"]

@@ -21,7 +21,7 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_block
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 from amussis.engine.plan_triage import collect_strategist_input
@@ -41,7 +41,7 @@ from .stage_prompts_instruction_blocks import _STAGE_INSTRUCTIONS
 from .stage_prompts_instruction_shared import (
     _STAGES,
     PromptMode,
-    render_cli_reference,
+    format_cli_reference,
     triage_prompt_preamble,
 )
 from .stage_prompts_observe import (
@@ -531,7 +531,7 @@ def build_stage_prompt(
         validation = _validation_requirements(stage)
         return f"{prompt}\n\n{validation}" if validation else prompt
 
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
 
     parts.append(
         triage_prompt_preamble(mode).format(
@@ -574,7 +574,7 @@ def build_stage_prompt(
         parts.append(instruction_fn(mode))
 
     if mode == "self_record":
-        parts.append(render_cli_reference(cli_command))
+        parts.append(format_cli_reference(cli_command))
 
     parts.append(_validation_requirements(stage))
 

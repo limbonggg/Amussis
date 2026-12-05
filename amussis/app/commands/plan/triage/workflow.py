@@ -15,7 +15,7 @@ from .display.dashboard import cmd_triage_dashboard
 from .lifecycle import ensure_triage_started
 from amussis.engine.plan_triage import ensure_active_triage_issue_ids
 from .prompts.stage_prompts import cmd_stage_prompt
-from .prompts.stage_prompts_validation import render_validation_requirements
+from .prompts.stage_prompts_validation import format_validation_requirements
 from .services import TriageServices, plan_lock_scope
 from amussis.engine.plan_triage import has_triage_in_queue, inject_triage_stages
 from .stages.completion import cmd_confirm_existing, cmd_triage_complete
@@ -128,7 +128,7 @@ def _read_report_file(report_file: str) -> str:
 
 def _show_stage_requirements(args: argparse.Namespace) -> None:
     """Print stage validation requirements without requiring live plan state."""
-    print(render_validation_requirements(getattr(args, "stage", None)))
+    print(format_validation_requirements(getattr(args, "stage", None)))
 
 
 def run_triage_workflow(

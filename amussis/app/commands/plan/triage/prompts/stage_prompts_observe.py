@@ -16,7 +16,7 @@ from pathlib import Path
 
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 from amussis.state_io import WorkItem
@@ -84,7 +84,7 @@ def build_observe_batch_prompt(
     stdout — it does NOT run ``amussis plan triage --stage observe``.
     The orchestrator merges batch outputs and records observe once.
     """
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
 
     dimensions_text = ", ".join(single_line(dim) for dim in dimension_group)
     parts.append(

@@ -30,8 +30,8 @@ def test_triage_prompt_preamble_mode_contracts() -> None:
     assert "{cli_command}" in self_record
 
 
-def test_render_cli_reference_substitutes_cli_command() -> None:
-    rendered = shared_mod.render_cli_reference(cli_command="dx")
+def test_format_cli_reference_substitutes_cli_command() -> None:
+    rendered = shared_mod.format_cli_reference(cli_command="dx")
     _assert_sections(
         rendered,
         ("CLI Command Reference", "Stage recording", "Cluster management", "Skip/dismiss", "Effort tags"),

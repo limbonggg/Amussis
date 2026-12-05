@@ -13,7 +13,7 @@ from pathlib import Path
 
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 
@@ -229,7 +229,7 @@ def build_sense_check_content_prompt(
     steps = cluster.get("action_steps", [])
     issue_ids = cluster_issue_ids(cluster)
 
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
     parts.append(
         f"You are sense-checking cluster `{single_line(cluster_name)}` "
         f"({len(steps)} steps, {len(issue_ids)} issues).\n"
@@ -270,7 +270,7 @@ def build_sense_check_structure_prompt(
     """Build a structure-verification prompt for cross-cluster dependency checking."""
     clusters = coerce_mapping(plan.get("clusters"))
 
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
     parts.append(
         "You are checking cross-cluster dependencies for the entire triage plan.\n"
         f"Repo root: {single_line(repo_root)}"
@@ -331,7 +331,7 @@ def build_sense_check_value_prompt(
     targets = value_check_targets(plan, state)
     clusters = {name: c for name, c in coerce_mapping(plan.get("clusters")).items() if not c.get("auto")}
 
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
     parts.append(
         "You are running the VALUE CHECK pass as part of sense-check.\n"
         f"Repo root: {single_line(repo_root)}\n\n"

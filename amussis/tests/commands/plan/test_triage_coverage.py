@@ -36,7 +36,7 @@ class TestTriageCoverage:
         plan["epic_triage_meta"] = {"protected_review_issue_ids": ["held"]}
         state = {"issues": {"held": {"status": "open", "detector": "review"}}}
 
-        assert has_open_review_issues(state, plan) is False
+        assert has_open_review_issues(state=state, plan=plan) is False
 
     def test_coverage_excludes_non_review_items(self):
         """Non-review queue items (mechanical issues) don't inflate total."""

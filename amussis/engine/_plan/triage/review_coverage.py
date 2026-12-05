@@ -50,6 +50,7 @@ def triage_open_review_ids_from_state(plan: PlanModel, state: StateModel) -> set
 
 
 def has_open_review_issues(
+    *,
     state: StateModel | dict | None,
     plan: PlanModel | None = None,
 ) -> bool:

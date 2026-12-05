@@ -130,7 +130,7 @@ class TestGateConstants:
 
 class TestRequirementsTextMatchesTheGate:
     def test_every_guidance_field_is_listed_with_the_minimum(self) -> None:
-        text = stage_prompts_validation.render_validation_requirements("strategize")
+        text = stage_prompts_validation.format_validation_requirements("strategize")
         for field in _GUIDANCE_FIELD_NAMES:
             assert field in text
         assert f"must each be {_GUIDANCE_MIN}+ characters" in text

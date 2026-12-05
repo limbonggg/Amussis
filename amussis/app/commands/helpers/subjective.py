@@ -109,7 +109,7 @@ def _strict_cell(value: float | None) -> str:
     return "n/a" if value is None else f"{display_score(value):.1f}%"
 
 
-def render_subjective_scores(entries: list[dict], *, max_items: int = 3) -> str:
+def format_subjective_scores(entries: list[dict], *, max_items: int = 3) -> str:
     return ", ".join(
         f"{safe_display(entry.get('name', 'Subjective'), limit=0)} "
         f"{_strict_cell(_entry_strict(entry))}"
@@ -117,7 +117,7 @@ def render_subjective_scores(entries: list[dict], *, max_items: int = 3) -> str:
     )
 
 
-def render_subjective_names(entries: list[dict], *, max_names: int = 3) -> str:
+def format_subjective_names(entries: list[dict], *, max_names: int = 3) -> str:
     count = len(entries)
     names = ", ".join(
         safe_display(entry.get("name", "Subjective"), limit=0)
@@ -247,7 +247,7 @@ def _integrity_notice_for_explicit_status(
             "count": len(reset_keys),
             "target": target_display,
             "entries": reset_entries,
-            "rendered": render_subjective_names(reset_entries),
+            "rendered": format_subjective_names(reset_entries),
             "command": subjective_rerun_command(reset_entries, max_items=max_items),
         }
     if status == "warn" and matched_keys:
@@ -260,7 +260,7 @@ def _integrity_notice_for_explicit_status(
             "count": len(matched_keys),
             "target": target_display,
             "entries": matched_entries,
-            "rendered": render_subjective_names(matched_entries),
+            "rendered": format_subjective_names(matched_entries),
             "command": subjective_rerun_command(matched_entries, max_items=max_items),
         }
     return None
@@ -328,7 +328,7 @@ def subjective_integrity_followup(
         "count": len(at_target),
         "target": threshold_value,
         "entries": at_target,
-        "rendered": render_subjective_names(at_target),
+        "rendered": format_subjective_names(at_target),
         "command": subjective_rerun_command(at_target, max_items=max_items),
     }
 
@@ -470,7 +470,7 @@ def build_subjective_followup(
         key=lambda pair: pair[0],
     )
     low_assessed = [entry for _strict, entry in ranked_low]
-    rendered = render_subjective_scores(low_assessed, max_items=max_quality_items)
+    rendered = format_subjective_scores(low_assessed, max_items=max_quality_items)
     command = subjective_rerun_command(
         low_assessed,
         max_items=max_quality_items,
@@ -605,8 +605,8 @@ __all__ = [
     "coerce_str_keys",
     "flatten_cli_keys",
     "print_subjective_followup",
-    "render_subjective_names",
-    "render_subjective_scores",
+    "format_subjective_names",
+    "format_subjective_scores",
     "show_subjective_paths",
     "subjective_entries_for_dimension_keys",
     "subjective_integrity_followup",

@@ -17,7 +17,7 @@ def _subjective_threshold_for_state(state: PlanState | dict | None) -> float:
     return target_strict_for_state(state)
 
 
-def render_queue_item_sections(
+def format_queue_item_sections(
     open_items: list[dict],
     *,
     include_header: bool = True,
@@ -85,7 +85,7 @@ def plan_item_sections(
             context=context,
         ),
     )
-    return render_queue_item_sections(queue.get("items", []))
+    return format_queue_item_sections(queue.get("items", []))
 
 
-__all__ = ["plan_item_sections", "render_queue_item_sections"]
+__all__ = ["plan_item_sections", "format_queue_item_sections"]

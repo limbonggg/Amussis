@@ -13,6 +13,7 @@ from typing import Any
 
 from amussis.base.discovery.paths import is_within
 from amussis.app.cli_support.lang_manifest import LANG_NAMES
+from amussis.app.cli_support.output_options import normalize_output_options
 from amussis.app.cli_support.parser import cli_version_string
 from amussis.app.cli_support.parser import create_parser as _create_parser
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
@@ -369,6 +370,7 @@ def main() -> None:
 
     parser = create_parser()
     args = parser.parse_args()
+    normalize_output_options(args)
     configure_logging(level=getattr(args, "log_level", None))
     if bool(getattr(args, "trust_plugins", False)):
         set_runtime_trust_all(True)
