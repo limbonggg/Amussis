@@ -36,16 +36,7 @@ from .render_support import render_compact_item as _render_compact_item
 from .render_support import render_grouped as _render_grouped
 from .render_workflow import render_workflow_action as _render_workflow_action_impl
 from .render_workflow import render_workflow_stage as _render_workflow_stage_impl
-from .render_workflow import step_full as _step_full_impl
-from .render_workflow import step_text as _step_text_impl
-
-
-def _step_text(step: str | dict) -> str:
-    return _step_text_impl(step)
-
-
-def _step_full(step: str | dict, *, indent: str = "    ") -> list[str]:
-    return _step_full_impl(step, indent=indent)
+from .render_workflow import step_full, step_text
 
 
 def _render_workflow_stage(item: dict) -> None:
@@ -142,12 +133,12 @@ def _render_plan_cluster_detail(
     if relevant:
         print(colorize("\n  Your step(s):", "bold"))
         for _idx, step in relevant:
-            for line in _step_full(step, indent="    "):
+            for line in step_full(step, indent="    "):
                 print(colorize(line, "dim"))
     elif single_item and not header_showed_plan:
         print(colorize("\n  Steps:", "dim"))
         for idx, step in enumerate(steps, 1):
-            print(colorize(f"    {idx}. {_step_text(step)}", "dim"))
+            print(colorize(f"    {idx}. {step_text(step)}", "dim"))
 
 
 def _render_issue_metadata(item: dict, detail: dict) -> None:
@@ -355,7 +346,7 @@ def _render_cluster_drill_header(
         for idx, step in enumerate(steps, 1):
             done = isinstance(step, dict) and step.get("done", False)
             marker = "[x]" if done else "[ ]"
-            print(colorize(f"  │   {idx}. {marker} {_step_text(step)}", "cyan"))
+            print(colorize(f"  │   {idx}. {marker} {step_text(step)}", "cyan"))
     print(colorize("  └" + "─" * 60 + "┘", "cyan"))
     print(colorize("  Back to full queue: amussis next", "dim"))
     if steps:

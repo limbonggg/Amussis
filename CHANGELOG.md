@@ -29,6 +29,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Review diagnostics that are not payloads (follow-up-scan deferral
   notices, plan-sync degraded notices, assessment-import mode lines)
   now print to stderr; stdout stays payloads-only.
+- Review path-token validation now raises `UsageError` and drops the
+  literal `Error: ` prefix from its messages (still usage exit 2), and
+  the `next` render wrappers collapsed into their `render_workflow`
+  call sites with no output change.
 - `config unset <scored-lever>` now stamps and persists
   `needs_rescan` before popping the operator value, so a failed or
   skipped rescan can never leave a changed pass mark without its

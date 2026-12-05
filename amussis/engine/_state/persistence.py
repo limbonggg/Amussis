@@ -181,20 +181,12 @@ def _log_best_effort(level: int, message: str) -> None:
 
 
 def _quarantine_copy(state_path: Path) -> Path | None:
-    """Copy the *pre-repair* file aside, leaving the original in place.
+    """Preserve a pre-repair state file; return None when preservation fails.
 
-    Copy, not rename: a repair that drops a record must not also remove the
-    user's only evidence of it.  It is also the fallback for a file the tool
-    does not own -- the bytes are preserved, the file stays where it is.
-
-    The name, the no-follow write and the byte-identical reuse are the shared
-    quarantine core's job, so one glob finds every archive the tool has kept.
-    What stays here is this layer's error contract: a preservation that fails is
-    logged and reported as ``None``, never raised, because the caller is
-    mid-repair and has to hand back a usable document either way.  The WARNING
-    is logged on every preservation, including a reuse of an identical archive —
-    the caller reports the repair to stderr each time it happens, so the log
-    line stays in step with what the user sees.
+    Copy-not-rename, archive naming and the no-follow write live in
+    ``quarantine_copy_best_effort``; this layer supplies only its message set
+    and logger.  The caller is mid-repair, so any OSError (including a missing
+    source) is logged and returns None instead of raising.
     """
     return quarantine_copy_best_effort(
         state_path, messages=_QUARANTINE_MESSAGES, logger=logger
