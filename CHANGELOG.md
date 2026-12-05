@@ -26,6 +26,20 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - `next --count` now validates its value at argument parsing with the same
   `positive_int` rule as `backlog --count`, so zero and negative counts are
   refused immediately (usage exit 2) instead of after state is loaded.
+- Review diagnostics that are not payloads (follow-up-scan deferral
+  notices, plan-sync degraded notices, assessment-import mode lines)
+  now print to stderr; stdout stays payloads-only.
+- `config unset <scored-lever>` now stamps and persists
+  `needs_rescan` before popping the operator value, so a failed or
+  skipped rescan can never leave a changed pass mark without its
+  staleness disclosure.
+- Python smell detectors now walk `except*` handler bodies
+  (`ast.TryStar` is not an `ast.Try` subclass, so code after a
+  raise inside `except*` blocks was previously skipped); covered
+  red-to-green by `test_code_after_raise_in_except_star_block`.
+- The `treesitter` and `scorecard` extras pin a floor of 0.25
+  (both had drifted to APIs requiring it; 0.21 no longer imports).
+]
 
 ### Removed
 
@@ -39,6 +53,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   `amussis review --prepare`, review the batches, then
   `amussis review --import issues.json [--scan-after-import]`; triage is
   manual again, with `--stage-prompt <stage>` printing each stage's prompt.
+- The orphaned `intelligence/review/batch/` subsystem (2,115 lines:
+  batch core models, parse, normalize, merge, scope, scoring), which
+  had zero production importers after the LLM-runner removal, is
+  deleted along with its four test files; `review --prepare` and the
+  import door are the sole batch paths.
+]
 
 ### Fixed
 
