@@ -39,7 +39,7 @@ Amussis is a whole-repository health scanner with a memory. It scores what is wr
 | Stage | What it contributes |
 | --- | --- |
 | **Detect** | Mechanical detectors find dead code, duplication, complexity, test gaps, and security issues, then score them by dimension. |
-| **Review** | An LLM runner assesses what detectors cannot measure: naming, abstractions, contracts, error handling, module boundaries. |
+| **Review** | A reviewing agent of your choice assesses what detectors cannot measure: naming, abstractions, contracts, error handling, module boundaries. |
 | **Drive** | A persistent work queue turns both into a living plan. The strict score is the target; the rescan is the proof. |
 
 You install it; your agent runs it. Amussis is for agent-assisted development on a codebase you intend to keep. It is not a linter replacement: it runs the tools you already have, adds review, and tracks whether the codebase actually improves.
@@ -157,7 +157,7 @@ The full workflow and its gates live in the operating skill: [docs/SKILL.md](doc
 ## How the loop works
 
 1. **Scan** — mechanical detectors score five dimensions and write state to `.amussis/`.
-2. **Review** — an LLM runner scores 20 subjective dimensions; before that, the score is mechanical-only.
+2. **Review** — a reviewing agent of your choice scores 20 subjective dimensions; before that, the score is mechanical-only.
 3. **Plan and triage** — the agent observes, reflects, clusters, and enriches findings; triage orders the execution queue, while `next` also surfaces lifecycle work such as the initial review before triage.
 4. **Execute** — `next` → fix → `plan resolve` → `next`.
 5. **Rescan** — a new scan verifies the fix, catches cascading effects, and refreshes the score.
@@ -220,7 +220,7 @@ jobs:
 
 - **You want a diff-only linter.** Amussis scans a whole project and compares runs; incremental scanning is not supported.
 - **You need a package-index release.** There is none yet; install from source.
-- **You cannot run an LLM.** Subjective review needs a configured runner (Codex, Claude, OpenCode, or Rovo Dev) and tokens; without it, only the mechanical pool scores.
+- **You cannot run an LLM.** Subjective review needs a reviewing agent with LLM access and tokens; Amussis prepares the packet and imports the result, but never calls the model itself. Without that agent, only the mechanical pool scores.
 - **You have a monorepo of unrelated projects.** Scan each coherent project path separately; scanning the parent mixes state and path context.
 
 ## Docs

@@ -12,7 +12,7 @@ amussis/
 ├── state_scoring.py    # Public score-only state facade
 ├── app/                # L6  CLI layer
 │   ├── cli_support/    # Parser construction, static language manifest
-│   ├── commands/       # One package per command — thin entry points
+│   ├── commands/       # One package per command — routing, confirmations/display/prompts
 │   └── output/         # Terminal/HTML/scorecard rendering
 ├── base/               # L0  Foundational infrastructure
 │   ├── config/         # Project + operator configuration
@@ -69,7 +69,7 @@ L4  engine/                   Everything else under engine/: _state, _plan, _sco
                               _work_queue, _concerns, planning, hook_registry, and the
                               public plan/queue facades.
 L5  intelligence/             Subjective review, narrative coaching, integrity helpers.
-L6  app/                      CLI commands. Thin entry points delegating to engine/intelligence.
+L6  app/                      CLI surface: parser, command routing, confirmations/display/prompts.
     cli.py, __main__.py       Entry points — placed at L6, nothing below them imports them.
 ```
 
@@ -142,7 +142,7 @@ detect:  LangConfig.detect_commands[name](args) → display
 ## Where Do I Put This?
 
 - **New detector**: `engine/detectors/` — pure algorithm, no language imports
-- **New command**: `app/commands/` — thin entry point, delegate logic to engine/intelligence
+- **New command**: `app/commands/` — command routing, argparse orchestration and UX (confirmations, display, prompts); domain logic and state belong below
 - **New language plugin**: `languages/<name>/` — implement `LangConfig`, add phases
 - **Path resolution / file helpers**: `base/discovery/`
 - **Scoring constants**: `base/scoring_constants.py`

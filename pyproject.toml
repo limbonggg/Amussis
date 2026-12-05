@@ -34,7 +34,7 @@ Issues = "https://github.com/limbonggg/Amussis/issues"
 
 [project.optional-dependencies]
 treesitter = [
-  "tree-sitter>=0.21",
+  "tree-sitter>=0.25",
   "tree-sitter-language-pack>=0.3,<1.0",
 ]
 csharp-xml = ["defusedxml>=0.7.0"]
@@ -43,7 +43,7 @@ scorecard = ["Pillow>=9.0.0"]
 plan-yaml = ["PyYAML>=6.0"]
 full = [
   "defusedxml>=0.7.0",
-  "tree-sitter>=0.21",
+  "tree-sitter>=0.25",
   "tree-sitter-language-pack>=0.3,<1.0",
   "bandit>=1.7.8",
   "Pillow>=9.0.0",

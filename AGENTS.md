@@ -59,7 +59,7 @@ L4  engine/ (the rest)     _state, _plan, _scoring, _work_queue, _concerns, plan
                            hook_registry + public facades (plan_state, plan_ops,
                            plan_triage, work_queue)
 L5  intelligence/          subjective review packets, narrative coaching, integrity
-L6  amussis/app/ + cli.py  thin entry points delegating downward; nothing below L6 imports them
+L6  amussis/app/ + cli.py  CLI surface: parser, command routing, confirmations/display/prompts; nothing below L6 imports them
 ```
 
 Unplaced (`ROOT` sentinel, not a layer): the root-level `state*.py` shims —
@@ -142,7 +142,7 @@ Invariants you must not break:
 | Path | Purpose |
 | --- | --- |
 | `amussis/cli.py` | thin orchestrator: parser, `CommandRuntime` attach, handler dispatch, the single `CommandError`/`sys.exit` funnel; the `.amussis` symlink-traversal gates it calls live in `app/commands/helpers/state_tree_containment.py` |
-| `amussis/app/commands/` | one package per command (20 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; thin — logic delegated downward. Shared plumbing in `app/commands/helpers/` |
+| `amussis/app/commands/` | one package per command (20 registered in `app/commands/registry.py`), each exposing `cmd_<name>(args) -> None`; owns command routing, argparse-facing orchestration, confirmations, display and deterministic prompt builders — domain logic and state live below. Shared plumbing in `app/commands/helpers/` |
 | `amussis/app/cli_support/` | parser construction; static `lang_manifest.py` (help text only, pinned to the live registry by test) |
 | `amussis/base/` | L0 foundation: `config/`, `discovery/`, `output/`, `registry/`; scoring constants, optional-dependency probes, attestation/coercion helpers and other foundation modules |
 | `amussis/engine/` | scan/score/plan/queue internals; `_`-prefixed packages are private |
@@ -159,7 +159,7 @@ Invariants you must not break:
 **Where do I put this?** (`dev/PACKAGE_INTERNALS.md` is authoritative)
 
 - New detector → `engine/detectors/` — pure algorithm, no language imports
-- New command → `app/commands/` — thin entry point, delegate logic downward
+- New command → `app/commands/` — command routing, argparse orchestration and UX (confirmations, display, prompts); domain logic and state belong below
 - New language plugin → `languages/<name>/`, or scaffold with
   `amussis dev scaffold-lang <name>`
 - Path/file helpers → `base/discovery/`; scoring constants →
