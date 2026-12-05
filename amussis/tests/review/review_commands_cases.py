@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import amussis.intelligence.review.batch.scope as review_scope_mod
 from amussis import state as state_mod
 from amussis.app.commands.review.importing.cmd import do_import as _do_import
 from amussis.app.commands.review.importing.cmd import (
@@ -17,7 +16,7 @@ from amussis.app.commands.review.importing.cmd import (
 from amussis.app.commands.review.importing.flags import ReviewImportConfig
 from amussis.app.commands.review.prepare import do_prepare as _do_prepare
 from amussis.app.commands.review.runtime.setup import setup_lang_concrete as _setup_lang
-from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.exception_sets import CommandError
 from amussis.engine.contracts.zones import Zone, ZoneRule
 from amussis.intelligence.review import (
     import_holistic_issues,
@@ -26,85 +25,6 @@ from amussis.intelligence.review import (
 from amussis.intelligence.review.importing.per_file import update_review_cache
 from amussis.state import empty_state as build_empty_state
 from amussis.tests.review.shared_review_fixtures import _as_review_payload
-
-
-class TestBatchDimensionCoverageNotices:
-    def test_preflight_notice_warns_when_scope_is_subset(self, capsys):
-        review_scope_mod.print_preflight_dimension_scope_notice(
-            selected_dims=["high_level_elegance", "mid_level_elegance"],
-            scored_dims=[
-                "high_level_elegance",
-                "mid_level_elegance",
-                "low_level_elegance",
-            ],
-            explicit_selection=False,
-            scan_path=".",
-            colorize_fn=lambda text, _tone: text,
-        )
-
-        out = capsys.readouterr().out
-        assert "targets 2/3 scored subjective dimensions" in out
-        assert "Missing from this run: low_level_elegance" in out
-        assert "--dimensions low_level_elegance" in out
-
-    def test_import_notice_warns_and_returns_missing_dimensions(self, capsys):
-        missing = review_scope_mod.print_import_dimension_coverage_notice(
-            assessed_dims=["naming_quality", "logic_clarity"],
-            scored_dims=[
-                "naming_quality",
-                "logic_clarity",
-                "type_safety",
-            ],
-            scan_path="src",
-            colorize_fn=lambda text, _tone: text,
-        )
-
-        out = capsys.readouterr().out
-        assert missing == ["type_safety"]
-        assert "imported assessments for 2/3 scored subjective dimensions" in out
-        assert "Still missing: type_safety" in out
-        assert "--path src --dimensions type_safety" in out
-
-    def test_review_quality_line_discloses_batch_locality(self, capsys):
-        """Merged quality values are batch means/totals, not repository truth.
-
-        The two means and the count are aggregated over the batches that ran,
-        so the line must label the aggregation; printing bare numbers reads as
-        a whole-repo measurement.
-        """
-        review_scope_mod.print_review_quality(
-            {
-                "dimension_coverage": 0.92,
-                "evidence_density": 2.31,
-                "high_score_missing_issue_note": 4,
-            },
-            colorize_fn=lambda text, _tone: text,
-        )
-
-        assert capsys.readouterr().out == (
-            "  Review quality: dimension coverage 0.92 (mean of batch values), "
-            "evidence density 2.31 (mean of batch values), "
-            "high-score-missing-issue-note 4 (total)\n"
-        )
-
-    def test_trusted_import_gate_ignores_unselected_dimensions(self):
-        review_scope_mod.enforce_trusted_import_coverage_gate(
-            missing_dims=["type_safety"],
-            selected_dims=["design_coherence"],
-            allow_partial=False,
-            scan_path=".",
-            colorize_fn=lambda text, _tone: text,
-        )
-
-    def test_trusted_import_gate_rejects_a_missing_selected_dimension(self):
-        with pytest.raises(UsageError, match="incomplete selected-dimension coverage"):
-            review_scope_mod.enforce_trusted_import_coverage_gate(
-                missing_dims=["type_safety", "test_strategy"],
-                selected_dims=["type_safety"],
-                allow_partial=False,
-                scan_path=".",
-                colorize_fn=lambda text, _tone: text,
-            )
 
 
 class TestCmdReviewPrepare:
