@@ -92,7 +92,6 @@ class TestNarrativeIntegration:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],
@@ -120,7 +119,6 @@ class TestNarrativeIntegration:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],
@@ -135,7 +133,6 @@ class TestNarrativeIntegration:
         state = {"issues": {}, "reminder_history": {}}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],
@@ -155,7 +152,6 @@ class TestNarrativeIntegration:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],
@@ -177,7 +173,6 @@ class TestNarrativeIntegration:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],
@@ -207,7 +202,6 @@ class TestNarrativeIntegration:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt={},
             actions=[],

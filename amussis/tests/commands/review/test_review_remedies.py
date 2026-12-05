@@ -18,7 +18,6 @@ from amussis.app.output.scorecard import get_badge_config
 from amussis.base.config.schema import CONFIG_SCHEMA
 from amussis.base.output.contract import OutputResult
 from amussis.cli import create_parser
-from amussis.intelligence.review.batch import scope
 
 
 def _stub_badge_helpers(monkeypatch, tmp_path):
@@ -93,22 +92,6 @@ def test_scan_badge_hint_keeps_scan_flags(monkeypatch, capsys, tmp_path) -> None
     out = capsys.readouterr().out
     assert "disable: --no-badge" in out
     assert "move: --badge-path <path>" in out
-
-
-def test_missing_dimensions_command_prepares_a_rerun() -> None:
-    command = scope.missing_dimensions_command(
-        missing_dims=["low_level_elegance"],
-        scan_path="src",
-    )
-
-    assert command == (
-        "amussis review --prepare "
-        "--path src --dimensions low_level_elegance"
-    )
-    parsed = create_parser().parse_args(command.split()[1:])
-    assert parsed.prepare is True
-    assert parsed.dimensions == "low_level_elegance"
-    assert parsed.path == "src"
 
 
 def test_env_badge_path_moves_the_review_badge_output(

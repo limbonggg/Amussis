@@ -13,7 +13,6 @@ import pytest
 
 import amussis.intelligence.review.coordinator as coordinator_mod
 import amussis.app.commands.review.prepare as prepare_mod
-from amussis.intelligence.review.batch.scope import require_batches
 from amussis.app.commands.review.prepare import do_prepare
 from amussis.app.commands.review.packet.build import write_packet_snapshot
 from amussis.base.exception_sets import CommandError
@@ -255,20 +254,6 @@ def test_review_prepare_supersedes_an_earlier_blind_packet(tmp_path):
     second_dimensions = json.loads(second_path.read_text())["dimensions"]
     assert second_dimensions == ["logic_clarity"]
     assert "naming_quality" not in second_dimensions
-
-
-def test_require_batches_guides_rebuild_when_packet_has_no_batches(capsys):
-    with pytest.raises(CommandError) as exc:
-        require_batches(
-            {"investigation_batches": []},
-            colorize_fn=_colorize,
-            suggested_prepare_cmd="amussis review --prepare --path src",
-        )
-    assert exc.value.exit_code == 2
-    err = capsys.readouterr().err
-    assert "no investigation_batches" in exc.value.message
-    assert "Regenerate review context first" in err
-    assert "amussis review --import issues.json" in err
 
 
 def test_review_command_modules_avoid_package_level_review_facade_imports() -> None:

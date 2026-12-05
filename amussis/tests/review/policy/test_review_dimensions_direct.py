@@ -106,13 +106,13 @@ def test_dimensions_validation_requires_prompt_for_each_default_dimension(monkey
 def test_resolve_dimensions_holistic_precedence(monkeypatch):
     monkeypatch.setattr(
         dimensions_selection_mod,
-        "HOLISTIC_DIMENSIONS_BY_LANG",
-        {"python": ["dependency_health"]},
+        "get_holistic_dimensions",
+        lambda name: ["dependency_health"] if name == "python" else [],
     )
     monkeypatch.setattr(
         dimensions_selection_mod,
-        "DIMENSIONS",
-        ["cross_module_architecture"],
+        "get_dimensions",
+        lambda: (["cross_module_architecture"], {}, ""),
     )
 
     resolved = dimensions_selection_mod.resolve_dimensions(

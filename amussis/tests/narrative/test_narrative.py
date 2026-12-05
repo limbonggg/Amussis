@@ -589,7 +589,6 @@ class TestComputeReminders:
         state = {"strict_score": 50.0}
         result = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -610,7 +609,6 @@ class TestComputeReminders:
         }
         reminders, history = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -629,7 +627,6 @@ class TestComputeReminders:
         }
         reminders, history = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -648,7 +645,6 @@ class TestComputeReminders:
         }
         reminders, updated = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -662,7 +658,6 @@ class TestComputeReminders:
         state = {"strict_score": 50.0}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -677,7 +672,6 @@ class TestComputeReminders:
         state = {"strict_score": 50.0}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -692,7 +686,6 @@ class TestComputeReminders:
         state = {"strict_score": 50.0}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -709,7 +702,7 @@ class TestComputeReminders:
             "ignore_integrity": {"ignored": 12, "suppressed_pct": 42.0},
         }
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {},
+            state, "middle_grind", {},
             [], {}, {}, "scan",
         )
         reminder_types = [r["type"] for r in reminders]
@@ -721,7 +714,7 @@ class TestComputeReminders:
             "ignore_integrity": {"ignored": 2, "suppressed_pct": 12.0},
         }
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {},
+            state, "middle_grind", {},
             [], {}, {}, "scan",
         )
         reminder_types = [r["type"] for r in reminders]
@@ -732,7 +725,6 @@ class TestComputeReminders:
         debt = {"trend": "growing"}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             debt,
             [],
@@ -748,7 +740,6 @@ class TestComputeReminders:
         badge = {"generated": True, "in_readme": False}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "maintenance",
             {},
             [],
@@ -764,7 +755,6 @@ class TestComputeReminders:
         badge = {"generated": True, "in_readme": False}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "refinement",
             {},
             [],
@@ -780,7 +770,6 @@ class TestComputeReminders:
         badge = {"generated": True, "in_readme": True}
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "maintenance",
             {},
             [],
@@ -802,7 +791,6 @@ class TestComputeReminders:
         ]
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             actions,
@@ -825,7 +813,6 @@ class TestComputeReminders:
         ]
         reminders, _ = compute_reminders(
             state,
-            "python",
             "middle_grind",
             {},
             actions,
@@ -845,7 +832,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "stagnation",
             {},
             [],
@@ -867,7 +853,6 @@ class TestComputeReminders:
         ]
         reminders, _ = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             actions,
@@ -882,7 +867,7 @@ class TestComputeReminders:
         state = {"strict_score": 50.0}
         actions = [{"type": "auto_fix", "count": 3, "command": "amussis autofix unused-imports --dry-run"}]
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {"trend": "growing"},
+            state, "middle_grind", {"trend": "growing"},
             actions, {}, {}, "autofix",
         )
         reminder_types = [r["type"] for r in reminders]
@@ -901,7 +886,6 @@ class TestComputeReminders:
         }
         _, updated = compute_reminders(
             state,
-            "typescript",
             "middle_grind",
             {},
             [],
@@ -920,7 +904,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "middle_grind",
             {},
             [],
@@ -941,7 +924,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "first_scan",
             {},
             [],
@@ -961,7 +943,6 @@ class TestComputeReminders:
         for cmd in ("autofix", "resolve", "show", "next", None):
             reminders, _ = compute_reminders(
                 state,
-                "python",
                 "middle_grind",
                 {},
                 [],
@@ -982,7 +963,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "stagnation",
             {},
             [],
@@ -1008,7 +988,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "middle_grind",
             {},
             [],
@@ -1029,7 +1008,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "middle_grind",
             {},
             [],
@@ -1040,7 +1018,6 @@ class TestComputeReminders:
         assert not any(r["type"] == "feedback_nudge" for r in reminders)
         reminders, _ = compute_reminders(
             state,
-            "python",
             "stagnation",
             {},
             [],
@@ -1058,7 +1035,6 @@ class TestComputeReminders:
         }
         reminders, _ = compute_reminders(
             state,
-            "python",
             "middle_grind",
             {},
             [],

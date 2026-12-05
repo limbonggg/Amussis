@@ -997,7 +997,7 @@ class TestReviewReminders:
     def test_review_issues_pending_reminder(self):
         state = self._base_state()
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {}, [], {}, {}, "scan"
+            state, "middle_grind", {}, [], {}, {}, "scan"
         )
         types = [r["type"] for r in reminders]
         assert "review_issues_pending" in types
@@ -1009,7 +1009,7 @@ class TestReviewReminders:
         state = self._base_state()
         state["work_items"]["r1"]["detail"]["investigation"] = "done too"
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {}, [], {}, {}, "scan"
+            state, "middle_grind", {}, [], {}, {}, "scan"
         )
         types = [r["type"] for r in reminders]
         assert "review_issues_pending" not in types
@@ -1018,7 +1018,7 @@ class TestReviewReminders:
         state = self._base_state()
         state["subjective_assessments"] = {"naming_quality": {"score": 70}}
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {}, [], {}, {}, "resolve"
+            state, "middle_grind", {}, [], {}, {}, "resolve"
         )
         types = [r["type"] for r in reminders]
         assert "rereview_needed" in types
@@ -1029,7 +1029,7 @@ class TestReviewReminders:
         state = self._base_state()
         state["subjective_assessments"] = {"naming_quality": {"score": 70}}
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {}, [], {}, {}, "scan"
+            state, "middle_grind", {}, [], {}, {}, "scan"
         )
         types = [r["type"] for r in reminders]
         assert "rereview_needed" not in types
@@ -1037,7 +1037,7 @@ class TestReviewReminders:
     def test_no_rereview_without_assessments(self):
         state = self._base_state()
         reminders, _ = compute_reminders(
-            state, "typescript", "middle_grind", {}, [], {}, {}, "resolve"
+            state, "middle_grind", {}, [], {}, {}, "resolve"
         )
         types = [r["type"] for r in reminders]
         assert "rereview_needed" not in types

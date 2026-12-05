@@ -427,7 +427,6 @@ def test_holistic_batch_assembly_skips_concerns_for_inactive_dimension() -> None
         repo_root=Path("."),
         state={},
         dims=["high_level_elegance"],
-        all_files=["src/a.py"],
         allowed_review_files={"src/a.py"},
         include_full_sweep=False,
         max_files_per_batch=10,

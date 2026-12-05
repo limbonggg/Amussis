@@ -14,7 +14,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 _DETECTORS_DIR = _REPO_ROOT / "amussis" / "engine" / "detectors"
 _ENGINE_DIR = _REPO_ROOT / "amussis" / "engine"
 _APP_DIR = _REPO_ROOT / "amussis" / "app"
-_REVIEW_BATCH_DIR = _REPO_ROOT / "amussis" / "intelligence" / "review" / "batch"
 _DOT_LANG_PATTERN = re.compile(r"\.languages?\.")
 _APP_IMPORT_PATTERN = re.compile(r"amussis\.app\b")
 
@@ -81,57 +80,6 @@ def test_detectors_do_not_use_dynamic_lang_import_strings() -> None:
                     f"{file_path}:{node.lineno} contains string {node.value!r}"
                 )
 
-    assert not offenders, "\n".join(offenders)
-
-
-def test_review_batch_intelligence_does_not_import_app() -> None:
-    """The review batch core is domain logic and must never reach into ``app``.
-
-    These are domain modules under ``intelligence.review.batch``; the
-    boundary is one-way, so importing ``app`` from here is never acceptable.
-    """
-    assert _REVIEW_BATCH_DIR.is_dir(), f"missing {_REVIEW_BATCH_DIR}"
-    assert any(_REVIEW_BATCH_DIR.glob("*.py")), (
-        f"guard vacuous: no Python files under {_REVIEW_BATCH_DIR}"
-    )
-    assert (
-        offending_files(
-            _REVIEW_BATCH_DIR,
-            "amussis.app",
-            package="amussis.intelligence.review.batch",
-        )
-        == {}
-    )
-
-
-def test_review_batch_has_no_dynamic_app_import_strings() -> None:
-    """Tripwire for dynamic ``app`` imports that the AST pin cannot see.
-
-    ``offending_files`` only inspects ``ast.Import``/``ast.ImportFrom``; a
-    ``amussis.app`` string inside ``importlib.import_module``,
-    ``sys.modules[...]``, ``__import__``, or a ``mock.patch`` target slips past
-    it (precedent for the dynamic form exists in
-    ``app/commands/helpers/dynamic_loaders.py`` and ``engine/hook_registry.py``).
-    Honest limits: f-strings and ``"amussis." + "app"`` concatenation evade
-    this too — it matches the strength of the ``.lang.`` scan above, not a
-    proof. Docstrings are also Constants, so a ``amussis.app`` mention in a
-    moved module's docs trips the guard — acceptable, since nothing here
-    should reference the forbidden target anyway.
-    """
-    assert _REVIEW_BATCH_DIR.is_dir(), f"missing {_REVIEW_BATCH_DIR}"
-    assert any(_REVIEW_BATCH_DIR.glob("*.py")), (
-        f"guard vacuous: no Python files under {_REVIEW_BATCH_DIR}"
-    )
-    offenders: list[str] = []
-    for file_path in sorted(_REVIEW_BATCH_DIR.rglob("*.py")):
-        tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
-                continue
-            if _APP_IMPORT_PATTERN.search(node.value):
-                offenders.append(
-                    f"{file_path}:{node.lineno} contains string {node.value!r}"
-                )
     assert not offenders, "\n".join(offenders)
 
 
