@@ -9,14 +9,7 @@ from amussis.base import subjective_dimensions_providers as providers_mod
 from amussis.intelligence.review.dimensions import data as dimensions_data
 
 
-def test_constants_exports_and_helpers_normalize_values() -> None:
-    assert constants_mod.LEGACY_DISPLAY_NAMES is constants_mod.DISPLAY_NAMES
-    assert constants_mod.LEGACY_WEIGHT_BY_DIMENSION["high_level_elegance"] == 22.0
-    assert constants_mod.LEGACY_WEIGHT_BY_DIMENSION["design_coherence"] == 10.0
-    assert (
-        "cross_module_architecture" not in constants_mod.LEGACY_WEIGHT_BY_DIMENSION
-    )
-
+def test_constants_helpers_normalize_values() -> None:
     assert constants_mod.normalize_dimension_name("  Foo-Bar  Baz ") == "foo_bar_baz"
     assert constants_mod.title_display_name("high_level_elegance") == (
         "High Level Elegance"
@@ -184,14 +177,11 @@ def test_configure_and_reset_providers_updates_provider_state() -> None:
         metadata_mod.reset_subjective_dimension_providers()
 
 
-def test_catalog_legacy_defaults_match_the_built_weight_map() -> None:
-    """The catalog's legacy aliases stay the single source of these defaults.
-
-    Absorbed from the deleted ``dimensions/metadata_legacy`` shim, which only
-    re-exported them under ``LEGACY_*`` names.
-    """
+def test_catalog_defaults_match_the_built_weight_map() -> None:
+    """The catalog stays the single source of these defaults."""
     from amussis.base.subjective_dimension_catalog import (
         DISPLAY_NAMES,
+        RESET_ON_SCAN_DIMENSIONS,
         WEIGHT_BY_DIMENSION,
         _normalize_display_name_for_weight_lookup,
         build_weight_by_dimension,
@@ -206,4 +196,4 @@ def test_catalog_legacy_defaults_match_the_built_weight_map() -> None:
     assert rebuilt == WEIGHT_BY_DIMENSION
     assert rebuilt["high_level_elegance"] == 22.0
     assert rebuilt["type_safety"] == 12.0
-    assert "package_organization" in constants_mod.LEGACY_RESET_ON_SCAN_DIMENSIONS
+    assert "package_organization" in RESET_ON_SCAN_DIMENSIONS

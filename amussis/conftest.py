@@ -12,14 +12,19 @@ import pytest
 from amussis.base.config.trust import reset_runtime_trust
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.base.discovery.source import clear_source_file_cache_for_tests
-from amussis.tests._hermetic_state import (
-    activate_session_sandbox,
-    activate_state_sandbox,
-    deactivate_session_sandbox,
-    deactivate_state_sandbox,
-    install_state_write_guard,
-    set_guard_active,
-)
+# ``amussis.tests`` is excluded from the built distribution, but this root
+# conftest is shipped in it. Keep the hermetic state machinery when the
+# helper is importable (every in-repo run) and fall back to the env/operator
+# isolation alone when it is not (pytest collection against an installed
+# wheel) rather than failing collection with ModuleNotFoundError. A missing
+# *helper* inside a present ``amussis.tests`` still raises: that is a broken
+# checkout, not an installed wheel.
+try:
+    from amussis.tests import _hermetic_state
+except ModuleNotFoundError as exc:
+    if exc.name != "amussis.tests":
+        raise
+    _hermetic_state = None
 
 # Every ``AMUSSIS_*`` variable production code reads, enumerated from the
 # package itself.  Test-only overrides such as ``AMUSSIS_TEST_*`` are
@@ -66,15 +71,17 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["AMUSSIS_OPERATOR_CONFIG"] = str(
         _SESSION_SANDBOX / "operator-config.json"
     )
-    install_state_write_guard()
-    set_guard_active(True, test_id="<collection>")
-    activate_session_sandbox(_SESSION_SANDBOX)
+    if _hermetic_state is not None:
+        _hermetic_state.install_state_write_guard()
+        _hermetic_state.set_guard_active(True, test_id="<collection>")
+        _hermetic_state.activate_session_sandbox(_SESSION_SANDBOX)
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Drop the collection sandbox and disarm the guard."""
     global _SESSION_SANDBOX
-    set_guard_active(False)
-    deactivate_session_sandbox()
+    if _hermetic_state is not None:
+        _hermetic_state.set_guard_active(False)
+        _hermetic_state.deactivate_session_sandbox()
     if _SESSION_SANDBOX is not None:
         shutil.rmtree(_SESSION_SANDBOX, ignore_errors=True)
         _SESSION_SANDBOX = None
@@ -119,13 +126,16 @@ def isolated_state_directory(tmp_path: Path, request):
     The redirect covers the resolvers someone registered; the write guard covers
     everything else by failing the test instead of corrupting the checkout.
     """
-    install_state_write_guard()
-    set_guard_active(True, test_id=request.node.nodeid)
+    if _hermetic_state is None:
+        yield tmp_path
+        return
+    _hermetic_state.install_state_write_guard()
+    _hermetic_state.set_guard_active(True, test_id=request.node.nodeid)
     try:
-        yield activate_state_sandbox(tmp_path)
+        yield _hermetic_state.activate_state_sandbox(tmp_path)
     finally:
-        set_guard_active(True, test_id="<between tests>")
-        deactivate_state_sandbox()
+        _hermetic_state.set_guard_active(True, test_id="<between tests>")
+        _hermetic_state.deactivate_state_sandbox()
 
 @pytest.fixture()
 def set_project_root(tmp_path: Path):

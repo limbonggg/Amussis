@@ -24,7 +24,6 @@ from amussis.app.commands.helpers.state import (
 )
 from amussis.app.commands.helpers.state_tree_containment import (
     _refuse_state_entry,
-    _resolve_state_link,
     refuse_nested_state_entries,
     refuse_untrusted_state_top_level,
 )
@@ -36,7 +35,6 @@ from amussis.base.discovery.source import set_exclusions
 from amussis.base.exception_sets import (
     EXIT_INTERRUPTED,
     CommandError,
-    UntrustedStateDirectoryError,
 )
 from amussis.base.output.emit import emit_document, emit_error, emit_interrupted
 from amussis.base.output.fallbacks import log_best_effort_failure
@@ -153,73 +151,11 @@ def _explicit_state_escapes_pre_anchor(
 def _refuse_untrusted_state_dir(project_root: Path | None = None) -> None:
     """Refuse ``.amussis`` state that could write outside the project.
 
-    Every state artifact -- state, plan, config, progression, query, policy,
-    review packets, subagent runs, external sessions and triage runs -- is
-    written under ``<project>/.amussis``. A symlinked *directory* is
-    followed by ``mkdir(parents=True, exist_ok=True)`` and by every writer that
-    opens a path below it, and a symlinked *file* is followed by the writers
-    that append or replace in place (the progression log, ``Path.write_bytes``,
-    ``shutil.copy2``). Measured before the first version of this gate: one scan
-    of a repository shipping ``.amussis -> /elsewhere`` created eight files
-    there, and a second scan appended 16,397 bytes to an outside
-    ``progression.jsonl`` reached through
-    ``.amussis/progression.jsonl -> /elsewhere/progression.jsonl``.
-
-    Two layers, both run in :func:`main` before the command handler:
-
-    * :func:`refuse_untrusted_state_top_level` judges the directory and its
-      direct entries. It runs before the ``--state`` gate, so a link at the
-      default artifact location is reported as the entry that is wrong.
-    * :func:`refuse_nested_state_entries` walks every directory below the
-      state dir, because the artifact roots are not all direct children:
-      ``subagents/runs`` (and a pre-shipped ``<run-stamp>`` below it),
-      ``triage_runs/<stamp>`` and ``external_review_sessions/<id>`` are nested,
-      and a second-resolution run stamp is predictable enough for a repository
-      to ship the run directory before the run exists.
-
-    A link is judged in the tree that shipped it and refused when it resolves
-    outside the project; an in-project link remains the same as a real path.
-    The walk follows in-project directory links (with a visited set, so a cycle
-    terminates) because a writer follows them too: refusing only the links
-    physically below ``.amussis`` would leave
-    ``.amussis/subagents -> ../staging`` plus ``staging/runs -> /elsewhere``
-    as an escape.
-
-    One layout is exempt inside the canonical ``plugins`` directory: an
-    individual ``*.py`` link may leave the project. A plugin is read for its
-    digest and executed only under an operator decision (the operator pins the
-    file it approved), and nothing is written through it. Every other escaping
-    entry -- including a ``plugins/__pycache__`` directory the import system
-    would create through -- is refused. The ``plugins`` entry itself is not
-    exempt: a directory-level link would make the whole plugin tree
-    repository-chosen. Only the direct ``start/plugins`` child is the
-    plugin-only scope: its ordinary real and linked subdirectories are pruned
-    because discovery reads their direct ``*.py`` entries only, except a
-    ``__pycache__`` matched case-insensitively, which is walked as a real
-    directory or an in-project link because the import system writes
-    predictable bytecode names there. The start directory never receives the
-    exemption or the pruning, so ``.amussis/plugins -> .`` cannot turn the
-    state tree into the read-only layout. Any other arrival at the canonical
-    root is artifact scope and is rescanned without pruning, so an alias to
-    the plugin directory cannot hide a write path. The root is identified by
-    its resolved path and the direct child is queued by that path, so the
-    verdict does not depend on scan order or on the spelling of a case variant
-    on a case-insensitive filesystem.
-
-    Cost: one streaming ``scandir`` pass per visited scope plus one
-    ``resolve`` per link; regular entries are classified from the directory
-    entry's own type, so they cost no extra ``stat``. The walk is bounded per
-    invocation by a depth budget (``32`` edges), a unique-path budget
-    (``4096``, start included, a dual-scope rescan costing nothing extra) and
-    an inspected-entry budget (``100000``), because a repository can ship a
-    tree large enough that verifying it is itself the denial of service. No
-    directory entry list is materialised in either layer; an over-budget or
-    unreadable tree is refused with the existing blocked error naming the
-    budget and, when a link was followed to reach it, the followed link as
-    ``via:``. It is one bounded pass per gate
-    invocation (at most two per CLI invocation: before anchoring and, for a
-    cross-tree ``--state``, on the tree that receives the writes). It is not
-    per file written; the walk never opens a file.
+    Two layers run before the command handler: the directory and its direct
+    entries first, then a bounded walk of every nested artifact root. The
+    refusal policy, the plugin-file exemption, the budgets and the cost all
+    live with the walk in
+    :mod:`amussis.app.commands.helpers.state_tree_containment`.
     """
     refuse_untrusted_state_top_level(project_root)
     refuse_nested_state_entries(project_root)

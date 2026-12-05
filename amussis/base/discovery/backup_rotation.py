@@ -27,7 +27,7 @@ from pathlib import Path
 
 from amussis.base.discovery.file_paths import atomic_write_bytes, quarantine_copy
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS
-from amussis.base.output.fallbacks import log_best_effort
+from amussis.base.log_fallbacks import log_best_effort
 
 DocumentPredicate = Callable[[bytes], bool]
 

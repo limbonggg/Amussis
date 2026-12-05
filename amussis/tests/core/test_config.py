@@ -31,8 +31,8 @@ from amussis.base.config.zone_scope import canonical_project_key
 def _isolate_scope_warning_cache():
     """Own the warning de-duplication state, because pins here count firings.
 
-    ``_OPERATOR_SCOPE_WARNED`` is process-wide module state (same lifecycle as
-    ``operator.py::_CONTAINMENT_WARNED``, which likewise has no reset hook). It
+    ``_OPERATOR_SCOPE_WARNED`` is process-wide module state, as is
+    ``operator.py::_CONTAINMENT_WARNED`` (also reset by the same helper). It
     keys on a resolved path, so ``tmp_path`` already isolates it per test; this
     fixture makes a counting pin independent of whatever ran before it.
     """

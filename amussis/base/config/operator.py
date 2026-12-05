@@ -211,7 +211,9 @@ def _repository_root() -> Path | None:
 
     Memoised per project root: containment is now asked on every config load,
     and shelling out to ``git`` each time would be the expensive half of a
-    check that cannot change during a run.
+    check that cannot change during a run. The memo is process-scoped state:
+    a long-lived caller that turns a directory into a work tree (or moves one)
+    clears it with :func:`clear_repository_root_cache_for_tests`.
     """
     try:
         from amussis.base.discovery.paths import get_project_root
@@ -480,9 +482,12 @@ def mutate_operator_config(
     from a stale snapshot, and unrelated concurrent keys survive.
 
     The mutator receives the document and mutates it in place; it may instead
-    return a replacement dict. Any other return value is passed through to the
-    caller unchanged while the mutated in-place document is what persists
-    (the same contract as ``mutate_state``). A mutation that leaves the
+    return a replacement dict, which becomes the persisted document. This door
+    treats *every* dict return as the replacement -- unlike the state layer's
+    ``mutate_state``, which validates the shape of dict returns -- so a mutator
+    that wants to report results must return ``None`` or a non-dict value. Any
+    non-dict return value is passed through to the caller unchanged while the
+    mutated in-place document is what persists. A mutation that leaves the
     document byte-identical writes nothing.
 
     Containment is refused before the lock, and lock contention fails loudly
@@ -552,6 +557,27 @@ def _warn_malformed_zone_overrides(view: ZoneOverrideView) -> None:
 def clear_zone_override_warning_cache_for_tests() -> None:
     """Reset the malformed-envelope warning de-duplication state."""
     _ZONE_OVERRIDES_WARNED.clear()
+
+
+def clear_containment_warning_cache_for_tests() -> None:
+    """Reset the in-tree operator-config warning de-duplication state.
+
+    Same shape as :func:`clear_zone_override_warning_cache_for_tests`: the
+    cache keys on the resolved config path, so ``tmp_path`` isolates it per
+    test, but a pin counting firings must own its own state. Also reset by
+    ``clear_operator_scope_warning_cache_for_tests``.
+    """
+    _CONTAINMENT_WARNED.clear()
+
+
+def clear_repository_root_cache_for_tests() -> None:
+    """Drop the memoised git-toplevel probes.
+
+    The memo in :data:`_REPO_ROOT_CACHE` is process-scoped; a test that
+    re-purposes a directory (or any long-lived caller, per
+    :func:`_repository_root`) uses this as the reset boundary.
+    """
+    _REPO_ROOT_CACHE.clear()
 
 
 def operator_scope_overrides() -> dict[str, Any]:

@@ -7,16 +7,10 @@ import logging
 import sys
 from collections.abc import Callable, Mapping
 
+from amussis.base.log_fallbacks import log_best_effort, log_best_effort_failure
 from amussis.base.output.terminal import colorize
 
 logger = logging.getLogger(__name__)
-
-
-def log_best_effort_failure(
-    logger: logging.Logger, action: str, exc: Exception
-) -> None:
-    """Record non-fatal fallback failures in a consistent debug format."""
-    logger.debug("Best-effort fallback failed while trying to %s: %s", action, exc)
 
 
 def stderr_best_effort(message: str) -> None:
@@ -36,15 +30,6 @@ def stderr_best_effort(message: str) -> None:
     except Exception as exc:
         with contextlib.suppress(Exception):
             log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
-
-
-def log_best_effort(logger: logging.Logger, level: int, message: str) -> None:
-    """Log one diagnostic without letting a log handler decide the load."""
-    try:
-        logger.log(level, message)
-    except Exception as exc:
-        with contextlib.suppress(Exception):
-            log_best_effort_failure(logger, "log a diagnostic", exc)
 
 
 def print_error(message: str) -> None:

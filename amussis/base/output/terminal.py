@@ -2,58 +2,21 @@
 
 from __future__ import annotations
 
-import json
-import os
 import re
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_percent
+from amussis.base.output.colors import (  # noqa: F401 - re-exported API
+    COLORS,
+    NO_COLOR,
+    colorize,
+    no_color_enabled,
+)
 from amussis.base.rounding import display_delta, display_score
 
 LOC_COMPACT_THRESHOLD = 10000
-
-COLORS = {
-    "reset": "\033[0m",
-    "bold": "\033[1m",
-    "dim": "\033[2m",
-    "red": "\033[31m",
-    "green": "\033[32m",
-    "yellow": "\033[33m",
-    "blue": "\033[34m",
-    "cyan": "\033[36m",
-}
-
-
-class _NoColorFlag:
-    """Compatibility export that reads the current environment on demand."""
-
-    def __bool__(self) -> bool:
-        return no_color_enabled()
-
-
-def no_color_enabled() -> bool:
-    return os.environ.get("NO_COLOR") is not None
-
-
-NO_COLOR = _NoColorFlag()
-
-
-def colorize(text: str, color: str, *, stream=None) -> str:
-    """Colour ``text`` when the stream it will be written to is a TTY.
-
-    ``stream`` defaults to ``sys.stdout`` because that is where nearly every
-    call site prints. Emitters that write to ``sys.stderr`` (``log``,
-    ``emit_error``) MUST pass it: gating on stdout meant ``cmd 2>log`` wrote
-    ANSI escapes into the log, while ``cmd >out`` dropped colour the TTY user
-    should have seen. ``NO_COLOR`` always wins.
-    """
-    if stream is None:
-        stream = sys.stdout
-    if no_color_enabled() or not stream.isatty():
-        return str(text)
-    return f"{COLORS.get(color, '')}{text}{COLORS['reset']}"
 
 
 def log(msg: str) -> None:
@@ -243,8 +206,15 @@ def display_entries(
 ) -> bool:
     """Standard JSON/empty/table display for detect commands."""
     if getattr(args, "json", False):
+        # ``emit_document`` is the single machine-payload funnel; it writes
+        # the identical document plus one newline, which ``print`` used to
+        # add. The edge is one-way: emit and terminal share the leaf
+        # ``colors`` module, so emit does not import terminal. Kept local so
+        # importing terminal does not pull in the machine-output funnel.
+        from amussis.base.output.emit import emit_document
+
         payload = json_payload or {"count": len(entries), "entries": entries}
-        print(json.dumps(payload, indent=2))
+        emit_document(payload)
         return True
     if not entries:
         print(colorize(empty_msg, "green"))

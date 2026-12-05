@@ -23,7 +23,6 @@ from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
     PlanGateBlockedError,
-    RunnerTimeoutError,
     ScanQueueBlockedError,
     ScanRequiredError,
     TriageValidationError,
@@ -76,7 +75,6 @@ class TestClassDefaults:
             (ScanRequiredError, EXIT_BLOCKED, "blocked"),
             (TriageValidationError, EXIT_USAGE, "usage"),
             (UsageError, EXIT_USAGE, "usage"),
-            (RunnerTimeoutError, EXIT_FAILURE, "failure"),
         ],
     )
     def test_default_exit_code(self, exc_type, exit_code, code):

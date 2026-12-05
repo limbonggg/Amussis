@@ -182,16 +182,6 @@ class UntrustedStateDirectoryError(CommandError):
     code: ClassVar[str] = "blocked"
 
 
-class RunnerTimeoutError(CommandError):
-    """Raised when review batch execution fails due to timeout conditions.
-
-    A timeout is a runtime failure, not a usage error: the invocation was fine.
-    """
-
-    default_exit_code: ClassVar[int] = EXIT_FAILURE
-    code: ClassVar[str] = "failure"
-
-
 class LockTimeoutError(CommandError, TimeoutError):
     """Another amussis command held a state/plan lock past the wait deadline.
 
@@ -353,7 +343,6 @@ __all__ = [
     "PacketValidationError",
     "PlanGateBlockedError",
     "ReviewDimensionDataError",
-    "RunnerTimeoutError",
     "ScanQueueBlockedError",
     "ScanRequiredError",
     "TargetOutsideProjectError",

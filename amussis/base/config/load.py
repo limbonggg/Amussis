@@ -16,6 +16,7 @@ from .migration import (
 from .operator import (
     MIGRATION_REFUSED_REMEDIES,
     OPERATOR_SCOPE_KEYS,
+    clear_containment_warning_cache_for_tests,
     clear_zone_override_warning_cache_for_tests,
     operator_scope_overrides,
 )
@@ -176,11 +177,14 @@ def clear_operator_scope_warning_cache_for_tests() -> None:
     path. Same shape as ``clear_coverage_read_warning_cache_for_tests``.
 
     The malformed ``zone_overrides`` warning is a second, narrower cache in
-    ``operator.py`` (it reports storage repair, not repository scope), and the
-    corrupt-config warning is a third (:data:`_CORRUPT_CONFIG_WARNED`); all
-    are reset here so a test that counts warnings owns all of the state.
+    ``operator.py`` (it reports storage repair, not repository scope), the
+    corrupt-config warning is a third (:data:`_CORRUPT_CONFIG_WARNED`), and the
+    in-tree operator-config containment warning is a fourth
+    (:data:`operator._CONTAINMENT_WARNED`); all are reset here so a test that
+    counts warnings owns all of the state.
     """
     _OPERATOR_SCOPE_WARNED.clear()
+    clear_containment_warning_cache_for_tests()
     clear_zone_override_warning_cache_for_tests()
     clear_corrupt_config_warning_cache_for_tests()
 

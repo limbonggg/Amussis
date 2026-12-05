@@ -24,7 +24,7 @@ import json
 import sys
 from typing import Any
 
-from amussis.base.output.terminal import colorize
+from amussis.base.output.colors import colorize
 
 __all__ = [
     "emit_document",
@@ -50,8 +50,14 @@ def emit_document(payload: Any, *, indent: int | None = 2) -> None:
 
     Raises ``TypeError`` for a non-serialisable payload *before* writing
     anything, so a failure can never leave a half-written document behind.
+    A circular reference (which ``json.dumps`` reports as ``ValueError``) is
+    reported as the same ``TypeError``: callers need one catch for "this
+    payload cannot be serialised".
     """
-    serialized = json.dumps(payload, indent=indent)
+    try:
+        serialized = json.dumps(payload, indent=indent)
+    except ValueError as exc:
+        raise TypeError(f"document is not JSON-serialisable: {exc}") from exc
     sys.stdout.write(serialized)
     sys.stdout.write("\n")
     sys.stdout.flush()
