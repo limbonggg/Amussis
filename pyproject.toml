@@ -83,7 +83,7 @@ pythonpath = ["."]
 # integration.yml only (`make arch-timing`) and must not be able to fail a
 # required check.  Listing the two deterministic files keeps that split explicit —
 # a new instrument has to be added here, which is a reviewable decision.
-testpaths = ['amussis/tests', 'amussis/languages/python/tests', 'amussis/languages/typescript/tests', 'amussis/languages/csharp/tests', 'amussis/languages/cxx/tests', 'amussis/languages/dart/tests', 'amussis/languages/gdscript/tests', 'amussis/languages/go/tests', 'amussis/languages/rust/tests', 'amussis/languages/ruby/tests', 'amussis/languages/javascript/tests', 'amussis/languages/r/tests', 'tools/arch/test_arch_boundaries.py', 'tools/arch/test_facade_state_scoring.py', 'tools/arch/test_lifecycle_signals.py']
+testpaths = ['amussis/tests', 'amussis/languages/python/tests', 'amussis/languages/typescript/tests', 'amussis/languages/csharp/tests', 'amussis/languages/cxx/tests', 'amussis/languages/dart/tests', 'amussis/languages/gdscript/tests', 'amussis/languages/go/tests', 'amussis/languages/rust/tests', 'amussis/languages/ruby/tests', 'amussis/languages/javascript/tests', 'amussis/languages/r/tests', 'tools/arch/test_arch_boundaries.py', 'tools/arch/test_facade_state_scoring.py', 'tools/arch/test_lifecycle_signals.py', 'tools/arch/test_typecheck_ratchet.py']
 norecursedirs = ["amussis/tests/fixtures"]
 
 [tool.ruff]
