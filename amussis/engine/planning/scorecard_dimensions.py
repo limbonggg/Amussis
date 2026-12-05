@@ -197,8 +197,6 @@ def prepare_scorecard_dimensions(state: dict) -> list[tuple[str, dict]]:
     the scorecard only shows dimensions that have real data.
     """
     dim_scores = coerce_mapping(state.get("dimension_scores"))
-    if not isinstance(dim_scores, dict):
-        return []
 
     all_dims = [
         (name, data) for name, data in dim_scores.items() if isinstance(data, dict)

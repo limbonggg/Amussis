@@ -74,6 +74,53 @@ def scorecard_dimension_cli_keys(name: str, data: dict) -> list[str]:
     return ordered
 
 
+def _subjective_entry(
+    name: object,
+    data: dict,
+    *,
+    assessments: dict,
+    include_data_stale: bool,
+) -> dict:
+    """Build one subjective entry with the shared score/placeholder rules.
+
+    ``include_data_stale`` carries the one intentional difference between the
+    enumeration and the scorecard display pipelines: only enumeration honors a
+    row-level ``stale`` flag.
+    """
+    score_value = coerce_percent(data.get("score"))
+    score = 0.0 if score_value is None else score_value
+    strict = coerce_percent(data["strict"]) if "strict" in data else score
+    assessment_meta = _subjective_meta(data)
+    placeholder = bool(
+        assessment_meta.get("placeholder")
+        or (
+            score == 0
+            and (coerce_number(data.get("failing"), default=0.0) or 0.0) == 0
+            and (coerce_number(data.get("checks"), default=0.0) or 0.0) == 0
+        )
+    )
+    dim_key = assessment_meta.get("dimension_key", "")
+    stale = bool(data.get("stale")) if include_data_stale else False
+    stale = stale or bool(
+        dim_key
+        and isinstance(assessments.get(dim_key), dict)
+        and assessments[dim_key].get("needs_review_refresh")
+    )
+    return {
+        "name": name,
+        "score": score,
+        "strict": strict,
+        "checks": int(coerce_number(data.get("checks"), default=0.0) or 0),
+        "failing": coerce_count(data.get("failing")),
+        "tier": int(coerce_number(data.get("tier"), default=4.0) or 4),
+        "placeholder": placeholder,
+        "stale": stale,
+        "dimension_key": dim_key,
+        "cli_keys": scorecard_dimension_cli_keys(name, data),
+        "components": list(coerce_sequence(assessment_meta.get("components"))),
+    }
+
+
 def all_subjective_entries(
     state: dict,
     *,
@@ -105,38 +152,13 @@ def all_subjective_entries(
         )
         if not is_subjective:
             continue
-        score_value = coerce_percent(data.get("score"))
-        score = 0.0 if score_value is None else score_value
-        strict = coerce_percent(data["strict"]) if "strict" in data else score
-        assessment_meta = _subjective_meta(data)
-        placeholder = bool(
-            assessment_meta.get("placeholder")
-            or (
-                score == 0
-                and (coerce_number(data.get("failing"), default=0.0) or 0.0) == 0
-                and (coerce_number(data.get("checks"), default=0.0) or 0.0) == 0
-            )
-        )
-        dim_key = assessment_meta.get("dimension_key", "")
-        stale = bool(data.get("stale")) or bool(
-            dim_key
-            and isinstance(assessments.get(dim_key), dict)
-            and assessments[dim_key].get("needs_review_refresh")
-        )
         entries.append(
-            {
-                "name": name,
-                "score": score,
-                "strict": strict,
-                "checks": int(coerce_number(data.get("checks"), default=0.0) or 0),
-                "failing": coerce_count(data.get("failing")),
-                "tier": int(coerce_number(data.get("tier"), default=4.0) or 4),
-                "placeholder": placeholder,
-                "stale": stale,
-                "dimension_key": dim_key,
-                "cli_keys": scorecard_dimension_cli_keys(name, data),
-                "components": list(coerce_sequence(assessment_meta.get("components"))),
-            }
+            _subjective_entry(
+                name,
+                data,
+                assessments=assessments,
+                include_data_stale=True,
+            )
         )
     return entries
 
@@ -168,38 +190,13 @@ def scorecard_subjective_entries(
         )
         if not is_subjective:
             continue
-        score_value = coerce_percent(data.get("score"))
-        score = 0.0 if score_value is None else score_value
-        strict = coerce_percent(data["strict"]) if "strict" in data else score
-        assessment_meta = _subjective_meta(data)
-        placeholder = bool(
-            assessment_meta.get("placeholder")
-            or (
-                score == 0
-                and (coerce_number(data.get("failing"), default=0.0) or 0.0) == 0
-                and (coerce_number(data.get("checks"), default=0.0) or 0.0) == 0
-            )
-        )
-        dim_key = assessment_meta.get("dimension_key", "")
-        stale = bool(
-            dim_key
-            and isinstance(assessments.get(dim_key), dict)
-            and assessments[dim_key].get("needs_review_refresh")
-        )
         entries.append(
-            {
-                "name": name,
-                "score": score,
-                "strict": strict,
-                "checks": int(coerce_number(data.get("checks"), default=0.0) or 0),
-                "failing": coerce_count(data.get("failing")),
-                "tier": int(coerce_number(data.get("tier"), default=4.0) or 4),
-                "placeholder": placeholder,
-                "stale": stale,
-                "dimension_key": dim_key,
-                "cli_keys": scorecard_dimension_cli_keys(name, data),
-                "components": list(coerce_sequence(assessment_meta.get("components"))),
-            }
+            _subjective_entry(
+                name,
+                data,
+                assessments=assessments,
+                include_data_stale=False,
+            )
         )
     return entries
 
