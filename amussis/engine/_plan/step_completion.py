@@ -1,17 +1,14 @@
 """Auto-complete action steps from fixed resolve evidence."""
 
 from __future__ import annotations
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 
-def _fixed_resolved_ids(plan: dict) -> set[str]:
+def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
     """Return IDs with a recorded fixed resolve, including legacy entries."""
     fixed_ids: set[str] = set()
-    execution_log = plan.get("execution_log")
-    if not isinstance(execution_log, list):
-        return fixed_ids
-
-    for entry in execution_log:
+    for entry in plan.get("execution_log") or []:
         if not isinstance(entry, dict) or entry.get("action") != "resolve":
             continue
         detail = entry.get("detail")
@@ -26,7 +23,7 @@ def _fixed_resolved_ids(plan: dict) -> set[str]:
 
 
 def auto_complete_steps(
-    plan: dict,
+    plan: PlanModel,
     *,
     resolved_refs: set[str] | None = None,
     open_refs: set[str] | None = None,
@@ -45,7 +42,7 @@ def auto_complete_steps(
     messages: list[str] = []
     fixed_ids = _fixed_resolved_ids(plan)
 
-    for name, cluster in coerce_mapping(plan.get("clusters")).items():
+    for name, cluster in coerce_mapping(plan["clusters"]).items():
         for i, step in enumerate(coerce_sequence(cluster.get("action_steps"))):
             if not isinstance(step, dict) or step.get("done"):
                 continue
