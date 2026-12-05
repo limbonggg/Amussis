@@ -350,7 +350,8 @@ reason = "Pillow (the `badge`/`full` extra) is not installed, so the badge PNG r
 # The scorecard module's other tests do not require Pillow, so a whole-module
 # entry would hide them. These PNG-rendering cases are therefore enumerated one
 # by one. 19 are the committed redesign cases; 2 are the bitmap-font
-# regressions.
+# regressions; 3 are the redesign follow-ups (the channel-agreement line and
+# the unassessed-count notes).
 [[skip]]
 nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_unmeasured_state_renders_na_channels_and_measurement_guidance"
 missing = "Pillow"
@@ -457,6 +458,21 @@ missing = "Pillow"
 reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
 
 [[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_matching_scores_state_their_agreement"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_unassessed_dimensions_get_a_count_note_not_table_rows"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
+nodeid = "amussis.tests.scoring.test_scorecard.TestScorecardRendering.test_all_unassessed_state_still_states_the_count"
+missing = "Pillow"
+reason = "Pillow (the `badge`/`full` extra) is not installed, so this report PNG cannot be rasterized."
+
+[[skip]]
 module = "amussis.tests.scoring.test_scorecard_mark"
 # 4 tests in this module skip as a unit.
 missing = "Pillow"
@@ -547,6 +563,18 @@ reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a 
 nodeid = "amussis.tests.lang.csharp.test_csharp_deps.test_build_dep_graph_roslyn_integration_when_command_is_configured"
 env = "AMUSSIS_TEST_CSHARP_ROSLYN_CMD"
 reason = "Roslyn parity tests need AMUSSIS_TEST_CSHARP_ROSLYN_CMD pointing at a dotnet toolchain."
+
+# --- windows-platform ---
+
+[[skip]]
+nodeid = "amussis.tests.state.test_persistence_split_contract.test_addressable_path_judges_a_symlink_by_where_it_lands"
+platform = "win32"
+reason = "the test is skipif(os.name != 'posix'): creating symlinks needs a privilege Windows CI does not grant."
+
+[[skip]]
+nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
+platform = "win32"
+reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
 
 # --- windows-shebang ---
 
