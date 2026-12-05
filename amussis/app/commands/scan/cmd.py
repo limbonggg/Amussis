@@ -56,7 +56,7 @@ from amussis.app.commands.scan.workflow import (
     resolve_noise_snapshot,
     run_scan_generation,
 )
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
     EXIT_FAILURE,

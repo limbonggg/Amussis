@@ -20,7 +20,7 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _detector_payload,
     _subjective_dimension_assessment_key,
 )
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.subjective.core import _placeholder_assessment
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine._state.schema import StateModel

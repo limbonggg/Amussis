@@ -6,9 +6,9 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_percent
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
-from amussis.base.subjective_dimensions_metadata import (
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.metadata import (
     default_dimension_keys,
     dimension_display_name,
     dimension_weight,

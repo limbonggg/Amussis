@@ -137,7 +137,7 @@ detect:  LangConfig.detect_commands[name](args) → display
 - Function-local imports are the normal way to break an import cycle (see `engine/planning/__init__.py`, `engine/_state/__init__.py`); `importlib` is used where the target is genuinely dynamic — plugin discovery, optional dependencies, and per-language fixer/visitor modules. Neither pattern is enumerated or linted, so prefer the plain import when the cycle allows it
 - Persistent schema is owned by `engine/_state/`; `state.py` is compatibility-only. Command modules don't introduce ad-hoc persisted fields
 - `LangRun` owns per-run mutable state, not `LangConfig`
-- `base/` imports nothing from a higher layer except one pinned edge (`base/subjective_dimensions_providers.py` → `intelligence.review.dimensions.data`, a lazy import), budgeted by the architecture ratchet. Do not add a second — see [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.
+- `base/` imports nothing from a higher layer. The one pinned lazy edge to `intelligence.review.dimensions.data` lives in `engine/contracts/review_dimensions/providers.py`, budgeted by the architecture ratchet. Do not add a second — see [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.
 
 ## Where Do I Put This?
 

@@ -10,7 +10,6 @@ from amussis.engine._scoring.policy.core import (
     MECHANICAL_DIMENSION_WEIGHTS,
     MECHANICAL_WEIGHT_FRACTION,
     MIN_SAMPLE,
-    SUBJECTIVE_DIMENSION_WEIGHTS,
     SUBJECTIVE_WEIGHT_FRACTION,
 )
 from amussis.base.rounding import display_score
@@ -94,12 +93,7 @@ def _subjective_dimension_weight(name: str, data: dict) -> float:
     if is_numeric(configured):
         return max(0.0, float(configured))
 
-    return float(
-        SUBJECTIVE_DIMENSION_WEIGHTS.get(
-            _normalize_dimension_name(name),
-            1.0,
-        )
-    )
+    return 1.0
 
 
 def _empty_health_breakdown() -> HealthBreakdown:

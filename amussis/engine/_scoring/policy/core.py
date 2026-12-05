@@ -12,7 +12,6 @@ from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
     HOLISTIC_MULTIPLIER,
 )
-from amussis.base.subjective_dimension_catalog import SUBJECTIVE_WEIGHTS_BY_DISPLAY
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
@@ -160,8 +159,6 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
     "test health": 1.0,
     "security": 1.0,
 }
-
-SUBJECTIVE_DIMENSION_WEIGHTS: dict[str, float] = SUBJECTIVE_WEIGHTS_BY_DISPLAY
 
 SUBJECTIVE_CHECKS = 10
 
@@ -327,7 +324,6 @@ __all__ = [
     "SCORING_MODES",
     "SECURITY_EXCLUDED_ZONES",
     "SUBJECTIVE_CHECKS",
-    "SUBJECTIVE_DIMENSION_WEIGHTS",
     "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "SUBJECTIVE_WEIGHT_FRACTION",
     "TIER_WEIGHTS",

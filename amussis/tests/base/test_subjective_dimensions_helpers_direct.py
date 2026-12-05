@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from amussis.base import subjective_dimensions_constants as constants_mod
-from amussis.base import subjective_dimensions_metadata as metadata_mod
-from amussis.base import subjective_dimensions_merge as merge_mod
-from amussis.base import subjective_dimensions_providers as providers_mod
+from amussis.engine.contracts.review_dimensions import keys as constants_mod
+from amussis.engine.contracts.review_dimensions import metadata as metadata_mod
+from amussis.engine.contracts.review_dimensions import merge as merge_mod
+from amussis.engine.contracts.review_dimensions import providers as providers_mod
 from amussis.intelligence.review.dimensions import data as dimensions_data
 
 
@@ -177,23 +177,16 @@ def test_configure_and_reset_providers_updates_provider_state() -> None:
         metadata_mod.reset_subjective_dimension_providers()
 
 
-def test_catalog_defaults_match_the_built_weight_map() -> None:
-    """The catalog stays the single source of these defaults."""
-    from amussis.base.subjective_dimension_catalog import (
+def test_payload_meta_matches_the_language_independent_weights() -> None:
+    """The product review-data payload is the single source of these defaults."""
+    from amussis.engine.contracts.review_dimensions.metadata import (
         DISPLAY_NAMES,
-        RESET_ON_SCAN_DIMENSIONS,
-        WEIGHT_BY_DIMENSION,
-        _normalize_display_name_for_weight_lookup,
-        build_weight_by_dimension,
+        dimension_weight,
+        resettable_default_dimensions,
     )
 
     assert DISPLAY_NAMES["high_level_elegance"] == "High elegance"
-    assert _normalize_display_name_for_weight_lookup("  High   Elegance  ") == (
-        "high elegance"
-    )
-
-    rebuilt = build_weight_by_dimension()
-    assert rebuilt == WEIGHT_BY_DIMENSION
-    assert rebuilt["high_level_elegance"] == 22.0
-    assert rebuilt["type_safety"] == 12.0
-    assert "package_organization" in RESET_ON_SCAN_DIMENSIONS
+    assert dimension_weight("high_level_elegance") == 22.0
+    assert dimension_weight("type_safety") == 12.0
+    assert "package_organization" in resettable_default_dimensions()
+    assert "design_coherence" in resettable_default_dimensions()

@@ -93,8 +93,8 @@ of the 27 pinned edges in §3.
 
 | Source layer | May import | Must not import |
 | --- | --- | --- |
-| L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` — except the 1 pinned edge in §3 |
-| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
+| L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` |
+| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
 | L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 9 pinned L4 edges (`_state.filtering`, `_scoring.policy.core`) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
 | L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 11 pinned edges |
 | L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
@@ -112,14 +112,14 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
 budgets are ceilings, not required counts. Current measurements: **24**
 runtime upward edges against the **27** ceiling, **0** cross-layer runtime
-SCCs, and 4 runtime SCCs holding 13 modules (largest 6).
+SCCs, and 2 runtime SCCs holding 9 modules (largest 6).
 
 | Target | Ceiling | Why the direction is allowed |
 | --- | --- | --- |
 | `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
 | `engine.hook_registry` | 3 | detectors need language hooks; the registry is the documented seam |
 | `engine._scoring.policy.core` | 1 | plugin registration asks the scoring policy for detector metadata |
-| `intelligence.review.dimensions.data` | 2 | dimension payload loading from `base` and `_scoring` |
+| `intelligence.review.dimensions.data` | 2 | dimension payload loading from `engine.contracts` and `_scoring` |
 | `engine._state.schema_types_issues` | 2 | Rust phases build issue TypedDicts |
 | `intelligence.integrity` | 1 | `_work_queue.synthetic` reads review staleness |
 | `languages.framework` | 1 | `languages/__init__.py` (L2) imports the L3-filed facade module |

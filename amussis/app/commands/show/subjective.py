@@ -19,8 +19,8 @@ from __future__ import annotations
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.output.terminal import colorize
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.state_io import work_items_of
 from amussis.engine.planning.scorecard_projection import dimension_cli_key
 

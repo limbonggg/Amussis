@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.rounding import display_score
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.results.core import ScoreBundle, compute_health_score
 from amussis.engine._scoring.state_coverage import (
     apply_scan_coverage_to_dimension_scores as _apply_scan_coverage_to_dimension_scores,

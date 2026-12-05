@@ -35,7 +35,11 @@
         "Short-lived loop variables (i, j, k)",
         "Well-known abbreviations matching codebase convention (ctx, req, res)",
         "Short names that are established project conventions used consistently — a name used 50+ times is a convention, not an outlier"
-      ]
+      ],
+      "meta": {
+        "weight": 2.0,
+        "reset_on_scan": true
+      }
     },
     "logic_clarity": {
       "description": "Control flow and logic that provably does what it claims",
@@ -51,7 +55,11 @@
         "Deliberate no-op branches with explanatory comments",
         "Framework lifecycle methods that must be async by contract",
         "Guard clauses that are defensive by design"
-      ]
+      ],
+      "meta": {
+        "weight": 6.0,
+        "reset_on_scan": true
+      }
     },
     "type_safety": {
       "description": "Type annotations that match runtime behavior",
@@ -70,7 +78,11 @@
         "Untyped private helpers in well-typed modules",
         "Dynamic framework code where typing is impractical",
         "Test code with loose typing"
-      ]
+      ],
+      "meta": {
+        "weight": 12.0,
+        "reset_on_scan": true
+      }
     },
     "contract_coherence": {
       "description": "Functions and modules that honor their stated contracts",
@@ -85,7 +97,11 @@
         "Protocol/interface stubs (abstract methods with placeholder returns)",
         "Test helpers where loose typing is intentional",
         "Overloaded functions with multiple valid return types"
-      ]
+      ],
+      "meta": {
+        "weight": 12.0,
+        "reset_on_scan": true
+      }
     },
     "error_consistency": {
       "description": "Consistent error strategies, preserved context, predictable failure modes",
@@ -99,7 +115,11 @@
       "skip": [
         "Intentional error boundaries at top-level handlers",
         "Different strategies for different layers (e.g. Result in core, throw in CLI)"
-      ]
+      ],
+      "meta": {
+        "weight": 3.0,
+        "reset_on_scan": true
+      }
     },
     "abstraction_fitness": {
       "description": "Abstractions that pay for themselves with real leverage",
@@ -121,7 +141,11 @@
         "Cases where abstraction clearly reduces duplication across multiple callers",
         "Thin wrappers that consistently enforce policy (auth/logging/metrics/caching)",
         "If the core issue is dependency direction or cycles, use cross_module_architecture"
-      ]
+      ],
+      "meta": {
+        "weight": 8.0,
+        "reset_on_scan": true
+      }
     },
     "ai_generated_debt": {
       "description": "LLM-hallmark patterns: restating comments, defensive overengineering, boilerplate",
@@ -139,7 +163,11 @@
         "Defensive checks at genuine API boundaries (user input, network, file I/O)",
         "Generated code (protobuf, GraphQL codegen, ORM migrations)",
         "Wrapper functions that add auth, logging, metrics, or caching"
-      ]
+      ],
+      "meta": {
+        "weight": 1.0,
+        "reset_on_scan": true
+      }
     },
     "high_level_elegance": {
       "description": "Clear decomposition, coherent ownership, domain-aligned structure",
@@ -156,7 +184,11 @@
         "When handoff mechanics are the PRIMARY issue, report under mid_level_elegance (still include here if they materially affect top-level role clarity)",
         "When function/class internals are the PRIMARY issue, report under low_level_elegance or logic_clarity",
         "Pure naming/style nits with no impact on role clarity"
-      ]
+      ],
+      "meta": {
+        "weight": 22.0,
+        "reset_on_scan": true
+      }
     },
     "mid_level_elegance": {
       "description": "Quality of handoffs and integration seams across modules and layers",
@@ -172,7 +204,11 @@
         "When implementation craft inside one function/class is the PRIMARY issue, report under low_level_elegance",
         "Pure API/type contract defects with no seam design impact (belongs to contract_coherence)",
         "Standalone naming/style preferences that do not affect handoffs"
-      ]
+      ],
+      "meta": {
+        "weight": 22.0,
+        "reset_on_scan": true
+      }
     },
     "low_level_elegance": {
       "description": "Direct, precise function and class internals",
@@ -188,7 +224,11 @@
         "When inter-module seam choreography is the PRIMARY issue, report under mid_level_elegance",
         "When dependency topology is the PRIMARY issue, report under cross_module_architecture",
         "Provable logic/type/error defects already captured by logic_clarity, type_safety, or error_consistency"
-      ]
+      ],
+      "meta": {
+        "weight": 12.0,
+        "reset_on_scan": true
+      }
     },
     "cross_module_architecture": {
       "description": "Dependency direction, cycles, hub modules, and boundary integrity",
@@ -206,7 +246,10 @@
         "Framework-required patterns (Django settings, plugin registries)",
         "Package naming/placement tidy-ups without boundary harm (belongs to package_organization)",
         "Local readability/craft issues (belongs to low_level_elegance)"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "initialization_coupling": {
       "description": "Boot-order dependencies, import-time side effects, global singletons",
@@ -221,7 +264,10 @@
       "skip": [
         "Standard library initialization (logging.basicConfig)",
         "Framework bootstrap (app.configure, server.listen)"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "convention_outlier": {
       "description": "Naming convention drift, inconsistent file organization, style islands",
@@ -240,7 +286,10 @@
         "Third-party code or generated files following their own conventions",
         "Do NOT recommend adding index/barrel files, re-export facades, or directory wrappers to 'standardize' — prefer the simpler existing pattern over consistency-for-its-own-sake",
         "When sibling modules use different structures, report the inconsistency but do NOT suggest adding abstraction layers to unify them"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "dependency_health": {
       "description": "Unused deps, version conflicts, multiple libs for same purpose, heavy deps",
@@ -254,7 +303,10 @@
       "skip": [
         "Dev dependencies (test, build, lint tools)",
         "Peer dependencies required by frameworks"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "test_strategy": {
       "description": "Untested critical paths, coupling, snapshot overuse, fragility patterns",
@@ -268,7 +320,10 @@
       "skip": [
         "Low-value files intentionally untested (types, constants, index files)",
         "Generated code that shouldn't have custom tests"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "api_surface_coherence": {
       "description": "Inconsistent API shapes, mixed sync/async, overloaded interfaces",
@@ -282,7 +337,10 @@
       "skip": [
         "Internal/private APIs where flexibility is acceptable",
         "Framework-imposed patterns (React hooks must follow rules of hooks)"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "authorization_consistency": {
       "description": "Auth/permission patterns consistently applied across the codebase",
@@ -297,7 +355,10 @@
         "Public routes explicitly documented as unauthenticated (health checks, login, webhooks)",
         "Internal service-to-service calls behind network-level auth",
         "Dev/test endpoints behind feature flags or environment checks"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "incomplete_migration": {
       "description": "Old+new API coexistence, deprecated-but-called symbols, stale migration shims",
@@ -312,7 +373,10 @@
         "Active, intentional migrations with tracked progress",
         "Backward-compatibility for external consumers (published APIs, libraries)",
         "Gradual rollouts behind feature flags with clear ownership"
-      ]
+      ],
+      "meta": {
+        "reset_on_scan": false
+      }
     },
     "package_organization": {
       "description": "Directory layout quality and navigability: whether placement matches ownership and change boundaries",
@@ -330,7 +394,11 @@
         "Framework-imposed directory layouts (src/, lib/, dist/, __pycache__/)",
         "Test directories mirroring production structure",
         "Aesthetic preferences without measurable navigation, ownership, or coupling impact"
-      ]
+      ],
+      "meta": {
+        "weight": 5.0,
+        "reset_on_scan": true
+      }
     },
     "design_coherence": {
       "description": "Are structural design decisions sound — functions focused, abstractions earned, patterns consistent?",
@@ -351,7 +419,7 @@
       "meta": {
         "display_name": "Design coherence",
         "weight": 10.0,
-        "reset_on_scan": true
+        "reset_on_scan": false
       }
     }
   },

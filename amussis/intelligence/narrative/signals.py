@@ -16,7 +16,7 @@ from amussis.base.config import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.pluralize import pluralize
 from amussis.base.rounding import display_score
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._state.issue_semantics import (
     SYNTHETIC_TASK_ORIGIN,

@@ -1,9 +1,9 @@
 """Subjective-dimension key normalization shared across layers.
 
-``subjective_dimension_catalog`` owns the display names, weights and
-reset-on-scan flags; this module owns the canonical key normalization so two
-spellings of the same dimension cannot score differently depending on which
-layer saw them.
+``metadata`` owns the display names, and the product review-data payload owns
+the weights and reset-on-scan flags; this module owns the canonical key
+normalization so two spellings of the same dimension cannot score differently
+depending on which layer saw them.
 """
 
 from __future__ import annotations

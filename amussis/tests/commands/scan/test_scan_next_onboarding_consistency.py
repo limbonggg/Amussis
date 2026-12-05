@@ -19,7 +19,7 @@ from amussis.app.commands.next.queue_flow import (
     QueueRenderDeps,
     build_and_render_execution_queue,
 )
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.intelligence.narrative.served_queue import served_queue_head
 
 _DIM_KEYS = ("naming_quality", "logic_clarity", "type_safety")

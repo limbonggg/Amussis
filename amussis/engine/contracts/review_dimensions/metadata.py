@@ -1,4 +1,4 @@
-"""Subjective-dimension metadata API built on the canonical catalog.
+"""Subjective-dimension metadata API built on the product dimension payload.
 
 This is the real home of the metadata helpers that used to live in the
 expired ``subjective_dimensions`` compatibility shim: cached metadata
@@ -11,26 +11,47 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import lru_cache
 
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
-from amussis.base.subjective_dimension_catalog import (
-    RESET_ON_SCAN_DIMENSIONS,
-)
-from amussis.base.subjective_dimension_catalog import WEIGHT_BY_DIMENSION
-from amussis.base.subjective_dimensions_constants import (
+from amussis.engine.contracts.review_dimensions.keys import (
     normalize_dimension_name as _normalize_dimension_name,
 )
-from amussis.base.subjective_dimensions_constants import (
+from amussis.engine.contracts.review_dimensions.keys import (
     normalize_lang_name as _normalize_lang_name,
 )
-from amussis.base.subjective_dimensions_constants import (
+from amussis.engine.contracts.review_dimensions.keys import (
     title_display_name as _title_display_name,
 )
-from amussis.base.subjective_dimensions_merge import merge_dimension_meta
-from amussis.base.subjective_dimensions_providers import (
+from amussis.engine.contracts.review_dimensions.merge import (
+    extract_prompt_meta,
+    merge_dimension_meta,
+)
+from amussis.engine.contracts.review_dimensions.providers import (
     PROVIDER_STATE,
     default_load_dimensions_payload_for_lang,
 )
 from amussis.base.text_utils import is_numeric
+
+DISPLAY_NAMES: dict[str, str] = {
+    "cross_module_architecture": "Cross-module arch",
+    "initialization_coupling": "Init coupling",
+    "convention_outlier": "Convention drift",
+    "error_consistency": "Error consistency",
+    "abstraction_fitness": "Abstraction fit",
+    "dependency_health": "Dep health",
+    "test_strategy": "Test strategy",
+    "api_surface_coherence": "API coherence",
+    "authorization_consistency": "Auth consistency",
+    "ai_generated_debt": "AI generated debt",
+    "incomplete_migration": "Stale migration",
+    "package_organization": "Structure nav",
+    "high_level_elegance": "High elegance",
+    "mid_level_elegance": "Mid elegance",
+    "low_level_elegance": "Low elegance",
+    "design_coherence": "Design coherence",
+    "naming_quality": "Naming quality",
+    "logic_clarity": "Logic clarity",
+    "type_safety": "Type safety",
+    "contract_coherence": "Contracts",
+}
 
 
 def _clear_subjective_dimension_caches() -> None:
@@ -44,7 +65,7 @@ def configure_subjective_dimension_providers(
 ) -> None:
     """Compatibility bridge for provider wiring callers.
 
-    Base metadata loading remains catalog-driven, but we still persist the
+    The shared metadata registry stays payload-driven, but we still persist the
     language-aware provider override into provider state so callsites/tests that
     configure providers are not silently ignored.
     """
@@ -84,13 +105,15 @@ def default_dimension_keys_for_lang(lang_name: str | None) -> tuple[str, ...]:
 
 
 def _build_metadata_registry() -> dict[str, dict[str, object]]:
+    dimensions, prompts, _system_prompt = default_load_dimensions_payload_for_lang("")
     out: dict[str, dict[str, object]] = {}
-    for dim, display in DISPLAY_NAMES.items():
+    for dim in dimensions:
+        meta = extract_prompt_meta(prompts.get(dim))
         out[dim] = {
-            "display_name": display,
-            "weight": WEIGHT_BY_DIMENSION.get(dim, 1.0),
+            "display_name": DISPLAY_NAMES.get(dim, _title_display_name(dim)),
+            "weight": meta.get("weight", 1.0),
             "enabled_by_default": True,
-            "reset_on_scan": dim in RESET_ON_SCAN_DIMENSIONS,
+            "reset_on_scan": bool(meta.get("reset_on_scan", True)),
         }
     return out
 
@@ -191,6 +214,7 @@ def resettable_default_dimensions(*, lang_name: str | None = None) -> tuple[str,
 
 
 __all__ = [
+    "DISPLAY_NAMES",
     "configure_subjective_dimension_providers",
     "default_dimension_keys",
     "default_dimension_keys_for_lang",

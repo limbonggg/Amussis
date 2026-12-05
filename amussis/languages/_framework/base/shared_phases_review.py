@@ -526,7 +526,7 @@ def phase_subjective_review(
     ``review --prepare`` to know which files to queue, but does not generate
     individual issues.
     """
-    from amussis.base.subjective_dimensions_metadata import (
+    from amussis.engine.contracts.review_dimensions.metadata import (
         default_dimension_keys_for_lang,
         dimension_display_name,
     )

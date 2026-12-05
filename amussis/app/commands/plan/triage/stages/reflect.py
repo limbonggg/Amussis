@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.base.output.terminal import colorize, safe_block, safe_display
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
     protected_review_issue_ids,

@@ -28,21 +28,3 @@ AUTH_LOOKUP_TOKEN_RE = re.compile(
     r"|\brequest\.user\b|\bsession\.user\b|\bgetUser\b",
     re.IGNORECASE,
 )
-
-SERVER_ONLY_PATH_HINTS = (
-    "/api/",
-    "/server/",
-    "/backend/",
-    "/functions/",
-    "/supabase/functions/",
-    "/scripts/",
-)
-
-
-def is_server_only_path(path: str) -> bool:
-    """Best-effort classification for server-only source paths."""
-    if not path:
-        return False
-    normalized = path.replace("\\", "/")
-    prefixed = normalized if normalized.startswith("/") else f"/{normalized}"
-    return any(hint in prefixed for hint in SERVER_ONLY_PATH_HINTS)
