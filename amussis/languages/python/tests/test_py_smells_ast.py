@@ -284,6 +284,35 @@ class TestUnreachableCode:
         )
         entries, _ = detect_smells(path)
         assert "unreachable_code" in _smell_ids(entries)
+    def test_code_after_raise_in_except_block(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            def guarded():
+                try:
+                    risky()
+                except ValueError:
+                    raise ValueError("wrapped")
+                    cleanup()
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unreachable_code" in _smell_ids(entries)
+
+    def test_code_after_return_in_match_case(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            def pick(x):
+                match x:
+                    case 1:
+                        return 1
+                        print("late")
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unreachable_code" in _smell_ids(entries)
+
 
 
 class TestConstantReturn:
@@ -473,6 +502,45 @@ class TestUnsafeFileWrite:
         )
         entries, _ = detect_smells(path)
         assert "unsafe_file_write" not in _smell_ids(entries)
+
+    def test_open_write_no_atomic(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            def save(data):
+                with open("out.txt", "w") as fh:
+                    fh.write(data)
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unsafe_file_write" in _smell_ids(entries)
+
+    def test_open_read_mode_not_flagged(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            def load():
+                with open("in.txt") as fh:
+                    return fh.read()
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unsafe_file_write" not in _smell_ids(entries)
+
+    def test_open_write_with_os_replace_ok(self, tmp_path):
+        path = _write_py(
+            tmp_path,
+            """\
+            import os
+            def safe_save(data):
+                with open("out.tmp", "w") as fh:
+                    fh.write(data)
+                os.replace("out.tmp", "out.txt")
+        """,
+        )
+        entries, _ = detect_smells(path)
+        assert "unsafe_file_write" not in _smell_ids(entries)
+
 
 
 class TestVestigialParameter:

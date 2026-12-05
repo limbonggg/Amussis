@@ -61,7 +61,7 @@ def _detect_unreachable_code(
                         "content": f"unreachable after {type(stmt).__name__.lower()} on line {stmt.lineno}",
                     }
                 )
-            for attr in ("body", "orelse", "finalbody", "handlers"):
+            for attr in ("body", "orelse", "finalbody"):
                 block = getattr(stmt, attr, None)
                 if isinstance(block, list):
                     child_stmts = [s for s in block if isinstance(s, ast.stmt)]

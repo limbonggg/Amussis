@@ -17,7 +17,7 @@ from .info import NextjsFrameworkInfo
 from .scanners_common import (
     _CLIENT_HOOK_CALL_RE, _REACT_NAMESPACE_HOOK_CALL_RE,
     _find_misplaced_module_use_server_directive, _find_use_client_directive_anywhere,
-    _has_use_client_directive, _has_use_server_directive_at_top, _is_node_builtin,
+    _has_use_client_directive, _has_use_server_directive_at_top,
     _is_test_or_story_file, _is_under_any_root
 )
 

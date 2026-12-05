@@ -53,6 +53,27 @@ def _detect_subprocess_no_timeout(
     return results
 
 
+_OPEN_WRITE_MODE_CHARS = frozenset("wx")
+
+
+def _open_write_mode(call: ast.Call) -> str | None:
+    """Return the write-mode string of an ``open()`` call, or None when reading/unknown."""
+    mode_node: ast.expr | None = None
+    if len(call.args) >= 2:
+        mode_node = call.args[1]
+    else:
+        for keyword in call.keywords:
+            if keyword.arg == "mode":
+                mode_node = keyword.value
+                break
+    if not isinstance(mode_node, ast.Constant) or not isinstance(mode_node.value, str):
+        return None
+    mode = mode_node.value
+    if any(char in _OPEN_WRITE_MODE_CHARS for char in mode):
+        return mode
+    return None
+
+
 def _detect_unsafe_file_write(
     filepath: str,
     tree: ast.Module,
@@ -64,13 +85,6 @@ def _detect_unsafe_file_write(
     a nearby os.replace() or os.rename() call in the same function.
     Also flags open(file, 'w') without evidence of temp+rename.
     """
-    module_aliases = {
-        alias.asname or alias.name.split(".", 1)[0]
-        for statement in tree.body
-        if isinstance(statement, ast.Import)
-        for alias in statement.names
-    }
-
     results: list[dict] = []
     module_aliases = {
         alias.asname or alias.name.split(".", 1)[0]
@@ -80,7 +94,7 @@ def _detect_unsafe_file_write(
     }
     for node in _iter_nodes(tree, all_nodes, (ast.FunctionDef, ast.AsyncFunctionDef)):
         has_atomic_pattern = False
-        write_calls: list[ast.Call] = []
+        write_calls: list[tuple[ast.Call, str]] = []
 
         for child in walk_nodes(node):
             if not isinstance(child, ast.Call):
@@ -101,15 +115,20 @@ def _detect_unsafe_file_write(
             ):
                 if isinstance(func.value, ast.Name) and func.value.id in module_aliases:
                     continue
-                write_calls.append(child)
+                write_calls.append((child, f".{func.attr}()"))
+
+            if isinstance(func, ast.Name) and func.id == "open":
+                mode = _open_write_mode(child)
+                if mode is not None:
+                    write_calls.append((child, f"open(..., {mode!r})"))
 
         if not has_atomic_pattern:
-            for call in write_calls:
+            for call, label in write_calls:
                 results.append(
                     {
                         "file": filepath,
                         "line": call.lineno,
-                        "content": f".{call.func.attr}() in {node.name}() without atomic write pattern",
+                        "content": f"{label} in {node.name}() without atomic write pattern",
                     }
                 )
     return results

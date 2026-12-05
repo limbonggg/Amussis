@@ -473,3 +473,45 @@ def test_next_lint_unknown_installation_keeps_legacy_command(tmp_path, content):
     if content is not None:
         _write(tmp_path, "node_modules/next/package.json", content)
     assert _next_lint_command(tmp_path) is None
+
+
+def test_early_custom_registration_does_not_suppress_builtin_framework_specs():
+    """A spec registered before the first builtin load must not suppress builtins.
+
+    ``register_framework_spec`` is public and dynamic registration is a
+    documented pattern; the builtin specs (.astro/.svelte/.vue importer
+    detection) must survive registration order.
+    """
+    from amussis.languages._framework.frameworks.registry import (
+        FRAMEWORK_SPECS,
+        _invalidate_extensions_cache,
+        framework_source_extensions,
+        register_framework_spec,
+    )
+    from amussis.languages._framework.frameworks.types import (
+        DetectionConfig,
+        FrameworkSpec,
+    )
+
+    snapshot = dict(FRAMEWORK_SPECS)
+    try:
+        FRAMEWORK_SPECS.clear()
+        _invalidate_extensions_cache()
+        register_framework_spec(
+            FrameworkSpec(
+                id="custom-first",
+                label="Custom first",
+                ecosystem="node",
+                detection=DetectionConfig(dependencies=("custom-first",)),
+                source_extensions=(".customfirst",),
+            )
+        )
+        exts = framework_source_extensions(ecosystem="node")
+        assert ".customfirst" in exts
+        assert ".astro" in exts
+        assert ".svelte" in exts
+        assert ".vue" in exts
+    finally:
+        FRAMEWORK_SPECS.clear()
+        FRAMEWORK_SPECS.update(snapshot)
+        _invalidate_extensions_cache()

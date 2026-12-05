@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-import pytest
-
 from amussis.languages.python.test_coverage import (
     extract_dynamic_import_specs,
     parse_test_import_specs,
@@ -291,15 +289,11 @@ def test_relative_import_specs_resolve_to_production_files() -> None:
     specs = parse_test_import_specs(content, "pkg/tests/test_point.py")
 
     assert (
-        resolve_import_spec(
-            "pkg.tests.helper", "pkg/tests/test_point.py", production_files
-        )
+        resolve_import_spec(specs[1], "pkg/tests/test_point.py", production_files)
         == "pkg/tests/helper.py"
     )
     assert (
-        resolve_import_spec(
-            "pkg.tests.sub.mod", "pkg/tests/test_point.py", production_files
-        )
+        resolve_import_spec(specs[3], "pkg/tests/test_point.py", production_files)
         == "pkg/tests/sub/mod.py"
     )
 

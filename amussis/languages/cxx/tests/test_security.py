@@ -557,7 +557,7 @@ def test_regex_fallback_ignores_calls_inside_raw_strings():
     assert unsafe_lines == [2]
 
 def test_normalize_tool_entries_ignores_cppcheck_syntax_error_with_projectish_name():
-    entries = security_mod._normalize_tool_entries(
+    entries = security_tools_mod._normalize_tool_entries(
         [
             {
                 "file": r"D:/repo/WidgetCatalog.h",
@@ -574,7 +574,7 @@ def test_normalize_tool_entries_ignores_cppcheck_syntax_error_with_projectish_na
 
 
 def test_normalize_tool_entries_ignores_cppcheck_random_prefix_false_positive():
-    entries = security_mod._normalize_tool_entries(
+    entries = security_tools_mod._normalize_tool_entries(
         [
             {
                 "file": r"D:/repo/RandomFrameAccessPlugin.cpp",
@@ -591,7 +591,7 @@ def test_normalize_tool_entries_ignores_cppcheck_random_prefix_false_positive():
 
 
 def test_normalize_tool_entries_ignores_generic_buffer_size_message():
-    entries = security_mod._normalize_tool_entries(
+    entries = security_tools_mod._normalize_tool_entries(
         [
             {
                 "file": r"D:/repo/math.cpp",
@@ -670,9 +670,9 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
 
 
 def test_security_api_names_do_not_match_identifier_substrings():
-    assert security_mod._normalize_kind("syntaxError", "Code 'namespace ChartedTargets {' is invalid C code.") is None
-    assert security_mod._normalize_kind("dangerousFunction", "The function 'gets' is unsafe") == "unsafe_c_string"
-    assert security_mod._normalize_kind("clang-analyzer-security.insecureAPI.strcpy", "Call to strcpy is insecure") == "unsafe_c_string"
+    assert security_tools_mod._normalize_kind("syntaxError", "Code 'namespace ChartedTargets {' is invalid C code.") is None
+    assert security_tools_mod._normalize_kind("dangerousFunction", "The function 'gets' is unsafe") == "unsafe_c_string"
+    assert security_tools_mod._normalize_kind("clang-analyzer-security.insecureAPI.strcpy", "Call to strcpy is insecure") == "unsafe_c_string"
 
 
 def test_cppcheck_configuration_and_unused_symbols_are_not_security_findings():
@@ -682,9 +682,9 @@ def test_cppcheck_configuration_and_unused_symbols_are_not_security_findings():
         ("syntaxError", "Code 'namespace ChartedTargets {' is invalid C code."),
         ("unknownMacro", "If SECURITY_CHECK is a macro then please configure it."),
     ]:
-        assert not security_mod._looks_security_finding("cppcheck", check_id, message)
-    assert security_mod._looks_security_finding("cppcheck", "bufferAccessOutOfBounds", "Buffer access out of bounds: possible overflow")
-    assert security_mod._looks_security_finding("cppcheck", "dangerousFunctionSystem", "Using system can be unsafe")
+        assert not security_tools_mod._looks_security_finding("cppcheck", check_id, message)
+    assert security_tools_mod._looks_security_finding("cppcheck", "bufferAccessOutOfBounds", "Buffer access out of bounds: possible overflow")
+    assert security_tools_mod._looks_security_finding("cppcheck", "dangerousFunctionSystem", "Using system can be unsafe")
 
 
 def test_regex_fallback_ignores_calls_inside_strings_and_comments():
