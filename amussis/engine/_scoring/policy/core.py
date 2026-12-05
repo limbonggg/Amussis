@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from amussis.base.enums import Tier
 from amussis.base.registry import DETECTORS, on_detector_unregistered
+from amussis.base.registry.reset_hooks import register_reset_hook
 from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
     HOLISTIC_MULTIPLIER,
@@ -280,6 +281,9 @@ def reset_registered_scoring_policies() -> None:
     _rebuild_derived()
 
 
+register_reset_hook(reset_registered_scoring_policies)
+
+
 def _rebuild_derived() -> None:
     """Rebuild DIMENSIONS, DIMENSIONS_BY_NAME, FILE_BASED_DETECTORS from current state.
 
@@ -333,6 +337,5 @@ __all__ = [
     "detector_policy",
     "matches_target_score",
     "register_scoring_policy",
-    "reset_registered_scoring_policies",
     "unregister_scoring_policy",
 ]

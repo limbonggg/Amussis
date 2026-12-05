@@ -8,7 +8,7 @@ REQUIRED_FILES: tuple[str, ...] = (
     "test_coverage.py",
 )
 
-REQUIRED_DIRS: tuple[str, ...] = ("detectors", "fixers", "tests")
+REQUIRED_DIRS: tuple[str, ...] = ("detectors", "fixers")
 
 ALLOWED_SCAN_PROFILES: frozenset[str] = frozenset({"objective", "full", "ci"})
 

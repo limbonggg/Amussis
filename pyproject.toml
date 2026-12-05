@@ -55,7 +55,7 @@ amussis = "amussis.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["amussis*"]
-exclude = ["amussis.tests", "amussis.tests.*"]
+exclude = ["amussis.tests", "amussis.tests.*", "amussis.languages.*.tests"]
 
 [tool.setuptools]
 include-package-data = false

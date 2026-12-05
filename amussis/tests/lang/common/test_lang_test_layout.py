@@ -37,6 +37,17 @@ def _lang_test_rel_path(lang: str) -> str:
     return f"amussis/languages/{lang}/tests"
 
 
+def _colocated_lang_test_dirs() -> list[Path]:
+    """Every ``amussis/languages/<lang>/tests`` directory on disk.
+
+    ``full_langs()`` is deliberately narrower than the disk inventory: it lists
+    only the full-depth contract population, so filesystem-wide invariants
+    (wheel exclusion, at-least-one-test) must enumerate the directories.
+    """
+    languages_dir = REPO_ROOT / "amussis" / "languages"
+    return sorted(path for path in languages_dir.glob("*/tests") if path.is_dir())
+
+
 def test_full_langs_pins_the_exact_full_depth_registry():
     """A silent demotion must fail here, not quietly thin eleven contracts.
 
@@ -91,16 +102,21 @@ def test_pyproject_excludes_tests_from_packages():
     excludes = data["tool"]["setuptools"]["packages"]["find"].get("exclude", [])
     assert "amussis.tests" in excludes
     assert "amussis.tests.*" in excludes
+    assert "amussis.languages.*.tests" in excludes
     assert "*.tests" not in excludes
     assert "*.tests.*" not in excludes
 
 
 def test_each_lang_has_colocated_tests_dir():
-    for lang in full_langs():
+    on_disk = {path.parent.name for path in _colocated_lang_test_dirs()}
+    assert on_disk, "expected colocated language test directories"
+    for lang in sorted(set(full_langs()) | on_disk):
         test_dir = REPO_ROOT / _lang_test_rel_path(lang)
         assert test_dir.is_dir(), f"missing tests dir for {lang}: {test_dir}"
         init_file = test_dir / "__init__.py"
         assert init_file.is_file(), f"missing tests/__init__.py for {lang}"
+        test_files = list(test_dir.glob("test_*.py"))
+        assert test_files, f"no test_*.py files in tests dir for {lang}: {test_dir}"
 
 
 def test_colocated_lang_tests_are_classified_as_test_zone():
@@ -124,17 +140,17 @@ def test_colocated_lang_tests_are_classified_as_test_zone():
 
 @pytest.mark.skipif(setuptools is None, reason="setuptools not installed")
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
-def test_packaging_includes_lang_plugin_tests():
-    """Regression: pyproject.toml exclude patterns must not drop language plugin tests/.
+def test_packaging_excludes_lang_plugin_tests():
+    """Language plugin tests/ packages must not ship in the wheel.
 
-    The original bug used exclude = ["*.tests", "*.tests.*"] which matched
-    amussis.languages.csharp.tests etc. and dropped them from the wheel.
-    structure_validation.py requires a tests/ dir, so installing from that
-    wheel broke plugin discovery at import time.
+    Colocated plugin test modules import pytest, a dev-only dependency the
+    project declares nowhere, so shipping them forced pytest onto runtime
+    installs. pyproject.toml excludes them; validate_lang_structure no longer
+    requires tests/ at install time, so nothing depends on their presence.
 
     Calls find_packages() with the live pyproject.toml include/exclude values —
-    the same engine setuptools uses during pip install — so any future exclude
-    pattern with the same bad effect will fail this test.
+    the same engine setuptools uses during pip install — so any future include
+    change that re-ships them will fail this test.
     """
     data = _load_pyproject()
     find_cfg = data["tool"]["setuptools"]["packages"]["find"]
@@ -145,15 +161,15 @@ def test_packaging_includes_lang_plugin_tests():
         setuptools.find_packages(str(REPO_ROOT), include=includes, exclude=excludes)
     )
 
-    missing = [
-        f"amussis.languages.{lang}.tests"
-        for lang in full_langs()
-        if f"amussis.languages.{lang}.tests" not in pkgs
+    lang_test_pkgs = [
+        f"amussis.languages.{test_dir.parent.name}.tests"
+        for test_dir in _colocated_lang_test_dirs()
     ]
-    assert not missing, (
-        f"Language plugin tests/ packages excluded from wheel by pyproject.toml "
-        f"exclude patterns {excludes!r}. Missing: {missing}. "
-        f"These are required by structure_validation.py at install time."
+    assert lang_test_pkgs, "expected colocated language test packages on disk"
+    shipped = [pkg for pkg in lang_test_pkgs if pkg in pkgs]
+    assert not shipped, (
+        f"Language plugin tests/ packages leaked into the wheel despite "
+        f"pyproject.toml exclude patterns {excludes!r}: {shipped}."
     )
 
     leaked = [p for p in sorted(pkgs) if p.startswith("amussis.tests")]

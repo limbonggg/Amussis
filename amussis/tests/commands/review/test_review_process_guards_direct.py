@@ -7,14 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from amussis.app.commands.review.importing.helpers import (
-    ImportLoadConfig,
-    ImportPayloadLoadError,
-    assessment_mode_label,
-    load_import_issues_data,
+from amussis.app.commands.review.importing.output import (
     print_assessment_mode_banner,
     print_import_load_errors,
 )
+from amussis.intelligence.review.importing.parse import (
+    ImportParseOptions,
+    ImportPayloadLoadError,
+    load_import_issues_data,
+)
+from amussis.intelligence.review.importing.policy import assessment_mode_label
 
 from amussis.tests.review.shared_review_fixtures import anchored_blind_packet
 
@@ -72,7 +74,7 @@ def test_import_untrusted_assessments_are_dropped_by_default(tmp_path):
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
 
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+    parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -90,7 +92,7 @@ def test_import_manual_override_requires_attestation(tmp_path, capsys):
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(manual_override=True),
+            options=ImportParseOptions(manual_override=True),
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "--manual-override requires --attest" in err
@@ -106,7 +108,7 @@ def test_import_manual_override_allows_untrusted_assessments(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(
+        options=ImportParseOptions(
             manual_override=True,
             manual_attest="Manual review calibrated after independent audit.",
         ),
@@ -127,7 +129,7 @@ def test_import_manual_override_rejects_allow_partial_combo(tmp_path, capsys):
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 allow_partial=True,
                 manual_override=True,
                 manual_attest="operator note",
@@ -144,7 +146,7 @@ def test_import_config_allows_clean_config_only_path(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(manual_override=True, manual_attest="manual override ok"),
+        options=ImportParseOptions(manual_override=True, manual_attest="manual override ok"),
     )
     assert parsed["assessments"]["naming_quality"] == 95
 
@@ -160,7 +162,7 @@ def test_import_attested_external_requires_attest_phrases(tmp_path, capsys):
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 attested_external=True,
                 manual_attest="looks good",
             ),
@@ -182,7 +184,7 @@ def test_import_attested_external_rejects_untrusted_provenance(tmp_path, capsys)
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 attested_external=True,
                 manual_attest=(
                     "I validated this review was completed without awareness of overall score "
@@ -219,7 +221,7 @@ def test_import_attested_external_accepts_claude_blind_provenance(tmp_path, monk
 
         parsed = load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 attested_external=True,
                 manual_attest=(
                     "I validated this review was completed without awareness of overall score "
@@ -259,7 +261,7 @@ def test_import_attested_external_rejects_negated_attestation(
         with pytest.raises(ImportPayloadLoadError) as exc:
             load_import_issues_data(
                 str(issues_path),
-                config=ImportLoadConfig(
+                options=ImportParseOptions(
                     attested_external=True,
                     manual_attest=(
                         "I validated this review was not completed without awareness "
@@ -295,7 +297,7 @@ def test_import_attested_external_rejects_non_claude_runner(tmp_path, capsys, mo
         with pytest.raises(ImportPayloadLoadError) as exc:
             load_import_issues_data(
                 str(issues_path),
-                config=ImportLoadConfig(
+                options=ImportParseOptions(
                     attested_external=True,
                     manual_attest=(
                         "I validated this review was completed without awareness of overall score "
@@ -341,7 +343,7 @@ def test_import_external_opencode_provenance_still_defaults_to_issues_only(
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
-        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -360,7 +362,7 @@ def test_import_attested_external_rejects_allow_partial_combo(tmp_path, capsys):
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 attested_external=True,
                 manual_attest=(
                     "I validated this review was completed without awareness of overall score "
@@ -406,7 +408,7 @@ def test_import_external_trusted_provenance_still_defaults_to_issues_only(
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
-        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -424,7 +426,7 @@ def test_import_trusted_internal_source_applies_assessments(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(
+        options=ImportParseOptions(
             trusted_assessment_source=True,
             trusted_assessment_label="internal batch import test",
         ),
@@ -455,7 +457,7 @@ def test_import_hash_mismatch_falls_back_to_issues_only(tmp_path, monkeypatch):
         issues_path = tmp_path / "issues.json"
         issues_path.write_text(json.dumps(payload))
 
-        parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     policy = parsed.get("_assessment_policy", {})
     assert policy["mode"] == "issues_only"
@@ -483,7 +485,7 @@ def test_import_dimension_feedback_without_trusted_provenance_still_drops_assess
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
 
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+    parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     assert parsed["_assessment_policy"]["mode"] == "issues_only"
 
@@ -507,7 +509,7 @@ def test_import_rejects_issues_missing_schema_fields(tmp_path, capsys):
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(lang_name="typescript"),
+            options=ImportParseOptions(lang_name="typescript"),
         )
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "schema validation failed" in err
@@ -524,7 +526,7 @@ def test_import_rejects_invalid_assessments_shape(tmp_path, capsys):
     issues_path.write_text(json.dumps(payload))
 
     with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        load_import_issues_data(str(issues_path), options=ImportParseOptions())
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "assessments must be an object when provided" in err
 
@@ -538,7 +540,7 @@ def test_import_rejects_invalid_reviewed_files_shape(tmp_path, capsys):
     issues_path.write_text(json.dumps(payload))
 
     with pytest.raises(ImportPayloadLoadError) as exc:
-        load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+        load_import_issues_data(str(issues_path), options=ImportParseOptions())
     err = _render_import_load_error(exc.value, import_file=issues_path, capsys=capsys)
     assert "reviewed_files must be an array when provided" in err
 
@@ -561,7 +563,7 @@ def test_import_allow_partial_bypasses_schema_gate(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(lang_name="typescript", allow_partial=True),
+        options=ImportParseOptions(lang_name="typescript", allow_partial=True),
     )
     assert parsed["assessments"] == {}
     assert parsed["_assessment_policy"]["mode"] == "issues_only"
@@ -575,7 +577,7 @@ def test_import_accepts_perfect_assessment_without_feedback(tmp_path):
     issues_path = tmp_path / "issues.json"
     issues_path.write_text(json.dumps(payload))
 
-    parsed = load_import_issues_data(str(issues_path), config=ImportLoadConfig())
+    parsed = load_import_issues_data(str(issues_path), options=ImportParseOptions())
     assert parsed["assessments"] == {}
     assert parsed["_assessment_policy"]["mode"] == "issues_only"
 
@@ -598,7 +600,7 @@ def test_import_trusted_internal_accepts_dimension_notes_feedback(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(
+        options=ImportParseOptions(
             trusted_assessment_source=True,
             trusted_assessment_label="internal batch import test",
         ),
@@ -619,7 +621,7 @@ def test_import_trusted_internal_rejects_sub100_without_feedback(tmp_path, capsy
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 trusted_assessment_source=True,
                 trusted_assessment_label="internal batch import test",
             ),
@@ -647,7 +649,7 @@ def test_import_trusted_internal_rejects_low_score_without_issue(tmp_path, capsy
     with pytest.raises(ImportPayloadLoadError) as exc:
         load_import_issues_data(
             str(issues_path),
-            config=ImportLoadConfig(
+            options=ImportParseOptions(
                 trusted_assessment_source=True,
                 trusted_assessment_label="internal batch import test",
             ),
@@ -676,7 +678,7 @@ def test_import_trusted_internal_accepts_low_score_with_issue(tmp_path):
 
     parsed = load_import_issues_data(
         str(issues_path),
-        config=ImportLoadConfig(
+        options=ImportParseOptions(
             trusted_assessment_source=True,
             trusted_assessment_label="internal batch import test",
         ),

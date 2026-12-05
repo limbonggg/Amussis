@@ -22,8 +22,6 @@ def validate_lang_structure(lang_dir: Path, name: str) -> None:
             continue
         if not (target / "__init__.py").is_file():
             errors.append(f"missing {dirname}/__init__.py")
-        if dirname == "tests" and not any(target.glob("test_*.py")):
-            errors.append("tests directory must contain at least one test_*.py file")
 
     if errors:
         raise ValueError(

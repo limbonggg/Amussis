@@ -64,7 +64,6 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.next.output", "build_query_payload", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.render_support", "render_queue_header", "amussis.app.commands.next.render_support"),
     ("amussis.app.commands.review.importing.cmd", "do_import", "amussis.app.commands.review.importing.cmd"),
-    ("amussis.app.commands.review.importing.helpers", "load_import_issues_data", "amussis.app.commands.review.importing.helpers"),
     ("amussis.app.commands.review.prepare", "do_prepare", "amussis.app.commands.review.prepare"),
     ("amussis.app.commands.review.runtime.setup", "setup_lang", "amussis.app.commands.review.runtime.setup"),
     ("amussis.app.commands.status.cmd", "cmd_status", "amussis.app.commands.status.cmd"),

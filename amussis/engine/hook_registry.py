@@ -148,16 +148,11 @@ def clear_lang_hooks() -> None:
     _BOOTSTRAP_FAILURES_LOGGED.clear()
 
 
-def clear_lang_hooks_for_tests() -> None:
-    """Compatibility wrapper for older test helpers."""
-    clear_lang_hooks()
-
 
 __all__ = [
     "HookResolution",
     "HookResolutionStatus",
     "clear_lang_hooks",
-    "clear_lang_hooks_for_tests",
     "get_lang_hook",
     "register_lang_hooks",
     "resolve_lang_hook",
