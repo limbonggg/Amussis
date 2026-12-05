@@ -20,7 +20,12 @@ from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
 from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
 from amussis.engine._state.schema import StateModel, work_items_of
-from amussis.engine.planning.helpers import CONFIDENCE_ORDER
+from amussis.engine.scan_path_option import (
+    _SCAN_PATH_FROM_STATE,
+    ScanPathOption,
+    _ScanPathFromState,
+)
+from amussis.engine.confidence_order import CONFIDENCE_ORDER
 
 NON_OBJECTIVE_DETECTORS: frozenset[str] = frozenset({
     "review", "concerns", "subjective_review", "subjective_assessment",

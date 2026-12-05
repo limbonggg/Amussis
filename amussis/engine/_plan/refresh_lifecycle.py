@@ -111,9 +111,6 @@ def _touches_objective_issue(
         return True
 
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    if not isinstance(issues, dict):
-        return True
-
     objective_seen = False
     for issue_id in real_issue_ids:
         issue = issues.get(issue_id)
@@ -202,8 +199,6 @@ def has_live_triaged_execution_board(plan: PlanModel, state: StateModel) -> bool
         return False
 
     clusters = coerce_mapping(plan.get("clusters"))
-    if not isinstance(clusters, dict):
-        return False
     for cluster in clusters.values():
         if not isinstance(cluster, dict) or not cluster_is_active(cluster):
             continue

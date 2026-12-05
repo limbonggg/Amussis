@@ -25,6 +25,7 @@ from amussis.engine._work_queue.review_scope import (
     review_blockers,
     scored_dimensions,
 )
+from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.synthetic import (
     build_subjective_items,
     build_triage_stage_items,

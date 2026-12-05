@@ -23,12 +23,12 @@ from amussis.engine._plan.refresh_lifecycle import (
     subjective_review_completed_for_scan,
 )
 from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import StateModel
 
 from .context import has_objective_backlog
 
 _PENDING_IMPORT_SCORES_KEY = "pending_import_scores"
-_TRUSTED_ASSESSMENT_MODES = {"trusted_internal", "attested_external"}
 
 
 def _get_refresh_state(plan: PlanModel) -> dict[str, Any] | None:
@@ -289,8 +289,7 @@ def _inject(plan: PlanModel, item_id: str) -> QueueSyncResult:
         order.append(item_id)
     normalize_queue_workflow_and_triage_prefix(order)
     skipped = coerce_mapping(plan.get("skipped"))
-    if isinstance(skipped, dict):
-        skipped.pop(item_id, None)
+    skipped.pop(item_id, None)
     return QueueSyncResult(injected=[item_id])
 
 
@@ -362,16 +361,13 @@ def sync_create_plan_needed(
     order: list[str] = plan["queue_order"]
 
     triage_meta = coerce_mapping(plan.get("epic_triage_meta"))
-    triage_was_completed = (
-        isinstance(triage_meta, dict) and bool(triage_meta.get("last_completed_at"))
-    )
+    triage_was_completed = bool(triage_meta.get("last_completed_at"))
     if triage_was_completed and not stale_policy_mod.open_review_ids(state):
         if WORKFLOW_CREATE_PLAN_ID not in order:
             return _EMPTY()
         order[:] = [item for item in order if item != WORKFLOW_CREATE_PLAN_ID]
         skipped = coerce_mapping(plan.get("skipped"))
-        if isinstance(skipped, dict):
-            skipped.pop(WORKFLOW_CREATE_PLAN_ID, None)
+        skipped.pop(WORKFLOW_CREATE_PLAN_ID, None)
         return QueueSyncResult(pruned=[WORKFLOW_CREATE_PLAN_ID])
 
     if WORKFLOW_CREATE_PLAN_ID in order:
@@ -413,7 +409,7 @@ def sync_import_scores_needed(
         refresh_state.get(_PENDING_IMPORT_SCORES_KEY)
     )
     latest_issues_only = _latest_assessment_audit(state, modes={"issues_only"})
-    latest_trusted = _latest_assessment_audit(state, modes=_TRUSTED_ASSESSMENT_MODES)
+    latest_trusted = _latest_assessment_audit(state, modes=TRUSTED_ASSESSMENT_MODES)
 
     if _pending_import_scores_stale(
         order=order,

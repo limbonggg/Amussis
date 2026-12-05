@@ -28,7 +28,7 @@ def active_triage_issue_scope(
     An empty set means a frozen triage run exists but none of its issues are live.
     """
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    if not isinstance(meta, dict) or "active_triage_issue_ids" not in meta:
+    if "active_triage_issue_ids" not in meta:
         return None
     raw = meta.get("active_triage_issue_ids")
     if not isinstance(raw, list) or any(

@@ -5,9 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from amussis.base.coercions import coerce_count
-from amussis.engine._work_queue.helpers import detail_dict, workflow_stage_name
+from amussis.engine.confidence_order import CONFIDENCE_ORDER
+from amussis.engine._work_queue.helpers import (
+    detail_dict,
+    workflow_stage_name,
+)
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine.planning.helpers import CONFIDENCE_ORDER
 
 
 def subjective_score_value(item: WorkQueueItem) -> float:

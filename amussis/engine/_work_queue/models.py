@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from amussis.engine._work_queue.context import QueueContext
+from amussis.engine.scan_path_option import (
+    _SCAN_PATH_FROM_STATE,
+    ScanPathOption,
+)
 from amussis.engine._work_queue.types import WorkQueueItem
 
 

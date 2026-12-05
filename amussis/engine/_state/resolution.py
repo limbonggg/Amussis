@@ -15,7 +15,7 @@ __all__ = [
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.text_utils import is_numeric
 from amussis.base.rounding import display_score
-from amussis.engine._state import _recompute_stats
+from amussis.engine._state import recompute_stats
 from amussis.engine._state.filtering import _matches_pattern
 from amussis.engine._state.issue_semantics import is_review_finding
 from amussis.engine._state.schema import (
@@ -178,8 +178,6 @@ def _resolve_matches(
         if status != "fixed" or issue.get("detector") != "stale_wontfix":
             return
         detail = coerce_mapping(issue.get("detail"))
-        if not isinstance(detail, dict):
-            return
         original_issue_id = detail.get("original_issue_id")
         if not isinstance(original_issue_id, str) or not original_issue_id:
             return
@@ -262,7 +260,7 @@ def _resolve_matches(
         now=now,
     )
 
-    _recompute_stats(
+    recompute_stats(
         state,
         scan_path=state.get("scan_path"),
         subjective_integrity_target=preserve_integrity_target(state),

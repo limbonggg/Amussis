@@ -87,10 +87,6 @@ from amussis.engine._plan.triage.validation.enrich_checks import (
     strip_line_suffix,
     underspecified_steps,
 )
-from amussis.engine._plan.refresh_lifecycle import (
-    carry_forward_subjective_review,
-    current_lifecycle_phase,
-)
 from amussis.engine._plan.sync.context import has_objective_backlog, is_mid_cycle
 from amussis.engine._plan.sync.dimensions import current_unscored_ids
 from amussis.engine.plan_state import PlanModel, ensure_plan_defaults

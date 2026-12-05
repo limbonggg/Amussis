@@ -83,12 +83,11 @@ def _dimension_name_for_issue(issue: dict[str, Any]) -> str:
     findings usually carry no dimension detail; use their scoring policy.
     """
     detail = coerce_mapping(issue.get("detail"))
-    if isinstance(detail, dict):
-        for key in ("dimension", "dimension_name"):
-            value = detail.get(key)
-            if isinstance(value, str) and value.strip():
-                name = value.strip()
-                return DISPLAY_NAMES.get(name, name)
+    for key in ("dimension", "dimension_name"):
+        value = detail.get(key)
+        if isinstance(value, str) and value.strip():
+            name = value.strip()
+            return DISPLAY_NAMES.get(name, name)
     dimension = get_dimension_for_detector(str(issue.get("detector", "")))
     return dimension.name if dimension is not None else "unknown"
 

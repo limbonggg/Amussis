@@ -70,8 +70,6 @@ def _subjective_state_sets(
 def _skipped_subjective_ids(plan: dict) -> set[str]:
     """Return skipped subjective IDs so auto-clusters don't re-queue them."""
     skipped = coerce_mapping(plan.get("skipped"))
-    if not isinstance(skipped, dict):
-        return set()
     return {
         str(fid)
         for fid in skipped

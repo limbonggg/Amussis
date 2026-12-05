@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-CONFIDENCE_ORDER = {"high": 0, "medium": 1, "low": 2}
+from amussis.engine.confidence_order import CONFIDENCE_ORDER
 
 
 def is_subjective_phase(phase) -> bool:

@@ -192,6 +192,89 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
     return items
 
 
+def _suppressed_same_cycle_refresh(
+    *,
+    state: dict,
+    dimension_key: str,
+    stale: bool,
+    current_phase: str | None,
+    covered_revisions: dict[str, set[str]],
+    legacy_latest_audit_ts: str,
+) -> bool:
+    """True when this cycle's refresh already covers a stale dimension."""
+    if not stale:
+        return False
+    if current_phase != "plan":
+        return False
+    assessments = coerce_mapping(state.get("subjective_assessments")) or {}
+    payload = assessments.get(dimension_key)
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("placeholder") or payload.get("provisional_override"):
+        return False
+    refresh_reason = str(payload.get("refresh_reason", "")).strip()
+    if not refresh_reason.startswith("review_issue_"):
+        return False
+    assessed_at = str(payload.get("assessed_at", "")).strip()
+    if assessed_at == "":
+        return False
+    if refresh_reason == "review_issue_fixed":
+        try:
+            assessed_time, imported_time, stale_time = (
+                datetime.fromisoformat(timestamp)
+                for timestamp in (
+                    assessed_at,
+                    legacy_latest_audit_ts,
+                    str(payload.get("stale_since", "")).strip(),
+                )
+            )
+        except (TypeError, ValueError):
+            return False
+        if any(
+            timestamp.utcoffset() is None
+            for timestamp in (assessed_time, imported_time, stale_time)
+        ):
+            return False
+        return stale_time < assessed_time and assessed_time >= imported_time
+    return assessed_at in covered_revisions.get(dimension_key, set()) or (
+        bool(legacy_latest_audit_ts) and assessed_at >= legacy_latest_audit_ts
+    )
+
+
+def _subjective_prepare_command(cli_keys: list[str]) -> str:
+    """Build the ``review --prepare`` command for a subjective dimension."""
+    command = "amussis review --prepare"
+    if cli_keys:
+        command += " --dimensions " + ",".join(cli_keys)
+    return command
+
+
+def _needs_subjective_review(
+    *,
+    is_unassessed: bool,
+    is_stale: bool,
+    is_below_target: bool,
+    postflight_scan_completed_this_scan: bool,
+    review_completed_this_scan: bool,
+    strict_val: float | None,
+) -> bool:
+    """Decide whether a dimension is surfaced as review work.
+
+    Unassessed dimensions always are. A stale dimension needs either no
+    numeric score (nothing to stand on) or an accompanying below-target
+    reading; below target alone surfaces only after the postflight scan and
+    before this scan's review completed.
+    """
+    if is_unassessed:
+        return True
+    if is_stale and strict_val is None:
+        return True
+    return is_below_target and (
+        is_stale
+        or (postflight_scan_completed_this_scan and not review_completed_this_scan)
+    )
+
+
 def build_subjective_items(
     state: dict,
     issues: dict,
@@ -244,57 +327,6 @@ def build_subjective_items(
         state, plan, review_completed_this_scan=review_completed_this_scan
     )
 
-    def _suppressed_same_cycle_refresh(dimension_key: str, *, stale: bool) -> bool:
-        if not stale:
-            return False
-        if current_phase != "plan":
-            return False
-        assessments = coerce_mapping(state.get("subjective_assessments")) or {}
-        payload = assessments.get(dimension_key)
-        if not isinstance(payload, dict):
-            return False
-        if payload.get("placeholder") or payload.get("provisional_override"):
-            return False
-        refresh_reason = str(payload.get("refresh_reason", "")).strip()
-        if not refresh_reason.startswith("review_issue_"):
-            return False
-        assessed_at = str(payload.get("assessed_at", "")).strip()
-        if assessed_at == "":
-            return False
-        if refresh_reason == "review_issue_fixed":
-            try:
-                assessed_time, imported_time, stale_time = (
-                    datetime.fromisoformat(timestamp)
-                    for timestamp in (
-                        assessed_at,
-                        legacy_latest_audit_ts,
-                        str(payload.get("stale_since", "")).strip(),
-                    )
-                )
-            except (TypeError, ValueError):
-                return False
-            if any(
-                timestamp.utcoffset() is None
-                for timestamp in (assessed_time, imported_time, stale_time)
-            ):
-                return False
-            return stale_time < assessed_time and assessed_time >= imported_time
-        return assessed_at in covered_revisions.get(dimension_key, set()) or (
-            bool(legacy_latest_audit_ts) and assessed_at >= legacy_latest_audit_ts
-        )
-
-    def _prepare_command(
-        cli_keys: list[str],
-        *,
-        force_review_rerun: bool = False,
-    ) -> str:
-        command = "amussis review --prepare"
-        if cli_keys:
-            command += " --dimensions " + ",".join(cli_keys)
-        if force_review_rerun:
-            command += " --force-review-rerun"
-        return command
-
     for entry in subjective_entries:
         name = str(entry.get("name", "")).strip()
         if not name:
@@ -321,27 +353,28 @@ def build_subjective_items(
         )
         is_stale = bool(entry.get("stale"))
         is_below_target = strict_val is not None and strict_val < threshold
-        needs_review = (
-            is_unassessed
-            or is_stale
-            or (
-                is_below_target
-                and postflight_scan_completed_this_scan
-                and not review_completed_this_scan
-            )
-        )
-        if not needs_review:
+        if not _needs_subjective_review(
+            is_unassessed=is_unassessed,
+            is_stale=is_stale,
+            is_below_target=is_below_target,
+            postflight_scan_completed_this_scan=postflight_scan_completed_this_scan,
+            review_completed_this_scan=review_completed_this_scan,
+            strict_val=strict_val,
+        ):
             continue
-        if _suppressed_same_cycle_refresh(dim_key, stale=is_stale):
-            continue
-        if not is_below_target and not is_unassessed and not (
-            is_stale and strict_val is None
+        if _suppressed_same_cycle_refresh(
+            state=state,
+            dimension_key=dim_key,
+            stale=is_stale,
+            current_phase=current_phase,
+            covered_revisions=covered_revisions,
+            legacy_latest_audit_ts=legacy_latest_audit_ts,
         ):
             continue
         if open_review > 0:
             primary_command = "amussis show review --status open"
         else:
-            primary_command = _prepare_command(cli_keys)
+            primary_command = _subjective_prepare_command(cli_keys)
         reason_tags = []
         if is_unassessed:
             reason_tags.append("unassessed")

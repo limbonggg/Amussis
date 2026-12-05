@@ -16,6 +16,10 @@ from amussis.engine._plan.persistence import (
 )
 from amussis.engine.plan_state import PlanLoadStatus
 from amussis.engine._state.schema import StateModel
+from amussis.engine.scan_path_option import (
+    ScanPathOption,
+    _ScanPathFromState,
+)
 from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
 
 

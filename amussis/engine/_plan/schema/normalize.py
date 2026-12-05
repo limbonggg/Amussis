@@ -380,8 +380,6 @@ def _override_cluster_members(plan: dict[str, Any]) -> dict[str, list[str]]:
     members: dict[str, list[str]] = {}
     seen_by_cluster: dict[str, set[str]] = {}
     overrides = coerce_mapping(plan.get("overrides"))
-    if not isinstance(overrides, dict):
-        return members
 
     for issue_id, override in overrides.items():
         normalized_issue_id = _normalize_cluster_issue_id(issue_id)

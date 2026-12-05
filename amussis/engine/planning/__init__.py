@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     from amussis.engine.planning.render import generate_plan_md as _generate_plan_md
 
-    if plan is None:
-        return _generate_plan_md(state)
     return _generate_plan_md(state, plan)
 
 
@@ -44,8 +42,6 @@ def generate_issues(
 ) -> tuple[list[Issue], dict[str, int]]:
     from amussis.engine.planning.scan import generate_issues as _generate_issues
 
-    if options is None:
-        return _generate_issues(path, lang)
     return _generate_issues(path, lang, options=options)
 
 
@@ -56,8 +52,6 @@ def get_next_item(
     """Return the next issue-shaped execution item from the living plan queue."""
     from amussis.engine.planning.select import get_next_item as _get_next_item
 
-    if scan_path is None:
-        return _get_next_item(state)
     return _get_next_item(state, scan_path=scan_path)
 
 
@@ -69,12 +63,6 @@ def get_next_items(
     """Return issue-shaped execution items from the living plan queue."""
     from amussis.engine.planning.select import get_next_items as _get_next_items
 
-    if count == 1 and scan_path is None:
-        return _get_next_items(state)
-    if scan_path is None:
-        return _get_next_items(state, count=count)
-    if count == 1:
-        return _get_next_items(state, scan_path=scan_path)
     return _get_next_items(state, count=count, scan_path=scan_path)
 
 

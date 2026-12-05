@@ -141,8 +141,6 @@ def saved_plan_review_ids(
         return ordered
 
     clusters = coerce_mapping(plan.get("clusters"))
-    if not isinstance(clusters, dict):
-        return ordered
 
     for cluster in clusters.values():
         if not isinstance(cluster, dict):

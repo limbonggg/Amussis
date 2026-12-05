@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from amussis.base.coercions import coerce_mapping, coerce_number
 from amussis.base.scoring_constants import CONFIDENCE_WEIGHTS
+from amussis.engine.contracts.zones import Zone
 from amussis.engine._scoring.policy.core import (
     SCORING_MODES,
     ScoreMode,
@@ -56,11 +57,11 @@ def issue_scoring_zone(issue: Mapping[str, object]) -> str:
     numerator and the denominator can never disagree about which zone an
     issue is in.
     """
-    zone = issue.get("zone", "production")
+    zone = issue.get("zone", Zone.PRODUCTION.value)
     if not isinstance(zone, str):
-        return "production"
+        return Zone.PRODUCTION.value
     token = zone.strip().lower()
-    return token or "production"
+    return token or Zone.PRODUCTION.value
 
 def _detail_mapping(issue: Mapping[str, object]) -> Mapping[str, object]:
     """Return the issue's ``detail`` mapping, tolerating JSON ``null``."""

@@ -20,6 +20,7 @@ from amussis.engine._plan.refresh_lifecycle import (
 )
 from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
 from amussis.engine._state.schema import StateModel
+from amussis.engine.scan_path_option import _ScanPathFromState
 from amussis.engine._work_queue.snapshot_partitions import (
     _assessment_item_queue_id,
     _build_item_partitions,

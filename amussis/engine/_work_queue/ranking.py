@@ -12,6 +12,7 @@ from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.confidence_order import CONFIDENCE_ORDER
 from amussis.engine._work_queue.helpers import (
     ACTION_TYPE_PRIORITY,
     detail_dict,
@@ -32,7 +33,6 @@ from amussis.engine._work_queue.ranking_output import (
 )
 from amussis.engine._work_queue.synthetic import subjective_strict_scores
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine.planning.helpers import CONFIDENCE_ORDER
 from amussis.engine.contracts.zones import should_skip_detector_in_zone
 
 logger = logging.getLogger(__name__)

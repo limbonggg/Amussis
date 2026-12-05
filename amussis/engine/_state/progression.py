@@ -12,9 +12,7 @@ from typing import Any
 
 from amussis.engine._state.progression_events import (
     PROGRESSION_VERSION,
-    _dimensions_snapshot,
     _queue_summary,
-    _scores_snapshot,
     build_entered_planning_event,
     build_execution_drain_event,
     build_plan_checkpoint_event,
@@ -26,7 +24,6 @@ from amussis.engine._state.progression_events import (
     extract_review_payload_detail,
 )
 from amussis.engine._state.progression_io import (
-    _trim_if_needed,
     append_progression_event,
     execution_log_ids_since,
     last_plan_checkpoint_timestamp,

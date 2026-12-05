@@ -1,6 +1,7 @@
 """Trusted assessment coverage for the current review/triage cycle."""
 
 from __future__ import annotations
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.base.coercions import coerce_sequence
 
 
@@ -30,7 +31,7 @@ def same_cycle_assessment_coverage(
     audits = [
         entry
         for entry in all_audits
-        if entry.get("mode") in {"trusted_internal", "attested_external"}
+        if entry.get("mode") in TRUSTED_ASSESSMENT_MODES
         and entry.get("trusted") is not False
     ]
     if not audits:

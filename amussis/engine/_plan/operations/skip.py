@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
 from amussis.engine._plan.operations.queue import _remove_id_from_lists
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
@@ -16,68 +14,24 @@ from amussis.engine._plan.triage.protection import (
 from amussis.engine._state.schema import utc_now
 
 
-@dataclass(frozen=True)
-class SkipOptions:
-    """Optional fields used when skipping issue IDs."""
-
-    kind: str = "temporary"
-    reason: str | None = None
-    note: str | None = None
-    attestation: str | None = None
-    review_after: int | None = None
-    scan_count: int = 0
-
-
-def _skip_options(
-    *,
-    options: SkipOptions | None,
-    legacy_kwargs: dict[str, object],
-) -> SkipOptions:
-    """Resolve skip options from a config object or legacy kwargs."""
-    allowed_keys = {
-        "kind",
-        "reason",
-        "note",
-        "attestation",
-        "review_after",
-        "scan_count",
-    }
-    unknown = sorted(set(legacy_kwargs) - allowed_keys)
-    if unknown:
-        joined = ", ".join(unknown)
-        raise TypeError(f"Unexpected keyword argument(s): {joined}")
-    if options is not None and legacy_kwargs:
-        raise TypeError("Pass either options=... or legacy keyword args, not both")
-    if options is not None:
-        return options
-    kind = legacy_kwargs.get("kind")
-    reason = legacy_kwargs.get("reason")
-    note = legacy_kwargs.get("note")
-    attestation = legacy_kwargs.get("attestation")
-    review_after = legacy_kwargs.get("review_after")
-    scan_count = legacy_kwargs.get("scan_count")
-    return SkipOptions(
-        kind=str(kind) if kind is not None else "temporary",
-        reason=None if reason is None else str(reason),
-        note=None if note is None else str(note),
-        attestation=None if attestation is None else str(attestation),
-        review_after=int(review_after) if isinstance(review_after, int) else None,
-        scan_count=int(scan_count) if isinstance(scan_count, int) else 0,
-    )
-
-
 def skip_items(
     plan: PlanModel,
     issue_ids: list[str],
     *,
-    options: SkipOptions | None = None,
-    **legacy_kwargs,
+    kind: str = "temporary",
+    reason: str | None = None,
+    note: str | None = None,
+    attestation: str | None = None,
+    review_after: int | None = None,
+    scan_count: int = 0,
 ) -> int:
     """Move issue IDs to the skipped dict. Returns count skipped."""
-    skip_options = _skip_options(
-        options=options,
-        legacy_kwargs=legacy_kwargs,
-    )
+    kind_value = "temporary" if kind is None else str(kind)
+    reason_value = None if reason is None else str(reason)
+    note_value = None if note is None else str(note)
+    attestation_value = None if attestation is None else str(attestation)
+    review_after_value = review_after if isinstance(review_after, int) else None
+    scan_count_value = scan_count if isinstance(scan_count, int) else 0
     ensure_plan_defaults(plan)
     clear_protected_triage_artifacts(plan)
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
@@ -91,13 +45,13 @@ def skip_items(
         _remove_id_from_lists(plan, fid)
         skipped[fid] = {
             "issue_id": fid,
-            "kind": skip_options.kind,
-            "reason": skip_options.reason,
-            "note": skip_options.note,
-            "attestation": skip_options.attestation,
+            "kind": kind_value,
+            "reason": reason_value,
+            "note": note_value,
+            "attestation": attestation_value,
             "created_at": now,
-            "review_after": skip_options.review_after,
-            "skipped_at_scan": skip_options.scan_count,
+            "review_after": review_after_value,
+            "skipped_at_scan": scan_count_value,
         }
         count += 1
     clear_focus_if_cluster_empty(plan)

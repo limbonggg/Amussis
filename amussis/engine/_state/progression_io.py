@@ -31,7 +31,10 @@ def load_progression(path: Path | None = None) -> list[dict[str, Any]]:
     """Read all events from the progression log.
 
     Unparseable and non-object lines are skipped with a warning — the file is
-    never erased, and only JSON objects are returned.
+    never erased, and only JSON objects are returned. An unreadable file is a
+    best-effort read too: it returns the events parsed so far (possibly none)
+    and logs a warning, because crashing a scan over a degraded audit log
+    would lose more than the log itself.
     """
     target = path or progression_path()
     if not target.exists():

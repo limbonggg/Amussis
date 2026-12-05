@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 
+from amussis.engine.assessment_modes import REAL_REVIEW_MODES
+
 from amussis.engine._plan.triage.parsing import (
     ISSUE_ID_RE,
     extract_issue_citations,
@@ -22,7 +24,7 @@ from amussis.engine._plan.triage.prompt import (
 
 def last_real_review_timestamp(state: dict) -> str | None:
     """ISO timestamp of most recent genuine review import (not manual override/scan reset)."""
-    real_modes = {"holistic", "per_file", "trusted_internal", "attested_external"}
+    real_modes = REAL_REVIEW_MODES
     audit = state.get("assessment_import_audit", [])
     if isinstance(audit, list):
         for entry in reversed(audit):
@@ -48,9 +50,7 @@ def detect_recurring_patterns(
 
     def _dimension(finding: dict) -> str:
         detail = coerce_mapping(finding.get("detail"))
-        if isinstance(detail, dict):
-            return detail.get("dimension", "")
-        return ""
+        return detail.get("dimension", "")
 
     open_by_dim: dict[str, list[str]] = {}
     for fid, finding in open_issues.items():

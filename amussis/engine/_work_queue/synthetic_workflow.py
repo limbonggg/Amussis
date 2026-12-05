@@ -314,8 +314,6 @@ def build_run_scan_item(plan: dict) -> WorkflowActionItem | None:
 
 def _temporary_skipped_ids(plan: dict) -> list[str]:
     skipped = coerce_mapping(plan.get("skipped"))
-    if not isinstance(skipped, dict):
-        return []
     deferred: list[str] = []
     for issue_id, entry in skipped.items():
         if not isinstance(entry, dict):
@@ -338,8 +336,6 @@ def _deferred_cluster_breakdown(
         return 0, 0
 
     clusters = coerce_mapping(plan.get("clusters"))
-    if not isinstance(clusters, dict):
-        return 0, len(deferred_ids)
 
     covered_by_cluster: set[str] = set()
     cluster_count = 0
@@ -347,8 +343,6 @@ def _deferred_cluster_breakdown(
         if not isinstance(cluster, dict):
             continue
         issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if not isinstance(issue_ids, list):
-            continue
         matched = {str(issue_id) for issue_id in issue_ids if str(issue_id) in deferred_set}
         if not matched:
             continue

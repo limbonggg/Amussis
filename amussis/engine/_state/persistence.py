@@ -7,7 +7,6 @@ import copy
 import hashlib
 import json
 import logging
-import sys
 from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -110,7 +109,7 @@ _NON_PERSISTED_STATE_KEYS = frozenset(
 )
 
 
-from amussis.engine._state import _recompute_stats
+from amussis.engine._state import recompute_stats
 
 T = TypeVar("T")
 
@@ -637,7 +636,7 @@ def _serialize_state(
     if not stats_fresh:
         # ``recompute_stats`` runs ``ensure_state_defaults`` itself; calling it
         # here too normalized a 10k-item document twice per save.
-        _recompute_stats(
+        recompute_stats(
             state,
             scan_path=state.get("scan_path"),
             subjective_integrity_target=_resolve_integrity_target(

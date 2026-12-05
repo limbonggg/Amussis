@@ -42,7 +42,7 @@ def build_open_plan_queue(
         opts = replace(opts, status="open", include_subjective=True)
     elif opts.status == QueueBuildOptions().status:
         opts = replace(opts, status="open")
-    if opts.subjective_threshold == QueueBuildOptions().subjective_threshold:
+    if opts.subjective_threshold is None:
         opts = replace(opts, subjective_threshold=_subjective_threshold(state))
     return build_work_queue(
         state,
@@ -59,7 +59,7 @@ def build_execution_queue(
     options = options or QueueBuildOptions()
     resolved_threshold = (
         options.subjective_threshold
-        if options.subjective_threshold != 100.0
+        if options.subjective_threshold is not None
         else _subjective_threshold(state)
     )
     ctx = options.context or queue_context(
@@ -86,7 +86,7 @@ def build_backlog_queue(
     options = options or QueueBuildOptions()
     resolved_threshold = (
         options.subjective_threshold
-        if options.subjective_threshold != 100.0
+        if options.subjective_threshold is not None
         else _subjective_threshold(state)
     )
     ctx = options.context or queue_context(
@@ -99,7 +99,7 @@ def build_backlog_queue(
     )
     resolved_threshold = (
         options.subjective_threshold
-        if options.subjective_threshold != 100.0
+        if options.subjective_threshold is not None
         else ctx.target_strict
     )
     return _build_work_queue_with_visibility(

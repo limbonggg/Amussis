@@ -116,11 +116,8 @@ class TriageInput:
 
 def _issue_dimension(issue: dict) -> str:
     detail = coerce_mapping(issue.get("detail"))
-    if isinstance(detail, dict):
-        dimension = detail.get("dimension", "")
-        if isinstance(dimension, str):
-            return dimension
-    return ""
+    dimension = detail.get("dimension", "")
+    return dimension if isinstance(dimension, str) else ""
 
 
 def _recurring_dimensions(
@@ -438,12 +435,11 @@ def _append_mechanical_backlog_section(
     clustered_ids: set[str] = set()
     for cluster in auto_clusters.values():
         issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if isinstance(issue_ids, list):
-            clustered_ids.update(
-                issue_id
-                for issue_id in issue_ids
-                if isinstance(issue_id, str) and issue_id in objective_backlog_issues
-            )
+        clustered_ids.update(
+            issue_id
+            for issue_id in issue_ids
+            if isinstance(issue_id, str) and issue_id in objective_backlog_issues
+        )
 
     unclustered = {
         issue_id: issue
@@ -485,8 +481,6 @@ def _append_mechanical_backlog_section(
     rendered_clusters: list[tuple[str, dict, int]] = []
     for name, cluster in auto_clusters.items():
         raw_issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if not isinstance(raw_issue_ids, list):
-            continue
         member_count = sum(
             1 for issue_id in raw_issue_ids
             if isinstance(issue_id, str) and issue_id in objective_backlog_issues
@@ -563,8 +557,6 @@ def _append_mechanical_backlog_section(
 def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
     """Build a compact statistical summary for an auto-cluster."""
     issue_ids = coerce_sequence(cluster.get("issue_ids"))
-    if not isinstance(issue_ids, list):
-        return ""
     members = [
         all_issues[iid] for iid in issue_ids
         if isinstance(iid, str) and iid in all_issues
@@ -578,9 +570,8 @@ def _cluster_stats(cluster: dict[str, Any], all_issues: dict[str, dict]) -> str:
     rules: Counter[str] = Counter()
     for m in members:
         detail = coerce_mapping(m.get("detail"))
-        if isinstance(detail, dict):
-            severities[detail.get("severity", "unknown")] += 1
-            rules[detail.get("kind", detail.get("test_name", "unknown"))] += 1
+        severities[detail.get("severity", "unknown")] += 1
+        rules[detail.get("kind", detail.get("test_name", "unknown"))] += 1
         confidences[str(m.get("confidence", "medium"))] += 1
 
     parts: list[str] = []

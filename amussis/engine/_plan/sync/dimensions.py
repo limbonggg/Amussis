@@ -96,8 +96,6 @@ def _prune_subjective_ids(
 def _skipped_subjective_ids(plan: PlanModel) -> set[str]:
     """Return subjective IDs that are currently skipped in the plan."""
     skipped = coerce_mapping(plan.get("skipped"))
-    if not isinstance(skipped, dict):
-        return set()
     return {
         str(fid)
         for fid in skipped
@@ -261,11 +259,10 @@ def sync_subjective_dimensions(
 
     if initial_review_allowed:
         skipped_dict = coerce_mapping(plan.get("skipped"))
-        if isinstance(skipped_dict, dict):
-            for sid in sorted(unscored_ids & skipped_ids):
-                skipped_dict.pop(sid, None)
-                result.resurfaced.append(sid)
-            skipped_ids -= unscored_ids
+        for sid in sorted(unscored_ids & skipped_ids):
+            skipped_dict.pop(sid, None)
+            result.resurfaced.append(sid)
+        skipped_ids -= unscored_ids
 
     _prune_skipped_subjective_ids(order, skipped_ids=skipped_ids, pruned=result.pruned)
 

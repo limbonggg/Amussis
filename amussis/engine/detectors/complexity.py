@@ -47,6 +47,7 @@ def detect_complexity(
                 continue
 
             file_signals = []
+            signal_measurements: list[dict[str, object]] = []
             score = 0
 
             for sig in signals:
@@ -64,6 +65,9 @@ def detect_complexity(
                         if result:
                             count, label = result
                             file_signals.append(label)
+                            signal_measurements.append(
+                                {"name": sig.name, "count": count}
+                            )
                             excess = (
                                 max(0, count - sig.threshold) if sig.threshold else count
                             )
@@ -72,6 +76,9 @@ def detect_complexity(
                         count = len(re.findall(sig.pattern, content, re.MULTILINE))
                         if count > sig.threshold:
                             file_signals.append(f"{count} {sig.name}")
+                            signal_measurements.append(
+                                {"name": sig.name, "count": count}
+                            )
                             score += (count - sig.threshold) * sig.weight
                 except GrammarUnavailable as error:
                     unavailable[sig.name] = error
@@ -97,6 +104,7 @@ def detect_complexity(
                         "loc": loc,
                         "score": score,
                         "signals": file_signals,
+                        "signal_measurements": signal_measurements,
                     }
                 )
         except (OSError, UnicodeDecodeError) as exc:

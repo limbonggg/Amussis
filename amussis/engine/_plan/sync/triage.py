@@ -319,9 +319,6 @@ def sync_triage_needed(
     result = QueueSyncResult()
     order: list[str] = plan["queue_order"]
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    if not isinstance(meta, dict):
-        meta = {}
-        plan["epic_triage_meta"] = meta
     # ``ensure_plan_defaults`` only ``setdefault``s the key: a persisted non-dict
     # value stays corrupt unless the coerced mapping is written back in place.
     plan["epic_triage_meta"] = meta

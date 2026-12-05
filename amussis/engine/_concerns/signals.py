@@ -11,9 +11,39 @@ from .types import ConcernSignals
 from .utils import _update_max_signal
 
 
+def _metric_for_signal_name(name: str) -> str | None:
+    """Map a structured complexity-signal name to the concern metric it feeds."""
+    lowered = name.strip().lower()
+    if "param" in lowered:
+        return "max_params"
+    if "nest" in lowered:
+        return "max_nesting"
+    return None
+
+
 def _parse_complexity_signals(detail: dict[str, Any]) -> dict[str, float]:
-    """Parse params/nesting labels from structural complexity signals."""
+    """Read params/nesting measurements from structural complexity signals.
+
+    Structured ``complexity_measurements`` (``{name, count}`` emitted by the
+    complexity detector) are authoritative; the label regexes remain as a
+    fallback for issue payloads persisted before measurements existed.
+    """
     result: dict[str, float] = {}
+    raw_measurements = detail.get("complexity_measurements", [])
+    if isinstance(raw_measurements, list):
+        for measurement in raw_measurements:
+            if not isinstance(measurement, dict):
+                continue
+            metric = _metric_for_signal_name(str(measurement.get("name", "")))
+            count = measurement.get("count")
+            if (
+                metric is None
+                or isinstance(count, bool)
+                or not isinstance(count, (int, float))
+            ):
+                continue
+            result[metric] = max(result.get(metric, 0.0), float(count))
+
     raw_signals = detail.get("complexity_signals", [])
     if not isinstance(raw_signals, list):
         return result

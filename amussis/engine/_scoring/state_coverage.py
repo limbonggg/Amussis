@@ -26,7 +26,7 @@ def _active_scan_coverage(state: StateModel) -> ScanCoverageRecord:
     latest history row, then the single entry of a one-language state.
     """
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
-    if not isinstance(scan_coverage, dict) or not scan_coverage:
+    if not scan_coverage:
         return {}
 
     latest_name: str | None = None
@@ -116,9 +116,6 @@ def apply_scan_coverage_to_dimension_scores(
 ) -> None:
     coverage_payload = _active_scan_coverage(state)
     detectors_payload = coerce_mapping(coverage_payload.get("detectors"))
-    if not isinstance(detectors_payload, dict):
-        state["score_confidence"] = _full_score_confidence_payload()
-        return
 
     reduced_detectors = _collect_reduced_detectors(detectors_payload)
 
@@ -132,8 +129,6 @@ def apply_scan_coverage_to_dimension_scores(
         if not isinstance(dim_data, dict):
             continue
         detectors = coerce_mapping(dim_data.get("detectors"))
-        if not isinstance(detectors, dict):
-            continue
 
         impacts: list[dict[str, object]] = []
         for detector_name, detector_meta in detectors.items():
