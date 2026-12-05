@@ -8,7 +8,6 @@ import pytest
 
 from amussis.app.commands.autofix.fixer_selection import (
     _COMMAND_POST_FIX,
-    load_fixer,
     resolve_fixer_config,
 )
 from amussis.base.exception_sets import CommandError
@@ -135,9 +134,3 @@ def test_load_fixer_exits_when_fixer_name_unknown():
         assert exc_info.value.exit_code == 2
 
 
-def test_load_fixer_compat_alias_still_resolves() -> None:
-    fc = _make_fixer("unused")
-    lang = _make_lang(fixers={"unused": fc})
-    args = _FakeArgs()
-    with patch("amussis.app.commands.autofix.fixer_selection.resolve_lang", return_value=lang):
-        assert load_fixer(args, "unused") == (lang, fc)

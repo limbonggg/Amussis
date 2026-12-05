@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -578,7 +579,7 @@ def sync_plan_after_import(
         return outcome
     except PLAN_LOAD_EXCEPTIONS as exc:
         message = f"skipped plan sync after review import ({exc})"
-        print(colorize(f"  Plan sync degraded: {message}.", "yellow"))
+        print(colorize(f"  Plan sync degraded: {message}.", "yellow"), file=sys.stderr)
         return PlanImportSyncOutcome(status="degraded", message=message)
 
 

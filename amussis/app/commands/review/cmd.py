@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.state import (
     refuse_target_outside_state_root,
     require_scan_metrics,
 )
-from amussis.base.exception_sets import EXIT_FAILURE, EXIT_USAGE, CommandError
+from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.intelligence.review.runtime.paths import (
     runtime_project_root as _runtime_project_root,
@@ -80,9 +80,7 @@ def _enable_live_review_output() -> None:
 def _require_lang(lang) -> None:
     if lang:
         return
-    raise CommandError(
-        "Could not detect language. Use --lang.", exit_code=EXIT_USAGE
-    )
+    raise UsageError("Could not detect language. Use --lang.")
 
 def _run_followup_scan_after_import(*, lang, state_file, scan_path: str) -> None:
     """Re-enter scan after a successful plain ``--import``.
@@ -120,10 +118,9 @@ def _validate_mode_selection(
     mode_flags: list[bool],
 ) -> None:
     if sum(1 for enabled in mode_flags if enabled) > 1:
-        raise CommandError(
-            "Error: choose one review mode per command "
-            "(--merge | --import | --validate-import).",
-            exit_code=EXIT_USAGE,
+        raise UsageError(
+            "choose one review mode per command "
+            "(--merge | --import | --validate-import)."
         )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
@@ -134,12 +131,11 @@ def _validate_mode_selection(
         if opts.validate_import_file:
             explicit_modes.append("--validate-import")
         modes = ", ".join(explicit_modes)
-        raise CommandError(
-            f"Error: --prepare cannot be combined with {modes}. --prepare is "
+        raise UsageError(
+            f"--prepare cannot be combined with {modes}. --prepare is "
             "the default review flow spelled out loud, not a step that feeds "
             "another mode -- run `amussis review` (or `--prepare`) alone to "
-            "prepare, then choose one mode per command.",
-            exit_code=EXIT_USAGE,
+            "prepare, then choose one mode per command."
         )
 
 def _is_default_prepare_mode(opts: ReviewOptions, mode_flags: list[bool]) -> bool:

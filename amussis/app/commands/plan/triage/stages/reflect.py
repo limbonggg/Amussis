@@ -361,11 +361,11 @@ def cmd_stage_reflect(
     args: argparse.Namespace,
     *,
     services: TriageServices | None = None,
-) -> bool:
+) -> None:
     """Public entrypoint for reflect stage recording."""
     resolved_services = services or default_triage_services()
     with plan_lock_scope(resolved_services):
-        return _cmd_stage_reflect(args, services=resolved_services)
+        _cmd_stage_reflect(args, services=resolved_services)
 
 
 __all__ = ["_cmd_stage_reflect", "cmd_stage_reflect"]

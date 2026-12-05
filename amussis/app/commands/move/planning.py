@@ -16,17 +16,6 @@ ReplacementList = list[Replacement]
 ReplacementMap = dict[str, ReplacementList]
 
 
-def dedup_replacements(replacements: ReplacementList) -> ReplacementList:
-    """Deduplicate replacement tuples while preserving order."""
-    seen: set[Replacement] = set()
-    result: ReplacementList = []
-    for pair in replacements:
-        if pair not in seen:
-            seen.add(pair)
-            result.append(pair)
-    return result
-
-
 def resolve_dest(source: str, dest_raw: str, resolve_path_fn) -> str:
     """Resolve destination path, keeping source filename if dest is a directory."""
     dest_path = Path(dest_raw)
@@ -200,7 +189,6 @@ __all__ = [
     "build_internal_directory_changes",
     "collect_source_files",
     "compute_replacements",
-    "dedup_replacements",
     "resolve_dest",
     "summarize_directory_plan",
 ]

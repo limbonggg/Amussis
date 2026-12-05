@@ -180,7 +180,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
             raise PlanGateBlockedError(
                 "Protected review holds are unreadable; nothing was "
                 f"reopened. {protection_refusal_detail(exc.detail)}"
-            )
+            ) from exc
         clear_protected_triage_artifacts(plan_map, state_map)
         purge_uncommitted_ids(plan_map, reopened)
 

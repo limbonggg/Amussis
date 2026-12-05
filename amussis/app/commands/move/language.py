@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 
@@ -25,9 +24,32 @@ def _build_ext_to_lang_map() -> dict[str, str]:
     return ext_map
 
 
-@lru_cache(maxsize=1)
-def _ext_to_lang_map() -> dict[str, str]:
-    return _build_ext_to_lang_map()
+class _ExtToLangMapCache:
+    """Extension→language map that follows the live language registry.
+
+    ``lru_cache(maxsize=1)`` froze the map at first use, so a language
+    registered later stayed invisible for the rest of the process. The key is
+    the registered language set, so a new registration rebuilds the map; the
+    explicit ``cache_clear`` remains for tests that reset the registry.
+    """
+
+    def __init__(self) -> None:
+        self._langs: tuple[str, ...] | None = None
+        self._map: dict[str, str] = {}
+
+    def __call__(self) -> dict[str, str]:
+        langs = tuple(lang_mod.available_langs())
+        if langs != self._langs:
+            self._map = _build_ext_to_lang_map()
+            self._langs = langs
+        return self._map
+
+    def cache_clear(self) -> None:
+        self._langs = None
+        self._map = {}
+
+
+_ext_to_lang_map = _ExtToLangMapCache()
 
 
 def detect_lang_from_ext(source: str) -> str | None:

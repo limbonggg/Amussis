@@ -48,6 +48,10 @@ def do_prepare(
         )
     except ValueError as exc:
         msg = str(exc).strip()
+        if msg and not msg.startswith("no files found at path"):
+            # A malformed packet or context is a tool/config failure, not a
+            # wrong scan path; the --path remedy below would misdirect the fix.
+            raise CommandError(msg, exit_code=1) from exc
         if not msg:
             msg = f"no files found at path '{context.path}'. Nothing to review."
         scan_path = state.get("scan_path") if isinstance(state, dict) else None
@@ -156,7 +160,7 @@ def _invalid_dimension_notices(data: dict) -> list[str]:
     (``prepare_batches_builders``). What the coverage gate then does depends
     on the name: if the language scores it (a default dimension whose rubric
     is missing), the gate demands its assessment; if it does not, the gate
-    excludes it and says so (``batch/execution_results.py``). The message
+    excludes it and says so. The message
     therefore cannot claim one outcome for every name.
     """
     raw = data.get("invalid_dimensions")

@@ -19,6 +19,9 @@ from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
     validate_attestation,
 )
+from amussis.app.commands.helpers.operator_config import (
+    translate_operator_config_error,
+)
 from amussis.app.commands.helpers.state_persistence import save_config_or_exit
 from amussis.base import config as config_mod
 from amussis.base.config.zone_scope import (
@@ -231,7 +234,8 @@ def _mutate_zone_overrides(transform: Callable[[Any], dict]) -> None:
         document["zone_overrides"] = transform(document.get("zone_overrides"))
 
     try:
-        config_mod.mutate_operator_config(_apply)
+        with translate_operator_config_error():
+            config_mod.mutate_operator_config(_apply)
     except ZoneOverrideFormatError as exc:
         raise UsageError(
             "Refusing to change zone overrides: the operator config at "
@@ -239,8 +243,6 @@ def _mutate_zone_overrides(transform: Callable[[Any], dict]) -> None:
             f"'zone_overrides' envelope ({exc}). Repair the file by hand, "
             "then rerun; rewriting it would discard operator data."
         ) from exc
-    except config_mod.OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 
@@ -277,7 +279,5 @@ def _require_operator_scope_target() -> None:
     predicate and its message live in ``base/config/operator.py`` so this
     pre-flight refusal and the write-side refusal cannot drift.
     """
-    try:
+    with translate_operator_config_error():
         config_mod.require_out_of_tree_operator_config()
-    except config_mod.OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc

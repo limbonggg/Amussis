@@ -36,9 +36,4 @@ def resolve_fixer_config(args, fixer_name: str) -> tuple[LangConfig, FixerConfig
     return lang, fixer_config
 
 
-def load_fixer(args, fixer_name: str) -> tuple[LangConfig, FixerConfig]:
-    """Compatibility alias for older call sites."""
-    return resolve_fixer_config(args, fixer_name)
-
-
-__all__ = ["_COMMAND_POST_FIX", "load_fixer", "resolve_fixer_config"]
+__all__ = ["_COMMAND_POST_FIX", "resolve_fixer_config"]

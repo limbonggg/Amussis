@@ -13,7 +13,8 @@ from amussis.app.commands.move.language import (
     resolve_lang_for_file_move,
     resolve_move_verify_hint,
 )
-from amussis.app.commands.move.planning import dedup_replacements, resolve_dest
+from amussis.app.commands.move.planning import resolve_dest
+from amussis.languages._framework.base.move_helpers import dedup_replacements
 from amussis.base.exception_sets import CommandError
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.file_paths import safe_write_text as safe_write

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from typing import NamedTuple
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
@@ -12,30 +11,12 @@ from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
 from amussis.state_io import mutate_state
 from amussis.state_io import StateModel, utc_now
-from amussis.state_score_snapshot import (
-    get_objective_score,
-    get_overall_score,
-    get_strict_score,
-    get_verified_strict_score,
-)
+from amussis.state_score_snapshot import score_snapshot
 from amussis.engine.work_queue import list_open_review_issues
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.intelligence.review.merge_decision import ReviewIssueStatePayload
 import amussis.intelligence.review.merge_decision as merge_decision
 
-class _ScoreSnapshot(NamedTuple):
-    overall: float | None
-    objective: float | None
-    strict: float | None
-    verified: float | None
-
-def _score_snapshot(state: StateModel) -> _ScoreSnapshot:
-    return _ScoreSnapshot(
-        overall=get_overall_score(state),
-        objective=get_objective_score(state),
-        strict=get_strict_score(state),
-        verified=get_verified_strict_score(state),
-    )
 
 def _apply_merge_groups(
     merge_groups: list[list[ReviewIssueStatePayload]],
@@ -138,7 +119,7 @@ def do_merge(args: argparse.Namespace) -> None:
         return
 
     dry_run = bool(getattr(args, "dry_run", False))
-    prev = _score_snapshot(state)
+    prev = score_snapshot(state)
     timestamp = utc_now()
 
     if dry_run:

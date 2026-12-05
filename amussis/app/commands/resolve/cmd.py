@@ -163,7 +163,7 @@ def _refuse_protected_targets(
         raise PlanGateBlockedError(
             "Protected review holds are unreadable; nothing was resolved. "
             f"{protection_refusal_detail(exc.detail)}"
-        )
+        ) from exc
     if not protected:
         return
     protected_targets = sorted(

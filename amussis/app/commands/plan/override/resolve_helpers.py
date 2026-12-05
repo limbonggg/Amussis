@@ -142,11 +142,6 @@ def split_synthetic_patterns(
     return synthetic, remaining
 
 
-def resolve_synthetic_ids(patterns: list[str]) -> tuple[list[str], list[str]]:
-    """Compatibility alias for older call sites."""
-    return split_synthetic_patterns(patterns)
-
-
 def blocked_triage_stages(plan: dict) -> dict[str, list[str]]:
     """Return triage stages that are blocked by unmet dependencies."""
     order_set = set(coerce_sequence(plan.get("queue_order")))
@@ -180,6 +175,5 @@ __all__ = [
     "check_cluster_guard",
     "preflight_real_patterns",
     "refuse_protected_resolution",
-    "resolve_synthetic_ids",
     "split_synthetic_patterns",
 ]

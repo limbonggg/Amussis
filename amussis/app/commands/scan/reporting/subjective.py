@@ -126,10 +126,8 @@ def subjective_rerun_command(
     items: list[dict],
     *,
     max_items: int = 5,
-    refresh: bool = True,
     has_prior_review: bool | None = None,
 ) -> str:
-    _ = refresh
     if any(
         _may_have_open_review_issues(entry)
         for entry in items[:max_items]

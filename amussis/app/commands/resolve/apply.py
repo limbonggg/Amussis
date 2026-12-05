@@ -155,7 +155,7 @@ def _resolve_all_patterns(
         raise PlanGateBlockedError(
             "Protected review holds are unreadable; nothing was resolved. "
             f"{protection_refusal_detail(exc.detail)}"
-        )
+        ) from exc
     status_filter = (
         "all"
         if args.status == "open"

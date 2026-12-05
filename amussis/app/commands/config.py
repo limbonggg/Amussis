@@ -15,6 +15,9 @@ from amussis.app.commands.helpers.attestation import (
     validate_attestation,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.operator_config import (
+    translate_operator_config_error,
+)
 from amussis.app.commands.helpers.state_persistence import (
     save_config_or_exit,
 )
@@ -32,7 +35,6 @@ from amussis.base.config import (
 from amussis.base.config.operator import (
     MIGRATION_REFUSED_REMEDIES,
     OPERATOR_CONFIG_ENV,
-    OperatorConfigInTreeError,
     operator_config_in_project,
 )
 from amussis.base.config.trust import TRUST_ALL_ENV
@@ -430,9 +432,8 @@ def _config_set_lever(
         set_config_value(current, gate.key, value)
 
     try:
-        mutate_operator_config(_apply_lever)
-    except OperatorConfigInTreeError as e:
-        raise UsageError(f"could not write operator config: {e}") from e
+        with translate_operator_config_error():
+            mutate_operator_config(_apply_lever)
     except OSError as e:
         raise CommandError(f"could not save operator config: {e}") from e
 
@@ -470,10 +471,16 @@ def _config_unset(args: argparse.Namespace):
         def _pop(current: dict) -> None:
             current.pop(key, None)
 
+        if key == "target_strict_score":
+            # Mark and persist the stale disclosure before the lever moves:
+            # a failed pop must not leave the pass mark changed with no marker.
+            runtime = command_runtime(args)
+            runtime.config["needs_rescan"] = True
+            save_config_or_exit(runtime.config)
+
         try:
-            mutate_operator_config(_pop)
-        except OperatorConfigInTreeError as e:
-            raise UsageError(f"could not write operator config: {e}") from e
+            with translate_operator_config_error():
+                mutate_operator_config(_pop)
         except OSError as e:
             raise CommandError(f"could not save operator config: {e}") from e
         print(

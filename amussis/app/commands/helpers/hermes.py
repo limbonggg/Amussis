@@ -15,7 +15,12 @@ logger = logging.getLogger(__name__)
 
 NON_POSTFLIGHT_PHASES = frozenset({"execute", "scan"})
 
-_HERMES_PORT_FILE = _os.path.expanduser("~/.hermes/control_api.port")
+_HERMES_PORT_DEFAULT = 47823
+
+
+def _hermes_port_file() -> str:
+    """Resolve the Hermes port file for the current HOME, not import-time HOME."""
+    return _os.path.expanduser("~/.hermes/control_api.port")
 
 
 def hermes_available() -> bool:
@@ -29,10 +34,10 @@ def hermes_available() -> bool:
 
 def _hermes_port() -> int:
     try:
-        with open(_HERMES_PORT_FILE) as f:
+        with open(_hermes_port_file()) as f:
             return int(f.read().strip())
     except (OSError, ValueError):
-        return 47823
+        return _HERMES_PORT_DEFAULT
 
 
 def _hermes_request(

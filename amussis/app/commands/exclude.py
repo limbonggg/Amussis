@@ -19,13 +19,15 @@ from amussis.app.commands.helpers.attestation import (
     validate_attestation,
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.operator_config import (
+    translate_operator_config_error,
+)
 from amussis.app.commands.helpers.state_persistence import (
     save_config_or_exit,
 )
 from amussis.base import config as config_mod
 from amussis.base.config.operator import (
     OPERATOR_CONFIG_ENV,
-    OperatorConfigInTreeError,
     operator_config_in_project,
 )
 from amussis.base.discovery.file_paths import matches_exclusion
@@ -106,9 +108,8 @@ def cmd_exclude(args: argparse.Namespace) -> None:
         current["exclude"] = patterns
 
     try:
-        config_mod.mutate_operator_config(_add_pattern)
-    except OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
+        with translate_operator_config_error():
+            config_mod.mutate_operator_config(_add_pattern)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

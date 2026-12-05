@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from amussis import state as state_mod
+from amussis.app.commands.helpers.attestation import validate_attestation
 from amussis.app.commands.helpers.queue_progress import (
     ScoreDisplayMode,
     get_plan_start_strict,
@@ -65,7 +66,7 @@ def scan_queue_preflight(args: object) -> None:
     """Warn and gate scan when queue has unfinished items."""
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
-        if "i understand" not in attest.lower():
+        if not validate_attestation(attest, required_phrases=("i understand",)):
             raise UsageError(
                 '--force-rescan requires --attest "I understand this is not '
                 "the intended workflow and I am intentionally skipping queue "

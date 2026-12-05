@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.output.terminal import format_score_delta, safe_display
@@ -265,11 +265,23 @@ def _detector_progress_bar(*, pct: float, open_count: int, bar_len: int, coloriz
     )
 
 
+class DimensionDelta(NamedTuple):
+    """One rendered "Moved" row; names replace positional indices."""
+
+    name: str
+    old: float
+    new: float
+    delta: float
+    old_strict: float
+    new_strict: float
+    strict_delta: float
+
+
 def _dimension_delta_entry(
     name: str,
     previous: dict[str, Any],
     current: dict[str, Any],
-) -> tuple[str, float, float, float, float, float, float] | None:
+) -> DimensionDelta | None:
     """One "Moved" row, or ``None`` when the dimension did not move.
 
     ``previous`` comes from the *persisted* pre-scan state, so either side can
@@ -304,7 +316,7 @@ def _dimension_delta_entry(
     strict_delta = display_delta(new_strict_raw, old_strict_raw)
     if delta == 0.0 and strict_delta == 0.0:
         return None
-    return (
+    return DimensionDelta(
         name,
         old_score,
         new_score,
@@ -319,17 +331,17 @@ def _format_strict_delta(
     *,
     old_strict: float,
     new_strict: float,
+    delta: float,
     colorize_fn,
 ) -> str:
     """The strict tail of a "Moved" row, empty when the channel did not move.
 
-    One formatter is both the gate and the string: the delta it prints is
-    derived from the same two endpoints it sits between, so the label can
-    never announce a change the numbers deny.
+    The delta is the one computed with the row's displayed endpoints, so the
+    label and the row cannot derive the same change from different sources.
     """
-    delta_str, _color = format_score_delta(new_strict, old_strict)
-    if not delta_str:
+    if delta == 0.0:
         return ""
+    delta_str = f" ({'+' if delta > 0 else ''}{delta:.1f})"
     return colorize_fn(
         f"  strict: {old_strict:.1f}→{new_strict:.1f}%{delta_str}",
         "dim",
@@ -410,17 +422,19 @@ def show_dimension_deltas(
 
     print(colorize_fn("  Moved:", "dim"))
 
-    for name, old, new, _delta, old_s, new_s, _s_delta in sorted(
-        moved, key=lambda item: item[3]
-    ):
-        delta_str, color = format_score_delta(new, old)
+    for entry in sorted(moved, key=lambda item: item.delta):
+        delta_str, color = format_score_delta(entry.new, entry.old)
         strict_str = _format_strict_delta(
-            old_strict=old_s,
-            new_strict=new_s,
+            old_strict=entry.old_strict,
+            new_strict=entry.new_strict,
+            delta=entry.strict_delta,
             colorize_fn=colorize_fn,
         )
         print(
-            colorize_fn(f"    {name:<22} {old:.1f}% → {new:.1f}%{delta_str}", color)
+            colorize_fn(
+                f"    {entry.name:<22} {entry.old:.1f}% → {entry.new:.1f}%{delta_str}",
+                color,
+            )
             + strict_str
         )
     print()

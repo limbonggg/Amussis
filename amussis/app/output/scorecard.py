@@ -26,7 +26,6 @@ from amussis.app.output.scorecard_parts.theme import (
     SCALE,
     fmt_score,
     load_font,
-    scale,
     score_color,
 )
 from amussis.base.discovery.file_paths import atomic_write_bytes

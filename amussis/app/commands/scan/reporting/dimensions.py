@@ -30,9 +30,9 @@ import amussis.intelligence.narrative._constants as narrative_constants_mod
 from . import presentation as presentation_mod
 
 
-def show_detector_progress(state: dict):
+def show_detector_progress(state: dict) -> None:
     """Show per-detector progress bars — the heartbeat of a scan."""
-    return presentation_mod.show_detector_progress(
+    presentation_mod.show_detector_progress(
         state,
         state_mod=state_mod,
         narrative_mod=narrative_constants_mod,
@@ -206,7 +206,7 @@ def _stale_subjective_followup(stale_keys: list[str], *, has_open: bool) -> str:
 
 def show_score_model_breakdown(state: dict, *, dim_scores: dict | None = None) -> None:
     """Show score recipe and weighted drags so users can see what drives the north star."""
-    return presentation_mod.show_score_model_breakdown(
+    presentation_mod.show_score_model_breakdown(
         state,
         scoring_mod=scoring_mod,
         colorize_fn=colorize,
@@ -214,9 +214,9 @@ def show_score_model_breakdown(state: dict, *, dim_scores: dict | None = None) -
     )
 
 
-def show_dimension_deltas(prev: dict, current: dict):
+def show_dimension_deltas(prev: dict, current: dict) -> None:
     """Show which dimensions changed between scans (health and strict)."""
-    return presentation_mod.show_dimension_deltas(
+    presentation_mod.show_dimension_deltas(
         prev,
         current,
         scoring_mod=scoring_mod,
@@ -224,9 +224,9 @@ def show_dimension_deltas(prev: dict, current: dict):
     )
 
 
-def show_low_dimension_hints(dim_scores: dict):
+def show_low_dimension_hints(dim_scores: dict) -> None:
     """Show actionable hints for dimensions below 50%."""
-    return presentation_mod.show_low_dimension_hints(
+    presentation_mod.show_low_dimension_hints(
         dim_scores,
         scoring_mod=scoring_mod,
         colorize_fn=colorize,
@@ -240,7 +240,7 @@ def show_subjective_paths_section(
     threshold: float = DEFAULT_TARGET_STRICT_SCORE,
 ) -> None:
     """Show explicit subjective-score improvement paths (coverage vs quality)."""
-    return show_subjective_paths(
+    show_subjective_paths(
         state,
         dim_scores,
         colorize_fn=colorize,

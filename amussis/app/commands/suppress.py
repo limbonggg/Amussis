@@ -16,6 +16,9 @@ from amussis.app.commands.helpers.attestation import (
     validate_attestation,
 )
 from amussis.app.commands.helpers.lang import resolve_lang
+from amussis.app.commands.helpers.operator_config import (
+    translate_operator_config_error,
+)
 from amussis.app.commands.helpers.state_persistence import (
     mutate_state_or_exit,
     save_config_or_exit,
@@ -58,10 +61,8 @@ def cmd_suppress(args: argparse.Namespace) -> None:
     state_file = runtime.state_path
     state = runtime.state
 
-    try:
+    with translate_operator_config_error():
         config_mod.require_out_of_tree_operator_config()
-    except config_mod.OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
 
     fingerprints = [
         issue_suppression_fingerprint(issue)
@@ -121,9 +122,8 @@ def cmd_suppress(args: argparse.Namespace) -> None:
             )
 
     try:
-        config_mod.mutate_operator_config(_apply_ignore)
-    except config_mod.OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
+        with translate_operator_config_error():
+            config_mod.mutate_operator_config(_apply_ignore)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

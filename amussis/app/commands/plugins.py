@@ -12,10 +12,10 @@ import argparse
 import logging
 from pathlib import Path
 
-from amussis.base.config.operator import (
-    OperatorConfigInTreeError,
-    operator_config_path,
+from amussis.app.commands.helpers.operator_config import (
+    translate_operator_config_error,
 )
+from amussis.base.config.operator import operator_config_path
 from amussis.base.config.trust import (
     TRUST_ALL_ENV,
     describe_trusted_plugins,
@@ -25,7 +25,7 @@ from amussis.base.config.trust import (
     untrust_plugin_path,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import EXIT_USAGE, CommandError, UsageError
+from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
 
 logger = logging.getLogger(__name__)
@@ -112,11 +112,10 @@ def _plugins_trust(args: argparse.Namespace) -> None:
     """Pin a plugin file, or every plugin in a directory, by sha256."""
     raw = getattr(args, "path", None) or _default_plugins_dir()
     try:
-        pinned = trust_plugin_path(raw)
+        with translate_operator_config_error():
+            pinned = trust_plugin_path(raw)
     except ValueError as exc:
         raise CommandError(str(exc), exit_code=EXIT_USAGE) from exc
-    except OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 
@@ -136,9 +135,8 @@ def _plugins_untrust(args: argparse.Namespace) -> None:
     """Remove pinned approvals for a file, or for every file in a directory."""
     raw = getattr(args, "path", None) or _default_plugins_dir()
     try:
-        removed = untrust_plugin_path(raw)
-    except OperatorConfigInTreeError as exc:
-        raise UsageError(f"could not write operator config: {exc}") from exc
+        with translate_operator_config_error():
+            removed = untrust_plugin_path(raw)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
     target = Path(raw).expanduser().resolve()

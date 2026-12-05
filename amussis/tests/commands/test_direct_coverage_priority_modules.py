@@ -14,7 +14,7 @@ import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
-import amussis.app.commands.helpers.display as display_mod
+import amussis.app.commands.helpers.issue_id_display as display_mod
 import amussis.app.commands.next as next_pkg
 import amussis.app.commands.status as status_pkg
 import amussis.intelligence.review.importing.parse as review_import_parse_mod

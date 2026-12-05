@@ -233,6 +233,7 @@ def _apply_import_mutation(
     override_attest: str | None,
     import_file,
     allow_partial: bool,
+    config: dict | None = None,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
 
@@ -251,6 +252,8 @@ def _apply_import_mutation(
         state,
         lang_name,
         preserve_open_issue_ids=preserve_open_issue_ids,
+        ignore=list((config or {}).get("ignore", []) or []),
+        ignore_metadata=dict((config or {}).get("ignore_metadata", {}) or {}),
     )
     provisional_count = _apply_assessment_policy(
         working_state=state,
@@ -359,13 +362,12 @@ def _guard_pending_import_scores_match(
     expected_file = ""
     if pending_meta is not None:
         expected_file = pending_meta.import_file.strip()
-    raise CommandError(
+    raise PlanGateBlockedError(
         "Refusing durable score import: the pending "
         "`workflow::import-scores` task is bound to a different review batch.\n"
         f"  - {reason}\n"
         + (f"Expected queued import file: {expected_file}\n" if expected_file else "")
-        + "Use the exact file shown by `amussis next`, or clear the stale workflow item first.",
-        exit_code=1,
+        + "Use the exact file shown by `amussis next`, or clear the stale workflow item first."
     )
 
 
@@ -511,6 +513,7 @@ def do_import(
             override_attest=override_attest,
             import_file=import_file,
             allow_partial=resolved_import_config.allow_partial,
+            config=resolved_import_config.config,
         )
 
     label = "Holistic review"

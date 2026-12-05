@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import logging
 from types import ModuleType
 
@@ -18,6 +19,8 @@ def load_score_update_module() -> ModuleType:
 
 def load_optional_scorecard_module() -> ModuleType | None:
     """Load the optional scorecard module when PIL-backed output is available."""
+    if importlib.util.find_spec("PIL") is None:
+        return None
     try:
         return importlib.import_module("amussis.app.output.scorecard")
     except ImportError:

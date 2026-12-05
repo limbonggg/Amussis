@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import sys
 
-from amussis.app.commands.helpers.query import load_query_result
 from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize, format_name_list, safe_display

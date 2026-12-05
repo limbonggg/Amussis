@@ -51,7 +51,8 @@ def run_followup_scan(
                 "  Follow-up scan deferred until queued work is complete. "
                 "Continue with `amussis next`.",
                 "dim",
-            )
+            ),
+            file=sys.stderr,
         )
         return 0
 
@@ -67,7 +68,7 @@ def run_followup_scan(
     ]
     if state_file is not None:
         scan_cmd.extend(["--state", str(Path(state_file).resolve())])
-    print(deps.colorize_fn("\n  Running follow-up scan...", "bold"))
+    print(deps.colorize_fn("\n  Running follow-up scan...", "bold"), file=sys.stderr)
     try:
         result = deps.subprocess_run(
             scan_cmd,
