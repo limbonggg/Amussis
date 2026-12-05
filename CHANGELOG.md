@@ -63,7 +63,6 @@ subjective quality, then works through a persistent, prioritized fix queue.
   had zero production importers after the LLM-runner removal, is
   deleted along with its four test files; `review --prepare` and the
   import door are the sole batch paths.
-]
 
 ### Fixed
 
