@@ -19,7 +19,7 @@ from amussis.engine.scorecard.projection import all_subjective_entries
 def open_review_ids(state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return IDs of open review/concerns issues from state.
 
-    With the unified pipeline, ``is_triage_finding`` now includes mechanical
+    With the unified pipeline, ``is_defect_work_item`` now includes mechanical
     defects. For staleness/snapshot purposes we still track only review-type
     issues; mechanical findings never make triage stale — they are carried by
     the objective backlog, not by re-running triage.

@@ -26,7 +26,7 @@ from amussis.engine.plan_triage import (
     protection_refusal_detail,
     require_protected_review_issue_ids,
 )
-from amussis.state_ops import is_review_finding
+from amussis.state_ops import is_review_defect_work_item
 from amussis.state_ops import resolve_issues
 from amussis.engine.work_queue import update_investigation
 from amussis.engine.plan_ops import (
@@ -128,7 +128,7 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
         for fid in fresh_ids:
             annotate_issue(plan_map, fid, text)
             item = work_items.get(fid)
-            if text and isinstance(item, dict) and is_review_finding(item):
+            if text and isinstance(item, dict) and is_review_defect_work_item(item):
                 update_investigation(state_map, fid, text)
         append_log_entry(plan_map, "note", issue_ids=fresh_ids, actor="user", note=text)
         return fresh_ids

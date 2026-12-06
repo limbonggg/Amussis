@@ -17,7 +17,7 @@ from amussis.engine._state.filtering import (
 )
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
-    is_import_only_issue,
+    is_import_only_work_item,
 )
 from amussis.engine.contracts.zones import should_skip_issue
 
@@ -105,7 +105,7 @@ def find_suspect_detectors(
     suspect: set[str] = {
         coerce_text(issue.get("detector")) or "unknown"
         for issue in existing.values()
-        if isinstance(issue, dict) and is_import_only_issue(issue)
+        if isinstance(issue, dict) and is_import_only_work_item(issue)
     }
 
     if ran_detectors is not None:
@@ -467,7 +467,7 @@ def verify_disappeared(
         # import door, and a scan-time exclusion must not auto-resolve
         # user-held review work. They fall through to the deletion probe (a
         # scan merge still resolves a gone file) and the suspect guard.
-        open_mechanical = previous_status == Status.OPEN and not is_import_only_issue(previous)
+        open_mechanical = previous_status == Status.OPEN and not is_import_only_work_item(previous)
         excluded = exclusions.matches(previous_file) if open_mechanical else None
         if open_mechanical and excluded:
             attested = attested_exclusions.matches(previous_file)
@@ -501,7 +501,7 @@ def verify_disappeared(
         if (
             previous_status == Status.OPEN
             and project_root
-            and not (import_merge and is_import_only_issue(previous))
+            and not (import_merge and is_import_only_work_item(previous))
         ):
             early_file_path = previous_file
             if (

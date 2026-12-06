@@ -17,7 +17,7 @@ from amussis.app.commands.helpers.rendering import (
 from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_ops import is_review_finding
+from amussis.state_ops import is_review_defect_work_item
 from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
 )
@@ -52,7 +52,7 @@ def is_auto_fix_command(command: str | None) -> bool:
 
 def effort_tag(item: dict) -> str:
     """Return a short effort/type tag for a queue item."""
-    if is_review_finding(item):
+    if is_review_defect_work_item(item):
         return "[review]"
     if is_auto_fix_item(item):
         return "[auto]"

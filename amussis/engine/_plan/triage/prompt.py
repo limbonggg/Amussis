@@ -38,7 +38,7 @@ from amussis.engine._plan.schema import (
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
-from amussis.engine._state.issue_semantics import is_triage_finding
+from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
 
@@ -141,7 +141,7 @@ def _split_open_issue_buckets(
             open_review[issue_id] = issue
         elif kind == "mechanical_defect":
             open_mechanical[issue_id] = issue
-        elif is_triage_finding(issue):
+        elif is_defect_work_item(issue):
             from amussis.engine._state.issue_semantics import is_review_work_item
             if is_review_work_item(issue):
                 open_review[issue_id] = issue

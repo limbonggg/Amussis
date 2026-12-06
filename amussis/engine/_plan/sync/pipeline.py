@@ -45,7 +45,7 @@ from amussis.engine._plan.sync.workflow import (
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine._state.issue_semantics import is_assessment_request
-from amussis.engine._state.issue_semantics import is_triage_finding
+from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine.work_queue import (
     build_issue_items,
     build_subjective_items,
@@ -242,7 +242,7 @@ def _resolve_reconcile_display_phase(
             forced_ids=live_planned_queue_ids(plan),
         )
         ready_blockers = review_blockers(
-            (item for item in items if is_triage_finding(item)),
+            (item for item in items if is_defect_work_item(item)),
             blocking_dims=scored_dimensions(state),
         )
 

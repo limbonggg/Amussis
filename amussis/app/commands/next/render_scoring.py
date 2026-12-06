@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_percent
 from amussis.base.output.terminal import format_count_cell, format_percent_cell
-from amussis.state_ops import is_review_finding
+from amussis.state_ops import is_review_defect_work_item
 
 
 def _normalized_dimension_key(value: str | None) -> str:
@@ -179,7 +179,7 @@ def render_score_impact(
             get_dimension_for_detector_fn=get_dimension_for_detector_fn,
         )
         return
-    if is_review_finding(item) and dim_scores:
+    if is_review_defect_work_item(item) and dim_scores:
         render_review_dimension_drag(
             item,
             dim_scores,
@@ -219,7 +219,7 @@ def render_item_explain(
                 f"Dimension: {dimension.name} at {ds_score} "
                 f"({ds_failing} open issues)"
             )
-    if is_review_finding(item) and dim_scores:
+    if is_review_defect_work_item(item) and dim_scores:
         entry = _review_dimension_score_entry(item, dim_scores)
         if entry is not None:
             ds_name, ds_data = entry

@@ -13,7 +13,7 @@ from amussis.engine._plan.cluster_semantics import ACTION_TYPE_AUTO_FIX
 from amussis.engine._plan.constants import is_triage_id
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
-    is_review_finding,
+    is_review_defect_work_item,
 )
 from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.types import WorkQueueItem
@@ -41,7 +41,7 @@ def is_subjective_issue(item: WorkQueueItem | dict[str, Any]) -> bool:
 
 
 def is_review_issue(item: WorkQueueItem | dict[str, Any]) -> bool:
-    return is_review_finding(item)
+    return is_review_defect_work_item(item)
 
 
 def is_subjective_queue_item(item: WorkQueueItem | dict[str, Any]) -> bool:

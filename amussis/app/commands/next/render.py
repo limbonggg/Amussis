@@ -21,7 +21,7 @@ from amussis.state_scoring import (
 )
 from amussis.state_ops import (
     is_assessment_request,
-    is_review_finding,
+    is_review_defect_work_item,
 )
 from amussis.engine.work_queue import (
     fixer_matches_issue,
@@ -228,7 +228,7 @@ _KIND_RENDERERS = {
 
 
 def _render_item_type(item: dict) -> None:
-    if is_review_finding(item):
+    if is_review_defect_work_item(item):
         print(colorize("  Type: Design review (requires judgment)", "dim"))
         return
     if is_assessment_request(item):

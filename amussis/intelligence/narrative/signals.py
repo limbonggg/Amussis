@@ -22,7 +22,7 @@ from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._state.issue_semantics import (
     SYNTHETIC_TASK_ORIGIN,
     is_assessment_request,
-    is_review_finding,
+    is_review_defect_work_item,
     is_review_work_item,
     normalized_work_item_origin,
 )
@@ -124,7 +124,7 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
         if detector in STRUCTURAL_MERGE:
             detector = "structural"
         by_detector[detector] = by_detector.get(detector, 0) + 1
-        if is_review_finding(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
+        if is_review_defect_work_item(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
             by_detector["review_holistic"] = by_detector.get("review_holistic", 0) + 1
         if is_assessment_request(issue):
             by_detector["assessment_request"] = by_detector.get("assessment_request", 0) + 1
@@ -134,7 +134,7 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
             for issue in issues.values()
             if issue.get("status") == "open"
             and not issue.get("suppressed")
-            and is_review_finding(issue)
+            and is_review_defect_work_item(issue)
             and not coerce_mapping(issue.get("detail")).get("investigation")
         )
     return by_detector

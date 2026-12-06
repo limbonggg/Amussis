@@ -7,7 +7,7 @@ from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_ops import is_triage_finding
+from amussis.state_ops import is_defect_work_item
 from amussis.state_io import work_items_of
 
 from .render import show_subjective_followup
@@ -106,7 +106,7 @@ def _render_subjective_dimension(
     dim_reviews = [
         issue
         for issue in (work_items_of(state)).values()
-        if is_triage_finding(issue)
+        if is_defect_work_item(issue)
         and issue.get("status") == Status.OPEN
         and lowered
         in str(coerce_mapping(issue.get("detail")).get("dimension", "")).lower().replace(" ", "_")

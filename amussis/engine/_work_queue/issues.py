@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from amussis.base.enums import Status
 from amussis.base.output.issues import issue_weight
-from amussis.engine._state.issue_semantics import is_review_finding
+from amussis.engine._state.issue_semantics import is_review_defect_work_item
 from amussis.engine._work_queue.helpers import detail_dict
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def list_open_review_issues(state: dict) -> list[dict]:
     review = [
         issue
         for issue in issues.values()
-        if issue.get("status") == Status.OPEN and is_review_finding(issue)
+        if issue.get("status") == Status.OPEN and is_review_defect_work_item(issue)
     ]
 
     def _sort_key(issue: dict) -> tuple[float, str]:
@@ -110,7 +110,7 @@ def mark_stale_holistic(state: dict, max_age_days: int = 30) -> list[str]:
     expired: list[str] = []
 
     for issue_id, issue in _state_work_items(state).items():
-        if not is_review_finding(issue):
+        if not is_review_defect_work_item(issue):
             continue
         if issue.get("status") != Status.OPEN:
             continue
