@@ -100,7 +100,7 @@ class RuffSmellsResult:
         return _ruff_smells_coverage(self.report)
 
 
-def detect_with_ruff_smells_status(path: Path) -> RuffSmellsResult:
+def detect_with_ruff_smells_result(path: Path) -> RuffSmellsResult:
     """Run ruff once on the supplemental rules and return entries plus report.
 
     Availability is checked here, and only here. The detector launches the ruff

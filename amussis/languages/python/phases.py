@@ -123,7 +123,7 @@ _UNUSED_REMEDIATION = (
 def _record_unused_refusal(lang: LangRuntimeContract, total_files: int) -> None:
     """Record that no unused linter could answer for a non-empty tree.
 
-    ``detect_unused_checked`` distinguishes "a linter ran and found nothing"
+    ``detect_unused_result`` distinguishes "a linter ran and found nothing"
     from "no linter could run"; the tolerant wrapper dropped that distinction,
     so a default install (neither ruff nor pyflakes) published a fully covered
     clean ``unused`` detector scored against the discovered file count. That
@@ -164,7 +164,7 @@ def phase_unused(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     absence cannot confirm a clean result. A completed run -- clean or with
     findings -- keeps the discovered-file denominator.
     """
-    entries, total_files, refusal = unused_detector_mod.detect_unused_checked(path)
+    entries, total_files, refusal = unused_detector_mod.detect_unused_result(path)
     if refusal is not None:
         _record_unused_refusal(lang, total_files)
         return [], {}

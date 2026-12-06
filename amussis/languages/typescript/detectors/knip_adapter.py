@@ -6,7 +6,7 @@ into the entry dicts expected by detect_dead_exports().
 Knip understands re-exports, barrel files, dynamic imports, and entry points —
 far more accurate than the old grep-based approach.
 
-``detect_with_knip_status`` returns both the entries and *why* nothing ran, so
+``detect_with_knip_result`` returns both the entries and *why* nothing ran, so
 ``detect exports`` can refuse instead of printing "No dead exports found." over
 a tree Knip never actually read. ``[]`` entries with an ``ok`` status is the
 only clean result.
@@ -57,7 +57,7 @@ class KnipRunStatus:
     need different install instructions ("install Node.js" vs "npm install
     --save-dev knip"), which is the whole value of the refusal message. The
     caller-side contract mirrors ``python/detectors/unused.py``'s
-    ``detect_unused_checked``: tolerant ``detect_*`` and a reason string.
+    ``detect_unused_result``: tolerant ``detect_*`` and a reason string.
     """
 
     state: KnipRunState
@@ -326,7 +326,7 @@ def _normalize_path(raw: str, *, cwd: Path, scan_path: Path) -> str:
     return rel(str(p))
 
 
-def detect_with_knip_status(path: Path) -> tuple[list[dict] | None, KnipRunStatus]:
+def detect_with_knip_result(path: Path) -> tuple[list[dict] | None, KnipRunStatus]:
     """Run Knip; return ``(entries, status)``.
 
     ``entries`` is ``None`` when Knip produced no usable report at all, and

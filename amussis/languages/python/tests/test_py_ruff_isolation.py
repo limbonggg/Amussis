@@ -49,7 +49,7 @@ from amussis.languages.python.detectors.bandit_adapter import detect_with_bandit
 from amussis.languages.python.detectors.ruff_smells import detect_with_ruff_smells
 from amussis.languages.python.detectors.unused import (
     detect_unused,
-    detect_unused_checked,
+    detect_unused_result,
 )
 
 _RUFF_AVAILABLE = (
@@ -370,7 +370,7 @@ class TestNonZeroExitIsDetectorFailure:
         monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
         monkeypatch.setattr(unused_mod, "_try_pyflakes", lambda path, category: None)
 
-        entries, _total, reason = detect_unused_checked(tmp_path, "all")
+        entries, _total, reason = detect_unused_result(tmp_path, "all")
 
         assert entries == []
         assert reason is not None
@@ -391,7 +391,7 @@ class TestNonZeroExitIsDetectorFailure:
             unused_mod, "_try_pyflakes", lambda path, category: [dict(entry)]
         )
 
-        entries, _total, reason = detect_unused_checked(tmp_path, "imports")
+        entries, _total, reason = detect_unused_result(tmp_path, "imports")
 
         assert entries == [entry]
         assert reason is None

@@ -7,7 +7,7 @@ from amussis.base.enums import Confidence
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 
 CoverageStatus = Literal["full", "reduced"]
@@ -104,18 +104,33 @@ class FixResult:
     skip_reasons: dict[str, int] = field(default_factory=dict)
 
 
+class Fixer(Protocol):
+    """Callable contract every auto-fixer implements.
+
+    ``path`` is the scan root when the fixer needs it (tool-backed fixers run
+    their external tool there); entry-driven fixers ignore it.
+    """
+
+    def __call__(
+        self,
+        entries: list[dict],
+        *,
+        dry_run: bool,
+        path: Path | None = None,
+    ) -> FixResult: ...
+
+
 @dataclass
 class FixerConfig:
     """Configuration for an auto-fixer."""
 
     label: str
     detect: Callable[[Path], list[dict]]
-    fix: Callable[..., FixResult]
+    fix: Fixer
     detector: str
     verb: str = "Fixed"
     dry_verb: str = "Would fix"
     post_fix: Callable[..., None] | None = None
-    takes_scan_path: bool = False
 
 
 @dataclass
@@ -142,6 +157,7 @@ __all__ = [
     "DetectorEntry",
     "DetectorCoverageRecord",
     "DetectorCoverageStatus",
+    "Fixer",
     "FixerConfig",
     "FixResult",
     "LangSecurityResult",

@@ -12,7 +12,7 @@ from amussis.base.output.fallbacks import warn_best_effort
 from amussis.base.output.terminal import colorize, print_table
 from amussis.languages.typescript.detectors.knip_adapter import (
     KnipRunStatus,
-    detect_with_knip_status,
+    detect_with_knip_result,
 )
 
 class DeadExportsResult(tuple):
@@ -49,31 +49,31 @@ def detect_dead_exports(path: Path) -> DeadExportsResult:
     because the phase log would otherwise read "0 instances → 0 issues" as if
     the tree had been measured (the same warning ``jscpd_adapter`` emits when
     duplication detection is skipped). ``cmd_exports`` uses
-    :func:`detect_dead_exports_checked` to refuse instead.
+    :func:`detect_dead_exports_result` to refuse instead.
 
     The return is a :class:`DeadExportsResult` so the status survives the
     two-tuple unpack every caller and test already uses; see that class.
     """
-    entries, status = detect_with_knip_status(path)
+    entries, status = detect_with_knip_result(path)
     if entries is None:
         warn_best_effort(f"Dead export detection skipped: {status.refusal_reason()}")
         return DeadExportsResult([], 0, status)
     return DeadExportsResult(entries, len(entries), status)
 
-def detect_dead_exports_checked(path: Path) -> tuple[list[dict], int, str | None]:
+def detect_dead_exports_result(path: Path) -> tuple[list[dict], int, str | None]:
     """Return ``(entries, total_exports, reason)``.
 
     ``reason`` is ``None`` whenever Knip actually ran — including when it ran
     and found nothing, because a genuine clean result is not a failure.
     """
-    entries, status = detect_with_knip_status(path)
+    entries, status = detect_with_knip_result(path)
     if entries is None:
         return [], 0, status.refusal_reason()
     return entries, len(entries), None
 
 def cmd_exports(args: argparse.Namespace) -> None:
     print(colorize("Scanning exports via Knip...", "dim"), file=sys.stderr)
-    entries, _, reason = detect_dead_exports_checked(Path(args.path))
+    entries, _, reason = detect_dead_exports_result(Path(args.path))
     if reason is not None:
         raise CommandError(
             f"`detect exports` could not check this tree: {reason}.\n"

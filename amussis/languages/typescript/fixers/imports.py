@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import Path
 
 from amussis.languages._framework.base.types import FixResult
 
@@ -10,7 +11,9 @@ from .fixer_io import apply_fixer
 from .import_rewrite import process_unused_import_lines
 
 
-def fix_unused_imports(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_unused_imports(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Remove unused imports from source files."""
     import_entries = [entry for entry in entries if entry.get("category") == "imports"]
 

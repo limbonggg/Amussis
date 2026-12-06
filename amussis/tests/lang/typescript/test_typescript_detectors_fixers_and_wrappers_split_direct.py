@@ -73,27 +73,27 @@ def test_ts_fixer_helpers_and_registry(monkeypatch) -> None:
 
     class _Fixers:
         @staticmethod
-        def fix_unused_imports(entries, *, dry_run=False):
+        def fix_unused_imports(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=entries, dry_run=dry_run)
 
         @staticmethod
-        def fix_debug_logs(entries, *, dry_run=False):
+        def fix_debug_logs(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=[{"tags": ["debug"]}], dry_run=dry_run)
 
         @staticmethod
-        def fix_unused_vars(entries, *, dry_run=False):
+        def fix_unused_vars(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=entries, dry_run=dry_run)
 
         @staticmethod
-        def fix_unused_params(entries, *, dry_run=False):
+        def fix_unused_params(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=entries, dry_run=dry_run)
 
         @staticmethod
-        def fix_dead_useeffect(entries, *, dry_run=False):
+        def fix_dead_useeffect(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=entries, dry_run=dry_run)
 
         @staticmethod
-        def fix_empty_if_chain(entries, *, dry_run=False):
+        def fix_empty_if_chain(entries, *, dry_run=False, path=None):
             return SimpleNamespace(entries=entries, dry_run=dry_run)
 
     monkeypatch.setattr(ts_fixers_mod, "_ts_fixers_mod", lambda: _Fixers)

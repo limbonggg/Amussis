@@ -277,7 +277,7 @@ class TestUnusedDetectorNeverExecutesPlantedBinary:
         _no_module(monkeypatch)
 
         with _project_scope(repo):
-            entries, _total, reason = unused_mod.detect_unused_checked(repo, "all")
+            entries, _total, reason = unused_mod.detect_unused_result(repo, "all")
 
         assert entries == []
         assert reason is not None and "ruff" in reason

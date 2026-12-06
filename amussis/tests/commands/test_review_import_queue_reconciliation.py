@@ -322,7 +322,7 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
                 "never checked (install ruff or pyflakes)"
             )
 
-        unused.detect_unused_checked = _unused_refused
+        unused.detect_unused_result = _unused_refused
         sys.argv = ["amussis", "scan", "--path", "."]
         cli_main()
         """

@@ -8,6 +8,7 @@ import pytest
 
 import amussis.app.commands.detect as detect_mod
 from amussis.app.commands.detect import cmd_detect
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import CommandError
 
 
@@ -307,7 +308,7 @@ class TestCmdDetect:
             runtime_option_aliases = {"roslyn_cmd": "roslyn_cmd"}
 
         monkeypatch.setattr(detect_mod, "resolve_lang", lambda args: FakeLang())
-        monkeypatch.setattr(detect_mod, "command_runtime", lambda args: SimpleNamespace(config={}))
+        monkeypatch.setattr(detect_mod, "command_runtime", lambda args: SimpleNamespace(config={}, settings=ConfigView.from_mapping({})))
         monkeypatch.setattr(detect_mod, "resolve_lang_settings", lambda config, cfg: {})
         monkeypatch.setattr(
             detect_mod,
@@ -443,6 +444,7 @@ class TestDetectFixFlag:
 
         class FakeRuntime:
             config: dict = {}
+            settings = ConfigView.from_mapping({})
 
         class FakeLang(_FakeLangBase):
             detect_commands = {"logs": lambda a: calls.append("logs")}
@@ -523,7 +525,7 @@ def _patch_generic_runtime(monkeypatch, *, name: str, detect_fn):
 
     monkeypatch.setattr(detect_mod, "resolve_lang", lambda args: FakeLang())
     for attr, value in (
-        ("command_runtime", lambda args: SimpleNamespace(config={})),
+        ("command_runtime", lambda args: SimpleNamespace(config={}, settings=ConfigView.from_mapping({}))),
         ("resolve_lang_settings", lambda config, cfg: {}),
         ("resolve_lang_runtime_options", lambda args, cfg: {}),
         ("make_lang_run", lambda *a, **k: FakeRun()),
@@ -683,7 +685,7 @@ class TestDetectFilterFlags:
 
         monkeypatch.setattr(detect_mod, "resolve_lang", lambda args: FakeLang())
         for attr, value in (
-            ("command_runtime", lambda args: SimpleNamespace(config={})),
+            ("command_runtime", lambda args: SimpleNamespace(config={}, settings=ConfigView.from_mapping({}))),
             ("resolve_lang_settings", lambda config, cfg: {}),
             ("resolve_lang_runtime_options", lambda args, cfg: {}),
             ("make_lang_run", lambda *a, **k: FakeRun()),
@@ -873,7 +875,7 @@ def test_python_unused_detector_receives_the_category_flag(monkeypatch, capsys):
         return [], 0, None
 
     monkeypatch.setattr(
-        py_commands.unused_detector_mod, "detect_unused_checked", fake_detect_unused
+        py_commands.unused_detector_mod, "detect_unused_result", fake_detect_unused
     )
 
     py_commands.cmd_unused(
@@ -894,7 +896,7 @@ def test_python_unused_detector_defaults_to_all_categories(monkeypatch, capsys):
         return [], 0, None
 
     monkeypatch.setattr(
-        py_commands.unused_detector_mod, "detect_unused_checked", fake_detect_unused
+        py_commands.unused_detector_mod, "detect_unused_result", fake_detect_unused
     )
 
     py_commands.cmd_unused(SimpleNamespace(path=".", json=True, top=20))
@@ -912,7 +914,7 @@ def test_python_unused_with_no_linter_installed_is_refused(monkeypatch, capsys):
 
     monkeypatch.setattr(
         py_commands.unused_detector_mod,
-        "detect_unused_checked",
+        "detect_unused_result",
         lambda path, category="all": (
             [],
             0,
@@ -935,7 +937,7 @@ def test_python_unused_clean_result_is_not_a_refusal(monkeypatch, capsys):
 
     monkeypatch.setattr(
         py_commands.unused_detector_mod,
-        "detect_unused_checked",
+        "detect_unused_result",
         lambda path, category="all": ([], 3, None),
     )
 
@@ -987,7 +989,7 @@ def test_python_unused_json_paths_are_project_relative_and_do_not_mutate_entries
 
     monkeypatch.setattr(
         py_commands.unused_detector_mod,
-        "detect_unused_checked",
+        "detect_unused_result",
         lambda path, category="all": (entries, 1, None),
     )
 
@@ -1029,7 +1031,7 @@ class TestRealJavascriptPluginDetect:
 
         monkeypatch.setattr(subprocess, "run", _fake_tool_run(stdout))
         monkeypatch.setattr(
-            detect_mod, "command_runtime", lambda args: SimpleNamespace(config={})
+            detect_mod, "command_runtime", lambda args: SimpleNamespace(config={}, settings=ConfigView.from_mapping({}))
         )
 
     def test_prints_the_findings(self, monkeypatch, capsys):
@@ -1164,7 +1166,7 @@ class TestDetectUnreadablePathRefusal:
     def test_existing_directory_unused_control(self, py_project, monkeypatch, capsys):
         """The same control for `unused`, with the linter seam pinned.
 
-        ``detect_unused_checked`` resolves ruff through ``shutil.which`` and
+        ``detect_unused_result`` resolves ruff through ``shutil.which`` and
         ``importlib.util.find_spec``, so running it for real would make this
         control depend on the interpreter's PATH. The seam returns
         ``([], 3, None)`` -- "the linter ran and found nothing" -- the shape
@@ -1182,7 +1184,7 @@ class TestDetectUnreadablePathRefusal:
             return [], 3, None
 
         monkeypatch.setattr(
-            py_commands.unused_detector_mod, "detect_unused_checked", fake_detect_unused
+            py_commands.unused_detector_mod, "detect_unused_result", fake_detect_unused
         )
 
         cmd_detect(_detect_args("unused", str(py_project / "pkg")))

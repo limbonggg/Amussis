@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize
@@ -22,7 +23,9 @@ from amussis.languages.typescript.fixers.syntax_scan import (
 )
 
 
-def fix_debug_logs(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_debug_logs(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Remove tagged console.log lines and clean up aftermath (dead vars, empty blocks)."""
     entries_by_file: dict[str, list[dict]] = {}
     for entry in entries:

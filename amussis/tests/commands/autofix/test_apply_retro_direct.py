@@ -13,14 +13,14 @@ from amussis.languages._framework.base.types import FixResult
 class _FakeFixer:
     detector = "unused"
 
-    def __init__(self, entries: list[dict], results: list[dict] | FixResult):
+    def __init__(self, entries: list[dict], results: FixResult):
         self._entries = entries
         self._results = results
 
     def detect(self, _path: Path) -> list[dict]:
         return list(self._entries)
 
-    def fix(self, _entries: list[dict], *, dry_run: bool = False):
+    def fix(self, _entries: list[dict], *, dry_run: bool = False) -> FixResult:
         assert dry_run is False
         return self._results
 
@@ -73,7 +73,7 @@ def test_cascade_unused_import_cleanup_handles_missing_fixer(capsys) -> None:
 
 
 def test_cascade_unused_import_cleanup_handles_no_detected_entries(capsys) -> None:
-    fixer = _FakeFixer(entries=[], results=[])
+    fixer = _FakeFixer(entries=[], results=FixResult(entries=[]))
     lang = SimpleNamespace(fixers={"unused-imports": fixer})
 
     retro_mod._cascade_unused_import_cleanup(

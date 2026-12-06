@@ -144,10 +144,10 @@ def _ruff_diagnostic(tmp_path) -> dict:
 
 def _run_seam(path):
     from amussis.languages.python.detectors.ruff_smells import (
-        detect_with_ruff_smells_status,
+        detect_with_ruff_smells_result,
     )
 
-    return detect_with_ruff_smells_status(path)
+    return detect_with_ruff_smells_result(path)
 
 
 def test_the_seam_runs_ruff_once_and_returns_the_typed_report(tmp_path):

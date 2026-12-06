@@ -11,14 +11,14 @@ from amussis.app.commands.autofix.fixer_selection import (
     resolve_fixer_config,
 )
 from amussis.base.exception_sets import CommandError
-from amussis.languages._framework.base.types import FixerConfig, LangConfig
+from amussis.languages._framework.base.types import FixerConfig, FixResult, LangConfig
 
 
 def _make_fixer(name: str = "test_fixer", post_fix=None) -> FixerConfig:
     return FixerConfig(
         label=f"Fix {name}",
         detect=lambda p: [],
-        fix=lambda *a, **kw: [],
+        fix=lambda *a, **kw: FixResult(entries=[]),
         detector=name,
         post_fix=post_fix,
     )

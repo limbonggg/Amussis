@@ -17,14 +17,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from amussis.languages.typescript.detectors.knip_adapter import (
-    detect_with_knip_status,
+    detect_with_knip_result,
 )
 
 
 class TestKnipAdapter:
     """Knip failures must be distinguishable from a clean report.
 
-    Each test states the state explicitly: ``detect_with_knip_status`` has to
+    Each test states the state explicitly: ``detect_with_knip_result`` has to
     tell "knip ran and found nothing" (``[]`` with ``ok``) from "knip never
     read the tree" (``None`` with a reason), because only the first is a clean
     result for ``detect exports``.
@@ -55,7 +55,7 @@ class TestKnipAdapter:
             "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
             return_value=which,
         ), patch("subprocess.run", return_value=mock_result, side_effect=side_effect):
-            return detect_with_knip_status(path)
+            return detect_with_knip_result(path)
 
     def _report(self, root: Path, **issue_fields) -> str:
         return json.dumps({"issues": [{"file": str(root / "index.ts"), **issue_fields}]})

@@ -181,11 +181,10 @@ def make_generic_fixer(
 
     def fix(
         entries: list[dict[str, Any]],
+        *,
         dry_run: bool = False,
         path: Path | None = None,
-        **kwargs: Any,
     ) -> FixResult:
-        del kwargs
         before = Counter(e["file"] for e in entries)
         if dry_run:
             return FixResult(
@@ -237,7 +236,6 @@ def make_generic_fixer(
         detector=smell_id,
         verb="Fixed",
         dry_verb="Would fix",
-        takes_scan_path=True,
     )
 
 

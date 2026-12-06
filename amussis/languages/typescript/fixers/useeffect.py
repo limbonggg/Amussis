@@ -1,5 +1,6 @@
 """Dead useEffect fixer: deletes useEffect calls with empty/comment-only bodies."""
 
+from pathlib import Path
 from typing import Any
 
 from amussis.languages._framework.base.types import FixResult
@@ -14,6 +15,7 @@ def fix_dead_useeffect(
     entries: list[dict[str, Any]],
     *,
     dry_run: bool = False,
+    path: Path | None = None,
 ) -> FixResult:
     """Delete useEffect calls with empty/comment-only bodies."""
 

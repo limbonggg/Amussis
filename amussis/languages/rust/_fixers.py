@@ -31,7 +31,9 @@ def _detect_missing_readme_doctests(path: Path) -> list[dict]:
     return detect_doctest_hygiene(path)[0]
 
 
-def fix_crate_imports(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_crate_imports(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Rewrite same-crate imports to `crate::...`."""
     results: list[dict] = []
     seen_files: set[str] = set()
@@ -60,7 +62,9 @@ def fix_crate_imports(entries: list[dict], *, dry_run: bool = False) -> FixResul
     return FixResult(entries=results)
 
 
-def fix_missing_features(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_missing_features(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Add missing `[features]` declarations to Cargo.toml."""
     grouped: dict[str, set[str]] = {}
     for entry in entries:
@@ -88,7 +92,9 @@ def fix_missing_features(entries: list[dict], *, dry_run: bool = False) -> FixRe
     return FixResult(entries=results)
 
 
-def fix_readme_doctests(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_readme_doctests(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Append README doctest harnesses to `src/lib.rs` files."""
     results: list[dict] = []
     seen_files: set[str] = set()

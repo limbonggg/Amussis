@@ -12,7 +12,6 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
-from amussis.languages.framework import FixResult
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
@@ -94,7 +93,7 @@ def _cascade_unused_import_cleanup(
         return
 
     raw_results = fixer.fix(entries, dry_run=dry_run)
-    results = raw_results.entries if isinstance(raw_results, FixResult) else raw_results
+    results = raw_results.entries
 
     if not results:
         print(colorize("  Cascade: no orphaned imports found", "dim"))

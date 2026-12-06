@@ -60,8 +60,7 @@ def cmd_autofix(args: argparse.Namespace) -> None:
         print(colorize(f"No {fixer.label} found.", "green"))
         return
 
-    fix_kwargs = {"path": path} if fixer.takes_scan_path else {}
-    raw = fixer.fix(entries, dry_run=dry_run, **fix_kwargs)
+    raw = fixer.fix(entries, dry_run=dry_run, path=path)
     results = raw.entries
     skip_reasons = raw.skip_reasons
     total_items = sum(_result_item_count(r) for r in results)
