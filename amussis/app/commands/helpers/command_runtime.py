@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.state import state_path
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
 from amussis.state_io import StateModel, load_state
 
 
@@ -19,6 +19,10 @@ class CommandRuntime:
     config: dict[str, Any]
     state: StateModel
     state_path: Path | None
+    settings: ConfigView = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "settings", ConfigView.from_mapping(self.config))
 
 
 def command_runtime(args: argparse.Namespace) -> CommandRuntime:

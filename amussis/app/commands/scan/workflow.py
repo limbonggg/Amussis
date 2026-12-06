@@ -45,6 +45,7 @@ from amussis.app.commands.scan.workflow_reporting import (
     persist_reminder_history,
     resolve_noise_snapshot,
 )
+from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import (
     disable_file_cache,
@@ -77,7 +78,7 @@ def _scan_state_baseline(state: Any) -> dict[str, Any]:
 
 def _configure_lang_runtime(
     args: argparse.Namespace,
-    config: dict[str, object],
+    config: ConfigView,
     state: StateModel,
     lang: LangRun | None,
     *,
@@ -93,13 +94,13 @@ def _configure_lang_runtime(
         lang,
         overrides=LangRunOverrides(
             review_cache=review_cache,
-            review_max_age_days=config.get("review_max_age_days", 30),
+            review_max_age_days=config.review_max_age_days,
             subjective_assessments=_state_subjective_assessments(state),
             runtime_settings=lang_settings,
             runtime_options=lang_options,
-            large_threshold_override=config.get("large_files_threshold", 0),
-            props_threshold_override=config.get("props_threshold", 0),
-            test_roots=config.get("test_roots", []),
+            large_threshold_override=config.large_files_threshold,
+            props_threshold_override=config.props_threshold,
+            test_roots=config.test_roots,
         ),
     )
 
@@ -190,7 +191,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     )
     lang = _configure_lang_runtime(
         args,
-        config,
+        runtime.settings,
         state,
         lang_config,
         review_cache=scan_review_cache,

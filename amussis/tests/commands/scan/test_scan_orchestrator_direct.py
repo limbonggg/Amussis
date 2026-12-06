@@ -149,6 +149,7 @@ def test_prepare_scan_runtime_resets_script_import_caches(monkeypatch, tmp_path)
             state_path=None,
             state={},
             config={},
+            settings=None,
         ),
     )
     monkeypatch.setattr(

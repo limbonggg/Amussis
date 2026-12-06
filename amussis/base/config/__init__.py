@@ -34,6 +34,7 @@ from .operator import (
 from .paths import _default_config_file
 from .schema import (
     CONFIG_SCHEMA,
+    ConfigView,
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
     MIN_TARGET_STRICT_SCORE,
@@ -54,6 +55,7 @@ from .settings import (
 
 __all__ = [
     "CONFIG_SCHEMA",
+    "ConfigView",
     "DEFAULT_TARGET_STRICT_SCORE",
     "MAX_TARGET_STRICT_SCORE",
     "MIGRATION_REFUSED_KEYS",

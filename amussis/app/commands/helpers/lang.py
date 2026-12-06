@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, EXIT_FAILURE, EXIT_USAGE
 from amussis.languages import framework as lang_api
@@ -163,12 +164,8 @@ def resolve_lang(args: object) -> LangConfig | None:
     return load_lang_config(lang_name)
 
 
-def resolve_lang_settings(config: object, lang: LangConfig) -> dict[str, object]:
+def resolve_lang_settings(config: ConfigView, lang: LangConfig) -> dict[str, object]:
     """Resolve persisted per-language settings from config.languages.<lang>."""
-    if not isinstance(config, dict):
-        return lang.normalize_settings({})
-    languages = config.get("languages", {})
-    if not isinstance(languages, dict):
-        return lang.normalize_settings({})
+    languages = config.languages
     raw = languages.get(lang.name, {})
     return lang.normalize_settings(raw if isinstance(raw, dict) else {})
