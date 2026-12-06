@@ -3,10 +3,10 @@
 import pytest
 
 from amussis.engine.detectors.test_coverage.mapping import (
-    _map_test_to_source,
     analyze_test_quality,
     import_based_mapping,
 )
+from amussis.engine.detectors.test_coverage.mapping.core import _map_test_to_source
 from amussis.languages.csharp.detectors.deps import build_dep_graph
 from amussis.languages.csharp.test_coverage import parse_test_import_specs
 

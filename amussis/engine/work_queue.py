@@ -30,6 +30,11 @@ from amussis.engine._work_queue.plan_order import (
     filter_cluster_focus,
 )
 from amussis.engine._work_queue.policy import explain_queue
+from amussis.engine._work_queue.plan_policy import (
+    build_backlog_queue,
+    build_execution_queue,
+    build_open_plan_queue,
+)
 from amussis.engine._work_queue.ranking import group_queue_items
 from amussis.engine._work_queue.review_scope import review_blockers, scored_dimensions
 from amussis.engine._work_queue.snapshot import QueueSnapshot, build_queue_snapshot
@@ -43,6 +48,9 @@ from amussis.engine._work_queue.types import (
 )
 
 __all__ = [
+    "build_backlog_queue",
+    "build_execution_queue",
+    "build_open_plan_queue",
     "ATTEST_EXAMPLE",
     "QueueBuildOptions",
     "QueueContext",

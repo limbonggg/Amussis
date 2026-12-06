@@ -20,27 +20,13 @@ from typing import TYPE_CHECKING
 from amussis.engine.planning.helpers import CONFIDENCE_ORDER
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from amussis.engine.planning.types import PlanItem, PlanState
-    from amussis.languages.framework import LangConfig, LangRun
-    from amussis.state_io import Issue
 
 
 def generate_plan_md(state: PlanState, plan: dict | None = None) -> str:
     from amussis.engine.planning.render import generate_plan_md as _generate_plan_md
 
     return _generate_plan_md(state, plan)
-
-
-def generate_issues(
-    path: Path,
-    lang: LangConfig | LangRun | None = None,
-    *,
-    options: PlanScanOptions | None = None,
-) -> tuple[list[Issue], dict[str, int]]:
-
-    return _generate_issues(path, lang, options=options)
 
 
 def get_next_item(
@@ -66,7 +52,6 @@ def get_next_items(
 
 __all__ = [
     "CONFIDENCE_ORDER",
-    "generate_issues",
     "generate_plan_md",
     "get_next_item",
     "get_next_items",

@@ -9,11 +9,11 @@ import pytest
 
 import amussis.languages.typescript.test_coverage as ts_cov
 from amussis.engine.detectors.test_coverage.mapping import (
-    _build_prod_module_index,
     analyze_test_quality,
     import_based_mapping,
     naming_based_mapping,
 )
+from amussis.engine.detectors.test_coverage.mapping.core import _build_prod_module_index
 from amussis.engine.detectors.test_coverage.mapping.imports import (
     _resolve_barrel_reexports,
     _resolve_import,
