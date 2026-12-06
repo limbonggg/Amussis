@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import Issue, StateModel
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (

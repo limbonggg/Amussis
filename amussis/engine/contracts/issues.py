@@ -1,0 +1,249 @@
+"""Work-item contract and the canonical issue factory.
+
+This is the L1 owner of the tracked-work data shape and its semantic helpers.
+Language plugins and engine internals alike construct findings here instead of
+reaching into private state modules.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any, Mapping, NotRequired, TypeAlias, TypedDict
+
+from amussis.base.coercions import coerce_mapping
+from amussis.base.discovery.file_paths import rel_to_project
+from amussis.base.enums import Status
+
+
+class WorkItem(TypedDict):
+    """The central data structure: a normalized tracked work item."""
+
+    id: str
+    detector: str
+    work_item_kind: str
+    issue_kind: str
+    origin: str
+    file: str
+    tier: int
+    confidence: str
+    summary: str
+    detail: dict[str, Any]
+    status: Status
+    note: str | None
+    first_seen: str
+    last_seen: str
+    resolved_at: str | None
+    resolution_kind: NotRequired[str | None]
+    reopen_count: int
+    suppressed: NotRequired[bool]
+    suppressed_at: NotRequired[str | None]
+    suppression_pattern: NotRequired[str | None]
+    resolution_attestation: NotRequired[dict[str, str | bool | None]]
+    lang: NotRequired[str]
+    zone: NotRequired[str]
+
+
+Issue = WorkItem
+
+
+def utc_now() -> str:
+    """Return current UTC timestamp with second-level precision."""
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def make_issue(
+    detector: str,
+    file: str,
+    name: str,
+    *,
+    tier: int,
+    confidence: str,
+    summary: str,
+    detail: dict | None = None,
+) -> Issue:
+    """Create a normalized issue dict with a stable ID.
+
+    ``file`` is a discovery key: it is either already relative to the project
+    root (``"a.js"``) or absolute. It is normalized with
+    :func:`~amussis.base.discovery.file_paths.rel_to_project`, so the stored
+    ``file`` — and therefore the issue ID — is the same no matter which
+    directory the process was started from. Anchoring at the CWD here would
+    turn ``"a.js"`` into ``"../a.js"`` for every scan whose project root is not
+    the CWD.
+    """
+    rfile = rel_to_project(file)
+    issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
+    now = utc_now()
+    issue: Issue = {
+        "id": issue_id,
+        "detector": detector,
+        "file": rfile,
+        "tier": tier,
+        "confidence": confidence,
+        "summary": summary,
+        "detail": detail or {},
+        "status": "open",
+        "note": None,
+        "first_seen": now,
+        "last_seen": now,
+        "resolved_at": None,
+        "reopen_count": 0,
+    }
+    ensure_work_item_semantics(issue)
+    return issue
+
+
+WorkItemKind: TypeAlias = str
+WorkItemOrigin: TypeAlias = str
+
+MECHANICAL_DEFECT = "mechanical_defect"
+REVIEW_DEFECT = "review_defect"
+REVIEW_CONCERN = "review_concern"
+ASSESSMENT_REQUEST = "assessment_request"
+
+SCAN_ORIGIN = "scan"
+REVIEW_IMPORT_ORIGIN = "review_import"
+SYNTHETIC_TASK_ORIGIN = "synthetic_task"
+
+WORK_ITEM_KINDS: frozenset[str] = frozenset(
+    {
+        MECHANICAL_DEFECT,
+        REVIEW_DEFECT,
+        REVIEW_CONCERN,
+        ASSESSMENT_REQUEST,
+    }
+)
+WORK_ITEM_ORIGINS: frozenset[str] = frozenset(
+    {
+        SCAN_ORIGIN,
+        REVIEW_IMPORT_ORIGIN,
+        SYNTHETIC_TASK_ORIGIN,
+    }
+)
+
+_LEGACY_KIND_ALIASES: dict[str, str] = {
+    "mechanical_finding": MECHANICAL_DEFECT,
+    "review_finding": REVIEW_DEFECT,
+    "concern_finding": REVIEW_CONCERN,
+    "review_request": ASSESSMENT_REQUEST,
+}
+_LEGACY_ORIGIN_ALIASES: dict[str, str] = {
+    "synthetic_request": SYNTHETIC_TASK_ORIGIN,
+}
+
+SCORING_EXCLUDED_DETECTORS: frozenset[str] = frozenset(
+    {
+        "concerns",
+        "review",
+        "subjective_review",
+        "uncalled_functions",
+        "unused_enums",
+        "signature",
+        "stale_wontfix",
+    }
+)
+
+
+def infer_work_item_kind(
+    detector: object,
+    *,
+    detail: Mapping[str, Any] | None = None,
+) -> WorkItemKind:
+    """Infer a persisted work-item kind from detector/detail fields."""
+    detector_name = str(detector or "").strip()
+    detail_dict = detail if isinstance(detail, Mapping) else {}
+
+    if detector_name == "review":
+        return REVIEW_DEFECT
+    if detector_name == "concerns":
+        return REVIEW_CONCERN
+    if detector_name in {"subjective_review", "subjective_assessment", "holistic_review"}:
+        return ASSESSMENT_REQUEST
+    if str(detail_dict.get("concern_verdict", "")).strip().lower() == "confirmed":
+        return REVIEW_CONCERN
+    return MECHANICAL_DEFECT
+
+
+def infer_work_item_origin(
+    detector: object,
+    *,
+    detail: Mapping[str, Any] | None = None,
+) -> WorkItemOrigin:
+    """Infer provenance for a persisted work item."""
+    detector_name = str(detector or "").strip()
+    detail_dict = detail if isinstance(detail, Mapping) else {}
+
+    if detector_name == "review":
+        return REVIEW_IMPORT_ORIGIN
+    if detector_name == "concerns":
+        verdict = str(detail_dict.get("concern_verdict", "")).strip().lower()
+        return REVIEW_IMPORT_ORIGIN if verdict == "confirmed" else SCAN_ORIGIN
+    if detector_name in {"subjective_review", "subjective_assessment", "holistic_review"}:
+        return SYNTHETIC_TASK_ORIGIN
+    return SCAN_ORIGIN
+
+
+def normalized_work_item_kind(issue: Mapping[str, Any]) -> WorkItemKind:
+    """Return the canonical work-item kind, inferring from legacy data when needed."""
+    raw_kind = str(
+        issue.get("work_item_kind", issue.get("issue_kind", ""))
+    ).strip()
+    if raw_kind in WORK_ITEM_KINDS:
+        return raw_kind
+    if raw_kind in _LEGACY_KIND_ALIASES:
+        return _LEGACY_KIND_ALIASES[raw_kind]
+    return infer_work_item_kind(issue.get("detector", ""), detail=_detail_dict(issue))
+
+
+def normalized_work_item_origin(issue: Mapping[str, Any]) -> WorkItemOrigin:
+    """Return the canonical work-item origin, inferring from legacy data when needed."""
+    raw_origin = str(issue.get("origin", "")).strip()
+    if raw_origin in WORK_ITEM_ORIGINS:
+        return raw_origin
+    if raw_origin in _LEGACY_ORIGIN_ALIASES:
+        return _LEGACY_ORIGIN_ALIASES[raw_origin]
+    return infer_work_item_origin(issue.get("detector", ""), detail=_detail_dict(issue))
+
+
+def ensure_work_item_semantics(issue: dict[str, Any]) -> None:
+    """Populate canonical semantic fields in-place.
+
+    Both ``work_item_kind`` and legacy ``issue_kind`` are written so current
+    persisted data and old state files remain readable while canonical runtime
+    semantics use the work-item terminology.
+    """
+    kind = normalized_work_item_kind(issue)
+    origin = normalized_work_item_origin(issue)
+    issue["work_item_kind"] = kind
+    issue["issue_kind"] = kind
+    issue["origin"] = origin
+
+
+def _detail_dict(issue: Mapping[str, Any]) -> Mapping[str, Any]:
+    detail = coerce_mapping(issue.get("detail"))
+    return detail if isinstance(detail, Mapping) else {}
+
+
+__all__ = [
+    "ASSESSMENT_REQUEST",
+    "Issue",
+    "MECHANICAL_DEFECT",
+    "REVIEW_CONCERN",
+    "REVIEW_DEFECT",
+    "REVIEW_IMPORT_ORIGIN",
+    "SCAN_ORIGIN",
+    "SCORING_EXCLUDED_DETECTORS",
+    "SYNTHETIC_TASK_ORIGIN",
+    "WORK_ITEM_KINDS",
+    "WORK_ITEM_ORIGINS",
+    "WorkItem",
+    "WorkItemKind",
+    "WorkItemOrigin",
+    "ensure_work_item_semantics",
+    "infer_work_item_kind",
+    "infer_work_item_origin",
+    "make_issue",
+    "normalized_work_item_kind",
+    "normalized_work_item_origin",
+    "utc_now",
+]

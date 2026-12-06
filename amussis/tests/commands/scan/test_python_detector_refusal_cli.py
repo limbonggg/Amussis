@@ -37,7 +37,7 @@ import textwrap
 from pathlib import Path
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.persistence import load_state, save_state
 from amussis.engine._state.schema import empty_state

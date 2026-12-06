@@ -35,7 +35,7 @@ from amussis.app.commands.helpers import attestation as attestation_mod
 from amussis.app.commands.zone_impl.mutate import zone_adopt, zone_set
 from amussis.base.config.zone_scope import canonical_project_key
 from amussis.base.exception_sets import CommandError
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.persistence import save_state
 from amussis.engine._state.schema import empty_state
 

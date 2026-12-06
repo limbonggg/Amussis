@@ -176,7 +176,7 @@ class TestCmdResolve:
             DegradedPlanWarningState,
             ResolvePlanAccess,
         )
-        from amussis.engine._state.filtering import make_issue
+        from amussis.engine.contracts.issues import make_issue
         from amussis.engine._state.schema import empty_state
 
         state = empty_state()
@@ -285,7 +285,7 @@ class TestCmdResolve:
         assert "Re-attributed 1 auto-resolved issue(s) as fixed" in capsys.readouterr().out
 
     def test_auto_resolved_is_not_reattributed_without_attestation(self):
-        from amussis.engine._state.filtering import make_issue
+        from amussis.engine.contracts.issues import make_issue
         from amussis.engine._state.schema import empty_state
 
         state = empty_state()
@@ -407,7 +407,7 @@ class TestCmdResolve:
             ResolvePlanAccess,
         )
         from amussis.base.exception_sets import PlanGateBlockedError
-        from amussis.engine._state.filtering import make_issue
+        from amussis.engine.contracts.issues import make_issue
         from amussis.engine._state.schema import empty_state
 
         state = empty_state()
@@ -468,7 +468,7 @@ class TestCmdResolve:
             DegradedPlanWarningState,
             ResolvePlanAccess,
         )
-        from amussis.engine._state.filtering import make_issue
+        from amussis.engine.contracts.issues import make_issue
         from amussis.engine._state.schema import empty_state
 
         state = empty_state()
@@ -544,7 +544,7 @@ class TestCmdResolve:
             DegradedPlanWarningState,
             ResolvePlanAccess,
         )
-        from amussis.engine._state.filtering import make_issue
+        from amussis.engine.contracts.issues import make_issue
         from amussis.engine._state.schema import empty_state
 
         state = empty_state()

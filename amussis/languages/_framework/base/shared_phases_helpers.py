@@ -12,7 +12,7 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
     DetectorCoverageRecord,

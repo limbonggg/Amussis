@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.languages.framework import get_lang, make_lang_run
 from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.phases import phase_unused

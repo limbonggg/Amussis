@@ -15,7 +15,7 @@ from amussis.app.commands.plan.triage.validation.organize_rendering import (
 )
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 
 

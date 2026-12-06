@@ -7,7 +7,7 @@ import copy
 import pytest
 
 import amussis.engine._state.merge as merge_mod
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 
 EARLY = "2026-01-01T10:00:00+00:00"

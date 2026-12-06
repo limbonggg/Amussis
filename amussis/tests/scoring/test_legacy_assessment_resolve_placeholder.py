@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from amussis.engine._scoring.subjective.core import append_subjective_dimensions
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.resolution import resolve_issues
 from amussis.engine._state.schema import empty_state
 

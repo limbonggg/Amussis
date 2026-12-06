@@ -8,11 +8,11 @@ carry the needed read.  The ``state_compat`` name is historical: this module
 also remains the compatibility surface behind legacy ``amussis.state`` imports.
 """
 
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.filtering import (
     is_ignored,
     issue_in_scan_scope,
     issue_suppression_fingerprint,
-    make_issue,
     matched_ignore_pattern,
     open_scope_breakdown,
     path_scoped_issues,
@@ -34,6 +34,8 @@ from amussis.engine._state.merge import (
     upsert_issues,
 )
 from amussis.engine._state.merge_history import refresh_scan_history_scores
+from amussis.state_scoring import recompute_stats
+from amussis.state_io import work_items_of
 from amussis.engine._state.noise import (
     DEFAULT_ISSUE_NOISE_BUDGET,
     DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,
@@ -97,6 +99,7 @@ from amussis.engine._state.schema import (
     scan_source,
     utc_now,
     validate_state_invariants,
+    work_items_of,
 )
 from amussis.engine._state.schema_scores import (
     get_objective_score,
@@ -173,6 +176,7 @@ __all__ = [
     "path_scoped_issues",
     "progression_path",
     "reconcile_saved_plan_skips",
+    "recompute_stats",
     "reconstruct_state_from_saved_plan",
     "refresh_scan_history_scores",
     "remove_ignored_issues",
@@ -193,4 +197,5 @@ __all__ = [
     "upsert_issues",
     "utc_now",
     "validate_state_invariants",
+    "work_items_of",
 ]

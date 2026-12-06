@@ -36,7 +36,7 @@ from amussis.base.config.zone_scope import (
 )
 from amussis.base.exception_sets import EXIT_USAGE, CommandError, UsageError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 from amussis.engine.contracts.zones import (
     EXCLUDED_ZONE_VALUES,

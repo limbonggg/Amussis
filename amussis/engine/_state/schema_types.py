@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NotRequired, Required, TypedDict
 
+from amussis.engine.contracts.issues import Issue, WorkItem
 from amussis.engine._state.schema_types_issues import (
     DimensionScore,
-    Issue,
-    WorkItem,
     ScanHistoryEntry,
     ScoreConfidenceDetector,
     ScoreConfidenceModel,

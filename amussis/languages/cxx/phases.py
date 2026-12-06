@@ -10,7 +10,7 @@ import tempfile
 
 from amussis.base.output.terminal import log
 from amussis.engine.detectors.base import ComplexitySignal
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.languages._framework.base.shared_phases import (
     run_coupling_phase,
     run_structural_phase,

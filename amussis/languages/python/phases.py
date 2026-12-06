@@ -6,7 +6,7 @@ from pathlib import Path
 
 from amussis.base.output.terminal import log
 from amussis.engine.detectors.base import ComplexitySignal, GodRule
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,

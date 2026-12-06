@@ -18,11 +18,9 @@ __all__ = [
     "IgnoreSet",
     "issue_suppression_fingerprint",
     "remove_ignored_issues",
-    "make_issue",
 ]
 
-from amussis.base.discovery.file_paths import rel, rel_to_project
-from amussis.engine._state.issue_semantics import ensure_work_item_semantics
+from amussis.base.discovery.file_paths import rel
 from amussis.engine._state.schema import (
     Issue,
     StateModel,
@@ -284,48 +282,6 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
     )
     validate_state_invariants(state)
     return len(matched_ids)
-
-
-def make_issue(
-    detector: str,
-    file: str,
-    name: str,
-    *,
-    tier: int,
-    confidence: str,
-    summary: str,
-    detail: dict | None = None,
-) -> Issue:
-    """Create a normalized issue dict with a stable ID.
-
-    ``file`` is a discovery key: it is either already relative to the project
-    root (``"a.js"``) or absolute. It is normalized with
-    :func:`~amussis.base.discovery.file_paths.rel_to_project`, so the stored
-    ``file`` — and therefore the issue ID — is the same no matter which
-    directory the process was started from. Anchoring at the CWD here would
-    turn ``"a.js"`` into ``"../a.js"`` for every scan whose project root is not
-    the CWD.
-    """
-    rfile = rel_to_project(file)
-    issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
-    now = utc_now()
-    issue: Issue = {
-        "id": issue_id,
-        "detector": detector,
-        "file": rfile,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": summary,
-        "detail": detail or {},
-        "status": "open",
-        "note": None,
-        "first_seen": now,
-        "last_seen": now,
-        "resolved_at": None,
-        "reopen_count": 0,
-    }
-    ensure_work_item_semantics(issue)
-    return issue
 
 
 _HEX8_RE = re.compile(r'^[0-9a-f]{8}$')

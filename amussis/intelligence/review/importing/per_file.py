@@ -8,7 +8,7 @@ from typing import Any
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import StateModel, utc_now
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang

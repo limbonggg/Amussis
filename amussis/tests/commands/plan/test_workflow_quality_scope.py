@@ -155,7 +155,7 @@ def test_historical_name_cannot_substitute_for_current_sense_evidence():
 
 
 def test_new_live_review_under_prior_empty_scope_still_blocks_quality():
-    from amussis.engine._state.filtering import make_issue
+    from amussis.engine.contracts.issues import make_issue
 
     plan = plan_fixture()
     live = make_issue(

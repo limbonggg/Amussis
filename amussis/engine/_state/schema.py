@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from amussis.engine.contracts.issues import utc_now
 from amussis.base.coercions import (
     coerce_count,
     coerce_mapping,
@@ -114,11 +114,6 @@ def get_state_file() -> Path:
 
 
 CURRENT_VERSION = 3
-
-
-def utc_now() -> str:
-    """Return current UTC timestamp with second-level precision."""
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def empty_state() -> StateModel:

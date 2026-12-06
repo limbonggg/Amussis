@@ -13,7 +13,7 @@ import json
 
 
 import amussis.engine._state.merge as merge_mod
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge_history import refresh_scan_history_scores
 from amussis.state import MergeScanOptions, empty_state
 

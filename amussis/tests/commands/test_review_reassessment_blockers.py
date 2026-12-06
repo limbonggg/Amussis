@@ -19,7 +19,7 @@ from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     _resolve_reconcile_display_phase,
 )
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.resolution import resolve_issues
 from amussis.engine._state.schema import empty_state
 from amussis.engine._work_queue.context import queue_context

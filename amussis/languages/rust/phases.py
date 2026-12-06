@@ -6,8 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
-from amussis.engine._state.schema_types_issues import Issue
+from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.detectors.base import ComplexitySignal
 from amussis.engine.detectors.orphaned import (
     OrphanedDetectionOptions,

@@ -11,7 +11,7 @@ from amussis.app.commands.scan import workflow
 from amussis.app.commands.scan import workflow_reporting
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import empty_state
 

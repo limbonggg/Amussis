@@ -19,17 +19,16 @@ from amussis.engine._state.persistence import (
     save_state,
     state_dir_anchor,
 )
+from amussis.engine.contracts.issues import Issue, WorkItem
 from amussis.engine._state.schema import (
     CURRENT_VERSION,
     ConcernDismissal,
     DimensionScore,
-    Issue,
     ScanMetadataModel,
     StateModel,
     StateStats,
     SubjectiveAssessment,
     SubjectiveIntegrity,
-    WorkItem,
     empty_state,
     ensure_state_defaults,
     get_state_dir,

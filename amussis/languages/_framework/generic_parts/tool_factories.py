@@ -29,7 +29,7 @@ from amussis.languages._framework.generic_parts.tool_spec import ToolSpec
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 
 
 def _record_tool_failure_coverage(

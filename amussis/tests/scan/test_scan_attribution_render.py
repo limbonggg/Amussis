@@ -18,7 +18,7 @@ from pathlib import Path
 
 import amussis.app.commands.scan.reporting.summary as summary_mod
 import amussis.engine._state.merge as merge_mod
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.state import MergeScanOptions, empty_state
 
 SCAN_ONE_POTENTIALS = {"unused": 20, "cycles": 20, "dupes": 10}

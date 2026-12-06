@@ -7,7 +7,7 @@ from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
 from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd
 from amussis.engine.detectors.security.detector import (

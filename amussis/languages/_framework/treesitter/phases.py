@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,

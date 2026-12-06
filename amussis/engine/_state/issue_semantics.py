@@ -1,147 +1,41 @@
 """Canonical work-item taxonomy and semantic helpers.
 
-This module owns the semantic meaning of persisted tracked work. Callers should
-use these helpers instead of branching on detector strings or ID prefixes.
-
-Legacy ``issue`` names remain as aliases so the wider codebase can move
-incrementally without losing semantic clarity.
+The definitions live in :mod:`amussis.engine.contracts.issues`; this module
+re-exports them so existing callers keep their import path while the codebase
+moves to the contract module. New code should import the contract directly.
 """
 
 from __future__ import annotations
 
-from typing import Any, Mapping, TypeAlias
-from amussis.base.coercions import coerce_mapping
+from typing import Any, Mapping
 
-WorkItemKind: TypeAlias = str
-WorkItemOrigin: TypeAlias = str
-
-MECHANICAL_DEFECT = "mechanical_defect"
-REVIEW_DEFECT = "review_defect"
-REVIEW_CONCERN = "review_concern"
-ASSESSMENT_REQUEST = "assessment_request"
-
-SCAN_ORIGIN = "scan"
-REVIEW_IMPORT_ORIGIN = "review_import"
-SYNTHETIC_TASK_ORIGIN = "synthetic_task"
+from amussis.engine.contracts.issues import (
+    ASSESSMENT_REQUEST,
+    MECHANICAL_DEFECT,
+    REVIEW_CONCERN,
+    REVIEW_DEFECT,
+    REVIEW_IMPORT_ORIGIN,
+    SCAN_ORIGIN,
+    SCORING_EXCLUDED_DETECTORS,
+    SYNTHETIC_TASK_ORIGIN,
+    WORK_ITEM_KINDS,
+    WORK_ITEM_ORIGINS,
+    WorkItemKind,
+    WorkItemOrigin,
+    _detail_dict,
+    ensure_work_item_semantics,
+    infer_work_item_kind,
+    infer_work_item_origin,
+    normalized_work_item_kind,
+    normalized_work_item_origin,
+)
 
 SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
+
 
 def is_synthetic_id(issue_id: str) -> bool:
     """Return True when a raw plan ID refers to synthetic queue work."""
     return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
-
-WORK_ITEM_KINDS: frozenset[str] = frozenset(
-    {
-        MECHANICAL_DEFECT,
-        REVIEW_DEFECT,
-        REVIEW_CONCERN,
-        ASSESSMENT_REQUEST,
-    }
-)
-WORK_ITEM_ORIGINS: frozenset[str] = frozenset(
-    {
-        SCAN_ORIGIN,
-        REVIEW_IMPORT_ORIGIN,
-        SYNTHETIC_TASK_ORIGIN,
-    }
-)
-
-_LEGACY_KIND_ALIASES: dict[str, str] = {
-    "mechanical_finding": MECHANICAL_DEFECT,
-    "review_finding": REVIEW_DEFECT,
-    "concern_finding": REVIEW_CONCERN,
-    "review_request": ASSESSMENT_REQUEST,
-}
-_LEGACY_ORIGIN_ALIASES: dict[str, str] = {
-    "synthetic_request": SYNTHETIC_TASK_ORIGIN,
-}
-
-SCORING_EXCLUDED_DETECTORS: frozenset[str] = frozenset(
-    {
-        "concerns",
-        "review",
-        "subjective_review",
-        "uncalled_functions",
-        "unused_enums",
-        "signature",
-        "stale_wontfix",
-    }
-)
-
-
-def infer_work_item_kind(
-    detector: object,
-    *,
-    detail: Mapping[str, Any] | None = None,
-) -> WorkItemKind:
-    """Infer a persisted work-item kind from detector/detail fields."""
-    detector_name = str(detector or "").strip()
-    detail_dict = detail if isinstance(detail, Mapping) else {}
-
-    if detector_name == "review":
-        return REVIEW_DEFECT
-    if detector_name == "concerns":
-        return REVIEW_CONCERN
-    if detector_name in {"subjective_review", "subjective_assessment", "holistic_review"}:
-        return ASSESSMENT_REQUEST
-    if str(detail_dict.get("concern_verdict", "")).strip().lower() == "confirmed":
-        return REVIEW_CONCERN
-    return MECHANICAL_DEFECT
-
-
-def infer_work_item_origin(
-    detector: object,
-    *,
-    detail: Mapping[str, Any] | None = None,
-) -> WorkItemOrigin:
-    """Infer provenance for a persisted work item."""
-    detector_name = str(detector or "").strip()
-    detail_dict = detail if isinstance(detail, Mapping) else {}
-
-    if detector_name == "review":
-        return REVIEW_IMPORT_ORIGIN
-    if detector_name == "concerns":
-        verdict = str(detail_dict.get("concern_verdict", "")).strip().lower()
-        return REVIEW_IMPORT_ORIGIN if verdict == "confirmed" else SCAN_ORIGIN
-    if detector_name in {"subjective_review", "subjective_assessment", "holistic_review"}:
-        return SYNTHETIC_TASK_ORIGIN
-    return SCAN_ORIGIN
-
-
-def normalized_work_item_kind(issue: Mapping[str, Any]) -> WorkItemKind:
-    """Return the canonical work-item kind, inferring from legacy data when needed."""
-    raw_kind = str(
-        issue.get("work_item_kind", issue.get("issue_kind", ""))
-    ).strip()
-    if raw_kind in WORK_ITEM_KINDS:
-        return raw_kind
-    if raw_kind in _LEGACY_KIND_ALIASES:
-        return _LEGACY_KIND_ALIASES[raw_kind]
-    return infer_work_item_kind(issue.get("detector", ""), detail=_detail_dict(issue))
-
-
-def normalized_work_item_origin(issue: Mapping[str, Any]) -> WorkItemOrigin:
-    """Return the canonical work-item origin, inferring from legacy data when needed."""
-    raw_origin = str(issue.get("origin", "")).strip()
-    if raw_origin in WORK_ITEM_ORIGINS:
-        return raw_origin
-    if raw_origin in _LEGACY_ORIGIN_ALIASES:
-        return _LEGACY_ORIGIN_ALIASES[raw_origin]
-    return infer_work_item_origin(issue.get("detector", ""), detail=_detail_dict(issue))
-
-
-def ensure_work_item_semantics(issue: dict[str, Any]) -> None:
-    """Populate canonical semantic fields in-place.
-
-    Both ``work_item_kind`` and legacy ``issue_kind`` are written so current
-    persisted data and old state files remain readable while canonical runtime
-    semantics use the work-item terminology.
-    """
-    kind = normalized_work_item_kind(issue)
-    origin = normalized_work_item_origin(issue)
-    issue["work_item_kind"] = kind
-    issue["issue_kind"] = kind
-    issue["origin"] = origin
 
 
 def is_defect_work_item(issue: Mapping[str, Any]) -> bool:
@@ -191,11 +85,6 @@ def is_import_only_issue(issue: Mapping[str, Any]) -> bool:
 def is_scoring_excluded_detector(detector: object) -> bool:
     detector_name = str(detector or "").strip()
     return detector_name in SCORING_EXCLUDED_DETECTORS
-
-
-def _detail_dict(issue: Mapping[str, Any]) -> Mapping[str, Any]:
-    detail = coerce_mapping(issue.get("detail"))
-    return detail if isinstance(detail, Mapping) else {}
 
 
 __all__ = [
