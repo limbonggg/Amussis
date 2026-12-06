@@ -21,6 +21,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.text_utils import slugify
 from amussis.engine._plan.constants import (
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
@@ -35,10 +36,7 @@ from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
-from amussis.engine._work_queue.helpers import (
-    detail_dict,
-    slugify,
-)
+from amussis.engine._work_queue.helpers import detail_dict
 from amussis.engine._work_queue.synthetic_workflow import (
     build_communicate_score_item,
     build_create_plan_item,

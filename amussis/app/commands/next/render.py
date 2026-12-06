@@ -23,7 +23,7 @@ from amussis.state_ops import (
     is_assessment_request,
     is_review_finding,
 )
-from amussis.engine._work_queue.helpers import (
+from amussis.engine.work_queue import (
     fixer_matches_issue,
     is_auto_fix_item,
     workflow_stage_name,

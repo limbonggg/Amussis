@@ -21,8 +21,7 @@ from amussis.base.rounding import display_score
 from amussis.base.output.user_message import print_user_message
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_ops import is_assessment_request
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
-from amussis.engine._work_queue.helpers import is_auto_fix_item
+from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
 from amussis.intelligence.integrity import (
     unassessed_subjective_dimensions,
 )

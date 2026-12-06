@@ -11,8 +11,8 @@ from amussis.engine._work_queue.core import (
     QueueBuildOptions,
     QueueVisibility,
     WorkQueueResult,
-    _build_work_queue_with_visibility,
     build_work_queue,
+    build_work_queue_with_visibility,
 )
 
 
@@ -70,7 +70,7 @@ def build_execution_queue(
         scope=options.scope,
         chronic=options.chronic,
     )
-    return _build_work_queue_with_visibility(
+    return build_work_queue_with_visibility(
         state,
         options=replace(options, context=ctx, subjective_threshold=resolved_threshold),
         visibility=QueueVisibility.EXECUTION,
@@ -102,7 +102,7 @@ def build_backlog_queue(
         if options.subjective_threshold is not None
         else ctx.target_strict
     )
-    return _build_work_queue_with_visibility(
+    return build_work_queue_with_visibility(
         state,
         options=replace(options, context=ctx, subjective_threshold=resolved_threshold),
         visibility=QueueVisibility.BACKLOG,

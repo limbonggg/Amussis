@@ -79,8 +79,8 @@ def test_runtime_scope_has_no_cross_layer_import_cycles(graph) -> None:
     )
 
 
-MAX_RUNTIME_MODULES_IN_CYCLES = 9
-MAX_RUNTIME_LARGEST_SCC = 6
+MAX_RUNTIME_MODULES_IN_CYCLES = 3
+MAX_RUNTIME_LARGEST_SCC = 3
 
 
 def test_runtime_scope_cycle_ratchet(graph) -> None:
@@ -97,7 +97,7 @@ def test_runtime_scope_cycle_ratchet(graph) -> None:
     )
 
 
-MAX_STATIC_CROSS_LAYER_MODULES = 36
+MAX_STATIC_CROSS_LAYER_MODULES = 33
 
 
 def test_all_scope_cycle_ratchet(graph) -> None:
@@ -373,7 +373,13 @@ def test_facade_bypass_ratchet() -> None:
     assert facade_lint.main(["--check"]) == 0
 
 
-MAX_BASELINE_PAIRS = {"work_queue": 96, "plan": 64, "state": 276, "scoring": 46}
+MAX_BASELINE_PAIRS = {
+    "work_queue": 0,
+    "plan": 64,
+    "state": 276,
+    "scoring": 46,
+    "concerns": 0,
+}
 
 
 def test_facade_baseline_lives_beside_its_linter() -> None:
@@ -518,19 +524,19 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
 
 def test_cycle_budgets_match_the_architecture_record() -> None:
     """The cycle ceilings are policy values, not the measured graph state."""
-    assert MAX_RUNTIME_MODULES_IN_CYCLES == 9, (
+    assert MAX_RUNTIME_MODULES_IN_CYCLES == 3, (
         "runtime cycle module budget changed — update dev/ARCHITECTURE.md §3 "
-        "('2 runtime SCCs holding 9 modules (largest 6)' sentence) in the "
+        "('1 runtime SCC holding 3 modules (largest 3)' sentence) in the "
         "same change"
     )
-    assert MAX_RUNTIME_LARGEST_SCC == 6, (
+    assert MAX_RUNTIME_LARGEST_SCC == 3, (
         "largest runtime SCC budget changed — update dev/ARCHITECTURE.md §3 "
-        "('2 runtime SCCs holding 9 modules (largest 6)' sentence) in the "
+        "('1 runtime SCC holding 3 modules (largest 3)' sentence) in the "
         "same change"
     )
-    assert MAX_STATIC_CROSS_LAYER_MODULES == 36, (
+    assert MAX_STATIC_CROSS_LAYER_MODULES == 33, (
         "annotation-only cycle budget changed — update dev/ARCHITECTURE.md §3 "
-        "('The budget is 36') in the same change"
+        "('The budget is 33') in the same change"
     )
 
 
@@ -561,7 +567,8 @@ def test_root_edge_budgets_match_the_architecture_record() -> None:
 def test_facade_budgets_match_the_architecture_record() -> None:
     """Facade bypass ceilings, matching the §4 private-package table exactly."""
     assert MAX_BASELINE_PAIRS == {
-        "work_queue": 96,
+        "work_queue": 0,
+        "concerns": 0,
         "plan": 64,
         "state": 276,
         "scoring": 46,

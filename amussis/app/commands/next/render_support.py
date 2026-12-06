@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from amussis.base.enums import Status
 
 if TYPE_CHECKING:
-    from amussis.engine._work_queue.snapshot import QueueSnapshot
+    from amussis.engine.work_queue import QueueSnapshot
 
 from amussis.app.commands.helpers.queue_progress import format_plan_delta
 from amussis.app.commands.helpers.rendering import (
@@ -18,11 +18,10 @@ from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
 from amussis.state_ops import is_review_finding
-from amussis.engine._work_queue.helpers import is_auto_fix_item
 from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
 )
-from amussis.engine.work_queue import group_queue_items
+from amussis.engine.work_queue import group_queue_items, is_auto_fix_item
 from amussis.intelligence.integrity import subjective_review_open_breakdown
 
 
@@ -213,7 +212,7 @@ def render_queue_explanation(
     plan: dict | None,
 ) -> None:
     """Print a queue explanation preamble from the canonical snapshot."""
-    from amussis.engine._work_queue.policy import explain_queue
+    from amussis.engine.work_queue import explain_queue
 
     text = explain_queue(snapshot, plan)
     print(colorize("\n  Queue context:", "cyan"))

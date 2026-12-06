@@ -21,18 +21,22 @@ from amussis.state_ops import objective_backlog_count, scan_path_of
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import PlanModel
 from amussis.state_io import StateModel
-from amussis.engine._work_queue.context import queue_context
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.helpers import is_subjective_queue_item
 from amussis.engine.plan_state import load_plan
-from amussis.engine.work_queue import build_execution_queue
-from amussis.engine.work_queue import cluster_exists, collapse_clusters, filter_cluster_focus
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
+    cluster_exists,
+    collapse_clusters,
+    filter_cluster_focus,
+    is_subjective_queue_item,
+    queue_context,
+)
 from amussis.state_scoring import measured_score_snapshot
 
 _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from amussis.engine._work_queue.context import QueueContext
+    from amussis.engine.work_queue import QueueContext
 
 
 def plan_ordered_in_queue(items, plan: PlanModel) -> int:

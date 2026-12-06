@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections import defaultdict
 
 from amussis.base.config import target_strict_for_state
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.planning.types import PlanState
-from amussis.engine.work_queue import QueueContext
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    QueueContext,
+    build_execution_queue,
+)
 
 build_work_queue = build_execution_queue
 

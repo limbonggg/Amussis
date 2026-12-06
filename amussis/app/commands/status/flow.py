@@ -25,7 +25,7 @@ from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness, check_tool_staleness
-from amussis.engine._work_queue.context import queue_context
+from amussis.engine.work_queue import queue_context
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.intelligence.narrative.review_staleness import (

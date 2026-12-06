@@ -20,7 +20,7 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
 )
 from amussis.engine.plan_state import STRATEGY_PREFIX
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
+from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 
 from amussis.engine.plan_ops import split_synthetic_patterns

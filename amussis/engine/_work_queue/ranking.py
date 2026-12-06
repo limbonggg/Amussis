@@ -8,6 +8,7 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
+from amussis.base.text_utils import slugify
 from amussis.engine._plan.constants import TRIAGE_STAGE_ORDER
 from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
@@ -22,7 +23,6 @@ from amussis.engine._work_queue.helpers import (
     primary_command_for_issue,
     review_issue_weight,
     scope_matches,
-    slugify,
     status_matches,
     supported_fixers_for_item,
     workflow_stage_name,

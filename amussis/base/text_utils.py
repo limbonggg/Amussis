@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import TypeGuard
 
 
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
+
+
 def read_code_snippet(
     filepath: str,
     line: int,
@@ -435,5 +439,6 @@ __all__ = [
     "is_numeric",
     "mask_string_literals",
     "read_code_snippet",
+    "slugify",
     "strip_c_style_comments",
 ]

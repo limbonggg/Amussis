@@ -9,12 +9,12 @@ from amussis.base.config import load_config
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
-from amussis.engine._work_queue.context import (
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
+    collapse_clusters,
     queue_context,
 )
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.plan_order import collapse_clusters
-from amussis.engine.work_queue import build_execution_queue
 
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .plan_load import ResolvePlanAccess, load_resolve_plan_access

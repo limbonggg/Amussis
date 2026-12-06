@@ -22,17 +22,15 @@ from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.engine.plan_ops import compute_new_issue_ids
-from amussis.engine._work_queue.core import (
-    QueueBuildOptions,
-)
-from amussis.engine._work_queue.context import queue_context
+from amussis.engine.plan_state import load_plan
 from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
     cluster_exists,
     collapse_clusters,
     filter_cluster_focus,
+    queue_context,
 )
-from amussis.engine.plan_state import load_plan
-from amussis.engine.work_queue import build_execution_queue
 
 
 def _truncate(text: str, width: int) -> str:

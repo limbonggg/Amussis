@@ -112,7 +112,7 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
 budgets are ceilings, not required counts. Current measurements: **24**
 runtime upward edges against the **27** ceiling, **0** cross-layer runtime
-SCCs, and 2 runtime SCCs holding 9 modules (largest 6).
+SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 
 | Target | Ceiling | Why the direction is allowed |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ layering decision.
 
 Cycles: a large **annotation-only** cycle remains in the static graph —
 `TYPE_CHECKING` imports only, so nothing executes. At runtime the cross-layer
-cycle count is **0**. The budget is 36
+cycle count is **0**. The budget is 33
 (`MAX_STATIC_CROSS_LAYER_MODULES`). It measures **module count** inside the
 cycle, not coupling strength: it was raised once to buy a lazily imported
 tree-sitter lookup in `generic_support.capabilities`, and again to 36 when the
@@ -170,7 +170,8 @@ not real.
 
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
-| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 96 bypass pairs |
+| `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
+| `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
 | `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 276 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |

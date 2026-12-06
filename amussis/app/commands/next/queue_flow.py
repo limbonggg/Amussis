@@ -17,18 +17,16 @@ from amussis.base.output.terminal import colorize
 from amussis.base.output.user_message import print_user_message
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import work_items_of
-from amussis.engine._work_queue.context import queue_context
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.plan_order import (
-    collapse_clusters,
-    filter_cluster_focus,
-)
-from amussis.engine._work_queue.policy import explain_queue
-from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine.plan_state import load_plan
 from amussis.engine.work_queue import (
+    QueueBuildOptions,
     build_backlog_queue,
     build_execution_queue,
+    build_queue_snapshot,
+    collapse_clusters,
+    explain_queue,
+    filter_cluster_focus,
+    queue_context,
 )
 from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative

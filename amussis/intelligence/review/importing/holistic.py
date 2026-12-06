@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import format_name_list
-from amussis.engine._concerns.generators import (
+from amussis.engine.concerns import (
     cleanup_stale_dismissals,
     generate_concerns,
 )

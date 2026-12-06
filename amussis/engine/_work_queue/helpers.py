@@ -134,10 +134,6 @@ def workflow_stage_name(item: WorkQueueItem | dict[str, Any]) -> str:
     return ""
 
 
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
-
-
 def supported_fixers_for_item(
     state: StateModel, item: WorkQueueItem
 ) -> set[str] | None:
@@ -213,7 +209,6 @@ __all__ = [
     "primary_command_for_issue",
     "review_issue_weight",
     "scope_matches",
-    "slugify",
     "status_matches",
     "supported_fixers_for_item",
     "workflow_stage_name",

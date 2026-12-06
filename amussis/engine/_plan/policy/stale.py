@@ -7,10 +7,10 @@ import hashlib
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
+from amussis.base.text_utils import slugify
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.schema import StateModel, work_items_of
-from amussis.engine._work_queue.helpers import slugify
 from amussis.engine.scorecard.projection import all_subjective_entries
 
 

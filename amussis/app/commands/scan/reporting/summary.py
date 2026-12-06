@@ -18,7 +18,7 @@ from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
-from amussis.engine._concerns.generators import generate_concerns
+from amussis.engine.concerns import generate_concerns
 from amussis.state_io import StateModel
 
 logger = logging.getLogger(__name__)

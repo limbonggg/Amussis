@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine._concerns.generators import generate_concerns
+from amussis.engine.concerns import generate_concerns
 
 
 def _show_concerns(state: dict, lang_name: str | None) -> None:

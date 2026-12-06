@@ -12,7 +12,7 @@ from amussis.app.commands.helpers.attestation import (
 )
 from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
+from amussis.engine.work_queue import ATTEST_EXAMPLE
 
 
 @dataclass(frozen=True)

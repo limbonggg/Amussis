@@ -12,12 +12,12 @@ from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.state_scoring import DIMENSIONS
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel, work_items_of
-from amussis.engine._work_queue.core import (
+from amussis.engine.work_queue import (
     QueueBuildOptions,
+    build_issue_items,
     build_work_queue,
+    scope_matches,
 )
-from amussis.engine._work_queue.helpers import scope_matches
-from amussis.engine._work_queue.ranking import build_issue_items
 
 
 @dataclass(frozen=True)

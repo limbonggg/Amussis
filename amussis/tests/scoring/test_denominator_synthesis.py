@@ -135,7 +135,7 @@ def test_unassessed_subjective_dimensions_are_not_scored():
 def test_unassessed_dimensions_remain_queued_for_review():
     """Excluding a dimension from the score must not hide it from the queue."""
     from amussis.engine._plan.policy.stale import current_unscored_ids
-    from amussis.engine._work_queue.helpers import slugify
+    from amussis.base.text_utils import slugify
 
     state = _scored({"python": {"dupes": 50}})
 
@@ -153,7 +153,7 @@ def test_partially_assessed_state_still_queues_the_unassessed_dimensions():
     queues the initial review for the dimensions nobody has reviewed.
     """
     from amussis.engine._plan.policy.stale import current_unscored_ids
-    from amussis.engine._work_queue.helpers import slugify
+    from amussis.base.text_utils import slugify
 
     state = _scored(
         {"python": {"dupes": 50}},

@@ -112,7 +112,7 @@ def _append_concerns_batch(
     if _CONCERN_BATCH_DIMENSION not in dims:
         return
     try:
-        from amussis.engine._concerns.generators import generate_concerns
+        from amussis.engine.concerns import generate_concerns
 
         concerns = generate_concerns(state)
         concerns = [

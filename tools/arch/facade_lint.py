@@ -14,6 +14,9 @@ Rules:
   work_queue  : public facade amussis.engine.work_queue
                 private pkg   amussis.engine._work_queue
                 -> KEEP and make it the only public path (enforced)
+  concerns  : public facade amussis.engine.concerns
+              private pkg   amussis.engine._concerns
+              -> KEEP and make it the only public path (enforced)
   plan_*      : public facades amussis.engine.{plan_state,plan_ops,plan_triage}
                 private pkg   amussis.engine._plan
                 -> KEEP and enforce
@@ -57,6 +60,11 @@ RULES: list[dict[str, object]] = [
         "name": "work_queue",
         "private": "amussis.engine._work_queue",
         "facades": ["amussis.engine.work_queue"],
+    },
+    {
+        "name": "concerns",
+        "private": "amussis.engine._concerns",
+        "facades": ["amussis.engine.concerns"],
     },
     {
         "name": "plan",

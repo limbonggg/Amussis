@@ -29,6 +29,7 @@ amussis/
 │   ├── _state/         # State schema, persistence, merge, resolution
 │   ├── _work_queue/    # Canonical queue snapshot and queue assembly
 │   ├── planning/       # Read-only plan rendering and selection
+│   ├── concerns.py     # Public concerns generation/types facade
 │   ├── hook_registry.py # Detector-safe language hook registry
 │   ├── plan_state.py   # Public plan state/schema/policy facade
 │   ├── plan_ops.py     # Public plan mutation facade

@@ -13,14 +13,10 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 from amussis.engine.plan_ops import LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
-from amussis.engine._work_queue.context import queue_context
-from amussis.engine._work_queue.review_scope import (
+from amussis.engine.work_queue import (
     normalize_dimension_key as _normalize_dimension_key,
-)
-from amussis.engine._work_queue.review_scope import (
+    queue_context,
     review_blockers,
-)
-from amussis.engine._work_queue.review_scope import (
     scored_dimensions as _scored_dimensions,
 )
 from amussis.state_io import StateModel, save_state

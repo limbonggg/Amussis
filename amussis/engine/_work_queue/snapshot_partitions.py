@@ -17,13 +17,13 @@ if TYPE_CHECKING:
     from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.text_utils import slugify
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.engine._state.issue_semantics import (
     counts_toward_objective_backlog,
     is_assessment_request,
     is_review_work_item,
 )
-from amussis.engine._work_queue.helpers import slugify
 from amussis.engine._work_queue.ranking import build_issue_items
 from amussis.engine._work_queue.review_scope import (
     review_blockers,
