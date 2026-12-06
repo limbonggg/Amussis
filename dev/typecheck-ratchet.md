@@ -12,13 +12,18 @@ required test gate; an unregistered instrument would never run in CI.
 
 ## Current state
 
-Measured 2026-12-06:
+Measured 2026-12-06 after the spine waves 1–2, package-shape moves and the
+work-queue typing expansion:
 
-- 18 allowlist entries expand to 42 package `.py` files.
-- `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors.
-- No nested duplicate entries exist.  Keeping an explicit file beside the
-  directory that covers it makes mypy exit 2 with `Duplicate module named ...`
-  before it reports any type error.
+- 27 allowlist entries expand to 223 package `.py` files (floor 223).
+- `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors,
+  including `check_untyped_defs` under the scoped overrides.
+- Waves 1–2 have zero-error budgets.  Wave 3's current non-onboarded
+  packages retain their recorded error budgets (state 70, plan 41); the
+  authoritative harness measures against the current tree.
+
+The historical numbers below are the initial pre-wave inventory, not today's
+allowlist coverage.
 
 ## Measured wave surface
 

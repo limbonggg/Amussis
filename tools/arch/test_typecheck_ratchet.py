@@ -31,8 +31,8 @@ from repo_root import repo_root  # noqa: E402
 REPO_ROOT = repo_root(__file__)
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 
-# Shrink-only: the current 20 entries expand to 142 package files.  Each wave
-# raises this to the expanded union after its directories are clean.
+# Shrink-only: the coverage floor follows the expanded allowlist. Each wave
+# raises this to the union after its directories are clean.
 ALLOWLISTED_FILE_FLOOR = 223
 
 # Measured isolated error counts for packages that are not yet in the mypy
