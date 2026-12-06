@@ -24,7 +24,7 @@ from amussis.engine.plan_triage import (
     underspecified_steps,
 )
 from amussis.engine.plan_triage import evaluate_enrich_quality
-from amussis.engine.plan_triage import open_review_ids_from_state
+from amussis.engine.plan_triage import EvidenceFailure, open_review_ids_from_state
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback
 from ..services import (
@@ -75,7 +75,9 @@ def _sense_check_quality_problems(
 ) -> list[str]:
     get_project_root = deps.get_project_root
     if get_project_root is None:
-        from amussis.base.discovery.paths import get_project_root
+        from amussis.base.discovery.paths import get_project_root as _default_project_root
+
+        get_project_root = _default_project_root
 
     repo_root = get_project_root()
     triage_ids = active_triage_issue_scope(plan, state)
@@ -120,13 +122,13 @@ def _sense_check_evidence_failures(
     *,
     plan: dict,
     state: dict,
-) -> tuple[list[object], list[object]]:
+) -> tuple[list[EvidenceFailure], list[EvidenceFailure]]:
     from amussis.engine.plan_triage import (
         validate_report_has_file_paths,
         validate_report_references_clusters,
     )
 
-    failures: list[object] = []
+    failures: list[EvidenceFailure] = []
     triage_scope = active_triage_issue_scope(plan, state)
     open_review_ids = (
         open_review_ids_from_state(state) if triage_scope is None else triage_scope
@@ -195,6 +197,7 @@ def run_stage_sense_check(
     print(resolved_deps.colorize("  All enrich-level checks pass after sense-check.", "green"))
 
     _require_report_length(report)
+    assert report is not None
 
     blocking_ev, advisory_ev = _sense_check_evidence_failures(report, plan=plan, state=state)
     if blocking_ev:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TypeAlias, cast
 
 from amussis.base.exception_sets import UsageError
 from amussis.engine.plan_state import (
@@ -17,7 +17,7 @@ from amussis.engine.plan_state import (
 from .steps import print_step
 from amussis.base.coercions import coerce_mapping
 
-StepLike = str | ActionStep
+StepLike: TypeAlias = str | ActionStep
 
 LoadPlanFn = Callable[[], PlanModel]
 SavePlanFn = Callable[[PlanModel], None]

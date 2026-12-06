@@ -589,6 +589,7 @@ def cmd_stage_prompt(
     """Print a raw agent prompt or a terminal-safe human preview."""
     preview = getattr(args, "stage_prompt_preview", None) is not None
     stage = getattr(args, "stage_prompt_preview" if preview else "stage_prompt", None)
+    assert isinstance(stage, str)
     resolved_services = services or default_triage_services()
     plan = resolved_services.load_plan()
     runtime = resolved_services.command_runtime(args)

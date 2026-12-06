@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.coercions import coerce_confidence, coerce_mapping
 from amussis.engine._state.schema import StateModel
@@ -173,11 +173,12 @@ def apply_scan_coverage_to_dimension_scores(
         )
         dim_data["coverage_impacts"] = impacts
 
+    mutable = cast(dict[str, Any], state)
     if not score_confidence_detectors:
-        state["score_confidence"] = _full_score_confidence_payload()
+        mutable["score_confidence"] = _full_score_confidence_payload()
         return
 
-    state["score_confidence"] = {
+    mutable["score_confidence"] = {
         "status": "reduced",
         "confidence": round(
             min(

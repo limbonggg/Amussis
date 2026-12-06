@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -158,7 +158,7 @@ def _as_non_negative_int(value: Any, default: int = 0) -> int:
     return int(number) if number >= 0 else 0
 
 
-def work_items_of(state: StateModel | dict[str, Any]) -> dict[str, WorkItem]:
+def work_items_of(state: Mapping[str, Any]) -> dict[str, WorkItem]:
     """Return the canonical work-item mapping. Never returns a copy.
 
     This is the only sanctioned way to reach work items. ``state["issues"]`` is
@@ -245,7 +245,7 @@ def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport
     for step in STATE_MIGRATIONS:
         if _coerce_version(state) != step.from_version:
             continue
-        step.apply(state)
+        step.apply(cast(dict[str, Any], state))
         state["version"] = step.to_version
         applied.append(f"v{step.from_version}->v{step.to_version}")
     final = _coerce_version(state)
@@ -644,13 +644,13 @@ def _normalize_scan_history(
     state: StateModel | dict[str, Any], report: RepairReport | None
 ) -> None:
     """Drop non-object history entries, then repair per-entry mapping fields."""
-    clean_history: list[dict] = []
+    clean_history: list[ScanHistoryEntry] = []
     dropped_history = 0
-    for entry in state["scan_history"]:
+    for entry in cast(list[object], state["scan_history"]):
         if not isinstance(entry, dict):
             dropped_history += 1
             continue
-        clean_history.append(entry)
+        clean_history.append(cast(ScanHistoryEntry, entry))
     if dropped_history:
         if report is not None:
             report.dropped["scan_history"] = [
@@ -829,11 +829,11 @@ def validate_state_invariants(state: StatePayload | StateModel) -> None:
 
 
 def _coerce_scan_source(
-    state: StateModel | dict[str, Any],
-    metadata: dict[str, Any] | None = None,
+    state: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None = None,
 ) -> str:
-    raw_metadata = metadata if isinstance(metadata, dict) else state.get("scan_metadata")
-    metadata_dict = raw_metadata if isinstance(raw_metadata, dict) else {}
+    raw_metadata = metadata if isinstance(metadata, Mapping) else state.get("scan_metadata")
+    metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     raw_source = metadata_dict.get("source")
     source = raw_source if isinstance(raw_source, str) else ""
     if state.get("last_scan"):
@@ -843,33 +843,33 @@ def _coerce_scan_source(
     return "empty"
 
 
-def scan_source(state: StateModel | dict[str, Any]) -> str:
+def scan_source(state: Mapping[str, Any]) -> str:
     """Return the normalized source that backs the current runtime state."""
     metadata = state.get("scan_metadata")
-    return _coerce_scan_source(state, metadata if isinstance(metadata, dict) else None)
+    return _coerce_scan_source(state, metadata if isinstance(metadata, Mapping) else None)
 
 
-def scan_metadata(state: StateModel | dict[str, Any]) -> ScanMetadataModel:
+def scan_metadata(state: Mapping[str, Any]) -> ScanMetadataModel:
     """Return normalized scan metadata for capability-aware command logic."""
     raw = state.get("scan_metadata")
-    if isinstance(raw, dict):
+    if isinstance(raw, Mapping):
         return cast(ScanMetadataModel, raw)
     if state.get("last_scan"):
         return {"source": "scan"}
     return empty_state()["scan_metadata"]
 
 
-def scan_inventory_available(state: StateModel | dict[str, Any]) -> bool:
+def scan_inventory_available(state: Mapping[str, Any]) -> bool:
     """Whether command consumers can rely on the current issue inventory."""
     return scan_source(state) in {"scan", "plan_reconstruction"}
 
 
-def scan_metrics_available(state: StateModel | dict[str, Any]) -> bool:
+def scan_metrics_available(state: Mapping[str, Any]) -> bool:
     """Whether scan-derived metrics/timestamps are present."""
     return scan_source(state) == "scan"
 
 
-def scan_reconstructed_issue_count(state: StateModel | dict[str, Any]) -> int:
+def scan_reconstructed_issue_count(state: Mapping[str, Any]) -> int:
     """Return the number of issues reconstructed from a saved plan, if any."""
     if scan_source(state) != "plan_reconstruction":
         return 0
@@ -882,9 +882,10 @@ def scan_reconstructed_issue_count(state: StateModel | dict[str, Any]) -> int:
 
 def preserve_integrity_target(state: StateModel) -> float | None:
     """Extract the current subjective integrity target so recompute doesn't erase it."""
-    integrity = state.get("subjective_integrity")
-    if not isinstance(integrity, dict):
+    raw_integrity = cast(object, state.get("subjective_integrity"))
+    if not isinstance(raw_integrity, dict):
         return None
+    integrity = raw_integrity
     raw = integrity.get("target_score")
     if raw is None:
         return None

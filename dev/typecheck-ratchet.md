@@ -12,15 +12,14 @@ required test gate; an unregistered instrument would never run in CI.
 
 ## Current state
 
-Measured 2026-12-06 after the spine waves 1–2, package-shape moves and the
+Measured 2026-12-06 after spine waves 1–3, package-shape moves and the
 work-queue typing expansion:
 
-- 27 allowlist entries expand to 223 package `.py` files (floor 223).
+- 29 allowlist entries expand to 317 package `.py` files (floor 317).
 - `python -m mypy --no-error-summary --no-pretty` exits 0 with no errors,
   including `check_untyped_defs` under the scoped overrides.
-- Waves 1–2 have zero-error budgets.  Wave 3's current non-onboarded
-  packages retain their recorded error budgets (state 70, plan 41); the
-  authoritative harness measures against the current tree.
+- Waves 1–3 have zero-error budgets.  Only wave 4's packages remain to be
+  onboarded by future waves; the harness measures the current tree.
 
 The historical numbers below are the initial pre-wave inventory, not today's
 allowlist coverage.

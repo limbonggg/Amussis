@@ -12,7 +12,7 @@ import argparse
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from amussis.app.commands.helpers.command_runtime import command_runtime
+from amussis.app.commands.helpers.command_runtime import CommandRuntime, command_runtime
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_triage import StagePrerequisite, TriageInput
 from amussis.engine.plan_state import save_plan
@@ -36,9 +36,9 @@ class ReflectAutoConfirmDeps:
     """Dependency bundle for reflect auto-confirm flows."""
 
     triage_input: TriageInput | None = None
-    command_runtime_fn: object | None = None
+    command_runtime_fn: Callable[[argparse.Namespace], CommandRuntime] | None = None
     collect_triage_input_fn: Callable[..., TriageInput] = collect_triage_input
-    detect_recurring_patterns_fn: object = detect_recurring_patterns
+    detect_recurring_patterns_fn: Callable[[dict[str, dict], dict[str, dict]], dict[str, dict]] = detect_recurring_patterns
     save_plan_fn: object | None = None
 
 

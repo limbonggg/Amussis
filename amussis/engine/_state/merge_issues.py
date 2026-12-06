@@ -429,6 +429,7 @@ def verify_disappeared(
     def file_still_exists(rel_file: str) -> bool:
         cached = existence_cache.get(rel_file)
         if cached is None:
+            assert project_root is not None
             cached = os.path.exists(os.path.join(project_root, rel_file))
             existence_cache[rel_file] = cached
         return cached
@@ -842,18 +843,18 @@ def _suppression_metadata_from_state(
     for key, issue in existing.items():
         if not isinstance(issue, Mapping) or not issue.get("suppressed"):
             continue
-        pattern = issue.get("suppression_pattern")
-        if not pattern or "*" in str(pattern) or "::" not in str(pattern):
+        suppression_pattern = issue.get("suppression_pattern")
+        if not suppression_pattern or "*" in str(suppression_pattern) or "::" not in str(suppression_pattern):
             continue
-        entry = metadata.setdefault(str(pattern), {})
+        entry = metadata.setdefault(str(suppression_pattern), {})
         recorded = entry.setdefault("fingerprints", [])
         if not isinstance(recorded, list):
             recorded = []
             entry["fingerprints"] = recorded
-        known = seen.get(str(pattern))
+        known = seen.get(str(suppression_pattern))
         if known is None:
             known = {str(value) for value in recorded if value}
-            seen[str(pattern)] = known
+            seen[str(suppression_pattern)] = known
         fingerprint = issue_suppression_fingerprint(issue)
         fingerprint_id = str(issue.get("id") or key)
         fingerprints[fingerprint_id] = fingerprint

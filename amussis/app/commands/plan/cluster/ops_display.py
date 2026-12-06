@@ -69,7 +69,7 @@ def _print_cluster_metadata(cluster_name: str, cluster: dict) -> None:
         print(colorize(f"  Action: {action}", "dim"))
 
 
-def _print_cluster_steps(steps: list[dict] | list[str]) -> None:
+def _print_cluster_steps(steps: list[dict | str]) -> None:
     if not steps:
         return
     done_count = sum(1 for s in steps if isinstance(s, dict) and s.get("done", False))

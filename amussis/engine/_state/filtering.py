@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 __all__ = [
     "issue_in_scan_scope",
@@ -184,7 +184,7 @@ class IgnoreSet:
         fingerprints: Mapping[str, str] | None = None,
     ) -> None:
         self._fingerprints = fingerprints
-        entries = []
+        entries: list[tuple[str, str, str | set[str] | tuple[str, ...]]] = []
         for pattern in ignore_patterns:
             if "*" in pattern:
                 kind = "glob_id" if "::" in pattern else "glob_file"
@@ -214,11 +214,11 @@ class IgnoreSet:
         fingerprint_computed = False
         for kind, pattern, data in self._entries:
             if kind == "glob_id":
-                if fnmatch.fnmatch(issue_id, data):
+                if fnmatch.fnmatch(issue_id, cast(str, data)):
                     return pattern
                 continue
             if kind == "glob_file":
-                if fnmatch.fnmatch(file, data):
+                if fnmatch.fnmatch(file, cast(str, data)):
                     return pattern
                 continue
             if kind == "prefix":
@@ -235,10 +235,10 @@ class IgnoreSet:
                     if fingerprint is None and issue:
                         fingerprint = issue_suppression_fingerprint(issue)
                     fingerprint_computed = True
-                if fingerprint and fingerprint in data:
+                if fingerprint and fingerprint in cast(set[str], data):
                     return pattern
                 continue
-            for base in data:
+            for base in cast(tuple[str, ...], data):
                 if file == base or file.startswith(base + "/"):
                     return pattern
         return None

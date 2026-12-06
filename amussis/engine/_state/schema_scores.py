@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -33,19 +34,19 @@ def json_default(obj: Any) -> Any:
     )
 
 
-def get_overall_score(state: dict[str, Any]) -> float | None:
+def get_overall_score(state: Mapping[str, Any]) -> float | None:
     return coerce_percent(state.get("overall_score"))
 
 
-def get_objective_score(state: dict[str, Any]) -> float | None:
+def get_objective_score(state: Mapping[str, Any]) -> float | None:
     return coerce_percent(state.get("objective_score"))
 
 
-def get_strict_score(state: dict[str, Any]) -> float | None:
+def get_strict_score(state: Mapping[str, Any]) -> float | None:
     return coerce_percent(state.get("strict_score"))
 
 
-def get_verified_strict_score(state: dict[str, Any]) -> float | None:
+def get_verified_strict_score(state: Mapping[str, Any]) -> float | None:
     return coerce_percent(state.get("verified_strict_score"))
 
 

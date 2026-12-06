@@ -286,7 +286,9 @@ def run_stage_enrich(
 
     get_project_root = resolved_deps.get_project_root
     if get_project_root is None:
-        from amussis.base.discovery.paths import get_project_root
+        from amussis.base.discovery.paths import get_project_root as _default_project_root
+
+        get_project_root = _default_project_root
 
     triage_ids = active_triage_issue_scope(plan, state)
     quality_report = evaluate_enrich_quality(

@@ -101,7 +101,7 @@ def print_dashboard_header(
         )
 
 
-def _print_completed_guidance(si: object) -> None:
+def _print_completed_guidance(si: TriageInput) -> None:
     """Triage completed, no new issues — point to execution."""
     print(colorize("  Triage complete. Executing current plan.", "green"))
     print(colorize("    amussis next", "dim"))
@@ -109,7 +109,7 @@ def _print_completed_guidance(si: object) -> None:
         print(colorize(f"  {len(si.resolved_since_last)} issue(s) resolved since last triage.", "dim"))
 
 
-def _print_retriage_guidance(si: object, meta: dict) -> None:
+def _print_retriage_guidance(si: TriageInput, meta: dict) -> None:
     """Triage completed but new issues arrived — offer re-triage paths."""
     has_only_additions = bool(si.new_since_last) and not si.resolved_since_last
     if has_only_additions and meta.get("strategy_summary"):
@@ -211,7 +211,7 @@ def _print_in_progress_guidance(
 def print_action_guidance(
     stages: dict,
     meta: dict,
-    si: object,
+    si: TriageInput,
     plan: dict,
     *,
     snapshot: TriageSnapshot,

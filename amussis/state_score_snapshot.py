@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from amussis.engine._state.schema import StateModel, scan_metrics_available
+from collections.abc import Mapping
+from typing import Any
+
+from amussis.engine._state.schema import scan_metrics_available
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,
@@ -13,7 +16,7 @@ from amussis.engine._state.schema_scores import (
 from amussis.engine._state.scoring import suppression_metrics
 
 
-def score_snapshot(state: StateModel) -> ScoreSnapshot:
+def score_snapshot(state: Mapping[str, Any]) -> ScoreSnapshot:
     """Load all four canonical scores from `state` in one call."""
     return ScoreSnapshot(
         overall=get_overall_score(state),
@@ -23,7 +26,7 @@ def score_snapshot(state: StateModel) -> ScoreSnapshot:
     )
 
 
-def measured_score_snapshot(state: StateModel) -> ScoreSnapshot:
+def measured_score_snapshot(state: Mapping[str, Any]) -> ScoreSnapshot:
     """Display-grade snapshot: all-None unless a scan measured the scores.
 
     ``empty_state()`` seeds the four score fields with ``0`` so arithmetic on a

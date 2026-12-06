@@ -7,7 +7,7 @@ import contextlib
 import io
 import sys
 from collections.abc import Callable
-
+from typing import cast
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.user_message import print_user_message
 
@@ -23,6 +23,7 @@ from amussis.engine.plan_triage import has_triage_in_queue
 from ..validation.completion_policy import (
     _completion_strategy_valid,
     _confirm_existing_stages_valid,
+    CompletionReadiness,
     _confirm_note_valid,
     _confirm_strategy_valid,
     _confirmed_text_or_error,
@@ -72,6 +73,9 @@ class _TtyMirror(io.StringIO):
     @property
     def encoding(self) -> str:
         return self._encoding
+    @encoding.setter
+    def encoding(self, value: str) -> None:
+        self._encoding = value
 
 
 def _capture_stdout_verbatim(
@@ -287,7 +291,7 @@ def _resolve_confirm_existing_inputs(
         meta=meta,
     )
     _run_refusing_gate(
-        lambda: _confirm_strategy_valid(resolved_strategy),
+        lambda: _confirm_strategy_valid(str(resolved_strategy)),
         refuse_usage,
         "Cannot confirm existing: the strategy is too short.",
     )
@@ -300,7 +304,7 @@ def _resolve_confirm_existing_inputs(
         confirmed=confirmed,
     )
     _run_refusing_gate(
-        lambda: _note_cites_new_issues_or_error(note, si),
+        lambda: _note_cites_new_issues_or_error(note or "", si),
         refuse_blocked,
         "Cannot confirm existing: the note does not cite enough of the new issues.",
     )
@@ -382,12 +386,13 @@ def _cmd_triage_complete(
         "Cannot complete: the sense-check stage could not be confirmed.",
     )
 
-    readiness, captured = _capture_stdout_verbatim(
+    readiness_obj, captured = _capture_stdout_verbatim(
         evaluate_completion_readiness,
         plan,
         state,
         require_confirmed_stages=True,
     )
+    readiness = cast(CompletionReadiness, readiness_obj)
     if not readiness.ok:
         if readiness.stage_gate_failed:
             raise refuse_blocked(readiness.message)
@@ -415,12 +420,14 @@ def _cmd_triage_complete(
         )
     _print_completion_coverage_warning(organized=organized, total=total)
 
-    strategy = _run_refusing_lookup(
-        _resolve_completion_strategy,
-        refuse_usage,
-        "Cannot complete: --strategy is required.",
-        strategy,
-        meta=meta,
+    strategy = str(
+        _run_refusing_lookup(
+            _resolve_completion_strategy,
+            refuse_usage,
+            "Cannot complete: --strategy is required.",
+            strategy,
+            meta=meta,
+        )
     )
     _run_refusing_gate(
         lambda: _completion_strategy_valid(strategy),

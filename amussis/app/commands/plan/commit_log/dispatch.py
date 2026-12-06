@@ -251,7 +251,7 @@ def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
         return
 
     plan = load_plan()
-    handler = _COMMIT_LOG_HANDLERS.get(action)
+    handler = _COMMIT_LOG_HANDLERS.get(action) if isinstance(action, str) else None
     if handler is None:
         _cmd_commit_log_status(plan)
         return

@@ -124,7 +124,7 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
     next_command = "amussis next --count 20"
 
     if output_path is not None:
-        _write_plan_artifact(output, plan_md, what="plan")
+        _write_plan_artifact(str(output), plan_md, what="plan")
         print(
             colorize(f"Plan written to {output}", "green", stream=sys.stderr),
             file=sys.stderr,

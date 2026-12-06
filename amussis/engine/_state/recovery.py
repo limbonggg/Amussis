@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._state.issue_semantics import ensure_work_item_semantics
 from amussis.engine._state.schema import (
+    WorkItem,
     ensure_state_defaults,
     scan_source,
     utc_now,
@@ -63,11 +65,11 @@ def _recovered_generic_summary(issue_id: str) -> str:
     return f"Recovered plan item: {issue_id}"
 
 
-def _recovered_item_from_id(issue_id: str) -> dict[str, Any]:
+def _recovered_item_from_id(issue_id: str) -> WorkItem:
     if issue_id.startswith(("review::", "concerns::")):
         detector = "concerns" if issue_id.startswith("concerns::") else "review"
         parts = issue_id.split("::")
-        return {
+        return cast(WorkItem, {
             "id": issue_id,
             "status": Status.OPEN,
             "detector": detector,
@@ -76,9 +78,9 @@ def _recovered_item_from_id(issue_id: str) -> dict[str, Any]:
             "confidence": "medium",
             "tier": 2,
             "detail": _recovered_review_detail(issue_id),
-        }
+        })
     parts = issue_id.split("::")
-    return {
+    return cast(WorkItem, {
         "id": issue_id,
         "status": Status.OPEN,
         "detector": parts[0] if parts else "unknown",
@@ -94,7 +96,7 @@ def _recovered_item_from_id(issue_id: str) -> dict[str, Any]:
             ],
             "suggestion": "Run a fresh scan to refresh this recovered item.",
         },
-    }
+    })
 
 
 def _append_review_id(
@@ -177,7 +179,7 @@ def saved_plan_open_review_ids(plan: dict | None) -> list[str]:
     return saved_plan_review_ids(plan, include_clusters=False)
 
 
-def has_saved_plan_without_scan(state: dict, plan: dict | None) -> bool:
+def has_saved_plan_without_scan(state: Mapping[str, Any], plan: dict | None) -> bool:
     """Whether a saved plan can be resumed without a current scan state."""
     if scan_source(state) == "scan":
         return False
@@ -194,12 +196,12 @@ def has_saved_plan_without_scan(state: dict, plan: dict | None) -> bool:
 
 
 def _hydrate_saved_issue_ids(
-    state: dict,
+    state: Mapping[str, Any],
     issue_ids: list[str],
-) -> dict:
+) -> dict[str, Any]:
     recovered = dict(state)
-    issues = (work_items_of(state))
-    recovered_issues = dict(issues) if isinstance(issues, dict) else {}
+    issues = work_items_of(state)
+    recovered_issues: dict[str, WorkItem] = dict(issues)
 
     for issue_id in issue_ids:
         if issue_id in recovered_issues:
@@ -218,15 +220,15 @@ def _hydrate_saved_issue_ids(
     return recovered
 
 
-def reconcile_saved_plan_skips(state: dict, plan: dict | None) -> tuple[dict, int]:
+def reconcile_saved_plan_skips(state: Mapping[str, Any], plan: dict | None) -> tuple[dict[str, Any], int]:
     """Restore state statuses for issue IDs preserved only in plan.skipped."""
     skipped = saved_plan_skipped_entries(plan)
     if not skipped:
-        return state, 0
+        return cast(dict[str, Any], state), 0
 
     recovered = dict(state)
     issues = work_items_of(state)
-    recovered_issues = dict(issues) if isinstance(issues, dict) else {}
+    recovered_issues: dict[str, WorkItem] = dict(issues)
     changed = 0
     now = utc_now()
 
@@ -235,7 +237,7 @@ def reconcile_saved_plan_skips(state: dict, plan: dict | None) -> tuple[dict, in
         target_status = skip_kind_state_status(kind)
         if not target_status:
             continue
-        issue = recovered_issues.get(issue_id)
+        issue: WorkItem | None = recovered_issues.get(issue_id)
         if not isinstance(issue, dict):
             issue = _recovered_item_from_id(issue_id)
             recovered_issues[issue_id] = issue
@@ -265,17 +267,17 @@ def reconcile_saved_plan_skips(state: dict, plan: dict | None) -> tuple[dict, in
     return recovered, changed
 
 
-def recover_state_from_saved_plan(state: dict, plan: dict | None) -> dict:
+def recover_state_from_saved_plan(state: Mapping[str, Any], plan: dict | None) -> dict[str, Any]:
     """Hydrate all review IDs recoverable from a saved plan."""
     if not has_saved_plan_without_scan(state, plan):
-        return state
+        return cast(dict[str, Any], state)
     return _hydrate_saved_issue_ids(state, saved_plan_review_ids(plan))
 
 
-def reconstruct_state_from_saved_plan(state: dict, plan: dict | None) -> dict:
+def reconstruct_state_from_saved_plan(state: Mapping[str, Any], plan: dict | None) -> dict[str, Any]:
     """Hydrate only the review IDs still present in the live queue."""
     if not has_saved_plan_without_scan(state, plan):
-        return state
+        return cast(dict[str, Any], state)
     return _hydrate_saved_issue_ids(state, saved_plan_open_review_ids(plan))
 
 

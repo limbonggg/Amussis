@@ -18,6 +18,8 @@ _CONFIDENCE_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 def _resolve_non_negative_int(raw_value: object, default: int) -> tuple[int, bool]:
     """Parse a non-negative integer with fallback. Returns (value, was_valid)."""
+    if not isinstance(raw_value, (str, bytes, int, float)):
+        return default, False
     try:
         value = int(raw_value)
     except (TypeError, ValueError):

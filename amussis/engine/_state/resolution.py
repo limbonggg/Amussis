@@ -21,6 +21,7 @@ from amussis.engine._state.filtering import _matches_pattern
 from amussis.engine._state.issue_semantics import is_review_finding
 from amussis.engine._state.schema import (
     StateModel,
+    SubjectiveAssessment,
     ensure_state_defaults,
     preserve_integrity_target,
     utc_now,
@@ -34,11 +35,11 @@ def coerce_assessment_score(value: object) -> float | None:
     Returns ``None`` when the value cannot be interpreted as a numeric score
     (e.g. bools, non-numeric strings, missing keys).
     """
-    if is_numeric(value):
+    if isinstance(value, (str, bytes, int, float)) and is_numeric(value):
         return display_score(max(0.0, min(100.0, float(value))))
     if isinstance(value, dict):
         raw = value.get("score")
-        if not is_numeric(raw):
+        if not isinstance(raw, (str, bytes, int, float)) or not is_numeric(raw):
             return None
         return display_score(max(0.0, min(100.0, float(raw))))
     return None
@@ -83,7 +84,7 @@ def _mark_stale_assessments_on_review_resolve(
             payload["stale_since"] = now
         else:
             score = coerce_percent(payload)
-            stale: dict[str, object] = {
+            stale: SubjectiveAssessment = {
                 "score": 0.0 if score is None else score,
                 "needs_review_refresh": True,
                 "refresh_reason": f"review_issue_{status}",

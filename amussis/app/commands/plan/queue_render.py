@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
 from amussis.app.commands.helpers.queue_progress import (
@@ -186,7 +189,7 @@ def _resolve_effective_cluster(plan: dict, cluster_filter: str | None) -> str | 
 
 def _build_queue_items(
     *,
-    state: dict,
+    state: StateModel,
     plan: dict,
     include_skipped: bool,
     effective_cluster: str | None,

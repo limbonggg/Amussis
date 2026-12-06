@@ -256,8 +256,6 @@ def _print_recurring_or_first_triage(
 
 def _print_strategist_briefing(meta: dict) -> None:
     briefing = coerce_mapping(meta.get("strategist_briefing"))
-    if not isinstance(briefing, dict):
-        return
     focus = [
         safe_display(entry.get("name", ""), limit=0)
         for entry in briefing.get("focus_dimensions", [])
