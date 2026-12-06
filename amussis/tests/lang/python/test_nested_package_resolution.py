@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine.detectors.coverage.mapping import import_based_mapping
+from amussis.engine.detectors.test_coverage.mapping import import_based_mapping
 from amussis.languages.python.detectors.deps import build_dep_graph
 from amussis.languages.python.detectors.deps_dynamic import (
     find_python_dynamic_imports,

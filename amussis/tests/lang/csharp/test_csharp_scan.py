@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.engine.planning.scan import PlanScanOptions
-from amussis.engine.planning.scan import generate_issues
+from amussis.engine.scan import PlanScanOptions
+from amussis.engine.scan import generate_issues
 from amussis.languages._framework.runtime_support.runtime import LangRunOverrides, make_lang_run
 from amussis.languages.csharp import CSharpConfig
 from amussis.languages.csharp.phases import _apply_csharp_actionability_gates

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.plan.override.io as override_io_mod
-import amussis.app.commands.plan.override.misc as override_misc_mod
+import amussis.app.commands.plan.override.plan_verbs as override_misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as override_resolve_cmd_mod
 import amussis.app.commands.plan.override.resolve_helpers as resolve_helpers_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod

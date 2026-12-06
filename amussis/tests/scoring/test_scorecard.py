@@ -1073,7 +1073,7 @@ class TestScorecardDimensionDisplay:
         collapse helper's ``detectors`` payload straight to the suffix, so it
         stayed green while the real projection dropped that payload.
         """
-        from amussis.app.commands.scan.reporting.dimensions import (
+        from amussis.app.output.dimensions import (
             show_scorecard_subjective_measures,
         )
 
@@ -1174,7 +1174,7 @@ class TestScorecardDimensionDisplay:
         Mutating the table must change the subjective pick order; a second
         hardcoded copy would silently keep the stale order and fail here.
         """
-        import amussis.engine.planning.scorecard_policy as scorecard_policy_mod
+        import amussis.engine.scorecard.policy as scorecard_policy_mod
 
         monkeypatch.setitem(
             scorecard_policy_mod._SCORECARD_DIMENSIONS_BY_LANG,

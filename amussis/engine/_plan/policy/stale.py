@@ -10,7 +10,7 @@ from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine._work_queue.helpers import slugify
-from amussis.engine.planning.scorecard_projection import all_subjective_entries
+from amussis.engine.scorecard.projection import all_subjective_entries
 
 
 def open_review_ids(state: StateModel) -> set[str]:

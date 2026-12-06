@@ -11,7 +11,7 @@ from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.output.emit import emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_backlog_queue
+from amussis.engine.work_queue import build_backlog_queue
 
 from amussis.app.commands.next.queue_flow import (
     BACKLOG_QUEUE_VIEW,

@@ -10,7 +10,7 @@ import amussis.state_scoring as scoring_mod
 from amussis.app.commands.helpers.score_update import print_strict_target_nudge
 from amussis.base.output.terminal import format_score_delta
 from amussis.base.rounding import display_score
-from amussis.app.commands.scan.reporting import presentation as presentation_mod
+from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
 from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER

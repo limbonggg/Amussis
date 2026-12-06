@@ -13,9 +13,7 @@ from amussis.app.commands.helpers.rendering import (
     print_ranked_actions,
 )
 from amussis.app.commands.helpers.subjective import print_subjective_followup
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import read_contained_code_snippet

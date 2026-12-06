@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .misc import (
+from .plan_verbs import (
     cmd_plan_describe,
     cmd_plan_focus,
     cmd_plan_note,

@@ -22,7 +22,6 @@ from amussis.engine.planning.helpers import CONFIDENCE_ORDER
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from amussis.engine.planning.scan import PlanScanOptions
     from amussis.engine.planning.types import PlanItem, PlanState
     from amussis.languages.framework import LangConfig, LangRun
     from amussis.state_io import Issue
@@ -40,7 +39,6 @@ def generate_issues(
     *,
     options: PlanScanOptions | None = None,
 ) -> tuple[list[Issue], dict[str, int]]:
-    from amussis.engine.planning.scan import generate_issues as _generate_issues
 
     return _generate_issues(path, lang, options=options)
 

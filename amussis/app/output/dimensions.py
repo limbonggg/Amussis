@@ -21,7 +21,7 @@ from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base import registry as registry_mod
 from amussis.base.output.terminal import colorize, format_percent_cell, safe_display
 from amussis.state_io import work_items_of
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     dimension_cli_key,
     scorecard_dimension_cli_keys,
     scorecard_dimension_rows,

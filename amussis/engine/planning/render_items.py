@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from amussis.base.config import target_strict_for_state
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.planning.types import PlanState
 from amussis.engine.work_queue import QueueContext
 

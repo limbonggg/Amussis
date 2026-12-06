@@ -55,7 +55,7 @@ from amussis.engine.plan_triage import (
     triage_manual_stage_command,
     triage_stage_prompt_command,
 )
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     all_subjective_entries,
 )
 from amussis.intelligence.integrity import (

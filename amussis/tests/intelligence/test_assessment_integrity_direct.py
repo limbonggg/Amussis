@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.app.commands.review.importing.cmd import _SCORECARD_SUBJECTIVE_AT_TARGET
-from amussis.app.commands.scan.reporting import dimensions as reporting_dimensions
+from amussis.app.output import dimensions as reporting_dimensions
 from amussis.intelligence import integrity as subjective_integrity
 from amussis.intelligence.review.assessment_integrity import (
     bind_scorecard_subjective_at_target,

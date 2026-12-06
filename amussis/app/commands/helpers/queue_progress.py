@@ -24,7 +24,7 @@ from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.helpers import is_subjective_queue_item
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.work_queue import cluster_exists, collapse_clusters, filter_cluster_focus
 from amussis.state_scoring import measured_score_snapshot
 

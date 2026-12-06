@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 import amussis.languages.typescript.test_coverage as ts_cov
-from amussis.engine.detectors.coverage.mapping import (
+from amussis.engine.detectors.test_coverage.mapping import (
     _build_prod_module_index,
     analyze_test_quality,
     import_based_mapping,
     naming_based_mapping,
 )
-from amussis.engine.detectors.coverage.mapping_imports import (
+from amussis.engine.detectors.test_coverage.mapping.imports import (
     _resolve_barrel_reexports,
     _resolve_import,
 )
@@ -390,7 +390,7 @@ class TestResolveBarrelReexports:
         util_a = _write_file(tmp_path, "pkg/util.py", "# a\n")
         util_b = _write_file(tmp_path, "services/util.py", "# b\n")
         monkeypatch.setattr(
-            "amussis.engine.detectors.coverage.mapping.get_project_root",
+            "amussis.engine.detectors.test_coverage.mapping.core.get_project_root",
             lambda: tmp_path,
         )
 

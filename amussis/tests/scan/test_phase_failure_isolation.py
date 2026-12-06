@@ -18,13 +18,13 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.scan.cmd as scan_cmd_mod
-import amussis.engine.planning.scan as scan_plan_mod
+import amussis.engine.scan as scan_plan_mod
 from amussis import state as state_mod
 from amussis.app.commands.scan.cmd import _DegradedScanError
 from amussis.app.commands.scan.workflow import ScanRuntime
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine.planning.scan import (
+from amussis.engine.scan import (
     PHASE_FAILURE_REASON,
     PlanScanOptions,
     generate_issues,

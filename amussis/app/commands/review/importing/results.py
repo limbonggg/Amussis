@@ -5,7 +5,7 @@ from __future__ import annotations
 import amussis.intelligence.narrative.core as narrative_core
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
-from amussis.app.commands.scan.reporting import dimensions as reporting_dimensions
+from amussis.app.output import dimensions as reporting_dimensions
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.output.terminal import colorize
 from amussis.intelligence.narrative.core import NarrativeContext

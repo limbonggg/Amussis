@@ -9,7 +9,7 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.core import build_work_queue as _build_work_queue
 from amussis.engine._work_queue.plan_order import new_item_ids
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )

@@ -24,7 +24,7 @@ from amussis.engine._state.resolution import resolve_issues
 from amussis.engine._state.schema import empty_state
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.models import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )

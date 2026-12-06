@@ -18,7 +18,7 @@ from amussis.app.commands.resolve.selection import _validate_resolve_inputs
 from amussis.app.commands.scan.reporting.text import build_workflow_guide
 from amussis.app.commands.scan.wontfix import augment_with_stale_wontfix_issues
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
-from amussis.engine.planning.scorecard_policy import _compose_scorecard_dimensions
+from amussis.engine.scorecard.policy import _compose_scorecard_dimensions
 from amussis.languages._framework.scaffold_move import find_replacements
 from amussis.languages.go.commands import get_detect_commands
 

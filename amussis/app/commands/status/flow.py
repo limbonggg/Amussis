@@ -19,9 +19,7 @@ from amussis.app.commands.helpers.queue_progress import (
     score_display_mode,
 )
 from amussis.app.commands.next.render_nudges import render_uncommitted_reminder
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS

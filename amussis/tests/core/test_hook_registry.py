@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.engine.hook_registry as registry_mod
-from amussis.engine.detectors.coverage.mapping_imports import _parse_test_imports
+from amussis.engine.detectors.test_coverage.mapping.imports import _parse_test_imports
 from amussis.languages._framework.registry import state as registry_state
 from amussis.engine.hook_registry import (
     clear_lang_hooks,

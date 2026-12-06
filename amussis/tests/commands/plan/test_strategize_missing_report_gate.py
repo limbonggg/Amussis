@@ -24,7 +24,7 @@ from contextlib import nullcontext
 
 import pytest
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError

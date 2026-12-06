@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.planning.types import PlanItem, PlanState
 
 

@@ -40,7 +40,7 @@ from amussis.app.commands.plan.repair_state import cmd_plan_repair_state
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_reorder
 from amussis.app.commands.plan.reorder_handlers import cmd_plan_promote
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.app.commands.plan.triage.command import cmd_plan_triage
+from amussis.app.commands.plan.triage.cmd import cmd_plan_triage
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.engine.plan_state import (

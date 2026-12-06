@@ -78,7 +78,7 @@ def test_engine_layer_imports_without_the_app_layer():
     """
     imported = _modules_after(
         "import amussis.engine._work_queue.synthetic\n"
-        "import amussis.engine.planning.dimension_rows"
+        "import amussis.engine.scorecard.rows"
     )
 
     app_modules = sorted(name for name in imported if name.startswith("amussis.app"))

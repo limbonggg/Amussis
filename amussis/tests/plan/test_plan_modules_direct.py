@@ -10,8 +10,8 @@ import pytest
 import amussis.engine._state.filtering as filtering_mod
 import amussis.engine.contracts.issues as issues_contract
 import amussis.engine.planning.helpers as plan_common_mod
-import amussis.engine.planning.queue_policy as queue_policy_mod
-import amussis.engine.planning.scan as plan_scan_mod
+import amussis.engine._work_queue.plan_policy as queue_policy_mod
+import amussis.engine.scan as plan_scan_mod
 import amussis.engine.planning.select as plan_select_mod
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule

@@ -48,7 +48,7 @@ class DetectorPhase:
     raw detector output to issues with tiers/confidence): it returns
     ``(issues, potentials)`` where ``issues`` are normalized ``Issue`` dicts,
     never raw ``DetectorEntry`` rows. After the phase returns,
-    ``amussis/engine/planning/scan.py::_stamp_issue_context`` adds ``lang``
+    ``amussis/engine/scan.py::_stamp_issue_context`` adds ``lang``
     and ``zone`` and reads the detector id.
 
     `detector_ids` lists every registered detector id the phase can emit. It is

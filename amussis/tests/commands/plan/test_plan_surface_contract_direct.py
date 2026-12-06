@@ -93,7 +93,7 @@ def test_plan_cmd_routes_through_capability_packages() -> None:
     expected = {
         "amussis.app.commands.plan.cluster": "cmd_cluster_dispatch",
         "amussis.app.commands.plan.commit_log": "cmd_commit_log_dispatch",
-        "amussis.app.commands.plan.triage.command": "cmd_plan_triage",
+        "amussis.app.commands.plan.triage.cmd": "cmd_plan_triage",
     }
     for target, symbol in expected.items():
         assert symbol in imports_from_module(module, target), target

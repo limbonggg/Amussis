@@ -6,7 +6,7 @@ import argparse
 
 import pytest
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.confirmations.basic import (
     MIN_ATTESTATION_LEN,
     validate_attestation,

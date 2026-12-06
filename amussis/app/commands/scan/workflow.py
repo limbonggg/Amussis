@@ -53,8 +53,8 @@ from amussis.base.discovery.source import (
     get_exclusions,
 )
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine.planning.scan import PlanScanOptions
-from amussis.engine.planning.scan import generate_issues as generate_plan_issues
+from amussis.engine.scan import PlanScanOptions
+from amussis.engine.scan import generate_issues as generate_plan_issues
 from amussis.languages.framework import (
     LangRunOverrides,
     available_langs,

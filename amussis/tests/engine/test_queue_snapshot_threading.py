@@ -19,7 +19,7 @@ from amussis.engine._work_queue import context as context_mod
 from amussis.engine._work_queue import selection as selection_mod
 from amussis.engine._work_queue import snapshot as snapshot_mod
 from amussis.engine.planning import generate_plan_md
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine._work_queue.plan_policy import build_execution_queue
 
 
 def _issue(

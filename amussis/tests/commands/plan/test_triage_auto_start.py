@@ -6,7 +6,7 @@ import argparse
 
 import pytest
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.engine._plan.triage.stage_queue import inject_triage_stages
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import PlanGateBlockedError

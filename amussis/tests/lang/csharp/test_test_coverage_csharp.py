@@ -2,7 +2,7 @@
 
 import pytest
 
-from amussis.engine.detectors.coverage.mapping import (
+from amussis.engine.detectors.test_coverage.mapping import (
     _map_test_to_source,
     analyze_test_quality,
     import_based_mapping,

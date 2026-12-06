@@ -18,7 +18,7 @@ from amussis.app.commands import directives as directives_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.review.preflight import review_rerun_preflight
 from amussis.app.commands.scan.reporting import agent_context
-from amussis.app.commands.scan.reporting import presentation as presentation_mod
+from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.show import render as show_render
 from amussis.base.output.terminal import safe_display
 

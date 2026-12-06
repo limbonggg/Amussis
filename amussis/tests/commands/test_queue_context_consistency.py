@@ -15,7 +15,7 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
 from amussis.engine._work_queue.inputs import resolve_queue_inputs
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )
@@ -98,7 +98,7 @@ def test_queue_options_keep_explicit_threshold_without_context(reviewed_work):
 
 @pytest.mark.parametrize("builder", [build_execution_queue, build_backlog_queue])
 def test_policy_builders_keep_explicit_threshold_without_context(reviewed_work, builder, monkeypatch):
-    import amussis.engine.planning.queue_policy as queue_policy
+    import amussis.engine._work_queue.plan_policy as queue_policy
 
     state, plan = reviewed_work
     contexts = []

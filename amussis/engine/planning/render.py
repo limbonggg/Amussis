@@ -17,7 +17,7 @@ from amussis.engine._scoring.policy.core import DIMENSIONS
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.schema import work_items_of
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine.work_queue import (
     build_backlog_queue,
     build_execution_queue,
 )
@@ -174,7 +174,7 @@ def _plan_dimension_table(state: PlanState) -> list[str]:
         rendered_names.add(dim.name)
         lines.append(_plan_dimension_row(dim.name, ds, tier=dim.tier, action=dimension_action_type(dim.name, state=state)))
 
-    from amussis.engine.planning.dimension_rows import scorecard_dimension_rows
+    from amussis.engine.scorecard.rows import scorecard_dimension_rows
 
     scorecard_rows = scorecard_dimension_rows(state)
     scorecard_subjective_rows = [

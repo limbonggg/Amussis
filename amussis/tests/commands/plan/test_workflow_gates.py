@@ -15,7 +15,7 @@ import argparse
 
 import pytest
 
-import amussis.app.commands.plan.override.misc as misc_mod
+import amussis.app.commands.plan.override.plan_verbs as misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as resolve_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
 from amussis.base.exception_sets import (

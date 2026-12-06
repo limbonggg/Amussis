@@ -32,7 +32,7 @@ from amussis.base.rounding import display_score
 from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     scorecard_dimensions_payload,
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics

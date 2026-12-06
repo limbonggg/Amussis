@@ -13,7 +13,7 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.output.emit import emit_document, emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 
 from .flow_helpers import resolve_cluster_focus
 from .options import NextOptions

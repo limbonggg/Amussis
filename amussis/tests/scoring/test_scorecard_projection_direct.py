@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     all_subjective_entries,
     dimension_cli_key,
     scorecard_dimension_cli_keys,

@@ -18,7 +18,7 @@ import re
 
 import pytest
 
-import amussis.app.commands.scan.reporting.presentation as presentation_mod
+import amussis.app.output.presentation as presentation_mod
 from amussis.app.commands.plan.triage.confirmations.basic import (
     MIN_ATTESTATION_LEN,
 )

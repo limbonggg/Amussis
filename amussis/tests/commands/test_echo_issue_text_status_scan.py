@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-import amussis.app.commands.scan.reporting.dimensions as scan_dimensions_mod
+import amussis.app.output.dimensions as scan_dimensions_mod
 import amussis.app.commands.scan.reporting.integrity_report as integrity_mod
 import amussis.app.commands.scan.workflow as scan_workflow_mod
 import amussis.app.commands.status.render as status_render_mod

@@ -28,7 +28,7 @@ from amussis.state_ops import (
 from amussis.engine._work_queue.context import resolve_plan_load_status
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 
 _logger = logging.getLogger(__name__)
 

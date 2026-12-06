@@ -7,7 +7,7 @@ import os
 import re
 from types import SimpleNamespace
 
-import amussis.engine.detectors.coverage.mapping_analysis as analysis_mod
+import amussis.engine.detectors.test_coverage.mapping.analysis as analysis_mod
 
 _REPO_ROOT = os.path.normpath("/repo")
 

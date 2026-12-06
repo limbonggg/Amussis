@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS

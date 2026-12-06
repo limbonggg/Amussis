@@ -6,7 +6,7 @@ import pytest
 
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine._work_queue.plan_policy import build_execution_queue
 
 
 def _state(target: float = 85.0) -> dict:

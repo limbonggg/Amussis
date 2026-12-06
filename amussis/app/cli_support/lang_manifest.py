@@ -12,7 +12,7 @@ entries).
 **Dispatch is unaffected.**  Real language resolution still happens through
 ``app/commands/helpers/lang.py`` → ``lang_api.get_lang`` →
 ``discovery.load_all()``, reached from ``_load_shared_runtime`` and
-``engine/planning/scan.py``.  Only *parser construction* stops resolving
+``engine/scan.py``.  Only *parser construction* stops resolving
 plugins.
 
 Accuracy is enforced by ``test_lang_manifest_matches_registry`` in

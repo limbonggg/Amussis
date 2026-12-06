@@ -21,7 +21,7 @@ import amussis.engine._scoring.state_integration_subjective as scoring_subjectiv
 import amussis.engine._work_queue.core as work_queue_core_mod
 import amussis.engine._work_queue.snapshot as snapshot_mod
 import amussis.engine._work_queue.synthetic as synthetic_mod
-import amussis.engine.planning.queue_policy as queue_policy_mod
+import amussis.engine._work_queue.plan_policy as queue_policy_mod
 from amussis.state_score_snapshot import ScoreSnapshot
 
 

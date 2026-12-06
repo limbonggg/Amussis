@@ -6,7 +6,7 @@ from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine._work_queue.plan_policy import build_execution_queue
 
 DIMENSION_KEY = "design_coherence"
 SUBJECTIVE_ID = f"subjective::{DIMENSION_KEY}"

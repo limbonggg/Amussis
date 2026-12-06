@@ -11,7 +11,7 @@ from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config.schema import CONFIG_SCHEMA
-from amussis.engine.planning.scorecard_dimensions import (
+from amussis.engine.scorecard.dimensions import (
     collapse_elegance_dimensions,
     is_unassessed_subjective_placeholder,
     limit_scorecard_dimensions,

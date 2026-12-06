@@ -38,7 +38,7 @@ from unittest.mock import patch
 import pytest
 
 from amussis.app.commands.plan import policy_cmd as policy_cmd_mod
-from amussis.app.commands.plan.override import misc as override_misc_mod
+from amussis.app.commands.plan.override import plan_verbs as override_misc_mod
 from amussis.app.commands.review import preflight as review_preflight_mod
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,

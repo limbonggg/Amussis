@@ -29,7 +29,7 @@ from amussis.engine.work_queue import (
     filter_cluster_focus,
 )
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 
 
 def _truncate(text: str, width: int) -> str:

@@ -13,7 +13,7 @@ from amussis.engine._work_queue.context import (
 )
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.plan_order import collapse_clusters
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .plan_load import ResolvePlanAccess, load_resolve_plan_access

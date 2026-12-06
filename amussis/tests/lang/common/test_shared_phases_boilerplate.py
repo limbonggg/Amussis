@@ -13,7 +13,7 @@ import amussis.languages._framework.base.shared_phases_cache as cache_mod
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.engine.detectors import jscpd_adapter
-from amussis.engine.planning.scan import _build_zone_map
+from amussis.engine.scan import _build_zone_map
 from amussis.languages._framework.base.shared_phases_helpers import (
     _boilerplate_zone_key,
     _filter_boilerplate_entries_by_zone,

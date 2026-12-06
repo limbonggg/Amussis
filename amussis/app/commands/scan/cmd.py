@@ -33,7 +33,7 @@ from amussis.app.commands.scan.plan_nudge import (
     print_plan_workflow_nudge as _print_plan_workflow_nudge_impl,
 )
 from amussis.app.commands.scan.reporting.agent_context import print_llm_summary
-from amussis.app.commands.scan.reporting.dimensions import (
+from amussis.app.output.dimensions import (
     show_dimension_deltas,
     show_score_model_breakdown,
     show_scorecard_subjective_measures,
@@ -74,7 +74,7 @@ from amussis.engine.detectors.test_coverage.io import (
     CoverageReadLoss,
     track_coverage_read_loss,
 )
-from amussis.engine.planning.scan import phase_failures
+from amussis.engine.scan import phase_failures
 from amussis.languages.framework import (
     DetectorCoverageStatus,
     available_langs,

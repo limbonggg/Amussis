@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.app.commands.scan.reporting.dimensions as scan_reporting_dimensions_mod
+import amussis.app.output.dimensions as scan_reporting_dimensions_mod
 
 
 def test_show_score_model_breakdown_prints_recipe_and_drags(capsys):

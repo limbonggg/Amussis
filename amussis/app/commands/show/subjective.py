@@ -22,7 +22,7 @@ from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.state_io import work_items_of
-from amussis.engine.planning.scorecard_projection import dimension_cli_key
+from amussis.engine.scorecard.projection import dimension_cli_key
 
 from .dimension_views import _render_subjective_views_guide
 from .render import render_issues, show_subjective_followup

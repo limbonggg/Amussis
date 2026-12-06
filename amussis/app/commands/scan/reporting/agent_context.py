@@ -27,10 +27,10 @@ from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning import scorecard_projection as scorecard_projection_mod
+from amussis.engine.scorecard import projection as scorecard_projection_mod
 from amussis.intelligence.narrative.served_queue import subjective_review_head
 
-from . import presentation as presentation_mod
+from amussis.app.output import presentation as presentation_mod
 from .text import build_workflow_guide
 
 logger = logging.getLogger(__name__)

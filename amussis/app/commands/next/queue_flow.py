@@ -26,11 +26,11 @@ from amussis.engine._work_queue.plan_order import (
 from amussis.engine._work_queue.policy import explain_queue
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import (
+from amussis.engine.work_queue import (
     build_backlog_queue,
     build_execution_queue,
 )
-from amussis.engine.planning.scorecard_projection import scorecard_dimensions_payload
+from amussis.engine.scorecard.projection import scorecard_dimensions_payload
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.state_scoring import measured_score_snapshot
 

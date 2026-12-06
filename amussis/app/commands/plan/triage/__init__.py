@@ -1,6 +1,6 @@
 """Triage package boundaries.
 
-`command.py` is the CLI entrypoint; `workflow.py` owns routing across stage,
+`cmd.py` is the CLI entrypoint; `workflow.py` owns routing across stage,
 runner, completion, and dashboard flows.
 """
 
@@ -11,7 +11,7 @@ import argparse
 
 def cmd_plan_triage(args: argparse.Namespace) -> None:
     """Dispatch to the triage command implementation."""
-    from .command import cmd_plan_triage as _cmd_plan_triage
+    from .cmd import cmd_plan_triage as _cmd_plan_triage
 
     _cmd_plan_triage(args)
 

@@ -15,7 +15,7 @@ import amussis.app.commands.scan.workflow as scan_workflow_mod
 import amussis.app.commands.langs.cmd as langs_cmd_mod
 import amussis.engine._scoring.state_coverage as state_coverage_mod
 import amussis.engine._state.schema_types as state_schema_types_mod
-import amussis.engine.planning.scan as planning_scan_mod
+import amussis.engine.scan as planning_scan_mod
 import amussis.languages as languages_mod
 import amussis.languages.framework as public_framework_mod
 import amussis.languages._framework as framework_root_mod

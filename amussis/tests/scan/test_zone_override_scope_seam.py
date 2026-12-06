@@ -56,7 +56,7 @@ from amussis.base.config.operator import (
 )
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.zones import Zone
-from amussis.engine.planning.scan import _build_zone_map
+from amussis.engine.scan import _build_zone_map
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.python import PythonConfig
 

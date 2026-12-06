@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.engine.planning import scan as plan_scan_mod
+from amussis.engine import scan as plan_scan_mod
 from amussis.languages._framework.frameworks.detection import (
     detect_ecosystem_frameworks,
 )

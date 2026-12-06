@@ -50,7 +50,7 @@ def test_no_supported_source_returns_none() -> None:
 
 
 def test_scorecard_resolver_delegates_to_the_shared_helper() -> None:
-    from amussis.engine.planning.scorecard_dimensions import resolve_scorecard_lang
+    from amussis.engine.scorecard.dimensions import resolve_scorecard_lang
 
     cases = [
         {"scan_history": [{"lang": "python"}]},

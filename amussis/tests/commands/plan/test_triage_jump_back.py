@@ -6,7 +6,7 @@ import argparse
 
 import pytest
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema import empty_plan

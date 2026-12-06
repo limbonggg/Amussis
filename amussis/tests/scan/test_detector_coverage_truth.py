@@ -36,7 +36,7 @@ from amussis.app.commands.scan.coverage import (
 )
 from amussis.app.commands.status.render_io import StatusQueryRequest
 from amussis.app.commands.status.summary import print_scan_completeness
-from amussis.engine.planning.scan import (
+from amussis.engine.scan import (
     PHASE_FAILURE_REASON,
     _run_phases,
     phase_failures,

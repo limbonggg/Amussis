@@ -13,9 +13,7 @@ from amussis.app.commands.scan.artifacts import (
     emit_scorecard_badge,
     enforce_explicit_badge_request,
 )
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import (
     CommandError,

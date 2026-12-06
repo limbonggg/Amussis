@@ -333,7 +333,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
          (_work_queue/core)                                (+ app command adapters)
 ```
 
-* **Detect.** `engine/planning/scan.py::generate_issues` runs a language's
+* **Detect.** `engine/scan.py::generate_issues` runs a language's
   `LangRun` phases: extractors → detectors → normalization. Detectors are
   data-in/data-out and live at L1; language knowledge lives at L3.
 * **Merge.** `engine/_state/merge.py::merge_scan` upserts findings into
