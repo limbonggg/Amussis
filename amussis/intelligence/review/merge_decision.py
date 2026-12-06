@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import argparse
 import re
 from typing import Any, TypedDict
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.exception_sets import UsageError
 from amussis.intelligence.review.issue_merge import (
     merge_list_fields,
     normalize_word_set,
@@ -141,15 +139,6 @@ def merge_issue_details(
     pick_longer_text(primary_detail, duplicate_detail, "suggestion")
     track_merged_from(primary_detail, duplicate.get("id", ""))
 
-def similarity_threshold(args: argparse.Namespace) -> float:
-    try:
-        similarity = float(getattr(args, "similarity", 0.8))
-    except (TypeError, ValueError):
-        similarity = 0.8
-    if not 0.0 <= similarity <= 1.0:
-        raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
-    return similarity
-
 def open_holistic_review_issues(
     items: list[ReviewIssueStatePayload],
 ) -> list[ReviewIssueStatePayload]:
@@ -167,5 +156,4 @@ __all__ = [
     "merge_groups",
     "merge_issue_details",
     "open_holistic_review_issues",
-    "similarity_threshold",
 ]

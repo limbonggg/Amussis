@@ -7,16 +7,18 @@ from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.query import write_query
+from amussis.base.coercions import coerce_positive_int
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
 from amussis.base.output.terminal import colorize, format_name_list
 
 from amussis.intelligence.review.packet.build import (
+    ReviewPacketContext,
     build_review_packet_payload,
     build_import_next_command,
-    resolve_review_packet_context,
 )
 from amussis.intelligence.review.blind_packet import blind_workflow
+from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
     REVIEW_ANCHOR_ENV,
     packet_hmac_hex,
@@ -28,6 +30,34 @@ from amussis.intelligence.review.runtime.paths import (
     blind_packet_path,
     review_packet_dir,
 )
+
+
+def resolve_review_packet_context(args: object) -> ReviewPacketContext:
+    """Parse shared packet options from CLI args."""
+    dimensions = parse_dimension_list(args)
+    retrospective = bool(getattr(args, "retrospective", True))
+    retrospective_max_issues = coerce_positive_int(
+        getattr(args, "retrospective_max_issues", None),
+        default=30,
+        minimum=1,
+    )
+    retrospective_max_batch_items = coerce_positive_int(
+        getattr(args, "retrospective_max_batch_items", None),
+        default=20,
+        minimum=1,
+    )
+    return ReviewPacketContext(
+        path=Path(getattr(args, "path", ".") or "."),
+        state_path=(
+            Path(getattr(args, "state"))
+            if getattr(args, "state", None)
+            else None
+        ),
+        dimensions=dimensions,
+        retrospective=retrospective,
+        retrospective_max_issues=retrospective_max_issues,
+        retrospective_max_batch_items=retrospective_max_batch_items,
+    )
 
 
 def do_prepare(

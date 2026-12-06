@@ -12,7 +12,6 @@ import pytest
 from amussis import state as state_mod
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
 import amussis.app.commands.review.merge as merge_mod
-import amussis.intelligence.review.merge_decision as merge_decision
 from amussis.engine._state.merge_issues import upsert_issues
 
 
@@ -145,7 +144,7 @@ def test_merge_similarity_outside_zero_one_is_a_usage_error(value: float) -> Non
     code 0 to say it went as intended.
     """
     with pytest.raises(UsageError) as exc_info:
-        merge_decision.similarity_threshold(argparse.Namespace(similarity=value))
+        merge_mod.similarity_threshold(argparse.Namespace(similarity=value))
     assert exc_info.value.exit_code == EXIT_USAGE
     assert f"--similarity must be between 0 and 1, got: {value}" in (
         exc_info.value.message
@@ -157,7 +156,7 @@ def test_merge_similarity_within_zero_one_is_accepted(value: float) -> None:
     """Both endpoints are meaningful: 1.0 merges only exact duplicates is the
     far one, 0.0 merges everything is the other; neither is a typo."""
     assert (
-        merge_decision.similarity_threshold(argparse.Namespace(similarity=value))
+        merge_mod.similarity_threshold(argparse.Namespace(similarity=value))
         == value
     )
 

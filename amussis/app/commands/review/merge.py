@@ -7,6 +7,7 @@ import argparse
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
+from amussis.base.exception_sets import UsageError
 from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
 from amussis.state_io import mutate_state
@@ -98,9 +99,20 @@ def _merge_in_place(
     )
     return merge_groups, merged_pairs, state
 
+def similarity_threshold(args: argparse.Namespace) -> float:
+    """Parse and validate the ``--similarity`` CLI threshold."""
+    try:
+        similarity = float(getattr(args, "similarity", 0.8))
+    except (TypeError, ValueError):
+        similarity = 0.8
+    if not 0.0 <= similarity <= 1.0:
+        raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
+    return similarity
+
+
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
-    similarity = merge_decision.similarity_threshold(args)
+    similarity = similarity_threshold(args)
     runtime = command_runtime(args)
     state = runtime.state
     state_file = runtime.state_path

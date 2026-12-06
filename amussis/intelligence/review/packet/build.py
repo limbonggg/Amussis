@@ -9,12 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import amussis.intelligence.narrative.core as narrative_mod
-from amussis.base.coercions import coerce_positive_int
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.engine._state.schema import StateModel
 from amussis.engine.plan_state import plan_path_for_state
 from amussis.intelligence.review.dimensions.parse import (
-    parse_dimension_list,
     validate_requested_dimensions,
 )
 from amussis.intelligence.review.packet.policy import (
@@ -36,34 +34,6 @@ class ReviewPacketContext:
     retrospective: bool
     retrospective_max_issues: int
     retrospective_max_batch_items: int
-
-
-def resolve_review_packet_context(args: Any) -> ReviewPacketContext:
-    """Parse shared packet options from CLI args."""
-    dimensions = parse_dimension_list(args)
-    retrospective = bool(getattr(args, "retrospective", True))
-    retrospective_max_issues = coerce_positive_int(
-        getattr(args, "retrospective_max_issues", None),
-        default=30,
-        minimum=1,
-    )
-    retrospective_max_batch_items = coerce_positive_int(
-        getattr(args, "retrospective_max_batch_items", None),
-        default=20,
-        minimum=1,
-    )
-    return ReviewPacketContext(
-        path=Path(getattr(args, "path", ".") or "."),
-        state_path=(
-            Path(getattr(args, "state"))
-            if getattr(args, "state", None)
-            else None
-        ),
-        dimensions=dimensions,
-        retrospective=retrospective,
-        retrospective_max_issues=retrospective_max_issues,
-        retrospective_max_batch_items=retrospective_max_batch_items,
-    )
 
 
 def build_holistic_packet(
@@ -221,5 +191,4 @@ __all__ = [
     "build_review_packet_payload",
     "build_import_next_command",
     "require_non_empty_packet",
-    "resolve_review_packet_context",
 ]
