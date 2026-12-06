@@ -7,8 +7,8 @@ from collections import defaultdict
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.discovery.paths import get_area
-from amussis.state_compat import path_scoped_issues
-from amussis.state_compat import is_assessment_request
+from amussis.state_ops import path_scoped_issues
+from amussis.state_ops import is_assessment_request
 from amussis.state_io import work_items_of
 
 

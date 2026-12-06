@@ -12,7 +12,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -36,11 +36,13 @@ from amussis.engine._plan.sync.workflow import (
     clear_score_communicated_sentinel,
 )
 from amussis.engine._plan.state_surface import (
-    StateModel,
     recompute_stats,
     refresh_scan_history_scores,
     work_items_of,
 )
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 logger = logging.getLogger(__name__)
 

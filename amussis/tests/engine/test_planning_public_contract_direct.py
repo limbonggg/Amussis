@@ -130,7 +130,7 @@ def test_legacy_state_umbrella_importer_count_is_ratcheted() -> None:
 
     Twenty-one runtime modules still import the legacy umbrella.  New code must
     use the canonical facades (``state_io`` / ``state_scoring`` /
-    ``state_score_snapshot`` / ``state_compat``); pinning the count keeps the
+    ``state_score_snapshot`` / ``state_ops``); pinning the count keeps the
     legacy door visible and monotone shrinking instead of silently re-growing.
     """
     package_root = Path(__file__).resolve().parents[2]
@@ -143,7 +143,7 @@ def test_legacy_state_umbrella_importer_count_is_ratcheted() -> None:
 
 
 def test_legacy_state_pin_counts_both_import_forms(tmp_path) -> None:
-    """Both idioms count; a ``state_compat`` import must not be mistaken for one."""
+    """Both idioms count; a ``state_ops`` import must not be mistaken for one."""
     (tmp_path / "a_plain.py").write_text(
         "import amussis.state as m\n", encoding="utf-8"
     )
@@ -151,7 +151,7 @@ def test_legacy_state_pin_counts_both_import_forms(tmp_path) -> None:
         "from amussis import state as m\n", encoding="utf-8"
     )
     (tmp_path / "c_compat.py").write_text(
-        "import amussis.state_compat as m\n", encoding="utf-8"
+        "import amussis.state_ops as m\n", encoding="utf-8"
     )
 
     assert _legacy_state_importers(tmp_path) == ["a_plain.py", "b_from.py"]

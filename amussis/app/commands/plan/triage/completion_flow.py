@@ -21,7 +21,7 @@ from amussis.engine.plan_ops import (
     mark_postflight_scan_completed,
 )
 from amussis.engine.plan_ops import reconcile_plan
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_triage_complete_event,
 )

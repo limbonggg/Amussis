@@ -21,7 +21,7 @@ from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import WORKFLOW_RUN_SCAN_ID
 from amussis.engine.plan_ops import current_lifecycle_phase
 from amussis.engine.plan_ops import live_planned_queue_empty
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_scan_preflight_event,
 )

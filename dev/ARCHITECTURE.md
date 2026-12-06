@@ -52,7 +52,7 @@ Assignment is mechanical:
 | **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `scoring`, `work_queue` | remaining `top == "engine"` |
 | **L5 intelligence** | `intelligence`, `intelligence.narrative`, `intelligence.review`, `intelligence.integrity` | `top == "intelligence"` |
 | **L6 app** | `app`, `app.cli_support`, `app.commands`, `app.output`, plus `cli.py` and `__main__.py` | `top == "app"`, or module in `ENTRY_MODULES` |
-| **ROOT** *(unplaced, not a layer)* | `state`, `state_compat`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
+| **ROOT** *(unplaced, not a layer)* | `state`, `state_ops`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
 | **outside the model** | `amussis.data`, `amussis.tests` | in `arch_graph.EXCLUDE_DIRS`; not in the graph |
 
 Four notes that are easy to get wrong:
@@ -129,7 +129,7 @@ unplaced `state*` shim, keyed by source layer. The first five columns are the
 pinned **ceilings**. Measured counts equal those ceilings; L6-to-root and
 root-to-root edges are deliberately unbudgeted. The L5 ceiling moved 13 → 16
 in cycle 8 as a deliberate direction change: intelligence/review narrative
-callers now import the sanctioned root state facades (`state_compat`,
+callers now import the sanctioned root state facades (`state_ops`,
 `state_scoring`) instead of private `engine._scoring`/`engine._state`
 internals — facade bypasses shrank (state 331 → 323, scoring 50 → 46) while
 the sanctioned-facade edge budget grew.
@@ -171,7 +171,6 @@ not real.
 | --- | --- | --- | --- |
 | `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_compat`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 323 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
@@ -314,8 +313,9 @@ loader uses the primitive directly.
 The schema owners are `engine/_state/schema.py` and `engine/_plan/schema/`.
 `amussis/state_io.py` (persistence + schema) and
 `amussis/state_scoring.py` (score-only) are the public facades;
-`amussis/state.py` is a frozen legacy re-export surface over `state_compat.py`
-(explicit names, migration pending — it may only shrink, never grow).
+`amussis/state.py` is a frozen legacy re-export surface over the canonical
+state doors `state_io.py`, `state_ops.py` and `state_score_snapshot.py`
+(explicit names — it may only shrink, never grow).
 Command modules do not introduce ad-hoc persisted fields.
 
 ---

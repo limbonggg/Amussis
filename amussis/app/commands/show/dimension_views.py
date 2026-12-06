@@ -6,7 +6,7 @@ from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import is_triage_finding
+from amussis.state_ops import is_triage_finding
 from amussis.state_io import work_items_of
 
 from .render import show_subjective_followup

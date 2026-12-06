@@ -24,7 +24,7 @@ from amussis.intelligence.narrative.reminders_rules_primary import (
     _wontfix_debt_reminders,
     _zone_classification_reminder,
 )
-from amussis.state_compat import path_scoped_issues
+from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import score_snapshot
 

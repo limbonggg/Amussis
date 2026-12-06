@@ -7,7 +7,7 @@ Traditional tools catch mechanical issues — linters, formatters, dead code fin
 ```
 amussis/
 ├── cli.py              # Argparse, main(), CommandError → exit-code mapping
-├── state.py            # Legacy frozen re-export surface over state_compat
+├── state.py            # Legacy frozen re-export surface over the canonical state doors
 ├── state_io.py         # Public state persistence + schema facade
 ├── state_scoring.py    # Public score-only state facade
 ├── app/                # L6  CLI layer
@@ -74,7 +74,7 @@ L6  app/                      CLI surface: parser, command routing, confirmation
 ```
 
 `amussis/state_io.py`, `state_scoring.py`, `state_score_snapshot.py`,
-`state_compat.py` and `state.py` are **unplaced** (the model's `ROOT` sentinel):
+`state_ops.py` and `state.py` are **unplaced** (the model's `ROOT` sentinel):
 they are the 1.x state shims, imported from every layer, and calling them "app
 layer" would launder real violations. Edges into them are budgeted per source
 layer instead.

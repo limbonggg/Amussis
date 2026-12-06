@@ -15,7 +15,7 @@ from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
 from amussis.base.output.user_message import print_user_message
-from amussis.state_compat import path_scoped_issues
+from amussis.state_ops import path_scoped_issues
 from amussis.state_io import work_items_of
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions

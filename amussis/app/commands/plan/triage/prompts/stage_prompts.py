@@ -25,7 +25,7 @@ from amussis.base.prompt_text import (
     single_line,
 )
 from amussis.engine.plan_triage import collect_strategist_input
-from amussis.state_compat import load_progression
+from amussis.state_ops import load_progression
 from amussis.engine.plan_triage import (
     TriageInput,
     build_triage_prompt,

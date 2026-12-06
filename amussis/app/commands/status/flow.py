@@ -183,7 +183,7 @@ def print_score_section(
                 extract_strict_trend,
                 format_sparkline,
             )
-            from amussis.state_compat import load_progression
+            from amussis.state_ops import load_progression
 
             spark = format_sparkline(extract_strict_trend(load_progression()))
             if spark:

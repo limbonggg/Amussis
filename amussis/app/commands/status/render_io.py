@@ -18,7 +18,7 @@ from amussis.base.output.terminal import (
     format_percent_cell,
     print_table,
 )
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
 

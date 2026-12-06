@@ -44,7 +44,7 @@ from amussis.engine.plan_ops import (
     clear_score_communicated_sentinel,
 )
 from amussis.engine.plan_ops import sync_import_scores_needed
-from amussis.state_compat import (
+from amussis.state_ops import (
     execution_log_ids_since,
     extract_review_payload_detail,
     append_progression_event,

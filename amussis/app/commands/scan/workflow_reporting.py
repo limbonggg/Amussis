@@ -35,9 +35,9 @@ from amussis.base.output.emit import emit_warning
 from amussis.engine.contracts.review_dimensions.metadata import (
     resettable_default_dimensions,
 )
-from amussis.state_compat import path_scoped_issues
-from amussis.state_compat import MergeScanOptions, merge_scan
-from amussis.state_compat import (
+from amussis.state_ops import path_scoped_issues
+from amussis.state_ops import MergeScanOptions, merge_scan
+from amussis.state_ops import (
     apply_issue_noise_budget,
     resolve_issue_noise_settings,
 )

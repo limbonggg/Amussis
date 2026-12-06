@@ -20,7 +20,7 @@ from amussis.base.output.terminal import colorize
 from amussis.base.output.contract import OutputResult
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import compute_health_breakdown
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 from amussis.state_scoring import score_snapshot

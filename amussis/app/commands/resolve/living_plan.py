@@ -21,7 +21,7 @@ from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
 )
 from amussis.engine.plan_ops import live_planned_queue_empty, reconcile_plan
-from amussis.state_compat import (
+from amussis.state_ops import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )

@@ -14,7 +14,7 @@ from amussis.engine._scoring.results.core import (
 )
 from amussis.engine._scoring.results.health import compute_health_score
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
-from amussis.state_compat import path_scoped_issues
+from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import DIMENSIONS, merge_potentials
 

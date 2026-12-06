@@ -12,7 +12,7 @@ import logging
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_postflight_scan_event,
 )

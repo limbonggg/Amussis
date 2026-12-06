@@ -14,7 +14,7 @@ from amussis.base.output.terminal import colorize, safe_display
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from amussis.engine.plan_triage import collect_strategist_input
 from amussis.state_io import mutate_state_and_plan
-from amussis.state_compat import append_progression_event, load_progression
+from amussis.state_ops import append_progression_event, load_progression
 from amussis.state_io import utc_now
 from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 

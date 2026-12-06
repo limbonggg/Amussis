@@ -24,7 +24,7 @@ from amussis.base.exception_sets import (
     UsageError,
 )
 from amussis.base.output.terminal import colorize
-from amussis.state_compat import coerce_assessment_score
+from amussis.state_ops import coerce_assessment_score
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,

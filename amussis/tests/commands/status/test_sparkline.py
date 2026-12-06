@@ -97,7 +97,7 @@ def test_print_score_section_renders_sparkline_when_three_checkpoints_exist(
             {"event_type": "plan_checkpoint", "payload": {"scores": {"strict": 75.0}}},
         ]
 
-    monkeypatch.setattr("amussis.state_compat.load_progression", fake_load_progression)
+    monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
     flow_mod.print_score_section(
         state={},
@@ -128,7 +128,7 @@ def test_print_score_section_omits_sparkline_when_checkpoint_count_is_below_thre
             {"event_type": "plan_checkpoint", "payload": {"scores": {"strict": 72.0}}},
         ]
 
-    monkeypatch.setattr("amussis.state_compat.load_progression", fake_load_progression)
+    monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
     flow_mod.print_score_section(
         state={},
@@ -153,7 +153,7 @@ def test_print_score_section_ignores_sparkline_failures(
         raise OSError("broken progression")
 
     monkeypatch.setattr(
-        "amussis.state_compat.load_progression",
+        "amussis.state_ops.load_progression",
         raising_load_progression,
     )
 

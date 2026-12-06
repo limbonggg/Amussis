@@ -37,9 +37,9 @@ from amussis.engine.plan_ops import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
-from amussis.state_compat import MergeScanOptions, merge_scan
+from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_io import StateModel, get_state_dir
-from amussis.state_compat import scan_path_of
+from amussis.state_ops import scan_path_of
 from amussis.engine.plan_state import load_plan, plan_lock, save_plan
 from amussis.languages.framework import available_langs, get_lang
 from amussis.state_io import mutate_state, save_state

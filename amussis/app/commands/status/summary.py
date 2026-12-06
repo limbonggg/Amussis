@@ -6,7 +6,7 @@ from amussis.app.commands.helpers.by_language import reduced_coverage_message
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.state_io import (
     scan_metrics_available,

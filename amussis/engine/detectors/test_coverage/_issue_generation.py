@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine.detectors.coverage.mapping import (
+from .mapping import (
     build_production_test_index,
     build_test_import_index,
 )

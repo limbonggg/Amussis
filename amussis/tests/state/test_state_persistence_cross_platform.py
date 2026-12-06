@@ -52,11 +52,11 @@ def test_state_lock_shim_is_gone():
     """
     persistence_mod = importlib.import_module("amussis.engine._state.persistence")
     state_io = importlib.import_module("amussis.state_io")
-    state_compat = importlib.import_module("amussis.state_compat")
+    state_ops = importlib.import_module("amussis.state_ops")
 
     assert not hasattr(persistence_mod, "state_lock")
     assert "state_lock" not in persistence_mod.__all__
     assert not hasattr(state_io, "state_lock")
     assert "state_lock" not in state_io.__all__
-    assert not hasattr(state_compat, "state_lock")
-    assert "state_lock" not in state_compat.__all__
+    assert not hasattr(state_ops, "state_lock")
+    assert "state_lock" not in state_ops.__all__

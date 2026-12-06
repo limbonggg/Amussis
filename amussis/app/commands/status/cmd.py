@@ -29,7 +29,7 @@ from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
 from amussis.engine.planning.scorecard_projection import (

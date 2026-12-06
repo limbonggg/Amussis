@@ -38,7 +38,7 @@ from amussis.engine.plan_ops import (
     scan_gate_status,
     triage_gate_stage_order,
 )
-from amussis.state_compat import (
+from amussis.state_ops import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )

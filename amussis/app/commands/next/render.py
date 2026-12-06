@@ -18,7 +18,7 @@ from amussis.state_scoring import (
     compute_score_impact,
     get_dimension_for_detector,
 )
-from amussis.state_compat import (
+from amussis.state_ops import (
     is_assessment_request,
     is_review_finding,
 )

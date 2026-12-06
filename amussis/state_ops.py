@@ -1,11 +1,11 @@
 """Public door for the state operations commands need.
 
 Filtering, merging, noise budgets, progression events, recovery and scan-scope
-helpers, so callers never reach into ``amussis.engine._state`` directly.  New
-code should prefer the narrower ``amussis.state_io`` /
-``amussis.state_scoring`` / ``amussis.state_score_snapshot`` facades when they
-carry the needed read.  The ``state_compat`` name is historical: this module
-also remains the compatibility surface behind legacy ``amussis.state`` imports.
+helpers live here, so callers never reach into ``amussis.engine._state``
+directly.  Schema and persistence belong to ``amussis.state_io``; score reads
+belong to ``amussis.state_score_snapshot``.  The public surface is the 49 names
+in ``__all__``; ``work_items_of`` and ``recompute_stats`` stay importable only
+for the engine's single ``_plan`` state adapter.
 """
 
 from amussis.engine.contracts.issues import make_issue
@@ -34,8 +34,8 @@ from amussis.engine._state.merge import (
     upsert_issues,
 )
 from amussis.engine._state.merge_history import refresh_scan_history_scores
-from amussis.state_scoring import recompute_stats
-from amussis.state_io import work_items_of
+from amussis.state_scoring import recompute_stats as recompute_stats
+from amussis.state_io import work_items_of as work_items_of
 from amussis.engine._state.noise import (
     DEFAULT_ISSUE_NOISE_BUDGET,
     DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,
@@ -43,11 +43,6 @@ from amussis.engine._state.noise import (
     resolve_issue_noise_budget,
     resolve_issue_noise_global_budget,
     resolve_issue_noise_settings,
-)
-from amussis.engine._state.persistence import (
-    load_state,
-    mutate_state,
-    save_state,
 )
 from amussis.engine._state.progression import (
     append_progression_event,
@@ -76,58 +71,12 @@ from amussis.engine._state.resolution import (
     resolve_issue_ids,
     resolve_issues,
 )
-from amussis.engine._state.schema import (
-    CURRENT_VERSION,
-    ConcernDismissal,
-    DimensionScore,
-    Issue,
-    ScanMetadataModel,
-    StateModel,
-    StateStats,
-    SubjectiveAssessment,
-    SubjectiveIntegrity,
-    empty_state,
-    ensure_state_defaults,
-    get_state_dir,
-    get_state_file,
-    json_default,
-    migrate_state_keys,
-    scan_inventory_available,
-    scan_metadata,
-    scan_metrics_available,
-    scan_reconstructed_issue_count,
-    scan_source,
-    utc_now,
-    validate_state_invariants,
-    work_items_of,
-)
-from amussis.engine._state.schema_scores import (
-    get_objective_score,
-    get_overall_score,
-    get_strict_score,
-    get_verified_strict_score,
-)
 from amussis.engine._state.scope import objective_backlog_count, scan_path_of
-from amussis.state_score_snapshot import (
-    ScoreSnapshot,
-    score_snapshot,
-    suppression_metrics,
-)
 
 __all__ = [
-    "ConcernDismissal",
-    "CURRENT_VERSION",
     "DEFAULT_ISSUE_NOISE_BUDGET",
     "DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET",
-    "DimensionScore",
-    "Issue",
     "MergeScanOptions",
-    "ScanMetadataModel",
-    "ScoreSnapshot",
-    "StateModel",
-    "StateStats",
-    "SubjectiveAssessment",
-    "SubjectiveIntegrity",
     "append_progression_event",
     "apply_issue_noise_budget",
     "build_plan_checkpoint_event",
@@ -138,18 +87,10 @@ __all__ = [
     "build_triage_complete_event",
     "coerce_assessment_score",
     "counts_toward_objective_backlog",
-    "empty_state",
-    "ensure_state_defaults",
     "ensure_work_item_semantics",
     "execution_log_ids_since",
     "extract_review_payload_detail",
     "find_suspect_detectors",
-    "get_objective_score",
-    "get_overall_score",
-    "get_state_dir",
-    "get_state_file",
-    "get_strict_score",
-    "get_verified_strict_score",
     "has_saved_plan_without_scan",
     "is_assessment_request",
     "is_ignored",
@@ -159,24 +100,19 @@ __all__ = [
     "is_triage_finding",
     "issue_in_scan_scope",
     "issue_suppression_fingerprint",
-    "json_default",
     "last_plan_checkpoint_timestamp",
     "load_progression",
-    "load_state",
     "make_issue",
     "match_issues",
     "matched_ignore_pattern",
     "maybe_append_entered_planning",
     "maybe_append_execution_drain",
     "merge_scan",
-    "migrate_state_keys",
-    "mutate_state",
     "objective_backlog_count",
     "open_scope_breakdown",
     "path_scoped_issues",
     "progression_path",
     "reconcile_saved_plan_skips",
-    "recompute_stats",
     "reconstruct_state_from_saved_plan",
     "refresh_scan_history_scores",
     "remove_ignored_issues",
@@ -185,17 +121,6 @@ __all__ = [
     "resolve_issue_noise_settings",
     "resolve_issue_ids",
     "resolve_issues",
-    "save_state",
-    "scan_inventory_available",
-    "scan_metadata",
-    "scan_metrics_available",
     "scan_path_of",
-    "scan_reconstructed_issue_count",
-    "scan_source",
-    "score_snapshot",
-    "suppression_metrics",
     "upsert_issues",
-    "utc_now",
-    "validate_state_invariants",
-    "work_items_of",
 ]

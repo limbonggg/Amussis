@@ -31,7 +31,7 @@ from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
-from amussis.state_compat import (
+from amussis.state_ops import (
     issue_suppression_fingerprint,
     matched_ignore_pattern,
 )

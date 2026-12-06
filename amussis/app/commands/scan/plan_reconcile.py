@@ -42,7 +42,7 @@ from amussis.engine.plan_ops import (
     reconcile_plan_post_scan as _engine_reconcile_plan_post_scan,
 )
 from amussis.engine.plan_state import load_plan
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_plan_checkpoint_event,
     build_scan_complete_event,

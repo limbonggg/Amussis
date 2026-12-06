@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 
-from amussis.state_compat import match_issues
+from amussis.state_ops import match_issues
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
 from amussis.engine.plan_state import PlanModel
 from amussis.state_io import StateModel
