@@ -49,7 +49,7 @@ ROOT_MODULES = {
     "amussis.state_io",
     "amussis.state_scoring",
     "amussis.state_score_snapshot",
-    "amussis.state_compat",
+    "amussis.state_ops",
     "amussis.state",
 }
 

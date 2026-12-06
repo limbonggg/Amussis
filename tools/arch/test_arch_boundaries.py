@@ -373,7 +373,7 @@ def test_facade_bypass_ratchet() -> None:
     assert facade_lint.main(["--check"]) == 0
 
 
-MAX_BASELINE_PAIRS = {"work_queue": 104, "plan": 64, "state": 323, "scoring": 46}
+MAX_BASELINE_PAIRS = {"work_queue": 96, "plan": 64, "state": 276, "scoring": 46}
 
 
 def test_facade_baseline_lives_beside_its_linter() -> None:
@@ -561,9 +561,9 @@ def test_root_edge_budgets_match_the_architecture_record() -> None:
 def test_facade_budgets_match_the_architecture_record() -> None:
     """Facade bypass ceilings, matching the §4 private-package table exactly."""
     assert MAX_BASELINE_PAIRS == {
-        "work_queue": 104,
+        "work_queue": 96,
         "plan": 64,
-        "state": 323,
+        "state": 276,
         "scoring": 46,
     }, (
         "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "

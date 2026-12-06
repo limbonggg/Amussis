@@ -28,7 +28,7 @@ amussis/
 │   ├── _scoring/       # Scoring policy, detection, results, subjective
 │   ├── _state/         # State schema, persistence, merge, resolution
 │   ├── _work_queue/    # Canonical queue snapshot and queue assembly
-│   ├── planning/       # Read-only plan/queue rendering + issue generation
+│   ├── planning/       # Read-only plan rendering and selection
 │   ├── hook_registry.py # Detector-safe language hook registry
 │   ├── plan_state.py   # Public plan state/schema/policy facade
 │   ├── plan_ops.py     # Public plan mutation facade

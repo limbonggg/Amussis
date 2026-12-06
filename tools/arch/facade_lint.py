@@ -17,7 +17,7 @@ Rules:
   plan_*      : public facades amussis.engine.{plan_state,plan_ops,plan_triage}
                 private pkg   amussis.engine._plan
                 -> KEEP and enforce
-  state       : public facades amussis.{state,state_compat,state_io,
+  state       : public facades amussis.{state,state_ops,state_io,
                 state_scoring,state_score_snapshot}
                 private pkg   amussis.engine._state
                 -> KEEP and enforce
@@ -75,7 +75,7 @@ RULES: list[dict[str, object]] = [
         "private": "amussis.engine._state",
         "facades": [
             "amussis.state",
-            "amussis.state_compat",
+            "amussis.state_ops",
             "amussis.state_io",
             "amussis.state_scoring",
             "amussis.state_score_snapshot",

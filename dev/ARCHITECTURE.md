@@ -169,8 +169,9 @@ not real.
 
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
-| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
+| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 96 bypass pairs |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 276 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
@@ -181,9 +182,11 @@ growth. Read the command, not this table, for today's measurement.
 `from x import a, b` statement produces three pairs. Only growth fails; removing
 a pair passes and prints a hint to re-baseline.
 
-`engine.planning` is a public package, not a facade: it owns read-only
-plan/queue rendering and selection (`generate_plan_md`, `get_next_item`,
-`generate_issues`), and its `__init__` states the ownership split explicitly.
+`engine.planning` is a public package, not a facade: it owns read-only plan
+rendering and selection (`generate_plan_md`, `get_next_item`,
+`get_next_items`); scan issue generation lives in `engine/scan.py`, queue
+builders in `engine/_work_queue/plan_policy.py`, and scorecard projection in
+`engine/scorecard/`.
 
 ---
 
@@ -324,7 +327,7 @@ Command modules do not introduce ad-hoc persisted fields.
 
 ```
 scan ─→ generate_issues ─→ merge_scan ─→ recompute_stats ─→ save_state ─→ reconcile_plan
-         (planning/scan)    (_state/merge)  (_scoring/state_integration)         (_plan/sync)
+         (scan)             (_state/merge)  (_scoring/state_integration)         (_plan/sync)
                                                                                     │
 review ─→ prepare packets ─→ external reviewing agent ─→ import ─→ merge_scan ─────┤
          (intelligence/review)                                                        │
@@ -365,7 +368,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   orchestration, confirmations, display, and the deterministic per-stage
   prompt builders (`prompts/`). Triage writes clusters,
   overrides and queue order into `plan.json`; `next` then renders the projection:
-  `app/commands/next/cmd.py` → `engine/planning/queue_policy.py::build_execution_queue`
+  `app/commands/next/cmd.py` → `engine/_work_queue/plan_policy.py::build_execution_queue`
   → `engine/_work_queue/core.py::build_work_queue`.
 
 ---
