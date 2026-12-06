@@ -29,8 +29,11 @@ def resolve_queue_inputs(
     if status not in ALL_STATUSES:
         raise ValueError(f"Unsupported status filter: {status}")
 
+    threshold_value = (
+        ctx.target_strict if ctx is not None else opts.subjective_threshold
+    )
     try:
-        threshold = float(ctx.target_strict if ctx is not None else opts.subjective_threshold)
+        threshold = float(threshold_value) if threshold_value is not None else 100.0
     except (TypeError, ValueError):
         threshold = 100.0
     threshold = max(0.0, min(100.0, threshold))

@@ -177,6 +177,7 @@ def _merge_execution_candidates(
     triaged_ids = set(
         (coerce_mapping((plan or {}).get("epic_triage_meta"))).get("triaged_ids", []) or []
     )
+    review_ids = executable_review_ids or set()
     board_triage = (
         build_triage_snapshot(plan, state)
         if isinstance(plan, dict) and isinstance(state, dict)
@@ -196,7 +197,7 @@ def _merge_execution_candidates(
 
     def _allowed_while_review_active(item_id: str) -> bool:
         """Triage owns execution: only the board and triaged objectives run."""
-        return item_id in executable_review_ids or item_id in triaged_ids
+        return item_id in review_ids or item_id in triaged_ids
 
     queued_non_review_items = [
         item
@@ -291,7 +292,7 @@ def _workflow_partitions(
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem], list[WorkQueueItem]]:
     if not isinstance(plan, dict):
         return [], [], []
-    scan_items = [
+    scan_items: list[WorkQueueItem] = [
         item
         for item in (
             build_deferred_disposition_item(plan),
@@ -299,7 +300,7 @@ def _workflow_partitions(
         )
         if item is not None
     ]
-    postflight_workflow = [
+    postflight_workflow: list[WorkQueueItem] = [
         item
         for item in (
             build_score_checkpoint_item(plan, state),
@@ -337,7 +338,7 @@ def _build_item_partitions(
     *,
     effective_plan: PlanModel | None,
     scan_path: str | None,
-    scope: object | None,
+    scope: str | None,
     chronic: bool,
     target_strict: float,
 ) -> _Partitions:

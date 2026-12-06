@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from fnmatch import fnmatch
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.enums import issue_status_tokens
@@ -49,7 +49,7 @@ def is_subjective_queue_item(item: WorkQueueItem | dict[str, Any]) -> bool:
     if item.get("kind") == "subjective_dimension":
         return True
     if item.get("kind") == "cluster":
-        members = item.get("members", [])
+        members = cast(list[WorkQueueItem], item.get("members", []))
         return bool(members) and all(
             m.get("kind") == "subjective_dimension" for m in members
         )

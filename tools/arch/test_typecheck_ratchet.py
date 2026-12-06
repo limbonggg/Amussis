@@ -33,7 +33,7 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 # Shrink-only: the current 20 entries expand to 142 package files.  Each wave
 # raises this to the expanded union after its directories are clean.
-ALLOWLISTED_FILE_FLOOR = 199
+ALLOWLISTED_FILE_FLOOR = 223
 
 # Measured isolated error counts for packages that are not yet in the mypy
 # allowlist.  Budgets never rise; a wave fixes its package and sets the entry

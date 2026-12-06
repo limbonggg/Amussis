@@ -54,9 +54,10 @@ def select_queue_items(
 ) -> list[WorkQueueItem]:
     """Select the raw queue item list before ranking/finalization."""
     if status == "open" and not opts.chronic:
+        ctx = opts.context
         snapshot = (
-            opts.context.snapshot
-            if _context_snapshot_matches(opts, scan_path)
+            ctx.snapshot
+            if ctx is not None and _context_snapshot_matches(opts, scan_path)
             else build_queue_snapshot(
                 state,
                 options=opts,
@@ -141,11 +142,11 @@ def items_for_visibility(*, snapshot, visibility: str) -> list[WorkQueueItem]:
         if not snapshot.plan_tracks_work and not has_visible:
             source_items = snapshot.execution_items
         return [
-            dict(item)
+            item.copy()
             for item in source_items
             if item.get("kind") not in {"workflow_stage", "workflow_action"}
         ]
-    return [dict(item) for item in snapshot.execution_items]
+    return [item.copy() for item in snapshot.execution_items]
 
 
 def filter_snapshot_items(

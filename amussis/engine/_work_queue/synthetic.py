@@ -46,7 +46,11 @@ from amussis.engine._work_queue.synthetic_workflow import (
     build_run_scan_item,
     build_score_checkpoint_item,
 )
-from amussis.engine._work_queue.types import WorkQueueItem
+from amussis.engine._work_queue.types import (
+    SubjectiveDimensionItem,
+    WorkQueueItem,
+    WorkflowStageItem,
+)
 from amussis.engine.plan_triage import (
     TRIAGE_IDS,
     TRIAGE_STAGE_DEPENDENCIES,
@@ -169,7 +173,7 @@ def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQue
             else triage_stage_prompt_command(name)
         )
 
-        item: WorkQueueItem = {
+        item: WorkflowStageItem = {
             "id": sid,
             "tier": 1,
             "confidence": "high",
@@ -389,7 +393,7 @@ def build_subjective_items(
         reasons = ", ".join(reason_tags)
         score_cell = "n/a" if strict_val is None else f"{strict_val:.1f}"
         summary = f"Subjective review needed: {name} ({score_cell}%) [{reasons}]"
-        item: WorkQueueItem = {
+        item: SubjectiveDimensionItem = {
             "id": f"subjective::{slugify(dim_key)}",
             "detector": "subjective_assessment",
             "file": ".",
@@ -404,8 +408,8 @@ def build_subjective_items(
                 "cli_keys": cli_keys,
             },
             "status": "open",
+            "kind": "subjective_dimension",
         }
-        item["kind"] = "subjective_dimension"
         item["primary_command"] = primary_command
         item["initial_review"] = is_unassessed
         items.append(item)

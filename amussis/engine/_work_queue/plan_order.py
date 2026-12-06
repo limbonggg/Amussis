@@ -12,7 +12,11 @@ from amussis.engine._plan.cluster_semantics import (
     infer_cluster_action_type,
     infer_cluster_execution_policy,
 )
-from amussis.engine._work_queue.types import WorkQueueItem
+from amussis.engine._work_queue.types import (
+    ClusterQueueItem,
+    PlanClusterRef,
+    WorkQueueItem,
+)
 from amussis.engine.plan_ops import (
     get_issue_description,
     get_issue_note,
@@ -41,7 +45,7 @@ def new_item_ids(state: StateModel) -> set[str]:
 def enrich_plan_metadata(items: list[WorkQueueItem], plan: PlanModel) -> None:
     """Stamp plan description, note, and cluster info from overrides."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
-    cluster_payloads: dict[Any, dict[str, Any]] = {}
+    cluster_payloads: dict[Any, PlanClusterRef] = {}
 
     for item in items:
         issue_id = item["id"]
@@ -64,7 +68,7 @@ def enrich_plan_metadata(items: list[WorkQueueItem], plan: PlanModel) -> None:
                     "action_steps": coerce_sequence(cluster_data.get("action_steps")),
                 }
                 cluster_payloads[cluster_name] = payload
-            item["plan_cluster"] = dict(payload)
+            item["plan_cluster"] = PlanClusterRef(**payload)
 
 
 def stamp_plan_sort_keys(
@@ -200,7 +204,7 @@ def _build_cluster_meta(
         (m.get("estimated_impact", 0.0) for m in members), default=0.0
     )
 
-    return {
+    cluster_item: ClusterQueueItem = {
         "id": cluster_name,
         "kind": "cluster",
         "action_type": action_type,
@@ -223,6 +227,7 @@ def _build_cluster_meta(
         "estimated_impact": estimated_impact,
         "action_steps": coerce_sequence(cluster_data.get("action_steps")),
     }
+    return cluster_item
 
 
 def collapse_clusters(items: list[WorkQueueItem], plan: PlanModel) -> list[WorkQueueItem]:

@@ -209,7 +209,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
         return (
             _RANK_CLUSTER,
             action_pri,
-            -int(item.get("member_count", 0)),
+            -int(cast(int, item.get("member_count", 0))),
             item.get("id", ""),
         )
 

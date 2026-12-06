@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
@@ -271,9 +272,10 @@ def build_queue_snapshot(
     p = _build_item_partitions(
         state,
         effective_plan=effective_plan,
-        scan_path=effective_scan_path,
-        scope=(
-            scope if scope is not _UNSET else _option_value(options, "scope", None)
+        scan_path=cast(str | None, effective_scan_path),
+        scope=cast(
+            str | None,
+            scope if scope is not _UNSET else _option_value(options, "scope", None),
         ),
         chronic=bool(
             chronic

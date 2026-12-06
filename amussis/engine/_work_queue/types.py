@@ -50,6 +50,7 @@ class QueueItemCommon(QueueItemBase, total=False):
     reopen_count: int
     suppressed: bool
     lang: str
+    tier: int
 
     is_review: bool
     is_subjective: bool
@@ -101,8 +102,6 @@ class QueueItemCommon(QueueItemBase, total=False):
 class WorkItemQueueItem(QueueItemCommon, total=False):
     """Concrete queue item for one tracked work item."""
 
-    tier: int
-
 
 class ClusterQueueItem(QueueItemCommon, total=False):
     """Collapsed plan/work queue cluster item."""
@@ -112,6 +111,8 @@ class ClusterQueueItem(QueueItemCommon, total=False):
     cluster_name: str
     cluster_auto: bool
     cluster_optional: bool
+    autofix_hint: str | None
+    action_steps: list[ActionStep]
 
 
 class WorkflowStageItem(QueueItemCommon, total=False):
@@ -127,6 +128,9 @@ class WorkflowActionItem(QueueItemCommon, total=False):
     """Workflow action or synthetic helper item."""
 
     action: str
+    blocked_by: list[str]
+    is_blocked: bool
+    execution_visibility: str
 
 
 class SubjectiveDimensionItem(QueueItemCommon, total=False):
