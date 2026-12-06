@@ -9,12 +9,13 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import colorize
-from amussis.engine.planning.helpers import is_subjective_phase
+from amussis.engine.contracts.issues import Issue
 from amussis.engine.contracts.zones import (
     ZONE_POLICIES,
     FileZoneMap,
     should_skip_issue,
 )
+from amussis.engine.planning.helpers import is_subjective_phase
 from amussis.languages.framework import (
     DetectorCoverageRecord,
     DetectorPhase,
@@ -29,7 +30,6 @@ from amussis.languages.framework import (
     prewarm_review_phase_detectors,
     record_phase_failure,
 )
-from amussis.state_io import Issue
 
 
 @dataclass
