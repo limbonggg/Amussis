@@ -373,17 +373,21 @@ def coerce_target_score(
 
 
 def target_strict_score_from_config(
-    config: dict | None, *, fallback: float = DEFAULT_TARGET_STRICT_SCORE
+    config: Mapping[str, Any] | None,
+    *,
+    fallback: float = DEFAULT_TARGET_STRICT_SCORE,
 ) -> float:
     """Read and normalize target strict score from config."""
-    if isinstance(config, dict):
+    if isinstance(config, Mapping):
         raw = config.get("target_strict_score", fallback)
     else:
         raw = fallback
     return coerce_target_score(raw, fallback=fallback)
 
 
-def target_strict_for_state(state: object, *, config: dict | None = None) -> float:
+def target_strict_for_state(
+    state: object, *, config: Mapping[str, Any] | None = None
+) -> float:
     """Resolve the effective target strict score for a state payload.
 
     Resolution order (first hit wins):
@@ -397,7 +401,7 @@ def target_strict_for_state(state: object, *, config: dict | None = None) -> flo
     files, so a reader falling back to it would silently drop the operator's
     configured target.
     """
-    if isinstance(config, dict) and "target_strict_score" in config:
+    if isinstance(config, Mapping) and "target_strict_score" in config:
         return target_strict_score_from_config(config)
 
     integrity = state.get("subjective_integrity") if isinstance(state, dict) else None

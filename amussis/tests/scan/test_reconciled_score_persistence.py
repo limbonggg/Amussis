@@ -4,6 +4,8 @@ import json
 from copy import deepcopy
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 import amussis.app.commands.scan.plan_reconcile as plan_reconcile
@@ -51,6 +53,7 @@ def scan_fixture(tmp_path, monkeypatch):
         state=empty_state(),
         path=tmp_path,
         config={"ignore": [], "needs_rescan": False},
+        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False}),
         lang=make_lang_run(PythonConfig()),
         lang_label="",
         profile="full",

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base import config as config_mod
+from amussis.base.config import ConfigView
 from amussis.base.config.zone_scope import ZoneOverrideView
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.base.discovery.paths import get_project_root
@@ -28,7 +29,7 @@ _IGNORED_SCOPE_RANK: dict[str | None, int] = {
 }
 
 
-def _zone_overrides(config: dict) -> dict[str, str]:
+def _zone_overrides(config: ConfigView) -> dict[str, str]:
     """Return the flat effective override mapping loaded into *config*.
 
     ``load_config`` projects the v2/legacy storage down to one flat
@@ -144,7 +145,7 @@ def _open_issue_count(state, key: str, resolved: Path) -> int:
     )
 
 
-def _warn_scores_may_be_stale(config: dict) -> None:
+def _warn_scores_may_be_stale(config: ConfigView) -> None:
     """Tell the user the published score predates the change."""
     warning = check_config_staleness(config)
     if warning:

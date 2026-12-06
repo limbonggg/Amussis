@@ -56,6 +56,7 @@ from amussis.intelligence.narrative.types import (
 )
 from amussis.state_io import StateModel, scan_source
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.config import ConfigView
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class NarrativeContext:
     command: str
     diff: dict[str, Any] | None = None
     lang: str | None = None
-    config: dict[str, Any] | None = None
+    config: ConfigView | None = None
     plan: dict[str, Any] | None = None
 
 

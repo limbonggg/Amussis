@@ -13,7 +13,7 @@ from amussis.app.commands.helpers.transition_messages import emit_transition_mes
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.app.commands.review.importing.flags import imported_assessment_keys
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.engine.plan_ops import append_log_entry
@@ -66,7 +66,7 @@ class PlanImportSyncRequest:
     """Bundle optional inputs for post-import plan synchronization."""
 
     state_file: str | Path | None = None
-    config: dict | None = None
+    config: ConfigView | None = None
     import_file: str | None = None
     import_payload: NormalizedReviewImportPayload | None = None
 

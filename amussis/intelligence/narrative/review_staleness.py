@@ -9,10 +9,12 @@ live here rather than being re-derived per caller.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 from datetime import datetime as _dt
 
+from amussis.base.config import ConfigView
 from amussis.base.output.fallbacks import log_best_effort_failure
 
 logger = logging.getLogger(__name__)
@@ -54,14 +56,14 @@ class ReviewStaleness:
         return now - self.newest > timedelta(days=self.threshold_days)
 
 
-def resolve_threshold_days(config: object) -> int:
+def resolve_threshold_days(config: ConfigView | None) -> int:
     """Return the configured staleness threshold, defaulting to 30 days.
 
     ``0`` means "never stale"; anything that is not an int (a string from a
     hand-edited config, a bool, ``None``) falls back to the documented default
     instead of raising on comparison.
     """
-    raw = config.get("review_max_age_days") if isinstance(config, dict) else None
+    raw = config.get("review_max_age_days") if isinstance(config, Mapping) else None
     if isinstance(raw, int) and not isinstance(raw, bool):
         return raw
     return DEFAULT_REVIEW_MAX_AGE_DAYS
@@ -121,7 +123,7 @@ def review_timestamps(review_cache: object) -> list[_dt]:
     return timestamps
 
 
-def review_staleness(state: object, config: object) -> ReviewStaleness:
+def review_staleness(state: object, config: ConfigView | None) -> ReviewStaleness:
     """Build the shared staleness view of one state payload."""
     review_cache = state.get("review_cache") if isinstance(state, dict) else None
     timestamps = review_timestamps(review_cache)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
@@ -151,7 +151,9 @@ def _check_queue_order_guard(
     if not queue_order:
         return False
 
-    ctx = queue_context(state, plan=plan, config=load_config())
+    ctx = queue_context(
+        state, plan=plan, config=ConfigView.from_mapping(load_config())
+    )
     result = build_work_queue(
         state,
         options=QueueBuildOptions(

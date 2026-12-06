@@ -174,7 +174,7 @@ def _run_review_mode(
             lang,
             state_file,
             import_config=ReviewImportConfig(
-                config=runtime.config,
+                config=runtime.settings,
                 allow_partial=opts.allow_partial,
                 manual_override=opts.manual_override,
                 attested_external=opts.attested_external,
@@ -195,7 +195,7 @@ def _run_review_mode(
         state,
         args,
         state_file=state_file,
-        config=runtime.config,
+        config=runtime.settings,
     )
     do_prepare(args, state, lang, state_file, config=runtime.config)
 

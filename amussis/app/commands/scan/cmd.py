@@ -469,7 +469,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         runtime.state,
         runtime.lang,
         target_strict_score=target_value,
-        config=runtime.config,
+        config=runtime.settings,
         new_assessment_requests=new_assessment_requests,
     )
     orchestrator.persist_reminders(narrative)
@@ -488,10 +488,12 @@ def cmd_scan(args: argparse.Namespace) -> None:
         query_file=query_file_path(),
     )
 
-    badge_path, badge_result = emit_scorecard_badge(args, runtime.config, runtime.state)
+    badge_path, badge_result = emit_scorecard_badge(
+        args, runtime.settings, runtime.state
+    )
     print_llm_summary(runtime.state, badge_path, narrative, merge.diff)
     _raise_if_scan_degraded(runtime)
-    enforce_explicit_badge_request(args, runtime.config, badge_result)
+    enforce_explicit_badge_request(args, runtime.settings, badge_result)
 
 
 def _reconcile_absent_languages(

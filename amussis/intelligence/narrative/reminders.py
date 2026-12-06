@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.reminders_rules_followup import (
     _apply_decay,
@@ -44,7 +45,7 @@ def compute_reminders(
     dimensions: DimensionAnalysis,
     badge: BadgeStatus,
     command: str | None,
-    config: dict | None = None,
+    config: ConfigView | None = None,
 ) -> tuple[list[ReminderItem], dict]:
     """Compute context-specific reminders, suppressing those shown too many times."""
 

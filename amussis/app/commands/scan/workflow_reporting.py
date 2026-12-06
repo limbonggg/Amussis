@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -26,6 +25,7 @@ from amussis.app.commands.scan.plan_reconcile import (
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
 )
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.config import save_config as _save_config
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.discovery.file_paths import rel
@@ -79,7 +79,7 @@ class ScanTargetUnscannableError(ScanStateContractError):
 
     exit_code: ClassVar[int] = EXIT_BLOCKED
 
-def _attested_excludes(config: Mapping[str, Any]) -> tuple[str, ...]:
+def _attested_excludes(config: ConfigView) -> tuple[str, ...]:
     """Operator-attested exclude patterns from the effective scan config.
 
     ``exclude`` is an operator-scope key: only ``amussis exclude`` writes
@@ -118,7 +118,7 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
         persist_state=lambda: save_state(
             runtime.state,
             runtime.state_path,
-            subjective_integrity_target=target_strict_score_from_config(runtime.config),
+            subjective_integrity_target=target_strict_score_from_config(runtime.settings),
             rotate_backup=False,
             stats_fresh=True,
         ),
@@ -262,6 +262,7 @@ class ScanRuntime:
     state: StateModel
     path: Path
     config: dict[str, object]
+    settings: ConfigView
     lang: LangRun | None
     lang_label: str
     profile: str
@@ -413,7 +414,7 @@ def merge_scan_results(
     the lock a concurrent ``resolve``/``scan`` between the scan's load and its
     write was silently overwritten by the whole-state save.
     """
-    target_score = target_strict_score_from_config(runtime.config)
+    target_score = target_strict_score_from_config(runtime.settings)
 
     def _merge(state: StateModel) -> ScanMergeResult:
         _carry_scan_accumulated_state(runtime, state)
@@ -455,11 +456,11 @@ def merge_scan_results(
                     runtime.state_path
                 ),
                 exclude=get_exclusions(),
-                attested_excludes=_attested_excludes(runtime.config),
+                attested_excludes=_attested_excludes(runtime.settings),
                 potentials=potentials,
                 codebase_metrics=codebase_metrics,
                 include_slow=runtime.effective_include_slow,
-                ignore=runtime.config.get("ignore", []),
+                ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
                 project_root=str(get_project_root()),
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
@@ -471,9 +472,7 @@ def merge_scan_results(
             ),
         )
 
-        mark_stale_holistic(
-            runtime.state, runtime.config.get("holistic_max_age_days", 30)
-        )
+        mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
         runtime.scan_diff = diff
         runtime.prev_dim_scores = prev_dim_scores
         save_state(
@@ -512,7 +511,7 @@ def merge_scan_results(
 
 def resolve_noise_snapshot(
     state: StateModel,
-    config: dict[str, object],
+    config: ConfigView,
 ) -> ScanNoiseSnapshot:
     """Resolve noise budget settings and hidden issue counters."""
     noise_budget, global_noise_budget, budget_warning = (
@@ -548,7 +547,7 @@ def persist_reminder_history(
     if not (narrative and "reminder_history" in narrative):
         return
 
-    target_score = target_strict_score_from_config(runtime.config)
+    target_score = target_strict_score_from_config(runtime.settings)
     history = cast(Any, narrative["reminder_history"])
 
     def _apply(state: StateModel) -> StateModel:

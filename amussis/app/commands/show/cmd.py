@@ -12,7 +12,7 @@ from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.enums import Status
 from amussis.base.exception_sets import EXIT_USAGE, PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.emit import emit_warning
@@ -68,7 +68,7 @@ def _handle_special_entity_views(
     *,
     entity,
     state: dict,
-    config: dict,
+    config: ConfigView,
     lang_name: str | None,
     pattern_raw: str,
 ) -> bool:
@@ -135,13 +135,13 @@ def cmd_show(args: argparse.Namespace) -> None:
 
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    config = runtime.settings
 
     require_issue_inventory(state)
 
     opts = ShowOptions.from_args(args)
 
-    config_warning = check_config_staleness(config)
+    config_warning = check_config_staleness(runtime.config)
     if config_warning:
         emit_warning(config_warning)
 

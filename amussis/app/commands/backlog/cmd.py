@@ -24,17 +24,17 @@ def cmd_backlog(args: argparse.Namespace) -> None:
     """Show backlog items that are not currently part of the execution queue."""
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
     require_issue_inventory(state)
 
-    config_warning = check_config_staleness(config)
+    config_warning = check_config_staleness(runtime.config)
     if config_warning:
         emit_warning(config_warning)
 
     build_and_render_queue(
         args,
         state,
-        config,
+        settings,
         view=BACKLOG_QUEUE_VIEW,
         deps=QueueRenderDeps(
             resolve_lang_fn=resolve_lang,

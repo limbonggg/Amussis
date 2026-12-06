@@ -206,6 +206,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         state=state,
         path=path,
         config=config,
+        settings=runtime.settings,
         lang=lang,
         lang_label=f" ({lang.name})" if lang else "",
         profile=profile,

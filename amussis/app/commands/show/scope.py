@@ -8,6 +8,7 @@ from typing import Any
 from amussis import state as state_mod
 from amussis.base import registry as registry_mod
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.state_scoring import DIMENSIONS
 from amussis.state_scoring import DISPLAY_NAMES
@@ -248,7 +249,7 @@ def _matching_issue_ids_for_scope(
 
 
 def resolve_noise(
-    config: dict[str, Any],
+    config: ConfigView,
     matches: list[dict[str, Any]],
     *,
     no_budget: bool = False,

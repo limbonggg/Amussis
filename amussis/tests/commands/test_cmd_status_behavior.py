@@ -7,6 +7,7 @@ import json
 import pytest
 
 from amussis.base.exception_sets import ScanRequiredError
+from amussis.base.config import ConfigView
 from types import SimpleNamespace
 
 from amussis.state_io import empty_state
@@ -14,9 +15,11 @@ import amussis.app.commands.status.cmd as status_cmd_mod
 
 
 def _runtime(*, state: dict | None = None, config: dict | None = None) -> SimpleNamespace:
+    raw_config = config if config is not None else {}
     return SimpleNamespace(
         state=state if state is not None else empty_state(),
-        config=config if config is not None else {},
+        config=raw_config,
+        settings=ConfigView.from_mapping(raw_config),
         state_path=None,
     )
 
@@ -114,7 +117,8 @@ def test_cmd_status_terminal_mode_passes_computed_context(monkeypatch) -> None:
 
     assert captured["args"] is args
     assert captured["state"] is state
-    assert captured["config"] == {"target_strict_score": 95}
+    assert captured["config"] is runtime.settings
+    assert captured["config"].target_strict_score == 95
     assert captured["stats"] == {"open": 3}
     assert captured["scorecard_dims"] == scorecard
     assert captured["subjective_measures"] == [{"name": "design", "subjective": True}]

@@ -17,7 +17,7 @@ renderer, so the display never contradicts what the queue can serve.
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
@@ -82,7 +82,7 @@ def _open_subjective_review_ids(state: dict) -> list[str]:
     return matched
 
 
-def _print_subjective_dashboard(state: dict, config: dict) -> None:
+def _print_subjective_dashboard(state: dict, config: ConfigView) -> None:
     """No open subjective *work*: still show measured quality, never a dead literal.
 
     The old behaviour printed "No open issues matching: subjective" even when
@@ -99,7 +99,7 @@ def _print_subjective_dashboard(state: dict, config: dict) -> None:
     show_subjective_followup(state, target_strict_score_from_config(config))
 
 
-def _show_subjective_view(state: dict, config: dict, lowered: str) -> None:
+def _show_subjective_view(state: dict, config: ConfigView, lowered: str) -> None:
     """Render the ``show subjective`` / ``show subjective_review`` view."""
     matches = load_matches(
         state, scope="subjective_review", status_filter="open", chronic=False

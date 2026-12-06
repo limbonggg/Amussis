@@ -26,6 +26,7 @@ from amussis.base.coercions import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.tooling import check_config_staleness
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -93,7 +94,7 @@ def cmd_status(args: argparse.Namespace) -> None:
         return
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
 
     json_mode = bool(getattr(args, "json", False))
     _require_scan_inventory(state, json_mode=json_mode)
@@ -117,10 +118,12 @@ def cmd_status(args: argparse.Namespace) -> None:
         )
         return
 
+    config_warning = check_config_staleness(runtime.config)
     render_terminal_status(
         args,
         state=state,
-        config=config,
+        config=settings,
+        config_warning=config_warning,
         stats=stats,
         dim_scores=dim_scores,
         scorecard_dims=scorecard_dims,

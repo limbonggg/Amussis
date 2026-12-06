@@ -7,6 +7,7 @@ import sys
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list, safe_display
 from amussis.state_io import StateModel, work_items_of
@@ -339,7 +340,7 @@ def print_open_review_summary(state: StateModel, *, colorize_fn) -> str:
 
 def print_review_import_scores_and_integrity(
     state: StateModel,
-    config: dict[str, Any],
+    config: ConfigView | None,
     *,
     target_strict_score_from_config_fn,
     subjective_at_target_fn,

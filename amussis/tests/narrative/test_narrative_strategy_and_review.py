@@ -7,6 +7,7 @@ from amussis.intelligence.narrative.core import (
     _count_open_by_detector,
     compute_narrative,
 )
+from amussis.base.config import ConfigView
 from amussis.intelligence.narrative.headline import compute_headline
 from amussis.intelligence.narrative.reminders import compute_reminders
 from amussis.intelligence.narrative.strategy_engine import (
@@ -1147,7 +1148,7 @@ class TestComputeNarrativeContract:
             context=NarrativeContext(
                 lang="typescript",
                 command="scan",
-                config={"review_max_age_days": 30},
+                config=ConfigView.from_mapping({"review_max_age_days": 30}),
             ),
         )
         assert "primary_action" in narrative
@@ -1182,7 +1183,7 @@ class TestComputeNarrativeContract:
             context=NarrativeContext(
                 lang="typescript",
                 command="scan",
-                config={"target_strict_score": "nope"},
+                config=ConfigView.from_mapping({"target_strict_score": "nope"}),
             ),
         )
         strict_target = narrative["strict_target"]

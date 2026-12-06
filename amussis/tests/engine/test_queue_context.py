@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from amussis.base.config import ConfigView
 from amussis.engine._work_queue.context import (
     queue_context,
 )
@@ -109,7 +110,7 @@ class TestQueueContextTargetStrict:
             _minimal_state(),
             plan=None,
             target_strict=80.0,
-            config={"target_strict_score": 90.0},
+            config=ConfigView.from_mapping({"target_strict_score": 90.0}),
         )
         assert ctx.target_strict == 80.0
 
@@ -118,7 +119,7 @@ class TestQueueContextTargetStrict:
         ctx = queue_context(
             _minimal_state(),
             plan=None,
-            config={"target_strict_score": 88.0},
+            config=ConfigView.from_mapping({"target_strict_score": 88.0}),
         )
         assert ctx.target_strict == 88.0
 

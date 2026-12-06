@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import amussis.app.commands.status.flow as status_flow_mod
+from amussis.base.config import ConfigView
 
 
 def _state_with_review(age: timedelta) -> dict:
@@ -20,7 +21,7 @@ def _state_with_review(age: timedelta) -> dict:
 def test_printed_age_is_the_review_age_not_the_threshold(capsys) -> None:
     status_flow_mod._print_review_staleness(
         _state_with_review(timedelta(days=45)),
-        {"review_max_age_days": 7},
+        ConfigView.from_mapping({"review_max_age_days": 7}),
     )
 
     out = capsys.readouterr().out
@@ -32,7 +33,7 @@ def test_printed_age_is_the_review_age_not_the_threshold(capsys) -> None:
 def test_fresh_review_reports_its_own_age(capsys) -> None:
     status_flow_mod._print_review_staleness(
         _state_with_review(timedelta(days=3)),
-        {"review_max_age_days": 30},
+        ConfigView.from_mapping({"review_max_age_days": 30}),
     )
 
     out = capsys.readouterr().out
@@ -57,7 +58,7 @@ def test_oldest_and_newest_are_both_reported_when_they_differ(capsys) -> None:
         }
     }
 
-    status_flow_mod._print_review_staleness(state, {"review_max_age_days": 30})
+    status_flow_mod._print_review_staleness(state, ConfigView.from_mapping({"review_max_age_days": 30}))
 
     out = capsys.readouterr().out
     assert "newest review is 2 days old" in out
@@ -65,7 +66,7 @@ def test_oldest_and_newest_are_both_reported_when_they_differ(capsys) -> None:
 
 
 def test_no_review_on_record_is_stated(capsys) -> None:
-    status_flow_mod._print_review_staleness({}, {"review_max_age_days": 30})
+    status_flow_mod._print_review_staleness({}, ConfigView.from_mapping({"review_max_age_days": 30}))
 
     out = capsys.readouterr().out
     assert "no review on record" in out

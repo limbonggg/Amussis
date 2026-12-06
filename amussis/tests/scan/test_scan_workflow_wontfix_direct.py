@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import amussis.app.commands.scan.workflow as scan_workflow_mod
 from amussis.app.commands.scan.workflow import (
     ScanRuntime,
@@ -35,6 +37,7 @@ def test_stale_wontfix_adds_decay_and_drift_issue(tmp_path, monkeypatch):
         },
         path=tmp_path,
         config={},
+        settings=ConfigView.from_mapping(),
         lang=None,
         lang_label="",
         profile="full",
@@ -90,6 +93,7 @@ def test_stale_wontfix_not_added_when_recent_and_stable(tmp_path, monkeypatch):
         },
         path=tmp_path,
         config={},
+        settings=ConfigView.from_mapping(),
         lang=None,
         lang_label="",
         profile="full",

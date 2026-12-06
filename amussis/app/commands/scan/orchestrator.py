@@ -19,6 +19,8 @@ from amussis.app.commands.scan.workflow import (
     resolve_noise_snapshot,
     run_scan_generation,
 )
+from amussis.base.config import ConfigView
+from amussis.state_io import StateModel
 
 
 @dataclass
@@ -35,7 +37,7 @@ class ScanOrchestrator:
         ScanMergeResult,
     ] = merge_scan_results
     resolve_noise_snapshot_fn: Callable[
-        [dict[str, Any], dict[str, object]],
+        [StateModel, ConfigView],
         ScanNoiseSnapshot,
     ] = resolve_noise_snapshot
     persist_reminder_history_fn: Callable[
@@ -65,7 +67,7 @@ class ScanOrchestrator:
 
     def noise_snapshot(self) -> ScanNoiseSnapshot:
         """Resolve effective noise budgets for display/query payloads."""
-        return self.resolve_noise_snapshot_fn(self.runtime.state, self.runtime.config)
+        return self.resolve_noise_snapshot_fn(self.runtime.state, self.runtime.settings)
 
     def persist_reminders(self, narrative: dict[str, object]) -> None:
         """Persist reminder history emitted by post-scan narrative analysis."""

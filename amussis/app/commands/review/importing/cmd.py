@@ -16,6 +16,7 @@ from amussis.app.commands.scan.artifacts import (
 )
 from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
@@ -239,7 +240,7 @@ def _apply_import_mutation(
     override_attest: str | None,
     import_file,
     allow_partial: bool,
-    config: dict | None = None,
+    config: ConfigView | None = None,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
 
@@ -259,8 +260,8 @@ def _apply_import_mutation(
         state_model,
         lang_name,
         preserve_open_issue_ids=preserve_open_issue_ids,
-        ignore=list((config or {}).get("ignore", []) or []),
-        ignore_metadata=dict((config or {}).get("ignore_metadata", {}) or {}),
+        ignore=list(config.ignore) if config is not None else [],
+        ignore_metadata=dict(config.ignore_metadata) if config is not None else {},
     )
     provisional_count = _apply_assessment_policy(
         working_state=state_model,
@@ -301,7 +302,7 @@ def _persist_import_state(
     state_file,
     apply,
     assessment_mode: str,
-    config: dict | None,
+    config: ConfigView | None,
     import_file: str,
     import_payload: NormalizedReviewImportPayload,
 ) -> _ImportCommit:
@@ -439,7 +440,7 @@ def _protected_review_issue_ids_for_import(state_file) -> set[str]:
 def _refresh_scorecard_after_import(
     *,
     state: dict,
-    config: dict | None,
+    config: ConfigView | None,
     assessment_policy: AssessmentImportPolicyModel,
 ) -> bool:
     """Refresh the scorecard badge when a trusted import updates live scores."""
@@ -452,12 +453,13 @@ def _refresh_scorecard_after_import(
         badge_path=None,
         badge_remedies=REVIEW_BADGE_REMEDIES,
     )
+    badge_config = config if config is not None else ConfigView.from_mapping({})
     _badge_path, badge_result = emit_scorecard_badge(
         badge_args,
-        config or {},
+        badge_config,
         state,
     )
-    enforce_explicit_badge_request(badge_args, config or {}, badge_result)
+    enforce_explicit_badge_request(badge_args, badge_config, badge_result)
     return True
 
 

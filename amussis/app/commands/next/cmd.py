@@ -47,10 +47,10 @@ def _render_next(args: argparse.Namespace) -> None:
     """The queue render itself, with no error-document handling."""
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
     require_issue_inventory(state)
 
-    config_warning = check_config_staleness(config)
+    config_warning = check_config_staleness(runtime.config)
     if config_warning:
         emit_warning(config_warning)
 
@@ -66,7 +66,7 @@ def _render_next(args: argparse.Namespace) -> None:
     build_and_render_queue(
         args,
         state,
-        config,
+        settings,
         view=EXECUTION_QUEUE_VIEW,
         deps=QueueRenderDeps(
             resolve_lang_fn=resolve_lang,

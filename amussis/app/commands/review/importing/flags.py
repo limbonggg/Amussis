@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from amussis.base.config import ConfigView
 from amussis.state_io import StateModel
 from amussis.state_io import utc_now
 from amussis.intelligence.review.dimensions import normalize_dimension_name
@@ -23,7 +24,7 @@ class ReviewImportConfig:
     packet provenance.
     """
 
-    config: dict | None = None
+    config: ConfigView | None = None
     allow_partial: bool = False
     trusted_assessment_source: bool = False
     trusted_assessment_label: str | None = None

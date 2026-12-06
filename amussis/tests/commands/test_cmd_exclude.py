@@ -10,6 +10,8 @@ import pytest
 import amussis.app.commands.exclude as exclude_mod
 import amussis.app.commands.scan.workflow as workflow
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
+
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import UsageError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine.contracts.issues import make_issue
@@ -55,6 +57,7 @@ def _scanned_state(tmp_path):
         state=empty_state(),
         path=root,
         config={"ignore": [], "needs_rescan": False},
+        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False}),
         lang=make_lang_run(PythonConfig()),
         lang_label="",
         profile="full",

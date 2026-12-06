@@ -6,7 +6,7 @@ from typing import Any
 
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_confidence, coerce_count, coerce_mapping, coerce_percent
-from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, ConfigView
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_delta
 from amussis.state_ops import is_assessment_request
@@ -129,7 +129,7 @@ def show_post_scan_analysis(
     lang,
     *,
     target_strict_score: float = DEFAULT_TARGET_STRICT_SCORE,
-    config: dict[str, Any] | None = None,
+    config: ConfigView | None = None,
     new_assessment_requests: int = 0,
 ) -> tuple[list[str], dict[str, Any]]:
     """Print critical warnings + headline + pointers. Returns (warnings, narrative).

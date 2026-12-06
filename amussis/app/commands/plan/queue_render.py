@@ -18,7 +18,7 @@ from amussis.app.commands.helpers.queue_progress import (
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.app.commands.helpers.rendering import CLUSTER_TYPE_LABELS
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.engine.plan_ops import compute_new_issue_ids
@@ -192,7 +192,7 @@ def _build_queue_items(
     include_skipped: bool,
     effective_cluster: str | None,
     subjective_threshold: float | None = None,
-    config: dict | None = None,
+    config: ConfigView | None = None,
 ) -> tuple[list[dict], dict]:
     """Build queue items with focus/collapse view transforms applied."""
     context = queue_context(state, config=config, plan=plan)
@@ -252,6 +252,7 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     """Render a compact table of all upcoming queue items."""
     runtime = command_runtime(args)
     state = runtime.state
+    settings = runtime.settings
     require_issue_inventory(state)
 
     top = getattr(args, "top", 30)
@@ -270,8 +271,8 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
         plan=plan,
         include_skipped=include_skipped,
         effective_cluster=effective_cluster,
-        subjective_threshold=target_strict_score_from_config(runtime.config),
-        config=runtime.config,
+        subjective_threshold=target_strict_score_from_config(settings),
+        config=settings,
     )
 
     sort_by = getattr(args, "sort", "priority")

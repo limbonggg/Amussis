@@ -14,6 +14,7 @@ import amussis.app.commands.review.importing.plan_sync as plan_sync_mod
 import amussis.app.commands.review.importing.results as results_mod
 import amussis.engine._plan.constants as plan_constants_mod
 import amussis.intelligence.review.importing.holistic as holistic_import_mod
+from amussis.base.config import ConfigView
 from amussis.engine._state.progression import (
     append_progression_event,
     load_progression,
@@ -732,7 +733,7 @@ def test_sync_plan_after_import_reuses_plan_aware_policy(monkeypatch) -> None:
         state={},
         diff={"new": 1, "reopened": 0},
         assessment_mode="issues_only",
-        request=_sync_request(config={"target_strict_score": 97}),
+        request=_sync_request(config=ConfigView.from_mapping({"target_strict_score": 97})),
     )
 
     assert seen["target_strict"] == 97.0
@@ -1079,21 +1080,21 @@ def test_refresh_scorecard_after_import_only_for_trusted_assessments(monkeypatch
 
     assert import_cmd_mod._refresh_scorecard_after_import(
         state=scan_state,
-        config={"badge_path": "scorecard.png"},
+        config=ConfigView.from_mapping({"badge_path": "scorecard.png"}),
         assessment_policy=trusted,
     ) is True
     assert len(calls) == 1
 
     assert import_cmd_mod._refresh_scorecard_after_import(
         state=scan_state,
-        config={"badge_path": "scorecard.png"},
+        config=ConfigView.from_mapping({"badge_path": "scorecard.png"}),
         assessment_policy=skipped,
     ) is False
     assert len(calls) == 1
 
     assert import_cmd_mod._refresh_scorecard_after_import(
         state={"strict_score": 74.5},
-        config={"badge_path": "scorecard.png"},
+        config=ConfigView.from_mapping({"badge_path": "scorecard.png"}),
         assessment_policy=trusted,
     ) is False
     assert len(calls) == 1
@@ -1123,7 +1124,7 @@ def test_refresh_scorecard_after_import_skips_subjective_only_state(monkeypatch)
 
     assert import_cmd_mod._refresh_scorecard_after_import(
         state=subjective_only_state,
-        config={"badge_path": "scorecard.png"},
+        config=ConfigView.from_mapping({"badge_path": "scorecard.png"}),
         assessment_policy=trusted,
     ) is False
     assert calls == []
@@ -1150,7 +1151,7 @@ def test_report_review_import_outcome_writes_query_payload(monkeypatch) -> None:
     results_mod.report_review_import_outcome(
         state={"issues": {}},
         lang_name="python",
-        config={},
+        config=ConfigView.from_mapping({}),
         diff={"new": 2, "auto_resolved": 1, "reopened": 0},
         prev=SimpleNamespace(overall=0),
         label="Holistic review",
@@ -1187,7 +1188,7 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
     results_mod.report_review_import_outcome(
         state={"issues": {}},
         lang_name="python",
-        config={},
+        config=ConfigView.from_mapping({}),
         diff={"new": 1, "auto_resolved": 0, "reopened": 0},
         prev=SimpleNamespace(overall=0),
         label="Holistic review",

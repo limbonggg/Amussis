@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_percent
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -87,7 +87,7 @@ def _render_judgment(state: dict, dimension_key: str) -> None:
 
 def _render_subjective_dimension(
     state: dict,
-    config: dict,
+    config: ConfigView,
     entity,
     pattern_raw: str,
 ) -> None:

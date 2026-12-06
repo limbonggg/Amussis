@@ -5,6 +5,8 @@ import json
 from copy import deepcopy
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 from amussis.app.commands.scan import workflow
@@ -60,6 +62,7 @@ def run_app_merge(monkeypatch, tmp_path):
         state=state,
         path=tmp_path,
         config={},
+        settings=ConfigView.from_mapping(),
         lang=SimpleNamespace(name="python", zone_map=None),
         lang_label="Python",
         profile="full",

@@ -6,8 +6,11 @@ from datetime import UTC
 from datetime import datetime as _dt
 from datetime import timedelta
 
+import pytest
+
 import amussis.intelligence.narrative.reminders_rules_followup as followup_mod
 import amussis.intelligence.narrative.review_staleness as review_staleness_mod
+from amussis.base.config import ConfigView
 
 
 def test_review_queue_reminders_includes_pending_rereview_and_review_not_run() -> None:
@@ -66,7 +69,9 @@ def test_review_staleness_reminder_handles_old_and_invalid_timestamps(monkeypatc
         }
     }
 
-    reminders = followup_mod._review_staleness_reminder(state, {"review_max_age_days": 30})
+    reminders = followup_mod._review_staleness_reminder(
+        state, ConfigView.from_mapping({"review_max_age_days": 30})
+    )
     assert reminders and reminders[0]["type"] == "review_stale"
 
     called = {"count": 0}
@@ -82,7 +87,9 @@ def test_review_staleness_reminder_handles_old_and_invalid_timestamps(monkeypatc
             }
         }
     }
-    assert followup_mod._review_staleness_reminder(bad_state, {"review_max_age_days": 1}) == []
+    assert followup_mod._review_staleness_reminder(
+        bad_state, ConfigView.from_mapping({"review_max_age_days": 1})
+    ) == []
     assert called["count"] == 1
 
 

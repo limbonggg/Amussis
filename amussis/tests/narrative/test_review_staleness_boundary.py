@@ -13,6 +13,7 @@ import pytest
 
 import amussis.intelligence.narrative.reminders_rules_followup as followup_mod
 import amussis.intelligence.narrative.review_staleness as review_staleness_mod
+from amussis.base.config import ConfigView
 
 
 def _state_with_review(age: timedelta, *, holistic: bool = False) -> dict:
@@ -26,7 +27,7 @@ def _state_with_review(age: timedelta, *, holistic: bool = False) -> dict:
 def test_30d23h_old_review_is_stale_under_30_day_threshold(holistic: bool) -> None:
     reminders = followup_mod._review_staleness_reminder(
         _state_with_review(timedelta(days=30, hours=23), holistic=holistic),
-        {"review_max_age_days": 30},
+        ConfigView.from_mapping({"review_max_age_days": 30}),
     )
 
     assert reminders
@@ -38,7 +39,7 @@ def test_30d23h_old_review_is_stale_under_30_day_threshold(holistic: bool) -> No
 def test_29d23h_old_review_is_fresh_under_30_day_threshold(holistic: bool) -> None:
     reminders = followup_mod._review_staleness_reminder(
         _state_with_review(timedelta(days=29, hours=23), holistic=holistic),
-        {"review_max_age_days": 30},
+        ConfigView.from_mapping({"review_max_age_days": 30}),
     )
 
     assert reminders == []
@@ -64,13 +65,13 @@ def test_newest_review_governs_freshness() -> None:
 
     assert (
         followup_mod._review_staleness_reminder(
-            stale_holistic_fresh_file, {"review_max_age_days": 30}
+            stale_holistic_fresh_file, ConfigView.from_mapping({"review_max_age_days": 30})
         )
         == []
     )
     assert (
         followup_mod._review_staleness_reminder(
-            fresh_holistic_stale_file, {"review_max_age_days": 30}
+            fresh_holistic_stale_file, ConfigView.from_mapping({"review_max_age_days": 30})
         )
         == []
     )
@@ -79,7 +80,7 @@ def test_newest_review_governs_freshness() -> None:
 def test_zero_max_age_disables_staleness() -> None:
     reminders = followup_mod._review_staleness_reminder(
         _state_with_review(timedelta(days=3650)),
-        {"review_max_age_days": 0},
+        ConfigView.from_mapping({"review_max_age_days": 0}),
     )
 
     assert reminders == []
@@ -90,7 +91,7 @@ def test_naive_timestamp_is_treated_as_utc() -> None:
     state = {"review_cache": {"holistic": {"reviewed_at": stamp.isoformat()}}}
 
     reminders = followup_mod._review_staleness_reminder(
-        state, {"review_max_age_days": 30}
+        state, ConfigView.from_mapping({"review_max_age_days": 30})
     )
 
     assert reminders
@@ -107,7 +108,7 @@ def test_unparseable_timestamp_logs_once_and_does_not_raise(monkeypatch) -> None
     state = {"review_cache": {"files": {"src/a.py": {"reviewed_at": "not-a-date"}}}}
 
     reminders = followup_mod._review_staleness_reminder(
-        state, {"review_max_age_days": 1}
+        state, ConfigView.from_mapping({"review_max_age_days": 1})
     )
 
     assert reminders == []

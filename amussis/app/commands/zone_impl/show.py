@@ -34,7 +34,7 @@ def zone_show(args: argparse.Namespace):
         raise ScanRequiredError("No language detected — run a scan first.")
 
     path = Path(args.path)
-    config = command_runtime(args).config
+    config = command_runtime(args).settings
     effective = _zone_overrides(config)
     overrides = effective
     view = _operator_zone_view()

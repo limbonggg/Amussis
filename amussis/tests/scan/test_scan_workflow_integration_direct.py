@@ -23,6 +23,8 @@ from amussis.app.commands.scan.workflow_reporting import (
     _attested_excludes,
 )
 from amussis.base.discovery.file_paths import rel
+
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import TargetOutsideProjectError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.policy.stale import current_unscored_ids
@@ -73,6 +75,7 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
         scan_runtime = prepare_scan_runtime(args)
 
     assert scan_runtime.state_path == tmp_path / "state.json"
+    assert scan_runtime.settings is runtime.settings
     assert scan_runtime.path == tmp_path
     assert scan_runtime.profile == "full"
     assert scan_runtime.effective_include_slow is True
@@ -255,6 +258,13 @@ def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -364,6 +374,13 @@ def test_merge_scan_results_expires_provisional_manual_overrides(tmp_path):
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -401,6 +418,13 @@ def _expiry_runtime(state_path: Path, tmp_path: Path, state: dict) -> ScanRuntim
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -815,6 +839,7 @@ def test_operator_config_exclude_stamps_the_verified_excluded_kind(tmp_path):
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = ["billing/*"]
+    runtime.settings = ConfigView.from_mapping(runtime.config)
 
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -866,6 +891,7 @@ def test_operator_attestation_later_promotes_the_stranded_record(tmp_path):
     assert stranded["status"] == "auto_resolved"
 
     runtime.config["exclude"] = ["billing/*"]
+    runtime.settings = ConfigView.from_mapping(runtime.config)
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
     ):
@@ -883,6 +909,7 @@ def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = "billing/*"
+    runtime.settings = ConfigView.from_mapping(runtime.config)
 
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -905,5 +932,5 @@ def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
     ],
 )
 def test_attested_excludes_normalizes_legacy_config(raw, expected):
-    config = {} if raw is None else {"exclude": raw}
+    config = ConfigView.from_mapping({} if raw is None else {"exclude": raw})
     assert _attested_excludes(config) == expected

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import amussis.app.commands.scan.workflow as scan_workflow_mod
 from amussis.app.commands.scan.orchestrator import ScanOrchestrator
 from amussis.app.commands.scan.workflow import ScanMergeResult, ScanNoiseSnapshot
@@ -11,7 +13,11 @@ from amussis.base.runtime_state import RuntimeContext, runtime_scope
 
 
 def test_scan_orchestrator_forwards_runtime_and_payloads() -> None:
-    runtime = SimpleNamespace(state={"issues": {}}, config={"issue_noise_budget": 10})
+    runtime = SimpleNamespace(
+        state={"issues": {}},
+        config={"issue_noise_budget": 10},
+        settings=ConfigView.from_mapping({"issue_noise_budget": 10}),
+    )
     calls: dict[str, object] = {}
 
     def _generate(rt):
@@ -62,7 +68,7 @@ def test_scan_orchestrator_forwards_runtime_and_payloads() -> None:
 
     noise_snapshot = orchestrator.noise_snapshot()
     assert noise_snapshot.hidden_total == 1
-    assert calls["noise"] == (runtime.state, runtime.config)
+    assert calls["noise"] == (runtime.state, runtime.settings)
 
     reminder_payload = {"messages": ["re-run stale review dimensions"]}
     orchestrator.persist_reminders(reminder_payload)

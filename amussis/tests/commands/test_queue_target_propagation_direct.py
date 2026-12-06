@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import amussis.app.commands.plan.queue_render as plan_queue_mod
 import amussis.app.commands.resolve.queue_guard as queue_guard_mod
+from amussis.base.config import ConfigView
 
 
 def test_plan_queue_context_uses_runtime_target_strict(monkeypatch) -> None:
@@ -22,7 +23,7 @@ def test_plan_queue_context_uses_runtime_target_strict(monkeypatch) -> None:
         plan={"queue_order": []},
         include_skipped=False,
         effective_cluster=None,
-        config={"target_strict_score": 85},
+        config=ConfigView.from_mapping({"target_strict_score": 85}),
     )
 
     assert captured["context"].target_strict == 85
@@ -116,7 +117,7 @@ def test_plan_queue_uses_target_threshold_for_real_queue_selection() -> None:
         plan=plan,
         include_skipped=False,
         effective_cluster=None,
-        config={"target_strict_score": 85},
+        config=ConfigView.from_mapping({"target_strict_score": 85}),
     )
 
     assert items[0]["id"] == "scene-cluster"

@@ -15,6 +15,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 import amussis.app.commands.scan.cmd as scan_cmd_mod
@@ -141,6 +143,7 @@ def _scan_runtime(tmp_path: Path, run) -> ScanRuntime:
         state=state_mod.empty_state(),
         path=tmp_path,
         config={"ignore": [], "needs_rescan": False, "holistic_max_age_days": 30},
+        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False, "holistic_max_age_days": 30}),
         lang=run,
         lang_label=" (python)",
         profile="full",

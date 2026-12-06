@@ -16,7 +16,7 @@ from amussis.app.commands.helpers.queue_progress import (
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.exception_sets import ScanQueueBlockedError, UsageError
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import WORKFLOW_RUN_SCAN_ID
 from amussis.engine.plan_ops import current_lifecycle_phase
@@ -108,7 +108,9 @@ def scan_queue_preflight(args: argparse.Namespace) -> None:
 
     try:
         state = state_mod.load_state(state_path(args))
-        ctx = queue_context(state, config=load_config(), plan=plan)
+        ctx = queue_context(
+            state, config=ConfigView.from_mapping(load_config()), plan=plan
+        )
         breakdown = plan_aware_queue_breakdown(state, plan, context=ctx)
         plan_start_strict = get_plan_start_strict(plan)
         mode = score_display_mode(breakdown, plan_start_strict)

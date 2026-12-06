@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import (
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
     MIN_TARGET_STRICT_SCORE,
-)
-from amussis.base.config import (
+    ConfigView,
     load_config as _load_config,
 )
 from amussis.base.discovery.paths import get_project_root
@@ -54,10 +54,12 @@ _HIGH_IGNORE_SUPPRESSION_THRESHOLD = 30.0
 _WONTFIX_GAP_THRESHOLD = 1.0
 
 
-def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
+def resolve_target_strict_score(
+    config: Mapping[str, Any] | None,
+) -> tuple[int, str | None]:
     """Resolve strict-score target from config with bounded fallback."""
     raw_target = DEFAULT_TARGET_STRICT_SCORE
-    if isinstance(config, dict):
+    if isinstance(config, Mapping):
         raw_target = config.get("target_strict_score", DEFAULT_TARGET_STRICT_SCORE)
     try:
         target = int(raw_target)
@@ -80,7 +82,9 @@ def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
     return target, None
 
 
-def compute_strict_target(strict_score: float | None, config: dict | None) -> StrictTarget:
+def compute_strict_target(
+    strict_score: float | None, config: ConfigView | None
+) -> StrictTarget:
     """Build strict-target context for command rendering and agents."""
     target, warning = resolve_target_strict_score(config)
     if not isinstance(strict_score, int | float):

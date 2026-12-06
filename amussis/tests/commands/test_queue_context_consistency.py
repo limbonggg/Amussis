@@ -11,6 +11,7 @@ from amussis.app.commands.resolve.plan_load import (
     ResolvePlanAccess,
 )
 from amussis.app.commands.resolve.queue_guard import _check_queue_order_guard
+from amussis.base.config import ConfigView
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
@@ -125,7 +126,7 @@ def test_next_and_plan_queue_agree_on_default_target(reviewed_work):
     state, plan = reviewed_work
     _, next_queue, _, _ = _resolve_queue_items(
         state=state,
-        config={},
+        config=ConfigView.from_mapping({}),
         opts=NextOptions(),
         plan_for_queue=plan,
         target_strict=85.0,

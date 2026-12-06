@@ -15,6 +15,7 @@ import pytest
 
 from amussis.app.commands.helpers.queue_progress import plan_aware_queue_breakdown
 from amussis.app.commands.next.queue_flow import QueueRenderDeps, build_and_render_queue
+from amussis.base.config import ConfigView
 from amussis.engine._work_queue import context as context_mod
 from amussis.engine._work_queue import selection as selection_mod
 from amussis.engine._work_queue import snapshot as snapshot_mod
@@ -178,7 +179,7 @@ class TestSingleSnapshotPerInvocation:
             write_query_fn=lambda *_a, **_k: None,
         )
 
-        build_and_render_queue(_next_args(), state, {}, deps=deps)
+        build_and_render_queue(_next_args(), state, ConfigView.from_mapping({}), deps=deps)
         capsys.readouterr()
 
         assert partition_build_count() == 1
@@ -192,7 +193,9 @@ class TestSingleSnapshotPerInvocation:
             write_query_fn=lambda *_a, **_k: None,
         )
 
-        build_and_render_queue(_next_args(explain=True), state, {}, deps=deps)
+        build_and_render_queue(
+            _next_args(explain=True), state, ConfigView.from_mapping({}), deps=deps
+        )
         capsys.readouterr()
 
         assert partition_build_count() == 1

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 __all__ = [
     "DEFAULT_ISSUE_NOISE_BUDGET",
     "DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET",
@@ -30,7 +33,7 @@ def _resolve_non_negative_int(raw_value: object, default: int) -> tuple[int, boo
 
 
 def resolve_issue_noise_budget(
-    config: dict | None, *, default: int = DEFAULT_ISSUE_NOISE_BUDGET
+    config: Mapping[str, Any] | None, *, default: int = DEFAULT_ISSUE_NOISE_BUDGET
 ) -> int:
     """Resolve per-detector noise budget from config with safe fallback."""
     if not config:
@@ -42,7 +45,9 @@ def resolve_issue_noise_budget(
 
 
 def resolve_issue_noise_global_budget(
-    config: dict | None, *, default: int = DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET
+    config: Mapping[str, Any] | None,
+    *,
+    default: int = DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,
 ) -> int:
     """Resolve global noise budget from config with safe fallback."""
     if not config:
@@ -55,7 +60,7 @@ def resolve_issue_noise_global_budget(
 
 
 def resolve_issue_noise_settings(
-    config: dict | None,
+    config: Mapping[str, Any] | None,
     *,
     per_default: int = DEFAULT_ISSUE_NOISE_BUDGET,
     global_default: int = DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,

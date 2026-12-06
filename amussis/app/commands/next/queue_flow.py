@@ -10,7 +10,7 @@ from amussis.app.commands.helpers.guardrails import triage_guardrail_messages
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize
@@ -371,7 +371,7 @@ def _plan_data_for_view(plan: dict, *, show_plan_context: bool) -> dict | None:
 def _resolve_queue_items(
     *,
     state: dict,
-    config: dict,
+    config: ConfigView,
     opts: NextOptions,
     plan_for_queue: dict,
     target_strict: float,
@@ -475,7 +475,7 @@ def _render_non_empty_queue(*, inv: QueueViewInvocation) -> None:
 def _build_and_render_queue_view(
     args: argparse.Namespace,
     state: dict,
-    config: dict,
+    config: ConfigView,
     *,
     deps: QueueRenderDeps,
     view: QueueViewConfig,
@@ -549,7 +549,7 @@ def _build_and_render_queue_view(
 def build_and_render_execution_queue(
     args: argparse.Namespace,
     state: dict,
-    config: dict,
+    config: ConfigView,
     *,
     deps: QueueRenderDeps | None = None,
 ) -> None:
@@ -569,7 +569,7 @@ def build_and_render_execution_queue(
 def build_and_render_backlog_queue(
     args: argparse.Namespace,
     state: dict,
-    config: dict,
+    config: ConfigView,
     *,
     deps: QueueRenderDeps | None = None,
 ) -> None:
@@ -589,7 +589,7 @@ def build_and_render_backlog_queue(
 def build_and_render_queue(
     args: argparse.Namespace,
     state: dict,
-    config: dict,
+    config: ConfigView,
     *,
     view: QueueViewConfig = EXECUTION_QUEUE_VIEW,
     deps: QueueRenderDeps | None = None,

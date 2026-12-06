@@ -14,6 +14,7 @@ from amussis.app.commands.helpers.attestation import (
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state_persistence import save_config_or_exit
 from amussis.base import config as config_mod
+from amussis.base.config import ConfigView
 from amussis.base.config.zone_scope import (
     ZoneOverrideConflictError,
     ZoneOverrideNotFoundError,
@@ -139,7 +140,7 @@ def zone_set(args: argparse.Namespace):
             "dim",
         )
     )
-    _warn_scores_may_be_stale(config)
+    _warn_scores_may_be_stale(ConfigView.from_mapping(config))
 
 
 def zone_clear(args: argparse.Namespace):
@@ -255,7 +256,7 @@ def zone_clear(args: argparse.Namespace):
             "dim",
         )
     )
-    _warn_scores_may_be_stale(config)
+    _warn_scores_may_be_stale(ConfigView.from_mapping(config))
 
 
 def zone_adopt(args: argparse.Namespace):
@@ -397,4 +398,4 @@ def zone_adopt(args: argparse.Namespace):
             "dim",
         )
     )
-    _warn_scores_may_be_stale(config)
+    _warn_scores_may_be_stale(ConfigView.from_mapping(config))

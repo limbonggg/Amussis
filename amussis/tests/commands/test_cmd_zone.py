@@ -19,6 +19,8 @@ import sys
 import threading
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 import amussis.app.commands.scan.workflow as workflow
@@ -289,7 +291,7 @@ class TestZoneSet:
         assert saved[0]["needs_rescan"] is True
         assert _project_entries(tmp_path, root) == {"src/foo.ts": "test"}
         out = capsys.readouterr().out
-        assert "scan" in out
+        assert "Config changed — scores may be stale. Run: amussis scan" in out
 
     def test_overwrite_replaces_only_this_projects_entry(
         self, tmp_path, monkeypatch, capsys
@@ -750,6 +752,7 @@ def _scanned_state(tmp_path, monkeypatch):
         state=empty_state(),
         path=root,
         config={"ignore": [], "needs_rescan": False},
+        settings=ConfigView.from_mapping({"ignore": [], "needs_rescan": False}),
         lang=make_lang_run(PythonConfig()),
         lang_label="",
         profile="full",

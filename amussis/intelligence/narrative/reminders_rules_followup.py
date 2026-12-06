@@ -6,6 +6,7 @@ from datetime import UTC
 from datetime import datetime as _dt
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import _REMINDER_DECAY_THRESHOLD
 from amussis.intelligence.narrative.reminders_rules_primary import _feedback_base_url
@@ -123,7 +124,9 @@ def _stale_assessment_reminder(state: StateModel) -> list[ReminderItem]:
     ]
 
 
-def _review_staleness_reminder(state: StateModel, config: dict | None) -> list[ReminderItem]:
+def _review_staleness_reminder(
+    state: StateModel, config: ConfigView | None
+) -> list[ReminderItem]:
     snapshot = review_staleness(state, config)
     now = _dt.now(UTC)
     if not snapshot.is_stale(now):

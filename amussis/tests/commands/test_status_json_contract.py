@@ -33,6 +33,7 @@ import pytest
 
 import amussis.app.commands.status.cmd as status_cmd_mod
 from amussis.app.commands.helpers.by_language import language_score_row
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_BLOCKED, ScanRequiredError
 from amussis.state_io import empty_state
 
@@ -66,6 +67,7 @@ def _runtime(*, state: dict | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         state=state if state is not None else empty_state(),
         config={},
+        settings=ConfigView.from_mapping({}),
         state_path=None,
     )
 

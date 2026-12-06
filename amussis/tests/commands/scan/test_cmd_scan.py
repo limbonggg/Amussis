@@ -3,6 +3,8 @@
 import shutil
 import subprocess  # nosec B404
 from types import SimpleNamespace
+
+from amussis.base.config import ConfigView
 from unittest.mock import MagicMock
 
 import pytest
@@ -45,6 +47,7 @@ class TestCmdScanExecution:
             reset_subjective_count=0,
             state={"dimension_scores": {}},
             config={},
+            settings=ConfigView.from_mapping(),
             effective_include_slow=True,
             profile="full",
             lang=SimpleNamespace(name="python"),
@@ -135,7 +138,7 @@ class TestCmdScanExecution:
         assert captured["llm_summary_called"] is True
         enforced_args, enforced_config, enforced_result = captured["enforced"]
         assert enforced_args is args
-        assert enforced_config is runtime.config
+        assert enforced_config is runtime.settings
         assert enforced_result.ok is True
 
     def test_cmd_scan_by_language_runs_each_detected_language(self, monkeypatch):
@@ -164,6 +167,7 @@ class TestCmdScanExecution:
             reset_subjective_count=0,
             state={"dimension_scores": {}},
             config={},
+            settings=ConfigView.from_mapping(),
             effective_include_slow=True,
             profile="full",
             lang=SimpleNamespace(name="python"),
@@ -263,7 +267,7 @@ class TestScorecardBadgeContract:
             lambda: (None, None),
         )
         args = SimpleNamespace(badge_path=None)
-        _path, result = scan_artifacts_mod.emit_scorecard_badge(args, {}, {})
+        _path, result = scan_artifacts_mod.emit_scorecard_badge(args, ConfigView.from_mapping(), {})
         assert result.ok is True
         assert result.status == "skipped"
 
@@ -274,7 +278,7 @@ class TestScorecardBadgeContract:
             lambda: (None, None),
         )
         args = SimpleNamespace(badge_path="badge.png")
-        _path, result = scan_artifacts_mod.emit_scorecard_badge(args, {}, {})
+        _path, result = scan_artifacts_mod.emit_scorecard_badge(args, ConfigView.from_mapping(), {})
         assert result.ok is False
         assert result.error_kind == "scorecard_dependency_missing"
 
@@ -289,7 +293,7 @@ class TestScorecardBadgeContract:
             error_kind="badge_generation_error",
         )
         with pytest.raises(CommandError) as excinfo:
-            scan_artifacts_mod.enforce_explicit_badge_request(args, {}, result)
+            scan_artifacts_mod.enforce_explicit_badge_request(args, ConfigView.from_mapping(), result)
         assert excinfo.value.exit_code == 1
         assert "badge_generation_error" in excinfo.value.message
 
@@ -318,7 +322,9 @@ class TestScorecardBadgeContract:
         )
 
         _path, result = scan_artifacts_mod.emit_scorecard_badge(
-            SimpleNamespace(badge_path=None), {}, {}
+            SimpleNamespace(badge_path=None),
+            ConfigView.from_mapping(),
+            {},
         )
 
         assert result is not None
@@ -345,7 +351,9 @@ class TestScorecardBadgeContract:
         )
 
         _path, result = scan_artifacts_mod.emit_scorecard_badge(
-            SimpleNamespace(badge_path=None), {}, {}
+            SimpleNamespace(badge_path=None),
+            ConfigView.from_mapping(),
+            {},
         )
 
         assert result is not None
@@ -375,7 +383,9 @@ class TestScorecardBadgeContract:
         )
 
         _path, result = scan_artifacts_mod.emit_scorecard_badge(
-            SimpleNamespace(badge_path=None), {"badge_path": 5}, {}
+            SimpleNamespace(badge_path=None),
+            ConfigView.from_mapping({"badge_path": 5}),
+            {},
         )
 
         assert result is not None
@@ -393,7 +403,7 @@ class TestScorecardBadgeContract:
             message="boom",
             error_kind="badge_generation_error",
         )
-        scan_artifacts_mod.enforce_explicit_badge_request(args, {}, result)
+        scan_artifacts_mod.enforce_explicit_badge_request(args, ConfigView.from_mapping(), result)
 
     def test_default_configured_badge_path_is_not_an_explicit_request(self):
         """``load_config`` fills the schema default, which is not a request.
@@ -412,7 +422,11 @@ class TestScorecardBadgeContract:
             error_kind="badge_generation_error",
         )
         scan_artifacts_mod.enforce_explicit_badge_request(
-            args, {"badge_path": CONFIG_SCHEMA["badge_path"].default}, result
+            args,
+            ConfigView.from_mapping(
+                {"badge_path": CONFIG_SCHEMA["badge_path"].default}
+            ),
+            result,
         )
 
     def test_non_default_configured_badge_path_is_an_explicit_request(self):
@@ -427,7 +441,9 @@ class TestScorecardBadgeContract:
         )
         with pytest.raises(CommandError):
             scan_artifacts_mod.enforce_explicit_badge_request(
-                args, {"badge_path": "custom.png"}, result
+                args,
+                ConfigView.from_mapping({"badge_path": "custom.png"}),
+                result,
             )
 
 

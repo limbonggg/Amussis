@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from amussis.app.commands.show.scope import resolve_noise
+from amussis.base.config import ConfigView
 
 
 class TestNoBudgetFlag:
@@ -15,7 +16,7 @@ class TestNoBudgetFlag:
             for i in range(50)
         ]
         surfaced, hidden, budget, global_budget, warning = resolve_noise(
-            {},
+            ConfigView.from_mapping({}),
             matches,
             no_budget=True,
         )
@@ -43,7 +44,7 @@ class TestNoBudgetFlag:
             for i in range(50)
         ]
         surfaced, hidden, budget, global_budget, warning = resolve_noise(
-            {},
+            ConfigView.from_mapping({}),
             matches,
         )
         assert isinstance(surfaced, list)
