@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from typing import Any
+from amussis.base.enums import Status
 
 __all__ = [
     "MergeScanOptions",
@@ -353,7 +354,7 @@ def merge_scan(
     chronic_reopeners = [
         issue
         for issue in existing.values()
-        if issue.get("reopen_count", 0) >= 2 and issue["status"] == "open"
+        if issue.get("reopen_count", 0) >= 2 and issue["status"] == Status.OPEN
     ]
 
     validate_state_invariants(state)

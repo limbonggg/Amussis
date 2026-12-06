@@ -17,6 +17,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.rounding import display_score
 from amussis.state_scoring import merge_potentials
@@ -506,7 +507,7 @@ def show_review_summary(state: StateModel) -> None:
     review_open = [
         f
         for f in issues.values()
-        if f.get("status") == "open" and f.get("detector") == "review"
+        if f.get("status") == Status.OPEN and f.get("detector") == "review"
     ]
     if not review_open:
         return

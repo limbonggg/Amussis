@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from typing import TYPE_CHECKING
+from amussis.base.enums import Status
 
 if TYPE_CHECKING:
     from amussis.engine._work_queue.snapshot import QueueSnapshot
@@ -282,7 +283,7 @@ def show_empty_queue(
         filter_label = f"cluster '{cluster}'"
         filter_name = "cluster"
 
-    if status != "open":
+    if status != Status.OPEN:
         if filter_label:
             print(colorize(
                 f"\n  No items match {filter_label} with status '{status}'.",

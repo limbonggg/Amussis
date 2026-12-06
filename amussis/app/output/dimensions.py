@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from amussis.base.enums import Status
 import amussis.state_scoring as scoring_mod
 from amussis import state as state_mod
 from amussis.app.commands.helpers.subjective import (
@@ -144,7 +145,7 @@ def show_scorecard_subjective_measures(state: dict) -> None:
         )
     stale_keys = [e["dimension_key"] for e in entries if e.get("stale")]
     has_open = any(
-        f.get("status") == "open" and not f.get("suppressed")
+        f.get("status") == Status.OPEN and not f.get("suppressed")
         for f in (work_items_of(state)).values()
     )
     stale_followup = _stale_subjective_followup(stale_keys, has_open=has_open)

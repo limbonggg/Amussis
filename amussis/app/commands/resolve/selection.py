@@ -10,6 +10,7 @@ from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
     validate_attestation,
 )
+from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 
@@ -30,7 +31,7 @@ class ResolveQueryContext:
 
 
 def _validate_resolve_inputs(args: argparse.Namespace, attestation: str | None) -> None:
-    if args.status == "open":
+    if args.status == Status.OPEN:
         return
     if not validate_attestation(attestation):
         show_attestation_requirement(

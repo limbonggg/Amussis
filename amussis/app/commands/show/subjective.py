@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_score_from_config
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
@@ -66,7 +67,7 @@ def _open_subjective_review_ids(state: dict) -> list[str]:
     issue_map = work_items_of(state) or coerce_mapping(state.get("issues"))
     matched: list[str] = []
     for issue_id, issue in (issue_map or {}).items():
-        if not isinstance(issue, dict) or issue.get("status") != "open":
+        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
             continue
         if not str(issue_id).startswith("review::"):
             continue

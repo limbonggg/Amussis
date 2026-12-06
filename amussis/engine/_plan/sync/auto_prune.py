@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
@@ -49,7 +50,7 @@ def prune_stale_clusters(
             alive = [
                 issue_id
                 for issue_id in issue_ids
-                if issue_id in issues and issues[issue_id].get("status") == "open"
+                if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
             if alive:
                 if len(alive) != len(issue_ids):

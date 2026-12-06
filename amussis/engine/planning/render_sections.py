@@ -10,6 +10,7 @@ from amussis.base.coercions import (
     coerce_sequence,
     coerce_text,
 )
+from amussis.base.enums import Status
 from amussis.engine.plan_ops import (
     SKIP_KIND_SECTION_LABELS,
     USER_SKIP_KINDS,
@@ -49,7 +50,7 @@ def summary_lines(stats: dict) -> list[str]:
 
 
 def addressed_section(issues: dict) -> list[str]:
-    addressed = [issue for issue in issues.values() if issue["status"] != "open"]
+    addressed = [issue for issue in issues.values() if issue["status"] != Status.OPEN]
     if not addressed:
         return []
 
@@ -63,7 +64,7 @@ def addressed_section(issues: dict) -> list[str]:
     wontfix = [
         issue
         for issue in addressed
-        if issue["status"] == "wontfix" and issue.get("note")
+        if issue["status"] == Status.WONTFIX and issue.get("note")
     ]
     if wontfix:
         lines.extend(["", "### Wontfix (with explanations)", ""])

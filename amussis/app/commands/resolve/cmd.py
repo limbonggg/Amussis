@@ -6,6 +6,7 @@ import argparse
 from typing import NamedTuple
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.state_io import work_items_of
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.app.commands.helpers.attestation import (
@@ -51,7 +52,7 @@ from .selection import (
 
 
 def _validate_fixed_note(args: argparse.Namespace) -> bool:
-    if args.status != "fixed":
+    if args.status != Status.FIXED:
         return True
     note = getattr(args, "note", None)
     if validate_note_length(note):
@@ -76,7 +77,7 @@ def _run_guards(
     The guards read the document the write door just loaded under the lock, so
     they cannot approve a queue head that a concurrent command already changed.
     """
-    if args.status == "fixed":
+    if args.status == Status.FIXED:
         _refuse_protected_targets(state, args, plan_access=plan_access)
     if not getattr(args, "force_resolve", False):
         if _check_queue_order_guard(
@@ -89,7 +90,7 @@ def _run_guards(
                 "Queue order guard refused the resolve; clear the queue head first."
             )
 
-    if args.status == "fixed":
+    if args.status == Status.FIXED:
         require_triage_current_or_exit(
             state=state,
             plan=plan_access.plan if isinstance(plan_access.plan, dict) and not plan_access.degraded else None,
@@ -235,10 +236,10 @@ def cmd_resolve(args: argparse.Namespace) -> None:
             if (
                 coerce_mapping(work_items.get(issue_id, {}).get("resolution_attestation"))
                 .get("previous_status")
-                == "auto_resolved"
+                == Status.AUTO_RESOLVED
             )
         )
-        if args.status == "fixed"
+        if args.status == Status.FIXED
         else 0
     )
     _print_resolve_summary(

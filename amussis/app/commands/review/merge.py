@@ -7,6 +7,7 @@ import argparse
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
+from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
@@ -39,7 +40,7 @@ def _apply_merge_groups(
             continue
         for duplicate in duplicates:
             merge_decision.merge_issue_details(primary, duplicate)
-            duplicate["status"] = "auto_resolved"
+            duplicate["status"] = Status.AUTO_RESOLVED
             duplicate["resolved_at"] = timestamp
             duplicate["note"] = f"merged into {primary.get('id', '')}"
             duplicate["resolution_attestation"] = {

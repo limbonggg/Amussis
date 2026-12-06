@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.enums import Status
 from amussis.engine._scoring.detection import issue_scoring_zone, merge_potentials
 from amussis.engine._scoring.policy.core import (
     ATTESTED_RESOLUTION_STATUSES,
@@ -124,7 +125,7 @@ def _status_of(item: Mapping[str, Any]) -> str:
     status = item.get("status")
     if isinstance(status, str) and status.strip():
         return status.strip()
-    return "open"
+    return Status.OPEN
 
 
 def _resolution_kind(item: Mapping[str, Any]) -> str | None:
@@ -187,7 +188,7 @@ def _classify(
             transitions[(before_status, target)] = (
                 transitions.get((before_status, target), 0) + 1
             )
-        if before_status != "open" and after_status == "open":
+        if before_status != Status.OPEN and after_status == Status.OPEN:
             reopened += 1
 
         if not _scores_as_failure(before, mode) or is_failure(after, mode):
@@ -198,7 +199,7 @@ def _classify(
             bucket[scope_kind] = bucket.get(scope_kind, 0) + 1
             continue
         resolved_findings += 1
-        if after_status == "auto_resolved" and scope_kind is None:
+        if after_status == Status.AUTO_RESOLVED and scope_kind is None:
             vanished_by_detector[detector] = vanished_by_detector.get(detector, 0) + 1
         else:
             verified_by_detector[detector] = verified_by_detector.get(detector, 0) + 1
@@ -221,7 +222,7 @@ def _transition_target(item: Mapping[str, Any]) -> str:
     if status in ATTESTED_RESOLUTION_STATUSES:
         corroborated = not is_failure(item, "verified_strict")
         return f"{status}_verified" if corroborated else f"{status}_unverified"
-    if status == "auto_resolved":
+    if status == Status.AUTO_RESOLVED:
         kind = _resolution_kind(item)
         if kind in VERIFIED_RESOLUTION_KINDS:
             return "auto_resolved_verified"

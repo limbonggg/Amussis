@@ -1,7 +1,12 @@
-"""Canonical enums for issue attributes.
+"""Enums for issue attributes.
 
-StrEnum values compare equal to their string values (Confidence.HIGH == "high"),
-so existing code using raw strings continues to work during gradual migration.
+The canonical persisted form is the plain value: JSON state and CLI arguments
+carry the string status and confidence tokens ("open", "high"), and
+serialization stays that way. Status and Confidence are StrEnum conveniences
+for in-memory decision sites; a member compares and hashes equal to its string
+value, so both forms agree in lookups while new comparison code names the
+member. Tier is a persisted integer with an IntEnum typing aid. Do not invent a
+second encoding for persisted state.
 """
 
 from __future__ import annotations

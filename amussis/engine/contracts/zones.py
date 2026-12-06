@@ -61,12 +61,6 @@ def normalize_zone(zone: object) -> Zone | None:
     return None
 
 
-def zone_in(zone: object, zones: frozenset[Zone] | set[Zone]) -> bool:
-    """Return ``True`` when *zone* resolves to a member of *zones*."""
-    normalized = normalize_zone(zone)
-    return normalized in zones if normalized is not None else False
-
-
 @dataclass
 class ZoneRule:
     """A classification rule: zone + list of path patterns.

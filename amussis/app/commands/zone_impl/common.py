@@ -9,6 +9,7 @@ from amussis.base import config as config_mod
 from amussis.base.config.zone_scope import ZoneOverrideView
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
@@ -139,7 +140,7 @@ def _open_issue_count(state, key: str, resolved: Path) -> int:
         1
         for issue in issues.values()
         if isinstance(issue, dict)
-        and issue.get("status") == "open"
+        and issue.get("status") == Status.OPEN
         and str(issue.get("file", "")) in targets
     )
 

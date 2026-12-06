@@ -5,6 +5,7 @@ from __future__ import annotations
 from amussis.app.output.presentation import dimension_bar
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.enums import Status
 from amussis.base.output.terminal import (
     colorize,
     format_count_cell,
@@ -69,7 +70,7 @@ def open_review_issue_counts(state: dict) -> dict[str, int]:
     for issue in issues.values():
         if not isinstance(issue, dict):
             continue
-        if issue.get("status") != "open" or issue.get("detector") != "review":
+        if issue.get("status") != Status.OPEN or issue.get("detector") != "review":
             continue
         detail = coerce_mapping(issue.get("detail"))
         dimension = ""

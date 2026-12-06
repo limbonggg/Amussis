@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
+from amussis.base.enums import Status
 
 __all__ = [
     "coerce_assessment_score",
@@ -126,12 +127,12 @@ def resolve_issues(
     """Set issue status for matches and return affected issue IDs."""
     status_filter = (
         "all"
-        if status == "open"
+        if status == Status.OPEN
         or (
-            status == "fixed"
+            status == Status.FIXED
             and bool(attestation)
         )
-        else "open"
+        else Status.OPEN
     )
     matches = match_issues(state, pattern, status_filter=status_filter)
     return _resolve_matches(state, matches, status, note, attestation)
@@ -157,7 +158,7 @@ def resolve_issue_ids(
         for issue_id in dict.fromkeys(issue_ids)
         if (issue := issues.get(issue_id)) is not None
         and not issue.get("suppressed")
-        and (status == "open" or issue["status"] == "open")
+        and (status == Status.OPEN or issue["status"] == Status.OPEN)
     ]
     return _resolve_matches(state, matches, status, note, attestation)
 
@@ -175,14 +176,14 @@ def _resolve_matches(
     resolved_issues: list[dict] = []
 
     def _refresh_original_wontfix(issue: dict) -> None:
-        if status != "fixed" or issue.get("detector") != "stale_wontfix":
+        if status != Status.FIXED or issue.get("detector") != "stale_wontfix":
             return
         detail = coerce_mapping(issue.get("detail"))
         original_issue_id = detail.get("original_issue_id")
         if not isinstance(original_issue_id, str) or not original_issue_id:
             return
         original = state["work_items"].get(original_issue_id)
-        if not isinstance(original, dict) or original.get("status") != "wontfix":
+        if not isinstance(original, dict) or original.get("status") != Status.WONTFIX:
             return
         snapshot_scan_count = state["scan_count"]
         original["wontfix_scan_count"] = snapshot_scan_count
@@ -195,14 +196,14 @@ def _resolve_matches(
         }
 
     for issue in matches:
-        previous_status = str(issue.get("status", "open")).strip() or "open"
-        if status == "fixed" and previous_status not in {"open", "auto_resolved"}:
+        previous_status = str(issue.get("status", Status.OPEN)).strip() or Status.OPEN
+        if status == Status.FIXED and previous_status not in {Status.OPEN, Status.AUTO_RESOLVED}:
             continue
-        if status == "open" and previous_status == "open":
+        if status == Status.OPEN and previous_status == Status.OPEN:
             continue
 
         extra_updates: dict[str, object] = {}
-        if status == "wontfix":
+        if status == Status.WONTFIX:
             snapshot_scan_count = state["scan_count"]
             extra_updates["wontfix_scan_count"] = snapshot_scan_count
             extra_updates["wontfix_snapshot"] = {
@@ -212,7 +213,7 @@ def _resolve_matches(
                 "confidence": issue.get("confidence"),
                 "detail": copy.deepcopy(issue.get("detail", {})),
             }
-        if status == "open":
+        if status == Status.OPEN:
             issue["reopen_count"] = int(issue.get("reopen_count", 0) or 0) + 1
             issue.pop("wontfix_scan_count", None)
             issue.pop("wontfix_snapshot", None)
@@ -235,7 +236,7 @@ def _resolve_matches(
             "attested_at": now,
             "scan_verified": False,
         }
-        if previous_status == "auto_resolved":
+        if previous_status == Status.AUTO_RESOLVED:
             resolution_attestation["previous_status"] = previous_status
         updates: dict[str, object] = {
             "status": status,

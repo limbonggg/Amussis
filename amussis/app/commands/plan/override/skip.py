@@ -20,6 +20,7 @@ from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import target_strict_for_state
+from amussis.base.enums import Status
 from amussis.base.exception_sets import (
     EXIT_USAGE,
     CommandError,
@@ -281,7 +282,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
     issue_ids = resolve_ids_from_patterns(state, patterns, plan=plan)
     inventory = work_items_of(state) or coerce_mapping(state.get("issues"))
     issue_ids = [issue_id for issue_id in issue_ids
-                 if inventory.get(issue_id, {}).get("status") not in {"fixed", "auto_resolved"}]
+                 if inventory.get(issue_id, {}).get("status") not in {Status.FIXED, Status.AUTO_RESOLVED}]
     if not issue_ids:
         raise CommandError(
             "No matching issues found for pattern(s): "
@@ -412,7 +413,7 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
         )
         reopened: list[str] = []
         if need_reopen:
-            reopened = state_mod.resolve_issue_ids(state, need_reopen, "open")
+            reopened = state_mod.resolve_issue_ids(state, need_reopen, Status.OPEN)
         phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=unskipped_ids, state=cast(dict, state)):
             result = reconcile_plan(
@@ -486,7 +487,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
         plan: PlanModel,
     ) -> tuple[list[str], list[str], str | None]:
         removed = backlog_items(plan, issue_ids)
-        _BACKLOG_REOPEN_STATUSES = {"deferred", "triaged_out"}
+        _BACKLOG_REOPEN_STATUSES = {Status.DEFERRED, Status.TRIAGED_OUT}
         issues = work_items_of(state)
         reopen_ids = [
             fid
@@ -494,7 +495,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             if issues.get(fid, {}).get("status") in _BACKLOG_REOPEN_STATUSES
         ]
         if reopen_ids:
-            state_mod.resolve_issue_ids(state, reopen_ids, "open")
+            state_mod.resolve_issue_ids(state, reopen_ids, Status.OPEN)
 
         append_log_entry(
             plan,

@@ -12,7 +12,7 @@ from typing import Any, Mapping, NotRequired, TypeAlias, TypedDict
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project
-from amussis.base.enums import Status
+from amussis.base.enums import Confidence, Status
 
 
 class WorkItem(TypedDict):
@@ -25,7 +25,7 @@ class WorkItem(TypedDict):
     origin: str
     file: str
     tier: int
-    confidence: str
+    confidence: Confidence
     summary: str
     detail: dict[str, Any]
     status: Status
@@ -82,7 +82,7 @@ def make_issue(
         "confidence": confidence,
         "summary": summary,
         "detail": detail or {},
-        "status": "open",
+        "status": Status.OPEN,
         "note": None,
         "first_seen": now,
         "last_seen": now,

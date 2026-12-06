@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.state_io import work_items_of
 import amussis.languages.framework as lang_api
 from amussis.base.discovery.file_paths import rel_to_project, resolve_scan_file
@@ -150,7 +151,7 @@ def _build_tree(files: list[dict], dep_graph: dict, issues_by_file: dict) -> dic
         resolved = f["abs_path"]
         dep_entry = dep_graph.get(resolved, {"import_count": 0, "importer_count": 0})
         file_issues = issues_by_file.get(f["path"], [])
-        open_issues = [ff for ff in file_issues if ff.get("status") == "open"]
+        open_issues = [ff for ff in file_issues if ff.get("status") == Status.OPEN]
 
         node["children"][filename] = {
             "name": filename,

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine._plan.auto_cluster import auto_cluster_issues
 from amussis.engine._plan.constants import (
@@ -204,7 +205,7 @@ def _resolve_reconcile_display_phase(
         issue = issues.get(issue_id) if isinstance(issues, dict) else None
         if (
             isinstance(issue, dict)
-            and issue.get("status") == "open"
+            and issue.get("status") == Status.OPEN
             and not is_assessment_request(issue)
         ):
             promoted_execution_ids.add(issue_id)
@@ -356,7 +357,7 @@ def _has_live_execution_work(plan: PlanModel, state: StateModel) -> bool:
         issue = work_items.get(issue_id)
         if not isinstance(issue, dict):
             continue
-        if issue.get("suppressed") or issue.get("status", "open") != "open":
+        if issue.get("suppressed") or issue.get("status", Status.OPEN) != Status.OPEN:
             continue
         if is_assessment_request(issue):
             continue

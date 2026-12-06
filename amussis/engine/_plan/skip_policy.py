@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from amussis.base.enums import Status
+
 USER_SKIP_KINDS = ("temporary", "permanent", "false_positive")
 SYSTEM_SKIP_KINDS = ("triaged_out", "triage_observe_auto")
 VALID_SKIP_KINDS = set(USER_SKIP_KINDS + SYSTEM_SKIP_KINDS)
@@ -43,11 +45,11 @@ def skip_kind_requires_note(kind: str) -> bool:
 def skip_kind_state_status(kind: str) -> str | None:
     """Return corresponding state status, if any."""
     return {
-        "permanent": "wontfix",
-        "false_positive": "false_positive",
-        "temporary": "deferred",
-        "triaged_out": "triaged_out",
-        "triage_observe_auto": "false_positive",
+        "permanent": Status.WONTFIX,
+        "false_positive": Status.FALSE_POSITIVE,
+        "temporary": Status.DEFERRED,
+        "triaged_out": Status.TRIAGED_OUT,
+        "triage_observe_auto": Status.FALSE_POSITIVE,
     }.get(kind)
 
 

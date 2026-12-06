@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
+from amussis.base.enums import Status
 from amussis.state_io import StateModel
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_display
@@ -196,7 +197,7 @@ def _create_strategic_work_items(
         if issue_id in skipped_ids:
             continue
         work_items[issue_id] = {
-            "status": "open",
+            "status": Status.OPEN,
             "detector": "strategy",
             "tier": _PRIORITY_TO_TIER.get(entry["priority"], 3),
             "priority": entry["priority"],

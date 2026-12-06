@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from amussis.base.enums import Status
 from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine._state.schema import Issue
 
@@ -72,7 +73,7 @@ def objective_backlog_count(
     for issue_id, issue in issues.items():
         if issue.get("suppressed"):
             continue
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if issue_id in skipped_ids:
             continue
@@ -96,7 +97,7 @@ def open_scope_breakdown(
     for issue in issues.values():
         if issue.get("suppressed"):
             continue
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if detector is not None and issue.get("detector") != detector:
             continue

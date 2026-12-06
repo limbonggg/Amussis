@@ -14,6 +14,7 @@ from amussis.app.commands.helpers.queue_progress_render import (
     format_queue_headline,
 )
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
+from amussis.base.enums import Status
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.state_ops import objective_backlog_count, scan_path_of
@@ -281,7 +282,7 @@ def plan_aware_queue_breakdown(
                 open_issues = {
                     fid
                     for fid, f in all_issues.items()
-                    if f.get("status") == "open"
+                    if f.get("status") == Status.OPEN
                 }
                 focus_cluster_count = len(cluster_member_ids & open_issues)
 

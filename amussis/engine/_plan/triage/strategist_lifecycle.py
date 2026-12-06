@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.strategist_trajectories import _dimension_name_for_issue
 from amussis.engine._state.schema import StateModel, work_items_of
@@ -215,7 +216,7 @@ def lifecycle_inventory(
         queued = set(prioritized_ids)
         skipped_ids = set(skipped.keys()) if isinstance(skipped, dict) else set()
         for issue_id, issue in work_items.items():
-            if not isinstance(issue, dict) or str(issue.get("status", "")) != "open":
+            if not isinstance(issue, dict) or str(issue.get("status", "")) != Status.OPEN:
                 continue
             if issue_id in queued or issue_id in skipped_ids:
                 continue

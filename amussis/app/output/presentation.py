@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple, Protocol
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
+from amussis.base.enums import Status
 from amussis.base.output.terminal import format_score_delta, safe_display
 from amussis.base.rounding import display_delta, display_score
 from amussis.state_scoring import (
@@ -508,7 +509,7 @@ def _collect_detector_progress(issues: dict[str, dict[str, Any]], *, narrative_m
             detector = "structural"
         counts = by_detector.setdefault(detector, {"open": 0, "total": 0})
         counts["total"] += 1
-        if issue["status"] == "open":
+        if issue["status"] == Status.OPEN:
             counts["open"] += 1
     return by_detector
 

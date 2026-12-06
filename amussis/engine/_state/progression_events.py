@@ -15,6 +15,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.engine._state.issue_semantics import is_synthetic_id
 from amussis.engine._state.schema import utc_now, work_items_of
 
@@ -103,7 +104,7 @@ def _open_issue_count(state: dict[str, Any]) -> int:
         return 0
     return sum(
         1 for issue in issues.values()
-        if isinstance(issue, dict) and issue.get("status") == "open"
+        if isinstance(issue, dict) and issue.get("status") == Status.OPEN
     )
 
 

@@ -15,7 +15,6 @@ from amussis.engine.contracts.zones import (
     _match_pattern,
     classify_file,
     normalize_zone,
-    zone_in,
 )
 
 
@@ -440,14 +439,6 @@ class TestZoneEnumAndConstants:
         assert normalize_zone("vendor") == Zone.VENDOR
         assert normalize_zone(_ZoneLike("generated")) == Zone.GENERATED
         assert normalize_zone("unknown-zone") is None
-
-    def test_zone_in_works_for_duck_typed_zone_values(self):
-        class _ZoneLike:
-            def __init__(self, value):
-                self.value = value
-
-        assert zone_in(_ZoneLike("test"), REVIEW_SELECTION_EXCLUDED_ZONES)
-        assert not zone_in(_ZoneLike("config"), REVIEW_SELECTION_EXCLUDED_ZONES)
 
 
 class TestZonePolicies:

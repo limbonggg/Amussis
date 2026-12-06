@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.registry import DETECTORS
@@ -77,7 +78,7 @@ def _group_clusterable_issues(
     groups: dict[str, list[str]] = defaultdict(list)
     issue_data: dict[str, dict] = {}
     for fid, issue in issues.items():
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if issue.get("suppressed"):
             continue

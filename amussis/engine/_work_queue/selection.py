@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel
@@ -53,7 +54,7 @@ def select_queue_items(
     visibility: str,
 ) -> list[WorkQueueItem]:
     """Select the raw queue item list before ranking/finalization."""
-    if status == "open" and not opts.chronic:
+    if status == Status.OPEN and not opts.chronic:
         ctx = opts.context
         snapshot = (
             ctx.snapshot

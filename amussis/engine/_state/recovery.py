@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._state.issue_semantics import ensure_work_item_semantics
 from amussis.engine._state.schema import (
@@ -68,7 +69,7 @@ def _recovered_item_from_id(issue_id: str) -> dict[str, Any]:
         parts = issue_id.split("::")
         return {
             "id": issue_id,
-            "status": "open",
+            "status": Status.OPEN,
             "detector": detector,
             "file": parts[1] if len(parts) > 1 else "",
             "summary": _recovered_review_summary(issue_id),
@@ -79,7 +80,7 @@ def _recovered_item_from_id(issue_id: str) -> dict[str, Any]:
     parts = issue_id.split("::")
     return {
         "id": issue_id,
-        "status": "open",
+        "status": Status.OPEN,
         "detector": parts[0] if parts else "unknown",
         "file": parts[1] if len(parts) > 1 else "",
         "summary": _recovered_generic_summary(issue_id),
@@ -245,7 +246,7 @@ def reconcile_saved_plan_skips(state: dict, plan: dict | None) -> tuple[dict, in
         note = entry.get("note") or entry.get("reason")
         if note:
             issue["note"] = str(note)
-        if target_status in {"wontfix", "false_positive"}:
+        if target_status in {Status.WONTFIX, Status.FALSE_POSITIVE}:
             issue["resolved_at"] = issue.get("resolved_at") or now
             issue["resolution_attestation"] = {
                 "kind": "plan_skip_recovery",

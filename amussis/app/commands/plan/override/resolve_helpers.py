@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from amussis.base.enums import Status
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
@@ -36,7 +37,7 @@ def check_cluster_guard(
             issue_ids = [
                 issue_id
                 for issue_id in cluster_issue_ids(cluster)
-                if issue_id in issues and issues[issue_id].get("status") == "open"
+                if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
             if len(issue_ids) == 0:
                 print(

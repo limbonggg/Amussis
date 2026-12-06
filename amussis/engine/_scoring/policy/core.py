@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 
 from amussis.base.coercions import coerce_number
-from amussis.base.enums import Tier
+from amussis.base.enums import Status, Tier
 from amussis.base.registry import DETECTORS, on_detector_unregistered
 from amussis.base.registry.reset_hooks import register_reset_hook
 from amussis.base.scoring_constants import (
@@ -165,22 +165,22 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
 SUBJECTIVE_CHECKS = 10
 
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
-    "lenient": frozenset({"open", "deferred", "triaged_out"}),
-    "strict": frozenset({"open", "wontfix", "auto_resolved", "deferred", "triaged_out"}),
+    "lenient": frozenset({Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "strict": frozenset({Status.OPEN, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
     "verified_strict": frozenset(
         {
-            "open",
-            "wontfix",
-            "auto_resolved",
-            "fixed",
-            "false_positive",
-            "deferred",
-            "triaged_out",
+            Status.OPEN,
+            Status.WONTFIX,
+            Status.AUTO_RESOLVED,
+            Status.FIXED,
+            Status.FALSE_POSITIVE,
+            Status.DEFERRED,
+            Status.TRIAGED_OUT,
         }
     ),
 }
 
-ATTESTED_RESOLUTION_STATUSES = frozenset({"fixed", "false_positive"})
+ATTESTED_RESOLUTION_STATUSES = frozenset({Status.FIXED, Status.FALSE_POSITIVE})
 
 SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS = frozenset({"scan_out_of_scope"})
 
@@ -202,12 +202,12 @@ def is_failure(issue: Mapping[str, Any], mode: ScoreMode) -> bool:
       file confirmed the disposition. Unverified manual resolutions are what
       this channel exists to surface.
     """
-    status = issue.get("status", "open")
+    status = issue.get("status", Status.OPEN)
     if status not in FAILURE_STATUSES_BY_MODE[mode]:
         return False
     if status in ATTESTED_RESOLUTION_STATUSES:
         return not _scan_corroborated(issue)
-    if status == "auto_resolved":
+    if status == Status.AUTO_RESOLVED:
         return issue.get("resolution_kind") not in VERIFIED_RESOLUTION_KINDS
     return True
 

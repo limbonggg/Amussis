@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from amussis.base.enums import Status
 from amussis.engine.plan_state import PlanModel
 
 if TYPE_CHECKING:
@@ -308,7 +309,7 @@ def build_subjective_items(
 
     review_open_by_dim: dict[str, int] = {}
     for issue in issues.values():
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if is_review_work_item(issue):
             dim_key = str(detail_dict(issue).get("dimension", "")).strip().lower()
@@ -407,7 +408,7 @@ def build_subjective_items(
                 "open_review_issues": open_review,
                 "cli_keys": cli_keys,
             },
-            "status": "open",
+            "status": Status.OPEN,
             "kind": "subjective_dimension",
         }
         item["primary_command"] = primary_command

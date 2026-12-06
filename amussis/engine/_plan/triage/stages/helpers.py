@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
@@ -146,7 +147,7 @@ def unclustered_review_issues(plan: PlanModel, state: dict | None = None) -> lis
     if state is not None:
         review_ids = [
             fid for fid, finding in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
-            if finding.get("status") == "open"
+            if finding.get("status") == Status.OPEN
             and is_review_work_item(finding)
             and fid not in protected_ids
         ]

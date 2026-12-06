@@ -10,6 +10,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory, state_path
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
+from amussis.base.enums import Status
 from amussis.base.exception_sets import PlanGateBlockedError, UsageError
 from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize
@@ -155,7 +156,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
 
     reopened: list[str] = []
     for pattern in patterns:
-        reopened.extend(resolve_issues(state_data, pattern, "open"))
+        reopened.extend(resolve_issues(state_data, pattern, Status.OPEN))
 
     if not reopened:
         raise UsageError("No resolved issues matching: " + " ".join(patterns))
@@ -168,7 +169,7 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
         plan_map: Any = plan
         reopened: list[str] = []
         for pattern in patterns:
-            reopened.extend(resolve_issues(state_map, pattern, "open"))
+            reopened.extend(resolve_issues(state_map, pattern, Status.OPEN))
         if not reopened:
             raise UsageError(
                 "No resolved issues matching: " + " ".join(patterns)

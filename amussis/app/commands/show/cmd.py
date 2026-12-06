@@ -13,6 +13,7 @@ from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.config import target_strict_score_from_config
+from amussis.base.enums import Status
 from amussis.base.exception_sets import EXIT_USAGE, PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.emit import emit_warning
 from amussis.base.tooling import check_config_staleness
@@ -194,7 +195,7 @@ def cmd_show(args: argparse.Namespace) -> None:
             "chronic"
             if not pattern
             and entity.kind == "file_or_pattern"
-            and status_filter == "open"
+            and status_filter == Status.OPEN
             else pattern
         )
         zero_document = build_show_document(

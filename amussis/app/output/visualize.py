@@ -13,6 +13,7 @@ from amussis.app.output.visualize_data import (
 )
 from amussis.app.output.tree_text import format_tree_lines
 from amussis.base.discovery.file_paths import rel_to_project, safe_write_text
+from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.contract import OutputResult
 from amussis.base.output.write_result import write_text_result
@@ -55,7 +56,7 @@ def generate_visualization(
         total_loc = sum(f["loc"] for f in files)
         total_issues = sum(len(v) for v in issues_by_file.values())
         open_issues = sum(
-            1 for fs in issues_by_file.values() for f in fs if f.get("status") == "open"
+            1 for fs in issues_by_file.values() for f in fs if f.get("status") == Status.OPEN
         )
         if state:
             scores = score_snapshot(state)

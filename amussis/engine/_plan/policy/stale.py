@@ -6,6 +6,7 @@ import hashlib
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.schema import StateModel, work_items_of
@@ -25,7 +26,7 @@ def open_review_ids(state: StateModel) -> set[str]:
     return {
         fid
         for fid, f in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
-        if f.get("status") == "open" and is_review_work_item(f)
+        if f.get("status") == Status.OPEN and is_review_work_item(f)
     }
 
 
@@ -48,7 +49,7 @@ def open_review_dimension_ids(
     covered: set[str] = set()
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for issue in issues.values():
-        if not isinstance(issue, dict) or issue.get("status") != "open":
+        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
             continue
         if not is_review_work_item(issue):
             continue

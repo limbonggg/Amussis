@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
 
@@ -35,8 +36,8 @@ def _resolve_fixer_results(
         result_file = rel(result["file"])
         for symbol in [*result.get("removed", []), *result.get("resolved", [])]:
             issue_id = f"{detector}::{result_file}::{symbol}"
-            if issue_id in work_items and work_items[issue_id]["status"] == "open":
-                work_items[issue_id]["status"] = "fixed"
+            if issue_id in work_items and work_items[issue_id]["status"] == Status.OPEN:
+                work_items[issue_id]["status"] = Status.FIXED
                 work_items[issue_id]["note"] = (
                     f"auto-fixed by amussis autofix {fixer_name}"
                 )

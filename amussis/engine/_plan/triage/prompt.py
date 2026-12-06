@@ -22,6 +22,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.base.prompt_text import (
     fence_lines,
     format_untrusted_data_notice,
@@ -133,7 +134,7 @@ def _split_open_issue_buckets(
     open_review: dict[str, dict] = {}
     open_mechanical: dict[str, dict] = {}
     for issue_id, issue in issues.items():
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         kind = issue.get("work_item_kind", issue.get("issue_kind", ""))
         if kind in ("review_defect", "review_concern"):

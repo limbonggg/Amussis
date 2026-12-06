@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine._work_queue.helpers import ALL_STATUSES, scope_matches
 from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine.scan_path_option import _ScanPathFromState
@@ -48,7 +49,7 @@ def gather_subjective_items(
     """Build subjective dimension candidates for non-open issue list views."""
     if not opts.include_subjective:
         return []
-    if opts.status not in {"open", "all"}:
+    if opts.status not in {Status.OPEN, "all"}:
         return []
     if opts.chronic:
         return []

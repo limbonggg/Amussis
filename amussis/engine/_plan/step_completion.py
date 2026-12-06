@@ -1,6 +1,8 @@
 """Auto-complete action steps from fixed resolve evidence."""
 
 from __future__ import annotations
+
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
@@ -12,7 +14,7 @@ def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
         if not isinstance(entry, dict) or entry.get("action") != "resolve":
             continue
         detail = entry.get("detail")
-        if isinstance(detail, dict) and detail.get("status") != "fixed":
+        if isinstance(detail, dict) and detail.get("status") != Status.FIXED:
             continue
         issue_ids = entry.get("issue_ids")
         if isinstance(issue_ids, list):

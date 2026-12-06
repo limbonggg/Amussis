@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.file_paths import rel
+from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES, Zone
 
-_NON_PRODUCTION_ZONES = frozenset({"test", "config", "generated", "vendor"})
+_NON_PRODUCTION_ZONES = frozenset(EXCLUDED_ZONE_VALUES)
 logger = logging.getLogger(__name__)
 
 
@@ -33,7 +34,7 @@ def collect_allowed_review_files(
             zone = zone_get(filepath) if callable(zone_get) else None
             zone_value = getattr(zone, "value", zone)
             if zone_value is None:
-                zone_value = "production"
+                zone_value = Zone.PRODUCTION.value
             if not isinstance(zone_value, str):
                 zone_value = str(zone_value)
             if zone_value in _NON_PRODUCTION_ZONES:

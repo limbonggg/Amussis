@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._plan.annotations import get_issue_note
 from amussis.engine._plan.cluster_semantics import (
     EXECUTION_STATUS_ACTIVE,
@@ -67,7 +68,7 @@ def _find_candidates(
     return candidates
 
 
-_ALIVE_STATUSES = frozenset({"open", "deferred", "triaged_out"})
+_ALIVE_STATUSES = frozenset({Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT})
 
 
 def _is_issue_alive(state: StateModel, issue_id: str) -> bool:
@@ -81,7 +82,7 @@ def _is_issue_alive(state: StateModel, issue_id: str) -> bool:
 def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
     entry = coerce_mapping(plan["skipped"]).get(issue_id, {})
     return skip_kind_state_status(str(entry.get("kind", ""))) in {
-        "false_positive", "wontfix",
+        Status.FALSE_POSITIVE, Status.WONTFIX,
     }
 
 
@@ -372,7 +373,7 @@ def _complete_empty_manual_clusters(
         result.changes += 1
 
 
-_RESOLVED_STATUSES = frozenset({"fixed", "auto_resolved", "wontfix"})
+_RESOLVED_STATUSES = frozenset({Status.FIXED, Status.AUTO_RESOLVED, Status.WONTFIX})
 
 
 def _reconcile_active_clusters_by_item_status(
@@ -476,7 +477,7 @@ def _reactivate_done_clusters_with_actionable_members(
         actionable = [
             fid
             for fid in coerce_sequence(cluster.get("issue_ids"))
-            if issues.get(fid, {}).get("status") == "open"
+            if issues.get(fid, {}).get("status") == Status.OPEN
             and not _has_durable_skip(plan, fid)
         ]
         if not actionable:
@@ -555,11 +556,11 @@ def _sync_skipped_issue_statuses(plan: PlanModel, state: StateModel) -> None:
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     for fid, entry in skipped.items():
         issue = issues.get(fid)
-        if issue is None or issue.get("status") != "open":
+        if issue is None or issue.get("status") != Status.OPEN:
             continue
         kind = str(entry.get("kind", ""))
         target_status = skip_kind_state_status(kind)
-        if target_status and target_status != "open":
+        if target_status and target_status != Status.OPEN:
             issue["status"] = target_status
 
 
@@ -580,7 +581,7 @@ def _purge_semantic_correction_uncommitted(
         attestation = coerce_mapping(issue.get("resolution_attestation")) if issue else {}
         if (
             issue
-            and issue.get("status") == "false_positive"
+            and issue.get("status") == Status.FALSE_POSITIVE
             and isinstance(attestation, dict)
             and attestation.get("kind") == "detector_semantic_correction"
         ):
@@ -677,8 +678,8 @@ def reconcile_plan_after_scan(
         issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
         for fid in resurfaced:
             issue = issues.get(fid)
-            if issue and issue.get("status") == "deferred":
-                issue["status"] = "open"
+            if issue and issue.get("status") == Status.DEFERRED:
+                issue["status"] = Status.OPEN
 
     pruned = _prune_old_superseded(plan, now_dt)
     result.pruned = pruned

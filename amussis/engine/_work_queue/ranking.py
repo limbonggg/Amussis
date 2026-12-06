@@ -6,6 +6,7 @@ import logging
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_count, coerce_mapping
+from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.constants import TRIAGE_STAGE_ORDER
 from amussis.engine._scoring.results.health import compute_health_breakdown
@@ -134,12 +135,12 @@ def build_issue_items(
     for issue_id, issue in scoped.items():
         if issue.get("suppressed"):
             continue
-        if not status_matches(issue.get("status", "open"), status_filter):
+        if not status_matches(issue.get("status", Status.OPEN), status_filter):
             continue
         if should_skip_detector_in_zone(issue.get("zone"), issue.get("detector")):
             continue
         if chronic and not (
-            issue.get("status") == "open" and issue.get("reopen_count", 0) >= 2
+            issue.get("status") == Status.OPEN and issue.get("reopen_count", 0) >= 2
         ):
             continue
 

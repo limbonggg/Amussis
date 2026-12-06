@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
+from amussis.base.enums import Status
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
@@ -523,7 +524,7 @@ def resolve_noise_snapshot(
         for issue in path_scoped_issues(
             issues_by_id, state.get("scan_path")
         ).values()
-        if issue.get("status") == "open"
+        if issue.get("status") == Status.OPEN
     ]
     _, hidden_by_detector = apply_issue_noise_budget(
         open_issues,

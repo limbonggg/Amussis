@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import cast
 
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
@@ -209,7 +210,7 @@ def steps_referencing_skipped_issues(plan: dict) -> list[tuple[str, int, list[st
     """Return steps whose issue_refs include wontfixed/skipped issues."""
     wontfixed = set()
     for fid, issue in coerce_mapping(plan.get("issues")).items():
-        if isinstance(issue, dict) and issue.get("status") in ("wontfix", "skipped"):
+        if isinstance(issue, dict) and issue.get("status") in (Status.WONTFIX, "skipped"):
             wontfixed.add(fid)
     for fid in coerce_mapping(plan.get("wontfix")):
         wontfixed.add(fid)

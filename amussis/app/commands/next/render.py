@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.coercions import coerce_line_numbers, coerce_percent, coerce_sequence
+from amussis.base.enums import Status
 from amussis.base.rounding import display_score
 from amussis.base.discovery.paths import read_contained_code_snippet
 from amussis.base.output.terminal import (
@@ -247,7 +248,7 @@ def _render_auto_fix_batch_hint(item: dict, issues_scoped: dict) -> None:
     similar_count = sum(
         1
         for issue in issues_scoped.values()
-        if issue.get("detector") == detector_name and issue["status"] == "open"
+        if issue.get("detector") == detector_name and issue["status"] == Status.OPEN
         and fixer_matches_issue(issue, fixer)
     )
     if similar_count <= 1:

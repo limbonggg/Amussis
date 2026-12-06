@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.config import target_strict_score_from_config
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
 from amussis.state_ops import is_triage_finding
@@ -106,7 +107,7 @@ def _render_subjective_dimension(
         issue
         for issue in (work_items_of(state)).values()
         if is_triage_finding(issue)
-        and issue.get("status") == "open"
+        and issue.get("status") == Status.OPEN
         and lowered
         in str(coerce_mapping(issue.get("detail")).get("dimension", "")).lower().replace(" ", "_")
     ]
@@ -166,7 +167,7 @@ def _render_no_matches(entity, pattern, status_filter, state, config):
     the single document writer; this function only renders prose for the
     terminal path.
     """
-    if not pattern and entity.kind == "file_or_pattern" and status_filter == "open":
+    if not pattern and entity.kind == "file_or_pattern" and status_filter == Status.OPEN:
         print(
             colorize(
                 "No chronic reopeners. An issue becomes chronic after it is "

@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
 
-_ACTIVELY_RESOLVED_STATUSES = frozenset({"fixed", "resolved", "done", "auto_resolved"})
+_ACTIVELY_RESOLVED_STATUSES = frozenset({Status.FIXED, Status.RESOLVED, "done", Status.AUTO_RESOLVED})
 
 
 @dataclass(frozen=True)
@@ -223,7 +224,7 @@ def file_churn_hotspots(work_items: dict[str, dict[str, Any]]) -> list[FileChurn
         bucket = buckets[file_path]
         bucket["detectors"].add(str(issue.get("detector", "")))
         status = str(issue.get("status", ""))
-        if status == "open":
+        if status == Status.OPEN:
             bucket["open"] += 1
         elif issue.get("resolved_at") or status in _ACTIVELY_RESOLVED_STATUSES:
             bucket["resolved"] += 1
@@ -264,7 +265,7 @@ def rework_loop_detection(work_items: dict[str, dict[str, Any]]) -> list[ReworkL
         reopen_count = coerce_count(issue.get("reopen_count"))
         bucket["reopen"] += 0 if reopen_count is None else reopen_count
         status = str(issue.get("status", ""))
-        if status == "open":
+        if status == Status.OPEN:
             bucket["open"] += 1
         elif issue.get("resolved_at") or status in _ACTIVELY_RESOLVED_STATUSES:
             bucket["resolved"] += 1
@@ -298,7 +299,7 @@ def wontfix_debt_trajectory(
         1
         for issue in work_items.values()
         if isinstance(issue, dict)
-        and str(issue.get("status", "")) in {"wontfix", "false_positive"}
+        and str(issue.get("status", "")) in {Status.WONTFIX, Status.FALSE_POSITIVE}
     )
     gaps = []
     for name, score_data in dim_scores.items():

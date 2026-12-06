@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import cast
 
+from amussis.base.enums import Status
 from amussis.engine._plan.skip_policy import SYSTEM_SKIP_KINDS
 
 PROTECTED_REVIEW_ISSUE_IDS_KEY = "protected_review_issue_ids"
@@ -278,10 +279,10 @@ def clear_protected_triage_artifacts(
             if not isinstance(issue, MutableMapping):
                 continue
             status = issue.get("status")
-            if status == "triaged_out" or (
-                issue_id in automated_ids and status == "false_positive"
+            if status == Status.TRIAGED_OUT or (
+                issue_id in automated_ids and status == Status.FALSE_POSITIVE
             ):
-                issue["status"] = "open"
+                issue["status"] = Status.OPEN
 
 
 __all__ = [
