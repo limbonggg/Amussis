@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.intelligence.review.issue_merge import (
@@ -132,7 +132,7 @@ def merge_issue_details(
     primary: ReviewIssueStatePayload,
     duplicate: ReviewIssueStatePayload,
 ) -> None:
-    primary_detail = primary.setdefault("detail", {})
+    primary_detail = cast(dict[str, Any], primary.setdefault("detail", {}))
     duplicate_detail = coerce_mapping(duplicate.get("detail"))
 
     merge_list_fields(primary_detail, duplicate_detail, ("related_files", "evidence"))

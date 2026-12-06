@@ -7,6 +7,7 @@ import dataclasses
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from amussis.base.discovery.file_paths import rel
 
@@ -67,17 +68,17 @@ class _AbstractionsCollector:
     """Accumulated state for the abstractions scan pass."""
 
     util_files: list = dataclasses.field(default_factory=list)
-    wrappers_by_file: list[dict[str, object]] = dataclasses.field(default_factory=list)
+    wrappers_by_file: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     interface_declarations: dict[str, set[str]] = dataclasses.field(
         default_factory=lambda: defaultdict(set)
     )
     implementations: dict[str, set[str]] = dataclasses.field(
         default_factory=lambda: defaultdict(set)
     )
-    indirection_hotspots: list[dict[str, object]] = dataclasses.field(
+    indirection_hotspots: list[dict[str, Any]] = dataclasses.field(
         default_factory=list
     )
-    wide_param_bags: list[dict[str, object]] = dataclasses.field(default_factory=list)
+    wide_param_bags: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     delegation_classes: list[dict] = dataclasses.field(default_factory=list)
     facade_modules: list[dict] = dataclasses.field(default_factory=list)
     typed_dict_defs: dict[str, set[str]] = dataclasses.field(default_factory=dict)

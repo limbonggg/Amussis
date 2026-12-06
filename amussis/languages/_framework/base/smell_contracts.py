@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeAlias
 
 from amussis.base.enums import Confidence
 
-SmellSeverity = Confidence
+SmellSeverity: TypeAlias = Confidence
 _VALID_SEVERITIES = frozenset(Confidence)
 
 
@@ -77,6 +77,8 @@ def normalize_smell_matches(
         if isinstance(line_value, bool):
             raise ValueError("smell match line must be an integer")
         if not isinstance(line_value, int):
+            if line_value is None:
+                raise ValueError("smell match line must be an integer")
             try:
                 line_value = int(line_value)
             except (TypeError, ValueError) as exc:

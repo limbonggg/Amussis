@@ -13,7 +13,12 @@ from amussis.engine._scoring.policy.core import (
     register_scoring_policy,
 )
 from amussis.engine.contracts.zones import ZoneRule
-from amussis.languages._framework.base.types import DetectorPhase, FixerConfig
+from amussis.languages._framework.base.types import (
+    DepGraphBuilder,
+    DetectorPhase,
+    FixerConfig,
+    FunctionExtractor,
+)
 from .capabilities import (
     empty_dep_graph,
     make_file_finder,
@@ -23,6 +28,7 @@ from amussis.languages._framework.generic_parts.tool_factories import (
     make_generic_fixer,
     make_tool_phase,
 )
+from amussis.languages._framework.generic_parts.tool_spec import ToolSpec
 from .structural import (
     _make_coupling_phase,
     _make_structural_phase,
@@ -47,7 +53,7 @@ class GenericLangOptions:
     dep_graph_builder: Callable[[Path, list[str]], dict[str, dict[str, Any]]] | None = None
 
 
-def _register_generic_tool_specs(tool_specs: list[dict[str, Any]]) -> dict[str, FixerConfig]:
+def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerConfig]:
     fixers: dict[str, FixerConfig] = {}
     for tool in tool_specs:
         has_fixer = tool.get("fix_cmd") is not None
@@ -82,8 +88,8 @@ def _resolve_generic_extractors(
     frameworks: bool = False,
 ) -> tuple[Any, Any, Any, bool, Any]:
     file_finder = make_file_finder(path_extensions, opts.exclude)
-    extract_fn = noop_extract_functions
-    dep_graph_fn = empty_dep_graph
+    extract_fn: FunctionExtractor = noop_extract_functions
+    dep_graph_fn: DepGraphBuilder = empty_dep_graph
     ts_spec = opts.treesitter_spec
     has_treesitter = False
     if opts.dep_graph_builder is not None:
@@ -134,7 +140,7 @@ def _bind_dep_graph_builder(
 
 def _build_generic_phases(
     *,
-    tool_specs: list[dict[str, Any]],
+    tool_specs: list[ToolSpec],
     ts_spec: Any,
     has_treesitter: bool,
     extract_fn,

@@ -106,7 +106,10 @@ class ReviewContext:
                 f"review context payload must be an object, got {type(payload).__name__}"
             )
         raw = payload if isinstance(payload, Mapping) else {}
-        return cls(**{section: raw.get(section) for section in cls._SECTION_NAMES})
+        sections = {
+            section: raw[section] for section in cls._SECTION_NAMES if section in raw
+        }
+        return cls(**sections)
 
 
 @dataclass
@@ -183,7 +186,10 @@ class HolisticContext:
                 f"holistic review context payload must be an object, got {type(payload).__name__}"
             )
         raw = payload if isinstance(payload, Mapping) else {}
-        return cls(**{section: raw.get(section) for section in cls._SECTION_NAMES})
+        sections = {
+            section: raw[section] for section in cls._SECTION_NAMES if section in raw
+        }
+        return cls(**sections)
 
     def to_dict(self) -> dict[str, object]:
         return {section: dict(getattr(self, section)) for section in self._SECTION_NAMES}

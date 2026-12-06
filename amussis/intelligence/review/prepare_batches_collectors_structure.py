@@ -29,6 +29,8 @@ def _to_int(value: object) -> int:
         return int(value)
     if isinstance(value, int):
         return value
+    if not isinstance(value, (str, bytes, bytearray, float)):
+        return 0
     try:
         return int(value)
     except (TypeError, ValueError):

@@ -12,6 +12,8 @@ from amussis.intelligence.review._context.models import HolisticContext, ReviewC
 from amussis.intelligence.review._prepare.helpers import HOLISTIC_WORKFLOW
 
 if TYPE_CHECKING:
+    from amussis.intelligence.review.prepare import HolisticReviewPrepareOptions
+    from amussis.languages._framework.base.types import LangRuntimeContract
     from amussis.state_io import StateModel
 
 from .prepare_holistic_batches import HolisticBatchAssemblyDependencies
@@ -28,8 +30,8 @@ from amussis.base.coercions import coerce_mapping
 
 def _resolve_review_files(
     path: Path,
-    lang: object,
-    options: object,
+    lang: LangRuntimeContract,
+    options: HolisticReviewPrepareOptions,
 ) -> tuple[list[str], set[str]]:
     """Resolve scoped review files and the allowed-review-file set."""
     discovered_files = (
@@ -48,8 +50,8 @@ def _resolve_review_files(
 
 def _build_review_contexts(
     path: Path,
-    lang: object,
-    state: dict,
+    lang: LangRuntimeContract,
+    state: StateModel,
     review_files: list[str],
     *,
     is_file_cache_enabled_fn,
@@ -57,7 +59,7 @@ def _build_review_contexts(
     disable_file_cache_fn,
     build_holistic_context_fn,
     build_review_context_fn,
-) -> tuple[HolisticContext, object]:
+) -> tuple[HolisticContext, ReviewContext]:
     """Build holistic and review contexts, managing the file cache lifecycle."""
     already_cached = is_file_cache_enabled_fn()
     if not already_cached:
@@ -81,7 +83,7 @@ class _DimensionContext:
     holistic_prompts: dict[str, Any]
     per_file_prompts: dict[str, Any]
     system_prompt: str
-    lang_guide: str
+    lang_guide: dict[str, object]
     invalid_requested: list[str]
     invalid_default: list[str]
 
@@ -110,8 +112,8 @@ class BuildHolisticContextFn(Protocol):
     def __call__(
         self,
         path: Path,
-        lang: object,
-        state: dict,
+        lang: LangRuntimeContract,
+        state: StateModel,
         files: list[str] | None = None,
     ) -> dict[str, object]: ...
 
@@ -122,7 +124,7 @@ class BuildReviewContextFn(Protocol):
     def __call__(
         self,
         path: Path,
-        lang: object,
+        lang: LangRuntimeContract,
         state: StateModel,
         files: list[str] | None = None,
     ) -> ReviewContext: ...
@@ -147,6 +149,24 @@ GetLangGuidanceFn = Callable[[str], dict[str, object]]
 SerializeContextFn = Callable[[ReviewContext], dict[str, Any]]
 
 
+class AssembleHolisticBatchesFn(Protocol):
+    """Contract for assembling scoped holistic investigation batches."""
+
+    def __call__(
+        self,
+        holistic_ctx: HolisticContext,
+        *,
+        lang: LangRuntimeContract,
+        repo_root: Path,
+        state: StateModel,
+        dims: list[str],
+        allowed_review_files: set[str],
+        include_full_sweep: bool,
+        max_files_per_batch: int | None,
+        deps: HolisticBatchAssemblyDependencies,
+    ) -> list[dict[str, Any]]: ...
+
+
 @dataclass(frozen=True)
 class HolisticPrepareDependencies:
     """Injected collaborators used by holistic payload orchestration."""
@@ -159,18 +179,18 @@ class HolisticPrepareDependencies:
     load_dimensions_for_lang_fn: LoadDimensionsForLangFn
     resolve_dimensions_fn: ResolveDimensionsFn
     get_lang_guidance_fn: GetLangGuidanceFn
-    assemble_holistic_batches_fn: object
+    assemble_holistic_batches_fn: AssembleHolisticBatchesFn
     holistic_batch_deps: HolisticBatchAssemblyDependencies
     serialize_context_fn: SerializeContextFn
 
 
 def _resolve_dimension_context(
     lang_name: str,
-    options: object,
+    options: HolisticReviewPrepareOptions,
     *,
-    load_dimensions_for_lang_fn,
-    resolve_dimensions_fn,
-    get_lang_guidance_fn,
+    load_dimensions_for_lang_fn: LoadDimensionsForLangFn,
+    resolve_dimensions_fn: ResolveDimensionsFn,
+    get_lang_guidance_fn: GetLangGuidanceFn,
 ) -> _DimensionContext:
     """Load, resolve, and validate dimensions for the review."""
     default_dims, holistic_prompts, system_prompt = load_dimensions_for_lang_fn(lang_name)
@@ -198,9 +218,9 @@ def _resolve_dimension_context(
 
 def prepare_holistic_review_payload(
     path: Path,
-    lang: object,
-    state: dict,
-    options,
+    lang: LangRuntimeContract,
+    state: StateModel,
+    options: HolisticReviewPrepareOptions,
     *,
     deps: HolisticPrepareDependencies,
 ) -> dict[str, object]:
@@ -278,8 +298,6 @@ def prepare_holistic_review_payload(
     if isinstance(dim_contexts, dict) and dim_contexts:
         payload["dimension_contexts"] = _cap_packet_dimension_contexts(dim_contexts)
         for batch_item in batches:
-            if not isinstance(batch_item, dict):
-                continue
             batch_dims = batch_item.get("dimensions", [])
             if isinstance(batch_dims, list):
                 compact_contexts = _compact_batch_dimension_contexts(

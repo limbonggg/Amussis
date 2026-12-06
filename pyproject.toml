@@ -132,10 +132,11 @@ files = [
   "amussis/engine/contracts/review_dimensions/merge.py",
   "amussis/engine/contracts/review_dimensions/metadata.py",
   "amussis/engine/contracts/review_dimensions/providers.py",
+  "amussis/engine/_plan/",
   "amussis/engine/_scoring/",
   "amussis/engine/detectors/",
-  "amussis/languages/_framework/registry/discovery.py",
-  "amussis/languages/_framework/registry/resolution.py",
+  "amussis/intelligence/",
+  "amussis/languages/_framework/",
   "amussis/state_score_snapshot.py",
   "amussis/state_scoring.py",
 ]
@@ -169,5 +170,11 @@ module = [
   "amussis.engine._scoring.*",
   "amussis.engine.detectors",
   "amussis.engine.detectors.*",
+  "amussis.engine._plan",
+  "amussis.engine._plan.*",
+  "amussis.intelligence",
+  "amussis.intelligence.*",
+  "amussis.languages._framework",
+  "amussis.languages._framework.*",
 ]
 check_untyped_defs = true

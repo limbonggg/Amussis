@@ -9,10 +9,16 @@ from amussis.languages._framework.base.types import DetectorCoverageRecord
 
 if TYPE_CHECKING:
     from amussis.engine.contracts.zones import FileZoneMap
+    from amussis.languages._framework.base.types import LangConfig
+    from amussis.languages._framework.runtime_support.runtime import LangRuntimeState
 
 
 class LangRunStateAccessors:
     """Property + helper surface for mutable LangRun state."""
+
+    if TYPE_CHECKING:
+        state: LangRuntimeState
+        config: LangConfig
 
     @property
     def zone_map(self) -> FileZoneMap | None:

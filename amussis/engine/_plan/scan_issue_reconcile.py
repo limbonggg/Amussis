@@ -392,7 +392,7 @@ def _reconcile_active_clusters_by_item_status(
         if not issue_ids:
             continue
         all_resolved = all(
-            issues.get(fid, {}).get("status") in _RESOLVED_STATUSES
+            coerce_mapping(issues.get(fid)).get("status") in _RESOLVED_STATUSES
             for fid in issue_ids
         )
         if not all_resolved:
@@ -429,7 +429,7 @@ def _restore_reappeared_superseded_ids(
     if not superseded:
         return
     clusters = coerce_mapping(plan["clusters"])
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for fid in list(superseded):
         if _has_durable_skip(plan, fid):
             continue
@@ -468,7 +468,7 @@ def _reactivate_done_clusters_with_actionable_members(
     execution status is owned by auto-cluster sync and left untouched.
     """
     clusters = coerce_mapping(plan["clusters"])
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for name, cluster in clusters.items():
         if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
             continue
@@ -477,7 +477,7 @@ def _reactivate_done_clusters_with_actionable_members(
         actionable = [
             fid
             for fid in coerce_sequence(cluster.get("issue_ids"))
-            if issues.get(fid, {}).get("status") == Status.OPEN
+            if coerce_mapping(issues.get(fid)).get("status") == Status.OPEN
             and not _has_durable_skip(plan, fid)
         ]
         if not actionable:
@@ -553,7 +553,7 @@ def _sync_skipped_issue_statuses(plan: PlanModel, state: StateModel) -> None:
     Runs on every reconcile so existing data gets migrated on next scan.
     """
     skipped = coerce_mapping(plan["skipped"])
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for fid, entry in skipped.items():
         issue = issues.get(fid)
         if issue is None or issue.get("status") != Status.OPEN:
@@ -561,7 +561,7 @@ def _sync_skipped_issue_statuses(plan: PlanModel, state: StateModel) -> None:
         kind = str(entry.get("kind", ""))
         target_status = skip_kind_state_status(kind)
         if target_status and target_status != Status.OPEN:
-            issue["status"] = target_status
+            coerce_mapping(issue)["status"] = target_status
 
 
 def _purge_semantic_correction_uncommitted(
@@ -675,7 +675,7 @@ def reconcile_plan_after_scan(
     if resurfaced:
         result.resurfaced = resurfaced
         result.changes += len(resurfaced)
-        issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+        issues = work_items_of(state) or coerce_mapping(state.get("issues"))
         for fid in resurfaced:
             issue = issues.get(fid)
             if issue and issue.get("status") == Status.DEFERRED:

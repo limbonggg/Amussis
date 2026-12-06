@@ -7,6 +7,7 @@ own the plan mutations and gate decisions behind ``plan resolve``.
 from __future__ import annotations
 
 import fnmatch
+from typing import cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
@@ -25,7 +26,7 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine._plan.operations.lifecycle import purge_ids
 from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine._plan.schema import EpicTriageMeta, PlanModel
 from amussis.engine._plan.step_completion import auto_complete_steps
 from amussis.engine._plan.triage.lifecycle import (
     has_triage_in_queue,
@@ -158,7 +159,7 @@ def ensure_triage_queue(plan: PlanModel) -> bool:
     if has_triage_in_queue(plan):
         return False
     inject_triage_stages(plan)
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    meta = cast(EpicTriageMeta, coerce_mapping(plan.get("epic_triage_meta")))
     meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
     plan["epic_triage_meta"] = meta
     return True

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_optional_str
 from amussis.base.output.terminal import format_name_list, safe_display
@@ -119,24 +120,24 @@ def _normalize_import_payload_shape(
 
     policy = payload.get(ASSESSMENT_POLICY_KEY)
     normalized_policy = (
-        policy if isinstance(policy, dict) else AssessmentImportPolicyModel().to_dict()
+        AssessmentImportPolicyModel.from_mapping(policy).to_dict()
+        if isinstance(policy, dict)
+        else AssessmentImportPolicyModel().to_dict()
     )
     if errors:
         return None, errors
-    return (
-        {
-            "issues": _canonicalize_issue_dimensions(issues),
-            "assessments": assessments,
-            "reviewed_files": normalized_reviewed_files,
-            "review_scope": review_scope,
-            "provenance": provenance,
-            "dimension_notes": dimension_notes,
-            "dimension_judgment": dimension_judgment,
-            "context_updates": context_updates,
-            ASSESSMENT_POLICY_KEY: normalized_policy,
-        },
-        [],
-    )
+    normalized: NormalizedReviewImportPayload = {
+        "issues": _canonicalize_issue_dimensions(issues),
+        "assessments": assessments,
+        "reviewed_files": normalized_reviewed_files,
+        "review_scope": review_scope,
+        "provenance": provenance,
+        "dimension_notes": dimension_notes,
+        "dimension_judgment": dimension_judgment,
+        "context_updates": context_updates,
+        ASSESSMENT_POLICY_KEY: normalized_policy,
+    }
+    return normalized, []
 
 def _canonicalize_issue_dimensions(issues: list[Any]) -> list[Any]:
     """Rewrite each issue's ``dimension`` to the canonical dimension key.
@@ -186,7 +187,7 @@ def _coerce_optional_object(
 
 
 def _coerce_reviewed_files(
-    payload: ImportRootPayload, *, errors: list[str]
+    payload: Mapping[str, object], *, errors: list[str]
 ) -> list[str]:
     """Normalize reviewed_files to trimmed string list."""
     reviewed_files = payload.get("reviewed_files")
@@ -456,7 +457,7 @@ def _normalize_import_root_payload(
     )
     if key_error is not None:
         return None, [key_error]
-    return payload, []
+    return cast(ImportRootPayload, payload), []
 
 
 def _validate_override_option_conflicts(

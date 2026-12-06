@@ -25,7 +25,8 @@ class PhpClassSymbols:
 
 
 def _text(node: Node) -> str:
-    return node.text.decode("utf-8", errors="replace")
+    text = node.text
+    return text.decode("utf-8", errors="replace") if text is not None else ""
 
 
 def _class_name(name: str, namespace: str, aliases: dict[str, str]) -> str | None:
@@ -110,9 +111,9 @@ def collect_php_class_symbols(root: Node) -> PhpClassSymbols:
                     declared = _text(name)
                     symbols.declared.add(f"{namespace}\\{declared}" if namespace else declared)
             for child in _reference_nodes(node):
-                name = _class_name(_text(child), namespace, aliases)
-                if name:
-                    symbols.referenced.add(name)
+                reference_name = _class_name(_text(child), namespace, aliases)
+                if reference_name:
+                    symbols.referenced.add(reference_name)
             walk(node.named_children, namespace, aliases)
 
     walk(root.named_children, "", {})

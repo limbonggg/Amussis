@@ -6,6 +6,7 @@ from amussis.base.coercions import coerce_percent
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import safe_display
 from amussis.base.rounding import display_score
+from amussis.intelligence.narrative.types import DebtAnalysis, DimensionAnalysis
 
 from ._constants import _history_strict
 from .phase import stable_strict_streak
@@ -13,8 +14,8 @@ from .phase import stable_strict_streak
 
 def compute_headline(
     phase: str,
-    dimensions: dict,
-    debt: dict,
+    dimensions: DimensionAnalysis,
+    debt: DebtAnalysis,
     milestone: str | None,
     diff: dict | None,
     obj_strict: float | None,
@@ -66,8 +67,8 @@ def compute_headline(
 
 def _compute_headline_inner(
     phase: str,
-    dimensions: dict,
-    debt: dict,
+    dimensions: DimensionAnalysis,
+    debt: DebtAnalysis,
     milestone: str | None,
     diff: dict | None,
     strict_score: float | None,

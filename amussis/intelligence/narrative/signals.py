@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import (
@@ -27,9 +28,12 @@ from amussis.engine._state.issue_semantics import (
 )
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
+from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import (
     BadgeStatus,
+    DebtAnalysis,
     PrimaryAction,
+    StrategyResult,
     RiskFlag,
     StrictTarget,
     VerificationStep,
@@ -59,7 +63,7 @@ def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
         target = int(raw_target)
     except (TypeError, ValueError):
         return (
-            DEFAULT_TARGET_STRICT_SCORE,
+            int(DEFAULT_TARGET_STRICT_SCORE),
             (
                 f"Invalid config `target_strict_score={raw_target!r}`; using "
                 f"{DEFAULT_TARGET_STRICT_SCORE}"
@@ -67,7 +71,7 @@ def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
         )
     if target < MIN_TARGET_STRICT_SCORE or target > MAX_TARGET_STRICT_SCORE:
         return (
-            DEFAULT_TARGET_STRICT_SCORE,
+            int(DEFAULT_TARGET_STRICT_SCORE),
             (
                 f"Invalid config `target_strict_score={raw_target!r}`; using "
                 f"{DEFAULT_TARGET_STRICT_SCORE}"
@@ -90,6 +94,7 @@ def compute_strict_target(strict_score: float | None, config: dict | None) -> St
 
     current = display_score(float(strict_score))
     gap = round(float(target) - current, 1)
+    state: Literal["below", "above", "at"]
     if gap > 0:
         state = "below"
     elif gap < 0:
@@ -220,7 +225,7 @@ def compute_badge_status() -> BadgeStatus:
     }
 
 
-def compute_primary_action(actions: list[dict]) -> PrimaryAction | None:
+def compute_primary_action(actions: list[ActionItem]) -> PrimaryAction | None:
     """Pick the highest-priority action for user-facing guidance."""
     if not actions:
         return None
@@ -237,11 +242,11 @@ def compute_primary_action(actions: list[dict]) -> PrimaryAction | None:
 
 def compute_why_now(
     phase: str,
-    strategy: dict[str, object],
-    primary_action: dict | None,
+    strategy: StrategyResult,
+    primary_action: PrimaryAction | None,
 ) -> str:
     """Explain why the recommended action should happen now."""
-    hint = str(strategy.get("hint", "")).strip() if isinstance(strategy, dict) else ""
+    hint = str(strategy.get("hint", "")).strip()
     if hint:
         return hint
     if primary_action and primary_action.get("description"):
@@ -263,7 +268,7 @@ def compute_verification_step(_command: str | None) -> VerificationStep:
     }
 
 
-def compute_risk_flags(state: StateModel, debt: dict) -> list[RiskFlag]:
+def compute_risk_flags(state: StateModel, debt: DebtAnalysis) -> list[RiskFlag]:
     """Build ordered risk flags from suppression and wontfix debt signals."""
     flags: list[RiskFlag] = []
 

@@ -14,7 +14,7 @@ of our lines).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import (
     coerce_count,
@@ -168,7 +168,10 @@ def _recent_completed_clusters(meta: dict, plan: PlanModel) -> list[dict]:
 def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     """Gather all data needed for the triage LLM prompt."""
     ensure_plan_defaults(plan)
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues = cast(
+        dict[str, dict],
+        work_items_of(state) or coerce_mapping(state.get("issues")),
+    )
     meta = coerce_mapping(plan["epic_triage_meta"])
     protected_ids = protected_review_issue_ids(plan)
     epics = {
@@ -234,7 +237,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         review_issues=open_review,
         objective_backlog_issues=open_mechanical,
         auto_clusters=auto_clusters,
-        existing_clusters=dict(epics),
+        existing_clusters=cast(dict[str, Cluster], dict(epics)),
         dimension_scores=coerce_mapping(state.get("dimension_scores")),
         new_since_last=new_since,
         resolved_since_last=resolved_since,

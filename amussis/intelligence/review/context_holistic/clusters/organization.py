@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from .accessors import _get_detail, _get_signals, _safe_num
 
 
-def _build_flat_dir_issues(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_flat_dir_issues(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From flat_dirs detector."""
     results: list[dict] = []
     for issue in by_detector.get("flat_dirs", []):
@@ -26,7 +29,7 @@ def _build_flat_dir_issues(by_detector: dict[str, list[dict]]) -> list[dict]:
     return results[:20]
 
 
-def _build_large_file_distribution(by_detector: dict[str, list[dict]]) -> dict | None:
+def _build_large_file_distribution(by_detector: dict[str, list[Mapping[str, Any]]]) -> dict | None:
     """Distribution stats from structural issues."""
     locs: list[float] = []
     for issue in by_detector.get("structural", []):

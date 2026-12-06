@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 BacklogDecisionKind = Literal["promote", "skip", "supersede"]
 
@@ -29,10 +29,11 @@ class BacklogDecision:
         """Deserialize from persisted plan data, or pass through unchanged."""
         if isinstance(data, cls):
             return data
+        payload = cast(dict, data)
         return cls(
-            cluster_name=data.get("cluster_name", ""),
-            decision=data.get("decision", "skip"),  # type: ignore[arg-type]
-            reason=data.get("reason", ""),
+            cluster_name=payload.get("cluster_name", ""),
+            decision=payload.get("decision", "skip"),
+            reason=payload.get("reason", ""),
         )
 
 

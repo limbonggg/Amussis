@@ -15,6 +15,8 @@ dimensions retain deferral and escalation behavior.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.constants import (
@@ -136,7 +138,7 @@ def _inject_subjective_ids(
 
 
 def _clear_defer_meta(plan: PlanModel) -> None:
-    plan.pop(_DEFER_META_KEY, None)
+    cast(dict[str, Any], plan).pop(_DEFER_META_KEY, None)
 
 
 def _promote_subjective_ids(order: list[str], ids: list[str]) -> int:
@@ -192,8 +194,9 @@ def _update_deferral(
     stale_deferred = sorted(stale_ids - skipped_ids)
     under_target_deferred = sorted(under_target_ids - skipped_ids)
 
+    view = cast(dict[str, Any], plan)
     defer_state = update_defer_state(
-        plan.get(_DEFER_META_KEY),
+        view.get(_DEFER_META_KEY),
         state=state,
         deferred_ids=injectable_ids,
         options=DeferUpdateOptions(deferred_ids_field=_DEFER_IDS_FIELD),
@@ -212,7 +215,7 @@ def _update_deferral(
     else:
         defer_state.pop(_FORCE_IDS_KEY, None)
 
-    plan[_DEFER_META_KEY] = defer_state
+    view[_DEFER_META_KEY] = defer_state
     return escalated
 
 

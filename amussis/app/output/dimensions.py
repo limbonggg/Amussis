@@ -38,7 +38,7 @@ def show_detector_progress(state: dict) -> None:
     presentation_mod.show_detector_progress(
         state,
         state_mod=state_mod,
-        narrative_mod=narrative_constants_mod,
+        narrative_mod=cast(presentation_mod._NarrativeMod, narrative_constants_mod),
         registry_mod=cast(presentation_mod._RegistryMod, registry_mod),
         colorize_fn=colorize,
     )

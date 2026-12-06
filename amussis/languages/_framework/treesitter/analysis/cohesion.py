@@ -76,8 +76,8 @@ def detect_responsibility_cohesion(
             if not func_node or not name_node:
                 continue
             name = _node_text(name_node)
-            body = source[func_node.start_byte:func_node.end_byte]
-            functions[name] = body.decode("utf-8", errors="replace")
+            body_bytes = source[func_node.start_byte:func_node.end_byte]
+            functions[name] = body_bytes.decode("utf-8", errors="replace")
 
         if len(functions) < _MIN_FUNCTIONS:
             continue

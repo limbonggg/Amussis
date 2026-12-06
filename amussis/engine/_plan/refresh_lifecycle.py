@@ -35,7 +35,7 @@ non-``execute`` display phases back to the persisted ``"plan"`` mode.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -87,7 +87,7 @@ _LEGACY_PHASE_TO_MODE: dict[str, str] = {
 }
 
 
-def _raw_refresh_state(plan: PlanModel) -> object:
+def _raw_refresh_state(plan: PlanModel | Mapping[str, Any]) -> object:
     return cast(dict[str, Any], plan).get("refresh_state")
 
 
@@ -131,7 +131,7 @@ def _touches_objective_issue(
     return objective_seen
 
 
-def migrate_legacy_phase(plan: PlanModel) -> bool:
+def migrate_legacy_phase(plan: PlanModel | Mapping[str, Any]) -> bool:
     """Normalize legacy persisted lifecycle values in-place once per load."""
     refresh_state = _raw_refresh_state(plan)
     if not isinstance(refresh_state, dict):

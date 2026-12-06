@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
+from typing import Any
 
 from .accessors import _get_detail, _safe_num
 
 
-def _build_error_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_error_hotspots(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """Files with 3+ exception handling issues from smells detector."""
     error_smell_ids = frozenset(
         {
@@ -28,12 +30,12 @@ def _build_error_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
         if filepath:
             file_counts[filepath][smell_id] += 1
 
-    results = []
+    results: list[dict[str, Any]] = []
     for filepath, counts in file_counts.items():
         total = sum(counts.values())
         if total < 3:
             continue
-        entry = {"file": filepath, "total": total}
+        entry: dict[str, Any] = {"file": filepath, "total": total}
         for sid in sorted(error_smell_ids):
             entry[sid] = counts.get(sid, 0)
         results.append(entry)
@@ -41,7 +43,7 @@ def _build_error_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
     return results[:20]
 
 
-def _build_mutable_globals(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_mutable_globals(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """All global_mutable_config issues."""
     results: list[dict] = []
     file_data: dict[str, dict] = {}

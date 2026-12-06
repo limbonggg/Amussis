@@ -8,7 +8,7 @@ object with a discriminated ``event_type`` + ``payload``.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from amussis.engine._state.progression_events import (
     PROGRESSION_VERSION,
@@ -31,6 +31,9 @@ from amussis.engine._state.progression_io import (
     progression_path,
 )
 
+if TYPE_CHECKING:
+    from amussis.engine.plan_state import PlanModel
+
 logger = logging.getLogger(__name__)
 
 _PLANNING_PHASES = frozenset({
@@ -52,7 +55,7 @@ def maybe_append_entered_planning(
 
     if not isinstance(plan, dict):
         return
-    phase_after = current_lifecycle_phase(plan)
+    phase_after = current_lifecycle_phase(cast("PlanModel", plan))
     if phase_after in _PLANNING_PHASES and phase_after != phase_before:
         try:
             append_progression_event(
@@ -84,7 +87,7 @@ def maybe_append_execution_drain(
 
     if not isinstance(plan, dict):
         return
-    phase_after = current_lifecycle_phase(plan)
+    phase_after = current_lifecycle_phase(cast("PlanModel", plan))
     if phase_after != phase_before:
         try:
             append_progression_event(

@@ -686,10 +686,10 @@ def _require_organize_stage_for_complete(
     gaps = unenriched_clusters(plan)
     if gaps:
         emit(DecisionMessage(text=f"  {len(gaps)} cluster(s) still need enrichment:", color="yellow"))
-        for name, missing in gaps:
+        for name, unfilled in gaps:
             emit(
                 DecisionMessage(
-                    text=f"    {safe_display(name, limit=0)}: missing {', '.join(missing)}",
+                    text=f"    {safe_display(name, limit=0)}: missing {', '.join(unfilled)}",
                     color="yellow",
                 )
             )

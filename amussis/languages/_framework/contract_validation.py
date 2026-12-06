@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from amussis.languages._framework.base.types import (
     DetectorPhase,
     FixerConfig,
@@ -17,15 +19,14 @@ def _validate_core_identity(name: str, cfg: LangConfig) -> list[str]:
         errors.append(f"config name mismatch: expected '{name}', got '{cfg.name}'")
     if not cfg.extensions:
         errors.append("extensions must be non-empty")
-    if not callable(cfg.build_dep_graph):
+    if not callable(cast(object, cfg.build_dep_graph)):
         errors.append("build_dep_graph must be callable")
-    if not callable(cfg.file_finder):
+    if not callable(cast(object, cfg.file_finder)):
         errors.append("file_finder must be callable")
-    if not callable(cfg.extract_functions):
+    if not callable(cast(object, cfg.extract_functions)):
         errors.append("extract_functions must be callable")
-    if cfg.extract_signature_functions is not None and not callable(
-        cfg.extract_signature_functions
-    ):
+    signature_extractor = cast(object, cfg.extract_signature_functions)
+    if signature_extractor is not None and not callable(signature_extractor):
         errors.append("extract_signature_functions must be callable when provided")
     if cfg.default_scan_profile not in ALLOWED_SCAN_PROFILES:
         allowed = ", ".join(sorted(ALLOWED_SCAN_PROFILES))
@@ -35,28 +36,30 @@ def _validate_core_identity(name: str, cfg: LangConfig) -> list[str]:
 
 def _validate_phases(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
-    if not cfg.phases:
+    raw_phases = cast(object, cfg.phases)
+    if not isinstance(raw_phases, list) or not raw_phases:
         errors.append("phases must be non-empty")
         return errors
 
-    for idx, phase in enumerate(cfg.phases):
+    for idx, phase in enumerate(raw_phases):
         if not isinstance(phase, DetectorPhase):
             errors.append(f"phase[{idx}] is not DetectorPhase")
             continue
         if not isinstance(phase.label, str) or not phase.label.strip():
             errors.append(f"phase[{idx}] has empty label")
-        if not callable(phase.run):
+        if not callable(cast(object, phase.run)):
             errors.append(f"phase[{idx}] run must be callable")
     return errors
 
 
 def _validate_detect_commands(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
-    if not isinstance(cfg.detect_commands, dict) or not cfg.detect_commands:
+    raw_commands = cast(object, cfg.detect_commands)
+    if not isinstance(raw_commands, dict) or not raw_commands:
         errors.append("detect_commands must be a non-empty dict")
         return errors
 
-    for key, fn in cfg.detect_commands.items():
+    for key, fn in raw_commands.items():
         if not isinstance(key, str) or not key.strip():
             errors.append("detect_commands has empty/non-string key")
         elif (
@@ -72,11 +75,12 @@ def _validate_detect_commands(cfg: LangConfig) -> list[str]:
 
 def _validate_fixers(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
-    if not isinstance(cfg.fixers, dict):
+    raw_fixers = cast(object, cfg.fixers)
+    if not isinstance(raw_fixers, dict):
         errors.append("fixers must be a dict")
         return errors
 
-    for key, fixer in cfg.fixers.items():
+    for key, fixer in raw_fixers.items():
         if not isinstance(fixer, FixerConfig):
             errors.append(f"fixer '{key}' is not FixerConfig")
     return errors
@@ -84,11 +88,12 @@ def _validate_fixers(cfg: LangConfig) -> list[str]:
 
 def _validate_setting_specs(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
-    if not isinstance(cfg.setting_specs, dict):
+    raw_specs = cast(object, cfg.setting_specs)
+    if not isinstance(raw_specs, dict):
         errors.append("setting_specs must be a dict")
         return errors
 
-    for key, spec in cfg.setting_specs.items():
+    for key, spec in raw_specs.items():
         if not isinstance(key, str) or not key.strip():
             errors.append("setting_specs has empty/non-string key")
         if not isinstance(spec, LangValueSpec):
@@ -98,11 +103,12 @@ def _validate_setting_specs(cfg: LangConfig) -> list[str]:
 
 def _validate_runtime_option_specs(cfg: LangConfig) -> list[str]:
     errors: list[str] = []
-    if not isinstance(cfg.runtime_option_specs, dict):
+    raw_specs = cast(object, cfg.runtime_option_specs)
+    if not isinstance(raw_specs, dict):
         errors.append("runtime_option_specs must be a dict")
         return errors
 
-    for key, spec in cfg.runtime_option_specs.items():
+    for key, spec in raw_specs.items():
         if not isinstance(key, str) or not key.strip():
             errors.append("runtime_option_specs has empty/non-string key")
         if not isinstance(spec, LangValueSpec):
@@ -114,8 +120,12 @@ def _validate_zone_rules(cfg: LangConfig) -> list[str]:
     return [] if cfg.zone_rules else ["zone_rules must be non-empty"]
 
 
-def validate_lang_contract(name: str, cfg: LangConfig) -> None:
-    """Validate LangConfig runtime contract so broken plugins fail fast."""
+def validate_lang_contract(name: str, cfg: object) -> None:
+    """Validate LangConfig runtime contract so broken plugins fail fast.
+
+    ``cfg`` is deliberately typed as ``object``: this is the boundary where
+    external plugin output is checked before the framework trusts it.
+    """
     errors: list[str] = []
 
     if not isinstance(cfg, LangConfig):

@@ -39,9 +39,6 @@ def clear_focus_if_cluster_empty(plan: PlanModel) -> None:
     if not active:
         return
     cluster = coerce_mapping(coerce_mapping(plan["clusters"]).get(active))
-    if cluster is None:
-        plan["active_cluster"] = None
-        return
     issue_ids = coerce_sequence(cluster.get("issue_ids"))
     if not issue_ids:
         plan["active_cluster"] = None

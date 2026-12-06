@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.constants import (
@@ -22,7 +23,12 @@ from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine._plan.refresh_lifecycle import (
     subjective_review_completed_for_scan,
 )
-from amussis.engine._plan.schema import PlanModel, RefreshState, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    PlanModel,
+    PlanStartScores,
+    RefreshState,
+    ensure_plan_defaults,
+)
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import StateModel
 
@@ -81,9 +87,9 @@ def _normalize_match_path(raw_path: object) -> str | None:
 def _latest_assessment_audit(
     state: StateModel,
     *,
-    modes: set[str],
+    modes: AbstractSet[str],
 ) -> dict[str, Any] | None:
-    audit = state.get("assessment_import_audit", [])
+    audit: object = state.get("assessment_import_audit", [])
     if not isinstance(audit, list):
         return None
     for entry in reversed(audit):
@@ -493,13 +499,16 @@ def _rebaseline_plan_start_scores(
     if scores.strict is None:
         return
 
-    plan["previous_plan_start_scores"] = dict(old_start)
-    plan["plan_start_scores"] = {
-        "strict": scores.strict,
-        "overall": scores.overall,
-        "objective": scores.objective,
-        "verified": scores.verified,
-    }
+    plan["previous_plan_start_scores"] = cast(PlanStartScores, dict(old_start))
+    plan["plan_start_scores"] = cast(
+        PlanStartScores,
+        {
+            "strict": scores.strict,
+            "overall": scores.overall,
+            "objective": scores.objective,
+            "verified": scores.verified,
+        },
+    )
 
 
 __all__ = [

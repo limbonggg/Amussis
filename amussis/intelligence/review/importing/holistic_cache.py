@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list
 from amussis.engine._state.resolution import coerce_assessment_score
 from amussis.engine._state.schema import StateModel, utc_now, work_items_of
@@ -14,6 +16,9 @@ from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
 from amussis.intelligence.review.importing.cache import refresh_review_file_cache
 from amussis.intelligence.review.selection import hash_file
+
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
 
 logger = logging.getLogger(__name__)
 
@@ -86,11 +91,11 @@ def _usable_assessment_dimensions(
 
 def update_holistic_review_cache(
     state: StateModel,
-    issues_data: list[dict],
+    issues_data: Sequence[Mapping[str, Any]],
     *,
     imported_assessments: dict[str, Any] | None = None,
     lang_name: str | None = None,
-    review_scope: dict[str, Any] | None = None,
+    review_scope: Mapping[str, Any] | None = None,
     utc_now_fn=utc_now,
 ) -> bool:
     """Store holistic review metadata in review_cache.
@@ -120,9 +125,10 @@ def update_holistic_review_cache(
         )
         return False
 
+    raw_cache: object = state.get("review_cache")
+    if not isinstance(raw_cache, dict):
+        state["review_cache"] = {}
     review_cache = state.setdefault("review_cache", {})
-    if not isinstance(review_cache, dict):
-        review_cache = state["review_cache"] = {}
     now = utc_now_fn()
 
     valid = [
@@ -166,8 +172,6 @@ def update_holistic_review_cache(
 def _assessed_dimension_keys(state: StateModel) -> set[str]:
     """Return dimension keys that have real (non-placeholder) assessments."""
     assessments = coerce_mapping(state.get("subjective_assessments"))
-    if not isinstance(assessments, dict):
-        return set()
     keys: set[str] = set()
     for dim_key, payload in assessments.items():
         if not isinstance(payload, dict):
@@ -184,7 +188,7 @@ def _assessed_dimension_keys(state: StateModel) -> set[str]:
 
 def resolve_holistic_coverage_issues(
     state: StateModel,
-    diff: dict[str, Any],
+    diff: ScanDiff,
     *,
     utc_now_fn=utc_now,
 ) -> None:
@@ -204,7 +208,7 @@ def resolve_holistic_coverage_issues(
         dim_key = (coerce_mapping(issue.get("detail"))).get("dimension", "")
         if dim_key not in assessed:
             continue
-        issue["status"] = "fixed"
+        issue["status"] = Status.FIXED
         issue["resolved_at"] = now
         issue["note"] = "completed by review import"
         issue["resolution_attestation"] = {
@@ -218,7 +222,7 @@ def resolve_holistic_coverage_issues(
 
 def resolve_reviewed_file_coverage_issues(
     state: StateModel,
-    diff: dict[str, Any],
+    diff: ScanDiff,
     reviewed_files: list[str],
     *,
     utc_now_fn=utc_now,

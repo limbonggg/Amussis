@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
+from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.strategy_engine_hints import (
     compute_fixer_leverage,
     compute_strategy_hint,
@@ -13,9 +15,10 @@ from amussis.intelligence.narrative.strategy_engine_lanes import (
     compute_lanes,
     significant_lane,
 )
+from amussis.intelligence.narrative.types import StrategyResult
 
 
-def open_files_by_detector(issues: dict[str, dict[str, Any]]) -> dict[str, set[str]]:
+def open_files_by_detector(issues: Mapping[str, Mapping[str, Any]]) -> dict[str, set[str]]:
     """Collect file sets of open issues by detector."""
     by_detector: dict[str, set[str]] = {}
     for issue in issues.values():
@@ -33,12 +36,12 @@ def open_files_by_detector(issues: dict[str, dict[str, Any]]) -> dict[str, set[s
 
 
 def compute_strategy(
-    issues: dict[str, dict[str, Any]],
+    issues: Mapping[str, Mapping[str, Any]],
     by_detector: dict[str, int],
-    actions: list[dict[str, Any]],
+    actions: list[ActionItem],
     phase: str,
     lang: str | None,
-) -> dict[str, Any]:
+) -> StrategyResult:
     """Orchestrate strategy computation and annotate actions with lanes."""
     files_by_detector = open_files_by_detector(issues)
     fixer_leverage = compute_fixer_leverage(by_detector, actions, phase, lang)
@@ -67,7 +70,7 @@ def compute_strategy(
 
     return {
         "fixer_leverage": fixer_leverage,
-        "lanes": {name: {**lane} for name, lane in lanes.items()},
+        "lanes": lanes,
         "can_parallelize": can_parallelize,
         "hint": hint,
     }

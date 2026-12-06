@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
@@ -11,14 +12,14 @@ from amussis.engine.contracts.issues import make_issue
 from amussis.engine.detectors.dupes import detect_duplicates
 from amussis.engine.detectors.jscpd_adapter import detect_with_jscpd
 from amussis.engine.detectors.security.detector import (
-    detect_security_issues as _detect_security_issues_default,
+    detect_security_issues as _engine_detect_security_issues,
 )
 from amussis.engine.detectors.test_coverage.degradation import (
     HookDegradationTracker,
     hook_degradation_tracker,
 )
 from amussis.engine.detectors.test_coverage.detector import detect_test_coverage
-from amussis.engine.contracts.zones import EXCLUDED_ZONES, filter_entries
+from amussis.engine.contracts.zones import EXCLUDED_ZONES, FileZoneMap, filter_entries
 from amussis.languages._framework.base.shared_phases_cache import (
     _boilerplate_cache,
     _detector_cache,
@@ -58,9 +59,41 @@ from .shared_phases_helpers import (
     _record_detector_coverage,
 )
 
+def _detect_security_issues_default(
+    files: list[str],
+    zone_map: FileZoneMap | None,
+    lang_name: str,
+    *,
+    scan_root: Path | None = None,
+) -> tuple[list[DetectorEntry], int]:
+    """Adapt the engine detector's normalized entries to the shared contract.
+
+    ``make_security_entry`` builds every entry with the shared ``DetectorEntry``
+    keys; only the engine detector's public annotation is the narrower dict.
+    """
+    entries, scanned = _engine_detect_security_issues(
+        files, zone_map, lang_name, scan_root=scan_root
+    )
+    return cast(list[DetectorEntry], entries), scanned
+
+
 # Compatibility export for language phase modules that still import the raw
 # security detector symbol from this module.
 detect_security_issues = _detect_security_issues_default
+
+def _filter_typed_detector_entries(
+    zone_map: FileZoneMap | None,
+    entries: list[DetectorEntry],
+    detector: str,
+) -> list[dict[str, Any]]:
+    """Adapt typed detector rows to the legacy zone-filter callable boundary.
+
+    ``DetectorEntry`` instances are mutable dict rows at runtime; the engine
+    filter only reads ``file`` and returns the same objects. This cast crosses
+    the legacy annotation without copying or mutating detector payloads.
+    """
+    return filter_entries(zone_map, cast(list[dict[str, Any]], entries), detector)
+
 
 
 
@@ -112,7 +145,7 @@ def phase_boilerplate_duplication(
             files=detector_files,
             salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',))}",
         )
-    entries = (
+    entries: list[dict[str, Any]] | None = (
         _load_cached_boilerplate_entries(cache, fingerprint=fingerprint)
         if isinstance(cache, dict)
         else None
@@ -232,8 +265,11 @@ def _security_generic_cache(
 
 def _cached_unreadable_file_count(cache: dict[str, object]) -> int:
     """Replay the skipped-file count stored beside the cached generic entries."""
+    raw_count = cache.get(_SECURITY_GENERIC_SKIPPED_KEY, 0)
+    if not isinstance(raw_count, (str, bytes, int, float)):
+        return 0
     try:
-        return max(0, int(cache.get(_SECURITY_GENERIC_SKIPPED_KEY, 0)))
+        return max(0, int(raw_count))
     except (TypeError, ValueError):
         return 0
 
@@ -280,6 +316,7 @@ def phase_security(
     if generic_result is not None:
         entries = list(generic_result.entries)
         cross_lang_scanned = generic_result.files_scanned
+        assert isinstance(generic_cache, dict)
         skipped_files = _cached_unreadable_file_count(generic_cache)
     else:
         entries, cross_lang_scanned = detect_security_issues(
@@ -325,12 +362,12 @@ def phase_security(
     _record_detector_coverage(lang, lang_result.coverage)
     entries.extend(lang_entries)
 
-    entries = filter_entries(zone_map, entries, "security")
+    filtered_entries = _filter_typed_detector_entries(zone_map, entries, "security")
     potential = max(cross_lang_scanned, lang_scanned)
 
     results = _entries_to_issues(
         "security",
-        entries,
+        filtered_entries,
         include_zone=True,
         zone_map=zone_map,
     )
@@ -507,9 +544,9 @@ def phase_private_imports(
     graph = lang.dep_graph or lang.build_dep_graph(path)
 
     entries, potential = lang.detect_private_imports(graph, zone_map)
-    entries = filter_entries(zone_map, entries, "private_imports")
+    filtered_entries = _filter_typed_detector_entries(zone_map, entries, "private_imports")
 
-    results = _entries_to_issues("private_imports", entries)
+    results = _entries_to_issues("private_imports", filtered_entries)
     _log_phase_summary("private imports", results, potential, "files scanned")
 
     return results, {"private_imports": potential}

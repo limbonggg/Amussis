@@ -55,7 +55,7 @@ def compute_nesting_depth_ts(
     _source, tree = cached
 
     max_depth = 0
-    stack: list[tuple[object, int]] = [(tree.root_node, 0)]
+    stack: list[tuple[Any, int]] = [(tree.root_node, 0)]
     while stack:
         node, depth = stack.pop()
         if node.type in _NESTING_NODE_TYPES:

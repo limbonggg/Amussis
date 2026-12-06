@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import uuid4
 
 from amussis.app.commands.scan.artifacts import (
@@ -43,6 +44,10 @@ from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
+from amussis.intelligence.review.importing.contracts_types import (
+    NormalizedReviewImportPayload,
+    ReviewImportPayload,
+)
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
 
@@ -72,6 +77,9 @@ from .plan_sync import PlanImportSyncRequest, sync_plan_after_import
 from amussis.intelligence.review.importing.policy import assessment_policy_model_from_payload
 from .results import report_review_import_outcome
 
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff, StateModel
+
 _SCORECARD_SUBJECTIVE_AT_TARGET = bind_scorecard_subjective_at_target(
     reporting_dimensions_mod=reporting_dimensions_mod,
     subjective_integrity_mod=subjective_integrity_mod,
@@ -83,7 +91,7 @@ def _resolve_import_payload(
     *,
     lang_name: str,
     import_config: ReviewImportConfig,
-) -> tuple[dict, bool, str | None]:
+) -> tuple[NormalizedReviewImportPayload, bool, str | None]:
     """Validate import flags and load payload with policy checks."""
     override_enabled, override_attest = resolve_override_context(
         manual_override=import_config.manual_override,
@@ -114,14 +122,14 @@ def _build_working_state(state: dict, state_file) -> dict:
     """Return state snapshot used for import mutation/dry-run rendering."""
     state_path = Path(state_file) if state_file is not None else None
     if state_path is not None and state_path.exists():
-        return copy.deepcopy(load_state(state_path))
+        return copy.deepcopy(cast(dict, load_state(state_path)))
     return copy.deepcopy(state)
 
 
 def _apply_assessment_policy(
     *,
-    working_state: dict,
-    issues_data: dict,
+    working_state: StateModel,
+    issues_data: NormalizedReviewImportPayload,
     assessment_policy: AssessmentImportPolicyModel,
 ) -> int:
     """Apply provisional/clear flags based on assessment policy mode."""
@@ -139,7 +147,7 @@ def _apply_assessment_policy(
     return 0
 
 
-def _raise_on_partial_skip(diff: dict, *, allow_partial: bool) -> None:
+def _raise_on_partial_skip(diff: Mapping[str, Any], *, allow_partial: bool) -> None:
     """Refuse import when payload skips issues and partial imports are disabled."""
     if diff.get("skipped", 0) <= 0 or allow_partial:
         return
@@ -166,7 +174,7 @@ def _append_assessment_import_audit(
     provisional_count: int,
     override_attest: str | None,
     import_file,
-    import_payload: dict,
+    import_payload: NormalizedReviewImportPayload,
 ) -> None:
     """Record audit metadata for assessment-bearing import payloads."""
     if not assessment_policy.assessments_present:
@@ -217,14 +225,14 @@ class _ImportCommit(NamedTuple):
     """The document the payload was applied to, plus what the caller reports."""
 
     state: dict
-    diff: dict
+    diff: ScanDiff
     provisional_count: int
 
 
 def _apply_import_mutation(
     state: dict,
     *,
-    issues_data: dict,
+    issues_data: NormalizedReviewImportPayload,
     lang_name: str,
     preserve_open_issue_ids: set[str],
     assessment_policy: AssessmentImportPolicyModel,
@@ -245,16 +253,17 @@ def _apply_import_mutation(
     protection record refuses the command instead of letting the import
     auto-resolve the issues it holds.
     """
+    state_model = cast("StateModel", state)
     diff = import_holistic_issues(
-        issues_data,
-        state,
+        cast(ReviewImportPayload, issues_data),
+        state_model,
         lang_name,
         preserve_open_issue_ids=preserve_open_issue_ids,
         ignore=list((config or {}).get("ignore", []) or []),
         ignore_metadata=dict((config or {}).get("ignore_metadata", {}) or {}),
     )
     provisional_count = _apply_assessment_policy(
-        working_state=state,
+        working_state=state_model,
         issues_data=issues_data,
         assessment_policy=assessment_policy,
     )
@@ -294,7 +303,7 @@ def _persist_import_state(
     assessment_mode: str,
     config: dict | None,
     import_file: str,
-    import_payload: dict,
+    import_payload: NormalizedReviewImportPayload,
 ) -> _ImportCommit:
     """Commit the import through the locked door, then synchronize the plan.
 
@@ -309,18 +318,19 @@ def _persist_import_state(
     """
     base_state = state
 
-    def _apply_on_current(current: dict) -> _ImportCommit:
-        if not _has_persisted_content(current):
-            current.clear()
-            current.update(copy.deepcopy(base_state))
-        return apply(current)
+    def _apply_on_current(current: StateModel) -> _ImportCommit:
+        document = cast(dict, current)
+        if not _has_persisted_content(document):
+            document.clear()
+            document.update(copy.deepcopy(base_state))
+        return apply(document)
 
     commit = mutate_state(_apply_on_current, state_file)
     state.clear()
     state.update(commit.state)
     sync_plan_after_import(
         state,
-        commit.diff,
+        cast(dict, commit.diff),
         assessment_mode,
         request=PlanImportSyncRequest(
             state_file=state_file,
@@ -337,7 +347,7 @@ def _guard_pending_import_scores_match(
     state: dict,
     state_file,
     import_file: str,
-    issues_data: dict,
+    issues_data: NormalizedReviewImportPayload,
     assessment_policy: AssessmentImportPolicyModel,
 ) -> None:
     """Refuse durable imports that do not match the queued score-import batch."""
@@ -349,11 +359,11 @@ def _guard_pending_import_scores_match(
     plan = load_plan(plan_path)
     if WORKFLOW_IMPORT_SCORES_ID not in coerce_sequence(plan.get("queue_order")):
         return
-    pending_meta = pending_import_scores_meta(plan, state)
+    pending_meta = pending_import_scores_meta(plan, cast("StateModel", state))
     matches, reason = import_scores_meta_matches(
         pending_meta,
         import_file=import_file,
-        import_payload=issues_data,
+        import_payload=dict(issues_data),
     )
     if matches:
         return
@@ -534,7 +544,7 @@ def do_import(
         state=display_state,
         lang_name=lang.name,
         config=resolved_import_config.config,
-        diff=diff,
+        diff=cast(dict, diff),
         prev=prev,
         label=label,
         provisional_count=provisional_count,

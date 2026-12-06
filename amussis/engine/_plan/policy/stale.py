@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
@@ -14,7 +16,7 @@ from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine.scorecard.projection import all_subjective_entries
 
 
-def open_review_ids(state: StateModel) -> set[str]:
+def open_review_ids(state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return IDs of open review/concerns issues from state.
 
     With the unified pipeline, ``is_triage_finding`` now includes mechanical
@@ -65,7 +67,9 @@ def open_review_dimension_ids(
     return covered
 
 
-def triage_open_review_ids(plan: PlanModel, state: StateModel) -> set[str]:
+def triage_open_review_ids(
+    plan: PlanModel, state: StateModel | Mapping[str, Any]
+) -> set[str]:
     """Return open review IDs that are in automated triage scope.
 
     Explicitly protected IDs remain open in state.  They are excluded here so
@@ -113,7 +117,9 @@ def _subjective_entries(state: StateModel) -> list[dict]:
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     if not dim_scores:
         return []
-    return list(all_subjective_entries(state, dim_scores=dim_scores))
+    return list(
+        all_subjective_entries(cast(dict[str, Any], state), dim_scores=dim_scores)
+    )
 
 
 def _collect_subjective_entry_ids(
@@ -240,7 +246,7 @@ def current_unscored_ids(
     measurement. The result is a set, so a key present in both sources is
     reported once.
     """
-    assessments = state.get("subjective_assessments")
+    assessments: object = state.get("subjective_assessments")
     if not isinstance(assessments, dict):
         assessments = {}
     entries = _subjective_entries(state)

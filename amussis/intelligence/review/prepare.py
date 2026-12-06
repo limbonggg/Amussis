@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from amussis.base.discovery.source import (
     disable_file_cache,
@@ -41,6 +42,10 @@ from amussis.intelligence.review.prepare_holistic_orchestration import (
     prepare_holistic_review_payload,
 )
 
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.state_io import StateModel
+
 logger = logging.getLogger(__name__)
 
 @dataclass
@@ -57,8 +62,8 @@ class HolisticReviewPrepareOptions:
 
 def prepare_holistic_review(
     path: Path,
-    lang: object,
-    state: dict,
+    lang: LangRuntimeContract,
+    state: StateModel,
     options: HolisticReviewPrepareOptions | None = None,
 ) -> dict[str, object]:
     """Prepare holistic review data for agent consumption. Returns structured dict."""

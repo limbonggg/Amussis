@@ -107,9 +107,9 @@ def compute_narrative(
         lang=lang,
         clusters=clusters,
     )
-    actions = [dict(action) for action in compute_actions(action_context)]
+    actions = compute_actions(action_context)
     strategy = compute_strategy(issues, by_detector, actions, phase, lang)
-    tools = dict(compute_tools(by_detector, state, lang, badge))
+    tools = compute_tools(by_detector, state, lang, badge)
     primary_action = _compute_primary_action(actions)
     why_now = _compute_why_now(phase, strategy, primary_action)
     verification_step = _compute_verification_step(command)

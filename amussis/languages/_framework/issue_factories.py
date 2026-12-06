@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.enums import Confidence, Tier
@@ -36,7 +38,9 @@ def make_unused_issues(entries: list[dict], stderr_fn) -> list[Issue]:
     return results
 
 
-def make_dupe_issues(entries: list[dict], stderr_fn) -> list[Issue]:
+def make_dupe_issues(
+    entries: Sequence[Mapping[str, Any]], stderr_fn
+) -> list[Issue]:
     """Transform clustered duplicate entries into normalized issues.
 
     Each entry represents a cluster of similar functions. One issue per cluster.

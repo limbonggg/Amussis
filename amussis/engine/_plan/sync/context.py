@@ -12,6 +12,9 @@ consistent and changes propagate everywhere at once.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.policy.subjective import (
@@ -36,7 +39,7 @@ def has_objective_backlog(
     if policy is not None:
         return policy.has_objective_backlog
 
-    issues = state_or_issues
+    issues: Mapping[str, Any] = state_or_issues
     if isinstance(state_or_issues, dict):
         maybe_issues = state_or_issues.get("work_items")
         if not isinstance(maybe_issues, dict):

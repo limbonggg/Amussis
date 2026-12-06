@@ -11,13 +11,14 @@ import hashlib
 import importlib.metadata
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from amussis.base.discovery.file_paths import resolve_scan_file
 from amussis.base.tooling import compute_tool_hash
 from amussis.languages._framework.base.shared_phases_helpers import _coverage_to_dict
 from amussis.languages._framework.base.types import (
     DetectorCoverageStatus,
+    DetectorEntry,
     LangSecurityResult,
     LangRuntimeContract,
 )
@@ -91,7 +92,10 @@ def _resolve_review_functions(path: Path, lang: LangRuntimeContract):
     cached = cache.get(cache_key)
     if isinstance(cached, list):
         return cached
-    extracted = lang.extract_functions(path)
+    extract_functions = lang.extract_functions
+    if extract_functions is None:
+        return []
+    extracted = extract_functions(path)
     cache[cache_key] = extracted
     return extracted
 
@@ -270,7 +274,14 @@ def _coverage_from_record(payload: object) -> DetectorCoverageStatus | None:
         return None
     detector = str(payload.get("detector", "")).strip()
     status = str(payload.get("status", "")).strip()
-    if not detector or status not in {"full", "reduced"}:
+    if not detector:
+        return None
+    status_value: Literal["full", "reduced"]
+    if status == "full":
+        status_value = "full"
+    elif status == "reduced":
+        status_value = "reduced"
+    else:
         return None
     confidence_raw = payload.get("confidence", 1.0)
     try:
@@ -279,7 +290,7 @@ def _coverage_from_record(payload: object) -> DetectorCoverageStatus | None:
         confidence = 1.0
     return DetectorCoverageStatus(
         detector=detector,
-        status=status,
+        status=status_value,
         confidence=confidence,
         summary=str(payload.get("summary", "") or ""),
         impact=str(payload.get("impact", "") or ""),
@@ -326,7 +337,9 @@ def _load_cached_security_result(
         return None
     if coverage is not None and coverage.status != "full":
         return None
-    normalized_entries = [entry for entry in entries if isinstance(entry, dict)]
+    normalized_entries: list[DetectorEntry] = [
+        cast(DetectorEntry, entry) for entry in entries if isinstance(entry, dict)
+    ]
     return LangSecurityResult(
         entries=normalized_entries,
         files_scanned=max(0, files_scanned),

@@ -1,6 +1,9 @@
 """Dimension analysis and debt computation."""
 
 from __future__ import annotations
+from collections.abc import Mapping
+from typing import Any, Literal
+
 
 from amussis.base.coercions import (
     coerce_count,
@@ -14,12 +17,17 @@ from amussis.engine._scoring.results.core import (
 )
 from amussis.engine._scoring.results.health import compute_health_score
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
+from amussis.intelligence.narrative.types import (
+    DebtAnalysis,
+    DimensionAnalysis,
+    DimensionEntry,
+)
 from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import DIMENSIONS, merge_potentials
 
 
-def _analyze_dimensions(dim_scores: dict, history: list[dict], state: StateModel) -> dict:
+def _analyze_dimensions(dim_scores: dict, history: list[dict], state: StateModel) -> DimensionAnalysis:
     """Compute per-dimension structured analysis."""
     if not dim_scores:
         return {}
@@ -32,7 +40,7 @@ def _analyze_dimensions(dim_scores: dict, history: list[dict], state: StateModel
     }
 
 
-def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
+def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[DimensionEntry]:
     """Build summary entries for the lowest strict-scoring dimensions.
 
     A dimension whose stored score is unreadable is skipped: it cannot be
@@ -49,7 +57,7 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
         ranked.append((strict, name, ds))
     ranked.sort(key=lambda item: (item[0], item[1]))
 
-    lowest = []
+    lowest: list[DimensionEntry] = []
     for strict, name, ds in ranked[:3]:
         lenient_detectors = ds.get("detectors")
         strict_detectors = ds.get("strict_detectors")
@@ -70,7 +78,7 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
             score_key=score_key,
         )
         is_subjective = "subjective_assessment" in coerce_mapping(lenient_detectors)
-        entry = {
+        entry: DimensionEntry = {
             "name": name,
             "strict": round(strict, 1),
             "failing": issues,
@@ -83,9 +91,9 @@ def _lowest_dimensions(dim_scores: dict, potentials: dict) -> list[dict]:
     return lowest
 
 
-def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[dict]:
+def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[DimensionEntry]:
     """Build summary entries for dimensions with the biggest strict gap."""
-    biggest_gap = []
+    biggest_gap: list[DimensionEntry] = []
     scoped = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
@@ -114,12 +122,12 @@ def _biggest_gap_dimensions(dim_scores: dict, state: StateModel) -> list[dict]:
     biggest_gap.sort(key=lambda x: -x["gap"])
     return biggest_gap
 
-def _stagnant_dimensions(dim_scores: dict, history: list[dict]) -> list[dict]:
+def _stagnant_dimensions(dim_scores: dict, history: list[dict]) -> list[DimensionEntry]:
     """Build summary entries for dimensions that have not moved recently."""
     if len(history) < 3:
         return []
 
-    stagnant = []
+    stagnant: list[DimensionEntry] = []
     for name in dim_scores:
         scores = _recent_dimension_strict_scores(name, history)
         if len(scores) < 3 or max(scores) - min(scores) > 0.5:
@@ -184,7 +192,7 @@ def _dominant_detector_impact(
     return impact
 
 
-def _issue_in_dimension(issue: dict, dim_name: str, dim_scores: dict) -> bool:
+def _issue_in_dimension(issue: Mapping[str, Any], dim_name: str, dim_scores: dict) -> bool:
     """Check if a issue's detector belongs to a dimension."""
     detector = issue.get("detector", "")
     if detector in STRUCTURAL_MERGE:
@@ -195,7 +203,7 @@ def _issue_in_dimension(issue: dict, dim_name: str, dim_scores: dict) -> bool:
     return False
 
 
-def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> dict:
+def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> DebtAnalysis:
     """Compute wontfix debt analysis."""
     wontfix_count = sum(1 for f in issues.values() if f["status"] == "wontfix")
 
@@ -218,7 +226,7 @@ def _analyze_debt(dim_scores: dict, issues: dict, history: list[dict]) -> dict:
 
     overall_gap = round(overall_lenient - overall_strict, 1)
 
-    trend = "stable"
+    trend: Literal["stable", "growing", "shrinking"] = "stable"
     if len(history) >= 3:
         gaps = []
         for h in history[-5:]:

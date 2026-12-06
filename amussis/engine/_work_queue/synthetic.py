@@ -7,7 +7,7 @@ subjective dimension items, and subjective score lookups.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.enums import Status
 from amussis.engine.plan_state import PlanModel
@@ -95,7 +95,7 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
     if not dim_scores:
         return {}
 
-    entries = all_subjective_entries(state, dim_scores=dim_scores)
+    entries = all_subjective_entries(cast(dict[str, Any], state), dim_scores=dim_scores)
     scores: dict[str, float] = {}
     for entry in entries:
         name = str(entry.get("name", "")).strip()
@@ -295,7 +295,9 @@ def build_subjective_items(
         return []
     threshold = max(0.0, min(100.0, float(threshold)))
 
-    subjective_entries = all_subjective_entries(state, dim_scores=dim_scores)
+    subjective_entries = all_subjective_entries(
+        cast(dict[str, Any], state), dim_scores=dim_scores
+    )
     if not subjective_entries:
         return []
     unassessed_dims = {
@@ -315,7 +317,12 @@ def build_subjective_items(
                 review_open_by_dim[dim_key] = review_open_by_dim.get(dim_key, 0) + 1
 
     items: list[WorkQueueItem] = []
-    current_phase = current_lifecycle_phase(plan) if isinstance(plan, dict) else None
+    plan_model: PlanModel | None = None
+    if isinstance(plan, dict):
+        plan_model = cast(PlanModel, plan)
+    current_phase = (
+        current_lifecycle_phase(plan_model) if plan_model is not None else None
+    )
     current_scan_count = int(state.get("scan_count", 0) or 0)
     postflight_scan_completed_this_scan = False
     if isinstance(plan, dict):
@@ -326,12 +333,16 @@ def build_subjective_items(
                 == current_scan_count
             )
     review_completed_this_scan = (
-        subjective_review_completed_for_scan(plan, scan_count=current_scan_count)
-        if isinstance(plan, dict)
+        subjective_review_completed_for_scan(
+            plan_model, scan_count=current_scan_count
+        )
+        if plan_model is not None
         else False
     )
     covered_revisions, legacy_latest_audit_ts = same_cycle_assessment_coverage(
-        state, plan, review_completed_this_scan=review_completed_this_scan
+        cast(dict[str, Any], state),
+        cast(dict[str, Any] | None, plan),
+        review_completed_this_scan=review_completed_this_scan,
     )
 
     for entry in subjective_entries:

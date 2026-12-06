@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import format_name_list
@@ -49,6 +49,9 @@ from amussis.intelligence.review.importing.state_helpers import (
     ensure_lang_potentials,
 )
 
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
+
 logger = logging.getLogger(__name__)
 
 
@@ -70,7 +73,7 @@ def import_holistic_issues(
     ignore: list[str] | None = None,
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
-) -> dict[str, Any]:
+) -> ScanDiff:
     """Import holistic (codebase-wide) issues into state."""
     payload: ReviewImportEnvelope = parse_review_import_payload(
         issues_data,
@@ -81,10 +84,10 @@ def import_holistic_issues(
     reviewed_files = payload.reviewed_files
     dimension_judgment = payload.dimension_judgment
     context_updates = payload.context_updates
-    review_scope = issues_data.get("review_scope", {})
-    if not isinstance(review_scope, dict):
-        review_scope = {}
-    review_scope.setdefault("full_sweep_included", None)
+    raw_review_scope = issues_data.get("review_scope", {})
+    review_scope: dict[str, Any] = (
+        dict(raw_review_scope) if isinstance(raw_review_scope, dict) else {}
+    )
     scope_full_sweep = review_scope.get("full_sweep_included")
     if not isinstance(scope_full_sweep, bool):
         scope_full_sweep = None

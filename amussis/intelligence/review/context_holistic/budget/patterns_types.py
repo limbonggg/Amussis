@@ -6,8 +6,6 @@ import ast
 
 from amussis.base.discovery.file_paths import rel
 
-from ._nodes import FUNCTION_NODES
-
 _VIOLATION_METHODS = frozenset({"get", "setdefault", "pop"})
 
 
@@ -51,7 +49,7 @@ def _find_typed_dict_usage_violations(
                 ann_name = _annotation_name(node.annotation)
                 if ann_name in typed_dicts:
                     typed_vars[node.target.id] = ann_name
-            if isinstance(node, FUNCTION_NODES):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for arg in node.args.args + node.args.kwonlyargs:
                     if arg.annotation is None:
                         continue
@@ -105,7 +103,7 @@ def _find_dict_any_annotations(
     for filepath, tree in parsed_trees.items():
         rpath = rel(filepath)
         for node in ast.walk(tree):
-            if not isinstance(node, FUNCTION_NODES):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
 
             all_args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs

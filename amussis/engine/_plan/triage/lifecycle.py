@@ -6,6 +6,8 @@ command modules so reconcile can own postflight triage kickoff.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from amussis.engine._plan.constants import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
@@ -57,10 +59,11 @@ def ensure_active_triage_issue_ids(plan: PlanModel, state: StateModel) -> list[s
     """Freeze the current triage issue set for validation across stage reruns."""
     clear_protected_triage_artifacts(plan, state)
     meta = ensure_triage_meta(plan)
+    meta_view = cast(dict[str, Any], meta)
     active_ids = sorted(coverage_open_ids(plan, state))
-    meta[_ACTIVE_TRIAGE_ISSUE_IDS_KEY] = active_ids
-    meta.pop(_UNDISPOSITIONED_TRIAGE_ISSUES_KEY, None)
-    meta.pop(_UNDISPOSITIONED_TRIAGE_COUNT_KEY, None)
+    meta_view[_ACTIVE_TRIAGE_ISSUE_IDS_KEY] = active_ids
+    meta_view.pop(_UNDISPOSITIONED_TRIAGE_ISSUES_KEY, None)
+    meta_view.pop(_UNDISPOSITIONED_TRIAGE_COUNT_KEY, None)
     return active_ids
 
 

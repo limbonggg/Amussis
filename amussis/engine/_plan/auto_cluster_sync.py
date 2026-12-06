@@ -7,6 +7,7 @@ on which subjective IDs belong in ``queue_order``.
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from amussis.engine._plan.schema import PlanModel
@@ -53,8 +54,11 @@ def _subjective_state_sets(
     *,
     policy: SubjectiveVisibility | None,
     target_strict: float,
-) -> tuple[set, set, set]:
+) -> tuple[AbstractSet[str], AbstractSet[str], AbstractSet[str]]:
     """Return (stale_ids, under_target_ids, unscored_ids) for subjective cluster logic."""
+    unscored_ids: AbstractSet[str]
+    stale_ids: AbstractSet[str]
+    under_target_ids: AbstractSet[str]
     if policy is not None:
         unscored_ids = policy.unscored_ids
         stale_ids = policy.stale_ids
@@ -123,9 +127,9 @@ def _sync_subjective_cluster(
 def _queue_subjective_members(
     order: list[str],
     *,
-    stale_state_ids: set[str],
-    under_target_ids: set[str],
-    unscored_state_ids: set[str],
+    stale_state_ids: AbstractSet[str],
+    under_target_ids: AbstractSet[str],
+    unscored_state_ids: AbstractSet[str],
 ) -> tuple[list[str], list[str], list[str]]:
     all_subjective_ids = sorted(
         fid

@@ -159,7 +159,7 @@ def remove_from_cluster(
             timestamp=now,
         )
 
-    steps = cluster.get("action_steps")
+    steps: object = cluster.get("action_steps")
     if isinstance(steps, list):
         for step in steps:
             if not isinstance(step, dict):

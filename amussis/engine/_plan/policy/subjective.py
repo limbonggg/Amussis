@@ -7,7 +7,9 @@ A single frozen dataclass computed once per operation replaces the scattered
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
@@ -67,7 +69,7 @@ class SubjectiveVisibility:
         return self.has_objective_backlog
 
 
-def _is_evidence_only(issue: dict) -> bool:
+def _is_evidence_only(issue: Mapping[str, Any]) -> bool:
     """Return True if the issue is below its detector's standalone threshold."""
     detector = issue.get("detector", "")
     meta = DETECTORS.get(detector)

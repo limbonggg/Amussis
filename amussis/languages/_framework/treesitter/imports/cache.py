@@ -13,6 +13,7 @@ from amussis.base.runtime_state import resolve_runtime_context
 
 if TYPE_CHECKING:
     from amussis.base.runtime_state import RuntimeContext
+    from tree_sitter import Tree
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ class ParseTreeCache:
         self._runtime = runtime
         self._enabled: bool = False
         self.max_bytes = max_bytes
-        self._trees: OrderedDict[tuple[str, str], tuple[bytes, object]] = OrderedDict()
+        self._trees: OrderedDict[tuple[str, str], tuple[bytes, Tree]] = OrderedDict()
         self._sizes: dict[tuple[str, str], int] = {}
         self._total_bytes = 0
         self._resolved: dict[str, str] = {}
@@ -118,7 +119,7 @@ class ParseTreeCache:
         """
         self._evict_to_budget()
 
-    def _store(self, key: tuple[str, str], source: bytes, tree: object) -> None:
+    def _store(self, key: tuple[str, str], source: bytes, tree: Tree) -> None:
         size = max(1, len(source))
         if size > self.max_bytes:
             return
@@ -171,7 +172,7 @@ class ParseTreeCache:
 
     def get_or_parse(
         self, filepath: str, parser, grammar: str
-    ) -> tuple[bytes, object] | None:
+    ) -> tuple[bytes, Tree] | None:
         """Read file and parse, returning (source_bytes, tree). Uses cache if enabled.
 
         Returns ``None`` for a file that cannot be read and records it in
@@ -243,7 +244,7 @@ def get_or_parse_tree(
     grammar: str,
     *,
     runtime: RuntimeContext | None = None,
-) -> tuple[bytes, object] | None:
+) -> tuple[bytes, Tree] | None:
     """Parse a file using the runtime-owned tree cache."""
     return current_parse_tree_cache(runtime=runtime).get_or_parse(
         filepath,

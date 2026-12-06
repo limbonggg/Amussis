@@ -32,6 +32,7 @@ from amussis.engine._work_queue.snapshot_partitions import (
 )
 from amussis.engine._work_queue.types import WorkQueueItem
 from amussis.engine.plan_state import (
+    PlanModel,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
     WORKFLOW_RUN_SCAN_ID,
     live_planned_queue_ids as _live_planned_queue_ids,
@@ -65,7 +66,7 @@ class QueueSnapshot:
 
 
 def _phase_for_snapshot(
-    plan: dict | None,
+    plan: PlanModel | None,
     *,
     fresh_boundary: bool,
     initial_review_items: list[WorkQueueItem],
@@ -84,7 +85,10 @@ def _phase_for_snapshot(
         for item in (*anchored_execution_items, *explicit_queue_items)
         if item.get("id")
     }
-    raw_phase = current_lifecycle_phase(plan) if isinstance(plan, dict) else None
+    raw_phase = None
+    if isinstance(plan, dict):
+        plan_model: PlanModel = cast(PlanModel, plan)
+        raw_phase = current_lifecycle_phase(plan_model)
     persisted_phase = None
     if isinstance(plan, dict) and isinstance(plan.get("refresh_state"), dict):
         persisted_phase = plan["refresh_state"].get("lifecycle_phase")
@@ -256,10 +260,13 @@ def build_queue_snapshot(
     every consumer of a single invocation.
     """
     context = _option_value(options, "context", None)
-    effective_plan = (
-        context.plan
-        if context is not None
-        else (plan if plan is not None else _option_value(options, "plan", None))
+    effective_plan = cast(
+        "PlanModel | None",
+        (
+            context.plan
+            if context is not None
+            else (plan if plan is not None else _option_value(options, "plan", None))
+        ),
     )
     effective_scan_path = (
         scan_path

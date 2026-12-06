@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
+from typing import Any
 
 from .accessors import _get_detail, _get_signals, _safe_num
 from amussis.base.coercions import coerce_mapping
 
 
-def _build_boundary_violations(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_boundary_violations(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From coupling and layer_violation detectors."""
     results: list[dict] = []
     for det_name in ("coupling", "layer_violation"):
@@ -30,7 +32,7 @@ def _build_boundary_violations(by_detector: dict[str, list[dict]]) -> list[dict]
     return results[:30]
 
 
-def _build_dead_code(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_dead_code(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """Orphaned files + uncalled functions."""
     results: list[dict] = []
     for issue in by_detector.get("orphaned", []):
@@ -46,7 +48,7 @@ def _build_dead_code(by_detector: dict[str, list[dict]]) -> list[dict]:
     return results[:30]
 
 
-def _build_private_crossings(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_private_crossings(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From private_imports detector."""
     results: list[dict] = []
     for issue in by_detector.get("private_imports", []):
@@ -67,7 +69,7 @@ def _build_private_crossings(by_detector: dict[str, list[dict]]) -> list[dict]:
     return results[:30]
 
 
-def _build_deferred_import_density(by_file: dict[str, list[dict]]) -> list[dict]:
+def _build_deferred_import_density(by_file: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """Files with 2+ deferred_import smells (proxy for cycle pressure)."""
     file_counts: dict[str, int] = defaultdict(int)
     for filepath, file_issues in by_file.items():
@@ -77,7 +79,7 @@ def _build_deferred_import_density(by_file: dict[str, list[dict]]) -> list[dict]
             if _get_detail(issue, "smell_id") == "deferred_import":
                 file_counts[filepath] += 1
 
-    results = [
+    results: list[dict[str, Any]] = [
         {"file": filepath, "count": count}
         for filepath, count in file_counts.items()
         if count >= 2

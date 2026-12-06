@@ -30,6 +30,7 @@ from amussis.engine._state.schema import StateModel, utc_now
 from amussis.intelligence.review.importing.contracts_types import ReviewImportPayload
 
 if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
     from amussis.intelligence.integrity import (
         is_holistic_subjective_issue,
         is_subjective_review_open,
@@ -119,7 +120,7 @@ def import_review_issues(
     ignore: list[str] | None = None,
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
-) -> dict[str, Any]:
+) -> ScanDiff:
     """Lazy wrapper to avoid import cycles during package initialization."""
     from amussis.intelligence.review.importing.per_file import (
         import_review_issues as _import_review_issues,
@@ -146,7 +147,7 @@ def import_holistic_issues(
     ignore: list[str] | None = None,
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
-) -> dict[str, Any]:
+) -> ScanDiff:
     """Lazy wrapper to avoid import cycles during package initialization."""
     from amussis.intelligence.review.importing.holistic import (
         import_holistic_issues as _import_holistic_issues,

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import fnmatch
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.engine._plan.schema import CommitRecord, PlanModel
@@ -83,7 +84,7 @@ def find_commit_for_issue(plan: PlanModel, issue_id: str) -> CommitRecord | None
         if not isinstance(record, dict):
             continue
         if issue_id in coerce_sequence(record.get("issue_ids")):
-            return record
+            return cast(CommitRecord, record)
     return None
 
 
@@ -104,7 +105,9 @@ def commit_tracking_summary(plan: PlanModel) -> dict[str, int]:
 
 def _issue_summary(state: StateModel, issue_id: str) -> str:
     """Extract a short summary for a issue ID from state."""
-    issue = (work_items_of(state) or coerce_mapping(state.get("issues"))).get(issue_id, {})
+    issue: Mapping[str, Any] = (
+        work_items_of(state) or coerce_mapping(state.get("issues"))
+    ).get(issue_id, {})
     summary = issue.get("summary", "")
     if summary:
         return summary[:80]
@@ -138,7 +141,7 @@ def generate_pr_body(plan: PlanModel, state: StateModel) -> str:
     """Generate the PR description markdown from commit_log."""
     lines: list[str] = ["## Code Health Improvements", ""]
 
-    commit_log: list[dict] = coerce_sequence(plan.get("commit_log"))
+    commit_log: list[object] = coerce_sequence(plan.get("commit_log"))
     if commit_log:
         lines.append("### Commits")
         lines.append("")

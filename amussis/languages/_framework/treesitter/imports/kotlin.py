@@ -23,7 +23,9 @@ def _qualify(package: str, name: str) -> str:
 def build_kotlin_graph(file_list: list[str], parser) -> dict[str, dict[str, Any]]:
     files: dict[str, KotlinFile] = {}
     declarations: dict[str, dict[str, bool]] = defaultdict(dict)
-    graph = {file: {"imports": set(), "importers": set()} for file in file_list}
+    graph: dict[str, dict[str, Any]] = {
+        file: {"imports": set(), "importers": set()} for file in file_list
+    }
     for file in file_list:
         cached = get_or_parse_tree(file, parser, "kotlin")
         if cached is None:

@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+from copy import copy
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal, TypeGuard
 
 from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.intelligence.review.importing.contracts_models import (
@@ -25,7 +27,7 @@ from amussis.intelligence.review.runtime.paths import (
     runtime_project_root,
 )
 
-ASSESSMENT_POLICY_KEY = "_assessment_policy"
+ASSESSMENT_POLICY_KEY: Literal["_assessment_policy"] = "_assessment_policy"
 REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
 BLIND_PROVENANCE_KIND = "blind_review_batch_import"
 SUPPORTED_BLIND_REVIEW_RUNNERS = {"codex", "claude", "opencode", "rovodev"}
@@ -43,7 +45,7 @@ ASSESSMENT_MODE_LABELS = {
 }
 
 
-def _is_sha256_hex(raw: object) -> bool:
+def _is_sha256_hex(raw: object) -> TypeGuard[str]:
     return (
         isinstance(raw, str)
         and len(raw) == 64
@@ -293,7 +295,7 @@ def _attach_assessment_policy(
     payload: NormalizedReviewImportPayload,
     policy: AssessmentImportPolicyModel,
 ) -> NormalizedReviewImportPayload:
-    normalized = dict(payload)
+    normalized = copy(payload)
     normalized[ASSESSMENT_POLICY_KEY] = policy.to_dict()
     return normalized
 
@@ -383,7 +385,7 @@ def _apply_issues_only_policy(
         mode="issues_only",
         reason=_issues_only_reason(issues_data, provenance_status=provenance_status),
     )
-    payload = dict(issues_data)
+    payload = copy(issues_data)
     payload["assessments"] = {}
     payload[ASSESSMENT_POLICY_KEY] = issues_only_policy.to_dict()
     return payload, []
@@ -393,9 +395,9 @@ def assessment_policy_from_payload(
     payload: NormalizedReviewImportPayload | ReviewImportPayload,
 ) -> AssessmentImportPolicy:
     """Return parsed assessment policy metadata from a loaded import payload."""
-    policy = payload[ASSESSMENT_POLICY_KEY]
+    policy = payload.get(ASSESSMENT_POLICY_KEY)
     if isinstance(policy, dict):
-        return policy
+        return AssessmentImportPolicyModel.from_mapping(policy).to_dict()
     return AssessmentImportPolicyModel().to_dict()
 
 

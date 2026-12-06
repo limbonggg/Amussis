@@ -202,9 +202,9 @@ def _merge_epic_triage_meta(
             continue
         if canonical.get(key) is not None:
             continue
-        shape = _META_CONTAINER_SHAPES.get(key)
-        if shape is not None and not isinstance(legacy_value, shape):
-            canonical[key] = shape()
+        container_shape = _META_CONTAINER_SHAPES.get(key)
+        if container_shape is not None and not isinstance(legacy_value, container_shape):
+            canonical[key] = container_shape()
             if report is not None:
                 report.replaced[f"epic_synthesis_meta[{key}]"] = discarded_shape(
                     legacy_value

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .accessors import _get_detail, _get_signals, _safe_num
 
 
 def _build_complexity_hotspots(
-    by_detector: dict[str, list[dict]],
-    by_file: dict[str, list[dict]],
+    by_detector: dict[str, list[Mapping[str, Any]]],
+    by_file: dict[str, list[Mapping[str, Any]]],
 ) -> list[dict]:
     """Top 20 files by composite complexity score."""
     del by_file

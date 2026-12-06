@@ -15,6 +15,7 @@ from amussis.engine._state.issue_semantics import (
 )
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_models import ActionItem
+from amussis.intelligence.narrative.types import DebtAnalysis
 
 
 def _dimension_name(detector: str) -> str:
@@ -106,7 +107,7 @@ def _append_refactor_actions(
         actions.append(_build_refactor_entry(detector, tool_info, count, impact_for))
 
 
-def _append_debt_action(actions: list[ActionItem], debt: dict[str, float]) -> None:
+def _append_debt_action(actions: list[ActionItem], debt: DebtAnalysis) -> None:
     """Append wontfix-debt callout when gap is material."""
     gap = float(debt.get("overall_gap", 0.0) or 0.0)
     if gap <= 2.0:

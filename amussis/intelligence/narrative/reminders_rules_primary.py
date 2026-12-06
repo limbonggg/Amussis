@@ -12,6 +12,13 @@ from amussis.base.output.pluralize import pluralize
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import _FEEDBACK_URL, STRUCTURAL_MERGE
 from amussis.state_io import StateModel
+from amussis.intelligence.narrative.action_models import ActionItem
+from amussis.intelligence.narrative.types import (
+    BadgeStatus,
+    DebtAnalysis,
+    DimensionAnalysis,
+    ReminderItem,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +45,7 @@ def _compute_fp_rates(issues: dict) -> dict[tuple[str, str], float]:
     return rates
 
 
-def _auto_fixer_reminder(actions: list[dict]) -> list[dict]:
+def _auto_fixer_reminder(actions: list[ActionItem]) -> list[ReminderItem]:
     auto_fix_actions = [action for action in actions if action.get("type") == "auto_fix"]
     if not auto_fix_actions:
         return []
@@ -58,7 +65,7 @@ def _auto_fixer_reminder(actions: list[dict]) -> list[dict]:
     ]
 
 
-def _rescan_needed_reminder(command: str | None) -> list[dict]:
+def _rescan_needed_reminder(command: str | None) -> list[ReminderItem]:
     if command not in {"autofix", "resolve", "suppress"}:
         return []
     return [
@@ -70,7 +77,7 @@ def _rescan_needed_reminder(command: str | None) -> list[dict]:
     ]
 
 
-def _badge_reminder(strict_score: float | None, badge: dict) -> list[dict]:
+def _badge_reminder(strict_score: float | None, badge: BadgeStatus) -> list[ReminderItem]:
     eligible_for_badge = (
         strict_score is not None
         and strict_score >= 90
@@ -94,10 +101,10 @@ def _badge_reminder(strict_score: float | None, badge: dict) -> list[dict]:
 
 def _wontfix_debt_reminders(
     state: StateModel,
-    debt: dict,
+    debt: DebtAnalysis,
     command: str | None,
-) -> list[dict]:
-    reminders: list[dict] = []
+) -> list[ReminderItem]:
+    reminders: list[ReminderItem] = []
     if debt.get("trend") == "growing":
         reminders.append(
             {
@@ -144,7 +151,7 @@ def _wontfix_debt_reminders(
     return reminders
 
 
-def _ignore_suppression_reminder(state: StateModel) -> list[dict]:
+def _ignore_suppression_reminder(state: StateModel) -> list[ReminderItem]:
     """Nudge when ignores/suppression are high enough to mask signal quality."""
     integrity = coerce_mapping(state.get("ignore_integrity")) or {}
     ignored = int(integrity.get("ignored", 0) or 0)
@@ -163,8 +170,8 @@ def _ignore_suppression_reminder(state: StateModel) -> list[dict]:
     ]
 
 
-def _stagnation_reminders(dimensions: dict) -> list[dict]:
-    reminders: list[dict] = []
+def _stagnation_reminders(dimensions: DimensionAnalysis) -> list[ReminderItem]:
+    reminders: list[ReminderItem] = []
     for dim in dimensions.get("stagnant_dimensions", []):
         strict = dim.get("strict", 0)
         if strict >= 99:
@@ -188,7 +195,7 @@ def _stagnation_reminders(dimensions: dict) -> list[dict]:
     return reminders
 
 
-def _dry_run_reminder(actions: list[dict]) -> list[dict]:
+def _dry_run_reminder(actions: list[ActionItem]) -> list[ReminderItem]:
     if not actions or actions[0].get("type") != "auto_fix":
         return []
     return [
@@ -200,7 +207,7 @@ def _dry_run_reminder(actions: list[dict]) -> list[dict]:
     ]
 
 
-def _zone_classification_reminder(state: StateModel) -> list[dict]:
+def _zone_classification_reminder(state: StateModel) -> list[ReminderItem]:
     zone_dist = state.get("zone_distribution")
     if not zone_dist:
         return []
@@ -226,8 +233,8 @@ def _zone_classification_reminder(state: StateModel) -> list[dict]:
     ]
 
 
-def _fp_calibration_reminders(fp_rates: dict[tuple[str, str], float]) -> list[dict]:
-    reminders: list[dict] = []
+def _fp_calibration_reminders(fp_rates: dict[tuple[str, str], float]) -> list[ReminderItem]:
+    reminders: list[ReminderItem] = []
     for (detector, zone), rate in fp_rates.items():
         if rate <= 0.3:
             continue

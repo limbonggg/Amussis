@@ -14,6 +14,7 @@ from amussis.intelligence.narrative.review_staleness import (
     review_staleness,
 )
 from amussis.state_io import StateModel
+from amussis.intelligence.narrative.types import ReminderItem
 
 
 def _review_queue_reminders(
@@ -21,8 +22,8 @@ def _review_queue_reminders(
     scoped_issues: dict,
     command: str | None,
     strict_score: float | None,
-) -> list[dict]:
-    reminders: list[dict] = []
+) -> list[ReminderItem]:
+    reminders: list[ReminderItem] = []
     open_review = [
         issue
         for issue in scoped_issues.values()
@@ -96,7 +97,7 @@ def _has_open_issues(state: StateModel) -> bool:
     )
 
 
-def _stale_assessment_reminder(state: StateModel) -> list[dict]:
+def _stale_assessment_reminder(state: StateModel) -> list[ReminderItem]:
     """Nudge when mechanical changes have staled subjective assessments."""
     if _has_open_issues(state):
         return []
@@ -122,7 +123,7 @@ def _stale_assessment_reminder(state: StateModel) -> list[dict]:
     ]
 
 
-def _review_staleness_reminder(state: StateModel, config: dict | None) -> list[dict]:
+def _review_staleness_reminder(state: StateModel, config: dict | None) -> list[ReminderItem]:
     snapshot = review_staleness(state, config)
     now = _dt.now(UTC)
     if not snapshot.is_stale(now):
@@ -146,7 +147,7 @@ def _feedback_reminder(
     phase: str,
     command: str | None,
     fp_rates: dict[tuple[str, str], float],
-) -> list[dict]:
+) -> list[ReminderItem]:
     scan_count = len(state.get("scan_history", []))
     if scan_count < 2 or command != "scan":
         return []
@@ -202,24 +203,23 @@ _REMINDER_METADATA: dict[str, tuple[int, str]] = {
 }
 
 
-def _decorate_reminder_metadata(reminders: list[dict]) -> list[dict]:
+def _decorate_reminder_metadata(reminders: list[ReminderItem]) -> list[ReminderItem]:
     """Attach stable priority/severity metadata and sort by priority."""
-    decorated: list[dict] = []
+    decorated: list[ReminderItem] = []
     for reminder in reminders:
         reminder_type = str(reminder.get("type", ""))
         key = reminder_type
         if reminder_type.startswith("fp_calibration_"):
             key = "fp_calibration"
         priority, severity = _REMINDER_METADATA.get(key, (3, "low"))
-        clone = dict(reminder)
-        clone.setdefault("priority", priority)
-        clone.setdefault("severity", severity)
-        decorated.append(clone)
+        reminder.setdefault("priority", priority)
+        reminder.setdefault("severity", severity)
+        decorated.append(reminder)
     decorated.sort(key=lambda item: (int(item.get("priority", 3)), str(item.get("type", ""))))
     return decorated
 
 
-def _report_scores_reminder(command: str | None) -> list[dict]:
+def _report_scores_reminder(command: str | None) -> list[ReminderItem]:
     if command != "scan":
         return []
     return [
@@ -236,8 +236,8 @@ def _report_scores_reminder(command: str | None) -> list[dict]:
     ]
 
 
-def _apply_decay(reminders: list[dict], reminder_history: dict) -> tuple[list[dict], dict]:
-    filtered: list[dict] = []
+def _apply_decay(reminders: list[ReminderItem], reminder_history: dict) -> tuple[list[ReminderItem], dict]:
+    filtered: list[ReminderItem] = []
     for reminder in reminders:
         if reminder.get("no_decay"):
             filtered.append(reminder)

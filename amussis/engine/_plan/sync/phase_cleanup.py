@@ -54,7 +54,7 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
             if isinstance(issue_id, str) and _matches_any_prefix(issue_id, prefixes):
                 overrides.pop(issue_id, None)
 
-    clusters = plan["clusters"]
+    clusters: object = plan["clusters"]
     if isinstance(clusters, dict):
         for cluster in clusters.values():
             if not isinstance(cluster, dict):

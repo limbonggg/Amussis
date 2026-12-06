@@ -44,7 +44,7 @@ def make_callback_depth_compute(spec: TreeSitterLangSpec) -> ComputeFn:
         _source, tree = cached
 
         max_depth = 0
-        stack: list[tuple[object, int]] = [(tree.root_node, 0)]
+        stack: list[tuple[Any, int]] = [(tree.root_node, 0)]
         while stack:
             node, depth = stack.pop()
             if node.type in _CLOSURE_NODE_TYPES:

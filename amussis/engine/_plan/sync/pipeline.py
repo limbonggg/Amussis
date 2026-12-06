@@ -353,9 +353,6 @@ def _has_live_execution_work(plan: PlanModel, state: StateModel) -> bool:
         return False
 
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    if not isinstance(work_items, dict):
-        return False
-
     for issue_id in queued_ids:
         issue = work_items.get(issue_id)
         if not isinstance(issue, dict):

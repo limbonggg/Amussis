@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from amussis.state_io import StateModel
+
+if TYPE_CHECKING:
+    from amussis.intelligence.narrative.types import DebtAnalysis
 
 ActionType = Literal[
     "auto_fix",
@@ -30,6 +33,8 @@ class ActionItem(TypedDict, total=False):
     dimension: str
     gap: float
     lane: str | None
+    clusters: list[str]
+    cluster_count: int
 
 
 class ToolFixer(TypedDict):
@@ -69,6 +74,6 @@ class ActionContext:
     by_detector: dict[str, int]
     dimension_scores: dict[str, dict[str, Any]]
     state: StateModel
-    debt: dict[str, float]
+    debt: DebtAnalysis
     lang: str | None
     clusters: dict | None = None

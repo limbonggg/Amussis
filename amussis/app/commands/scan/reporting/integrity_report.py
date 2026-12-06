@@ -175,7 +175,7 @@ def show_post_scan_analysis(
 
     show_score_integrity(state, diff)
 
-    return warnings, narrative
+    return warnings, dict(narrative)
 
 
 def _should_show_score_integrity(

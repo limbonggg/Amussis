@@ -15,12 +15,17 @@ New code and direct tests should import from the grouped namespaces above.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.languages._framework.base import phase_registry
 from .types import GrammarUnavailable, TreeSitterLangSpec
+
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import DetectorPhase
 
 logger = logging.getLogger(__name__)
 
@@ -174,14 +179,17 @@ def publish_spec_phases() -> None:
     def _labels(spec: object) -> tuple[str, ...]:
         if not getattr(spec, "function_query", None):
             return ()
-        factories = [make_ast_smells_phase, make_cohesion_phase]
+        factories: list[Callable[[Any], DetectorPhase]] = [
+            make_ast_smells_phase,
+            make_cohesion_phase,
+        ]
         if getattr(spec, "import_query", None):
             factories.append(make_unused_imports_phase)
 
         out: list[str] = []
         for factory in factories:
             try:
-                phase = factory(spec)  # type: ignore[arg-type]
+                phase = factory(spec)
             except (AttributeError, TypeError, ValueError) as exc:  # pragma: no cover
                 logger.debug(
                     "tree-sitter phase factory %s failed for spec %s: %s",

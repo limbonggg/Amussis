@@ -24,8 +24,6 @@ def collect_allowed_review_files(
     zone_map = getattr(lang, "zone_map", None)
     resolved_base = base_path.resolve() if isinstance(base_path, Path) else None
     for filepath in files:
-        if not isinstance(filepath, str):
-            continue
         normalized = filepath.strip().replace("\\", "/")
         if not normalized:
             continue
@@ -103,8 +101,6 @@ def filter_batches_to_file_scope(
 
     scoped_batches: list[dict[str, Any]] = []
     for raw_batch in batches:
-        if not isinstance(raw_batch, dict):
-            continue
         batch = dict(raw_batch)
 
         concern_signals = batch.get("concern_signals", [])

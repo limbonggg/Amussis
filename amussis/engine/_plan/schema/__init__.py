@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, NotRequired, Required, TypedDict, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -339,7 +340,7 @@ def empty_plan() -> PlanModel:
     }
 
 
-def ensure_plan_defaults(plan: PlanModel | PlanPayload | dict[str, Any]) -> None:
+def ensure_plan_defaults(plan: PlanModel) -> None:
     """Normalize a loaded plan to ensure all keys exist.
 
     Runtime contract is v8-only. Legacy payloads are upgraded in-place once.
@@ -369,13 +370,13 @@ def triage_clusters(plan: PlanModel) -> dict[str, Cluster]:
     return clusters
 
 
-def live_planned_queue_ids(plan: PlanModel | None) -> set[str]:
+def live_planned_queue_ids(plan: Mapping[str, Any] | None) -> set[str]:
     """Return substantive live queue IDs sourced only from ``queue_order``.
 
     Overrides and clusters are ownership metadata — they must never expand
     the live queue.  Only explicit ``queue_order`` entries count.
     """
-    if not isinstance(plan, dict):
+    if not isinstance(plan, Mapping):
         return set()
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     return {
@@ -418,7 +419,7 @@ def executable_objective_ids(
     return set()
 
 
-def validate_plan(plan: PlanModel | PlanPayload | dict[str, Any]) -> None:
+def validate_plan(plan: Mapping[str, Any]) -> None:
     """Raise ValueError when plan invariants are violated."""
     if not isinstance(plan.get("version"), int):
         raise ValueError("plan.version must be an int")

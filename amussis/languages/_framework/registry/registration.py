@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from . import state
 from ..base.types import LangConfig
@@ -33,13 +33,14 @@ def register_lang_class(
             or the instantiated config fails contract validation.
     """
     module = inspect.getmodule(config_cls)
-    if module and hasattr(module, "__file__"):
-        validate_lang_structure_fn(Path(module.__file__).parent, name)
+    module_file = getattr(module, "__file__", None)
+    if module_file:
+        validate_lang_structure_fn(Path(module_file).parent, name)
     if isinstance(config_cls, type) and issubclass(config_cls, LangConfig):
         cfg = make_lang_config(name, config_cls)
         state.register(name, cfg)
         return
-    state.register(name, config_cls)
+    state.register(name, cast(LangConfig, config_cls))
 
 
 def register_full_plugin(

@@ -7,6 +7,7 @@ from typing import Any
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_engine import supported_fixers
 from amussis.intelligence.narrative.action_models import ToolFixer, ToolInventory
+from amussis.intelligence.narrative.types import BadgeStatus
 from amussis.state_io import StateModel
 
 
@@ -57,7 +58,7 @@ def compute_tools(
     by_detector: dict[str, int],
     state: StateModel,
     lang: str | None,
-    badge: dict[str, Any],
+    badge: BadgeStatus,
 ) -> ToolInventory:
     move_keys = ["orphaned", "flat_dirs", "naming", "single_use", "coupling", "cycles"]
     organizational_issues = sum(by_detector.get(detector, 0) for detector in move_keys)
@@ -75,5 +76,5 @@ def compute_tools(
             "command": "amussis plan",
             "description": "Generate prioritized markdown cleanup plan",
         },
-        "badge": badge,
+        "badge": dict(badge),
     }

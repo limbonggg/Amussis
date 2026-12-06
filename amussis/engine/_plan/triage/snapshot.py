@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
@@ -46,7 +48,7 @@ def plan_review_ids(plan: PlanModel) -> list[str]:
     ]
 
 
-def coverage_open_ids(plan: PlanModel, state: StateModel) -> set[str]:
+def coverage_open_ids(plan: PlanModel, state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return the frozen or live open review IDs covered by this triage run."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     protected_ids = protected_review_issue_ids(plan)
@@ -60,7 +62,9 @@ def coverage_open_ids(plan: PlanModel, state: StateModel) -> set[str]:
     return review_ids
 
 
-def active_triage_issue_ids(plan: PlanModel, state: StateModel | None = None) -> set[str]:
+def active_triage_issue_ids(
+    plan: PlanModel, state: StateModel | Mapping[str, Any] | None = None
+) -> set[str]:
     """Return the frozen review issue set for the current triage run."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     active_ids = _normalized_issue_id_list(meta.get("active_triage_issue_ids"))
@@ -76,7 +80,9 @@ def _explicit_active_triage_issue_ids(plan: PlanModel) -> set[str]:
     return set(_normalized_issue_id_list(meta.get("active_triage_issue_ids"))) - protected_review_issue_ids(plan)
 
 
-def live_active_triage_issue_ids(plan: PlanModel, state: StateModel | None = None) -> set[str]:
+def live_active_triage_issue_ids(
+    plan: PlanModel, state: StateModel | Mapping[str, Any] | None = None
+) -> set[str]:
     """Return frozen triage IDs that are still open review issues in state."""
     frozen_ids = active_triage_issue_ids(plan, state)
     if state is None:

@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .prepare_holistic_scope import (
     file_in_allowed_scope,
     filter_batches_to_file_scope,
 )
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 _CONCERN_BATCH_DIMENSION = "design_coherence"
 
@@ -25,7 +28,7 @@ class BuildInvestigationBatchesFn(Protocol):
         *,
         repo_root: Path | None = None,
         max_files_per_batch: int | None = None,
-        state: dict | None = None,
+        state: StateModel | None = None,
     ) -> list[dict[str, Any]]: ...
 
 
@@ -99,7 +102,7 @@ def _merge_batch_payload(
 
 def _append_concerns_batch(
     batches: list[dict[str, Any]],
-    state: dict,
+    state: StateModel,
     dims: list[str],
     allowed_review_files: set[str],
     max_files_per_batch: int | None,
@@ -136,7 +139,7 @@ def assemble_holistic_batches(
     *,
     lang: object,
     repo_root: Path,
-    state: dict,
+    state: StateModel,
     dims: list[str],
     allowed_review_files: set[str],
     include_full_sweep: bool,

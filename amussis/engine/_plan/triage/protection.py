@@ -182,7 +182,7 @@ def require_protected_review_issue_ids(
 
 def clear_protected_triage_artifacts(
     plan: Mapping[str, object],
-    state: MutableMapping[str, object] | None = None,
+    state: Mapping[str, object] | None = None,
 ) -> None:
     """Remove automated plan artifacts for protected review IDs.
 

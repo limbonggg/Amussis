@@ -8,7 +8,7 @@ families from ``strategist_trajectories`` and ``strategist_lifecycle``.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
@@ -99,9 +99,9 @@ def _open_review_and_resolved_review_issues(
             continue
         status = str(issue.get("status", ""))
         if status == Status.OPEN:
-            open_review[issue_id] = issue
+            open_review[issue_id] = cast(dict[str, Any], issue)
         elif status in _ACTIVELY_RESOLVED_STATUSES or issue.get("resolved_at"):
-            resolved_review[issue_id] = issue
+            resolved_review[issue_id] = cast(dict[str, Any], issue)
     return open_review, resolved_review
 
 

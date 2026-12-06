@@ -7,6 +7,7 @@ review context enrichment.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
@@ -40,8 +41,6 @@ def _normalize_allowed_files(
         return None
     out: set[str] = set()
     for raw in allowed_files:
-        if not isinstance(raw, str):
-            continue
         file_path = raw.strip().replace("\\", "/")
         if file_path:
             out.add(file_path)
@@ -59,8 +58,8 @@ def gather_mechanical_evidence(
         return {}
     allowed_scope = _normalize_allowed_files(allowed_files)
 
-    by_detector: dict[str, list[dict]] = defaultdict(list)
-    by_file: dict[str, list[dict]] = defaultdict(list)
+    by_detector: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    by_file: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     smell_counter: Counter[str] = Counter()
     smell_files: dict[str, list[str]] = defaultdict(list)
 
@@ -154,7 +153,7 @@ def gather_mechanical_evidence(
 
 
 def _build_package_size_census(
-    by_file: dict[str, list[dict]],
+    by_file: dict[str, list[Mapping[str, Any]]],
 ) -> list[dict]:
     """Compute LOC per top-level package.  Flag packages >15% of codebase."""
     pkg_loc: dict[str, int] = {}

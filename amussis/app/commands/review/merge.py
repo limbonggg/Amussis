@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import cast
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
@@ -30,7 +31,10 @@ def _apply_merge_groups(
     for group in merge_groups:
         ranked = sorted(
             group,
-            key=lambda issue: (issue_weight(issue)[0], issue.get("id", "")),
+            key=lambda issue: (
+                issue_weight(cast(dict, issue))[0],
+                issue.get("id", ""),
+            ),
             reverse=True,
         )
         primary = ranked[0]
@@ -87,8 +91,8 @@ def _merge_in_place(
     """
     open_holistic = merge_decision.open_holistic_review_issues(
         [
-            issue
-            for issue in list_open_review_issues(state)
+            cast(ReviewIssueStatePayload, issue)
+            for issue in list_open_review_issues(cast(dict, state))
             if isinstance(issue, dict)
         ]
     )
@@ -119,7 +123,9 @@ def do_merge(args: argparse.Namespace) -> None:
     state_file = runtime.state_path
     narrative = compute_narrative(state, context=NarrativeContext(command="review"))
     items: list[ReviewIssueStatePayload] = [
-        issue for issue in list_open_review_issues(state) if isinstance(issue, dict)
+        cast(ReviewIssueStatePayload, issue)
+        for issue in list_open_review_issues(cast(dict, state))
+        if isinstance(issue, dict)
     ]
 
     if not items:

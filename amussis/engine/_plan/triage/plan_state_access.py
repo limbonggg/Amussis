@@ -86,11 +86,11 @@ def ensure_execution_log(plan: PlanModel) -> list[ExecutionLogEntry]:
     if isinstance(log, list):
         normalized = [entry for entry in log if isinstance(entry, dict)]
         if normalized is not log:
-            plan["execution_log"] = normalized
+            plan["execution_log"] = cast(list[ExecutionLogEntry], normalized)
         return cast(list[ExecutionLogEntry], normalized)
-    normalized: list[ExecutionLogEntry] = []
-    plan["execution_log"] = normalized
-    return normalized
+    empty_log: list[ExecutionLogEntry] = []
+    plan["execution_log"] = empty_log
+    return empty_log
 
 
 def normalized_issue_id_list(raw_ids: object) -> list[str]:

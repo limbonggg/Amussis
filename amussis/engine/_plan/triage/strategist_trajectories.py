@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -75,7 +76,7 @@ def _trend_from_delta(delta: float, *, stagnant_threshold: float = 0.5) -> str:
     return "stable"
 
 
-def _dimension_name_for_issue(issue: dict[str, Any]) -> str:
+def _dimension_name_for_issue(issue: Mapping[str, Any]) -> str:
     """Use the same dimension labels as the score trajectories.
 
     Checks both ``detail.dimension`` (review issues) and
@@ -94,7 +95,7 @@ def _dimension_name_for_issue(issue: dict[str, Any]) -> str:
 
 
 def score_trajectory(
-    scan_history: list[dict[str, Any]],
+    scan_history: Sequence[Mapping[str, Any]],
     window: int = 5,
     *,
     cycle_start_score: float | None = None,
@@ -150,9 +151,9 @@ def score_trajectory(
 
 
 def dimension_trajectories(
-    scan_history: list[dict[str, Any]],
+    scan_history: Sequence[Mapping[str, Any]],
     current_dim_scores: dict[str, Any],
-    work_items: dict[str, dict[str, Any]],
+    work_items: Mapping[str, object],
     window: int = 5,
 ) -> dict[str, DimensionTrajectory]:
     recent = [entry for entry in scan_history if isinstance(entry, dict)][-window:]
@@ -211,7 +212,7 @@ def dimension_trajectories(
     return trajectories
 
 
-def file_churn_hotspots(work_items: dict[str, dict[str, Any]]) -> list[FileChurnEntry]:
+def file_churn_hotspots(work_items: Mapping[str, object]) -> list[FileChurnEntry]:
     buckets: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"resolved": 0, "open": 0, "detectors": set()}
     )
@@ -248,7 +249,7 @@ def file_churn_hotspots(work_items: dict[str, dict[str, Any]]) -> list[FileChurn
     return hotspots
 
 
-def rework_loop_detection(work_items: dict[str, dict[str, Any]]) -> list[ReworkLoopEntry]:
+def rework_loop_detection(work_items: Mapping[str, object]) -> list[ReworkLoopEntry]:
     grouped: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"resolved": 0, "open": 0, "reopen": 0, "files": set()}
     )
@@ -291,8 +292,8 @@ def rework_loop_detection(work_items: dict[str, dict[str, Any]]) -> list[ReworkL
 
 
 def wontfix_debt_trajectory(
-    scan_history: list[dict[str, Any]],
-    work_items: dict[str, dict[str, Any]],
+    scan_history: Sequence[Mapping[str, Any]],
+    work_items: Mapping[str, object],
     dim_scores: dict[str, Any],
 ) -> DebtTrajectory:
     current_wontfix = sum(

@@ -15,7 +15,7 @@ from .accessors import LangRunStateAccessors
 if TYPE_CHECKING:
     from amussis.engine.contracts.zones import FileZoneMap
 
-_UNSET = object()
+_UNSET: Any = object()
 
 
 @dataclass
@@ -159,11 +159,15 @@ def _coerce_lang_override(field_name: str, value: object) -> object:
     if field_name in _LANG_OVERRIDE_LIST_FIELDS:
         return value if isinstance(value, list) else []
     if field_name in _LANG_OVERRIDE_INT_FIELDS:
-        return int(value or 0)
+        if isinstance(value, (int, float, str, bytes)):
+            return int(value or 0)
+        return 0
     if field_name == "review_max_age_days":
         if value is None:
             return None
-        return int(value)
+        if isinstance(value, (int, float, str, bytes)):
+            return int(value)
+        return 0
     return value
 
 

@@ -6,11 +6,15 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.intelligence.review._context.models import ReviewContext
+
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import LangRuntimeContract
 
 
 @dataclass(frozen=True)
@@ -24,7 +28,7 @@ class ReviewContextBuildServices:
     default_review_module_patterns: Callable[[str], list[str] | tuple[str, ...] | set[str]]
     gather_ai_debt_signals: Callable[..., dict[str, object]]
     gather_auth_context: Callable[..., dict[str, object]]
-    classify_error_strategy: Callable[[str], str]
+    classify_error_strategy: Callable[[str], str | None]
     func_name_re: re.Pattern[str]
     class_name_re: re.Pattern[str]
     name_prefix_re: re.Pattern[str]
@@ -33,7 +37,7 @@ class ReviewContextBuildServices:
 
 def build_review_context_inner(
     files: list[str],
-    lang: object,
+    lang: LangRuntimeContract,
     state: StateModel,
     ctx: ReviewContext,
     services: ReviewContextBuildServices,
