@@ -126,7 +126,8 @@ SCCs, and 2 runtime SCCs holding 9 modules (largest 6).
 
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
-pinned **ceilings**. Measured counts equal those ceilings; L6-to-root and
+pinned **ceilings**. Measured budgeted sources are at or below the ceilings
+(currently L4 measures 6 against its ceiling of 7); L6-to-root and
 root-to-root edges are deliberately unbudgeted. The L5 ceiling moved 13 → 16
 in cycle 8 as a deliberate direction change: intelligence/review narrative
 callers now import the sanctioned root state facades (`state_ops`,
@@ -137,7 +138,7 @@ the sanctioned-facade edge budget grew.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 16 | 62 | 4 |
+| measured now | 1 | 10 | 13 | 6 | 16 | 151 | 7 |
 
 L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
 the app layer wiring state is the designed direction, and budgeting it would
