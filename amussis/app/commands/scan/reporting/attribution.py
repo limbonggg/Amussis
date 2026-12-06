@@ -38,7 +38,7 @@ def _latest_attribution(state: StateModel) -> dict[str, Any]:
     history = state.get("scan_history")
     if not isinstance(history, list) or not history:
         return {}
-    latest = history[-1]
+    latest: object = history[-1]
     if not isinstance(latest, dict):
         return {}
     return coerce_mapping(latest.get("score_attribution"))

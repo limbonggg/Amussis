@@ -69,7 +69,7 @@ def mark_manual_override_assessments_provisional(
     """Mark imported manual override assessments as provisional until next scan."""
     if not assessment_keys:
         return 0
-    store = state["subjective_assessments"]
+    store: object = state["subjective_assessments"]
     if not isinstance(store, dict):
         return 0
 
@@ -97,7 +97,7 @@ def clear_provisional_override_flags(
     """Clear provisional override flags when trusted assessments replace them."""
     if not assessment_keys:
         return 0
-    store = state["subjective_assessments"]
+    store: object = state["subjective_assessments"]
     if not isinstance(store, dict):
         return 0
 

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import enum
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from amussis.app.commands.helpers.dynamic_loaders import load_score_update_module
 from amussis.app.commands.helpers.queue_progress_render import (
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
     from amussis.engine.work_queue import QueueContext
 
 
-def plan_ordered_in_queue(items, plan: PlanModel) -> int:
+def plan_ordered_in_queue(items, plan: Mapping[str, Any]) -> int:
     """Count queue entries the plan orders, in **queue** units.
 
     The headline reads ``Queue: N items (M planned)``, so ``M > N`` is a
@@ -345,7 +346,7 @@ def _snapshot_item_ids(snapshot: object) -> set[str] | None:
     return item_ids
 
 
-def get_plan_start_strict(plan: PlanModel | None) -> float | None:
+def get_plan_start_strict(plan: Mapping[str, Any] | None) -> float | None:
     """Extract the frozen plan-start strict score, or None if unset.
 
     ``plan_start_scores`` is persisted input: a hand-edited plan.json, a corrupt
@@ -357,7 +358,7 @@ def get_plan_start_strict(plan: PlanModel | None) -> float | None:
     """
     if not plan:
         return None
-    raw = plan.get("plan_start_scores")
+    raw: object = plan.get("plan_start_scores")
     if not isinstance(raw, dict):
         return None
     if raw.get("reset"):

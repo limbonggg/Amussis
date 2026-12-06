@@ -42,8 +42,6 @@ from amussis.engine.work_queue import ATTEST_EXAMPLE
 def _matching_open_issue_count(state, pattern: str) -> int:
     """Count the open issues a pattern covers (read-only)."""
     issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
     return sum(
         1
         for issue in issues.values()

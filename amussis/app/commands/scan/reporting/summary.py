@@ -28,7 +28,7 @@ def _consecutive_subjective_integrity_status(
     state: StateModel, status: str
 ) -> int:
     """Return consecutive trailing scans with the given subjective-integrity status."""
-    history = state.get("scan_history", [])
+    history: object = state.get("scan_history", [])
     if not isinstance(history, list):
         return 0
 

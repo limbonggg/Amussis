@@ -365,11 +365,9 @@ def _load_living_plan_snapshot() -> tuple[
         "active_cluster": None,
     }
     try:
-        loaded_plan = load_plan()
+        loaded_plan = coerce_mapping(load_plan())
     except PLAN_LOAD_EXCEPTIONS:
         return fallback, False, None
-    if not isinstance(loaded_plan, dict):
-        loaded_plan = {}
     loaded_plan.setdefault("queue_order", [])
     loaded_plan.setdefault("clusters", {})
     loaded_plan.setdefault("skipped", {})

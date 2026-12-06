@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -132,9 +133,7 @@ def _resolve_zone_target(filepath: str) -> tuple[Path, str]:
 
 def _open_issue_count(state, key: str, resolved: Path) -> int:
     """Count the open issues a zone override touches (read-only)."""
-    issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
+    issues: Mapping[str, object] = work_items_of(state)
     targets = {key, str(resolved)}
     return sum(
         1

@@ -62,7 +62,7 @@ def find_lowest_dimension(
 
 def open_review_issue_counts(state: dict) -> dict[str, int]:
     """Count open review issues grouped by subjective dimension key."""
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(issues, dict):
         return {}
 

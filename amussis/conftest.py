@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Protocol, cast
 
 import pytest
 
@@ -19,12 +20,27 @@ from amussis.base.discovery.source import clear_source_file_cache_for_tests
 # wheel) rather than failing collection with ModuleNotFoundError. A missing
 # *helper* inside a present ``amussis.tests`` still raises: that is a broken
 # checkout, not an installed wheel.
+class _HermeticStateModule(Protocol):
+    """Subset of the test-only hermetic state module used by this conftest."""
+
+    def activate_session_sandbox(self, root: Path) -> Path: ...
+    def activate_state_sandbox(self, sandbox: Path) -> Path: ...
+    def deactivate_session_sandbox(self) -> None: ...
+    def deactivate_state_sandbox(self) -> None: ...
+    def install_state_write_guard(self) -> None: ...
+    def set_guard_active(
+        self, active: bool, *, test_id: str | None = None
+    ) -> None: ...
+
+
+_hermetic_state: _HermeticStateModule | None = None
 try:
-    from amussis.tests import _hermetic_state
+    from amussis.tests import _hermetic_state as _hermetic_state_module
 except ModuleNotFoundError as exc:
     if exc.name != "amussis.tests":
         raise
-    _hermetic_state = None
+else:
+    _hermetic_state = cast(_HermeticStateModule, _hermetic_state_module)
 
 # Every ``AMUSSIS_*`` variable production code reads, enumerated from the
 # package itself.  Test-only overrides such as ``AMUSSIS_TEST_*`` are

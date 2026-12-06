@@ -120,7 +120,7 @@ def cmd_plan_note(args: argparse.Namespace) -> None:
                 "No matching issues found for pattern(s): "
                 + ", ".join(patterns) + ". Nothing was annotated.",
             )
-        work_items = state_map.get("work_items")
+        work_items: object = state_map.get("work_items")
         if not isinstance(work_items, dict):
             work_items = state_map.get("issues")
         if not isinstance(work_items, dict):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+from typing import cast
 
 from amussis.base.output.terminal import colorize
 from amussis.languages.framework import (
@@ -59,12 +60,13 @@ def cmd_langs(args: argparse.Namespace) -> None:
     load_all()
 
     configs: list[tuple[str, LangConfig]] = []
-    for name, obj in sorted(registry_state.all_items()):
+    for name, registered in sorted(registry_state.all_items()):
+        obj: object = registered
         if isinstance(obj, LangConfig):
             configs.append((name, obj))
         else:
             try:
-                cfg = make_lang_config(name, obj)
+                cfg = make_lang_config(name, cast(type, obj))
                 configs.append((name, cfg))
             except (TypeError, ValueError, KeyError, AttributeError) as exc:
                 logger.debug("Skipping unresolvable lang config %s: %s", name, exc)

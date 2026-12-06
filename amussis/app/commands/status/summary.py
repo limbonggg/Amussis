@@ -149,7 +149,7 @@ def print_scan_completeness(state: dict) -> None:
 
 def print_open_scope_breakdown(state: dict) -> None:
     """Print open counts with explicit in-scope/out-of-scope semantics."""
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(issues, dict):
         return
 

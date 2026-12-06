@@ -757,7 +757,7 @@ def repair_state_document(state: StateModel | dict[str, Any]) -> RepairReport:
         return report
 
     for key in list(items):
-        issue = items[key]
+        issue: object = items[key]
         if not isinstance(issue, dict):
             report.dropped[str(key)] = ["not an object"]
             items.pop(key, None)

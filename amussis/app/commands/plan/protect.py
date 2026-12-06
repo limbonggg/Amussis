@@ -111,7 +111,7 @@ def _salvage(plan: PlanModel) -> tuple[list[str], int]:
     drop the readable half on the floor — so it keeps every usable entry and
     reports how many it could not represent.
     """
-    meta = plan.get("epic_triage_meta")
+    meta: object = plan.get("epic_triage_meta")
     if not isinstance(meta, Mapping):
         return [], 0
     raw = meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY)
@@ -133,7 +133,7 @@ def _stored_form_is_stale(plan: PlanModel, ids: frozenset[str]) -> bool:
     """
     if EPIC_TRIAGE_META_CORRUPT_KEY in plan:
         return True
-    meta = plan.get("epic_triage_meta")
+    meta: object = plan.get("epic_triage_meta")
     if not isinstance(meta, Mapping):
         return False
     raw = meta.get(PROTECTED_REVIEW_ISSUE_IDS_KEY)
@@ -180,7 +180,7 @@ def _protection_meta(plan: PlanModel) -> EpicTriageMeta:
     replaced by the loader, which recorded that fact as the top-level marker
     this write is about to clear.
     """
-    meta = plan.get("epic_triage_meta")
+    meta: object = plan.get("epic_triage_meta")
     if isinstance(meta, dict):
         return cast(EpicTriageMeta, meta)
     created: EpicTriageMeta = {}

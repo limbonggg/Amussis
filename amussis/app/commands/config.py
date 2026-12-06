@@ -356,8 +356,6 @@ def _matching_open_issue_count(state: StateModel, pattern: str) -> int:
     hides it.
     """
     issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
     return sum(
         1
         for issue in issues.values()

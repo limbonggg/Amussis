@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 BLOCKS = "▁▂▃▄▅▆▇█"
@@ -72,7 +73,7 @@ def format_sparkline(scores: list[float], width: int = 20) -> str:
     return "".join(chars)
 
 
-def extract_strict_trend(events: list[dict[str, Any]]) -> list[float]:
+def extract_strict_trend(events: Iterable[object]) -> list[float]:
     """Extract valid strict-score checkpoints from progression events."""
     trend: list[float] = []
     for event in events:

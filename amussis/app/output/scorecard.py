@@ -185,8 +185,6 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
 def _scorecard_ignore_warning(state: dict) -> str | None:
     """Return an ignore-suppression warning line for scorecard context."""
     info = coerce_mapping(state.get("ignore_integrity")) if isinstance(state, dict) else {}
-    if not isinstance(info, dict):
-        return None
     ignored = int(info.get("ignored", 0) or 0)
     if ignored <= 0:
         return None

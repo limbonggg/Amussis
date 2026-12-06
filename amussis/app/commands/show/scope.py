@@ -229,7 +229,7 @@ def _matching_issue_ids_for_scope(
     scope: str | None,
 ) -> set[str]:
     """Return persisted IDs matching a show scope, bypassing queue thresholds."""
-    issue_map = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issue_map: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issue_map, dict):
         return set()
     if not scope:

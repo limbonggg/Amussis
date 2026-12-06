@@ -55,7 +55,8 @@ def _step_ref_sets(
         return None, None
     resolved_refs = set(resolved_ids)
     open_refs: set[str] = set()
-    for issue_id, issue in (work_items_of(state)).items():
+    for issue_id, raw_issue in (work_items_of(state)).items():
+        issue: object = raw_issue
         if not isinstance(issue, dict):
             continue
         refs = {issue_id}
@@ -258,7 +259,7 @@ def _cluster_has_open_member(
     cluster = (coerce_mapping(plan.get("clusters"))).get(cluster_name)
     if not isinstance(cluster, dict):
         return False
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issues, dict):
         return False
     return any(

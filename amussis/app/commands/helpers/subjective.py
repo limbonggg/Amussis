@@ -497,7 +497,7 @@ def build_subjective_followup(
 
 
 def _subjective_coverage_global(state: dict) -> int:
-    all_issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    all_issues: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(all_issues, dict):
         all_issues = {}
     coverage_global, _reason_counts, _holistic_reasons = (

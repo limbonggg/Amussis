@@ -150,7 +150,7 @@ def augment_with_stale_wontfix_issues(
     decay_scans: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Append re-triage issues for stale or worsening wontfix debt."""
-    existing = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    existing: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(existing, dict):
         return issues, 0
 
