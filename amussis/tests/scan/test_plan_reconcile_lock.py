@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
+import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.engine._plan.persistence import plan_lock, save_plan
 from amussis.engine._plan.schema import empty_plan
@@ -36,7 +37,7 @@ def test_reconcile_cannot_run_while_another_holder_has_the_plan_lock(
     """The reconcile must contend for the real lock, not race past it."""
     plan_path = tmp_path / "plan.json"
     save_plan(empty_plan(), plan_path)
-    monkeypatch.setattr(reconcile_mod, "_PLAN_LOCK_TIMEOUT", 0.2)
+    monkeypatch.setattr(post_scan_mod, "_PLAN_LOCK_TIMEOUT", 0.2)
     monkeypatch.setattr(
         "amussis.engine._state.progression_io.progression_path",
         lambda: tmp_path / "progression.jsonl",
@@ -65,11 +66,20 @@ def test_the_plan_lock_wraps_the_whole_read_modify_write(
         finally:
             events.append(("lock_exit", path))
 
-    def _fake_body(runtime, *, plan_path, persist_state) -> None:
+    def _fake_body(
+        *,
+        plan_path,
+        state,
+        state_path,
+        config,
+        force_rescan,
+        persist_state,
+        sync_cycle_meta,
+    ) -> None:
         events.append(("body", plan_path))
 
-    monkeypatch.setattr(reconcile_mod, "plan_lock", _fake_plan_lock)
-    monkeypatch.setattr(reconcile_mod, "_reconcile_plan_post_scan_locked", _fake_body)
+    monkeypatch.setattr(post_scan_mod, "plan_lock", _fake_plan_lock)
+    monkeypatch.setattr(post_scan_mod, "_reconcile_plan_post_scan_locked", _fake_body)
 
     reconcile_mod.reconcile_plan_post_scan(_runtime(tmp_path))
 
@@ -85,8 +95,8 @@ def test_the_lock_path_follows_the_state_file(tmp_path: Path) -> None:
     """A scan of another tree must lock *that* tree's plan, not the default."""
     nested = tmp_path / "repo" / ".amussis"
     expected = nested / "plan.json"
-    assert reconcile_mod._plan_path_for_runtime(_runtime(nested)) == expected
-    assert reconcile_mod._plan_path_for_runtime(SimpleNamespace(state_path=None)) is None
+    assert post_scan_mod.plan_path_for_state_path(_runtime(nested).state_path) == expected
+    assert post_scan_mod.plan_path_for_state_path(None) is None
 
 
 def test_an_unopenable_plan_lock_fails_the_reconcile_with_the_lock_path(

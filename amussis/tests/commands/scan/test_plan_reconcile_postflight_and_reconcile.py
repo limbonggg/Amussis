@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
+import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.progression import load_progression
@@ -223,8 +224,8 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -240,8 +241,8 @@ class TestReconcilePlanPostScan:
         state = _make_state()
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
         assert len(saved) == 1
@@ -249,7 +250,7 @@ class TestReconcilePlanPostScan:
 
     def test_swallows_load_plan_exception(self, monkeypatch):
         monkeypatch.setattr(
-            reconcile_mod, "load_plan",
+            post_scan_mod, "load_plan",
             lambda _path=None: (_ for _ in ()).throw(OSError("boom")),
         )
         reconcile_mod.reconcile_plan_post_scan(_runtime())
@@ -262,8 +263,8 @@ class TestReconcilePlanPostScan:
             "issue-1": _make_issue(status="resolved"),
         })
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan",
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan",
                             lambda p, _path=None: (_ for _ in ()).throw(OSError("disk full")))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
@@ -282,9 +283,9 @@ class TestReconcilePlanPostScan:
         }
         state = _make_state(issues={"issue-1": _make_issue(status="open")})
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            reconcile_mod, "save_plan",
+            post_scan_mod, "save_plan",
             lambda p, _path=None: (_ for _ in ()).throw(OSError("disk full")),
         )
 
@@ -308,8 +309,8 @@ class TestReconcilePlanPostScan:
         }
         state = _make_state(issues={"issue-1": _make_issue(status="open")})
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: None)
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: None)
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -323,8 +324,8 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -351,8 +352,8 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
 
@@ -389,8 +390,8 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
 
@@ -423,8 +424,8 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
 
@@ -483,8 +484,8 @@ class TestReconcilePlanPostScan:
         }
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state, force_rescan=True))
 
@@ -506,8 +507,8 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -528,8 +529,8 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={})
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -549,8 +550,8 @@ class TestReconcilePlanPostScan:
         )
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -572,8 +573,8 @@ class TestReconcilePlanPostScan:
         def mock_save(p, path=None):
             saved_paths.append(path)
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", mock_load)
-        monkeypatch.setattr(reconcile_mod, "save_plan", mock_save)
+        monkeypatch.setattr(post_scan_mod, "load_plan", mock_load)
+        monkeypatch.setattr(post_scan_mod, "save_plan", mock_save)
 
         state_dir = tmp_path / ".amussis"
         rt = SimpleNamespace(
@@ -596,8 +597,8 @@ class TestReconcilePlanPostScan:
             loaded_paths.append(path)
             return plan
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", mock_load)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: None)
+        monkeypatch.setattr(post_scan_mod, "load_plan", mock_load)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: None)
 
         rt = SimpleNamespace(state=state, state_path=None, config={})
         reconcile_mod.reconcile_plan_post_scan(rt)
@@ -610,8 +611,8 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={})
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -633,8 +634,8 @@ class TestReconcilePlanPostScan:
         })
 
         saved: list[dict] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -657,13 +658,13 @@ class TestReconcilePlanPostScan:
         state = _make_state(issues={"issue-1": _make_issue(status="resolved")})
 
         warnings: list[str] = []
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            reconcile_mod,
+            post_scan_mod,
             "save_plan",
             lambda p, _path=None: (_ for _ in ()).throw(TypeError("not serialisable")),
         )
-        monkeypatch.setattr(reconcile_mod, "emit_warning", warnings.append)
+        monkeypatch.setattr(post_scan_mod, "emit_warning", warnings.append)
 
         reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
 
@@ -682,9 +683,9 @@ class TestReconcilePlanPostScan:
         plan = empty_plan()
         state = _make_state()
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
         monkeypatch.setattr(
-            reconcile_mod,
+            post_scan_mod,
             "save_plan",
             lambda p, _path=None: (_ for _ in ()).throw(ValueError("invalid plan")),
         )
@@ -692,7 +693,7 @@ class TestReconcilePlanPostScan:
             reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: True
         )
         monkeypatch.setattr(
-            reconcile_mod, "_sync_post_scan_without_policy", lambda **_k: (False, 0)
+            post_scan_mod, "apply_plan_reconciliation", lambda **_k: (False, 0)
         )
         monkeypatch.setattr(
             reconcile_mod,
@@ -700,7 +701,7 @@ class TestReconcilePlanPostScan:
             lambda *_a, **_k: True,
         )
         monkeypatch.setattr(
-            reconcile_mod,
+            post_scan_mod,
             "reconcile_plan",
             lambda *_a, **_k: reconcile_mod.ReconcileResult(),
         )
@@ -711,7 +712,7 @@ class TestReconcilePlanPostScan:
                 AssertionError("display must be gated on the save")
             ),
         )
-        monkeypatch.setattr(reconcile_mod, "emit_warning", lambda *_a, **_k: None)
+        monkeypatch.setattr(post_scan_mod, "emit_warning", lambda *_a, **_k: None)
         monkeypatch.setattr(
             "amussis.engine._state.progression_io.progression_path",
             lambda: progression_file,
@@ -729,13 +730,13 @@ class TestReconcilePlanPostScan:
         plan = empty_plan()
         state = _make_state(scan_count=7)
 
-        monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-        monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: None)
+        monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+        monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: None)
         monkeypatch.setattr(
             reconcile_mod, "_sync_plan_start_scores_and_log", lambda *_a, **_k: False
         )
         monkeypatch.setattr(
-            reconcile_mod, "_sync_post_scan_without_policy", lambda **_k: (False, 0)
+            post_scan_mod, "apply_plan_reconciliation", lambda **_k: (False, 0)
         )
         monkeypatch.setattr(
             "amussis.app.commands.helpers.queue_progress.plan_aware_queue_breakdown",

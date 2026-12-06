@@ -31,9 +31,9 @@ import re
 from pathlib import Path
 
 from amussis.app.commands.helpers.by_language import detect_present_languages
-from amussis.app.commands.scan.plan_reconcile import _collect_known_issue_ids
-from amussis.app.commands.scan.plan_reconcile_progression import (
-    _apply_plan_reconciliation,
+from amussis.engine.plan_ops import (
+    apply_plan_reconciliation,
+    collect_known_issue_ids,
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
@@ -173,8 +173,8 @@ def _supersede_swept_plan(state_path: Path, state: StateModel) -> None:
     try:
         with plan_lock(plan_path, timeout=_PLAN_LOCK_TIMEOUT):
             plan = load_plan(plan_path)
-            known_ids, has_unreadable = _collect_known_issue_ids(state_path, state)
-            changed, _resurfaced = _apply_plan_reconciliation(
+            known_ids, has_unreadable = collect_known_issue_ids(state_path, state)
+            changed, _resurfaced = apply_plan_reconciliation(
                 plan,
                 state,
                 known_ids=known_ids,

@@ -8,7 +8,7 @@ import pytest
 
 import amussis.app.commands.plan.override.resolve_cmd as override_mod
 import amussis.app.commands.plan.override.resolve_workflow as override_workflow_mod
-from amussis.app.commands.plan.override.resolve_helpers import blocked_triage_stages as _blocked_triage_stages
+from amussis.engine.plan_ops import blocked_triage_stages as _blocked_triage_stages
 from amussis.base.exception_sets import CommandError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS

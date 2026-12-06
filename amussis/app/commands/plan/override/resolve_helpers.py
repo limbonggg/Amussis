@@ -2,29 +2,18 @@
 
 from __future__ import annotations
 
-import fnmatch
 import sys
 
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.resolve.apply import refuse_zero_match_resolution
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_mapping
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.base.output.terminal import colorize
-from amussis.engine.plan_state import (
-    STRATEGY_PREFIX,
-    is_synthetic_id,
-)
 from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
-    TRIAGE_IDS,
-    TRIAGE_STAGE_IDS,
-    TRIAGE_STAGE_NAMES,
-    TRIAGE_STAGE_PREREQUISITES,
     ProtectedIdsCorrupt,
-    confirmed_triage_stage_names,
     protection_refusal_detail,
-    recorded_unconfirmed_triage_stage_names,
     require_protected_review_issue_ids,
 )
 
@@ -118,62 +107,8 @@ def preflight_real_patterns(
     refuse_zero_match_resolution(state, patterns, plan=plan)
 
 
-def split_synthetic_patterns(
-    patterns: list[str], *, state: dict | None = None
-) -> tuple[list[str], list[str]]:
-    """Keep persisted strategy work on the ordinary attested resolution path."""
-    work_items = (work_items_of(state) or coerce_mapping(state.get("issues"))) if state else {}
-    persisted_strategy = {
-        pattern
-        for pattern in patterns
-        if state is not None
-        and pattern.startswith(STRATEGY_PREFIX)
-        and any(
-            issue_id.startswith(pattern) or fnmatch.fnmatch(issue_id, pattern)
-            for issue_id in work_items
-        )
-    }
-    synthetic = [
-        pattern
-        for pattern in patterns
-        if is_synthetic_id(pattern) and pattern not in persisted_strategy
-    ]
-    remaining = [pattern for pattern in patterns if pattern not in synthetic]
-    return synthetic, remaining
-
-
-def blocked_triage_stages(plan: dict) -> dict[str, list[str]]:
-    """Return triage stages that are blocked by unmet dependencies."""
-    order_set = set(coerce_sequence(plan.get("queue_order")))
-    present_names = {
-        name
-        for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
-        if stage_id in (order_set & TRIAGE_IDS)
-    }
-    present_names.update(recorded_unconfirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta"))))
-    if not present_names:
-        return {}
-
-    confirmed = confirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta")))
-
-    blocked: dict[str, list[str]] = {}
-    for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True):
-        if name not in present_names or name in confirmed:
-            continue
-        unmet = [
-            prerequisite.stage_name
-            for prerequisite in TRIAGE_STAGE_PREREQUISITES.get(name, ())
-            if prerequisite.stage_name in present_names and prerequisite.stage_name not in confirmed
-        ]
-        if unmet:
-            blocked[stage_id] = [f"triage::{unmet[-1]}"]
-    return blocked
-
-
 __all__ = [
-    "blocked_triage_stages",
     "check_cluster_guard",
     "preflight_real_patterns",
     "refuse_protected_resolution",
-    "split_synthetic_patterns",
 ]

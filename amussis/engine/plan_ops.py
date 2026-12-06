@@ -75,6 +75,15 @@ if TYPE_CHECKING:
         live_planned_queue_empty,
         reconcile_plan,
     )
+    from amussis.engine._plan.sync.post_scan import (
+        PostScanOutcome,
+        apply_plan_reconciliation,
+        collect_known_issue_ids,
+        plan_has_user_content,
+        plan_path_for_state_path,
+        reconcile_plan_post_scan,
+        reset_cycle_for_force_rescan,
+    )
     from amussis.engine._plan.sync.review_import import (
         ReviewImportSyncResult,
         sync_plan_after_review_import,
@@ -88,6 +97,19 @@ if TYPE_CHECKING:
         import_scores_meta_matches,
         pending_import_scores_meta,
         sync_import_scores_needed,
+    )
+    from amussis.engine._plan.workflow_resolution import (
+        WORKFLOW_GATE_IDS,
+        blocked_triage_stages,
+        ensure_triage_queue,
+        expand_synthetic_patterns,
+        finalize_workflow_resolution,
+        missing_triage_stages,
+        required_triage_stages,
+        resolvable_synthetic_ids,
+        scan_gate_status,
+        split_synthetic_patterns,
+        triage_gate_stage_order,
     )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
@@ -140,6 +162,78 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "add_promoted_ids": (
         "amussis.engine._plan.promoted_ids",
         "add_promoted_ids",
+    ),
+    "WORKFLOW_GATE_IDS": (
+        "amussis.engine._plan.workflow_resolution",
+        "WORKFLOW_GATE_IDS",
+    ),
+    "blocked_triage_stages": (
+        "amussis.engine._plan.workflow_resolution",
+        "blocked_triage_stages",
+    ),
+    "ensure_triage_queue": (
+        "amussis.engine._plan.workflow_resolution",
+        "ensure_triage_queue",
+    ),
+    "expand_synthetic_patterns": (
+        "amussis.engine._plan.workflow_resolution",
+        "expand_synthetic_patterns",
+    ),
+    "finalize_workflow_resolution": (
+        "amussis.engine._plan.workflow_resolution",
+        "finalize_workflow_resolution",
+    ),
+    "missing_triage_stages": (
+        "amussis.engine._plan.workflow_resolution",
+        "missing_triage_stages",
+    ),
+    "required_triage_stages": (
+        "amussis.engine._plan.workflow_resolution",
+        "required_triage_stages",
+    ),
+    "resolvable_synthetic_ids": (
+        "amussis.engine._plan.workflow_resolution",
+        "resolvable_synthetic_ids",
+    ),
+    "scan_gate_status": (
+        "amussis.engine._plan.workflow_resolution",
+        "scan_gate_status",
+    ),
+    "split_synthetic_patterns": (
+        "amussis.engine._plan.workflow_resolution",
+        "split_synthetic_patterns",
+    ),
+    "triage_gate_stage_order": (
+        "amussis.engine._plan.workflow_resolution",
+        "triage_gate_stage_order",
+    ),
+    "PostScanOutcome": (
+        "amussis.engine._plan.sync.post_scan",
+        "PostScanOutcome",
+    ),
+    "apply_plan_reconciliation": (
+        "amussis.engine._plan.sync.post_scan",
+        "apply_plan_reconciliation",
+    ),
+    "collect_known_issue_ids": (
+        "amussis.engine._plan.sync.post_scan",
+        "collect_known_issue_ids",
+    ),
+    "plan_has_user_content": (
+        "amussis.engine._plan.sync.post_scan",
+        "plan_has_user_content",
+    ),
+    "plan_path_for_state_path": (
+        "amussis.engine._plan.sync.post_scan",
+        "plan_path_for_state_path",
+    ),
+    "reconcile_plan_post_scan": (
+        "amussis.engine._plan.sync.post_scan",
+        "reconcile_plan_post_scan",
+    ),
+    "reset_cycle_for_force_rescan": (
+        "amussis.engine._plan.sync.post_scan",
+        "reset_cycle_for_force_rescan",
     ),
 }
 
@@ -234,4 +328,22 @@ __all__ = [
     "sync_import_scores_needed",
     "sync_plan_after_review_import",
     "unskip_items",
+    "WORKFLOW_GATE_IDS",
+    "blocked_triage_stages",
+    "ensure_triage_queue",
+    "expand_synthetic_patterns",
+    "finalize_workflow_resolution",
+    "missing_triage_stages",
+    "required_triage_stages",
+    "resolvable_synthetic_ids",
+    "scan_gate_status",
+    "split_synthetic_patterns",
+    "triage_gate_stage_order",
+    "PostScanOutcome",
+    "apply_plan_reconciliation",
+    "collect_known_issue_ids",
+    "plan_has_user_content",
+    "plan_path_for_state_path",
+    "reconcile_plan_post_scan",
+    "reset_cycle_for_force_rescan",
 ]

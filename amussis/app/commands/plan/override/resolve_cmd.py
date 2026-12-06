@@ -23,10 +23,11 @@ from amussis.engine.plan_state import STRATEGY_PREFIX
 from amussis.engine._work_queue.core import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
 
+from amussis.engine.plan_ops import split_synthetic_patterns
+
 from .resolve_helpers import (
     check_cluster_guard,
     refuse_protected_resolution,
-    split_synthetic_patterns,
 )
 
 from .resolve_workflow import resolve_workflow_patterns

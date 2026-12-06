@@ -1,0 +1,250 @@
+"""Single owner of workflow-resolution plan policy.
+
+The app layer keeps argparse, printing, and save orchestration; these helpers
+own the plan mutations and gate decisions behind ``plan resolve``.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+
+from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.exception_sets import UsageError
+from amussis.engine._plan.cluster_membership import cluster_issue_ids
+from amussis.engine._plan.constants import (
+    STRATEGY_PREFIX,
+    TRIAGE_IDS,
+    TRIAGE_PREFIX,
+    TRIAGE_STAGE_IDS,
+    TRIAGE_STAGE_NAMES,
+    WORKFLOW_CREATE_PLAN_ID,
+    WORKFLOW_SCORE_CHECKPOINT_ID,
+    confirmed_triage_stage_names,
+    is_synthetic_id,
+    recorded_unconfirmed_triage_stage_names,
+)
+from amussis.engine._plan.operations.lifecycle import purge_ids
+from amussis.engine._plan.operations.meta import append_log_entry
+from amussis.engine._plan.schema import PlanModel
+from amussis.engine._plan.step_completion import auto_complete_steps
+from amussis.engine._plan.triage.lifecycle import (
+    has_triage_in_queue,
+    inject_triage_stages,
+)
+from amussis.engine._plan.triage.playbook import TRIAGE_STAGE_PREREQUISITES
+from amussis.engine._plan.state_surface import work_items_of
+
+WORKFLOW_GATE_IDS = frozenset({WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_CREATE_PLAN_ID})
+
+
+def resolvable_synthetic_ids(plan: PlanModel) -> set[str]:
+    """Return the synthetic ids the plan still treats as live work.
+
+    Membership mirrors the places ``purge_ids`` can actually remove an id —
+    ``queue_order``, ``skipped``, ``promoted_ids``, and cluster
+    ``issue_ids`` — plus triage stages recorded unconfirmed in
+    ``epic_triage_meta`` (``blocked_triage_stages`` unions the same set). A
+    synthetic-prefixed id outside this set is not plan-known, so printing
+    ``Resolved:`` for it would report success for work that never existed.
+    """
+    resolvable = set(coerce_sequence(plan.get("queue_order")))
+    resolvable.update(coerce_mapping(plan.get("skipped")))
+    resolvable.update(coerce_sequence(plan.get("promoted_ids")))
+    for cluster in coerce_mapping(plan.get("clusters")).values():
+        resolvable.update(cluster_issue_ids(coerce_mapping(cluster)))
+    resolvable.update(
+        f"{TRIAGE_PREFIX}{name}"
+        for name in recorded_unconfirmed_triage_stage_names(
+            coerce_mapping(plan.get("epic_triage_meta"))
+        )
+    )
+    return resolvable
+
+
+def expand_synthetic_patterns(
+    synthetic_ids: list[str], resolvable: set[str]
+) -> list[str]:
+    """Expand glob synthetic patterns against the plan's resolvable ids.
+
+    ``plan resolve`` advertises glob matching, and ``plan skip`` resolves the
+    same ``subjective::*`` shape through ``resolve_ids_from_patterns``; the
+    synthetic path must not treat the pattern as a literal id and refuse it
+    as unknown. A pattern carrying glob metacharacters (``*``, ``?``, ``[``)
+    expands via :mod:`fnmatch` against ``resolvable``; a pattern that matches
+    nothing is bad input, named in the refusal. A literal id keeps the exact
+    membership check. Expanded ids replace their pattern, deduplicated with
+    first-seen order preserved, and are what downstream gate/purge/log calls
+    consume.
+    """
+    expanded: list[str] = []
+    seen: set[str] = set()
+    unmatched: list[str] = []
+
+    def _add(issue_id: str) -> None:
+        if issue_id not in seen:
+            seen.add(issue_id)
+            expanded.append(issue_id)
+
+    for synthetic_id in synthetic_ids:
+        if any(meta in synthetic_id for meta in "*?["):
+            matches = sorted(
+                issue_id
+                for issue_id in resolvable
+                if fnmatch.fnmatch(issue_id, synthetic_id)
+            )
+            if not matches:
+                unmatched.append(synthetic_id)
+                continue
+            for issue_id in matches:
+                _add(issue_id)
+        elif synthetic_id in resolvable:
+            _add(synthetic_id)
+        else:
+            unmatched.append(synthetic_id)
+    if unmatched:
+        raise UsageError(
+            f"Unknown synthetic id(s) or unmatched pattern(s): "
+            f"{', '.join(unmatched)} — not in the plan queue, skipped items, "
+            "promoted ids, cluster membership, or recorded unconfirmed "
+            "triage stages."
+        )
+    return expanded
+
+
+def finalize_workflow_resolution(
+    plan: PlanModel, synthetic_ids: list[str], note: str | None
+) -> list[str]:
+    """Purge resolved synthetic ids and log the resolution.
+
+    Returns the auto-completed step messages; the caller prints them and saves
+    the plan after this returns.
+    """
+    purge_ids(plan, synthetic_ids)
+    step_messages = auto_complete_steps(plan)
+    append_log_entry(plan, "done", issue_ids=synthetic_ids, actor="user", note=note)
+    return step_messages
+
+
+def required_triage_stages() -> set[str]:
+    """Stages that must be confirmed before workflow items may resolve."""
+    return {name for name in TRIAGE_STAGE_NAMES if name != "sense-check"}
+
+
+def triage_gate_stage_order() -> list[str]:
+    """Stages scanned first when picking the next coaching target.
+
+    ``strategize`` is excluded because the gate starts coaching at ``observe``;
+    ``sense-check`` is confirmed inside the stage flow, not at the gate.
+    """
+    return [
+        name
+        for name in TRIAGE_STAGE_NAMES
+        if name not in {"strategize", "sense-check"}
+    ]
+
+
+def missing_triage_stages(plan: PlanModel) -> set[str]:
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    if meta.get("last_completed_at"):
+        return set()
+    return required_triage_stages() - confirmed_triage_stage_names(meta)
+
+
+def ensure_triage_queue(plan: PlanModel) -> bool:
+    """Inject the canonical triage queue when it is absent.
+
+    Returns True when stages were injected; the caller owns the save.
+    """
+    if has_triage_in_queue(plan):
+        return False
+    inject_triage_stages(plan)
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
+    plan["epic_triage_meta"] = meta
+    return True
+
+
+def scan_gate_status(
+    plan: PlanModel, current_scan_count: int
+) -> tuple[bool, int, int] | None:
+    """Return ``(scan_ran, start_count, current_count)`` or None without a cycle."""
+    scan_count_at_start = plan.get("scan_count_at_plan_start")
+    if scan_count_at_start is None:
+        return None
+    start = int(scan_count_at_start)
+    current = int(current_scan_count)
+    return current > start, start, current
+
+
+def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
+    """Return triage stages that are blocked by unmet dependencies."""
+    order_set = set(coerce_sequence(plan.get("queue_order")))
+    present_names = {
+        name
+        for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True)
+        if stage_id in (order_set & TRIAGE_IDS)
+    }
+    present_names.update(
+        recorded_unconfirmed_triage_stage_names(
+            coerce_mapping(plan.get("epic_triage_meta"))
+        )
+    )
+    if not present_names:
+        return {}
+
+    confirmed = confirmed_triage_stage_names(coerce_mapping(plan.get("epic_triage_meta")))
+
+    blocked: dict[str, list[str]] = {}
+    for stage_id, name in zip(TRIAGE_STAGE_IDS, TRIAGE_STAGE_NAMES, strict=True):
+        if name not in present_names or name in confirmed:
+            continue
+        unmet = [
+            prerequisite.stage_name
+            for prerequisite in TRIAGE_STAGE_PREREQUISITES.get(name, ())
+            if prerequisite.stage_name in present_names
+            and prerequisite.stage_name not in confirmed
+        ]
+        if unmet:
+            blocked[stage_id] = [f"triage::{unmet[-1]}"]
+    return blocked
+
+
+def split_synthetic_patterns(
+    patterns: list[str], *, state: dict | None = None
+) -> tuple[list[str], list[str]]:
+    """Keep persisted strategy work on the ordinary attested resolution path."""
+    work_items = (
+        (work_items_of(state) or coerce_mapping(state.get("issues"))) if state else {}
+    )
+    persisted_strategy = {
+        pattern
+        for pattern in patterns
+        if state is not None
+        and pattern.startswith(STRATEGY_PREFIX)
+        and any(
+            issue_id.startswith(pattern) or fnmatch.fnmatch(issue_id, pattern)
+            for issue_id in work_items
+        )
+    }
+    synthetic = [
+        pattern
+        for pattern in patterns
+        if is_synthetic_id(pattern) and pattern not in persisted_strategy
+    ]
+    remaining = [pattern for pattern in patterns if pattern not in synthetic]
+    return synthetic, remaining
+
+
+__all__ = [
+    "WORKFLOW_GATE_IDS",
+    "blocked_triage_stages",
+    "ensure_triage_queue",
+    "expand_synthetic_patterns",
+    "finalize_workflow_resolution",
+    "missing_triage_stages",
+    "required_triage_stages",
+    "resolvable_synthetic_ids",
+    "scan_gate_status",
+    "split_synthetic_patterns",
+    "triage_gate_stage_order",
+]

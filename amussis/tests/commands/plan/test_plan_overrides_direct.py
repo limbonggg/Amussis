@@ -14,6 +14,9 @@ import amussis.app.commands.plan.override.misc as override_misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as override_resolve_cmd_mod
 import amussis.app.commands.plan.override.resolve_helpers as resolve_helpers_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.engine._plan.workflow_resolution as workflow_resolution_mod
+from amussis.engine.plan_ops import blocked_triage_stages, split_synthetic_patterns
+from amussis.engine.plan_state import WORKFLOW_SCORE_CHECKPOINT_ID
 import amussis.app.commands.plan.override.skip as override_skip_mod
 import amussis.app.commands.plan.reorder_handlers as reorder_handlers_mod
 import amussis.state as state_mod
@@ -24,6 +27,17 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
     UsageError,
 )
+
+
+@pytest.fixture(autouse=True)
+def _engine_log_uses_app_binding(monkeypatch):
+    """Engine policy logs through the app binding these tests monkeypatch."""
+    monkeypatch.setattr(
+        workflow_resolution_mod,
+        "append_log_entry",
+        lambda *_a, **_k: resolve_workflow_mod.append_log_entry(*_a, **_k),
+    )
+
 
 
 def test_override_io_snapshot_restore_and_plan_file_resolution(
@@ -58,7 +72,7 @@ def test_override_io_snapshot_restore_and_plan_file_resolution(
 def test_override_resolve_helpers_cover_synthetic_split_and_blocked_stages(
     capsys,
 ) -> None:
-    synthetic, remaining = resolve_helpers_mod.split_synthetic_patterns(
+    synthetic, remaining = split_synthetic_patterns(
         [
             "triage::reflect",
             "workflow::create-plan",
@@ -77,7 +91,7 @@ def test_override_resolve_helpers_cover_synthetic_split_and_blocked_stages(
         "queue_order": ["triage::observe", "triage::reflect", "triage::organize"],
         "epic_triage_meta": {"triage_stages": {}},
     }
-    blocked = resolve_helpers_mod.blocked_triage_stages(plan)
+    blocked = blocked_triage_stages(plan)
     assert blocked["triage::reflect"] == ["triage::observe"]
     assert blocked["triage::organize"] == ["triage::reflect"]
 
@@ -235,12 +249,12 @@ def test_override_resolve_cmd_handles_synthetic_only_resolution(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: ["step complete"],
     )
@@ -278,12 +292,12 @@ def test_cmd_plan_resolve_refuses_unknown_workflow_synthetic(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: ["step complete"],
     )
@@ -326,7 +340,7 @@ def test_resolve_workflow_patterns_refuses_every_unknown_synthetic_prefix(
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
@@ -365,7 +379,7 @@ def test_resolve_workflow_patterns_refuses_mixed_batch_atomically(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
@@ -409,12 +423,12 @@ def test_resolve_workflow_patterns_resolves_skipped_only_synthetic(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: [],
     )
@@ -459,12 +473,12 @@ def test_resolve_workflow_patterns_resolves_promoted_only_synthetic(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: [],
     )
@@ -506,12 +520,12 @@ def test_resolve_workflow_patterns_resolves_cluster_member_synthetic(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: [],
     )
@@ -551,7 +565,7 @@ def test_cmd_plan_resolve_refuses_mixed_real_and_synthetic_batch(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
@@ -606,12 +620,12 @@ def test_resolve_workflow_patterns_resolves_recorded_unconfirmed_triage_stage(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda _plan: [],
     )
@@ -656,12 +670,12 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda *_a, **_k: calls.append("purge"),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "auto_complete_steps",
         lambda *_a, **_k: calls.append("steps") or [],
     )
@@ -749,12 +763,12 @@ def test_resolve_workflow_patterns_expands_glob_synthetic_pattern(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod, "auto_complete_steps", lambda _plan: []
+        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -797,12 +811,12 @@ def test_cmd_plan_resolve_expands_synthetic_glob(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod, "auto_complete_steps", lambda _plan: []
+        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -843,7 +857,7 @@ def test_resolve_workflow_patterns_refuses_glob_matching_nothing(
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
@@ -881,7 +895,7 @@ def test_cmd_plan_resolve_glob_matching_nothing_refuses_on_stderr_only(
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
@@ -924,12 +938,12 @@ def test_resolve_workflow_patterns_glob_and_literal_dedupe_first_seen(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "purge_ids",
         lambda _plan, ids: calls.append(("purge", list(ids))),
     )
     monkeypatch.setattr(
-        resolve_workflow_mod, "auto_complete_steps", lambda _plan: []
+        workflow_resolution_mod, "auto_complete_steps", lambda _plan: []
     )
     monkeypatch.setattr(
         resolve_workflow_mod,
@@ -967,10 +981,10 @@ def test_resolve_workflow_patterns_triage_gate_blocks_and_logs(
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
     monkeypatch.setattr(
-        resolve_workflow_mod, "has_triage_in_queue", lambda _plan: False
+        workflow_resolution_mod, "has_triage_in_queue", lambda _plan: False
     )
     monkeypatch.setattr(
-        resolve_workflow_mod,
+        workflow_resolution_mod,
         "inject_triage_stages",
         lambda _plan: injected.append(True),
     )
@@ -1009,7 +1023,7 @@ def test_resolve_workflow_patterns_force_resolve_requires_long_note(
     }
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(resolve_workflow_mod, "has_triage_in_queue", lambda _plan: True)
+    monkeypatch.setattr(workflow_resolution_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
         resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
@@ -1034,7 +1048,7 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
     monkeypatch, capsys
 ) -> None:
     plan = {
-        "queue_order": [resolve_workflow_mod.WORKFLOW_SCORE_CHECKPOINT_ID],
+        "queue_order": [WORKFLOW_SCORE_CHECKPOINT_ID],
         "epic_triage_meta": {
             "triage_stages": {},
             "last_completed_at": "2026-03-09T00:00:00+00:00",
@@ -1064,7 +1078,7 @@ def test_resolve_workflow_patterns_scan_gate_blocks_without_new_scan(
     )
     outcome = resolve_workflow_mod.resolve_workflow_patterns(
         args,
-        synthetic_ids=[resolve_workflow_mod.WORKFLOW_SCORE_CHECKPOINT_ID],
+        synthetic_ids=[WORKFLOW_SCORE_CHECKPOINT_ID],
         real_patterns=[],
         note=None,
     )
@@ -1167,7 +1181,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
 
     monkeypatch.setattr(resolve_workflow_mod, "load_plan", lambda: current_plan)
     monkeypatch.setattr(resolve_workflow_mod, "blocked_triage_stages", lambda _plan: {})
-    monkeypatch.setattr(resolve_workflow_mod, "has_triage_in_queue", lambda _plan: True)
+    monkeypatch.setattr(workflow_resolution_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(resolve_workflow_mod, "save_plan", lambda *_a, **_k: None)
     monkeypatch.setattr(
         resolve_workflow_mod, "append_log_entry", lambda *_a, **_k: None
@@ -1227,7 +1241,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     out_short = capsys.readouterr().out
 
     current_plan = {
-        "queue_order": [resolve_workflow_mod.WORKFLOW_SCORE_CHECKPOINT_ID],
+        "queue_order": [WORKFLOW_SCORE_CHECKPOINT_ID],
         "epic_triage_meta": {
             "triage_stages": {},
             "last_completed_at": "2026-03-09T00:00:00+00:00",
@@ -1239,7 +1253,7 @@ def test_cmd_plan_resolve_workflow_gate_integration_paths(monkeypatch, capsys) -
     with pytest.raises(CommandError) as excinfo:
         override_resolve_cmd_mod.cmd_plan_resolve(
             argparse.Namespace(
-                patterns=[resolve_workflow_mod.WORKFLOW_SCORE_CHECKPOINT_ID],
+                patterns=[WORKFLOW_SCORE_CHECKPOINT_ID],
                 attest=None,
                 note=None,
                 confirm=False,

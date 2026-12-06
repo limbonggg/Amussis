@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.scan.plan_reconcile as plan_reconcile
+import amussis.engine._plan.sync.post_scan as post_scan_mod
 import amussis.app.commands.scan.workflow as workflow
 import amussis.app.commands.scan.workflow_reporting as workflow_reporting
 from amussis.app.commands.scan.reporting.summary import show_score_delta
@@ -14,7 +15,7 @@ from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._scoring.state_integration import recompute_stats
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 from amussis.languages.framework import make_lang_run
 from amussis.languages.python import PythonConfig
@@ -194,7 +195,7 @@ def test_plan_io_failure_keeps_scan_persistence_consistent(
     def fail(*args, **kwargs):
         raise OSError("synthetic plan I/O failure")
 
-    monkeypatch.setattr(plan_reconcile, operation, fail)
+    monkeypatch.setattr(post_scan_mod, operation, fail)
     run_merge(runtime, plan, skipped, active)
     expected = expected_scores(runtime.state)
     persisted = json.loads(runtime.state_path.read_text())
@@ -269,7 +270,7 @@ def test_stats_pipeline_runs_once_per_scan_transaction(
 
     calls: list[int] = []
     real_scoring = scoring.recompute_stats
-    real_reconcile = plan_reconcile.recompute_stats
+    real_reconcile = post_scan_mod.recompute_stats
 
     def count_scoring(*args, **kwargs):
         calls.append(1)
@@ -280,7 +281,7 @@ def test_stats_pipeline_runs_once_per_scan_transaction(
         return real_reconcile(*args, **kwargs)
 
     monkeypatch.setattr(scoring, "recompute_stats", count_scoring)
-    monkeypatch.setattr(plan_reconcile, "recompute_stats", count_reconcile)
+    monkeypatch.setattr(post_scan_mod, "recompute_stats", count_reconcile)
 
     run_merge(runtime, plan, skipped, active)
 
