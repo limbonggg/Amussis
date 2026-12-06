@@ -27,6 +27,7 @@ from amussis.languages._framework.base.types_shared import (
 )
 
 if TYPE_CHECKING:
+    from amussis.engine.contracts.issues import Issue
     from amussis.engine.contracts.zones import FileZoneMap, ZoneRule
 
 DepGraphBuilder = Callable[[Path], dict[str, dict[str, Any]]]
@@ -44,7 +45,11 @@ class DetectorPhase:
 
     Each phase runs one or more detectors and returns normalized issues.
     The `run` function handles both detection AND normalization (converting
-    raw detector output to issues with tiers/confidence).
+    raw detector output to issues with tiers/confidence): it returns
+    ``(issues, potentials)`` where ``issues`` are normalized ``Issue`` dicts,
+    never raw ``DetectorEntry`` rows. After the phase returns,
+    ``amussis/engine/planning/scan.py::_stamp_issue_context`` adds ``lang``
+    and ``zone`` and reads the detector id.
 
     `detector_ids` lists every registered detector id the phase can emit. It is
     additive and optional, so third-party phase constructors keep working; a
@@ -53,7 +58,7 @@ class DetectorPhase:
     """
 
     label: str
-    run: Callable[[Path, LangRuntimeContract], tuple[list[DetectorEntry], dict[str, int]]]
+    run: Callable[[Path, LangRuntimeContract], tuple[list[Issue], dict[str, int]]]
     slow: bool = False
     detector_ids: tuple[str, ...] = ()
 
