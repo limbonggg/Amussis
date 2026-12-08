@@ -91,6 +91,26 @@ def filter_issue_focus_to_scope(
     return scoped
 
 
+def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
+    """Return a copy of *batch* with out-of-scope ``evidence_files`` stripped.
+
+    ``evidence_files_truncated`` is deliberately left untouched: it records the
+    cap-time drop the collector's priority order already disclosed, not what
+    survives scope filtering. A list emptied by stripping stays ``[]`` (the
+    dimension truthfully has no in-scope evidence), and the collector
+    attribution is preserved.
+    """
+    scoped = dict(batch)
+    evidence = scoped.get("evidence_files")
+    if isinstance(evidence, list):
+        scoped["evidence_files"] = [
+            filepath
+            for filepath in evidence
+            if file_in_allowed_scope(filepath, allowed_files)
+        ]
+    return scoped
+
+
 def filter_batches_to_file_scope(
     batches: list[dict[str, Any]],
     *,
@@ -104,7 +124,7 @@ def filter_batches_to_file_scope(
     for raw_batch in batches:
         if not isinstance(raw_batch, dict):
             continue
-        batch = dict(raw_batch)
+        batch = filter_evidence_to_scope(raw_batch, allowed_files)
 
         concern_signals = batch.get("concern_signals", [])
         if isinstance(concern_signals, list):
@@ -133,5 +153,6 @@ __all__ = [
     "collect_allowed_review_files",
     "file_in_allowed_scope",
     "filter_batches_to_file_scope",
+    "filter_evidence_to_scope",
     "filter_issue_focus_to_scope",
 ]

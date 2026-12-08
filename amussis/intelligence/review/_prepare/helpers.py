@@ -20,14 +20,23 @@ def append_full_sweep_batch(
     *,
     batches: list[dict[str, Any]],
     dims: list[str],
+    scoped_file_count: int | None = None,
 ) -> None:
-    """Append an optional cross-cutting full-codebase batch."""
+    """Append an optional cross-cutting full-codebase batch.
+
+    The sweep deliberately carries no file list: enumerable evidence belongs to
+    the per-dimension batches. When *scoped_file_count* is provided the sweep
+    declares its scope instead, so a reader can tell "review everything that
+    survived scope filtering" apart from an unstated default.
+    """
     if not dims:
         return
-    batches.append(
-        {
-            "name": "Full Codebase Sweep",
-            "dimensions": list(dims),
-            "why": "thorough default: evaluate cross-cutting quality across all production files",
-        }
-    )
+    batch: dict[str, Any] = {
+        "name": "Full Codebase Sweep",
+        "dimensions": list(dims),
+        "why": "thorough default: evaluate cross-cutting quality across all production files",
+    }
+    if scoped_file_count is not None:
+        batch["evidence_scope"] = "all_scoped_files"
+        batch["scoped_file_count"] = scoped_file_count
+    batches.append(batch)

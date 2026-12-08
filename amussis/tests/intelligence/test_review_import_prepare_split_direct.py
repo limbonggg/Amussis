@@ -428,6 +428,7 @@ def test_holistic_batch_assembly_skips_concerns_for_inactive_dimension() -> None
         state={},
         dims=["high_level_elegance"],
         allowed_review_files={"src/a.py"},
+        scoped_file_count=1,
         include_full_sweep=False,
         max_files_per_batch=10,
         deps=deps,
@@ -440,6 +441,8 @@ def test_holistic_batch_assembly_skips_concerns_for_inactive_dimension() -> None
             "files_to_read": ["src/a.py"],
             "why": "seed",
             "concern_signals": [],
+            "evidence_files": [],
+            "evidence_collector": "package_org",
         }
     ]
 

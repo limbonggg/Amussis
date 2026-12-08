@@ -86,7 +86,10 @@ class ReviewImportPayload(TypedDict, total=False):
     dimension_notes: NotRequired[dict[str, Any]]
     dimension_judgment: NotRequired[dict[str, Any]]
     context_updates: NotRequired[dict[str, Any]]
+    dimension_coverage: NotRequired[dict[str, Any]]
+    runner_usage: NotRequired[dict[str, Any]]
     _assessment_policy: NotRequired[AssessmentImportPolicy]
+    _coverage_warnings: NotRequired[list[str]]
 
 
 class NormalizedReviewImportPayload(TypedDict):
@@ -100,7 +103,10 @@ class NormalizedReviewImportPayload(TypedDict):
     dimension_notes: dict[str, Any]
     dimension_judgment: dict[str, Any]
     context_updates: dict[str, Any]
+    dimension_coverage: dict[str, Any]
+    runner_usage: dict[str, Any]
     _assessment_policy: AssessmentImportPolicy
+    _coverage_warnings: list[str]
 
 
 __all__ = [

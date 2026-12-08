@@ -171,6 +171,7 @@ def prepare_holistic_review_payload(
         state=state,
         dims=dim_ctx.dims,
         allowed_review_files=allowed_review_files,
+        scoped_file_count=len(scoped_files),
         include_full_sweep=include_full_sweep,
         max_files_per_batch=options.max_files_per_batch,
         deps=deps.holistic_batch_deps,

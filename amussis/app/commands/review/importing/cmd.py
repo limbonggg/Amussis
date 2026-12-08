@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 from uuid import uuid4
 
+from amussis.app.commands.helpers.query import load_query_result
 from amussis.app.commands.scan.artifacts import (
     REVIEW_BADGE_REMEDIES,
     emit_scorecard_badge,
@@ -45,6 +47,10 @@ from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
+from amussis.intelligence.review.importing.coverage import (
+    expected_evidence_from_query,
+    persist_coverage_and_usage,
+)
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
 
@@ -63,6 +69,7 @@ from .flags import (
 from .output import (
     print_assessment_mode_banner,
     print_assessment_policy_notice,
+    print_coverage_warnings,
     print_import_load_errors,
 )
 from amussis.intelligence.review.importing.parse import (
@@ -110,6 +117,22 @@ def _resolve_import_payload(
         raise PacketValidationError("import payload validation failed") from exc
 
     return issues_data, override_enabled, override_attest
+
+
+def _expected_evidence_from_query() -> dict[str, tuple[list[str], int]]:
+    """Read the prepare packet once, before the mutation door.
+
+    The import rewrites ``query.json`` with its outcome at the end of the
+    command, so the evidence list is copied into state here or it is lost.
+    Missing, corrupt, non-object, or evidence-free ``query.json`` reads as
+    "unknown" (empty mapping): the import proceeds and the coverage entry
+    records an empty list with a null ``files_expected`` rather than refusing
+    a review because a packet aged out.
+    """
+    result = load_query_result()
+    if not result.ok or result.payload is None:
+        return {}
+    return expected_evidence_from_query(result.payload)
 
 
 def _build_working_state(state: dict, state_file) -> dict:
@@ -233,6 +256,7 @@ def _apply_import_mutation(
     override_attest: str | None,
     import_file,
     allow_partial: bool,
+    expected_evidence: Mapping[str, tuple[list[str], int]],
     config: dict | None = None,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
@@ -261,6 +285,13 @@ def _apply_import_mutation(
         assessment_policy=assessment_policy,
     )
     _raise_on_partial_skip(diff, allow_partial=allow_partial)
+    persist_coverage_and_usage(
+        state,
+        issues_data["dimension_coverage"],
+        issues_data["runner_usage"],
+        expected_evidence,
+        utc_now_fn=utc_now,
+    )
     _append_assessment_import_audit(
         working_state=state,
         assessment_policy=assessment_policy,
@@ -479,6 +510,11 @@ def do_import(
         lang_name=lang.name,
         import_config=resolved_import_config,
     )
+    print_coverage_warnings(
+        issues_data["_coverage_warnings"],
+        colorize_fn=colorize,
+    )
+    expected_evidence = _expected_evidence_from_query()
 
     assessment_policy: AssessmentImportPolicyModel = (
         assessment_policy_model_from_payload(issues_data)
@@ -513,6 +549,7 @@ def do_import(
             override_attest=override_attest,
             import_file=import_file,
             allow_partial=resolved_import_config.allow_partial,
+            expected_evidence=expected_evidence,
             config=resolved_import_config.config,
         )
 
@@ -588,6 +625,10 @@ def do_validate_import(
         )
         raise PacketValidationError("import payload validation failed") from exc
 
+    print_coverage_warnings(
+        issues_data["_coverage_warnings"],
+        colorize_fn=colorize,
+    )
     assessment_policy = assessment_policy_model_from_payload(
         issues_data
     )

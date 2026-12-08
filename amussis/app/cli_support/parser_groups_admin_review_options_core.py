@@ -31,6 +31,14 @@ def _add_core_options(p_review: argparse.ArgumentParser) -> None:
         help="Validate review import payload and selected trust mode without mutating state",
     )
     g_core.add_argument(
+        "--coverage",
+        action="store_true",
+        help=(
+            "Show self-reported review coverage for imported dimensions "
+            "(read-only; use --format json for the machine document)"
+        ),
+    )
+    g_core.add_argument(
         "--allow-partial",
         action="store_true",
         help=(

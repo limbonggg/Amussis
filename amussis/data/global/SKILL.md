@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 24 -->
+<!-- amussis-skill-version: 25 -->
 
 # Amussis
 
@@ -155,10 +155,11 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 
 The review flow is deterministic; the reviewing agent is yours to choose:
 
-- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Write ALL findings to one `issues.json` in the documented format.
+- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Each investigation batch carries an `evidence_files` list: use it as that dimension's reading list and report what you actually read under `dimension_coverage`. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
 - **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that reset on the next scan. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
+- **Coverage**: `amussis review --coverage` inspects what reviewers self-reported: per dimension the packet's expected files, files read, their overlap percentage, whether a real assessment exists, and the last import. Add `--format json` for the machine document. Coverage is self-reported, not proof of reading or understanding.
 
 **Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
 
@@ -178,6 +179,19 @@ Return machine-readable JSON for review imports:
   "assessments": {
     "<dimension_from_query>": 0
   },
+  "dimension_coverage": {
+    "<dimension_from_query>": {
+      "files_read": ["relative/path/to/file.py"]
+    }
+  },
+  "runner_usage": {
+    "<batch name>": {
+      "model": "your-model",
+      "tokens_in": 12000,
+      "tokens_out": 800,
+      "wall_seconds": 42.5
+    }
+  },
   "findings": [
     {
       "dimension": "<dimension_from_query>",
@@ -193,6 +207,12 @@ Return machine-readable JSON for review imports:
 ```
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
+
+`dimension_coverage` and `runner_usage` are optional top-level keys. Since batch bytes changed, a packet prepared before this addition must be re-prepared; its blind packet does not carry the evidence lists.
+
+- `dimension_coverage`: per scored dimension, `files_read` lists the project-relative posix paths you actually read. Paths are validated fail-closed — absolute paths, `..` segments, and paths that resolve outside the project refuse the import. With `--allow-partial`, only the invalid entries are dropped (each with a stderr warning) and the valid ones import.
+- `runner_usage`: optional machine-local metadata keyed by the batch name as printed in the packet. Known fields (`model`, `tokens_in`, `tokens_out`, `wall_seconds`) are type-checked when present; unknown fields are dropped. It is display-only — never scored, never interpreted as a quality signal.
+- Batches also carry `evidence_collector` (the collector that produced the list) and, when the per-batch cap dropped entries, `evidence_files_truncated`; `evidence_collector_error` appears only when collection failed, with an empty list. The full-sweep batch lists no files: it declares `evidence_scope: "all_scoped_files"` and `scoped_file_count`. Use `amussis review --coverage` to review the persisted self-report; absence of imports is honest empty output, not an error.
 
 #### Import paths
 

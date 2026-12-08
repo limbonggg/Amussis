@@ -126,15 +126,38 @@ class DimensionContext(TypedDict, total=False):
     stable_rounds: int
 
 
+class DimensionCoverageEntry(TypedDict, total=False):
+    """Self-reported reviewer coverage for one subjective dimension."""
+
+    files_read: list[str]
+    expected_evidence_files: list[str]
+    files_expected: int | None
+    self_reported: bool
+    imported_at: str
+    reviewed_scan_count: int
+
+
+class RunnerUsageEntry(TypedDict, total=False):
+    """Optional machine-local cost metadata reported per review batch."""
+
+    model: str
+    tokens_in: int
+    tokens_out: int
+    wall_seconds: float
+    imported_at: str
+
+
 __all__ = [
     "AssessmentImportAuditEntry",
     "AttestationLogEntry",
     "ConcernDismissal",
     "ContextInsight",
     "DimensionContext",
+    "DimensionCoverageEntry",
     "IgnoreIntegrityModel",
     "LangCapability",
     "ReviewCacheModel",
+    "RunnerUsageEntry",
     "SubjectiveAssessment",
     "SubjectiveAssessmentJudgment",
     "SubjectiveIntegrity",

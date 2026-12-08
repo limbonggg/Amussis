@@ -31,7 +31,7 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
 `plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
-its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`).
+its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a
 path exclusion for this run (persisted operator exclusions also apply),
@@ -105,6 +105,7 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `next --format json` | The current execution items and their primary commands |
 | `backlog --format json` | The backlog items and their commands |
 | `detect --json` | Findings from one detector |
+| `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
 | `show --output FILE` | JSON issue detail written to a file |
 | `.amussis/query.json` | The latest payload, refreshed by commands that change state |
 
@@ -117,6 +118,24 @@ remain auditable rather than silently disappearing.
 in JSON mode is answered with one error document on stdout — `error.code`,
 `error.exit_code`, `error.message`, `error.details` — and the human-readable
 remedy on stderr, so a consumer never has to scrape prose.
+
+### Review coverage
+
+`amussis review --coverage` prints the coverage reviewers self-reported at
+import time: per dimension, the packet's expected file count, how many files
+the reviewer said they read, the overlap percentage, whether a real
+(non-placeholder) assessment exists, and the import timestamp. The header
+labels it self-reported — it is not proof that the files were opened or
+understood. A percentage appears only when the import recorded both a positive
+expected count and the packet's evidence list; otherwise the column shows `—`.
+Runner metadata (per-batch model, token, and wall-time fields) is summarized as
+one count line; `--format json` carries the full per-batch document plus
+`scan_metadata`. The other review modes ignore `--format` and stay prose-only.
+
+The command is read-only: it never scans and never writes state, plan, or
+`query.json`. It exits `3` when the project has no scan yet, and exits `0` with
+an honest empty table (`No coverage imports recorded yet.`) when scans exist
+but no review has imported coverage — absence of imports is data, not a gate.
 
 ## Related
 

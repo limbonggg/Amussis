@@ -8,6 +8,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Added
+
+- Review packets now carry a measurable evidence manifest: every
+  investigation batch lists the project files that dimension is expected to
+  read (`evidence_files`, with `evidence_files_truncated` when the per-batch
+  cap dropped entries and `evidence_collector_error` when collection failed),
+  and the full-sweep batch declares its scope and scoped file count instead of
+  listing files. Batch content is part of the blind packet, so its bytes
+  change — a review prepared before this addition must be re-prepared before
+  import.
+- Review imports accept two optional top-level keys: `dimension_coverage`
+  (per-dimension `files_read`, validated fail-closed against the project root
+  — absolute, `..`, and out-of-containment paths refuse the import, and
+  `--allow-partial` drops only the invalid entries with stderr warnings) and
+  `runner_usage` (display-only per-batch model, token, and wall-time metadata;
+  never scored). The import records the packet's expected evidence count and
+  list alongside the self-report, so later inspection needs no packet.
+- `amussis review --coverage` inspects the persisted self-report read-only:
+  expected files, files read, overlap percentage, whether a real assessment
+  exists, and the last import per dimension; `--format json` emits the
+  machine envelope. It exits `3` before the first scan and `0` with an honest
+  empty table when no review has imported coverage yet. Coverage is
+  self-reported by reviewers, not proof of reading.
+
 ### Changed
 
 - Scorecard PNGs are now branded editorial health reports: an

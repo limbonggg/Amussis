@@ -20,9 +20,11 @@ from amussis.engine._state.schema_types_review import (
     ConcernDismissal,
     ContextInsight,
     DimensionContext,
+    DimensionCoverageEntry,
     IgnoreIntegrityModel,
     LangCapability,
     ReviewCacheModel,
+    RunnerUsageEntry,
     SubjectiveAssessment,
     SubjectiveAssessmentJudgment,
     SubjectiveIntegrity,
@@ -118,6 +120,8 @@ class StateModel(TypedDict, total=False):
     attestation_log: list[AttestationLogEntry]
     concern_dismissals: dict[str, ConcernDismissal]
     dimension_contexts: dict[str, DimensionContext]
+    dimension_coverage: dict[str, DimensionCoverageEntry]
+    runner_usage: dict[str, RunnerUsageEntry]
     _plan_start_scores_for_reveal: dict[str, Any]
     scan_metadata: Required[ScanMetadataModel]
     _forward_incompatible: bool
@@ -144,6 +148,8 @@ __all__ = [
     "ConcernDismissal",
     "ContextInsight",
     "DimensionContext",
+    "DimensionCoverageEntry",
+    "RunnerUsageEntry",
     "AssessmentImportAuditEntry",
     "AttestationLogEntry",
     "Issue",

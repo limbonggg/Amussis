@@ -109,6 +109,20 @@ def print_import_load_errors(
     _print_import_error_hints(errors, import_file=import_file, colorize_fn=colorize_fn)
 
 
+def print_coverage_warnings(warnings: list[str], *, colorize_fn) -> None:
+    """Print dropped coverage/usage items after a partial import.
+
+    ``--allow-partial`` keeps the valid entries and drops the invalid ones; the
+    drop must be visible, not silent, or an unsafe ``files_read`` path would
+    look accepted. Each problem keeps its own line.
+    """
+    for warning in warnings:
+        print(
+            colorize_fn(f"  Warning: {safe_display(warning, limit=0)}", "yellow"),
+            file=sys.stderr,
+        )
+
+
 def print_assessment_mode_banner(
     policy: AssessmentImportPolicy,
     *,
