@@ -117,7 +117,8 @@ remain auditable rather than silently disappearing.
 `next` and `backlog` also accept `--format md` and `--output FILE`. A refusal
 in JSON mode is answered with one error document on stdout — `error.code`,
 `error.exit_code`, `error.message`, `error.details` — and the human-readable
-remedy on stderr, so a consumer never has to scrape prose.
+remedy on stderr, so a consumer never has to scrape prose. This single-document
+discipline also applies to `review --coverage --format json` refusals.
 
 ### Review coverage
 
@@ -126,16 +127,22 @@ import time: per dimension, the packet's expected file count, how many files
 the reviewer said they read, the overlap percentage, whether a real
 (non-placeholder) assessment exists, and the import timestamp. The header
 labels it self-reported — it is not proof that the files were opened or
-understood. A percentage appears only when the import recorded both a positive
-expected count and the packet's evidence list; otherwise the column shows `—`.
+understood. Expected evidence is joined only when the import payload named the
+same blind packet (normally `reviewed_packet.packet_sha256`, or trusted
+provenance's `packet_sha256`); an absent or stale identity records unknown
+expected evidence instead of measuring against the latest packet. A percentage
+appears only when the import recorded both a positive expected count and the
+packet's evidence list; otherwise the column shows `—`.
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
 `scan_metadata`. The other review modes ignore `--format` and stay prose-only.
 
 The command is read-only: it never scans and never writes state, plan, or
-`query.json`. It exits `3` when the project has no scan yet, and exits `0` with
-an honest empty table (`No coverage imports recorded yet.`) when scans exist
-but no review has imported coverage — absence of imports is data, not a gate.
+`query.json`. Once project/language resolution succeeds, it exits `3` when
+the project has no scan yet (an unsupported-language invocation is still a
+pre-dispatch usage refusal), and exits `0` with an honest empty table
+(`No coverage imports recorded yet.`) when scans exist but no review has
+imported coverage — absence of imports is data, not a gate.
 
 ## Related
 

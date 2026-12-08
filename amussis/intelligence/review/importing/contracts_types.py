@@ -52,6 +52,13 @@ class ReviewProvenancePayload(TypedDict, total=False):
     packet_path: str
 
 
+class ReviewedPacketPayload(TypedDict, total=False):
+    """Optional identity of the exact blind packet the reviewer read."""
+
+    packet_sha256: str
+    packet_hmac: str
+
+
 class AssessmentProvenanceStatus(TypedDict, total=False):
     """Normalized provenance trust-check result for assessment imports."""
 
@@ -83,6 +90,7 @@ class ReviewImportPayload(TypedDict, total=False):
     reviewed_files: NotRequired[list[str]]
     review_scope: NotRequired[ReviewScopePayload]
     provenance: NotRequired[ReviewProvenancePayload]
+    reviewed_packet: NotRequired[ReviewedPacketPayload]
     dimension_notes: NotRequired[dict[str, Any]]
     dimension_judgment: NotRequired[dict[str, Any]]
     context_updates: NotRequired[dict[str, Any]]
@@ -100,6 +108,7 @@ class NormalizedReviewImportPayload(TypedDict):
     reviewed_files: list[str]
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
+    reviewed_packet: dict[str, Any]
     dimension_notes: dict[str, Any]
     dimension_judgment: dict[str, Any]
     context_updates: dict[str, Any]
@@ -118,5 +127,6 @@ __all__ = [
     "ReviewIssuePayload",
     "ReviewProvenancePayload",
     "ReviewScopePayload",
+    "ReviewedPacketPayload",
     "VALID_REVIEW_CONFIDENCE",
 ]

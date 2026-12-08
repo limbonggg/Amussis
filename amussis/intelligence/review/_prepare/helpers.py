@@ -7,6 +7,7 @@ from typing import Any
 HOLISTIC_WORKFLOW = [
     "Read .amussis/query.json for context, excerpts, and investigation batches",
     "For each batch: explore the codebase freely from this dimension's perspective; evaluate the batch's dimension (each batch covers exactly one dimension; batches are independent — parallelize)",
+    "Copy the blind packet SHA-256 printed by prepare into reviewed_packet.packet_sha256 in issues.json; without it expected coverage remains unknown",
     "Cross-reference issues with the sibling_behavior and convention data",
     "IMPORTANT: issues must be defects only — never positive observations. High scores capture quality; issues capture problems.",
     "Write ALL issues to issues.json — do NOT fix code before importing. Import creates tracked state entries that let amussis correlate fixes to issues.",

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from amussis.intelligence.review.importing.coverage import (
+    bind_expected_evidence_to_reviewed_packet,
     expected_evidence_from_query,
     persist_coverage_and_usage,
     validate_runner_usage,
@@ -396,7 +397,7 @@ def test_validate_runner_usage_rejects_non_finite_numbers_directly():
     assert any("finite" in problem for problem in problems)
 
 
-def test_expected_evidence_from_query_joins_single_dimension_batches():
+def test_expected_evidence_from_query_joins_single_dimension_batches(tmp_path):
     packet = {
         "investigation_batches": [
             {
@@ -418,7 +419,10 @@ def test_expected_evidence_from_query_joins_single_dimension_batches():
         ]
     }
 
-    evidence = expected_evidence_from_query(packet)
+    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+
+    assert extraction.warnings == []
+    evidence = extraction.evidence
 
     assert evidence["naming_quality"] == (["a.py", "b.py"], 3)
     assert evidence["logic_clarity"] == (["c.py"], 0)
@@ -426,7 +430,7 @@ def test_expected_evidence_from_query_joins_single_dimension_batches():
     assert "type_safety" not in evidence
 
 
-def test_expected_evidence_count_invariant_holds():
+def test_expected_evidence_count_invariant_holds(tmp_path):
     """Ratio inputs stay consistent: listed + truncated == expected total."""
     packet = {
         "investigation_batches": [
@@ -438,12 +442,14 @@ def test_expected_evidence_count_invariant_holds():
         ]
     }
 
-    files, truncated = expected_evidence_from_query(packet)["naming_quality"]
+    files, truncated = expected_evidence_from_query(
+        packet, project_root=tmp_path
+    ).evidence["naming_quality"]
 
     assert len(files) + truncated == 5
 
 
-def test_expected_evidence_from_query_copies_the_packet_list():
+def test_expected_evidence_from_query_copies_the_packet_list(tmp_path):
     packet_files = ["a.py"]
     packet = {
         "investigation_batches": [
@@ -451,7 +457,9 @@ def test_expected_evidence_from_query_copies_the_packet_list():
         ]
     }
 
-    files, _truncated = expected_evidence_from_query(packet)["naming_quality"]
+    files, _truncated = expected_evidence_from_query(
+        packet, project_root=tmp_path
+    ).evidence["naming_quality"]
     packet_files.append("later.py")
 
     assert files == ["a.py"]
@@ -461,8 +469,208 @@ def test_expected_evidence_from_query_copies_the_packet_list():
     "packet",
     [None, {}, {"investigation_batches": {}}, {"investigation_batches": [5]}],
 )
-def test_expected_evidence_from_query_degrades_to_empty(packet):
-    assert expected_evidence_from_query(packet) == {}
+def test_expected_evidence_from_query_degrades_to_empty(packet, tmp_path):
+    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+    assert extraction.evidence == {}
+    assert extraction.warnings == []
+
+def test_expected_evidence_unsafe_packet_paths_degrade_only_that_dimension(tmp_path):
+    """A broken trusted-packet list is unknown for its dimension, never persisted."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    outside = tmp_path / "outside.py"
+    outside.write_text("secret\n", encoding="utf-8")
+    (project / "src" / "link.py").symlink_to(outside)
+    packet = {
+        "investigation_batches": [
+            {
+                "dimensions": ["naming_quality"],
+                "evidence_files": ["src/link.py", "src/valid.py"],
+            },
+            {
+                "dimensions": ["logic_clarity"],
+                "evidence_files": ["src/valid.py"],
+            },
+        ]
+    }
+
+    extraction = expected_evidence_from_query(packet, project_root=project)
+
+    assert "naming_quality" not in extraction.evidence
+    assert extraction.evidence["logic_clarity"] == (["src/valid.py"], 0)
+    assert len(extraction.warnings) == 1
+    assert "naming_quality" in extraction.warnings[0]
+    assert "resolves outside the project root" in extraction.warnings[0]
+
+
+def test_expected_evidence_traversal_and_bad_truncation_are_not_persisted(tmp_path):
+    packet = {
+        "investigation_batches": [
+            {
+                "dimensions": ["naming_quality"],
+                "evidence_files": ["../outside.py"],
+            },
+            {
+                "dimensions": ["logic_clarity"],
+                "evidence_files": ["src/a.py"],
+                "evidence_files_truncated": -1,
+            },
+        ]
+    }
+
+    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+
+    assert extraction.evidence == {}
+    assert len(extraction.warnings) == 2
+    assert any(".." in warning for warning in extraction.warnings)
+    assert any("truncated" in warning for warning in extraction.warnings)
+
+
+def test_reviewed_packet_sha_binds_expected_evidence_to_current_query(tmp_path):
+    packet = {
+        "investigation_batches": [
+            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
+        ]
+    }
+    packet_sha = "a" * 64
+    payload = {"reviewed_packet": {"packet_sha256": packet_sha}}
+
+    bound = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        payload,
+        current_packet_sha256=packet_sha,
+        project_root=tmp_path,
+    )
+    stale = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        payload,
+        current_packet_sha256="b" * 64,
+        project_root=tmp_path,
+    )
+
+    assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
+    assert bound.warnings == []
+    assert stale.evidence == {}
+    assert "does not match" in stale.warnings[0]
+
+
+def test_provenance_packet_sha_is_reused_for_coverage_binding(tmp_path):
+    packet_sha = "c" * 64
+    packet = {
+        "investigation_batches": [
+            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
+        ]
+    }
+    payload = {"provenance": {"packet_sha256": packet_sha}}
+
+    bound = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        payload,
+        current_packet_sha256=packet_sha,
+        project_root=tmp_path,
+    )
+
+    assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
+
+def test_supplied_packet_hmac_must_match_current_packet_when_present(tmp_path):
+    packet = {
+        "investigation_batches": [
+            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
+        ]
+    }
+    packet_sha = "a" * 64
+    packet_hmac = "b" * 64
+    payload = {
+        "reviewed_packet": {
+            "packet_sha256": packet_sha,
+            "packet_hmac": packet_hmac,
+        }
+    }
+
+    bound = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        payload,
+        current_packet_sha256=packet_sha,
+        current_packet_hmac=packet_hmac,
+        project_root=tmp_path,
+    )
+    mismatched = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        payload,
+        current_packet_sha256=packet_sha,
+        current_packet_hmac="c" * 64,
+        project_root=tmp_path,
+    )
+
+    assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
+    assert mismatched.evidence == {}
+    assert "HMAC does not match" in mismatched.warnings[0]
+
+
+def test_unbound_or_conflicting_packet_identity_is_unknown_not_false_join(tmp_path):
+    packet = {
+        "investigation_batches": [
+            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
+        ]
+    }
+    current_sha = "d" * 64
+
+    absent = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        {},
+        current_packet_sha256=current_sha,
+        project_root=tmp_path,
+    )
+    conflicting = bind_expected_evidence_to_reviewed_packet(
+        packet,
+        {
+            "reviewed_packet": {"packet_sha256": current_sha},
+            "provenance": {"packet_sha256": "e" * 64},
+        },
+        current_packet_sha256=current_sha,
+        project_root=tmp_path,
+    )
+
+    assert absent.evidence == {}
+    assert absent.warnings == []
+    assert conflicting.evidence == {}
+    assert "malformed or ambiguous" in conflicting.warnings[0]
+
+
+def test_partial_duplicate_canonical_dimension_can_use_later_valid_entry(tmp_path):
+    parsed = _load(
+        tmp_path,
+        {
+            "issues": [],
+            "dimension_coverage": {
+                "naming-quality": "not-an-object",
+                "naming_quality": {"files_read": ["src/b.py"]},
+            },
+        },
+        allow_partial=True,
+    )
+
+    assert parsed["dimension_coverage"] == {
+        "naming_quality": {"files_read": ["src/b.py"]}
+    }
+    assert any(
+        "entry must be an object" in warning
+        for warning in parsed["_coverage_warnings"]
+    )
+
+
+def test_reviewed_packet_object_is_part_of_normalized_payload(tmp_path):
+    packet_sha = "f" * 64
+
+    parsed = _load(
+        tmp_path,
+        {
+            "issues": [],
+            "reviewed_packet": {"packet_sha256": packet_sha},
+        },
+    )
+
+    assert parsed["reviewed_packet"] == {"packet_sha256": packet_sha}
 
 
 def test_persist_writes_declared_shape_and_unknown_expected_is_null():

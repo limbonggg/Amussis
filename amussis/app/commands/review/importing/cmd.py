@@ -19,6 +19,7 @@ from amussis.app.commands.scan.reporting import (
     dimensions as reporting_dimensions_mod,
 )
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
@@ -47,8 +48,13 @@ from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
+from amussis.intelligence.review.importing.contracts_types import (
+    NormalizedReviewImportPayload,
+)
 from amussis.intelligence.review.importing.coverage import (
-    expected_evidence_from_query,
+    ExpectedEvidenceExtraction,
+    bind_expected_evidence_to_reviewed_packet,
+    packet_identity_from_query,
     persist_coverage_and_usage,
 )
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
@@ -119,20 +125,29 @@ def _resolve_import_payload(
     return issues_data, override_enabled, override_attest
 
 
-def _expected_evidence_from_query() -> dict[str, tuple[list[str], int]]:
-    """Read the prepare packet once, before the mutation door.
+def _expected_evidence_from_query(
+    issues_data: NormalizedReviewImportPayload,
+) -> ExpectedEvidenceExtraction:
+    """Read and bind the prepare packet once, before the mutation door.
 
     The import rewrites ``query.json`` with its outcome at the end of the
-    command, so the evidence list is copied into state here or it is lost.
-    Missing, corrupt, non-object, or evidence-free ``query.json`` reads as
-    "unknown" (empty mapping): the import proceeds and the coverage entry
-    records an empty list with a null ``files_expected`` rather than refusing
-    a review because a packet aged out.
+    command, so validated evidence is copied into state here or it is lost.
+    Missing/corrupt query artifacts, missing reviewer packet identity, and a
+    superseded prepare all read as "unknown": the import proceeds with an
+    empty join and null ``files_expected`` rather than measuring against a
+    packet the reviewer did not necessarily read.
     """
     result = load_query_result()
     if not result.ok or result.payload is None:
-        return {}
-    return expected_evidence_from_query(result.payload)
+        return ExpectedEvidenceExtraction.empty()
+    packet_sha256, packet_hmac = packet_identity_from_query(result.payload)
+    return bind_expected_evidence_to_reviewed_packet(
+        result.payload,
+        issues_data,
+        current_packet_sha256=packet_sha256,
+        current_packet_hmac=packet_hmac,
+        project_root=get_project_root(),
+    )
 
 
 def _build_working_state(state: dict, state_file) -> dict:
@@ -309,11 +324,20 @@ _PERSISTED_CONTENT_KEYS = (
     "dimension_scores",
     "subjective_assessments",
     "scan_count",
+    "dimension_coverage",
+    "runner_usage",
 )
 
 
 def _has_persisted_content(state: dict) -> bool:
-    """True when a document holds something an import would otherwise lose."""
+    """True when a document holds something an import would otherwise lose.
+
+    A pre-scan import can legitimately persist nothing but its self-reported
+    coverage or runner usage. That is still content: a concurrent import that
+    entered the door with an older snapshot must merge onto it instead of
+    replacing the document. Empty defaults (``{}``) are not content, so an
+    untouched document is still replaced by the caller's base.
+    """
     if work_items_of(state) or coerce_mapping(state.get("issues")):
         return True
     return any(state.get(key) for key in _PERSISTED_CONTENT_KEYS)
@@ -514,7 +538,8 @@ def do_import(
         issues_data["_coverage_warnings"],
         colorize_fn=colorize,
     )
-    expected_evidence = _expected_evidence_from_query()
+    expected_extraction = _expected_evidence_from_query(issues_data)
+    print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
 
     assessment_policy: AssessmentImportPolicyModel = (
         assessment_policy_model_from_payload(issues_data)
@@ -549,7 +574,7 @@ def do_import(
             override_attest=override_attest,
             import_file=import_file,
             allow_partial=resolved_import_config.allow_partial,
-            expected_evidence=expected_evidence,
+            expected_evidence=expected_extraction.evidence,
             config=resolved_import_config.config,
         )
 
@@ -581,6 +606,7 @@ def do_import(
         provisional_count=provisional_count,
         assessment_policy=assessment_policy,
         scorecard_subjective_at_target_fn=_SCORECARD_SUBJECTIVE_AT_TARGET,
+        write_query_artifact=not dry_run,
     )
     if dry_run:
         return None

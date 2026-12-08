@@ -3,16 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
-from amussis.base.discovery.file_paths import (
-
-    rel,
-
-    resolve_path,
-
-)
+from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.intelligence.review.context import importer_count
 
 
@@ -25,7 +19,7 @@ def compute_structure_context(
 
     file_info: dict[str, dict] = {}
     for filepath, content in file_contents.items():
-        rel_path = rel(filepath)
+        rel_path = rel_to_project(filepath)
         loc = len(content.splitlines())
         entry = graph.get(resolve_path(filepath), {})
         fan_in = importer_count(entry)
@@ -39,8 +33,8 @@ def compute_structure_context(
 
     dir_files: dict[str, list[str]] = {}
     for rel_path in file_info:
-        parts = Path(rel_path).parts
-        dir_key = "." if len(parts) == 1 else str(Path(*parts[:-1])) + "/"
+        parts = PurePosixPath(rel_path).parts
+        dir_key = "." if len(parts) == 1 else "/".join(parts[:-1]) + "/"
         dir_files.setdefault(dir_key, []).append(rel_path)
 
     dir_profiles: dict[str, dict] = {}
@@ -61,18 +55,18 @@ def compute_structure_context(
         for file in files_in_dir:
             entry = graph.get(resolve_path(file), {})
             for imp in entry.get("imports", set()):
-                imp_rel = rel(imp)
-                imp_parts = Path(imp_rel).parts
+                imp_rel = rel_to_project(imp)
+                imp_parts = PurePosixPath(imp_rel).parts
                 imp_dir = (
-                    str(Path(*imp_parts[:-1])) + "/" if len(imp_parts) > 1 else "."
+                    "/".join(imp_parts[:-1]) + "/" if len(imp_parts) > 1 else "."
                 )
                 if imp_dir != dir_key:
                     imports_from[imp_dir] += 1
             for imp in entry.get("importers", set()):
-                imp_rel = rel(imp)
-                imp_parts = Path(imp_rel).parts
+                imp_rel = rel_to_project(imp)
+                imp_parts = PurePosixPath(imp_rel).parts
                 imp_dir = (
-                    str(Path(*imp_parts[:-1])) + "/" if len(imp_parts) > 1 else "."
+                    "/".join(imp_parts[:-1]) + "/" if len(imp_parts) > 1 else "."
                 )
                 if imp_dir != dir_key:
                     imported_by[imp_dir] += 1
@@ -84,7 +78,7 @@ def compute_structure_context(
 
         dir_profiles[dir_key] = {
             "file_count": len(files_in_dir),
-            "files": [Path(file).name for file in sorted(files_in_dir)],
+            "files": [PurePosixPath(file).name for file in sorted(files_in_dir)],
             "total_loc": total_loc,
             "avg_fan_in": round(avg_fan_in, 1),
             "avg_fan_out": round(avg_fan_out, 1),

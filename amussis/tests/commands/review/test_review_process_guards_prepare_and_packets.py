@@ -29,6 +29,8 @@ def test_write_packet_snapshot_redacts_target_from_blind_packet(tmp_path):
     packet = {
         "command": "review",
         "config": {"target_strict_score": 98, "noise_budget": 10},
+        "blind_packet_sha256": "a" * 64,
+        "blind_packet_hmac": "b" * 64,
         "narrative": {"headline": "target score pressure"},
         "next_command": "amussis scan",
         "dimensions": ["high_level_elegance"],
@@ -53,6 +55,9 @@ def test_write_packet_snapshot_redacts_target_from_blind_packet(tmp_path):
 
     assert immutable_payload["config"]["target_strict_score"] == 98
     assert "target_strict_score" not in blind_payload["config"]
+    assert immutable_payload["blind_packet_sha256"] == "a" * 64
+    assert "blind_packet_sha256" not in blind_payload
+    assert "blind_packet_hmac" not in blind_payload
     assert blind_payload["config"]["noise_budget"] == 10
     assert "narrative" not in blind_payload
     assert "next_command" not in blind_payload
@@ -175,6 +180,11 @@ def test_review_prepare_publishes_the_blind_packet_it_announces(tmp_path, capsys
     assert blind_path.exists(), "prepare must persist the blind packet"
     blind_payload = json.loads(blind_path.read_text())
     assert blind_payload["dimensions"] == ["naming_quality", "logic_clarity"]
+    assert captured["blind_packet_sha256"] == hashlib.sha256(
+        blind_path.read_bytes()
+    ).hexdigest()
+    assert "blind_packet_sha256" not in blind_payload
+    assert "blind_packet_hmac" not in blind_payload
     assert "narrative" not in blind_payload
     assert "target_strict_score" not in blind_payload.get("config", {})
     assert "blind_packet_path" not in blind_payload
@@ -182,6 +192,7 @@ def test_review_prepare_publishes_the_blind_packet_it_announces(tmp_path, capsys
     out = capsys.readouterr().out
     assert "Blind packet:" in out
     assert str(blind_path) in out
+    assert captured["blind_packet_sha256"] in out
 
 def test_two_prepares_get_distinct_blind_packets(tmp_path, capsys):
     """Back-to-back prepares must each own a blind packet, neither clobbered.

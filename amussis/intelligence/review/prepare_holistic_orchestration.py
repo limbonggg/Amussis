@@ -15,8 +15,8 @@ from .prepare_holistic_payload_parts import (
     _build_selected_prompts,
 )
 from .prepare_holistic_scope import (
+    canonical_project_path,
     collect_allowed_review_files,
-    file_in_allowed_scope,
 )
 from amussis.base.coercions import coerce_mapping
 
@@ -33,11 +33,14 @@ def _resolve_review_files(
         else (lang.file_finder(path) if lang.file_finder else [])
     )
     allowed = collect_allowed_review_files(discovered_files, lang, base_path=path)
-    scoped_files = [
-        filepath
-        for filepath in discovered_files
-        if file_in_allowed_scope(filepath, allowed)
-    ]
+    scoped_files: list[str] = []
+    seen: set[str] = set()
+    for filepath in discovered_files:
+        canonical = canonical_project_path(filepath)
+        if canonical is None or canonical not in allowed or canonical in seen:
+            continue
+        seen.add(canonical)
+        scoped_files.append(canonical)
     return scoped_files, allowed
 
 

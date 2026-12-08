@@ -26,6 +26,7 @@ from amussis.intelligence.review.prepare_holistic_orchestration import (
     _resolve_review_files,
 )
 from amussis.intelligence.review.prepare_holistic_scope import (
+    file_in_allowed_scope,
     filter_batches_to_file_scope,
     filter_evidence_to_scope,
 )
@@ -199,7 +200,7 @@ def test_attach_skips_batches_that_already_carry_evidence_keys() -> None:
 
 
 def test_two_full_assemblies_are_byte_identical(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("amussis.engine.concerns.generate_concerns", lambda _state: [])
+    monkeypatch.setattr("amussis.engine._concerns.generators.generate_concerns", lambda _state: [])
     ctx = _context()
     allowed = _evidence_paths(ctx)
     dimensions = list(builders._DIMENSION_FILE_MAPPING)
@@ -404,8 +405,8 @@ def test_sweep_batch_declares_scope_without_listing_files() -> None:
     assert "evidence_files_truncated" not in sweep
 
 
-def test_sweep_count_is_scoped_census_not_allowlist_alias_count(
-    tmp_path: Path,
+def test_allowlist_is_canonical_and_sweep_count_matches_census(
+    tmp_path: Path, set_project_root
 ) -> None:
     root = tmp_path / "project"
     source = root / "src" / "alpha.py"
@@ -419,13 +420,14 @@ def test_sweep_count_is_scoped_census_not_allowlist_alias_count(
         root, lang, SimpleNamespace(files=None)
     )
 
-    assert scoped_files == [str(source)]
-    assert len(allowed) > len(scoped_files), (
-        "the allowlist expands one discovery file into absolute/relative aliases"
+    assert scoped_files == ["project/src/alpha.py"]
+    assert allowed == {"project/src/alpha.py"}, (
+        "the allowlist holds the canonical spelling, not absolute/relative aliases"
     )
+    assert file_in_allowed_scope(str(source), allowed) is True
 
     batches = assemble_holistic_batches(
-        {"architecture": {"god_modules": [{"file": "src/alpha.py"}]}},
+        {"architecture": {"god_modules": [{"file": "project/src/alpha.py"}]}},
         lang=lang,
         repo_root=root,
         state={},
@@ -439,4 +441,10 @@ def test_sweep_count_is_scoped_census_not_allowlist_alias_count(
 
     sweep = next(batch for batch in batches if batch["name"] == "Full Codebase Sweep")
     assert sweep["scoped_file_count"] == 1
-    assert sweep["scoped_file_count"] != len(allowed)
+    assert sweep["scoped_file_count"] == len(allowed)
+    dimension_batch = next(
+        batch
+        for batch in batches
+        if batch["dimensions"] == ["cross_module_architecture"]
+    )
+    assert dimension_batch["evidence_files"] == ["project/src/alpha.py"]

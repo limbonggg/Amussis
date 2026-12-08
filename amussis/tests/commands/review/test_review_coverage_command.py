@@ -20,7 +20,6 @@ import pytest
 import amussis.app.commands.review.cmd as review_cmd
 import amussis.state as state_mod
 from amussis.app.commands.review.coverage import cmd_review_coverage
-from amussis.base.config import ConfigView
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
     EXIT_USAGE,
@@ -59,6 +58,10 @@ def _run(state: dict, *, fmt: str = "terminal") -> None:
 
 def _cells(line: str) -> list[str]:
     return re.split(r"\s{2,}", line.strip())
+
+
+def _reject_json_constant(value: str) -> object:
+    raise AssertionError(f"non-standard JSON constant emitted: {value}")
 
 
 def _state_with_usage() -> dict:
@@ -155,6 +158,57 @@ def test_positive_expected_with_empty_evidence_list_reads_as_zero(capsys) -> Non
     assert entry["read"] == 1
 
 
+def test_contradictory_expected_count_never_exceeds_100_percent(capsys) -> None:
+    """A persisted count below the frozen list must not fabricate 300%."""
+    state = {
+        "scan_count": 3,
+        "dimension_coverage": {
+            "naming_quality": _entry(
+                files_read=["a.py", "b.py", "c.py"],
+                files_expected=1,
+                evidence=["a.py", "b.py", "c.py"],
+            ),
+        },
+    }
+
+    _run(state, fmt="json")
+    entry = json.loads(capsys.readouterr().out)["dimensions"]["naming_quality"]
+    assert entry["expected"] == 1
+    assert entry["read"] == 3
+    assert entry["coverage_ratio"] == 1.0
+
+    _run(state)
+    row = _cells(capsys.readouterr().out.splitlines()[2])
+    assert row[1] == "1"
+    assert row[3] == "100%"
+
+
+def test_contradictory_expected_count_uses_the_frozen_list_denominator(
+    capsys,
+) -> None:
+    """The honest denominator is the packet's recorded list, not a clamp.
+
+    A reader who saw only one of the three listed files gets 1/3, not 1/1:
+    clamping the numerator would credit reads the self-report never made.
+    """
+    state = {
+        "scan_count": 3,
+        "dimension_coverage": {
+            "naming_quality": _entry(
+                files_read=["a.py"],
+                files_expected=1,
+                evidence=["a.py", "b.py", "c.py"],
+            ),
+        },
+    }
+
+    _run(state, fmt="json")
+
+    entry = json.loads(capsys.readouterr().out)["dimensions"]["naming_quality"]
+    assert entry["expected"] == 1
+    assert entry["coverage_ratio"] == 0.3333
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -200,6 +254,36 @@ def test_json_envelope_shape_and_runner_usage_passthrough(capsys) -> None:
     }
 
 
+def test_corrupt_runner_usage_emits_only_standard_finite_json(capsys) -> None:
+    """Hand-edited bool/NaN/Infinity must not become numeric JSON fields."""
+    state = {
+        "scan_count": 3,
+        "runner_usage": {
+            "bad": {
+                "model": "m",
+                "tokens_in": True,
+                "tokens_out": float("nan"),
+                "wall_seconds": float("inf"),
+            },
+            "negative": {"tokens_in": -1, "wall_seconds": -0.5},
+            "not-an-object": [1, 2],
+            "good": {"tokens_in": 10, "wall_seconds": 1.5},
+        },
+    }
+
+    _run(state, fmt="json")
+
+    payload = json.loads(
+        capsys.readouterr().out, parse_constant=_reject_json_constant
+    )
+    assert payload["runner_usage"] == {
+        "bad": {"model": "m"},
+        "negative": {},
+        "good": {"tokens_in": 10, "wall_seconds": 1.5},
+    }
+    json.dumps(payload, allow_nan=False)
+
+
 def test_terminal_usage_line_is_a_count_not_the_metadata(capsys) -> None:
     state = _state_with_usage()
 
@@ -222,6 +306,7 @@ def test_no_positive_scan_count_refuses_with_exit_3(state, capsys) -> None:
 
     assert excinfo.value.exit_code == EXIT_BLOCKED == 3
     assert excinfo.value.code == "blocked"
+    assert excinfo.value.document_emitted is True
     assert json.loads(capsys.readouterr().out) == {
         "error": {
             "code": "blocked",
@@ -233,9 +318,10 @@ def test_no_positive_scan_count_refuses_with_exit_3(state, capsys) -> None:
 
 
 def test_no_scan_terminal_mode_keeps_stdout_clean(capsys) -> None:
-    with pytest.raises(ScanRequiredError):
+    with pytest.raises(ScanRequiredError) as excinfo:
         _run({"scan_count": 0})
 
+    assert excinfo.value.document_emitted is False
     assert capsys.readouterr().out == ""
 
 
@@ -312,7 +398,7 @@ def _stub_runtime(monkeypatch) -> None:
             state_path=None,
             state={},
             config={},
-            settings=ConfigView.from_mapping({}),
+            settings={},
         ),
     )
     monkeypatch.setattr(
@@ -366,7 +452,7 @@ def test_coverage_command_is_read_only(tmp_path, monkeypatch, capsys) -> None:
         state=state_mod.load_state(state_file),
         state_path=state_file,
         config={},
-        settings=ConfigView.from_mapping({}),
+        settings={},
     )
     before = state_file.read_bytes()
     monkeypatch.setattr(review_cmd, "command_runtime", lambda _args: runtime)

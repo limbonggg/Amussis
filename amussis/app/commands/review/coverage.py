@@ -8,6 +8,7 @@ handed out, and it never writes state, plan, or query artifacts.
 from __future__ import annotations
 
 import argparse
+import math
 from typing import TYPE_CHECKING, Any
 
 from amussis.base.exception_sets import CommandError, ScanRequiredError
@@ -55,8 +56,10 @@ def _require_scan(state: StateModel, *, json_mode: bool) -> int:
     Both output forms share this gate: ``--coverage --format json`` cannot
     answer an unscanned project with exit ``0`` and an empty envelope, because
     a wrapper could not tell that from "scanned, imported nothing". In JSON
-    mode the refusal is also the one error document on stdout; the prose
-    remedy still reaches stderr through the command-error funnel.
+    mode the refusal is also the one error document on stdout; the exception
+    carries ``document_emitted`` so the CLI funnel (which owns every other
+    refusal of this mode) does not append a second envelope. The prose remedy
+    still reaches stderr through the command-error funnel.
     """
     scan_count = state.get("scan_count")
     if (
@@ -65,7 +68,9 @@ def _require_scan(state: StateModel, *, json_mode: bool) -> int:
         and scan_count > 0
     ):
         return scan_count
-    exc = ScanRequiredError("No scans yet. Run: amussis scan")
+    exc = ScanRequiredError(
+        "No scans yet. Run: amussis scan", document_emitted=json_mode
+    )
     if json_mode:
         emit_document(_error_payload(exc))
     raise exc
@@ -81,11 +86,17 @@ def _ordered_dimensions(coverage: dict[str, Any], lang_name: str) -> list[str]:
 
 
 def _expected_count(entry: object) -> int | None:
-    """The persisted expected-file count, or ``None`` when unknown."""
+    """The persisted expected-file count, or ``None`` when unknown/corrupt.
+
+    This is the count the import recorded (the packet's listed files plus its
+    truncated tail), shown in the Expected column. A negative or non-int value
+    is not a count; the load path drops such entries, and a raw payload reads
+    as unknown rather than as a fabricated measurement.
+    """
     if not isinstance(entry, dict):
         return None
     value = entry.get("files_expected")
-    if isinstance(value, int) and not isinstance(value, bool):
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return None
 
@@ -104,11 +115,15 @@ def _coverage_numbers(entry: object) -> tuple[int | None, float | None]:
     """Percent and 0..1 ratio of read files that the packet actually listed.
 
     Shown only when the persisted expected count is a positive int and the
-    frozen evidence list is a list. The expected count is the packet's total
-    emitted count (list length plus truncation), so a truncated packet caps
-    the achievable percentage below 100 — that is intentional: the reviewer
-    could not have read files the packet never listed. A positive count with
-    an empty list is contradictory legacy state; it reads as 0%, not unknown.
+    frozen evidence list is a list. The ratio's denominator is that count,
+    raised to the frozen list's length when a hand-edited or legacy state
+    contradicts itself and declares fewer files than the packet actually
+    listed: the list is direct evidence of the files that were handed out, so
+    the denominator can never be smaller without reporting coverage above
+    100%. A truncated packet still caps the achievable percentage below 100 —
+    that is intentional, because the reviewer could not have read files the
+    packet never listed. A positive count with an empty list is contradictory
+    legacy state; it reads as 0%, not unknown.
     """
     if not isinstance(entry, dict):
         return None, None
@@ -119,8 +134,9 @@ def _coverage_numbers(entry: object) -> tuple[int | None, float | None]:
     if not isinstance(evidence, list):
         return None, None
     listed = set(item for item in evidence if isinstance(item, str))
+    denominator = max(expected, len(listed))
     overlap = len(set(_files_read(entry)) & listed)
-    return round(100 * overlap / expected), round(overlap / expected, 4)
+    return round(100 * overlap / denominator), round(overlap / denominator, 4)
 
 
 def _assessed(assessments: object, dimension: str) -> bool:
@@ -190,14 +206,66 @@ def _render_terminal_rows(rows: list[dict[str, Any]]) -> None:
         emit_line("  ".join(cells).rstrip())
 
 
+_RUNNER_USAGE_TEXT_FIELDS = ("model", "imported_at")
+_RUNNER_USAGE_COUNT_FIELDS = ("tokens_in", "tokens_out")
+
+
+def _finite_non_negative_number(value: object) -> int | float | None:
+    """A finite non-negative JSON number, or ``None`` for corrupt state."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and value >= 0 else None
+    return None
+
+
+def _runner_usage_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Rebuild one batch entry as the declared finite JSON shape.
+
+    ``runner_usage`` is machine-local metadata, not a measured score, and a
+    hand-edited state can put a bool or a non-finite float in a numeric field.
+    ``json.dumps`` writes ``NaN``/``Infinity`` by default even though JSON
+    forbids them, so the coverage document drops every value it cannot state
+    honestly instead of passing corruption through. Keys outside the declared
+    batch shape are dropped with them.
+    """
+    clean: dict[str, Any] = {}
+    for field in _RUNNER_USAGE_TEXT_FIELDS:
+        value = entry.get(field)
+        if isinstance(value, str):
+            clean[field] = value
+    for field in _RUNNER_USAGE_COUNT_FIELDS:
+        value = entry.get(field)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            clean[field] = value
+    wall_seconds = _finite_non_negative_number(entry.get("wall_seconds"))
+    if wall_seconds is not None:
+        clean["wall_seconds"] = wall_seconds
+    return clean
+
+
+def _runner_usage_payload(state: StateModel) -> dict[str, dict[str, Any]]:
+    """The persisted batches rebuilt as finite, standard-JSON entries."""
+    usage = state.get("runner_usage")
+    if not isinstance(usage, dict):
+        return {}
+    return {
+        batch: _runner_usage_entry(entry)
+        for batch, entry in usage.items()
+        if isinstance(batch, str) and isinstance(entry, dict)
+    }
+
+
 def _render_terminal(state: StateModel, rows: list[dict[str, Any]]) -> None:
     emit_line(_TITLE)
     if rows:
         _render_terminal_rows(rows)
     else:
         emit_line(_NO_DATA)
-    usage = state.get("runner_usage")
-    if isinstance(usage, dict) and usage:
+    usage = _runner_usage_payload(state)
+    if usage:
         emit_line(
             f"runner usage: {len(usage)} batches reported (see --format json)"
         )
@@ -209,7 +277,7 @@ def _json_payload(
     *,
     scan_count: int,
 ) -> dict[str, Any]:
-    usage = state.get("runner_usage")
+    usage = _runner_usage_payload(state)
     last_scan = state.get("last_scan")
     return {
         "command": "review-coverage",
@@ -224,7 +292,7 @@ def _json_payload(
             }
             for row in rows
         },
-        "runner_usage": dict(usage) if isinstance(usage, dict) else {},
+        "runner_usage": usage,
         "scan_metadata": {
             "scan_count": scan_count,
             "last_scan": last_scan if isinstance(last_scan, str) else None,

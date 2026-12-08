@@ -110,11 +110,12 @@ def print_import_load_errors(
 
 
 def print_coverage_warnings(warnings: list[str], *, colorize_fn) -> None:
-    """Print dropped coverage/usage items after a partial import.
+    """Print dropped or degraded coverage/usage items.
 
-    ``--allow-partial`` keeps the valid entries and drops the invalid ones; the
-    drop must be visible, not silent, or an unsafe ``files_read`` path would
-    look accepted. Each problem keeps its own line.
+    ``--allow-partial`` drops invalid payload entries, and packet joins can
+    degrade to unknown when trusted evidence is unsafe or stale. Either way
+    the loss must be visible, not silent, or an unsafe/unbound path would look
+    accepted. Each problem keeps its own line.
     """
     for warning in warnings:
         print(

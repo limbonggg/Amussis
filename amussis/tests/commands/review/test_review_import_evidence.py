@@ -22,11 +22,23 @@ from amussis.app.commands.review.importing.flags import ReviewImportConfig
 from amussis.base.exception_sets import CommandError, PacketValidationError
 
 _LANG = SimpleNamespace(name="python")
+_PACKET_SHA256 = "a" * 64
+_REVIEWED_PACKET = {"packet_sha256": _PACKET_SHA256}
 
 
-def _write_payload(tmp_path: Path, *, name: str = "review.json", **extra) -> Path:
+def _write_payload(
+    tmp_path: Path,
+    *,
+    name: str = "review.json",
+    bind_packet: bool = True,
+    **extra,
+) -> Path:
     path = tmp_path / name
-    path.write_text(json.dumps({"issues": [], **extra}))
+    payload = {"issues": []}
+    if bind_packet:
+        payload["reviewed_packet"] = dict(_REVIEWED_PACKET)
+    payload.update(extra)
+    path.write_text(json.dumps(payload))
     return path
 
 
@@ -34,7 +46,13 @@ def _write_query(tmp_path: Path, batches: list[dict]) -> None:
     state_dir = tmp_path / ".amussis"
     state_dir.mkdir(exist_ok=True)
     (state_dir / "query.json").write_text(
-        json.dumps({"command": "review", "investigation_batches": batches})
+        json.dumps(
+            {
+                "command": "review",
+                "blind_packet_sha256": _PACKET_SHA256,
+                "investigation_batches": batches,
+            }
+        )
     )
 
 
@@ -87,6 +105,7 @@ def test_import_persists_expected_evidence_from_packet(set_project_root, tmp_pat
             "logic_clarity": {"files_read": ["src/b.py"]},
             "type_safety": {"files_read": ["src/c.py"]},
         },
+        reviewed_packet=_REVIEWED_PACKET,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -107,6 +126,79 @@ def test_import_persists_expected_evidence_from_packet(set_project_root, tmp_pat
     assert logic["expected_evidence_files"] == []
     assert types["expected_evidence_files"] == []
 
+
+def test_valid_query_without_reviewed_packet_identity_records_unknown(
+    set_project_root, tmp_path
+):
+    _write_query(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
+    )
+    payload = _write_payload(
+        tmp_path,
+        bind_packet=False,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+    )
+
+    persisted = _import_file(tmp_path, payload)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["files_expected"] is None
+    assert naming["expected_evidence_files"] == []
+
+
+def test_stale_reviewed_packet_identity_does_not_join_current_query(
+    set_project_root, tmp_path, capsys
+):
+    _write_query(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
+    )
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        reviewed_packet={"packet_sha256": "b" * 64},
+    )
+
+    persisted = _import_file(tmp_path, payload)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["files_expected"] is None
+    assert naming["expected_evidence_files"] == []
+    assert "does not match the current prepared packet" in capsys.readouterr().err
+
+
+def test_unsafe_packet_expected_list_degrades_without_touching_valid_dimensions(
+    set_project_root, tmp_path, capsys
+):
+    _write_query(
+        tmp_path,
+        [
+            {
+                "dimensions": ["naming_quality"],
+                "evidence_files": ["../outside.py", "a.py"],
+            },
+            {"dimensions": ["logic_clarity"], "evidence_files": ["b.py"]},
+        ],
+    )
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={
+            "naming_quality": {"files_read": ["src/a.py"]},
+            "logic_clarity": {"files_read": ["src/b.py"]},
+        },
+    )
+
+    persisted = _import_file(tmp_path, payload)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    logic = persisted["dimension_coverage"]["logic_clarity"]
+    assert naming["files_expected"] is None
+    assert naming["expected_evidence_files"] == []
+    assert logic["files_expected"] == 1
+    assert logic["expected_evidence_files"] == ["b.py"]
+    stderr = capsys.readouterr().err
+    assert "expected evidence for dimension 'naming_quality' was dropped" in stderr
 
 def test_import_without_query_packet_records_unknown_expected(set_project_root, tmp_path):
     payload = _write_payload(

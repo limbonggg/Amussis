@@ -22,7 +22,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 
@@ -30,6 +30,19 @@ _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
 _DIMENSION_COVERAGE_SHAPE_ERROR = "dimension_coverage must be an object when provided"
 _RUNNER_USAGE_SHAPE_ERROR = "runner_usage must be an object when provided"
+
+_SHA256_HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+class ExpectedEvidenceExtraction(NamedTuple):
+    """Expected evidence joined from a packet, plus honest degradation warnings."""
+
+    evidence: dict[str, tuple[list[str], int]]
+    warnings: list[str]
+
+    @classmethod
+    def empty(cls, warnings: list[str] | None = None) -> "ExpectedEvidenceExtraction":
+        return cls(evidence={}, warnings=list(warnings or []))
 
 
 def _resolved_project_root(project_root: Path | str) -> Path | None:
@@ -113,7 +126,6 @@ def validate_dimension_coverage(
                 "spelling so one import cannot silently overwrite another"
             )
             continue
-        seen_dimensions.add(canonical)
         if valid_dimensions and canonical not in valid_dimensions:
             valid_rendered = ", ".join(sorted(valid_dimensions))
             problems.append(
@@ -130,6 +142,7 @@ def validate_dimension_coverage(
                 f"{label}.files_read: must be an array of project-relative paths"
             )
             continue
+        seen_dimensions.add(canonical)
 
         files: list[str] = []
         seen_files: set[str] = set()
@@ -217,27 +230,100 @@ def validate_runner_usage(
     return cleaned, problems
 
 
-def expected_evidence_from_query(
-    packet: object,
-) -> dict[str, tuple[list[str], int]]:
-    """Return each dimension batch's emitted evidence list and truncated tail.
+def _hex64(value: object) -> str | None:
+    """Normalize one SHA-256/HMAC hex value, or reject it as malformed."""
+    if not isinstance(value, str) or not _SHA256_HEX_PATTERN.fullmatch(value):
+        return None
+    return value.lower()
 
-    A dimension batch is one whose ``dimensions`` is exactly a single-element
-    list (the sweep batch never matches). The list is the packet's capped
-    ``evidence_files`` copied verbatim; the integer is
-    ``evidence_files_truncated`` (0 when absent) so the importer can persist
-    ``files_expected = len(list) + truncated``. A collector error, a legacy
-    batch with no evidence keys, or a corrupt non-string list leaves the
-    dimension absent: the caller records an empty list and
-    ``files_expected: None`` (unknown), never a fabricated zero.
+
+def packet_identity_from_query(packet: object) -> tuple[str | None, str | None]:
+    """Return the current query packet's declared blind SHA-256 and HMAC.
+
+    The query artifact is tool-written local state; the import payload is not.
+    This helper only normalizes the artifact's identity fields. Callers compare
+    them with the identity the reviewer supplied and treat absence or mismatch
+    as unknown rather than proof.
     """
     if not isinstance(packet, dict):
-        return {}
+        return None, None
+    return (
+        _hex64(packet.get("blind_packet_sha256")),
+        _hex64(packet.get("blind_packet_hmac")),
+    )
+
+
+def _supplied_packet_identity(
+    import_payload: object,
+) -> tuple[str | None, str | None, bool]:
+    """Extract reviewer-supplied packet identity and whether it is ambiguous.
+
+    Trusted provenance already names the blind packet it used. The explicit
+    ``reviewed_packet`` object gives issues-only harnesses the same binding
+    without pretending that the identity is assessment provenance. Reusing the
+    same ``packet_sha256``/``packet_hmac`` key names keeps one identity shape;
+    both blocks may be present only when they agree.
+    """
+    if not isinstance(import_payload, Mapping):
+        return None, None, False
+    sha_values: list[str] = []
+    hmac_values: list[str] = []
+    malformed = False
+    for block_name in ("reviewed_packet", "provenance"):
+        block = import_payload.get(block_name)
+        if not isinstance(block, Mapping):
+            continue
+        if "packet_sha256" in block:
+            sha = _hex64(block.get("packet_sha256"))
+            if sha is None:
+                malformed = True
+            elif sha not in sha_values:
+                sha_values.append(sha)
+        if "packet_hmac" in block:
+            packet_hmac = _hex64(block.get("packet_hmac"))
+            if packet_hmac is None:
+                malformed = True
+            elif packet_hmac not in hmac_values:
+                hmac_values.append(packet_hmac)
+
+    ambiguous = len(sha_values) > 1 or len(hmac_values) > 1
+    sha = sha_values[0] if len(sha_values) == 1 else None
+    packet_hmac = hmac_values[0] if len(hmac_values) == 1 else None
+    return sha, packet_hmac, malformed or ambiguous
+
+
+def expected_evidence_from_query(
+    packet: object,
+    *,
+    project_root: Path | str,
+) -> ExpectedEvidenceExtraction:
+    """Return validated evidence lists/tails from single-dimension batches.
+
+    A dimension batch is one whose ``dimensions`` is exactly a single-element
+    list (the sweep batch never matches). Packet evidence is trusted pipeline
+    data, but a legacy, corrupt, or pre-fix packet can still carry unsafe
+    spellings. Each list therefore passes the same project-relative resolved
+    containment contract as reviewer-supplied ``files_read`` before it is
+    persisted. If any entry in one dimension's list is unsafe, only that
+    dimension's join is dropped to unknown and a warning is disclosed; other
+    dimensions keep their valid evidence.
+    """
+    root = _resolved_project_root(project_root)
+    if root is None:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "expected evidence could not be validated: project root is "
+                "unresolvable; recording coverage expectations as unknown"
+            ]
+        )
+    if not isinstance(packet, dict):
+        return ExpectedEvidenceExtraction.empty()
     batches = packet.get("investigation_batches")
     if not isinstance(batches, list):
-        return {}
+        return ExpectedEvidenceExtraction.empty()
 
     expected: dict[str, tuple[list[str], int]] = {}
+    warnings: list[str] = []
     for batch in batches:
         if not isinstance(batch, dict):
             continue
@@ -256,18 +342,94 @@ def expected_evidence_from_query(
         evidence_files = batch.get("evidence_files")
         if not isinstance(evidence_files, list):
             continue
-        if any(not isinstance(path, str) for path in evidence_files):
+
+        invalid_reason: str | None = None
+        truncated = batch.get("evidence_files_truncated", 0)
+        if not _is_non_negative_int(truncated):
+            invalid_reason = (
+                "evidence_files_truncated must be a non-negative integer: "
+                f"{truncated!r}"
+            )
+            extra = 0
+        else:
+            extra = truncated
+
+        files: list[str] = []
+        seen_files: set[str] = set()
+        if invalid_reason is None:
+            for index, raw_file in enumerate(evidence_files):
+                normalized, reason = _normalize_file_entry(raw_file, project_root=root)
+                if normalized is None:
+                    invalid_reason = (
+                        f"evidence_files[{index}] {reason}: {raw_file!r}"
+                    )
+                    break
+                if normalized in seen_files:
+                    continue
+                seen_files.add(normalized)
+                files.append(normalized)
+
+        if invalid_reason is not None:
+            warnings.append(
+                f"expected evidence for dimension {dimension!r} was dropped: "
+                f"{invalid_reason}; recording its coverage expectation as unknown"
+            )
             continue
-        truncated = batch.get("evidence_files_truncated")
-        extra = (
-            truncated
-            if isinstance(truncated, int)
-            and not isinstance(truncated, bool)
-            and truncated > 0
-            else 0
+        expected[dimension] = (files, extra)
+    return ExpectedEvidenceExtraction(evidence=expected, warnings=warnings)
+
+
+def bind_expected_evidence_to_reviewed_packet(
+    packet: object,
+    import_payload: object,
+    *,
+    current_packet_sha256: str | None,
+    current_packet_hmac: str | None = None,
+    project_root: Path | str,
+) -> ExpectedEvidenceExtraction:
+    """Join expected evidence only when payload and query name the same packet.
+
+    A hash in the payload is not proof by itself: it is only a binding. It must
+    equal the identity of the current prepared packet, and when an HMAC is
+    supplied it must agree with the current packet HMAC as well. Absence,
+    malformed or conflicting identity, and stale-packet mismatch all degrade
+    to an empty join (``files_expected: null`` downstream), never to a false
+    measurement against whichever packet happens to be latest.
+    """
+    supplied_sha, supplied_hmac, identity_problem = _supplied_packet_identity(
+        import_payload
+    )
+    if supplied_sha is None:
+        warnings = (
+            [
+                "reviewed packet identity is malformed or ambiguous; "
+                "recording coverage expectations as unknown"
+            ]
+            if identity_problem
+            else []
         )
-        expected[dimension] = (list(evidence_files), extra)
-    return expected
+        return ExpectedEvidenceExtraction.empty(warnings)
+
+    current_sha = _hex64(current_packet_sha256)
+    if current_sha is None or supplied_sha != current_sha:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "reviewed packet identity does not match the current prepared "
+                "packet; recording coverage expectations as unknown"
+            ]
+        )
+
+    if supplied_hmac is not None:
+        current_hmac = _hex64(current_packet_hmac)
+        if current_hmac is None or supplied_hmac != current_hmac:
+            return ExpectedEvidenceExtraction.empty(
+                [
+                    "reviewed packet HMAC does not match the current prepared "
+                    "packet; recording coverage expectations as unknown"
+                ]
+            )
+
+    return expected_evidence_from_query(packet, project_root=project_root)
 
 
 def _coerce_expected_evidence(
@@ -351,7 +513,10 @@ def persist_coverage_and_usage(
 
 
 __all__ = [
+    "ExpectedEvidenceExtraction",
+    "bind_expected_evidence_to_reviewed_packet",
     "expected_evidence_from_query",
+    "packet_identity_from_query",
     "persist_coverage_and_usage",
     "validate_dimension_coverage",
     "validate_runner_usage",

@@ -96,10 +96,10 @@ def assemble_holistic_batches(
 ) -> list[dict[str, Any]]:
     """Build, enrich, and scope holistic investigation batches in one place.
 
-    ``scoped_file_count`` is the review's discovery census (``len(scoped_files)``),
-    not the size of ``allowed_review_files``: that set holds one entry per
-    accepted spelling (absolute, ``./``-prefixed, project-relative), so its size
-    overstates how many files the review actually covers.
+    ``scoped_file_count`` is the review's discovery census (``len(scoped_files)``).
+    ``allowed_review_files`` holds exactly one canonical project-relative
+    spelling per accepted file; files that resolve outside the project or the
+    declared scan root are absent from it.
     """
     batches = deps.build_investigation_batches_fn(
         holistic_ctx,

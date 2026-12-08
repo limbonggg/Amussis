@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +26,26 @@ from amussis.intelligence.review.runtime.paths import (
     blind_packet_path,
     review_packet_dir,
 )
+
+
+REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
+
+
+def review_anchor_key() -> bytes | None:
+    """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
+
+    A key shorter than 32 characters is treated as absent: a guessable key
+    would make the anchor look verified while proving nothing.
+    """
+    value = os.environ.get(REVIEW_ANCHOR_ENV, "")
+    if len(value) < 32:
+        return None
+    return value.encode()
+
+
+def packet_hmac_hex(data: bytes, key: bytes) -> str:
+    """Return the HMAC-SHA256 of *data* under *key*, as lowercase hex."""
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
 def do_prepare(
@@ -67,6 +90,23 @@ def do_prepare(
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
     _write_blind_packet_snapshot(data, blind_path=blind_path, stamp=stamp)
+    blind_bytes = blind_path.read_bytes()
+    data["blind_packet_sha256"] = hashlib.sha256(blind_bytes).hexdigest()
+    key = review_anchor_key()
+    if key is None:
+        print(
+            colorize(
+                f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
+                "characters; the blind packet has no HMAC anchor, so a supplied "
+                "packet HMAC cannot be verified at import and coverage "
+                "expectations record as unknown.",
+                "yellow",
+            )
+        )
+    else:
+        digest = packet_hmac_hex(blind_bytes, key)
+        safe_write_text(blind_path.with_suffix(".hmac"), digest + "\n")
+        data["blind_packet_hmac"] = digest
     data["blind_packet_path"] = str(blind_path)
     write_query(data)
     _print_prepare_summary(
@@ -222,6 +262,28 @@ def _print_prepare_summary(
             "dim",
         )
     )
+    packet_sha = data.get("blind_packet_sha256")
+    if isinstance(packet_sha, str) and packet_sha:
+        print(colorize(f"  Blind packet SHA-256: {packet_sha}", "bold"))
+        print(
+            colorize(
+                "  Copy that hex into reviewed_packet.packet_sha256 in issues.json "
+                "so coverage joins to this exact packet; without it coverage "
+                "expectations are honestly unknown.",
+                "dim",
+            )
+        )
+    hmac_digest = data.get("blind_packet_hmac")
+    if hmac_digest:
+        print(colorize(f"  Blind packet HMAC: {hmac_digest}", "bold"))
+        print(
+            colorize(
+                "  Copy that hex into provenance.packet_hmac in issues.json; "
+                "the importer compares it with the HMAC recorded for the "
+                "prepared packet (it never reads the .hmac file).",
+                "dim",
+            )
+        )
     print(colorize("\n  Workflow:", "bold"))
     for step_i, step in enumerate(blind_workflow(data.get("workflow", [])), 1):
         print(colorize(f"    {step_i}. {step}", "dim"))

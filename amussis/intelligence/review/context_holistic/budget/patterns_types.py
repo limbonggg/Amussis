@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 
 from ._nodes import FUNCTION_NODES
 
@@ -43,7 +43,7 @@ def _find_typed_dict_usage_violations(
 
     violations: list[dict] = []
     for filepath, tree in parsed_trees.items():
-        rpath = rel(filepath)
+        rpath = rel_to_project(filepath)
 
         typed_vars: dict[str, str] = {}
         for node in ast.walk(tree):
@@ -103,7 +103,7 @@ def _find_dict_any_annotations(
     """Find parameters/returns annotated as dict[str, Any]."""
     results: list[dict] = []
     for filepath, tree in parsed_trees.items():
-        rpath = rel(filepath)
+        rpath = rel_to_project(filepath)
         for node in ast.walk(tree):
             if not isinstance(node, FUNCTION_NODES):
                 continue

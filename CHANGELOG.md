@@ -10,27 +10,33 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
-- Review packets now carry a measurable evidence manifest: every
-  investigation batch lists the project files that dimension is expected to
-  read (`evidence_files`, with `evidence_files_truncated` when the per-batch
-  cap dropped entries and `evidence_collector_error` when collection failed),
-  and the full-sweep batch declares its scope and scoped file count instead of
-  listing files. Batch content is part of the blind packet, so its bytes
-  change — a review prepared before this addition must be re-prepared before
-  import.
-- Review imports accept two optional top-level keys: `dimension_coverage`
-  (per-dimension `files_read`, validated fail-closed against the project root
-  — absolute, `..`, and out-of-containment paths refuse the import, and
-  `--allow-partial` drops only the invalid entries with stderr warnings) and
-  `runner_usage` (display-only per-batch model, token, and wall-time metadata;
-  never scored). The import records the packet's expected evidence count and
-  list alongside the self-report, so later inspection needs no packet.
+- Review packets now carry a measurable evidence manifest: each batch for a
+  mapped scored dimension lists the canonical project-root-relative files
+  that dimension is expected to read (`evidence_files`, with
+  `evidence_files_truncated` when the per-batch cap dropped entries and
+  `evidence_collector_error` when collection failed), constrained to the
+  resolved project and review scope. Custom/unmapped dimensions have no
+  evidence keys; the full-sweep batch declares its scope and scoped file
+  count instead of listing files. Batch content is part of the blind packet,
+  so its bytes change — a review prepared before this
+  addition must be re-prepared before import.
+- Review imports accept three optional top-level keys: `reviewed_packet`
+  (`packet_sha256` identifying the exact blind packet reviewed),
+  `dimension_coverage` (per-dimension `files_read`, validated fail-closed
+  against the project root — absolute, `..`, and out-of-containment paths
+  refuse the import, and `--allow-partial` drops only the invalid entries
+  with stderr warnings) and `runner_usage` (display-only per-batch model,
+  token, and wall-time metadata; never scored). The import records the
+  packet's expected evidence count and list alongside the self-report only
+  when the payload identity matches the current prepared packet; absent or
+  stale identity records unknown expected evidence instead of a false join.
 - `amussis review --coverage` inspects the persisted self-report read-only:
   expected files, files read, overlap percentage, whether a real assessment
   exists, and the last import per dimension; `--format json` emits the
-  machine envelope. It exits `3` before the first scan and `0` with an honest
-  empty table when no review has imported coverage yet. Coverage is
-  self-reported by reviewers, not proof of reading.
+  machine envelope. Once project/language resolution succeeds, it exits `3`
+  before the first scan and `0` with an honest empty table when no review
+  has imported coverage yet. Coverage is self-reported by reviewers, not
+  proof of reading.
 
 ### Changed
 
