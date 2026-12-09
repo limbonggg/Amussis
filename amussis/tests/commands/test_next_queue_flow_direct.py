@@ -1108,7 +1108,7 @@ def test_serialize_item_cleans_nested_plan_cluster_dependency_metadata() -> None
                 "description": "cycle cluster",
                 "total_items": 2,
                 "action_steps": [{"step": 1}],
-                "depends_on_clusters": ["cycle-b", "cycle-b"],
+                "depends_on_clusters": ["cycle-b", 123, "cycle-b", True, ["x"], {"y": 1}, None, ""],
                 "dependency_order": True,
                 "priority": "high",
                 "execution_status": 123,
@@ -1120,7 +1120,7 @@ def test_serialize_item_cleans_nested_plan_cluster_dependency_metadata() -> None
         "description": "cycle cluster",
         "total_items": 2,
         "action_steps": [{"step": 1}],
-        "depends_on_clusters": ["cycle-b"],
+        "depends_on_clusters": ["cycle-b", ""],
     }
 
     valid = next_output.serialize_item(
@@ -1140,3 +1140,166 @@ def test_serialize_item_cleans_nested_plan_cluster_dependency_metadata() -> None
     assert valid["plan_cluster"]["priority"] == 0
     assert valid["plan_cluster"]["execution_status"] == "active"
     assert valid["plan_cluster"]["depends_on_clusters"] == ["base"]
+
+
+def _divergent_stamp_cycle_plan() -> tuple[list[dict], dict]:
+    """Canonical manual `clean` stamp + `auto` cycle-a membership (B1 shape)."""
+    issues = [
+        _issue("smells::src/div.py::one", file="src/div.py"),
+        _issue("smells::src/sib.py::one", file="src/sib.py"),
+    ]
+    clusters = {
+        "clean": {
+            "issue_ids": [issues[0]["id"]],
+            "depends_on_clusters": [],
+            "execution_status": "active",
+            "auto": False,
+        },
+        "cycle-a": {
+            "issue_ids": [issue["id"] for issue in issues],
+            "depends_on_clusters": ["cycle-b"],
+            "execution_status": "active",
+            "auto": True,
+        },
+        "cycle-b": {
+            "issue_ids": [],
+            "depends_on_clusters": ["cycle-a"],
+            "execution_status": "active",
+            "auto": True,
+        },
+    }
+    plan = _dependency_plan(issues, clusters)
+    plan["overrides"] = {issues[0]["id"]: {"cluster": "clean"}}
+    return issues, plan
+
+
+def test_cluster_drilldown_divergent_stamp_falls_back_to_membership_warnings(
+    capsys,
+) -> None:
+    issues, plan = _divergent_stamp_cycle_plan()
+
+    payload, _out = _run_dependency_view(issues, plan, capsys, cluster="cycle-a")
+
+    assert [item["id"] for item in payload["items"]] == [
+        issues[0]["id"],
+        issues[1]["id"],
+    ]
+    by_id = {item["id"]: item for item in payload["items"]}
+    # Override stamp is preserved; it just carries no warning itself.
+    assert by_id[issues[0]["id"]]["plan_cluster"]["name"] == "clean"
+    expected = ["Dependency cycle: cycle-a -> cycle-b -> cycle-a."]
+    assert all(item["dependency_warnings"] == expected for item in payload["items"])
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    assert summaries["cycle-a"]["dependency_warnings"] == expected
+    assert expected[0] in payload["queue_explanation"]
+
+
+def test_divergent_stamp_membership_warning_attaches_without_drilldown(
+    capsys,
+) -> None:
+    # build_query_payload has no drill-down context: membership warnings attach
+    # to issue items in every view, exactly as membership-only items already did.
+    issues, plan = _divergent_stamp_cycle_plan()
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    by_id = {item["id"]: item for item in payload["items"] if item.get("kind") != "cluster"}
+    expected = ["Dependency cycle: cycle-a -> cycle-b -> cycle-a."]
+    assert by_id[issues[0]["id"]]["dependency_warnings"] == expected
+    assert by_id[issues[1]["id"]]["dependency_warnings"] == expected
+
+
+def test_build_query_payload_divergent_and_malformed_stamps_use_membership() -> None:
+    from amussis.app.commands.next import output as next_output
+
+    cycle_warning = "Dependency cycle: cycle-a -> cycle-b -> cycle-a."
+    plan = {
+        "clusters": {
+            "clean": {"issue_ids": ["div", "clean-only"], "depends_on_clusters": []},
+            "cycle-a": {
+                "issue_ids": ["div", "malformed", "empty", "stamped-warned"],
+                "depends_on_clusters": ["cycle-b"],
+            },
+            "cycle-b": {"issue_ids": [], "depends_on_clusters": ["cycle-a"]},
+            "selfy": {"issue_ids": [], "depends_on_clusters": ["selfy"]},
+        },
+        "queue_order": ["div", "malformed", "empty", "stamped-warned", "clean-only"],
+    }
+    items = [
+        {
+            "id": "div",
+            "kind": "issue",
+            "plan_cluster": {"name": "clean"},
+        },
+        {
+            "id": "malformed",
+            "kind": "issue",
+            "plan_cluster": {"name": 123},
+        },
+        {
+            "id": "empty",
+            "kind": "issue",
+            "plan_cluster": {"name": ""},
+        },
+        {
+            "id": "stamped-warned",
+            "kind": "issue",
+            "plan_cluster": {"name": "selfy"},
+        },
+        {
+            "id": "clean-only",
+            "kind": "issue",
+            "plan_cluster": {"name": "clean"},
+        },
+    ]
+
+    payload = next_output.build_query_payload(
+        {"total": len(items)}, items, command="next", narrative=None, plan=plan
+    )
+
+    by_id = {item["id"]: item for item in payload["items"]}
+    assert by_id["div"]["dependency_warnings"] == [cycle_warning]
+    assert by_id["malformed"]["dependency_warnings"] == [cycle_warning]
+    assert by_id["empty"]["dependency_warnings"] == [cycle_warning]
+    # A stamped cluster that itself has warnings still wins over membership.
+    assert by_id["stamped-warned"]["dependency_warnings"] == [
+        'Cluster "selfy" depends on itself.'
+    ]
+    # Stamped clean with no warned membership stays warning-free.
+    assert "dependency_warnings" not in by_id["clean-only"]
+
+
+def test_next_json_keeps_only_string_declared_dependencies(capsys) -> None:
+    issues = [
+        _issue("smells::src/da.py::one", file="src/da.py"),
+        _issue("smells::src/da.py::two", file="src/da.py"),
+    ]
+    mixed: list = ["db", 123, True, 1.5, ["x"], {"y": 1}, "db", None, ""]
+    plan = _dependency_plan(
+        issues,
+        {
+            "da": {
+                "issue_ids": [issue["id"] for issue in issues],
+                "depends_on_clusters": mixed,
+                "execution_status": "active",
+            },
+            "db": {"issue_ids": [], "depends_on_clusters": []},
+        },
+    )
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    by_id = {item["id"]: item for item in payload["items"]}
+    # Strings only (empty string kept, matching the warnings path), deduped.
+    assert by_id["da"]["depends_on_clusters"] == ["db", ""]
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    assert summaries["da"]["depends_on_clusters"] == ["db", ""]
+    assert by_id["da"]["dependency_warnings"] == [
+        'Cluster "da" depends on unknown cluster "".'
+    ]
+    explanation = payload["queue_explanation"]
+    assert "da: depends on db" in explanation
+    for leaked in ("123", "True", "1.5", "['x']", "{'y': 1}", "None"):
+        assert leaked not in explanation
+    # _run_dependency_view asserts the persisted plan is unchanged.
+    assert plan["clusters"]["da"]["depends_on_clusters"] == mixed

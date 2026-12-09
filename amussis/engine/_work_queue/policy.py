@@ -219,9 +219,9 @@ def _dependency_explanation_lines(
         cluster = coerce_mapping(raw_cluster)
         details: list[str] = []
         dependencies = coerce_sequence(cluster.get("depends_on_clusters"))
-        deduped_dependencies: list[Any] = []
+        deduped_dependencies: list[str] = []
         for dependency in dependencies:
-            if dependency not in deduped_dependencies:
+            if isinstance(dependency, str) and dependency not in deduped_dependencies:
                 deduped_dependencies.append(dependency)
         if deduped_dependencies:
             rendered_dependencies = ", ".join(

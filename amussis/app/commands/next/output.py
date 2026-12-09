@@ -20,11 +20,11 @@ from amussis.engine._work_queue.types import (
 _CLUSTER_MEMBER_SAMPLE_LIMIT = 25
 
 
-def _deduplicated(values: Sequence[Any]) -> list[Any]:
-    """Order-preserving dedup for declared dependencies (unhashable-safe)."""
-    deduped: list[Any] = []
+def _deduplicated(values: Sequence[Any]) -> list[str]:
+    """Order-preserving dedup of string declared dependencies."""
+    deduped: list[str] = []
     for value in values:
-        if value not in deduped:
+        if isinstance(value, str) and value not in deduped:
             deduped.append(value)
     return deduped
 
@@ -198,16 +198,13 @@ def build_query_payload(
             continue
         plan_cluster = coerce_mapping(serialized_item.get("plan_cluster"))
         stamped_name = plan_cluster.get("name")
+        candidate_names: list[str] = []
         if isinstance(stamped_name, str) and stamped_name:
-            candidate_names = [stamped_name]
-        else:
-            item_id = serialized_item.get("id")
-            candidate_names = (
-                memberships_by_issue.get(item_id, [])
-                if isinstance(item_id, str)
-                else []
-            )
-        for candidate_name in candidate_names:
+            candidate_names.append(stamped_name)
+        item_id = serialized_item.get("id")
+        if isinstance(item_id, str):
+            candidate_names.extend(memberships_by_issue.get(item_id, []))
+        for candidate_name in dict.fromkeys(candidate_names):
             candidate_warnings = warnings_by_cluster.get(candidate_name)
             if candidate_warnings:
                 serialized_item["dependency_warnings"] = list(candidate_warnings)

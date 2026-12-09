@@ -40,9 +40,9 @@ def _dependency_metadata(cluster_data: dict[str, Any]) -> dict[str, Any]:
     """Pass through optional persisted cluster dependency fields unchanged."""
     metadata: dict[str, Any] = {}
     if "depends_on_clusters" in cluster_data:
-        deduped_dependencies: list[Any] = []
+        deduped_dependencies: list[str] = []
         for dependency in coerce_sequence(cluster_data.get("depends_on_clusters")):
-            if dependency not in deduped_dependencies:
+            if isinstance(dependency, str) and dependency not in deduped_dependencies:
                 deduped_dependencies.append(dependency)
         metadata["depends_on_clusters"] = deduped_dependencies
     for key in ("dependency_order", "priority"):

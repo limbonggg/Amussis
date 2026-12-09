@@ -214,7 +214,7 @@ def test_enrich_omits_malformed_dependency_metadata_and_deduplicates_dependencie
                 "issue_ids": ["ISS-1"],
                 "description": "bad cluster",
                 "action_steps": [],
-                "depends_on_clusters": ["missing", "missing", "bad"],
+                "depends_on_clusters": ["missing", 123, "missing", True, ["x"], {"y": 1}, None, "bad", ""],
                 "dependency_order": True,
                 "priority": "high",
                 "execution_status": 123,
@@ -230,5 +230,5 @@ def test_enrich_omits_malformed_dependency_metadata_and_deduplicates_dependencie
         "description": "bad cluster",
         "total_items": 1,
         "action_steps": [],
-        "depends_on_clusters": ["missing", "bad"],
+        "depends_on_clusters": ["missing", "bad", ""],
     }
