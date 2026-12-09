@@ -47,11 +47,13 @@ def _dependencies_by_cluster(
         if not isinstance(name, str):
             continue
         cluster = coerce_mapping(raw_cluster)
-        dependencies[name] = [
-            dependency
-            for dependency in coerce_sequence(cluster.get("depends_on_clusters"))
-            if isinstance(dependency, str)
-        ]
+        declared: list[str] = []
+        seen: set[str] = set()
+        for dependency in coerce_sequence(cluster.get("depends_on_clusters")):
+            if isinstance(dependency, str) and dependency not in seen:
+                seen.add(dependency)
+                declared.append(dependency)
+        dependencies[name] = declared
     return dependencies
 
 
@@ -217,15 +219,25 @@ def _dependency_explanation_lines(
         cluster = coerce_mapping(raw_cluster)
         details: list[str] = []
         dependencies = coerce_sequence(cluster.get("depends_on_clusters"))
-        if dependencies:
+        deduped_dependencies: list[Any] = []
+        for dependency in dependencies:
+            if dependency not in deduped_dependencies:
+                deduped_dependencies.append(dependency)
+        if deduped_dependencies:
             rendered_dependencies = ", ".join(
-                safe_display(dependency, limit=0) for dependency in dependencies
+                safe_display(dependency, limit=0)
+                for dependency in deduped_dependencies
             )
             details.append(f"depends on {rendered_dependencies}")
-        for key in ("dependency_order", "priority", "execution_status"):
+        for key in ("dependency_order", "priority"):
             value = cluster.get(key)
-            if value is not None:
+            if isinstance(value, int) and not isinstance(value, bool):
                 details.append(f"{key}={safe_display(value, limit=0)}")
+        execution_status = cluster.get("execution_status")
+        if isinstance(execution_status, str):
+            details.append(
+                f"execution_status={safe_display(execution_status, limit=0)}"
+            )
         if details:
             rendered_name = safe_display(name, limit=0)
             lines.append(f"      {rendered_name}: {'; '.join(details)}")

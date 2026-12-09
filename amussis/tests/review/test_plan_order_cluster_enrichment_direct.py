@@ -204,3 +204,31 @@ def test_large_cluster_enrichment_is_far_cheaper_than_per_item_rebuild():
         f"optimized enrichment only {ratio:.2f}x faster than per-item rebuild "
         f"({reference_time * 1000:.1f}ms vs {optimized_time * 1000:.1f}ms at K={k})"
     )
+
+
+def test_enrich_omits_malformed_dependency_metadata_and_deduplicates_dependencies():
+    items: list[dict] = [{"id": "ISS-1"}]
+    plan = {
+        "clusters": {
+            "bad": {
+                "issue_ids": ["ISS-1"],
+                "description": "bad cluster",
+                "action_steps": [],
+                "depends_on_clusters": ["missing", "missing", "bad"],
+                "dependency_order": True,
+                "priority": "high",
+                "execution_status": 123,
+            }
+        },
+        "overrides": {"ISS-1": {"cluster": "bad"}},
+    }
+
+    enrich_plan_metadata(items, plan)  # type: ignore[arg-type]
+
+    assert items[0]["plan_cluster"] == {
+        "name": "bad",
+        "description": "bad cluster",
+        "total_items": 1,
+        "action_steps": [],
+        "depends_on_clusters": ["missing", "bad"],
+    }

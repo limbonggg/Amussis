@@ -618,7 +618,7 @@ def _dependency_plan(issues: list[dict], clusters: dict) -> dict:
 
 
 def _run_dependency_view(
-    issues: list[dict], plan: dict, capsys
+    issues: list[dict], plan: dict, capsys, **args_overrides
 ) -> tuple[dict, str]:
     issue_map = {issue["id"]: issue for issue in issues}
     state = {
@@ -634,7 +634,7 @@ def _run_dependency_view(
     written: list[dict] = []
 
     queue_flow_mod.build_and_render_execution_queue(
-        _args(count=20, explain=True, format="json"),
+        _args(count=20, explain=True, format="json", **args_overrides),
         state=state,
         config={},
         deps=queue_flow_mod.QueueRenderDeps(
@@ -887,3 +887,256 @@ def test_next_json_and_explain_leave_shared_dependency_dag_silent(capsys) -> Non
         for cluster in payload["plan"]["clusters"]
     )
     assert "Dependency cycle: " not in payload["queue_explanation"]
+
+
+def _focused_cycle_plan() -> tuple[list[dict], dict]:
+    names = ["focused", "cycle-a", "cycle-b"]
+    issues = [
+        _issue(f"smells::src/{name}.py::{suffix}", file=f"src/{name}.py")
+        for name in names
+        for suffix in ("one", "two")
+    ]
+    issue_ids = iter(issue["id"] for issue in issues)
+    clusters = {
+        "focused": {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": [],
+            "execution_status": "active",
+        },
+        "cycle-a": {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": ["cycle-b"],
+            "execution_status": "active",
+        },
+        "cycle-b": {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": ["cycle-a"],
+            "execution_status": "active",
+        },
+    }
+    return issues, _dependency_plan(issues, clusters)
+
+
+def test_focused_cluster_explain_hides_unrelated_dependency_warnings(capsys) -> None:
+    issues, plan = _focused_cycle_plan()
+
+    payload, _out = _run_dependency_view(issues, plan, capsys, cluster="focused")
+
+    assert [item["id"] for item in payload["items"]] == [
+        issues[0]["id"],
+        issues[1]["id"],
+    ]
+    explanation = payload["queue_explanation"]
+    assert "focused: execution_status=active" in explanation
+    assert "cycle-a" not in explanation
+    assert "cycle-b" not in explanation
+    assert "Dependency cycle" not in explanation
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    assert summaries["cycle-a"]["dependency_warnings"] == [
+        "Dependency cycle: cycle-a -> cycle-b -> cycle-a."
+    ]
+
+
+def test_focused_cluster_explain_keeps_cycle_warning_for_requested_cluster(
+    capsys,
+) -> None:
+    issues, plan = _focused_cycle_plan()
+
+    payload, _out = _run_dependency_view(issues, plan, capsys, cluster="cycle-a")
+
+    assert [item["id"] for item in payload["items"]] == [
+        issues[2]["id"],
+        issues[3]["id"],
+    ]
+    explanation = payload["queue_explanation"]
+    assert explanation.count("Dependency cycle:") == 1
+    assert "Dependency cycle: cycle-a -> cycle-b -> cycle-a." in explanation
+    assert "focused:" not in explanation
+
+
+def test_cluster_drilldown_json_items_carry_dependency_warnings(capsys) -> None:
+    issues, plan = _focused_cycle_plan()
+
+    payload, _out = _run_dependency_view(issues, plan, capsys, cluster="cycle-a")
+
+    assert [item["id"] for item in payload["items"]] == [
+        issues[2]["id"],
+        issues[3]["id"],
+    ]
+    expected = ["Dependency cycle: cycle-a -> cycle-b -> cycle-a."]
+    assert all(item.get("kind") != "cluster" for item in payload["items"])
+    assert all(item["dependency_warnings"] == expected for item in payload["items"])
+
+
+def test_build_query_payload_attaches_warnings_via_plan_cluster_name() -> None:
+    from amussis.app.commands.next import output as next_output
+
+    plan = {
+        "clusters": {
+            "cycle-a": {"issue_ids": ["smells::src/a.py::one"], "depends_on_clusters": ["cycle-b"]},
+            "cycle-b": {"issue_ids": [], "depends_on_clusters": ["cycle-a"]},
+        },
+        "queue_order": ["smells::src/a.py::one"],
+    }
+    items = [
+        {
+            "id": "smells::src/a.py::one",
+            "kind": "issue",
+            "plan_cluster": {"name": "cycle-a"},
+        }
+    ]
+
+    payload = next_output.build_query_payload(
+        {"total": 1}, items, command="next", narrative=None, plan=plan
+    )
+
+    assert payload["items"][0]["dependency_warnings"] == [
+        "Dependency cycle: cycle-a -> cycle-b -> cycle-a."
+    ]
+
+
+def test_next_json_omits_malformed_dependency_metadata(capsys) -> None:
+    issues = [
+        _issue(f"smells::src/{name}.py::{suffix}", file=f"src/{name}.py")
+        for name in ("bad", "good")
+        for suffix in ("one", "two")
+    ]
+    issue_ids = iter(issue["id"] for issue in issues)
+    clusters = {
+        "bad": {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": [],
+            "dependency_order": True,
+            "priority": "high",
+            "execution_status": 123,
+        },
+        "good": {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": [],
+            "dependency_order": 0,
+            "priority": 0,
+            "execution_status": "active",
+        },
+    }
+    plan = _dependency_plan(issues, clusters)
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    by_id = {item["id"]: item for item in payload["items"]}
+    assert "dependency_order" not in by_id["bad"]
+    assert "priority" not in by_id["bad"]
+    assert by_id["bad"]["execution_status"] == "review"
+    assert by_id["good"]["dependency_order"] == 0
+    assert by_id["good"]["priority"] == 0
+    assert by_id["good"]["execution_status"] == "active"
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    for key in ("dependency_order", "priority", "execution_status"):
+        assert key not in summaries["bad"]
+    assert summaries["good"]["dependency_order"] == 0
+    assert summaries["good"]["priority"] == 0
+    assert summaries["good"]["execution_status"] == "active"
+    explanation = payload["queue_explanation"]
+    assert "dependency_order=True" not in explanation
+    assert "priority=high" not in explanation
+    assert "execution_status=123" not in explanation
+    assert "dependency_order=0" in explanation
+
+
+def test_dependency_warnings_deduplicate_duplicate_declarations() -> None:
+    plan = {
+        "clusters": {
+            "self": {"depends_on_clusters": ["self", "self"]},
+            "dangling": {"depends_on_clusters": ["missing", "missing"]},
+            "a": {"depends_on_clusters": ["b", "b"]},
+            "b": {"depends_on_clusters": ["a", "a"]},
+        }
+    }
+
+    warnings = cluster_dependency_warnings(plan)
+
+    assert warnings["self"] == ['Cluster "self" depends on itself.']
+    assert warnings["dangling"] == [
+        'Cluster "dangling" depends on unknown cluster "missing".'
+    ]
+    assert warnings["a"] == ["Dependency cycle: a -> b -> a."]
+    assert warnings["b"] == ["Dependency cycle: a -> b -> a."]
+
+
+def test_next_json_deduplicates_duplicate_declared_dependencies(capsys) -> None:
+    issues = [
+        _issue("smells::src/dup.py::one", file="src/dup.py"),
+        _issue("smells::src/dup.py::two", file="src/dup.py"),
+    ]
+    plan = _dependency_plan(
+        issues,
+        {
+            "dup": {
+                "issue_ids": [issue["id"] for issue in issues],
+                "depends_on_clusters": ["missing", "missing", "dup", "dup"],
+                "execution_status": "active",
+            }
+        },
+    )
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    item = payload["items"][0]
+    expected_warnings = [
+        'Cluster "dup" depends on unknown cluster "missing".',
+        'Cluster "dup" depends on itself.',
+    ]
+    assert item["depends_on_clusters"] == ["missing", "dup"]
+    assert item["dependency_warnings"] == expected_warnings
+    summary = payload["plan"]["clusters"][0]
+    assert summary["depends_on_clusters"] == ["missing", "dup"]
+    assert summary["dependency_warnings"] == expected_warnings
+    explanation = payload["queue_explanation"]
+    assert explanation.count(expected_warnings[0]) == 1
+    assert explanation.count(expected_warnings[1]) == 1
+    assert "dup: depends on missing, dup;" in explanation
+
+
+def test_serialize_item_cleans_nested_plan_cluster_dependency_metadata() -> None:
+    from amussis.app.commands.next import output as next_output
+
+    malformed = next_output.serialize_item(
+        {
+            "id": "smells::src/a.py::one",
+            "kind": "issue",
+            "plan_cluster": {
+                "name": "cycle-a",
+                "description": "cycle cluster",
+                "total_items": 2,
+                "action_steps": [{"step": 1}],
+                "depends_on_clusters": ["cycle-b", "cycle-b"],
+                "dependency_order": True,
+                "priority": "high",
+                "execution_status": 123,
+            },
+        }
+    )
+    assert malformed["plan_cluster"] == {
+        "name": "cycle-a",
+        "description": "cycle cluster",
+        "total_items": 2,
+        "action_steps": [{"step": 1}],
+        "depends_on_clusters": ["cycle-b"],
+    }
+
+    valid = next_output.serialize_item(
+        {
+            "id": "smells::src/a.py::one",
+            "kind": "issue",
+            "plan_cluster": {
+                "name": "good",
+                "depends_on_clusters": ["base"],
+                "dependency_order": 0,
+                "priority": 0,
+                "execution_status": "active",
+            },
+        }
+    )
+    assert valid["plan_cluster"]["dependency_order"] == 0
+    assert valid["plan_cluster"]["priority"] == 0
+    assert valid["plan_cluster"]["execution_status"] == "active"
+    assert valid["plan_cluster"]["depends_on_clusters"] == ["base"]
