@@ -605,3 +605,161 @@ def test_empty_execution_view_respects_filter_context(
         assert "The full queue still has 1 item" in out
         if case == "cluster":
             assert "amussis plan focus --clear" in out
+
+
+def _dependency_plan(issues: list[dict], clusters: dict) -> dict:
+    plan = empty_plan()
+    plan["queue_order"] = [issue["id"] for issue in issues]
+    plan["plan_start_scores"] = {"strict": 75.0}
+    plan["refresh_state"]["postflight_scan_completed_at_scan_count"] = 5
+    plan["clusters"] = clusters
+    return plan
+
+
+def _run_dependency_view(
+    issues: list[dict], plan: dict, capsys
+) -> tuple[dict, str]:
+    issue_map = {issue["id"]: issue for issue in issues}
+    state = {
+        "issues": issue_map,
+        "work_items": issue_map,
+        "dimension_scores": {},
+        "scan_path": ".",
+        "potentials": {},
+        "scan_count": 5,
+    }
+    state_before = json.loads(json.dumps(state))
+    plan_before = json.loads(json.dumps(plan))
+    written: list[dict] = []
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(count=20, explain=True, format="json"),
+        state=state,
+        config={},
+        deps=queue_flow_mod.QueueRenderDeps(
+            load_plan_fn=lambda: plan,
+            write_query_fn=lambda payload: written.append(payload),
+        ),
+    )
+
+    out = capsys.readouterr().out
+    assert len(written) == 1
+    assert state == state_before
+    assert plan == plan_before
+    assert json.loads(out) == written[0]
+    return written[0], out
+
+
+def test_next_json_and_explain_surface_dependency_metadata_without_warnings(
+    capsys,
+) -> None:
+    issues = [
+        _issue("smells::src/base.py::one", file="src/base.py"),
+        _issue("smells::src/feature.py::one", file="src/feature.py"),
+        _issue("smells::src/feature.py::two", file="src/feature.py"),
+    ]
+    plan = _dependency_plan(
+        issues,
+        {
+            "foundation": {
+                "issue_ids": [issues[0]["id"]],
+                "depends_on_clusters": [],
+                "dependency_order": 0,
+                "priority": 0,
+                "execution_status": "active",
+            },
+            "feature": {
+                "issue_ids": [issue["id"] for issue in issues[1:]],
+                "depends_on_clusters": ["foundation"],
+                "dependency_order": 2,
+                "priority": 1,
+                "execution_status": "active",
+            },
+        },
+    )
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    assert [item["id"] for item in payload["items"]] == [issues[0]["id"], "feature"]
+    assert payload["queue"]["total"] == 2
+    assert payload["queue"]["shown_total"] == 2
+    feature = payload["items"][1]
+    assert feature["depends_on_clusters"] == ["foundation"]
+    assert feature["dependency_order"] == 2
+    assert feature["priority"] == 1
+    assert feature["execution_status"] == "active"
+    assert "dependency_warnings" not in feature
+
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    assert summaries["foundation"]["depends_on_clusters"] == []
+    assert summaries["foundation"]["dependency_order"] == 0
+    assert summaries["foundation"]["priority"] == 0
+    assert summaries["feature"]["depends_on_clusters"] == ["foundation"]
+    assert summaries["feature"]["dependency_order"] == 2
+    assert summaries["feature"]["priority"] == 1
+    assert summaries["feature"]["execution_status"] == "active"
+    assert all(
+        "dependency_warnings" not in cluster for cluster in summaries.values()
+    )
+
+    explanation = payload["queue_explanation"]
+    assert "feature: depends on foundation" in explanation
+    assert "dependency_order=2" in explanation
+    assert "priority=1" in explanation
+    assert "execution_status=active" in explanation
+    assert "queue order and resolve eligibility are unchanged" in explanation
+    assert "File-edit independence is not proven" in explanation
+    assert any(
+        "informational only" in note and "resolve eligibility" in note
+        for note in payload["agent_notes"]
+    )
+
+
+def test_next_json_and_explain_warn_about_dependency_anomalies(capsys) -> None:
+    names = ["dangling", "self", "cycle-a", "cycle-b", "cycle-c"]
+    issues = [
+        _issue(f"smells::src/{name}.py::{suffix}", file=f"src/{name}.py")
+        for name in names
+        for suffix in ("one", "two")
+    ]
+    issue_ids = iter(issue["id"] for issue in issues)
+    unknown_dependency = "missing\x1b[2J\nforged"
+    dependencies = {
+        "dangling": [unknown_dependency],
+        "self": ["self"],
+        "cycle-a": ["cycle-b"],
+        "cycle-b": ["cycle-c"],
+        "cycle-c": ["cycle-a"],
+    }
+    clusters = {
+        name: {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": dependencies[name],
+            "execution_status": "active",
+        }
+        for name in names
+    }
+    plan = _dependency_plan(issues, clusters)
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    assert [item["id"] for item in payload["items"]] == names
+    assert payload["queue"]["total"] == len(names)
+    by_name = {item["id"]: item for item in payload["items"]}
+    dangling_warning = by_name["dangling"]["dependency_warnings"][0]
+    assert "unknown cluster" in dangling_warning
+    assert unknown_dependency in dangling_warning
+    assert by_name["dangling"]["depends_on_clusters"] == [unknown_dependency]
+    assert "depends on itself" in by_name["self"]["dependency_warnings"][0]
+
+    cycle = "cycle-a -> cycle-b -> cycle-c -> cycle-a"
+    for name in ("cycle-a", "cycle-b", "cycle-c"):
+        assert any(cycle in warning for warning in by_name[name]["dependency_warnings"])
+
+    explanation = payload["queue_explanation"]
+    assert "unknown cluster" in explanation
+    assert "depends on itself" in explanation
+    assert cycle in explanation
+    assert "\x1b" not in explanation
+    assert "\nforged" not in explanation
+    assert "forged" in explanation

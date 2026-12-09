@@ -15,7 +15,11 @@ See snapshot.py for computation, ../../../dev/QUEUE_LIFECYCLE.md for lifecycle.
 
 from __future__ import annotations
 
-from amussis.base.coercions import coerce_mapping
+from collections.abc import Mapping
+from typing import Any
+
+from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.output.terminal import safe_display
 from amussis.engine._plan.cluster_semantics import (
     EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE,
 )
@@ -30,6 +34,153 @@ from amussis.engine._plan.refresh_lifecycle import (
     user_facing_mode,
 )
 from amussis.engine._work_queue.snapshot import QueueSnapshot
+
+
+def _dependencies_by_cluster(
+    plan: Mapping[str, Any] | None,
+) -> dict[str, list[str]]:
+    """Read declared dependencies without normalizing the persisted plan."""
+    if plan is None:
+        return {}
+    dependencies: dict[str, list[str]] = {}
+    for name, raw_cluster in coerce_mapping(plan.get("clusters")).items():
+        if not isinstance(name, str):
+            continue
+        cluster = coerce_mapping(raw_cluster)
+        dependencies[name] = [
+            dependency
+            for dependency in coerce_sequence(cluster.get("depends_on_clusters"))
+            if isinstance(dependency, str)
+        ]
+    return dependencies
+
+
+def cluster_dependency_warnings(
+    plan: Mapping[str, Any] | None,
+) -> dict[str, list[str]]:
+    """Return read-only unknown-name, self-loop, and multi-node-cycle warnings."""
+    dependencies = _dependencies_by_cluster(plan)
+    warnings: dict[str, list[str]] = {}
+    graph: dict[str, list[str]] = {}
+    for name, declared in dependencies.items():
+        graph[name] = []
+        for dependency in declared:
+            if dependency == name:
+                warnings.setdefault(name, []).append(
+                    f'Cluster "{name}" depends on itself.'
+                )
+            elif dependency not in dependencies:
+                warnings.setdefault(name, []).append(
+                    f'Cluster "{name}" depends on unknown cluster "{dependency}".'
+                )
+            else:
+                graph[name].append(dependency)
+
+    # Iterative DFS avoids imposing a recursion limit on malformed legacy plans.
+    state: dict[str, int] = {}
+    for root in graph:
+        if state.get(root, 0):
+            continue
+        state[root] = 1
+        path = [root]
+        path_positions = {root: 0}
+        stack = [(root, 0)]
+        while stack:
+            name, dependency_index = stack[-1]
+            outgoing = graph[name]
+            if dependency_index >= len(outgoing):
+                stack.pop()
+                state[name] = 2
+                path_positions.pop(name, None)
+                path.pop()
+                continue
+
+            dependency = outgoing[dependency_index]
+            stack[-1] = (name, dependency_index + 1)
+            dependency_state = state.get(dependency, 0)
+            if dependency_state == 0:
+                state[dependency] = 1
+                path_positions[dependency] = len(path)
+                path.append(dependency)
+                stack.append((dependency, 0))
+            elif dependency_state == 1:
+                cycle = [*path[path_positions[dependency] :], dependency]
+                warning = f"Dependency cycle: {' -> '.join(cycle)}."
+                for cycle_member in cycle[:-1]:
+                    member_warnings = warnings.setdefault(cycle_member, [])
+                    if warning not in member_warnings:
+                        member_warnings.append(warning)
+    return warnings
+
+
+def _visible_cluster_names(
+    snapshot: QueueSnapshot,
+    plan: Mapping[str, Any],
+) -> set[str]:
+    clusters = coerce_mapping(plan.get("clusters"))
+    names_by_issue: dict[str, set[str]] = {}
+    for name, raw_cluster in clusters.items():
+        if not isinstance(name, str):
+            continue
+        cluster = coerce_mapping(raw_cluster)
+        for issue_id in coerce_sequence(cluster.get("issue_ids")):
+            if isinstance(issue_id, str):
+                names_by_issue.setdefault(issue_id, set()).add(name)
+
+    visible: set[str] = set()
+    for item in snapshot.execution_items:
+        item_id = item.get("id")
+        if isinstance(item_id, str):
+            visible.update(names_by_issue.get(item_id, set()))
+            if item_id in clusters and item.get("kind") == "cluster":
+                visible.add(item_id)
+        plan_cluster = coerce_mapping(item.get("plan_cluster"))
+        cluster_name = plan_cluster.get("name")
+        if isinstance(cluster_name, str) and cluster_name in clusters:
+            visible.add(cluster_name)
+    return visible
+
+
+def _dependency_explanation_lines(
+    snapshot: QueueSnapshot,
+    plan: Mapping[str, Any] | None,
+) -> list[str]:
+    """Explain persisted dependency metadata for visible clusters only."""
+    if plan is None:
+        return []
+    clusters = coerce_mapping(plan.get("clusters"))
+    visible = _visible_cluster_names(snapshot, plan)
+    warnings = cluster_dependency_warnings(plan)
+    lines: list[str] = []
+    for name, raw_cluster in clusters.items():
+        if not isinstance(name, str) or name not in visible:
+            continue
+        cluster = coerce_mapping(raw_cluster)
+        details: list[str] = []
+        dependencies = coerce_sequence(cluster.get("depends_on_clusters"))
+        if dependencies:
+            rendered_dependencies = ", ".join(
+                safe_display(dependency, limit=0) for dependency in dependencies
+            )
+            details.append(f"depends on {rendered_dependencies}")
+        for key in ("dependency_order", "priority", "execution_status"):
+            value = cluster.get(key)
+            if value is not None:
+                details.append(f"{key}={safe_display(value, limit=0)}")
+        if details:
+            rendered_name = safe_display(name, limit=0)
+            lines.append(f"      {rendered_name}: {'; '.join(details)}")
+        for warning in warnings.get(name, []):
+            lines.append(f"      WARNING: {safe_display(warning, limit=0)}")
+
+    if not lines:
+        return []
+    return [
+        "    Cluster dependency metadata (informational only):",
+        "      Recorded dependencies: queue order and resolve eligibility are unchanged.",
+        "      File-edit independence is not proven; parallel resolution is not permitted.",
+        *lines,
+    ]
 
 
 def _count_auto_and_triage(
@@ -94,6 +245,7 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
                 )
             if triage_count:
                 lines.append(f"      Triage-promoted: {triage_count}")
+        lines.extend(_dependency_explanation_lines(snapshot, plan))
         if objective_backlog_count:
             lines.append(f"    Backlog: {objective_backlog_count} objective items (not in queue_order)")
     elif phase == LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT:
@@ -135,5 +287,6 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
 
 
 __all__ = [
+    "cluster_dependency_warnings",
     "explain_queue",
 ]

@@ -10,6 +10,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
+from amussis.engine._work_queue.policy import cluster_dependency_warnings
 from amussis.engine._work_queue.types import (
     SerializedClusterMember,
     SerializedQueueItem,
@@ -51,6 +52,9 @@ def _serialize_cluster_item(item: WorkQueueItem) -> SerializedQueueItem:
         "cluster_name": item.get("cluster_name", item.get("id")),
         "cluster_auto": item.get("cluster_auto", True),
         "detector": item.get("detector"),
+        "depends_on_clusters": list(
+            coerce_sequence(item.get("depends_on_clusters"))
+        ),
     }
     serialized_cluster["kind"] = "cluster"
     serialized_cluster["primary_command"] = item.get("primary_command")
@@ -67,6 +71,13 @@ def _serialize_cluster_item(item: WorkQueueItem) -> SerializedQueueItem:
     action_steps = coerce_sequence(item.get("action_steps"))
     if action_steps:
         serialized_cluster["action_steps"] = action_steps
+    for key in ("dependency_order", "priority", "execution_status"):
+        value = item.get(key)
+        if value is not None:
+            serialized_cluster[key] = value
+    dependency_warnings = coerce_sequence(item.get("dependency_warnings"))
+    if dependency_warnings:
+        serialized_cluster["dependency_warnings"] = list(dependency_warnings)
     return serialized_cluster
 
 
@@ -126,6 +137,14 @@ def build_query_payload(
 ) -> dict[str, Any]:
     """Build JSON payload for query.json and non-terminal output modes."""
     serialized = [serialize_item(item) for item in items]
+    warnings_by_cluster = cluster_dependency_warnings(plan)
+    for serialized_item in serialized:
+        if serialized_item.get("kind") != "cluster":
+            continue
+        cluster_name = serialized_item.get("cluster_name") or serialized_item.get("id")
+        if isinstance(cluster_name, str) and warnings_by_cluster.get(cluster_name):
+            serialized_item["dependency_warnings"] = warnings_by_cluster[cluster_name]
+
     mode = "execution" if command == "next" else command
     queue_section: dict[str, Any] = {
         "total": queue.get("total", len(items)),
@@ -155,6 +174,7 @@ def build_query_payload(
         "agent_notes": agent_notes,
     }
 
+    has_dependencies = False
     if plan and (
         plan.get("queue_order")
         or plan.get("skipped")
@@ -163,11 +183,21 @@ def build_query_payload(
         clusters_summary = []
         for name, cluster in coerce_mapping(plan.get("clusters")).items():
             member_ids = set(coerce_sequence(cluster.get("issue_ids")))
-            clusters_summary.append({
+            dependencies = list(coerce_sequence(cluster.get("depends_on_clusters")))
+            has_dependencies = has_dependencies or bool(dependencies)
+            cluster_summary = {
                 "name": name,
                 "description": cluster.get("description"),
                 "item_count": len(member_ids),
-            })
+                "depends_on_clusters": dependencies,
+            }
+            for key in ("dependency_order", "priority", "execution_status"):
+                value = cluster.get(key)
+                if value is not None:
+                    cluster_summary[key] = value
+            if warnings_by_cluster.get(name):
+                cluster_summary["dependency_warnings"] = warnings_by_cluster[name]
+            clusters_summary.append(cluster_summary)
         payload["plan"] = {
             "active": True,
             "focus": plan.get("active_cluster"),
@@ -177,6 +207,11 @@ def build_query_payload(
             "plan_overrides_narrative": True,
         }
 
+    if has_dependencies:
+        agent_notes.append(
+            "Cluster dependencies are informational only: queue order and resolve "
+            "eligibility are unchanged; file-edit independence is not proven."
+        )
     return payload
 
 

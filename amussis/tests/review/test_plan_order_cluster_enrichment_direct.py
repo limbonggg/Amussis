@@ -39,11 +39,20 @@ def _reference_enrich(items: list[dict], plan: dict) -> None:
         if override.get("cluster"):
             cluster_name = override["cluster"]
             cluster_data = coerce_mapping(clusters.get(cluster_name))
+            dependency_metadata = {}
+            if "depends_on_clusters" in cluster_data:
+                dependency_metadata["depends_on_clusters"] = list(
+                    coerce_sequence(cluster_data.get("depends_on_clusters"))
+                )
+            for key in ("dependency_order", "priority", "execution_status"):
+                if cluster_data.get(key) is not None:
+                    dependency_metadata[key] = cluster_data[key]
             item["plan_cluster"] = {
                 "name": cluster_name,
                 "description": cluster_data.get("description"),
                 "total_items": len(cluster_issue_ids(cluster_data)),
                 "action_steps": coerce_sequence(cluster_data.get("action_steps")),
+                **dependency_metadata,
             }
 
 
@@ -63,11 +72,16 @@ def _fixture(k: int) -> tuple[list[dict], dict]:
             ],
             "description": "large duplicate cluster",
             "action_steps": [{"step": 1}, {"step": 2}],
+            "depends_on_clusters": ["small"],
+            "dependency_order": 0,
+            "priority": 0,
+            "execution_status": "active",
         },
         "small": {
             "issue_ids": ["ISS-00000", "ISS-00001", None],
             "description": "small cluster",
             "action_steps": [],
+            "depends_on_clusters": [],
         },
         "empty": {},
     }
