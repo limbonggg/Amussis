@@ -1026,3 +1026,121 @@ def test_persist_unknown_expected_records_empty_list_and_null():
     entry = state["dimension_coverage"]["naming_quality"]
     assert entry["expected_evidence_files"] == []
     assert entry["files_expected"] is None
+
+
+def test_packet_evidence_keeps_frozen_spelling_when_file_is_retargeted(tmp_path):
+    """The frozen expectation must not follow a post-prepare symlink retarget.
+
+    The packet named ``src/real.py`` while it was a plain file; the file is
+    then replaced by a symlink to ``src/other.py``. Re-resolving the
+    expectation at import time would move it onto ``other.py`` -- exactly what
+    the reviewer who read through the retargeted path then trivially matches,
+    fabricating coverage of a file they never read.
+    """
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    real = project / "src" / "real.py"
+    other = project / "src" / "other.py"
+    other.write_text("OTHER = 1\n", encoding="utf-8")
+    real.write_text("VALUE = 1\n", encoding="utf-8")
+    packet_sha = _write_retained_packet(project, _naming_batch_packet("src/real.py"))
+    real.unlink()
+    real.symlink_to(other)
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+
+    assert extraction.evidence["naming_quality"] == (["src/real.py"], 0)
+
+
+def test_retargeted_read_and_frozen_expectation_do_not_overlap(tmp_path):
+    """End of the B1 chain: the retargeted read measures as zero coverage."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    real = project / "src" / "real.py"
+    other = project / "src" / "other.py"
+    other.write_text("OTHER = 1\n", encoding="utf-8")
+    real.write_text("VALUE = 1\n", encoding="utf-8")
+    packet_sha = _write_retained_packet(project, _naming_batch_packet("src/real.py"))
+    real.unlink()
+    real.symlink_to(other)
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+    parsed = _load(
+        tmp_path,
+        _coverage_payload(["src/real.py"]),
+        project_root=project,
+    )
+
+    expected_files, _extra = extraction.evidence["naming_quality"]
+    reported = parsed["dimension_coverage"]["naming_quality"]["files_read"]
+    assert expected_files == ["src/real.py"]
+    assert reported == ["src/other.py"]
+    assert not set(reported) & set(expected_files)
+
+
+def test_packet_evidence_retargeted_outside_project_still_degrades(tmp_path):
+    """Containment is still resolved: an escape-retargeted entry fails closed."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    real = project / "src" / "real.py"
+    real.write_text("VALUE = 1\n", encoding="utf-8")
+    outside = tmp_path / "outside.py"
+    outside.write_text("SECRET = 1\n", encoding="utf-8")
+    packet_sha = _write_retained_packet(project, _naming_batch_packet("src/real.py"))
+    real.unlink()
+    real.symlink_to(outside)
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+
+    assert extraction.evidence == {}
+    assert any("naming_quality" in warning for warning in extraction.warnings)
+
+
+def test_packet_evidence_survives_source_deletion_with_same_contract(tmp_path):
+    """A deleted source keeps the frozen lexical identity -- no existence check."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    real = project / "src" / "real.py"
+    real.write_text("VALUE = 1\n", encoding="utf-8")
+    packet_sha = _write_retained_packet(project, _naming_batch_packet("src/real.py"))
+    real.unlink()
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+
+    assert extraction.evidence["naming_quality"] == (["src/real.py"], 0)
+
+
+def test_packet_evidence_double_slash_collapses_without_following_aliases(tmp_path):
+    """Lexical normalization covers separators only, never symlink targets."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    real = project / "src" / "real.py"
+    link = project / "src" / "link.py"
+    real.write_text("VALUE = 1\n", encoding="utf-8")
+    link.symlink_to(real)
+    packet_sha = _write_retained_packet(
+        project, _naming_batch_packet("src//real.py", "src/link.py")
+    )
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+
+    files, _extra = extraction.evidence["naming_quality"]
+    # ``src//real.py`` collapses to ``src/real.py``; the packet's own
+    # ``src/link.py`` spelling persists verbatim -- a packet that names the
+    # symlink means the symlink, and dedupe applies per lexical identity.
+    assert files == ["src/real.py", "src/link.py"]

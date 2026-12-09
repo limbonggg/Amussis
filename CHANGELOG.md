@@ -29,6 +29,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
   token, and wall-time metadata; never scored). Valid `files_read` spellings
   are canonicalized to the resolved file identity, so symlink aliases and
   doubled separators measure as the single physical file they name. The
+  packet's frozen evidence instead keeps its prepare-time spelling —
+  resolution is used only to prove containment — so a path retargeted by a
+  later symlink cannot drag the expectation onto whatever the reviewer
+  happened to read. The
   import records the packet's expected evidence count and list alongside
   the self-report by treating the supplied SHA-256 as a content address
   over the immutable blind packets retained under `.amussis/review_packets/`

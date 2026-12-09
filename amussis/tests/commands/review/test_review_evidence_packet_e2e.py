@@ -671,3 +671,75 @@ def test_coverage_display_survives_packet_and_query_deletion(tmp_path: Path) -> 
     assert entry["expected"] == 1
     assert entry["read"] == 1
     assert entry["coverage_ratio"] == 1.0
+
+
+def test_retargeted_symlink_after_prepare_does_not_inflate_coverage(
+    tmp_path: Path,
+) -> None:
+    """The B1 repro: a frozen expectation must not follow a later retarget.
+
+    Prepare freezes ``src/real.py`` as a plain file. The file is then replaced
+    by a symlink to ``src/other.py`` and the reviewer reports reading
+    ``src/real.py`` -- physically true: they read ``other.py``'s content, and
+    the self-report correctly canonicalizes to that. But the packet's frozen
+    expectation must stay ``src/real.py``: re-resolving it at import time
+    would drag it onto ``other.py`` too, and the ratio would read 1.0 for a
+    file the reviewer never actually read.
+    """
+    root = _project(tmp_path)
+    real = root / "src" / "real.py"
+    other = root / "src" / "other.py"
+    real.write_text("open(__file__).close()\n", encoding="utf-8")
+    other.write_text("OTHER = 1\n", encoding="utf-8")
+    _scan(tmp_path, root)
+    _prepare(tmp_path, root, "--path", ".", "--dimensions", "mid_level_elegance")
+    packet = _query(root)
+    assert _batch(packet, "mid_level_elegance")["evidence_files"] == ["src/real.py"]
+
+    # The retarget: real.py now names other.py's content.
+    real.unlink()
+    real.symlink_to(other)
+
+    payload = _write_payload(
+        root,
+        name="review.json",
+        files_read=["src/real.py"],
+        packet_sha256=packet["blind_packet_sha256"],
+    )
+    result = _import(tmp_path, root, payload)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    entry = _state(root)["dimension_coverage"]["mid_level_elegance"]
+    assert entry["files_read"] == ["src/other.py"]
+    assert entry["expected_evidence_files"] == ["src/real.py"]
+    assert entry["files_expected"] == 1
+
+    coverage = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
+    assert coverage.returncode == 0, coverage.stdout + coverage.stderr
+    measured = json.loads(coverage.stdout)["dimensions"]["mid_level_elegance"]
+    assert measured["read"] == 1
+    assert measured["expected"] == 1
+    assert measured["coverage_ratio"] == 0.0
+
+
+def test_unchanged_plain_file_still_measures_full_coverage(tmp_path: Path) -> None:
+    """The control: without a retarget the honest join is still 1.0."""
+    root = _project(tmp_path)
+    (root / "src" / "real.py").write_text(
+        "open(__file__).close()\n", encoding="utf-8"
+    )
+    _scan(tmp_path, root)
+    _prepare(tmp_path, root, "--path", ".", "--dimensions", "mid_level_elegance")
+    packet = _query(root)
+    payload = _write_payload(
+        root,
+        name="review.json",
+        files_read=["src/real.py"],
+        packet_sha256=packet["blind_packet_sha256"],
+    )
+    result = _import(tmp_path, root, payload)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    coverage = _run_cli(tmp_path, root, "review", "--coverage", "--format", "json")
+    measured = json.loads(coverage.stdout)["dimensions"]["mid_level_elegance"]
+    assert measured["coverage_ratio"] == 1.0

@@ -6,10 +6,15 @@ kept only when it is project-relative and resolves inside the project root
 (symlink escapes fail closed), and only for a dimension the language scores.
 There is deliberately no existence check and no file read -- the engine shows
 these paths, it does not use them, so containment is the entire safety
-property. Contained spellings are then canonicalized to one resolved
-project-relative POSIX identity, so a symlink alias (``src/link.py`` for
-``src/real.py``) and a doubled separator (``src//real.py``) measure as the
-single physical file they name, never as a miss or a second read.
+property. What happens next depends on whose spelling it is: a reviewer's
+``files_read`` are canonicalized to the resolved project-relative POSIX
+identity, so a symlink alias (``src/link.py`` for ``src/real.py``) and a
+doubled separator (``src//real.py``) measure as the single physical file they
+name in the filesystem as it exists at review time. A packet's frozen
+``evidence_files`` instead keep their lexically normalized spelling --
+resolution proves containment but is never persisted -- because the
+expectation was written at prepare time and must not drift when the
+filesystem changes underneath it.
 
 Expected evidence is joined from the *retained* blind packet the reviewer
 names, never from the mutable ``query.json`` render artifact. Prepare writes
@@ -30,7 +35,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
 from amussis.intelligence.review.dimensions import normalize_dimension_name
@@ -66,16 +71,30 @@ def _normalize_file_entry(
     value: object,
     *,
     project_root: Path,
+    resolve_aliases: bool = True,
 ) -> tuple[str | None, str | None]:
-    """Return ``(canonical_path, None)`` or ``(None, reason)`` for one entry.
+    """Return ``(path_identity, None)`` or ``(None, reason)`` for one entry.
 
     Lexical validation runs first (relative, no dot segments), then real
-    resolution proves containment. The returned identity is the *resolved*
-    project-relative POSIX spelling, not the alias the caller handed in:
-    ``src//real.py`` collapses to ``src/real.py`` and an in-project symlink
-    names its target, so one physical file carries exactly one identity
-    whether the spelling came from a reviewer's ``files_read`` or from a
-    packet's frozen evidence list.
+    resolution proves containment -- that half never changes, because a
+    symlink escape must fail closed no matter whose spelling this is.
+
+    What is returned differs by caller, because the two input classes mean
+    different things:
+
+    * ``resolve_aliases=True`` (a reviewer's ``files_read``) returns the
+      *resolved* project-relative POSIX spelling. The reviewer reports what
+      it physically read, in the filesystem as it exists at review time:
+      ``src//real.py`` collapses to ``src/real.py`` and an in-project
+      symlink names its target, so one physical file carries exactly one
+      identity no matter how the reviewer spelled it.
+    * ``resolve_aliases=False`` (a packet's frozen ``evidence_files``)
+      returns the *lexically normalized* spelling -- separators collapsed,
+      aliases unfollowed. The packet's list is a frozen expectation written
+      at prepare time: re-resolving it against the import-time filesystem
+      would let a later retarget (``src/real.py`` replaced by a symlink to
+      ``src/other.py``) silently move the expectation onto whatever the
+      reviewer happened to read, fabricating a perfect coverage ratio.
     """
     if not isinstance(value, str):
         return None, "must be a string"
@@ -96,7 +115,12 @@ def _normalize_file_entry(
         return None, "could not be resolved"
     if not resolved.is_relative_to(project_root):
         return None, "resolves outside the project root"
-    return resolved.relative_to(project_root).as_posix(), None
+    if resolve_aliases:
+        return resolved.relative_to(project_root).as_posix(), None
+    # Dot segments are already refused and absolutes never reach here, so the
+    # pure-path collapse is exactly the duplicate-separator normalization --
+    # no component is resolved through the filesystem.
+    return PurePosixPath(text).as_posix(), None
 
 
 def validate_dimension_coverage(
@@ -347,7 +371,13 @@ def expected_evidence_from_packet(
     data, but a legacy, corrupt, or pre-fix packet can still carry unsafe
     spellings. Each list therefore passes the same project-relative resolved
     containment contract as reviewer-supplied ``files_read`` before it is
-    persisted. If any entry in one dimension's list is unsafe, only that
+    persisted -- resolution is used *only* for that containment proof. The
+    persisted identity is the packet's own lexically normalized spelling
+    (separators collapsed, aliases unfollowed), never a re-resolution against
+    the import-time filesystem: the expectation was frozen at prepare time,
+    and a symlink retargeted afterwards must not drag it onto whatever the
+    reviewer happened to read. If any entry in one dimension's list is
+    unsafe -- including one whose target now escapes the project -- only that
     dimension's join is dropped to unknown and a warning is disclosed; other
     dimensions keep their valid evidence.
     """
@@ -401,7 +431,9 @@ def expected_evidence_from_packet(
         seen_files: set[str] = set()
         if invalid_reason is None:
             for index, raw_file in enumerate(evidence_files):
-                normalized, reason = _normalize_file_entry(raw_file, project_root=root)
+                normalized, reason = _normalize_file_entry(
+                    raw_file, project_root=root, resolve_aliases=False
+                )
                 if normalized is None:
                     invalid_reason = (
                         f"evidence_files[{index}] {reason}: {raw_file!r}"
