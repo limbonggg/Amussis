@@ -10,7 +10,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
-from amussis.engine._work_queue.policy import cluster_dependency_warnings
+from amussis.engine.work_queue import cluster_dependency_warnings
 from amussis.engine._work_queue.types import (
     SerializedClusterMember,
     SerializedQueueItem,
