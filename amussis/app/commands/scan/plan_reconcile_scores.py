@@ -43,6 +43,7 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
     if not preserve_score_sentinel:
         clear_score_communicated_sentinel(plan)
     clear_create_plan_sentinel(plan)
+    plan.pop("scan_gate_skipped", None)
     plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
     return True
 
@@ -51,13 +52,14 @@ def _refresh_plan_start_baseline(
     plan: dict[str, object],
     state: state_mod.StateModel,
 ) -> bool:
-    """Refresh the preserved cycle baseline without clearing workflow sentinels.
+    """Refresh the preserved cycle baseline while keeping unrelated sentinels.
 
     ``--force-rescan`` starts a new scan boundary while intentionally keeping
     ``plan_start_scores`` truthy so ``is_mid_cycle()`` still protects manual
     clusters. Refreshing the baseline must therefore update both the frozen
-    score values and the scan-gate baseline, but leave workflow sentinels such
-    as ``previous_plan_start_scores`` untouched.
+    score values and the scan-gate baseline, clear the old cycle's scan-gate
+    waiver, and leave workflow sentinels such as ``previous_plan_start_scores``
+    untouched.
     """
     existing = plan.get("plan_start_scores")
     if existing and not isinstance(existing, dict):
@@ -73,6 +75,7 @@ def _refresh_plan_start_baseline(
         "objective": scores.objective,
         "verified": scores.verified,
     }
+    plan.pop("scan_gate_skipped", None)
     plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
     return True
 

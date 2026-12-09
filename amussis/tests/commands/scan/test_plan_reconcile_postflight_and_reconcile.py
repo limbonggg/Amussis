@@ -160,7 +160,7 @@ class TestSyncPostflightScanCompletionAndLog:
 
 class TestRefreshPlanStartBaseline:
 
-    def test_refreshes_scores_and_scan_gate_without_clearing_sentinels(self):
+    def test_refresh_clears_only_scan_gate_waiver_and_preserves_sentinels(self):
         plan = empty_plan()
         plan["plan_start_scores"] = {
             "strict": 50.0,
@@ -169,6 +169,8 @@ class TestRefreshPlanStartBaseline:
             "verified": 53.0,
         }
         plan["previous_plan_start_scores"] = {"strict": 40.0}
+        plan["create_plan_resolved_this_cycle"] = True
+        plan["scan_gate_skipped"] = True
         plan["scan_count_at_plan_start"] = 2
         state = _make_state(
             strict_score=86.4,
@@ -188,6 +190,8 @@ class TestRefreshPlanStartBaseline:
             "verified": 84.0,
         }
         assert plan["previous_plan_start_scores"] == {"strict": 40.0}
+        assert plan["create_plan_resolved_this_cycle"] is True
+        assert "scan_gate_skipped" not in plan
         assert plan["scan_count_at_plan_start"] == 5
 
     def test_does_not_overwrite_the_baseline_from_an_unmeasured_state(self):
