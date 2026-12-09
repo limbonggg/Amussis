@@ -34,6 +34,7 @@ class ReviewIssueDetailPayload(TypedDict, total=False):
     suggestion: str
     merged_from: list[str]
     concern_verdict: str
+    concern_file: str
     merged_at: str
 
 class ReviewIssueStatePayload(TypedDict, total=False):
@@ -42,8 +43,10 @@ class ReviewIssueStatePayload(TypedDict, total=False):
     id: str
     detector: str
     summary: str
+    file: str
     detail: ReviewIssueDetailPayload
     status: str
+    suppressed: bool
     resolved_at: str
     note: str
     origin: str
@@ -78,6 +81,26 @@ def _related_files_set(issue: ReviewIssueStatePayload) -> set[str]:
         return set()
     return {str(path).strip() for path in related if str(path).strip()}
 
+def _normalized_target_file(issue: ReviewIssueStatePayload) -> str:
+    """Return a confirmed concern's target file, or ``""`` when unknown.
+
+    The holistic producer stores the payload's ``concern_file`` solely as
+    the issue ``file`` (via ``make_issue``); it is not copied into
+    ``detail``. So ``file`` wins when it names a real path. Only when
+    ``file`` is empty (or ``"."``, the placeholder ``make_issue`` writes
+    for an empty file) does an explicit ``detail.concern_file`` on a
+    payload-shaped row count, so crafted rows cannot override the
+    produced target with a field the producer never writes.
+    """
+    detail = coerce_mapping(issue.get("detail"))
+    for candidate in (issue.get("file"), detail.get("concern_file")):
+        raw = str(candidate or "").strip().replace("\\", "/")
+        while raw.startswith("./"):
+            raw = raw[2:]
+        if raw and raw != ".":
+            return raw
+    return ""
+
 def _same_issue_concept(
     left: ReviewIssueStatePayload,
     right: ReviewIssueStatePayload,
@@ -88,6 +111,15 @@ def _same_issue_concept(
     right_detail = coerce_mapping(right.get("detail"))
     if left_detail.get("dimension") != right_detail.get("dimension"):
         return False
+    # Two imported confirmed concerns are per-target findings (their
+    # ``concern_file`` is baked into the id/file), so identical summaries
+    # over a shared related file must not merge different targets and
+    # close one unfixed. Ordinary review pairs keep the concept rules below.
+    if _is_imported_confirmed_concern(left) and _is_imported_confirmed_concern(right):
+        left_target = _normalized_target_file(left)
+        right_target = _normalized_target_file(right)
+        if not left_target or left_target != right_target:
+            return False
 
     left_summary = str(left.get("summary", "")).strip()
     right_summary = str(right.get("summary", "")).strip()
@@ -171,10 +203,16 @@ def _is_imported_confirmed_concern(issue: ReviewIssueStatePayload) -> bool:
 def open_holistic_review_issues(
     items: list[ReviewIssueStatePayload],
 ) -> list[ReviewIssueStatePayload]:
+    # Suppressed rows (``suppressed: True``, status still ``open``) are
+    # permanently silenced, so they must never be merge candidates: as
+    # ranking winners they would keep the hidden row and close the active
+    # duplicate. This gate feeds both the dry-run preview and the
+    # persisted merge, which re-derive groups through this filter.
     return [
         issue
         for issue in items
-        if coerce_mapping(issue.get("detail")).get("holistic")
+        if not issue.get("suppressed")
+        and coerce_mapping(issue.get("detail")).get("holistic")
         and (
             issue.get("detector") == "review"
             or _is_imported_confirmed_concern(issue)

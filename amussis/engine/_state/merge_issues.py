@@ -793,9 +793,20 @@ def upsert_issues(
                 and (coerce_mapping(previous.get("resolution_attestation"))).get("kind") == "agent_import"
             ):
                 continue
+            # A merged duplicate stays closed only while its primary is
+            # still the open representative. A primary that is gone or
+            # already closed no longer represents the concept, so this
+            # re-report falls through to the reopen below (the same path
+            # used when the primary disappeared from state entirely).
             if previous["status"] == "auto_resolved":
                 primary_id = _merged_duplicate_primary_id(previous, merged_from_index)
-                if primary_id and primary_id != issue_id and primary_id in existing:
+                primary = existing.get(primary_id) if primary_id else None
+                if (
+                    primary_id
+                    and primary_id != issue_id
+                    and isinstance(primary, dict)
+                    and primary.get("status") == "open"
+                ):
                     continue
             previous_status = previous["status"]
             previous["reopen_count"] = previous.get("reopen_count", 0) + 1

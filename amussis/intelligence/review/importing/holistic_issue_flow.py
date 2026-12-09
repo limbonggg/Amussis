@@ -198,6 +198,86 @@ def collect_imported_dimensions(
     return imported_dimensions
 
 
+def _restore_reported_merged_duplicates(
+    state: StateModel,
+    new_ids: set[str],
+    diff: dict[str, Any],
+) -> None:
+    """Reopen one reported duplicate when its merged primary is no longer open.
+
+    ``review --merge`` closes a duplicate as ``auto_resolved`` pointing at
+    its primary. A later holistic import can re-report the duplicate while
+    omitting the primary: the upsert keeps the duplicate closed because
+    the primary still exists, then the stale cleanup fixes the
+    omitted primary -- leaving no open representative for a finding the
+    import still reports. Reconcile against the post-cleanup state: for
+    each primary that is no longer open, reopen exactly one duplicate
+    that this import reported (``new_ids``), using the same reopen shape
+    ``upsert_issues`` uses when a primary disappears. Unreported
+    duplicates stay closed, so the import never resurrects work it did
+    not report, and a still-open primary keeps its duplicates merged.
+    """
+    if not new_ids:
+        return
+    work_items = state.get("work_items")
+    if not isinstance(work_items, dict):
+        work_items = state.get("issues")
+    if not isinstance(work_items, dict):
+        return
+
+    # Legacy rows recorded the merge link only in the primary's
+    # ``detail.merged_from``; mirror the upsert index (first claimant).
+    legacy_primary_by_duplicate: dict[str, str] = {}
+    for primary_id, primary in work_items.items():
+        if not isinstance(primary, dict):
+            continue
+        detail = primary.get("detail")
+        merged_from = detail.get("merged_from") if isinstance(detail, dict) else None
+        if not isinstance(merged_from, list):
+            continue
+        for duplicate_id in merged_from:
+            if (
+                isinstance(duplicate_id, str)
+                and duplicate_id in new_ids
+                and duplicate_id not in legacy_primary_by_duplicate
+            ):
+                legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
+
+    restored_primary_ids: set[str] = set()
+    for duplicate_id in sorted(new_ids):
+        duplicate = work_items.get(duplicate_id)
+        if not isinstance(duplicate, dict):
+            continue
+        if duplicate.get("status") != "auto_resolved" or duplicate.get("suppressed"):
+            continue
+        attestation = duplicate.get("resolution_attestation")
+        if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
+            continue
+        primary_id = str(attestation.get("merged_into") or "").strip()
+        if not primary_id:
+            primary_id = legacy_primary_by_duplicate.get(duplicate_id, "")
+        if not primary_id or primary_id == duplicate_id:
+            continue
+        if primary_id in restored_primary_ids:
+            continue
+        primary = work_items.get(primary_id)
+        if isinstance(primary, dict) and primary.get("status") == "open":
+            continue
+        duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
+        duplicate.pop("resolution_attestation", None)
+        duplicate.update(
+            status="open",
+            resolved_at=None,
+            resolution_kind=None,
+            note=(
+                f"Reopened (×{duplicate['reopen_count']}) "
+                "— reappeared in import (was auto_resolved)"
+            ),
+        )
+        restored_primary_ids.add(primary_id)
+        diff.setdefault("reopened", 0)
+        diff["reopened"] += 1
+
 def auto_resolve_stale_holistic(
     state: StateModel,
     new_ids: set[str],
@@ -241,6 +321,7 @@ def auto_resolve_stale_holistic(
         should_resolve=_should_resolve,
         utc_now_fn=utc_now_fn,
     )
+    _restore_reported_merged_duplicates(state, new_ids, diff)
 
 
 __all__ = [

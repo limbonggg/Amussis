@@ -48,6 +48,8 @@ def _concern_issue(
     related_files: list[str],
     verdict: str | None = "confirmed",
     dimension: str = "cross_module_architecture",
+    file_path: str = "src/api/orders.ts",
+    confidence: str = "high",
 ) -> dict:
     detail = {
         "holistic": True,
@@ -60,10 +62,10 @@ def _concern_issue(
         detail["concern_verdict"] = verdict
     return state_mod.make_issue(
         "concerns",
-        "src/api/orders.ts",
+        file_path,
         f"concern::{dimension}::{name}",
         tier=1,
-        confidence="high",
+        confidence=confidence,
         summary=summary,
         detail=detail,
     )
@@ -254,6 +256,106 @@ def test_do_merge_ignores_scan_origin_concern_signals(
     assert "Merge groups" not in out
     assert state["work_items"][first["id"]]["status"] == "open"
     assert state["work_items"][second["id"]]["status"] == "open"
+
+
+def test_do_merge_does_not_merge_confirmed_concerns_on_different_targets(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """Identical summaries over a shared related file are not duplicates
+    when the confirmed concerns target different files: merging would
+    close one target's still-unfixed concern into the other's."""
+    summary = "Request handlers mutate persistence records directly"
+    related = ["src/api/orders.ts", "src/storage/orders.ts"]
+    first = _concern_issue(name="issue-a", summary=summary, related_files=related, file_path="src/api/orders.ts")
+    second = _concern_issue(name="issue-b", summary=summary, related_files=related, file_path="src/api/payments.ts")
+    state = state_mod.empty_state()
+    state["work_items"] = {first["id"]: first, second["id"]: second}
+    runtime = _runtime_with_state(state, tmp_path / "state.json")
+    state_mod.save_state(state, runtime.state_path)
+    query_payloads: list[dict] = []
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
+    monkeypatch.setattr(merge_mod, "utc_now", lambda: "2026-03-10T12:00:00+00:00")
+
+    merge_mod.do_merge(argparse.Namespace(similarity=0.3, dry_run=False))
+
+    persisted = state_mod.load_state(runtime.state_path)
+    assert persisted["work_items"][first["id"]]["status"] == "open"
+    assert persisted["work_items"][second["id"]]["status"] == "open"
+    assert not [
+        issue for issue in persisted["work_items"].values() if issue["status"] == "auto_resolved"
+    ]
+    assert "No duplicate issue concepts found" in capsys.readouterr().out
+    assert query_payloads == []
+
+
+def test_confirmed_concern_target_comes_from_file_not_detail_concern_file() -> None:
+    """The producer stores the target only as ``file``; a ``detail``
+    ``concern_file`` the producer never writes must not override it.
+    Detail counts only as a fallback when ``file`` names no real path."""
+    summary = "Request handlers mutate persistence records directly"
+    related = ["src/shared.ts"]
+    first = _concern_issue(
+        name="issue-a", summary=summary, related_files=related, file_path="src/a.ts"
+    )
+    second = _concern_issue(
+        name="issue-b", summary=summary, related_files=related, file_path="src/b.ts"
+    )
+    for issue in (first, second):
+        issue["detail"]["concern_file"] = "src/shared.ts"
+
+    groups = merge_decision.merge_groups(
+        merge_decision.open_holistic_review_issues([first, second]),
+        similarity_threshold=0.3,
+    )
+    assert groups == []
+
+    for issue in (first, second):
+        issue["file"] = "."
+    groups = merge_decision.merge_groups(
+        merge_decision.open_holistic_review_issues([first, second]),
+        similarity_threshold=0.3,
+    )
+    assert [[row["id"] for row in group] for group in groups] == [
+        [first["id"], second["id"]]
+    ]
+
+
+def test_do_merge_excludes_suppressed_concern_that_would_win_ranking(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A suppressed confirmed concern (status still open, ``suppressed``
+    true) must not absorb its active duplicate: its higher confidence
+    would otherwise rank it primary and close the active row into a
+    permanently silenced winner."""
+    summary = "Request handlers mutate persistence records directly"
+    related = ["src/api/orders.ts", "src/storage/orders.ts"]
+    suppressed = _concern_issue(name="zzz-suppressed", summary=summary, related_files=related, confidence="high")
+    suppressed["suppressed"] = True
+    active = _concern_issue(name="aaa-active", summary=summary, related_files=related, confidence="low")
+    state = state_mod.empty_state()
+    state["work_items"] = {suppressed["id"]: suppressed, active["id"]: active}
+    runtime = _runtime_with_state(state, tmp_path / "state.json")
+    state_mod.save_state(state, runtime.state_path)
+    query_payloads: list[dict] = []
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
+    monkeypatch.setattr(merge_mod, "utc_now", lambda: "2026-03-10T12:00:00+00:00")
+
+    merge_mod.do_merge(argparse.Namespace(similarity=0.3, dry_run=False))
+
+    persisted = state_mod.load_state(runtime.state_path)
+    assert persisted["work_items"][active["id"]]["status"] == "open"
+    assert persisted["work_items"][suppressed["id"]]["status"] == "open"
+    assert persisted["work_items"][suppressed["id"]]["suppressed"] is True
+    assert not [
+        issue for issue in persisted["work_items"].values() if issue["status"] == "auto_resolved"
+    ]
+    assert query_payloads == []
 
 
 @pytest.mark.parametrize("value", [5.0, -3.0, 1.5, -0.5])
@@ -449,6 +551,104 @@ def test_upsert_keeps_merged_duplicate_resolved_until_primary_disappears() -> No
     )
     assert result[2] == 1, "the merged duplicate was not reopened after its primary disappeared"
     assert existing_alone[duplicate_id_alone]["status"] == "open"
+
+
+def test_upsert_reopens_merged_duplicate_when_primary_already_closed() -> None:
+    """A closed primary no longer represents the merged concept.
+
+    The duplicate stayed closed whenever the primary id merely existed
+    in state, even after the primary was resolved -- so a re-report of
+    the duplicate had no open representative. Existence is not enough:
+    the primary must still be open for the merge to keep holding.
+    """
+    existing, primary_id, duplicate_id, re_report = _merged_duplicate_fixture()
+    existing[primary_id]["status"] = "fixed"
+
+    result = upsert_issues(existing, [re_report], [], _RESCAN_TIMESTAMP, lang="python")
+
+    assert result[2] == 1
+    assert existing[duplicate_id]["status"] == "open"
+    assert "resolution_attestation" not in existing[duplicate_id]
+    assert existing[primary_id]["status"] == "fixed"
+
+
+def test_holistic_reimport_restores_merged_concern_when_primary_omitted(
+    tmp_path: Path,
+) -> None:
+    """Re-importing only the merged duplicate must leave one representative open.
+
+    The re-imported payload still reports the duplicate's finding, so the
+    concept is not gone. The upsert keeps the duplicate closed while the
+    primary exists, then holistic cleanup fixes the omitted primary;
+    reconciliation against that post-import state reopens the reported
+    duplicate instead of leaving the concept with no open row.
+    """
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+
+    orders = tmp_path / "src" / "api" / "orders.ts"
+    orders.parent.mkdir(parents=True)
+    orders.write_text("export const updateOrder = () => undefined;\n")
+
+    def payload(identifier: str) -> dict:
+        return {
+            "dimension": "cross_module_architecture",
+            "identifier": identifier,
+            "summary": "Request handlers mutate persistence records directly",
+            "confidence": "high",
+            "suggestion": "Introduce an application service boundary",
+            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+            "evidence": ["src/api/orders.ts writes order records from the request handler"],
+            "reasoning": "The API and storage modules share one persistence operation",
+            "concern_verdict": "confirmed",
+            "concern_type": "design_concern",
+            "concern_file": "src/api/orders.ts",
+        }
+
+    state = state_mod.empty_state()
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        import_holistic_issues(
+            {
+                "assessments": {},
+                "issues": [
+                    payload("presentation_data_coupling"),
+                    payload("persistence_data_coupling"),
+                ],
+            },
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+    rows = list(state["work_items"].values())
+    assert len(rows) == 2
+    pairs = merge_mod._apply_merge_groups(
+        [rows], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = pairs[0]
+    duplicate_id = duplicate_ids[0]
+    duplicate_identifier = (
+        "presentation_data_coupling"
+        if duplicate_id.endswith("presentation_data_coupling")
+        else "persistence_data_coupling"
+    )
+    assert state["work_items"][primary_id]["status"] == "open"
+    assert state["work_items"][duplicate_id]["status"] == "auto_resolved"
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        diff = import_holistic_issues(
+            {"assessments": {}, "issues": [payload(duplicate_identifier)]},
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+
+    assert state["work_items"][primary_id]["status"] == "fixed"
+    assert state["work_items"][duplicate_id]["status"] == "open"
+    assert "resolution_attestation" not in state["work_items"][duplicate_id]
+    assert state["work_items"][duplicate_id]["reopen_count"] == 1
+    assert diff.get("reopened") == 1
+    open_rows = [row for row in state["work_items"].values() if row["status"] == "open"]
+    assert [row["id"] for row in open_rows] == [duplicate_id]
 
 
 def test_upsert_issues_does_not_mutate_caller_issue_dicts() -> None:
