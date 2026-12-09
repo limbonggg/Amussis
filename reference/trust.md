@@ -121,6 +121,41 @@ file you never approved. When in doubt the answer is no: an unapproved plugin is
 skipped with a warning naming the exact `plugins trust` command, never loaded
 quietly.
 
+## Review packets
+
+`.amussis/review_packets/` lives inside the scanned tree, so like everything
+else under `.amussis` it is **input**, not authority — and it can arrive with
+the clone itself, because nothing stops a repository from committing that
+directory. A blind packet's SHA-256 is a content address over those retained
+bytes: it binds an import's expected evidence to exactly the bytes that hash
+to it, never to a prepare operation you actually ran. Anyone who can write
+the directory — a local actor, or the repository under scan — can plant bytes
+whose hash they control and name that hash as `reviewed_packet.packet_sha256`.
+
+That defines what the unkeyed join is: self-reported coverage measured against
+whatever retained bytes match the supplied hash. It keeps working as usual —
+nothing degrades — but it stays display-only metadata, never evidence of
+reading, understanding, or trust in the assessment, and it is not
+cryptographically secure.
+
+When the harness needs packet authenticity, set `AMUSSIS_REVIEW_ANCHOR_KEY`
+(at least 32 characters) in your own environment before running prepare — an
+environment variable outside the scanned repository, so the tree cannot
+supply it. Prepare then prints an HMAC alongside the SHA-256, and the import
+carries it as `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`).
+The importer recomputes the HMAC over the exact retained packet bytes with
+your key — it never reads the `.hmac` sidecar or anything else the tree
+controls — and joins only when the digest verifies. A mismatching HMAC, or
+any HMAC while the key is unset at import time, degrades to the same honest
+unknown with a warning instead of joining. When no HMAC is supplied the join
+proceeds on the content address alone, exactly as in the unkeyed mode above —
+setting the key does not enforce it.
+
+None of this makes the HMAC mandatory. Scoring, the planning queue, and
+assessment trust never consume coverage, and none of that behavior changes:
+the key exists for harnesses that need to know the reviewed packet is one
+prepare actually produced.
+
 ## Related
 
 - [CLI reference](cli.md) — streams, exit codes, JSON output.

@@ -118,8 +118,7 @@ class TestGetFileIssues:
                 "id": "f2",
             },
         }
-        with patch("amussis.intelligence.review.selection_cache.rel", side_effect=lambda x: x):
-            results = get_file_issues(empty_state, "src/foo.ts")
+        results = get_file_issues(empty_state, "src/foo.ts")
         assert len(results) == 1
         assert results[0]["summary"] == "bad smell"
 

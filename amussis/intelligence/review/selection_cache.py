@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 from amussis.engine._state.schema import work_items_of
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 def get_file_issues(state: dict, filepath: str) -> list[dict]:
     """Get existing open issues for a file (summaries for context)."""
-    rpath = rel(filepath)
+    rpath = rel_to_project(filepath)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     return [
         {"detector": issue["detector"], "summary": issue["summary"], "id": issue["id"]}

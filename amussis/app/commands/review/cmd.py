@@ -19,6 +19,7 @@ from amussis.intelligence.review.runtime.paths import (
     runtime_project_root as _runtime_project_root,
 )
 
+from .coverage import cmd_review_coverage
 from .followup_scan import (
     FOLLOWUP_SCAN_TIMEOUT_SECONDS,
     FollowupScanDeps,
@@ -46,6 +47,7 @@ class ReviewOptions:
     attested_external: bool = False
     attest: str | None = None
     prepare: bool = False
+    coverage: bool = False
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> ReviewOptions:
@@ -61,6 +63,7 @@ class ReviewOptions:
             attested_external=bool(getattr(args, "attested_external", False)),
             attest=getattr(args, "attest", None),
             prepare=bool(getattr(args, "prepare", False)),
+            coverage=bool(getattr(args, "coverage", False)),
         )
 
 
@@ -110,6 +113,7 @@ def _mode_flags(opts: ReviewOptions) -> list[bool]:
         opts.merge,
         bool(opts.import_file),
         bool(opts.validate_import_file),
+        opts.coverage,
     ]
 
 def _validate_mode_selection(
@@ -120,7 +124,7 @@ def _validate_mode_selection(
     if sum(1 for enabled in mode_flags if enabled) > 1:
         raise UsageError(
             "choose one review mode per command "
-            "(--merge | --import | --validate-import)."
+            "(--merge | --import | --validate-import | --coverage)."
         )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
@@ -130,6 +134,8 @@ def _validate_mode_selection(
             explicit_modes.append("--import")
         if opts.validate_import_file:
             explicit_modes.append("--validate-import")
+        if opts.coverage:
+            explicit_modes.append("--coverage")
         modes = ", ".join(explicit_modes)
         raise UsageError(
             f"--prepare cannot be combined with {modes}. --prepare is "
@@ -151,6 +157,9 @@ def _run_review_mode(
     lang,
     state_file,
 ) -> None:
+    if opts.coverage:
+        cmd_review_coverage(args, state, lang)
+        return
     if opts.merge:
         do_merge(args)
         return

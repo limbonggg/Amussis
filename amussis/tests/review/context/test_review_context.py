@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import functools
 import textwrap
-from unittest.mock import patch
 
 import pytest
 
@@ -25,16 +24,6 @@ _gather_ai_debt_signals = functools.partial(gather_ai_debt_signals, rel_fn=_test
 _gather_auth_context = functools.partial(gather_auth_context, rel_fn=_test_rel)
 _gather_migration_signals = functools.partial(gather_migration_signals, rel_fn=_test_rel)
 _classify_error_strategy = classify_error_strategy
-
-
-@pytest.fixture(autouse=True)
-def mock_rel():
-    """Mock rel() to return filename only."""
-    with patch(
-        "amussis.intelligence.review.context.rel",
-        side_effect=lambda x: x.split("/")[-1] if "/" in str(x) else str(x),
-    ):
-        yield
 
 
 class TestGatherAiDebtSignals:

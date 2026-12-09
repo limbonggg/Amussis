@@ -29,8 +29,14 @@ def report_review_import_outcome(
     provisional_count: int,
     assessment_policy,
     scorecard_subjective_at_target_fn,
+    write_query_artifact: bool = True,
 ) -> None:
-    """Render review import output and refresh query.json."""
+    """Render review import output and, unless previewing, refresh query.json.
+
+    ``write_query_artifact=False`` keeps a ``--dry-run`` preview from replacing
+    the prepare packet the evidence join was read from: the rendering is the
+    same, only the artifact write is skipped.
+    """
     narrative = narrative_core.compute_narrative(
         state,
         NarrativeContext(lang=lang_name, command="review"),
@@ -78,25 +84,26 @@ def report_review_import_outcome(
             "dim",
         )
     )
-    write_query(
-        {
-            "command": "review",
-            "action": "import",
-            "mode": "holistic",
-            "diff": diff,
-            "next_command": next_command,
-            "subjective_at_target": [
-                {"dimension": entry["name"], "score": entry["score"]}
-                for entry in at_target
-            ],
-            "assessment_import": {
-                "mode": assessment_policy.mode,
-                "trusted": bool(assessment_policy.trusted),
-                "reason": assessment_policy.reason,
-            },
-            "narrative": narrative,
-        }
-    )
+    if write_query_artifact:
+        write_query(
+            {
+                "command": "review",
+                "action": "import",
+                "mode": "holistic",
+                "diff": diff,
+                "next_command": next_command,
+                "subjective_at_target": [
+                    {"dimension": entry["name"], "score": entry["score"]}
+                    for entry in at_target
+                ],
+                "assessment_import": {
+                    "mode": assessment_policy.mode,
+                    "trusted": bool(assessment_policy.trusted),
+                    "reason": assessment_policy.reason,
+                },
+                "narrative": narrative,
+            }
+        )
 
 
 __all__ = ["report_review_import_outcome"]

@@ -8,8 +8,67 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Added
+
+- Review packets now carry a measurable evidence manifest: each batch for a
+  mapped scored dimension lists the canonical project-root-relative files
+  that dimension is expected to read (`evidence_files`, with
+  `evidence_files_truncated` when the per-batch cap dropped entries and
+  `evidence_collector_error` when collection failed), constrained to the
+  resolved project and review scope. Custom/unmapped dimensions have no
+  evidence keys; the full-sweep batch declares its scope and scoped file
+  count instead of listing files. Batch content is part of the blind packet,
+  so its bytes change — a review prepared before this
+  addition must be re-prepared before import.
+- Review imports accept three optional top-level keys: `reviewed_packet`
+  (`packet_sha256` identifying the exact blind packet reviewed),
+  `dimension_coverage` (per-dimension `files_read`, validated fail-closed
+  against the project root — absolute, `..`, and out-of-containment paths
+  refuse the import, and `--allow-partial` drops only the invalid entries
+  with stderr warnings) and `runner_usage` (display-only per-batch model,
+  token, and wall-time metadata; never scored). Valid `files_read` spellings
+  are canonicalized to the resolved file identity, so symlink aliases and
+  doubled separators measure as the single physical file they name. The
+  packet's frozen evidence instead keeps its prepare-time spelling —
+  resolution is used only to prove containment — so a path retargeted by a
+  later symlink cannot drag the expectation onto whatever the reviewer
+  happened to read. The
+  import records the packet's expected evidence count and list alongside
+  the self-report by treating the supplied SHA-256 as a content address
+  over the immutable blind packets retained under `.amussis/review_packets/`
+  — never the mutable `query.json` artifact — so a `status`, `next`, or
+  re-import between prepare and import cannot break the join, and a packet
+  a later prepare superseded still joins its own exact evidence. Absent
+  identity stays silently unknown; malformed or conflicting identity
+  (including two disagreeing valid-format values) and identities naming no
+  retained packet degrade to unknown expected evidence with a stderr
+  warning instead of a false join. When `AMUSSIS_REVIEW_ANCHOR_KEY` (32+
+  characters) was set at prepare time, a supplied `provenance.packet_hmac`
+  is recomputed over the exact retained packet bytes with the operator key
+  — never compared against a mutable recorded digest — and a mismatching
+  or unverifiable HMAC degrades to the same honest unknown.
+- `amussis review --coverage` inspects the persisted self-report read-only:
+  expected files, files read, overlap percentage, whether a real assessment
+  exists, and the last import per dimension; `--format json` emits the
+  machine envelope. Once project/language resolution succeeds, it exits `3`
+  before the first scan and `0` with an honest empty table when no review
+  has imported coverage yet. Coverage is self-reported by reviewers, not
+  proof of reading.
+
 ### Changed
 
+- Documentation-only clarification of the review-evidence trust model in
+  `reference/trust.md`, `docs/SKILL.md`, and `reference/cli.md`: a blind
+  packet's SHA-256 is a content address over bytes retained under
+  `.amussis/review_packets/` — a directory inside the scanned tree that a
+  local writer can plant or a repository can commit into a clone — so the
+  unkeyed coverage join binds those exact bytes but never proves the
+  operator prepared them, and stays self-reported display-only metadata
+  rather than evidence of reading, understanding, or assessment trust.
+  Packet authenticity requires the operator-held `AMUSSIS_REVIEW_ANCHOR_KEY`
+  plus a correct `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`),
+  recomputed over the exact retained bytes; the HMAC stays optional. No
+  behavior, schema, or migration change.
 - Scorecard PNGs are now branded editorial health reports: an
   equal-weight Overall / Strict / Verified strict triptych with
   threshold bars (passing line 70 and excellent 90 marked inside the

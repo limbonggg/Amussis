@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .prepare_batches_builders import attach_evidence_manifest
 from .prepare_holistic_scope import (
     file_in_allowed_scope,
     filter_batches_to_file_scope,
@@ -88,11 +89,18 @@ def assemble_holistic_batches(
     state: dict,
     dims: list[str],
     allowed_review_files: set[str],
+    scoped_file_count: int,
     include_full_sweep: bool,
     max_files_per_batch: int | None,
     deps: HolisticBatchAssemblyDependencies,
 ) -> list[dict[str, Any]]:
-    """Build, enrich, and scope holistic investigation batches in one place."""
+    """Build, enrich, and scope holistic investigation batches in one place.
+
+    ``scoped_file_count`` is the review's discovery census (``len(scoped_files)``).
+    ``allowed_review_files`` holds exactly one canonical project-relative
+    spelling per accepted file; files that resolve outside the project or the
+    declared scan root are absent from it.
+    """
     batches = deps.build_investigation_batches_fn(
         holistic_ctx,
         lang,
@@ -117,10 +125,12 @@ def assemble_holistic_batches(
         dims,
         fallback_max_files=max_files_per_batch,
     )
+    attach_evidence_manifest(batches, holistic_ctx)
     if include_full_sweep:
         deps.append_full_sweep_batch_fn(
             batches=batches,
             dims=dims,
+            scoped_file_count=scoped_file_count,
         )
     return filter_batches_to_file_scope(
         batches,

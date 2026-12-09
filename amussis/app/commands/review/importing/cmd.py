@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -17,6 +18,7 @@ from amussis.app.commands.scan.reporting import (
     dimensions as reporting_dimensions_mod,
 )
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import (
     CommandError,
     PacketValidationError,
@@ -45,6 +47,15 @@ from amussis.intelligence import integrity as subjective_integrity_mod
 from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
+from amussis.intelligence.review.importing.contracts_types import (
+    NormalizedReviewImportPayload,
+)
+from amussis.intelligence.review.importing.coverage import (
+    ExpectedEvidenceExtraction,
+    bind_expected_evidence_to_reviewed_packet,
+    persist_coverage_and_usage,
+)
+from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
 
@@ -53,6 +64,7 @@ from amussis.intelligence.review.assessment_integrity import (
     subjective_at_target_dimensions,
 )
 from amussis.intelligence.review.state_payloads import append_assessment_import_audit
+from ..anchor import review_anchor_key
 from .flags import (
     ReviewImportConfig,
     build_import_load_config,
@@ -63,6 +75,7 @@ from .flags import (
 from .output import (
     print_assessment_mode_banner,
     print_assessment_policy_notice,
+    print_coverage_warnings,
     print_import_load_errors,
 )
 from amussis.intelligence.review.importing.parse import (
@@ -110,6 +123,29 @@ def _resolve_import_payload(
         raise PacketValidationError("import payload validation failed") from exc
 
     return issues_data, override_enabled, override_attest
+
+
+def _expected_evidence_for_import(
+    issues_data: NormalizedReviewImportPayload,
+) -> ExpectedEvidenceExtraction:
+    """Bind expected evidence against the retained packet the reviewer names.
+
+    Runs once, before the mutation door, so validated evidence is copied into
+    state inside the import transaction. The join is content-addressed against
+    the immutable blind packets prepare leaves under
+    ``.amussis/review_packets`` -- never against ``query.json``, which every
+    rendering command (status, scan, next, and this import's own outcome)
+    rewrites. Missing reviewer packet identity, a mismatching or ambiguous
+    one, and a deleted or never-prepared packet all read as "unknown": the
+    import proceeds with an empty join and null ``files_expected`` rather
+    than measuring against a packet the reviewer did not necessarily read.
+    """
+    return bind_expected_evidence_to_reviewed_packet(
+        issues_data,
+        project_root=get_project_root(),
+        anchor_key=review_anchor_key(),
+        packet_dir=review_packet_dir(),
+    )
 
 
 def _build_working_state(state: dict, state_file) -> dict:
@@ -233,6 +269,7 @@ def _apply_import_mutation(
     override_attest: str | None,
     import_file,
     allow_partial: bool,
+    expected_evidence: Mapping[str, tuple[list[str], int]],
     config: dict | None = None,
 ) -> _ImportCommit:
     """Apply the review payload to ``state`` in place.
@@ -261,6 +298,13 @@ def _apply_import_mutation(
         assessment_policy=assessment_policy,
     )
     _raise_on_partial_skip(diff, allow_partial=allow_partial)
+    persist_coverage_and_usage(
+        state,
+        issues_data["dimension_coverage"],
+        issues_data["runner_usage"],
+        expected_evidence,
+        utc_now_fn=utc_now,
+    )
     _append_assessment_import_audit(
         working_state=state,
         assessment_policy=assessment_policy,
@@ -278,11 +322,20 @@ _PERSISTED_CONTENT_KEYS = (
     "dimension_scores",
     "subjective_assessments",
     "scan_count",
+    "dimension_coverage",
+    "runner_usage",
 )
 
 
 def _has_persisted_content(state: dict) -> bool:
-    """True when a document holds something an import would otherwise lose."""
+    """True when a document holds something an import would otherwise lose.
+
+    A pre-scan import can legitimately persist nothing but its self-reported
+    coverage or runner usage. That is still content: a concurrent import that
+    entered the door with an older snapshot must merge onto it instead of
+    replacing the document. Empty defaults (``{}``) are not content, so an
+    untouched document is still replaced by the caller's base.
+    """
     if work_items_of(state) or coerce_mapping(state.get("issues")):
         return True
     return any(state.get(key) for key in _PERSISTED_CONTENT_KEYS)
@@ -479,6 +532,12 @@ def do_import(
         lang_name=lang.name,
         import_config=resolved_import_config,
     )
+    print_coverage_warnings(
+        issues_data["_coverage_warnings"],
+        colorize_fn=colorize,
+    )
+    expected_extraction = _expected_evidence_for_import(issues_data)
+    print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
 
     assessment_policy: AssessmentImportPolicyModel = (
         assessment_policy_model_from_payload(issues_data)
@@ -513,6 +572,7 @@ def do_import(
             override_attest=override_attest,
             import_file=import_file,
             allow_partial=resolved_import_config.allow_partial,
+            expected_evidence=expected_extraction.evidence,
             config=resolved_import_config.config,
         )
 
@@ -544,6 +604,7 @@ def do_import(
         provisional_count=provisional_count,
         assessment_policy=assessment_policy,
         scorecard_subjective_at_target_fn=_SCORECARD_SUBJECTIVE_AT_TARGET,
+        write_query_artifact=not dry_run,
     )
     if dry_run:
         return None
@@ -588,6 +649,10 @@ def do_validate_import(
         )
         raise PacketValidationError("import payload validation failed") from exc
 
+    print_coverage_warnings(
+        issues_data["_coverage_warnings"],
+        colorize_fn=colorize,
+    )
     assessment_policy = assessment_policy_model_from_payload(
         issues_data
     )

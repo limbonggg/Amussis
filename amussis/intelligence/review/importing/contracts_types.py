@@ -49,7 +49,15 @@ class ReviewProvenancePayload(TypedDict, total=False):
     blind: bool
     runner: str
     packet_sha256: str
+    packet_hmac: str
     packet_path: str
+
+
+class ReviewedPacketPayload(TypedDict, total=False):
+    """Optional identity of the exact blind packet the reviewer read."""
+
+    packet_sha256: str
+    packet_hmac: str
 
 
 class AssessmentProvenanceStatus(TypedDict, total=False):
@@ -83,10 +91,14 @@ class ReviewImportPayload(TypedDict, total=False):
     reviewed_files: NotRequired[list[str]]
     review_scope: NotRequired[ReviewScopePayload]
     provenance: NotRequired[ReviewProvenancePayload]
+    reviewed_packet: NotRequired[ReviewedPacketPayload]
     dimension_notes: NotRequired[dict[str, Any]]
     dimension_judgment: NotRequired[dict[str, Any]]
     context_updates: NotRequired[dict[str, Any]]
+    dimension_coverage: NotRequired[dict[str, Any]]
+    runner_usage: NotRequired[dict[str, Any]]
     _assessment_policy: NotRequired[AssessmentImportPolicy]
+    _coverage_warnings: NotRequired[list[str]]
 
 
 class NormalizedReviewImportPayload(TypedDict):
@@ -97,10 +109,14 @@ class NormalizedReviewImportPayload(TypedDict):
     reviewed_files: list[str]
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
+    reviewed_packet: dict[str, Any]
     dimension_notes: dict[str, Any]
     dimension_judgment: dict[str, Any]
     context_updates: dict[str, Any]
+    dimension_coverage: dict[str, Any]
+    runner_usage: dict[str, Any]
     _assessment_policy: AssessmentImportPolicy
+    _coverage_warnings: list[str]
 
 
 __all__ = [
@@ -112,5 +128,6 @@ __all__ = [
     "ReviewIssuePayload",
     "ReviewProvenancePayload",
     "ReviewScopePayload",
+    "ReviewedPacketPayload",
     "VALID_REVIEW_CONFIDENCE",
 ]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from amussis.intelligence.review import build_review_context
 
@@ -43,36 +43,24 @@ class TestBuildReviewContext:
         assert ctx.error_conventions.get("throws") == 1
 
     def test_existing_issues_in_context(
-        self, mock_lang, state_with_issues, tmp_path
+        self, mock_lang, state_with_issues, tmp_path, set_project_root
     ):
-        (tmp_path / "foo.ts").write_text("x")
-        mock_lang.file_finder = MagicMock(return_value=[str(tmp_path / "foo.ts")])
-        with patch("amussis.intelligence.review.context.rel") as mock_rel:
-            def _fake_rel(value: str) -> str:
-                text = str(value).replace("\\", "/")
-                if text == str(tmp_path / "foo.ts").replace("\\", "/"):
-                    return "src/foo.ts"
-                return text
-
-            mock_rel.side_effect = _fake_rel
-            ctx = build_review_context(tmp_path, mock_lang, state_with_issues)
+        target = tmp_path / "src" / "foo.ts"
+        target.parent.mkdir(parents=True)
+        target.write_text("x")
+        mock_lang.file_finder = MagicMock(return_value=[str(target)])
+        ctx = build_review_context(tmp_path, mock_lang, state_with_issues)
 
         assert "src/foo.ts" in ctx.existing_issues
 
     def test_existing_issues_are_scoped_to_selected_files(
-        self, mock_lang, state_with_issues, tmp_path
+        self, mock_lang, state_with_issues, tmp_path, set_project_root
     ):
-        (tmp_path / "foo.ts").write_text("x")
-        mock_lang.file_finder = MagicMock(return_value=[str(tmp_path / "foo.ts")])
-        with patch("amussis.intelligence.review.context.rel") as mock_rel:
-            def _fake_rel(value: str) -> str:
-                text = str(value).replace("\\", "/")
-                if text == str(tmp_path / "foo.ts").replace("\\", "/"):
-                    return "src/foo.ts"
-                return text
-
-            mock_rel.side_effect = _fake_rel
-            ctx = build_review_context(tmp_path, mock_lang, state_with_issues)
+        target = tmp_path / "src" / "foo.ts"
+        target.parent.mkdir(parents=True)
+        target.write_text("x")
+        mock_lang.file_finder = MagicMock(return_value=[str(target)])
+        ctx = build_review_context(tmp_path, mock_lang, state_with_issues)
 
         assert "src/foo.ts" in ctx.existing_issues
         assert "src/utils.ts" not in ctx.existing_issues

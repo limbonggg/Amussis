@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
-from amussis.base.discovery.file_paths import (
-
-    rel,
-
-    resolve_path,
-
-)
+from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.intelligence.review.context import importer_count
+
+
+def _ranked_counts(counter: Counter, limit: int) -> dict[str, int]:
+    """Emit counter contents as a deterministic ``{name: count}`` mapping.
+
+    ``Counter.most_common`` breaks count ties by insertion order, and the
+    insertion order here is driven by dependency-graph *set* iteration, which
+    the process hash seed randomizes. Two prepares over identical scan state
+    could then emit different orderings -- and different membership at the
+    cutoff -- so ties are broken on the directory/edge name itself, making
+    the ranking total and insertion-order independent.
+    """
+    ranked = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+    return dict(ranked[:limit])
 
 
 def compute_structure_context(
@@ -25,7 +33,7 @@ def compute_structure_context(
 
     file_info: dict[str, dict] = {}
     for filepath, content in file_contents.items():
-        rel_path = rel(filepath)
+        rel_path = rel_to_project(filepath)
         loc = len(content.splitlines())
         entry = graph.get(resolve_path(filepath), {})
         fan_in = importer_count(entry)
@@ -39,8 +47,8 @@ def compute_structure_context(
 
     dir_files: dict[str, list[str]] = {}
     for rel_path in file_info:
-        parts = Path(rel_path).parts
-        dir_key = "." if len(parts) == 1 else str(Path(*parts[:-1])) + "/"
+        parts = PurePosixPath(rel_path).parts
+        dir_key = "." if len(parts) == 1 else "/".join(parts[:-1]) + "/"
         dir_files.setdefault(dir_key, []).append(rel_path)
 
     dir_profiles: dict[str, dict] = {}
@@ -61,18 +69,18 @@ def compute_structure_context(
         for file in files_in_dir:
             entry = graph.get(resolve_path(file), {})
             for imp in entry.get("imports", set()):
-                imp_rel = rel(imp)
-                imp_parts = Path(imp_rel).parts
+                imp_rel = rel_to_project(imp)
+                imp_parts = PurePosixPath(imp_rel).parts
                 imp_dir = (
-                    str(Path(*imp_parts[:-1])) + "/" if len(imp_parts) > 1 else "."
+                    "/".join(imp_parts[:-1]) + "/" if len(imp_parts) > 1 else "."
                 )
                 if imp_dir != dir_key:
                     imports_from[imp_dir] += 1
             for imp in entry.get("importers", set()):
-                imp_rel = rel(imp)
-                imp_parts = Path(imp_rel).parts
+                imp_rel = rel_to_project(imp)
+                imp_parts = PurePosixPath(imp_rel).parts
                 imp_dir = (
-                    str(Path(*imp_parts[:-1])) + "/" if len(imp_parts) > 1 else "."
+                    "/".join(imp_parts[:-1]) + "/" if len(imp_parts) > 1 else "."
                 )
                 if imp_dir != dir_key:
                     imported_by[imp_dir] += 1
@@ -84,7 +92,7 @@ def compute_structure_context(
 
         dir_profiles[dir_key] = {
             "file_count": len(files_in_dir),
-            "files": [Path(file).name for file in sorted(files_in_dir)],
+            "files": [PurePosixPath(file).name for file in sorted(files_in_dir)],
             "total_loc": total_loc,
             "avg_fan_in": round(avg_fan_in, 1),
             "avg_fan_out": round(avg_fan_out, 1),
@@ -92,12 +100,12 @@ def compute_structure_context(
         if zone_counts:
             dir_profiles[dir_key]["zones"] = dict(zone_counts)
         if imports_from:
-            dir_profiles[dir_key]["imports_from_dirs"] = dict(
-                imports_from.most_common(10)
+            dir_profiles[dir_key]["imports_from_dirs"] = _ranked_counts(
+                imports_from, 10
             )
         if imported_by:
-            dir_profiles[dir_key]["imported_by_dirs"] = dict(
-                imported_by.most_common(10)
+            dir_profiles[dir_key]["imported_by_dirs"] = _ranked_counts(
+                imported_by, 10
             )
 
     structure["directory_profiles"] = dir_profiles
@@ -124,7 +132,7 @@ def compute_structure_context(
         for target, count in profile.get("imports_from_dirs", {}).items():
             edge_counts[f"{dir_key} → {target}"] += count
     if edge_counts:
-        structure["coupling_matrix"] = dict(edge_counts.most_common(20))
+        structure["coupling_matrix"] = _ranked_counts(edge_counts, 20)
 
     return structure
 
