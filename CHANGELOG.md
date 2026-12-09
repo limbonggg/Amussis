@@ -185,6 +185,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Triage stage commands and mixed `plan resolve` batches save the plan more
   than once per invocation; only the first save now rotates the backup, so
   recovery no longer lands on an intermediate state.
+- `plan scan-gate --skip` now waives the gate only for the current plan cycle.
+  Starting a new cycle or refreshing its scan baseline clears the old waiver,
+  so gated resolution requires a fresh scan or a new note-backed skip. Earlier
+  skip and blocked-attempt notes remain in the execution log, and other
+  workflow markers are unchanged.
 - A disabled badge (`--no-badge`, `generate_scorecard: false`, or
   `AMUSSIS_NO_BADGE`) no longer errors on installs without Pillow when a
   badge path is also set: a cycle-8 regression gated the scorecard module
