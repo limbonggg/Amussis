@@ -276,7 +276,6 @@
     "amussis.engine._work_queue.inputs -> amussis.engine._state.schema.StateModel",
     "amussis.engine._work_queue.inputs -> amussis.engine._state.schema.work_items_of",
     "amussis.engine._work_queue.issues -> amussis.engine._state.issue_semantics",
-    "amussis.engine._work_queue.issues -> amussis.engine._state.issue_semantics.is_review_finding",
     "amussis.engine._work_queue.plan_order -> amussis.engine._state.schema",
     "amussis.engine._work_queue.plan_order -> amussis.engine._state.schema.work_items_of",
     "amussis.engine._work_queue.ranking -> amussis.engine._state.filtering",

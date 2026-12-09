@@ -33,6 +33,7 @@ class ReviewIssueDetailPayload(TypedDict, total=False):
     evidence: list[str]
     suggestion: str
     merged_from: list[str]
+    concern_verdict: str
     merged_at: str
 
 class ReviewIssueStatePayload(TypedDict, total=False):
@@ -45,6 +46,7 @@ class ReviewIssueStatePayload(TypedDict, total=False):
     status: str
     resolved_at: str
     note: str
+    origin: str
     resolution_attestation: ResolutionAttestationPayload | dict[str, Any]
 
 def _summary_similarity(a: str, b: str) -> float:
@@ -150,14 +152,33 @@ def similarity_threshold(args: argparse.Namespace) -> float:
         raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
     return similarity
 
+
+def _is_imported_confirmed_concern(issue: ReviewIssueStatePayload) -> bool:
+    """Mirror of the state semantics for the pure merge payload core.
+
+    Imported confirmed concerns persist with the ``concerns`` detector, an
+    exact ``confirmed`` verdict, and ``review_import`` origin; scan-origin
+    concern signals carry no confirmed verdict and stay excluded.
+    """
+    detail = coerce_mapping(issue.get("detail"))
+    return (
+        issue.get("detector") == "concerns"
+        and str(detail.get("concern_verdict", "")).strip().lower() == "confirmed"
+        and str(issue.get("origin", "")).strip() != "scan"
+    )
+
+
 def open_holistic_review_issues(
     items: list[ReviewIssueStatePayload],
 ) -> list[ReviewIssueStatePayload]:
     return [
         issue
         for issue in items
-        if issue.get("detector") == "review"
-        and coerce_mapping(issue.get("detail")).get("holistic")
+        if coerce_mapping(issue.get("detail")).get("holistic")
+        and (
+            issue.get("detector") == "review"
+            or _is_imported_confirmed_concern(issue)
+        )
     ]
 
 __all__ = [

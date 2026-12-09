@@ -41,6 +41,34 @@ def _holistic_review_issue(
     )
 
 
+def _concern_issue(
+    *,
+    name: str,
+    summary: str,
+    related_files: list[str],
+    verdict: str | None = "confirmed",
+    dimension: str = "cross_module_architecture",
+) -> dict:
+    detail = {
+        "holistic": True,
+        "dimension": dimension,
+        "related_files": related_files,
+        "evidence": [f"evidence::{name}"],
+        "suggestion": f"suggestion::{name}",
+    }
+    if verdict is not None:
+        detail["concern_verdict"] = verdict
+    return state_mod.make_issue(
+        "concerns",
+        "src/api/orders.ts",
+        f"concern::{dimension}::{name}",
+        tier=1,
+        confidence="high",
+        summary=summary,
+        detail=detail,
+    )
+
+
 def _runtime_with_state(state: dict, state_path: Path) -> SimpleNamespace:
     return SimpleNamespace(state=state, state_path=state_path)
 
@@ -133,6 +161,99 @@ def test_do_merge_marks_duplicates_and_persists_state(
     assert duplicate["resolution_attestation"]["kind"] == "issue_merge"
     assert primary["detail"]["merged_at"] == "2026-03-10T12:00:00+00:00"
     assert primary["detail"]["merged_from"] == [duplicate["id"]]
+
+
+def _duplicate_concern_pair(*, verdict: str | None = "confirmed") -> tuple[dict, dict]:
+    first = _concern_issue(
+        name="issue-a",
+        summary="Request handlers mutate persistence records directly",
+        related_files=["src/api/orders.ts", "src/storage/orders.ts"],
+        verdict=verdict,
+    )
+    second = _concern_issue(
+        name="issue-b",
+        summary="Request handlers mutate persistence records directly",
+        related_files=["src/api/orders.ts", "src/storage/orders.ts"],
+        verdict=verdict,
+    )
+    return first, second
+
+
+def test_do_merge_dry_run_includes_duplicate_confirmed_concerns(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    first, second = _duplicate_concern_pair()
+    state = state_mod.empty_state()
+    state["work_items"] = {first["id"]: first, second["id"]: second}
+    runtime = _runtime_with_state(state, tmp_path / "state.json")
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_mod, "write_query", lambda *_a, **_k: None)
+
+    merge_mod.do_merge(argparse.Namespace(similarity=0.3, dry_run=True))
+
+    out = capsys.readouterr().out
+    assert "Merge groups: 1" in out
+    assert first["id"] in out and second["id"] in out
+    assert "Dry run only" in out
+    assert state["work_items"][first["id"]]["status"] == "open"
+    assert state["work_items"][second["id"]]["status"] == "open"
+    assert not runtime.state_path.exists()
+
+
+def test_do_merge_persists_duplicate_confirmed_concern_merge(
+    monkeypatch, tmp_path: Path
+) -> None:
+    first, second = _duplicate_concern_pair()
+    state = state_mod.empty_state()
+    state["work_items"] = {first["id"]: first, second["id"]: second}
+    runtime = _runtime_with_state(state, tmp_path / "state.json")
+    state_mod.save_state(state, runtime.state_path)
+    query_payloads: list[dict] = []
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_mod, "write_query", lambda payload: query_payloads.append(payload))
+    monkeypatch.setattr(merge_mod, "utc_now", lambda: "2026-03-10T12:00:00+00:00")
+
+    merge_mod.do_merge(argparse.Namespace(similarity=0.3, dry_run=False))
+
+    persisted = state_mod.load_state(runtime.state_path)
+    open_issues = [
+        issue for issue in persisted["work_items"].values() if issue["status"] == "open"
+    ]
+    auto_resolved = [
+        issue
+        for issue in persisted["work_items"].values()
+        if issue["status"] == "auto_resolved"
+    ]
+    assert len(open_issues) == 1
+    assert len(auto_resolved) == 1
+    assert open_issues[0]["detector"] == "concerns"
+    assert auto_resolved[0]["detector"] == "concerns"
+    assert query_payloads and query_payloads[0]["duplicates_merged"] == 1
+
+
+def test_do_merge_ignores_scan_origin_concern_signals(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    """Scan-origin concerns (no confirmed verdict) are not import candidates."""
+    first, second = _duplicate_concern_pair(verdict=None)
+    state = state_mod.empty_state()
+    state["work_items"] = {first["id"]: first, second["id"]: second}
+    runtime = _runtime_with_state(state, tmp_path / "state.json")
+    monkeypatch.setattr(merge_mod, "command_runtime", lambda _args: runtime)
+    monkeypatch.setattr(merge_mod, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(merge_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(merge_mod, "write_query", lambda *_a, **_k: None)
+
+    merge_mod.do_merge(argparse.Namespace(similarity=0.3, dry_run=True))
+
+    out = capsys.readouterr().out
+    assert "Merge groups" not in out
+    assert state["work_items"][first["id"]]["status"] == "open"
+    assert state["work_items"][second["id"]]["status"] == "open"
 
 
 @pytest.mark.parametrize("value", [5.0, -3.0, 1.5, -0.5])
