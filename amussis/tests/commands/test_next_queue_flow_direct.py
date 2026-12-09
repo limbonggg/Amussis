@@ -13,6 +13,7 @@ from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import cluster_dependency_warnings
 
 
 def _args(**overrides):
@@ -763,3 +764,126 @@ def test_next_json_and_explain_warn_about_dependency_anomalies(capsys) -> None:
     assert "\x1b" not in explanation
     assert "\nforged" not in explanation
     assert "forged" in explanation
+
+
+def test_dependency_warnings_cover_every_scc_member_with_valid_witness() -> None:
+    dependencies = {
+        "a": ["b", "c"],
+        "b": ["a"],
+        "c": ["b"],
+        "x": ["y"],
+        "y": ["x"],
+        "top": ["left", "right"],
+        "left": ["shared"],
+        "right": ["shared"],
+        "shared": [],
+    }
+    plan = {
+        "clusters": {
+            name: {"depends_on_clusters": declared}
+            for name, declared in dependencies.items()
+        }
+    }
+
+    warnings = cluster_dependency_warnings(plan)
+
+    assert set(warnings) == {"a", "b", "c", "x", "y"}
+    for component in ({"a", "b", "c"}, {"x", "y"}):
+        component_warnings = [warnings[name] for name in component]
+        assert all(len(member_warnings) == 1 for member_warnings in component_warnings)
+        assert len({member_warnings[0] for member_warnings in component_warnings}) == 1
+
+        warning = component_warnings[0][0]
+        prefix = "Dependency cycle: "
+        assert warning.startswith(prefix) and warning.endswith(".")
+        cycle = warning[len(prefix) : -1].split(" -> ")
+        assert len(cycle) >= 3
+        assert cycle[0] == cycle[-1]
+        assert set(cycle[:-1]) <= component
+        for source, target in zip(cycle, cycle[1:], strict=False):
+            assert target in dependencies[source]
+
+
+def test_next_json_and_explain_warn_every_multi_cycle_scc_member(capsys) -> None:
+    names = ["a", "b", "c"]
+    issues = [
+        _issue(f"smells::src/{name}.py::{suffix}", file=f"src/{name}.py")
+        for name in names
+        for suffix in ("one", "two")
+    ]
+    issue_ids = iter(issue["id"] for issue in issues)
+    dependencies = {"a": ["b", "c"], "b": ["a"], "c": ["b"]}
+    clusters = {
+        name: {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": dependencies[name],
+            "execution_status": "active",
+        }
+        for name in names
+    }
+    plan = _dependency_plan(issues, clusters)
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    by_name = {item["id"]: item for item in payload["items"]}
+    summaries = {cluster["name"]: cluster for cluster in payload["plan"]["clusters"]}
+    item_cycle_membership = {
+        name: any(
+            warning.startswith("Dependency cycle: ")
+            for warning in by_name[name].get("dependency_warnings", [])
+        )
+        for name in names
+    }
+    summary_cycle_membership = {
+        name: any(
+            warning.startswith("Dependency cycle: ")
+            for warning in summaries[name].get("dependency_warnings", [])
+        )
+        for name in names
+    }
+    explanation_lines = payload["queue_explanation"].splitlines()
+    c_explanation_warning = any(
+        line.startswith("      c: depends on b")
+        and index + 1 < len(explanation_lines)
+        and explanation_lines[index + 1].startswith(
+            "      WARNING: Dependency cycle: "
+        )
+        for index, line in enumerate(explanation_lines)
+    )
+
+    assert item_cycle_membership == dict.fromkeys(names, True)
+    assert summary_cycle_membership == dict.fromkeys(names, True)
+    assert c_explanation_warning
+
+
+def test_next_json_and_explain_leave_shared_dependency_dag_silent(capsys) -> None:
+    dependencies = {
+        "top": ["left", "right"],
+        "left": ["shared"],
+        "right": ["shared"],
+        "shared": [],
+    }
+    issues = [
+        _issue(f"smells::src/{name}.py::{suffix}", file=f"src/{name}.py")
+        for name in dependencies
+        for suffix in ("one", "two")
+    ]
+    issue_ids = iter(issue["id"] for issue in issues)
+    clusters = {
+        name: {
+            "issue_ids": [next(issue_ids), next(issue_ids)],
+            "depends_on_clusters": declared,
+            "execution_status": "active",
+        }
+        for name, declared in dependencies.items()
+    }
+    plan = _dependency_plan(issues, clusters)
+
+    payload, _out = _run_dependency_view(issues, plan, capsys)
+
+    assert all("dependency_warnings" not in item for item in payload["items"])
+    assert all(
+        "dependency_warnings" not in cluster
+        for cluster in payload["plan"]["clusters"]
+    )
+    assert "Dependency cycle: " not in payload["queue_explanation"]

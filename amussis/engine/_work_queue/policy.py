@@ -15,7 +15,7 @@ See snapshot.py for computation, ../../../dev/QUEUE_LIFECYCLE.md for lifecycle.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -55,6 +55,92 @@ def _dependencies_by_cluster(
     return dependencies
 
 
+def _strongly_connected_components(
+    graph: Mapping[str, list[str]],
+) -> Iterator[tuple[str, list[str]]]:
+    """Yield ``(root, members)`` using iterative Tarjan traversal."""
+    indices: dict[str, int] = {}
+    lowlinks: dict[str, int] = {}
+    component_stack: list[str] = []
+    on_component_stack: set[str] = set()
+    next_index = 0
+
+    for root in graph:
+        if root in indices:
+            continue
+        indices[root] = lowlinks[root] = next_index
+        next_index += 1
+        component_stack.append(root)
+        on_component_stack.add(root)
+        frames = [(root, 0)]
+
+        while frames:
+            name, dependency_index = frames[-1]
+            outgoing = graph[name]
+            if dependency_index < len(outgoing):
+                dependency = outgoing[dependency_index]
+                frames[-1] = (name, dependency_index + 1)
+                if dependency not in indices:
+                    indices[dependency] = lowlinks[dependency] = next_index
+                    next_index += 1
+                    component_stack.append(dependency)
+                    on_component_stack.add(dependency)
+                    frames.append((dependency, 0))
+                elif dependency in on_component_stack:
+                    lowlinks[name] = min(lowlinks[name], indices[dependency])
+                continue
+
+            frames.pop()
+            if frames:
+                parent = frames[-1][0]
+                lowlinks[parent] = min(lowlinks[parent], lowlinks[name])
+            if lowlinks[name] != indices[name]:
+                continue
+
+            component: list[str] = []
+            while True:
+                member = component_stack.pop()
+                on_component_stack.remove(member)
+                component.append(member)
+                if member == name:
+                    break
+            yield name, component
+
+
+def _cycle_in_component(
+    graph: Mapping[str, list[str]],
+    root: str,
+    component: set[str],
+) -> list[str]:
+    """Find one concrete cycle in a nontrivial SCC without recursion."""
+    path = [root]
+    path_positions = {root: 0}
+    finished: set[str] = set()
+    frames = [(root, 0)]
+
+    # Every DFS of a cyclic component encounters an edge to an active ancestor.
+    while True:
+        name, dependency_index = frames[-1]
+        outgoing = graph[name]
+        if dependency_index >= len(outgoing):
+            frames.pop()
+            finished.add(name)
+            path_positions.pop(name)
+            path.pop()
+            continue
+
+        dependency = outgoing[dependency_index]
+        frames[-1] = (name, dependency_index + 1)
+        if dependency not in component or dependency in finished:
+            continue
+        if dependency in path_positions:
+            return [*path[path_positions[dependency] :], dependency]
+
+        path_positions[dependency] = len(path)
+        path.append(dependency)
+        frames.append((dependency, 0))
+
+
 def cluster_dependency_warnings(
     plan: Mapping[str, Any] | None,
 ) -> dict[str, list[str]]:
@@ -76,40 +162,13 @@ def cluster_dependency_warnings(
             else:
                 graph[name].append(dependency)
 
-    # Iterative DFS avoids imposing a recursion limit on malformed legacy plans.
-    state: dict[str, int] = {}
-    for root in graph:
-        if state.get(root, 0):
+    for root, members in _strongly_connected_components(graph):
+        if len(members) == 1:
             continue
-        state[root] = 1
-        path = [root]
-        path_positions = {root: 0}
-        stack = [(root, 0)]
-        while stack:
-            name, dependency_index = stack[-1]
-            outgoing = graph[name]
-            if dependency_index >= len(outgoing):
-                stack.pop()
-                state[name] = 2
-                path_positions.pop(name, None)
-                path.pop()
-                continue
-
-            dependency = outgoing[dependency_index]
-            stack[-1] = (name, dependency_index + 1)
-            dependency_state = state.get(dependency, 0)
-            if dependency_state == 0:
-                state[dependency] = 1
-                path_positions[dependency] = len(path)
-                path.append(dependency)
-                stack.append((dependency, 0))
-            elif dependency_state == 1:
-                cycle = [*path[path_positions[dependency] :], dependency]
-                warning = f"Dependency cycle: {' -> '.join(cycle)}."
-                for cycle_member in cycle[:-1]:
-                    member_warnings = warnings.setdefault(cycle_member, [])
-                    if warning not in member_warnings:
-                        member_warnings.append(warning)
+        cycle = _cycle_in_component(graph, root, set(members))
+        warning = f"Dependency cycle: {' -> '.join(cycle)}."
+        for member in members:
+            warnings.setdefault(member, []).append(warning)
     return warnings
 
 

@@ -189,7 +189,13 @@ def _render_cluster_steps(action_steps: list[dict]) -> None:
 
 def _render_cluster_priority(dep_order: object) -> None:
     if isinstance(dep_order, (int, float)) and dep_order <= 2:
-        print(colorize("  Priority: complete before other clusters", "cyan"))
+        print(
+            colorize(
+                f"  Dependency order: {dep_order} "
+                "(informational; queue order unchanged)",
+                "cyan",
+            )
+        )
 
 
 def _render_cluster_primary_action(item: dict) -> None:
