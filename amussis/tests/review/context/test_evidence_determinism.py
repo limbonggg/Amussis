@@ -22,28 +22,31 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 
 _TESTING_PROBE = """
 import json
-import os
 from types import SimpleNamespace
 
+from amussis.base.discovery.file_paths import resolve_path
 from amussis.intelligence.review.context_holistic.selection.contexts import (
     testing_context,
 )
 
-root = os.environ["DET_PROBE_ROOT"]
+# Graph keys must be spelled exactly the way production builds and looks them
+# up -- resolve_path output, a canonical absolute native path.  Hand-joining
+# root + "/" + name misses every lookup on Windows, where the native spelling
+# uses backslashes, and under a symlinked temp root anywhere.
 files = ["pkg/mod%02d.py" % i for i in range(12)]
 dep_graph = {
-    root + "/" + f: {"importers": {"consumer_a.py", "consumer_b.py", "consumer_c.py"}}
+    resolve_path(f): {"importers": {"consumer_a.py", "consumer_b.py", "consumer_c.py"}}
     for f in files
 }
 issues = {
     "tc-%02d" % i: {
         "detector": "test_coverage",
         "status": "open",
-        "file": root + "/" + f,
+        "file": resolve_path(f),
     }
     for i, f in enumerate(files)
 }
-file_contents = {root + "/" + f: "x = 1\\n" for f in files}
+file_contents = {resolve_path(f): "x = 1\\n" for f in files}
 out = testing_context(
     SimpleNamespace(dep_graph=dep_graph),
     {"issues": issues},
@@ -54,23 +57,24 @@ print(json.dumps(out.get("critical_untested", [])))
 
 _STRUCTURE_PROBE = """
 import json
-import os
 from types import SimpleNamespace
 
+from amussis.base.discovery.file_paths import resolve_path
 from amussis.intelligence.review._context.structure import (
     compute_structure_context,
 )
 
-root = os.environ["DET_PROBE_ROOT"]
+# Same key rule as the testing probe: resolve_path output, never a hand-joined
+# root + "/" spelling that cannot match production lookups on Windows.
 names = ("x/x1.py", "x/x2.py", "y/y1.py", "y/y2.py", "z/z1.py", "z/z2.py")
-file_contents = {root + "/" + p: "x = 1\\n" for p in names}
+file_contents = {resolve_path(p): "x = 1\\n" for p in names}
 dep_graph = {
-    root + "/x/x1.py": {
-        "imports": {root + "/y/y1.py", root + "/z/z1.py"},
+    resolve_path("x/x1.py"): {
+        "imports": {resolve_path("y/y1.py"), resolve_path("z/z1.py")},
         "importers": set(),
     },
-    root + "/x/x2.py": {
-        "imports": {root + "/y/y1.py", root + "/z/z1.py"},
+    resolve_path("x/x2.py"): {
+        "imports": {resolve_path("y/y1.py"), resolve_path("z/z1.py")},
         "importers": set(),
     },
 }
@@ -86,7 +90,6 @@ def _probe_outputs(script: str, probe_root: Path) -> set[str]:
     for seed in ("0", "1", "2", "3", "4", "5"):
         env = dict(os.environ)
         env["PYTHONHASHSEED"] = seed
-        env["DET_PROBE_ROOT"] = str(probe_root)
         env["AMUSSIS_ROOT"] = str(probe_root)
         python_path = [str(REPO_ROOT)]
         if env.get("PYTHONPATH"):

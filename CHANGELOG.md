@@ -57,6 +57,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Documentation-only clarification of the review-evidence trust model in
+  `reference/trust.md`, `docs/SKILL.md`, and `reference/cli.md`: a blind
+  packet's SHA-256 is a content address over bytes retained under
+  `.amussis/review_packets/` — a directory inside the scanned tree that a
+  local writer can plant or a repository can commit into a clone — so the
+  unkeyed coverage join binds those exact bytes but never proves the
+  operator prepared them, and stays self-reported display-only metadata
+  rather than evidence of reading, understanding, or assessment trust.
+  Packet authenticity requires the operator-held `AMUSSIS_REVIEW_ANCHOR_KEY`
+  plus a correct `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`),
+  recomputed over the exact retained bytes; the HMAC stays optional. No
+  behavior, schema, or migration change.
 - Scorecard PNGs are now branded editorial health reports: an
   equal-weight Overall / Strict / Verified strict triptych with
   threshold bars (passing line 70 and excellent 90 marked inside the

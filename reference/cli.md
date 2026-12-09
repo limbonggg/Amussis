@@ -135,9 +135,13 @@ against `query.json`, which read-only commands rewrite — so a packet a later
 prepare superseded still joins its own exact evidence, while an absent
 identity, a malformed or conflicting one, or one naming no retained packet
 records unknown expected evidence instead of measuring against the wrong
-packet. A percentage
-appears only when the import recorded both a positive expected count and the
-packet's evidence list; otherwise the column shows `—`.
+packet. The address binds exact bytes, not a prepare the operator ran:
+`.amussis/` is input, not authority, so anyone who can write that directory —
+including a repository that commits it into a clone — controls what a bare
+SHA-256 joins; packet authenticity requires the operator-keyed HMAC described
+in [trust](trust.md). A percentage appears only when the import recorded both
+a positive expected count and the packet's evidence list; otherwise the
+column shows `—`.
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as
 one count line; `--format json` carries the full per-batch document plus
 `scan_metadata`. The other review modes ignore `--format` and stay prose-only.
