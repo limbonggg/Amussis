@@ -136,17 +136,83 @@ class TestImportHolisticIssues:
                 "related_files": ["src/big.ts"],
                 "evidence": ["src/big.ts mixes persistence, orchestration, and UI concerns"],
                 "suggestion": "Split by domain",
+                "concern_type": "design_concern",
             }
         ]
         import_holistic_issues(_as_review_payload(data), empty_state, "typescript")
         issues = list(empty_state.get("work_items", {}).values())
         holistic = [f for f in issues if f.get("detail", {}).get("holistic")]
         assert len(holistic) == 1
+        assert holistic[0]["detector"] == "review"
+        assert holistic[0]["id"] == (
+            "review::.::holistic::cross_module_architecture::god_module"
+        )
+        assert "concern_verdict" not in holistic[0]["detail"]
 
     def test_skips_invalid(self, empty_state):
         data = [{"summary": "missing dimension"}]
         diff = import_holistic_issues(_as_review_payload(data), empty_state, "typescript")
         assert diff.get("skipped", 0) == 1
+
+    def test_confirmed_concern_persists_concern_identity(self, empty_state, tmp_path):
+        import hashlib
+
+        from amussis.base.runtime_state import RuntimeContext, runtime_scope
+
+        concern_file = tmp_path / "src" / "api" / "orders.ts"
+        concern_file.parent.mkdir(parents=True)
+        concern_file.write_text("export const updateOrder = () => undefined;\n")
+        issue = {
+            "dimension": "cross_module_architecture",
+            "identifier": "presentation_data_coupling",
+            "summary": "Request handlers mutate persistence records directly",
+            "confidence": "high",
+            "suggestion": "Introduce an application service boundary",
+            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+            "evidence": [
+                "src/api/orders.ts writes order records from the request handler"
+            ],
+            "reasoning": "The API and storage modules share one persistence operation",
+            "concern_verdict": "confirmed",
+            "concern_type": "design_concern",
+            "concern_file": "src/api/orders.ts",
+        }
+
+        with runtime_scope(RuntimeContext(project_root=tmp_path)):
+            import_holistic_issues(
+                {"assessments": {}, "issues": [issue]},
+                empty_state,
+                "typescript",
+                project_root=tmp_path,
+            )
+
+        expected_id = (
+            "concerns::src/api/orders.ts::"
+            "concern::cross_module_architecture::presentation_data_coupling"
+        )
+        imported = empty_state["work_items"][expected_id]
+        assert imported["id"] == expected_id
+        assert imported["detector"] == "concerns"
+        assert imported["file"] == "src/api/orders.ts"
+        assert imported["status"] == "open"
+        assert imported["confidence"] == "high"
+        assert imported["summary"] == "Request handlers mutate persistence records directly"
+        assert imported["detail"] == {
+            "holistic": True,
+            "dimension": "cross_module_architecture",
+            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+            "evidence": [
+                "src/api/orders.ts writes order records from the request handler"
+            ],
+            "suggestion": "Introduce an application service boundary",
+            "reasoning": "The API and storage modules share one persistence operation",
+            "summary_hash": hashlib.sha256(
+                b"Request handlers mutate persistence records directly"
+            ).hexdigest()[:8],
+            "concern_type": "design_concern",
+            "concern_verdict": "confirmed",
+        }
+        assert empty_state["subjective_assessments"] == {}
 
 
 class TestUpdateReviewCache:

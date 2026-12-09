@@ -49,6 +49,36 @@ def test_contract_validation_accepts_valid_payload_and_dismissed_entries() -> No
     assert dismissed["concern_verdict"] == "dismissed"
 
 
+def test_contract_validation_preserves_only_exact_confirmed_verdict() -> None:
+    issue = {
+        "dimension": "naming_quality",
+        "identifier": "id1",
+        "summary": "Rename variable",
+        "confidence": "high",
+        "suggestion": "Use descriptive name",
+        "related_files": ["src/a.py"],
+        "evidence": ["line 10"],
+    }
+    confirmed, errors = contracts_validation_mod.validate_review_issue_payload(
+        {**issue, "concern_verdict": "confirmed"},
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+    )
+    assert errors == []
+    assert confirmed is not None
+    assert confirmed["concern_verdict"] == "confirmed"
+
+    for verdict in ("CONFIRMED", "pending", None, 1, ["confirmed"]):
+        ordinary, errors = contracts_validation_mod.validate_review_issue_payload(
+            {**issue, "concern_verdict": verdict},
+            label="issues[0]",
+            allowed_dimensions={"naming_quality"},
+        )
+        assert errors == []
+        assert ordinary is not None
+        assert "concern_verdict" not in ordinary
+
+
 def test_holistic_cache_update_and_resolution_helpers(monkeypatch) -> None:
     monkeypatch.setattr(holistic_cache_mod, "load_dimensions_for_lang", lambda _name: ([], {"naming_quality": {}}, "sys"))
 
