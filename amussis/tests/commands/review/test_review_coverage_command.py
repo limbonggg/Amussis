@@ -478,3 +478,83 @@ def test_coverage_command_is_read_only(tmp_path, monkeypatch, capsys) -> None:
     assert state_file.read_bytes() == before
     assert entered == []
     assert "self-reported by reviewers" in capsys.readouterr().out
+
+
+def _hostile_state() -> dict:
+    """State as a hand-edit or crafted artifact could leave it on disk."""
+    forged_row = "clean\n  fake_dimension        999     999   100%       yes"
+    return {
+        "scan_count": 3,
+        "last_scan": "2026-12-07T09:00:00Z",
+        "dimension_coverage": {
+            "naming_quality": _entry(
+                files_read=["src/a.py"],
+                files_expected=1,
+                evidence=["src/a.py"],
+                imported_at="2026-12-08T10:00:00Z\x1b[2J\n  injected_row",
+            ),
+            forged_row + "\x1b[2J": _entry(
+                files_read=["src/b.py"],
+                files_expected=1,
+                evidence=["src/b.py"],
+            ),
+        },
+        "subjective_assessments": {"naming_quality": {"score": 80}},
+    }
+
+
+def test_terminal_cells_cannot_forge_rows_or_control_the_screen(capsys) -> None:
+    """Persisted strings are echoed sanitized: no ESC, no newline, no new rows."""
+    _run(_hostile_state())
+
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\r" not in out
+    # The hostile payloads survive only as collapsed mid-line fragments of
+    # their own sanitized cell: no output line may *begin* with the text the
+    # newline injection tried to promote into a forged table row.
+    for line in out.splitlines():
+        stripped = line.strip()
+        assert not stripped.startswith("fake_dimension")
+        assert not stripped.startswith("injected_row")
+
+
+def test_terminal_row_count_is_not_inflated_by_newline_injection(capsys) -> None:
+    """Newlines inside persisted values cannot add lines to the table."""
+    state = _hostile_state()
+    _run(state)
+    hostile_out_lines = len(capsys.readouterr().out.splitlines())
+
+    # Same shape, but every string clean: the injected newlines must not have
+    # added a single line compared with the honest rendering.
+    clean_state = {
+        "scan_count": 3,
+        "last_scan": "2026-12-07T09:00:00Z",
+        "dimension_coverage": {
+            "naming_quality": _entry(
+                files_read=["src/a.py"], files_expected=1, evidence=["src/a.py"]
+            ),
+            "extra_clean": _entry(
+                files_read=["src/b.py"], files_expected=1, evidence=["src/b.py"]
+            ),
+        },
+        "subjective_assessments": {"naming_quality": {"score": 80}},
+    }
+    _run(clean_state)
+    clean_out_lines = len(capsys.readouterr().out.splitlines())
+
+    assert hostile_out_lines == clean_out_lines
+
+
+def test_json_output_preserves_persisted_strings_exactly(capsys) -> None:
+    """Sanitizing is a terminal concern only; the machine document is exact."""
+    state = _hostile_state()
+    evil_key = next(k for k in state["dimension_coverage"] if k != "naming_quality")
+
+    _run(state, fmt="json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert evil_key in payload["dimensions"]
+    assert payload["dimensions"]["naming_quality"]["imported_at"] == (
+        "2026-12-08T10:00:00Z\x1b[2J\n  injected_row"
+    )

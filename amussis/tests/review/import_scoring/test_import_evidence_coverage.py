@@ -10,6 +10,8 @@ game about the scanning language's file inventory).
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
 
@@ -17,7 +19,7 @@ import pytest
 
 from amussis.intelligence.review.importing.coverage import (
     bind_expected_evidence_to_reviewed_packet,
-    expected_evidence_from_query,
+    expected_evidence_from_packet,
     persist_coverage_and_usage,
     validate_runner_usage,
 )
@@ -53,6 +55,45 @@ def _coverage_payload(files_read: list) -> dict:
         "issues": [],
         "dimension_coverage": {"naming_quality": {"files_read": files_read}},
     }
+
+_TEST_ANCHOR_KEY = b"test-anchor-key-that-is-long-enough-32"
+
+
+def _write_retained_packet(
+    root: Path,
+    packet: dict,
+    *,
+    stamp: str = "20261209_000000_abcd1234",
+) -> str:
+    """Write *packet* as a retained blind snapshot; return its SHA-256 hex.
+
+    Uses the exact serialization the prepare pipeline persists, because the
+    supplied identity is a content address over those bytes: the test harness
+    hashes the file it just wrote, the same way prepare hashes what it wrote.
+    """
+    packet_dir = root / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(packet, indent=2) + "\n").encode("utf-8")
+    (packet_dir / f"review_packet_blind_{stamp}.json").write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _naming_batch_packet(*files: str) -> dict:
+    return {
+        "investigation_batches": [
+            {"dimensions": ["naming_quality"], "evidence_files": list(files)}
+        ]
+    }
+
+
+def _packet_hmac(data_sha_packet_root: Path, sha_hex: str) -> str:
+    """Recompute the operator HMAC over the retained packet named by hash."""
+    packet_dir = data_sha_packet_root / ".amussis" / "review_packets"
+    for candidate in sorted(packet_dir.glob("review_packet_blind_*.json")):
+        data = candidate.read_bytes()
+        if hashlib.sha256(data).hexdigest() == sha_hex:
+            return hmac.new(_TEST_ANCHOR_KEY, data, hashlib.sha256).hexdigest()
+    raise AssertionError("test fixture packet missing")
 
 
 @pytest.mark.parametrize(
@@ -148,6 +189,66 @@ def test_backslashes_are_normalized_and_duplicates_deduped(tmp_path):
         "src/a.py",
         "src/nested/a.py",
     ]
+
+
+def test_in_project_symlink_alias_canonicalizes_to_the_target_identity(tmp_path):
+    """``src/link.py`` naming ``src/real.py`` is one read of one physical file."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "real.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (project / "src" / "link.py").symlink_to(project / "src" / "real.py")
+
+    parsed = _load(
+        tmp_path,
+        _coverage_payload(["src/link.py", "src/real.py"]),
+        project_root=project,
+    )
+
+    assert parsed["dimension_coverage"]["naming_quality"]["files_read"] == [
+        "src/real.py"
+    ]
+
+
+def test_double_slash_and_exact_spelling_dedupe_to_one_read(tmp_path):
+    """``src//real.py`` is the same file as ``src/real.py`` -- counted once."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "real.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+    parsed = _load(
+        tmp_path,
+        _coverage_payload(["src//real.py", "src/real.py"]),
+        project_root=project,
+    )
+
+    assert parsed["dimension_coverage"]["naming_quality"]["files_read"] == [
+        "src/real.py"
+    ]
+
+
+def test_alias_files_read_matches_frozen_packet_evidence(tmp_path):
+    """The reviewer spelling the symlink still measures as reading the real file."""
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "real.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (project / "src" / "link.py").symlink_to(project / "src" / "real.py")
+    packet_sha = _write_retained_packet(project, _naming_batch_packet("src/real.py"))
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": packet_sha}},
+        project_root=project,
+    )
+    parsed = _load(
+        tmp_path,
+        _coverage_payload(["src/link.py"]),
+        project_root=project,
+    )
+
+    expected_files, _extra = extraction.evidence["naming_quality"]
+    reported = parsed["dimension_coverage"]["naming_quality"]["files_read"]
+    assert expected_files == ["src/real.py"]
+    assert reported == ["src/real.py"]
+    assert set(reported) & set(expected_files) == {"src/real.py"}
 
 
 def test_unknown_dimension_is_fatal_in_strict_mode(tmp_path):
@@ -419,7 +520,7 @@ def test_expected_evidence_from_query_joins_single_dimension_batches(tmp_path):
         ]
     }
 
-    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
 
     assert extraction.warnings == []
     evidence = extraction.evidence
@@ -442,7 +543,7 @@ def test_expected_evidence_count_invariant_holds(tmp_path):
         ]
     }
 
-    files, truncated = expected_evidence_from_query(
+    files, truncated = expected_evidence_from_packet(
         packet, project_root=tmp_path
     ).evidence["naming_quality"]
 
@@ -457,7 +558,7 @@ def test_expected_evidence_from_query_copies_the_packet_list(tmp_path):
         ]
     }
 
-    files, _truncated = expected_evidence_from_query(
+    files, _truncated = expected_evidence_from_packet(
         packet, project_root=tmp_path
     ).evidence["naming_quality"]
     packet_files.append("later.py")
@@ -470,7 +571,7 @@ def test_expected_evidence_from_query_copies_the_packet_list(tmp_path):
     [None, {}, {"investigation_batches": {}}, {"investigation_batches": [5]}],
 )
 def test_expected_evidence_from_query_degrades_to_empty(packet, tmp_path):
-    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
     assert extraction.evidence == {}
     assert extraction.warnings == []
 
@@ -494,7 +595,7 @@ def test_expected_evidence_unsafe_packet_paths_degrade_only_that_dimension(tmp_p
         ]
     }
 
-    extraction = expected_evidence_from_query(packet, project_root=project)
+    extraction = expected_evidence_from_packet(packet, project_root=project)
 
     assert "naming_quality" not in extraction.evidence
     assert extraction.evidence["logic_clarity"] == (["src/valid.py"], 0)
@@ -518,7 +619,7 @@ def test_expected_evidence_traversal_and_bad_truncation_are_not_persisted(tmp_pa
         ]
     }
 
-    extraction = expected_evidence_from_query(packet, project_root=tmp_path)
+    extraction = expected_evidence_from_packet(packet, project_root=tmp_path)
 
     assert extraction.evidence == {}
     assert len(extraction.warnings) == 2
@@ -526,108 +627,234 @@ def test_expected_evidence_traversal_and_bad_truncation_are_not_persisted(tmp_pa
     assert any("truncated" in warning for warning in extraction.warnings)
 
 
-def test_reviewed_packet_sha_binds_expected_evidence_to_current_query(tmp_path):
-    packet = {
-        "investigation_batches": [
-            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
-        ]
-    }
-    packet_sha = "a" * 64
+def test_reviewed_packet_sha_binds_evidence_to_the_matching_retained_packet(tmp_path):
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
     payload = {"reviewed_packet": {"packet_sha256": packet_sha}}
 
     bound = bind_expected_evidence_to_reviewed_packet(
-        packet,
         payload,
-        current_packet_sha256=packet_sha,
         project_root=tmp_path,
     )
     stale = bind_expected_evidence_to_reviewed_packet(
-        packet,
-        payload,
-        current_packet_sha256="b" * 64,
+        {"reviewed_packet": {"packet_sha256": "b" * 64}},
         project_root=tmp_path,
     )
 
     assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
     assert bound.warnings == []
     assert stale.evidence == {}
-    assert "does not match" in stale.warnings[0]
+    assert "does not match any retained prepared packet" in stale.warnings[0]
+
+
+def test_superseded_packet_still_joins_its_own_retained_snapshot(tmp_path):
+    """Binding is to the exact packet, not the latest: two in-flight packets coexist.
+
+    A reviewer honestly naming packet A must be measured against packet A's
+    reading list even when packet B was prepared afterwards -- anything else
+    would silently measure against a packet the reviewer never saw.
+    """
+    sha_a = _write_retained_packet(
+        tmp_path, _naming_batch_packet("src/a.py"), stamp="20261209_000000_aaaa0001"
+    )
+    sha_b = _write_retained_packet(
+        tmp_path, _naming_batch_packet("src/b.py"), stamp="20261209_000001_bbbb0002"
+    )
+
+    bound_a = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": sha_a}},
+        project_root=tmp_path,
+    )
+    bound_b = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": sha_b}},
+        project_root=tmp_path,
+    )
+
+    assert sha_a != sha_b
+    assert bound_a.evidence["naming_quality"] == (["src/a.py"], 0)
+    assert bound_b.evidence["naming_quality"] == (["src/b.py"], 0)
+
+
+def test_lookup_ignores_packet_bytes_outside_the_retained_packet_dir(tmp_path):
+    """A payload-supplied path is never consulted: only the packet dir is scanned."""
+    packet = _naming_batch_packet("src/a.py")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    data = (json.dumps(packet, indent=2) + "\n").encode("utf-8")
+    smuggled = outside / "review_packet_blind_smuggled.json"
+    smuggled.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {
+            "reviewed_packet": {"packet_sha256": sha},
+            "provenance": {"packet_sha256": sha, "packet_path": str(smuggled)},
+        },
+        project_root=tmp_path,
+    )
+
+    assert extraction.evidence == {}
+    assert "does not match any retained prepared packet" in extraction.warnings[0]
+
+
+def test_matched_but_unparseable_packet_bytes_degrade_to_unknown(tmp_path):
+    corrupt = b"{not valid json at all\n"
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True)
+    (packet_dir / "review_packet_blind_20261209_000000_deadbeef.json").write_bytes(
+        corrupt
+    )
+    sha = hashlib.sha256(corrupt).hexdigest()
+
+    extraction = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": sha}},
+        project_root=tmp_path,
+    )
+
+    assert extraction.evidence == {}
+    assert "not readable packet JSON" in extraction.warnings[0]
 
 
 def test_provenance_packet_sha_is_reused_for_coverage_binding(tmp_path):
-    packet_sha = "c" * 64
-    packet = {
-        "investigation_batches": [
-            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
-        ]
-    }
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
     payload = {"provenance": {"packet_sha256": packet_sha}}
 
     bound = bind_expected_evidence_to_reviewed_packet(
-        packet,
         payload,
-        current_packet_sha256=packet_sha,
         project_root=tmp_path,
     )
 
     assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
 
-def test_supplied_packet_hmac_must_match_current_packet_when_present(tmp_path):
-    packet = {
-        "investigation_batches": [
-            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
-        ]
-    }
-    packet_sha = "a" * 64
-    packet_hmac = "b" * 64
-    payload = {
-        "reviewed_packet": {
-            "packet_sha256": packet_sha,
-            "packet_hmac": packet_hmac,
-        }
-    }
 
-    bound = bind_expected_evidence_to_reviewed_packet(
-        packet,
-        payload,
-        current_packet_sha256=packet_sha,
-        current_packet_hmac=packet_hmac,
-        project_root=tmp_path,
-    )
+def test_correct_sha_and_correct_hmac_join(tmp_path):
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+    correct_hmac = _packet_hmac(tmp_path, packet_sha)
+
+    for block_name in ("reviewed_packet", "provenance"):
+        bound = bind_expected_evidence_to_reviewed_packet(
+            {block_name: {"packet_sha256": packet_sha, "packet_hmac": correct_hmac}},
+            project_root=tmp_path,
+            anchor_key=_TEST_ANCHOR_KEY,
+        )
+        assert bound.evidence["naming_quality"] == (["src/a.py"], 0), block_name
+        assert bound.warnings == []
+
+
+def test_wrong_valid_format_hmac_never_joins(tmp_path):
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+
     mismatched = bind_expected_evidence_to_reviewed_packet(
-        packet,
-        payload,
-        current_packet_sha256=packet_sha,
-        current_packet_hmac="c" * 64,
+        {"reviewed_packet": {"packet_sha256": packet_sha, "packet_hmac": "c" * 64}},
         project_root=tmp_path,
+        anchor_key=_TEST_ANCHOR_KEY,
     )
 
-    assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
     assert mismatched.evidence == {}
     assert "HMAC does not match" in mismatched.warnings[0]
 
 
+def test_supplied_hmac_is_unverifiable_without_the_anchor_key(tmp_path):
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+    correct_hmac = _packet_hmac(tmp_path, packet_sha)
+
+    unverifiable = bind_expected_evidence_to_reviewed_packet(
+        {
+            "reviewed_packet": {
+                "packet_sha256": packet_sha,
+                "packet_hmac": correct_hmac,
+            }
+        },
+        project_root=tmp_path,
+        anchor_key=None,
+    )
+
+    assert unverifiable.evidence == {}
+    assert "cannot be verified" in unverifiable.warnings[0]
+
+
+def test_conflicting_valid_hmacs_degrade_despite_valid_sha(tmp_path):
+    """The exact laundering repro: one correct HMAC plus one conflicting valid one.
+
+    Two valid-format HMACs that disagree must never cancel the check into a
+    silent pass: the ambiguity degrades to unknown *before* any join, even
+    though the SHA-256 is correct and one of the two HMACs verifies.
+    """
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+    correct_hmac = _packet_hmac(tmp_path, packet_sha)
+    other_valid_hmac = "d" * 64
+
+    for first, second in (
+        (
+            {"packet_sha256": packet_sha, "packet_hmac": correct_hmac},
+            {"packet_sha256": packet_sha, "packet_hmac": other_valid_hmac},
+        ),
+        (
+            {"packet_sha256": packet_sha, "packet_hmac": other_valid_hmac},
+            {"packet_sha256": packet_sha, "packet_hmac": correct_hmac},
+        ),
+    ):
+        extraction = bind_expected_evidence_to_reviewed_packet(
+            {"reviewed_packet": first, "provenance": second},
+            project_root=tmp_path,
+            anchor_key=_TEST_ANCHOR_KEY,
+        )
+        assert extraction.evidence == {}
+        assert "malformed or ambiguous" in extraction.warnings[0]
+
+
+def test_agreeing_identity_blocks_join(tmp_path):
+    """Both blocks may be present when they agree exactly; nothing is ambiguous."""
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+    correct_hmac = _packet_hmac(tmp_path, packet_sha)
+    identity = {"packet_sha256": packet_sha, "packet_hmac": correct_hmac}
+
+    bound = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": dict(identity), "provenance": dict(identity)},
+        project_root=tmp_path,
+        anchor_key=_TEST_ANCHOR_KEY,
+    )
+
+    assert bound.evidence["naming_quality"] == (["src/a.py"], 0)
+    assert bound.warnings == []
+
+
+def test_malformed_identity_value_degrades_even_with_valid_sha(tmp_path):
+    """One malformed optional value must not be ignored when the SHA is valid."""
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+
+    malformed_sha = bind_expected_evidence_to_reviewed_packet(
+        {
+            "reviewed_packet": {"packet_sha256": packet_sha},
+            "provenance": {"packet_sha256": "not-a-sha"},
+        },
+        project_root=tmp_path,
+    )
+    malformed_hmac = bind_expected_evidence_to_reviewed_packet(
+        {
+            "reviewed_packet": {"packet_sha256": packet_sha, "packet_hmac": "zz"},
+        },
+        project_root=tmp_path,
+        anchor_key=_TEST_ANCHOR_KEY,
+    )
+
+    assert malformed_sha.evidence == {}
+    assert "malformed or ambiguous" in malformed_sha.warnings[0]
+    assert malformed_hmac.evidence == {}
+    assert "malformed or ambiguous" in malformed_hmac.warnings[0]
+
+
 def test_unbound_or_conflicting_packet_identity_is_unknown_not_false_join(tmp_path):
-    packet = {
-        "investigation_batches": [
-            {"dimensions": ["naming_quality"], "evidence_files": ["src/a.py"]}
-        ]
-    }
-    current_sha = "d" * 64
+    packet_sha = _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
 
     absent = bind_expected_evidence_to_reviewed_packet(
-        packet,
         {},
-        current_packet_sha256=current_sha,
         project_root=tmp_path,
     )
     conflicting = bind_expected_evidence_to_reviewed_packet(
-        packet,
         {
-            "reviewed_packet": {"packet_sha256": current_sha},
+            "reviewed_packet": {"packet_sha256": packet_sha},
             "provenance": {"packet_sha256": "e" * 64},
         },
-        current_packet_sha256=current_sha,
         project_root=tmp_path,
     )
 

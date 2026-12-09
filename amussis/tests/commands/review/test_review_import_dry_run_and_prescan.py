@@ -9,6 +9,7 @@ snapshot must merge onto it, not replace it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,21 @@ def _naming_packet() -> dict:
             }
         ],
     }
+
+
+def _write_retained_packet(tmp_path: Path, packet: dict) -> str:
+    """Persist *packet* as the blind snapshot the evidence join content-addresses.
+
+    Identity keys are stripped because a blind packet never carries them; the
+    returned SHA-256 is computed over the exact bytes written, the same
+    content address prepare publishes.
+    """
+    blind = {key: value for key, value in packet.items() if key != "blind_packet_sha256"}
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(blind, indent=2) + "\n").encode("utf-8")
+    (packet_dir / "review_packet_blind_20261209_000000_abcd1234.json").write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def test_dry_run_import_leaves_query_packet_bitwise_untouched(
@@ -104,11 +120,12 @@ def test_dry_run_import_leaves_existing_state_bytes_untouched(
 def test_real_import_after_dry_run_joins_packet_evidence(
     set_project_root, tmp_path
 ) -> None:
+    packet_sha = _write_retained_packet(tmp_path, _naming_packet())
     _write_query_packet(tmp_path, _naming_packet())
     payload = _write_payload(
         tmp_path,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
-        reviewed_packet={"packet_sha256": _PACKET_SHA256},
+        reviewed_packet={"packet_sha256": packet_sha},
     )
     state_file = tmp_path / "state.json"
 

@@ -218,9 +218,13 @@ def testing_context(
             critical_untested.append(
                 {"file": filepath, "importers": entry_importer_count}
             )
+    # ``tc_issues`` is a set: its iteration order changes with the process hash
+    # seed, so the sort must decide every tie on its own or the ten-file cutoff
+    # keeps different files in different processes.  The path is already the
+    # canonical project-relative spelling, which makes the tiebreak total.
     testing["critical_untested"] = sorted(
         critical_untested,
-        key=lambda item: -item["importers"],
+        key=lambda item: (-item["importers"], item["file"]),
     )[:10]
     return testing
 

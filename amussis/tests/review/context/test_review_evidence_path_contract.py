@@ -184,3 +184,66 @@ def test_scope_filter_respects_scan_root_inside_project(
     )
 
     assert allowed == {"src/a.py"}
+
+
+def test_drive_relative_spelling_is_rejected_even_when_contained(tmp_path: Path) -> None:
+    """``C:relative`` spellings stay refused on every platform.
+
+    A drive-relative Windows path names the drive's *current directory*, not a
+    fixed location, so it can never be proof of containment; on POSIX the same
+    spelling would otherwise resolve inside the project as a plain filename
+    and silently alias a real file. The non-absolute drive check is what keeps
+    both refusal modes, and it must not depend on platform.
+    """
+    from amussis.intelligence.review.prepare_holistic_scope import (
+        canonical_project_path,
+    )
+
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    assert canonical_project_path("C:relative.py", project_root=root) is None
+    assert canonical_project_path("c:src/real.py", project_root=root) is None
+    # A drive *injection* -- drive prefix on an otherwise POSIX-relative string --
+    # is not absolute on any platform and stays refused too.
+    assert canonical_project_path("C:/../../etc/passwd", project_root=root) is None
+
+
+def test_absolute_in_project_input_canonicalizes_regardless_of_platform_shape(
+    tmp_path: Path,
+) -> None:
+    """Legitimate absolute inputs are resolved, never drive-rejected.
+
+    This is the ordering invariant the Windows regression violated: on Windows
+    every absolute in-project path is drive-qualified (``C:/...``), so applying
+    the drive-prefix refusal to absolute inputs dropped the entire discovery
+    inventory. POSIX cannot spell a drive-qualified absolute path, but the
+    contract side this test pins is platform-independent: an absolute input
+    inside the project canonicalizes to its project-relative identity, and the
+    drive heuristic is only ever consulted for *non-absolute* input. The
+    drive-qualified Windows spelling itself is exercised by CI on that platform.
+    """
+    from amussis.intelligence.review.prepare_holistic_scope import (
+        canonical_project_path,
+    )
+
+    root = tmp_path / "project"
+    source = root / "src" / "real.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("VALUE = 1\n", encoding="utf-8")
+
+    assert canonical_project_path(str(source), project_root=root) == "src/real.py"
+
+
+def test_absolute_outside_project_input_is_still_refused(tmp_path: Path) -> None:
+    """The absolute-input acceptance is not a blanket pass: containment holds."""
+    from amussis.intelligence.review.prepare_holistic_scope import (
+        canonical_project_path,
+    )
+
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    outside = tmp_path / "elsewhere" / "evil.py"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("VALUE = 1\n", encoding="utf-8")
+
+    assert canonical_project_path(str(outside), project_root=root) is None

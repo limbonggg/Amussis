@@ -127,10 +127,15 @@ import time: per dimension, the packet's expected file count, how many files
 the reviewer said they read, the overlap percentage, whether a real
 (non-placeholder) assessment exists, and the import timestamp. The header
 labels it self-reported — it is not proof that the files were opened or
-understood. Expected evidence is joined only when the import payload named the
-same blind packet (normally `reviewed_packet.packet_sha256`, or trusted
-provenance's `packet_sha256`); an absent or stale identity records unknown
-expected evidence instead of measuring against the latest packet. A percentage
+understood. Expected evidence is joined only when the import payload named a
+retained blind packet (normally `reviewed_packet.packet_sha256`, or trusted
+provenance's `packet_sha256`). The join is content-addressed against the
+immutable packets prepare leaves under `.amussis/review_packets/` — never
+against `query.json`, which read-only commands rewrite — so a packet a later
+prepare superseded still joins its own exact evidence, while an absent
+identity, a malformed or conflicting one, or one naming no retained packet
+records unknown expected evidence instead of measuring against the wrong
+packet. A percentage
 appears only when the import recorded both a positive expected count and the
 packet's evidence list; otherwise the column shows `—`.
 Runner metadata (per-batch model, token, and wall-time fields) is summarized as

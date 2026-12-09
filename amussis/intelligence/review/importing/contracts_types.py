@@ -49,6 +49,7 @@ class ReviewProvenancePayload(TypedDict, total=False):
     blind: bool
     runner: str
     packet_sha256: str
+    packet_hmac: str
     packet_path: str
 
 

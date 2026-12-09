@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -20,32 +18,13 @@ from amussis.intelligence.review.packet.build import (
     resolve_review_packet_context,
 )
 from amussis.intelligence.review.blind_packet import blind_workflow
+from .anchor import REVIEW_ANCHOR_ENV, packet_hmac_hex, review_anchor_key
 from .packet.build import run_identity, write_review_packet_snapshot
 from .runtime.setup import setup_lang_concrete
 from amussis.intelligence.review.runtime.paths import (
     blind_packet_path,
     review_packet_dir,
 )
-
-
-REVIEW_ANCHOR_ENV = "AMUSSIS_REVIEW_ANCHOR_KEY"
-
-
-def review_anchor_key() -> bytes | None:
-    """Return the operator's blind-packet HMAC key, or ``None`` when unusable.
-
-    A key shorter than 32 characters is treated as absent: a guessable key
-    would make the anchor look verified while proving nothing.
-    """
-    value = os.environ.get(REVIEW_ANCHOR_ENV, "")
-    if len(value) < 32:
-        return None
-    return value.encode()
-
-
-def packet_hmac_hex(data: bytes, key: bytes) -> str:
-    """Return the HMAC-SHA256 of *data* under *key*, as lowercase hex."""
-    return hmac.new(key, data, hashlib.sha256).hexdigest()
 
 
 def do_prepare(
@@ -279,8 +258,8 @@ def _print_prepare_summary(
         print(
             colorize(
                 "  Copy that hex into provenance.packet_hmac in issues.json; "
-                "the importer compares it with the HMAC recorded for the "
-                "prepared packet (it never reads the .hmac file).",
+                "the importer recomputes the HMAC over the exact retained "
+                "packet bytes with the operator key (it never reads the .hmac file).",
                 "dim",
             )
         )

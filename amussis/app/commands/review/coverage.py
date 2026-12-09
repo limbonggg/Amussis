@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from amussis.base.exception_sets import CommandError, ScanRequiredError
 from amussis.base.output.emit import emit_document, emit_line
+from amussis.base.output.terminal import safe_display
 from amussis.intelligence.review.dimensions.data import scored_dimensions_for_lang
 from amussis.state_scoring import placeholder_assessment
 
@@ -178,15 +179,25 @@ def _coverage_rows(
 
 
 def _row_cells(row: dict[str, Any]) -> tuple[str, str, str, str, str, str]:
+    """Render one row as terminal-safe cells.
+
+    The dimension name and the import timestamp come from persisted state,
+    which a hand-edit or a crafted import payload can seed with control
+    characters: echoed raw, one ESC or newline would forge extra table rows
+    or rewrite the operator's screen. ``safe_display`` strips them to the
+    single-line, capped form appropriate for one table row (column widths are
+    measured after sanitizing, so alignment holds). Only the terminal cells
+    are sanitized; the JSON document carries the exact persisted payload.
+    """
     expected = row["expected"]
     percent = row["percent"]
     return (
-        row["dimension"],
+        safe_display(row["dimension"]),
         _UNKNOWN if expected is None else str(expected),
         str(row["read"]),
         _UNKNOWN if percent is None else f"{percent}%",
         "yes" if row["assessed"] else "no",
-        row["imported_at"],
+        safe_display(row["imported_at"]),
     )
 
 

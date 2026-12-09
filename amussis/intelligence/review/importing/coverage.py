@@ -6,18 +6,27 @@ kept only when it is project-relative and resolves inside the project root
 (symlink escapes fail closed), and only for a dimension the language scores.
 There is deliberately no existence check and no file read -- the engine shows
 these paths, it does not use them, so containment is the entire safety
-property.
+property. Contained spellings are then canonicalized to one resolved
+project-relative POSIX identity, so a symlink alias (``src/link.py`` for
+``src/real.py``) and a doubled separator (``src//real.py``) measure as the
+single physical file they name, never as a miss or a second read.
 
-Nothing here performs I/O. The command layer reads ``query.json`` once (before
-the mutation door) and hands the parsed packet to
-:func:`expected_evidence_from_query`; persistence happens inside the caller's
-existing state transaction. The packet's evidence list is copied into the state
-entry because the import itself rewrites ``query.json`` with its outcome, so a
-display-time re-join would find no batches.
+Expected evidence is joined from the *retained* blind packet the reviewer
+names, never from the mutable ``query.json`` render artifact. Prepare writes
+each run's blind packet as an immutable stamped file under
+``.amussis/review_packets``; the supplied SHA-256 is a content address over
+those exact bytes, so any number of in-flight packets coexist and every later
+command that rewrites ``query.json`` (status, scan, next, even this import's
+own outcome) is irrelevant to the join. Persistence happens inside the
+caller's existing state transaction, and the packet's evidence list is copied
+into the state entry so coverage display never re-reads packet artifacts.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import math
 import re
 from collections.abc import Callable, Mapping
@@ -25,6 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from amussis.intelligence.review.dimensions import normalize_dimension_name
+from amussis.intelligence.review.runtime.paths import review_packet_dir
 
 _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
@@ -57,7 +67,16 @@ def _normalize_file_entry(
     *,
     project_root: Path,
 ) -> tuple[str | None, str | None]:
-    """Return ``(normalized_path, None)`` or ``(None, reason)`` for one entry."""
+    """Return ``(canonical_path, None)`` or ``(None, reason)`` for one entry.
+
+    Lexical validation runs first (relative, no dot segments), then real
+    resolution proves containment. The returned identity is the *resolved*
+    project-relative POSIX spelling, not the alias the caller handed in:
+    ``src//real.py`` collapses to ``src/real.py`` and an in-project symlink
+    names its target, so one physical file carries exactly one identity
+    whether the spelling came from a reviewer's ``files_read`` or from a
+    packet's frozen evidence list.
+    """
     if not isinstance(value, str):
         return None, "must be a string"
     text = value.strip().replace("\\", "/")
@@ -77,7 +96,7 @@ def _normalize_file_entry(
         return None, "could not be resolved"
     if not resolved.is_relative_to(project_root):
         return None, "resolves outside the project root"
-    return text, None
+    return resolved.relative_to(project_root).as_posix(), None
 
 
 def validate_dimension_coverage(
@@ -237,20 +256,44 @@ def _hex64(value: object) -> str | None:
     return value.lower()
 
 
-def packet_identity_from_query(packet: object) -> tuple[str | None, str | None]:
-    """Return the current query packet's declared blind SHA-256 and HMAC.
+_BLIND_PACKET_GLOB = "review_packet_blind_*.json"
 
-    The query artifact is tool-written local state; the import payload is not.
-    This helper only normalizes the artifact's identity fields. Callers compare
-    them with the identity the reviewer supplied and treat absence or mismatch
-    as unknown rather than proof.
+
+def _read_sha256_matched_bytes(packet_dir: Path, supplied_sha: str) -> bytes | None:
+    """Return the retained blind-packet bytes whose SHA-256 is *supplied_sha*.
+
+    The stamped filename is only a hint; identity is the content itself. Every
+    ``review_packet_blind_*.json`` in the directory is hashed, so a reviewer
+    can never be joined against a packet merely because it is newest, and no
+    payload- or artifact-supplied path is ever consulted. Files that vanish
+    or cannot be read mid-scan simply do not match. Multiple matches are
+    byte-identical by construction (a hash is a content address), so the
+    first one is every match.  Newest stamps scan first because an import
+    almost always names a recent packet; ordering never affects the result.
     """
-    if not isinstance(packet, dict):
-        return None, None
-    return (
-        _hex64(packet.get("blind_packet_sha256")),
-        _hex64(packet.get("blind_packet_hmac")),
-    )
+    try:
+        candidates = sorted(packet_dir.glob(_BLIND_PACKET_GLOB), reverse=True)
+    except OSError:
+        return None
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            data = candidate.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(data).hexdigest() == supplied_sha:
+            return data
+    return None
+
+
+def _parse_retained_packet(data: bytes) -> dict | None:
+    """Parse matched blind-packet bytes back into the packet payload."""
+    try:
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def _supplied_packet_identity(
@@ -292,7 +335,7 @@ def _supplied_packet_identity(
     return sha, packet_hmac, malformed or ambiguous
 
 
-def expected_evidence_from_query(
+def expected_evidence_from_packet(
     packet: object,
     *,
     project_root: Path | str,
@@ -380,56 +423,95 @@ def expected_evidence_from_query(
 
 
 def bind_expected_evidence_to_reviewed_packet(
-    packet: object,
     import_payload: object,
     *,
-    current_packet_sha256: str | None,
-    current_packet_hmac: str | None = None,
     project_root: Path | str,
+    anchor_key: bytes | None = None,
+    packet_dir: Path | None = None,
 ) -> ExpectedEvidenceExtraction:
-    """Join expected evidence only when payload and query name the same packet.
+    """Join expected evidence only when the payload names a retained packet.
 
-    A hash in the payload is not proof by itself: it is only a binding. It must
-    equal the identity of the current prepared packet, and when an HMAC is
-    supplied it must agree with the current packet HMAC as well. Absence,
-    malformed or conflicting identity, and stale-packet mismatch all degrade
-    to an empty join (``files_expected: null`` downstream), never to a false
-    measurement against whichever packet happens to be latest.
+    The supplied SHA-256 is a content address, not a claim compared against
+    whichever packet is newest: the join reads the immutable stamped blind
+    packet under ``.amussis/review_packets`` whose bytes hash to exactly that
+    value. A packet a later prepare has superseded in ``query.json`` still
+    joins -- correctly, because the measurement then describes the exact
+    packet the reviewer read instead of silently switching to a newer one --
+    while a never-prepared, deleted, or unreadable match degrades to an empty
+    join (``files_expected: null`` downstream). Identity that was supplied
+    but is malformed or conflicting degrades the same way *before* any join
+    is attempted, with an explicit warning; two conflicting valid values
+    never cancel each other into a silent pass. Absent identity stays silent
+    unknown: coverage is optional and its absence is not a defect.
+
+    When an HMAC is supplied it is *recomputed* over the matched packet
+    bytes with the operator anchor key -- no mutable artifact's recorded
+    digest is consulted, so the comparison proves the bytes are the ones a
+    keyed prepare produced. An unverifiable or mismatching HMAC degrades to
+    the same honest unknown.
     """
     supplied_sha, supplied_hmac, identity_problem = _supplied_packet_identity(
         import_payload
     )
-    if supplied_sha is None:
-        warnings = (
+    if identity_problem:
+        return ExpectedEvidenceExtraction.empty(
             [
                 "reviewed packet identity is malformed or ambiguous; "
                 "recording coverage expectations as unknown"
             ]
-            if identity_problem
-            else []
         )
-        return ExpectedEvidenceExtraction.empty(warnings)
+    if supplied_sha is None:
+        return ExpectedEvidenceExtraction.empty()
 
-    current_sha = _hex64(current_packet_sha256)
-    if current_sha is None or supplied_sha != current_sha:
+    root = _resolved_project_root(project_root)
+    if root is None:
         return ExpectedEvidenceExtraction.empty(
             [
-                "reviewed packet identity does not match the current prepared "
+                "expected evidence could not be validated: project root is "
+                "unresolvable; recording coverage expectations as unknown"
+            ]
+        )
+    directory = (
+        packet_dir
+        if packet_dir is not None
+        else review_packet_dir(project_root_override=root)
+    )
+    packet_bytes = _read_sha256_matched_bytes(directory, supplied_sha)
+    if packet_bytes is None:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "reviewed packet identity does not match any retained prepared "
                 "packet; recording coverage expectations as unknown"
+            ]
+        )
+    packet = _parse_retained_packet(packet_bytes)
+    if packet is None:
+        return ExpectedEvidenceExtraction.empty(
+            [
+                "the matched retained packet is not readable packet JSON; "
+                "recording coverage expectations as unknown"
             ]
         )
 
     if supplied_hmac is not None:
-        current_hmac = _hex64(current_packet_hmac)
-        if current_hmac is None or supplied_hmac != current_hmac:
+        if anchor_key is None:
             return ExpectedEvidenceExtraction.empty(
                 [
-                    "reviewed packet HMAC does not match the current prepared "
-                    "packet; recording coverage expectations as unknown"
+                    "reviewed packet HMAC cannot be verified because the "
+                    "operator anchor key (AMUSSIS_REVIEW_ANCHOR_KEY) is unset "
+                    "or too short; recording coverage expectations as unknown"
+                ]
+            )
+        computed = hmac.new(anchor_key, packet_bytes, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(computed, supplied_hmac):
+            return ExpectedEvidenceExtraction.empty(
+                [
+                    "reviewed packet HMAC does not match the prepared packet "
+                    "it names; recording coverage expectations as unknown"
                 ]
             )
 
-    return expected_evidence_from_query(packet, project_root=project_root)
+    return expected_evidence_from_packet(packet, project_root=root)
 
 
 def _coerce_expected_evidence(
@@ -515,8 +597,7 @@ def persist_coverage_and_usage(
 __all__ = [
     "ExpectedEvidenceExtraction",
     "bind_expected_evidence_to_reviewed_packet",
-    "expected_evidence_from_query",
-    "packet_identity_from_query",
+    "expected_evidence_from_packet",
     "persist_coverage_and_usage",
     "validate_dimension_coverage",
     "validate_runner_usage",

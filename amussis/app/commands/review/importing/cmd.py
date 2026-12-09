@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import NamedTuple
 from uuid import uuid4
 
-from amussis.app.commands.helpers.query import load_query_result
 from amussis.app.commands.scan.artifacts import (
     REVIEW_BADGE_REMEDIES,
     emit_scorecard_badge,
@@ -54,9 +53,9 @@ from amussis.intelligence.review.importing.contracts_types import (
 from amussis.intelligence.review.importing.coverage import (
     ExpectedEvidenceExtraction,
     bind_expected_evidence_to_reviewed_packet,
-    packet_identity_from_query,
     persist_coverage_and_usage,
 )
+from amussis.intelligence.review.runtime.paths import review_packet_dir
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.state_score_snapshot import score_snapshot
 
@@ -65,6 +64,7 @@ from amussis.intelligence.review.assessment_integrity import (
     subjective_at_target_dimensions,
 )
 from amussis.intelligence.review.state_payloads import append_assessment_import_audit
+from ..anchor import review_anchor_key
 from .flags import (
     ReviewImportConfig,
     build_import_load_config,
@@ -125,28 +125,26 @@ def _resolve_import_payload(
     return issues_data, override_enabled, override_attest
 
 
-def _expected_evidence_from_query(
+def _expected_evidence_for_import(
     issues_data: NormalizedReviewImportPayload,
 ) -> ExpectedEvidenceExtraction:
-    """Read and bind the prepare packet once, before the mutation door.
+    """Bind expected evidence against the retained packet the reviewer names.
 
-    The import rewrites ``query.json`` with its outcome at the end of the
-    command, so validated evidence is copied into state here or it is lost.
-    Missing/corrupt query artifacts, missing reviewer packet identity, and a
-    superseded prepare all read as "unknown": the import proceeds with an
-    empty join and null ``files_expected`` rather than measuring against a
-    packet the reviewer did not necessarily read.
+    Runs once, before the mutation door, so validated evidence is copied into
+    state inside the import transaction. The join is content-addressed against
+    the immutable blind packets prepare leaves under
+    ``.amussis/review_packets`` -- never against ``query.json``, which every
+    rendering command (status, scan, next, and this import's own outcome)
+    rewrites. Missing reviewer packet identity, a mismatching or ambiguous
+    one, and a deleted or never-prepared packet all read as "unknown": the
+    import proceeds with an empty join and null ``files_expected`` rather
+    than measuring against a packet the reviewer did not necessarily read.
     """
-    result = load_query_result()
-    if not result.ok or result.payload is None:
-        return ExpectedEvidenceExtraction.empty()
-    packet_sha256, packet_hmac = packet_identity_from_query(result.payload)
     return bind_expected_evidence_to_reviewed_packet(
-        result.payload,
         issues_data,
-        current_packet_sha256=packet_sha256,
-        current_packet_hmac=packet_hmac,
         project_root=get_project_root(),
+        anchor_key=review_anchor_key(),
+        packet_dir=review_packet_dir(),
     )
 
 
@@ -538,7 +536,7 @@ def do_import(
         issues_data["_coverage_warnings"],
         colorize_fn=colorize,
     )
-    expected_extraction = _expected_evidence_from_query(issues_data)
+    expected_extraction = _expected_evidence_for_import(issues_data)
     print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
 
     assessment_policy: AssessmentImportPolicyModel = (

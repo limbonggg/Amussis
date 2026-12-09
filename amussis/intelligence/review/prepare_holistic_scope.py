@@ -25,6 +25,11 @@ def _looks_like_windows_drive(text: str) -> bool:
 
     ``Path("C:/x")`` is not absolute on POSIX, so a drive letter would otherwise
     resolve as an ordinary in-project directory name and survive as evidence.
+    The check applies only to non-absolute input: on a Windows host every
+    legitimate absolute path is drive-qualified (``C:/...``), and those must
+    reach resolution so an in-project file canonicalizes instead of being
+    dropped wholesale.  A *relative* drive-qualified spelling (``C:file``) is
+    never a legitimate input on any host and stays refused everywhere.
     """
     return len(text) >= 2 and text[0].isalpha() and text[1] == ":"
 
@@ -39,17 +44,27 @@ def canonical_project_path(
     Accepts a discovery key (project-root anchored) or an absolute path.
     Relative paths are anchored at the project root, never at the process CWD,
     so a prepare started from a project subdirectory cannot produce ``src/src``.
-    ``..`` escapes, absolute paths outside the root, Windows drive-qualified
+    ``..`` escapes, absolute paths outside the root, Windows drive-relative
     spellings, and symlinks whose target lies outside the root all return
     ``None``: resolution is real, not lexical.
+
+    Absoluteness is decided by the host platform first: on Windows a
+    drive-qualified absolute path (``C:/project/src/a.py``) is exactly what
+    discovery hands in, so it must resolve and pass the same containment
+    check as any other absolute input.  On POSIX the same spelling is not
+    absolute, so it is refused as a drive-qualified injection rather than
+    re-anchored as a directory literally named ``C:`` -- host semantics decide
+    what is genuine, never the string alone.
     """
     if not isinstance(filepath, str):
         return None
     text = filepath.strip().replace("\\", "/")
-    if not text or _looks_like_windows_drive(text):
+    if not text:
         return None
     root = (project_root or get_project_root()).resolve()
     candidate = Path(text)
+    if not candidate.is_absolute() and _looks_like_windows_drive(text):
+        return None
     try:
         resolved = (
             candidate.resolve()

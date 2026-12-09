@@ -1,12 +1,15 @@
 """Command-level contract: review evidence persists with its import.
 
-The expected count is joined from the prepare packet (``query.json``) once,
-before the mutation door. A missing or evidence-free packet is an honest
+The expected count is joined once, before the mutation door, from the
+retained blind packet the payload names -- content-addressed under
+``.amussis/review_packets``, never from the mutable ``query.json`` render
+artifact. A missing, mismatching, or evidence-free packet is an honest
 ``null`` (unknown), never a fabricated zero and never a refused import.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,38 +25,37 @@ from amussis.app.commands.review.importing.flags import ReviewImportConfig
 from amussis.base.exception_sets import CommandError, PacketValidationError
 
 _LANG = SimpleNamespace(name="python")
-_PACKET_SHA256 = "a" * 64
-_REVIEWED_PACKET = {"packet_sha256": _PACKET_SHA256}
+
+
+def _write_retained_packet(
+    tmp_path: Path,
+    batches: list[dict],
+    *,
+    stamp: str = "20261209_000000_abcd1234",
+) -> str:
+    """Write batches as a retained blind packet snapshot; return its SHA-256."""
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True, exist_ok=True)
+    packet = {"command": "review", "investigation_batches": batches}
+    data = (json.dumps(packet, indent=2) + "\n").encode("utf-8")
+    (packet_dir / f"review_packet_blind_{stamp}.json").write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def _write_payload(
     tmp_path: Path,
     *,
     name: str = "review.json",
-    bind_packet: bool = True,
+    packet_sha256: str | None = None,
     **extra,
 ) -> Path:
     path = tmp_path / name
     payload = {"issues": []}
-    if bind_packet:
-        payload["reviewed_packet"] = dict(_REVIEWED_PACKET)
+    if packet_sha256 is not None:
+        payload["reviewed_packet"] = {"packet_sha256": packet_sha256}
     payload.update(extra)
     path.write_text(json.dumps(payload))
     return path
-
-
-def _write_query(tmp_path: Path, batches: list[dict]) -> None:
-    state_dir = tmp_path / ".amussis"
-    state_dir.mkdir(exist_ok=True)
-    (state_dir / "query.json").write_text(
-        json.dumps(
-            {
-                "command": "review",
-                "blind_packet_sha256": _PACKET_SHA256,
-                "investigation_batches": batches,
-            }
-        )
-    )
 
 
 def _import_file(
@@ -80,7 +82,7 @@ def _import_file(
 
 
 def test_import_persists_expected_evidence_from_packet(set_project_root, tmp_path):
-    _write_query(
+    packet_sha = _write_retained_packet(
         tmp_path,
         [
             {
@@ -105,7 +107,7 @@ def test_import_persists_expected_evidence_from_packet(set_project_root, tmp_pat
             "logic_clarity": {"files_read": ["src/b.py"]},
             "type_safety": {"files_read": ["src/c.py"]},
         },
-        reviewed_packet=_REVIEWED_PACKET,
+        packet_sha256=packet_sha,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -127,16 +129,15 @@ def test_import_persists_expected_evidence_from_packet(set_project_root, tmp_pat
     assert types["expected_evidence_files"] == []
 
 
-def test_valid_query_without_reviewed_packet_identity_records_unknown(
+def test_retained_packet_without_reviewed_packet_identity_records_unknown(
     set_project_root, tmp_path
 ):
-    _write_query(
+    _write_retained_packet(
         tmp_path,
         [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
     )
     payload = _write_payload(
         tmp_path,
-        bind_packet=False,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
     )
 
@@ -147,17 +148,17 @@ def test_valid_query_without_reviewed_packet_identity_records_unknown(
     assert naming["expected_evidence_files"] == []
 
 
-def test_stale_reviewed_packet_identity_does_not_join_current_query(
+def test_unmatched_reviewed_packet_identity_never_joins(
     set_project_root, tmp_path, capsys
 ):
-    _write_query(
+    _write_retained_packet(
         tmp_path,
         [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
     )
     payload = _write_payload(
         tmp_path,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
-        reviewed_packet={"packet_sha256": "b" * 64},
+        packet_sha256="b" * 64,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -165,13 +166,102 @@ def test_stale_reviewed_packet_identity_does_not_join_current_query(
     naming = persisted["dimension_coverage"]["naming_quality"]
     assert naming["files_expected"] is None
     assert naming["expected_evidence_files"] == []
-    assert "does not match the current prepared packet" in capsys.readouterr().err
+    assert "does not match any retained prepared packet" in capsys.readouterr().err
+
+
+def test_query_json_content_is_never_consulted_for_the_join(
+    set_project_root, tmp_path
+):
+    """A newer/mutated query.json must not redirect the join to its own batches.
+
+    The query artifact is a render target every command rewrites; the join is
+    content-addressed against the retained packet the reviewer actually read.
+    """
+    packet_sha = _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
+    )
+    # Whatever query.json now holds -- a newer prepare's batches, a status
+    # document, anything -- must be irrelevant to the join.
+    (tmp_path / ".amussis" / "query.json").write_text(
+        json.dumps(
+            {
+                "command": "status",
+                "investigation_batches": [
+                    {
+                        "dimensions": ["naming_quality"],
+                        "evidence_files": ["different.py"],
+                    }
+                ],
+            }
+        )
+    )
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256=packet_sha,
+    )
+
+    persisted = _import_file(tmp_path, payload)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["expected_evidence_files"] == ["a.py"]
+    assert naming["files_expected"] == 1
+
+
+def test_deleted_retained_packet_degrades_to_unknown(set_project_root, tmp_path, capsys):
+    packet_sha = _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
+    )
+    for snapshot in (tmp_path / ".amussis" / "review_packets").glob(
+        "review_packet_blind_*.json"
+    ):
+        snapshot.unlink()
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256=packet_sha,
+    )
+
+    persisted = _import_file(tmp_path, payload)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["files_expected"] is None
+    assert naming["expected_evidence_files"] == []
+    assert "does not match any retained prepared packet" in capsys.readouterr().err
+
+
+def test_reimport_is_idempotent_across_the_outcome_query_write(
+    set_project_root, tmp_path
+):
+    """The first import rewrites query.json with its outcome; the second must
+    still join, because the binding never depended on that artifact."""
+    packet_sha = _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py", "b.py"]}],
+    )
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["a.py"]}},
+        packet_sha256=packet_sha,
+    )
+    state_file = tmp_path / "state.json"
+
+    first = _import_file(tmp_path, payload, state_file=state_file)
+    second = _import_file(tmp_path, payload, state_file=state_file)
+
+    for persisted in (first, second):
+        naming = persisted["dimension_coverage"]["naming_quality"]
+        assert naming["expected_evidence_files"] == ["a.py", "b.py"]
+        assert naming["files_expected"] == 2
+    assert first["dimension_coverage"] == second["dimension_coverage"]
 
 
 def test_unsafe_packet_expected_list_degrades_without_touching_valid_dimensions(
     set_project_root, tmp_path, capsys
 ):
-    _write_query(
+    packet_sha = _write_retained_packet(
         tmp_path,
         [
             {
@@ -187,6 +277,7 @@ def test_unsafe_packet_expected_list_degrades_without_touching_valid_dimensions(
             "naming_quality": {"files_read": ["src/a.py"]},
             "logic_clarity": {"files_read": ["src/b.py"]},
         },
+        packet_sha256=packet_sha,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -200,10 +291,12 @@ def test_unsafe_packet_expected_list_degrades_without_touching_valid_dimensions(
     stderr = capsys.readouterr().err
     assert "expected evidence for dimension 'naming_quality' was dropped" in stderr
 
-def test_import_without_query_packet_records_unknown_expected(set_project_root, tmp_path):
+
+def test_import_without_retained_packet_records_unknown_expected(set_project_root, tmp_path):
     payload = _write_payload(
         tmp_path,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256="c" * 64,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -218,16 +311,20 @@ def test_import_without_query_packet_records_unknown_expected(set_project_root, 
     )
 
 
-@pytest.mark.parametrize("query_text", ["{not json", "[]"])
-def test_corrupt_query_packet_degrades_to_unknown_expected(
-    set_project_root, tmp_path, query_text
+@pytest.mark.parametrize("packet_bytes", [b"{not json", b"[]"])
+def test_corrupt_retained_packet_degrades_to_unknown_expected(
+    set_project_root, tmp_path, packet_bytes
 ):
-    state_dir = tmp_path / ".amussis"
-    state_dir.mkdir()
-    (state_dir / "query.json").write_text(query_text)
+    packet_dir = tmp_path / ".amussis" / "review_packets"
+    packet_dir.mkdir(parents=True)
+    (packet_dir / "review_packet_blind_20261209_000000_abcd1234.json").write_bytes(
+        packet_bytes
+    )
+    packet_sha = hashlib.sha256(packet_bytes).hexdigest()
     payload = _write_payload(
         tmp_path,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256=packet_sha,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -242,13 +339,16 @@ def test_corrupt_query_packet_degrades_to_unknown_expected(
     )
 
 
-def test_query_batch_without_evidence_keys_records_unknown_expected(
+def test_packet_batch_without_evidence_keys_records_unknown_expected(
     set_project_root, tmp_path
 ):
-    _write_query(tmp_path, [{"name": "Legacy", "dimensions": ["naming_quality"]}])
+    packet_sha = _write_retained_packet(
+        tmp_path, [{"name": "Legacy", "dimensions": ["naming_quality"]}]
+    )
     payload = _write_payload(
         tmp_path,
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256=packet_sha,
     )
 
     persisted = _import_file(tmp_path, payload)
@@ -293,7 +393,7 @@ def test_runner_usage_persists_with_import_timestamp(set_project_root, tmp_path)
 def test_second_import_overwrites_only_its_dimensions_and_keys(
     set_project_root, tmp_path
 ):
-    _write_query(
+    packet_sha = _write_retained_packet(
         tmp_path,
         [
             {
@@ -314,6 +414,7 @@ def test_second_import_overwrites_only_its_dimensions_and_keys(
             "logic_clarity": {"files_read": ["src/keep.py"]},
         },
         runner_usage={"keep-batch": {"model": "old"}},
+        packet_sha256=packet_sha,
     )
     _import_file(tmp_path, first)
 
@@ -322,6 +423,7 @@ def test_second_import_overwrites_only_its_dimensions_and_keys(
         name="second.json",
         dimension_coverage={"naming_quality": {"files_read": ["src/new.py"]}},
         runner_usage={"new-batch": {"model": "new"}},
+        packet_sha256=packet_sha,
     )
     persisted = _import_file(tmp_path, second)
 

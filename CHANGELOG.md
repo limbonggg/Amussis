@@ -26,10 +26,23 @@ subjective quality, then works through a persistent, prioritized fix queue.
   against the project root — absolute, `..`, and out-of-containment paths
   refuse the import, and `--allow-partial` drops only the invalid entries
   with stderr warnings) and `runner_usage` (display-only per-batch model,
-  token, and wall-time metadata; never scored). The import records the
-  packet's expected evidence count and list alongside the self-report only
-  when the payload identity matches the current prepared packet; absent or
-  stale identity records unknown expected evidence instead of a false join.
+  token, and wall-time metadata; never scored). Valid `files_read` spellings
+  are canonicalized to the resolved file identity, so symlink aliases and
+  doubled separators measure as the single physical file they name. The
+  import records the packet's expected evidence count and list alongside
+  the self-report by treating the supplied SHA-256 as a content address
+  over the immutable blind packets retained under `.amussis/review_packets/`
+  — never the mutable `query.json` artifact — so a `status`, `next`, or
+  re-import between prepare and import cannot break the join, and a packet
+  a later prepare superseded still joins its own exact evidence. Absent
+  identity stays silently unknown; malformed or conflicting identity
+  (including two disagreeing valid-format values) and identities naming no
+  retained packet degrade to unknown expected evidence with a stderr
+  warning instead of a false join. When `AMUSSIS_REVIEW_ANCHOR_KEY` (32+
+  characters) was set at prepare time, a supplied `provenance.packet_hmac`
+  is recomputed over the exact retained packet bytes with the operator key
+  — never compared against a mutable recorded digest — and a mismatching
+  or unverifiable HMAC degrades to the same honest unknown.
 - `amussis review --coverage` inspects the persisted self-report read-only:
   expected files, files read, overlap percentage, whether a real assessment
   exists, and the last import per dimension; `--format json` emits the

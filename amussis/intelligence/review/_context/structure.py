@@ -10,6 +10,20 @@ from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.intelligence.review.context import importer_count
 
 
+def _ranked_counts(counter: Counter, limit: int) -> dict[str, int]:
+    """Emit counter contents as a deterministic ``{name: count}`` mapping.
+
+    ``Counter.most_common`` breaks count ties by insertion order, and the
+    insertion order here is driven by dependency-graph *set* iteration, which
+    the process hash seed randomizes. Two prepares over identical scan state
+    could then emit different orderings -- and different membership at the
+    cutoff -- so ties are broken on the directory/edge name itself, making
+    the ranking total and insertion-order independent.
+    """
+    ranked = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+    return dict(ranked[:limit])
+
+
 def compute_structure_context(
     file_contents: dict[str, str], lang: Any
 ) -> dict[str, object]:
@@ -86,12 +100,12 @@ def compute_structure_context(
         if zone_counts:
             dir_profiles[dir_key]["zones"] = dict(zone_counts)
         if imports_from:
-            dir_profiles[dir_key]["imports_from_dirs"] = dict(
-                imports_from.most_common(10)
+            dir_profiles[dir_key]["imports_from_dirs"] = _ranked_counts(
+                imports_from, 10
             )
         if imported_by:
-            dir_profiles[dir_key]["imported_by_dirs"] = dict(
-                imported_by.most_common(10)
+            dir_profiles[dir_key]["imported_by_dirs"] = _ranked_counts(
+                imported_by, 10
             )
 
     structure["directory_profiles"] = dir_profiles
@@ -118,7 +132,7 @@ def compute_structure_context(
         for target, count in profile.get("imports_from_dirs", {}).items():
             edge_counts[f"{dir_key} → {target}"] += count
     if edge_counts:
-        structure["coupling_matrix"] = dict(edge_counts.most_common(20))
+        structure["coupling_matrix"] = _ranked_counts(edge_counts, 20)
 
     return structure
 
