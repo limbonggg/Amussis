@@ -794,10 +794,11 @@ def upsert_issues(
             ):
                 continue
             # A merged duplicate stays closed only while its primary is
-            # still the open representative. A primary that is gone or
-            # already closed no longer represents the concept, so this
-            # re-report falls through to the reopen below (the same path
-            # used when the primary disappeared from state entirely).
+            # still the open, unsuppressed representative. A primary that
+            # is gone, already closed, or suppressed no longer represents
+            # the concept, so this re-report falls through to the reopen
+            # below (the same path used when the primary disappeared from
+            # state entirely).
             if previous["status"] == "auto_resolved":
                 primary_id = _merged_duplicate_primary_id(previous, merged_from_index)
                 primary = existing.get(primary_id) if primary_id else None
@@ -806,6 +807,7 @@ def upsert_issues(
                     and primary_id != issue_id
                     and isinstance(primary, dict)
                     and primary.get("status") == "open"
+                    and not primary.get("suppressed")
                 ):
                     continue
             previous_status = previous["status"]

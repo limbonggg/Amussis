@@ -203,7 +203,8 @@ def _restore_reported_merged_duplicates(
     new_ids: set[str],
     diff: dict[str, Any],
 ) -> None:
-    """Reopen one reported duplicate when its merged primary is no longer open.
+    """Reopen one reported duplicate when its merged primary is no longer
+    an open, unsuppressed representative.
 
     ``review --merge`` closes a duplicate as ``auto_resolved`` pointing at
     its primary. A later holistic import can re-report the duplicate while
@@ -211,11 +212,12 @@ def _restore_reported_merged_duplicates(
     the primary still exists, then the stale cleanup fixes the
     omitted primary -- leaving no open representative for a finding the
     import still reports. Reconcile against the post-cleanup state: for
-    each primary that is no longer open, reopen exactly one duplicate
-    that this import reported (``new_ids``), using the same reopen shape
-    ``upsert_issues`` uses when a primary disappears. Unreported
-    duplicates stay closed, so the import never resurrects work it did
-    not report, and a still-open primary keeps its duplicates merged.
+    each primary that is no longer an open, unsuppressed representative,
+    reopen exactly one duplicate that this import reported (``new_ids``),
+    using the same reopen shape ``upsert_issues`` uses when a primary
+    disappears. Unreported duplicates stay closed, so the import never
+    resurrects work it did not report, and a still-open, unsuppressed
+    primary keeps its duplicates merged.
     """
     if not new_ids:
         return
@@ -261,7 +263,11 @@ def _restore_reported_merged_duplicates(
         if primary_id in restored_primary_ids:
             continue
         primary = work_items.get(primary_id)
-        if isinstance(primary, dict) and primary.get("status") == "open":
+        if (
+            isinstance(primary, dict)
+            and primary.get("status") == "open"
+            and not primary.get("suppressed")
+        ):
             continue
         duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
         duplicate.pop("resolution_attestation", None)

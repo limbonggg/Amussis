@@ -572,6 +572,72 @@ def test_upsert_reopens_merged_duplicate_when_primary_already_closed() -> None:
     assert existing[primary_id]["status"] == "fixed"
 
 
+def test_upsert_reopens_merged_duplicate_when_primary_is_suppressed() -> None:
+    """A suppressed primary is not a visible representative.
+
+    The scan still reports both rows, but an ignore pattern matching only
+    the primary suppresses it (status stays ``open``). Counting that
+    hidden row as the representative strands the active duplicate: every
+    pass re-reports it and every pass keeps it ``auto_resolved`` with no
+    visible open row for the finding. The duplicate must reopen while the
+    suppressed primary itself is left untouched.
+    """
+    existing, primary_id, duplicate_id, duplicate_re_report = _merged_duplicate_fixture()
+    primary_re_report = copy.deepcopy(existing[primary_id])
+    primary_re_report["detail"].pop("merged_from", None)
+    primary_re_report["detail"].pop("merged_at", None)
+    ignore = [f"*{primary_id}*"]
+
+    result = upsert_issues(
+        existing,
+        [copy.deepcopy(primary_re_report), copy.deepcopy(duplicate_re_report)],
+        ignore,
+        _RESCAN_TIMESTAMP,
+        lang="python",
+    )
+
+    assert result[2] == 1
+    assert existing[primary_id]["status"] == "open"
+    assert existing[primary_id]["suppressed"] is True
+    assert existing[primary_id].get("reopen_count", 0) == 0
+    assert existing[duplicate_id]["status"] == "open"
+    assert existing[duplicate_id]["suppressed"] is False
+    assert "resolution_attestation" not in existing[duplicate_id]
+
+    # A second identical pass must not re-strand (or re-reopen) anything.
+    result = upsert_issues(
+        existing,
+        [copy.deepcopy(primary_re_report), copy.deepcopy(duplicate_re_report)],
+        ignore,
+        _RESCAN_TIMESTAMP,
+        lang="python",
+    )
+
+    assert result[2] == 0
+    assert existing[primary_id]["status"] == "open"
+    assert existing[primary_id]["suppressed"] is True
+    assert existing[duplicate_id]["status"] == "open"
+
+    # Control: an unsuppressed open primary still keeps the duplicate merged.
+    existing, primary_id, duplicate_id, duplicate_re_report = _merged_duplicate_fixture()
+    primary_re_report = copy.deepcopy(existing[primary_id])
+    primary_re_report["detail"].pop("merged_from", None)
+    primary_re_report["detail"].pop("merged_at", None)
+
+    result = upsert_issues(
+        existing,
+        [copy.deepcopy(primary_re_report), copy.deepcopy(duplicate_re_report)],
+        [],
+        _RESCAN_TIMESTAMP,
+        lang="python",
+    )
+
+    assert result[2] == 0
+    assert existing[primary_id]["status"] == "open"
+    assert not existing[primary_id].get("suppressed")
+    assert existing[duplicate_id]["status"] == "auto_resolved"
+
+
 def test_holistic_reimport_restores_merged_concern_when_primary_omitted(
     tmp_path: Path,
 ) -> None:

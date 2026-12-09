@@ -328,6 +328,85 @@ def test_auto_resolve_stale_holistic_restores_reported_merged_duplicate() -> Non
     assert held_state["work_items"]["review::reported-duplicate"]["status"] == "auto_resolved"
 
 
+def test_auto_resolve_stale_holistic_restores_duplicate_when_primary_suppressed() -> None:
+    """A reported-but-suppressed primary does not represent the concept.
+
+    The import reports both rows, so cleanup keeps the primary open; but
+    the primary is suppressed, so no visible open row represents the
+    finding while the reported duplicate stays merged. The duplicate
+    reopens and the suppressed primary is left untouched. An omitted
+    suppressed primary still self-heals: cleanup fixes it and the
+    reported duplicate reopens as before.
+    """
+    merged_attestation = {
+        "kind": "issue_merge",
+        "merged_into": "review::primary",
+        "scan_verified": False,
+    }
+
+    def build_state() -> dict:
+        return {
+            "issues": {
+                "review::primary": {
+                    "id": "review::primary",
+                    "detector": "review",
+                    "status": "open",
+                    "suppressed": True,
+                    "detail": {
+                        "holistic": True,
+                        "dimension": "naming_quality",
+                        "merged_from": ["review::reported-duplicate"],
+                    },
+                },
+                "review::reported-duplicate": {
+                    "id": "review::reported-duplicate",
+                    "detector": "review",
+                    "status": "auto_resolved",
+                    "suppressed": False,
+                    "resolution_attestation": dict(merged_attestation),
+                    "detail": {"holistic": True, "dimension": "naming_quality"},
+                },
+            }
+        }
+
+    state = build_state()
+    diff = {"auto_resolved": 0}
+    issue_flow_mod.auto_resolve_stale_holistic(
+        state,
+        new_ids={"review::primary", "review::reported-duplicate"},
+        diff=diff,
+        utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
+        imported_dimensions={"naming_quality"},
+        full_sweep_included=False,
+    )
+
+    work_items = state["work_items"]
+    assert work_items["review::primary"]["status"] == "open"
+    assert work_items["review::primary"]["suppressed"] is True
+    assert work_items["review::reported-duplicate"]["status"] == "open"
+    assert "resolution_attestation" not in work_items["review::reported-duplicate"]
+    assert work_items["review::reported-duplicate"]["reopen_count"] == 1
+    assert diff["auto_resolved"] == 0
+    assert diff["reopened"] == 1
+
+    omitted_state = build_state()
+    omitted_diff = {"auto_resolved": 0}
+    issue_flow_mod.auto_resolve_stale_holistic(
+        omitted_state,
+        new_ids={"review::reported-duplicate"},
+        diff=omitted_diff,
+        utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
+        imported_dimensions={"naming_quality"},
+        full_sweep_included=False,
+    )
+
+    omitted_items = omitted_state["work_items"]
+    assert omitted_items["review::primary"]["status"] == "fixed"
+    assert omitted_items["review::reported-duplicate"]["status"] == "open"
+    assert omitted_diff["auto_resolved"] == 1
+    assert omitted_diff["reopened"] == 1
+
+
 def test_resolution_and_state_helper_utilities() -> None:
     state: dict = {
         "issues": {
