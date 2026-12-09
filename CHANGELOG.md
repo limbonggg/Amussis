@@ -125,6 +125,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Holistic review imports now retain an exact `concern_verdict: "confirmed"`
+  and create open `concerns::...` work items with the intended concern file,
+  type, verdict, and stable identity instead of misrouting them to ordinary
+  `review::...` items. Ordinary reviews, dismissed or positive observations,
+  and per-file imports are unchanged; existing stored work items are not
+  rewritten by this fix.
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source
   file, before client or server directives, including before leading comments.
   Sources are read as explicit UTF-8 rather than through the host locale, so
