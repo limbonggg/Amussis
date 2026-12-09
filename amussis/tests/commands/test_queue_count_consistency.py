@@ -876,3 +876,73 @@ class TestQueueGuardScanPath:
             result = _check_queue_order_guard(state, ["f1"], "fixed", plan_access=plan_access)
             assert result is False
             mock_build.assert_called_once()
+
+
+def test_dependency_metadata_preserves_queue_order_counts_and_member_cap():
+    """Dependencies explain the existing linear queue; they do not topologically sort it."""
+    from copy import deepcopy
+
+    from amussis.app.commands.next.output import serialize_item
+    from amussis.engine._plan.schema import empty_plan
+    from amussis.engine._work_queue.core import QueueBuildOptions, build_work_queue
+    from amussis.engine._work_queue.plan_order import collapse_clusters
+
+    issues = {
+        issue_id: {
+            "id": issue_id,
+            "detector": "smells",
+            "status": "open",
+            "file": f"src/{issue_id}.py",
+            "tier": 3,
+            "confidence": "high",
+            "summary": issue_id,
+            "detail": {},
+        }
+        for issue_id in [
+            *(f"dependent-{index}" for index in range(30)),
+            "foundation-0",
+            "foundation-1",
+        ]
+    }
+    plan = empty_plan()
+    plan["queue_order"] = list(issues)
+    plan["clusters"] = {
+        "dependent": {
+            "issue_ids": [f"dependent-{index}" for index in range(30)],
+            "depends_on_clusters": ["foundation"],
+            "dependency_order": 7,
+            "priority": 1,
+            "execution_status": "active",
+        },
+        "foundation": {
+            "issue_ids": ["foundation-0", "foundation-1"],
+            "depends_on_clusters": [],
+            "priority": 1,
+            "execution_status": "active",
+        },
+    }
+    baseline = deepcopy(plan)
+    del baseline["clusters"]["dependent"]["depends_on_clusters"]
+    del baseline["clusters"]["dependent"]["dependency_order"]
+
+    def queue_view(candidate: dict) -> tuple[list[str], int, dict]:
+        result = build_work_queue(
+            {"issues": issues, "scan_count": 5},
+            options=QueueBuildOptions(count=None, plan=candidate),
+        )
+        collapsed = collapse_clusters(result["items"], candidate)
+        return (
+            [item["id"] for item in collapsed],
+            result["total"],
+            serialize_item(collapsed[0]),
+        )
+
+    with_dependencies, dependency_total, dependent = queue_view(plan)
+    without_dependencies, baseline_total, baseline_dependent = queue_view(baseline)
+
+    assert with_dependencies == without_dependencies == ["dependent", "foundation"]
+    assert dependency_total == baseline_total == 32
+    assert dependent["member_count"] == baseline_dependent["member_count"] == 30
+    assert len(dependent["members"]) == len(baseline_dependent["members"]) == 25
+    assert dependent["members_truncated"] is True
+    assert dependent["members_sample_limit"] == 25

@@ -54,6 +54,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
   before the first scan and `0` with an honest empty table when no review
   has imported coverage yet. Coverage is self-reported by reviewers, not
   proof of reading.
+- `next` JSON, plan-cluster summaries, and `next --explain` now explain
+  recorded `depends_on_clusters` relationships and `dependency_order` context,
+  alongside cluster priority and execution status. Cycle warnings cover every
+  member of a multi-cluster strongly connected component with one valid witness
+  cycle, which need not visit every member; direct-self and unknown-name
+  diagnostics retain their existing behavior, and shared acyclic dependencies
+  remain silent. This is informational only: it does not substantively change
+  ranking or blocking or introduce a scheduler, and it provides no
+  priority/queue-order, readiness, wave-count, parallel-safety, or
+  resolve-completion guarantee.
 
 ### Changed
 

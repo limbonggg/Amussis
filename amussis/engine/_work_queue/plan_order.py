@@ -36,6 +36,25 @@ def new_item_ids(state: StateModel) -> set[str]:
     }
 
 
+def _dependency_metadata(cluster_data: dict[str, Any]) -> dict[str, Any]:
+    """Pass through optional persisted cluster dependency fields unchanged."""
+    metadata: dict[str, Any] = {}
+    if "depends_on_clusters" in cluster_data:
+        deduped_dependencies: list[str] = []
+        for dependency in coerce_sequence(cluster_data.get("depends_on_clusters")):
+            if isinstance(dependency, str) and dependency not in deduped_dependencies:
+                deduped_dependencies.append(dependency)
+        metadata["depends_on_clusters"] = deduped_dependencies
+    for key in ("dependency_order", "priority"):
+        value = cluster_data.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            metadata[key] = value
+    execution_status = cluster_data.get("execution_status")
+    if isinstance(execution_status, str):
+        metadata["execution_status"] = execution_status
+    return metadata
+
+
 def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
     """Stamp plan description, note, and cluster info from overrides."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
@@ -60,6 +79,7 @@ def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
                     "description": cluster_data.get("description"),
                     "total_items": len(cluster_issue_ids(cluster_data)),
                     "action_steps": coerce_sequence(cluster_data.get("action_steps")),
+                    **_dependency_metadata(cluster_data),
                 }
                 cluster_payloads[cluster_name] = payload
             item["plan_cluster"] = dict(payload)
@@ -197,6 +217,8 @@ def _build_cluster_meta(
     estimated_impact = max(
         (m.get("estimated_impact", 0.0) for m in members), default=0.0
     )
+    dependency_metadata = _dependency_metadata(cluster_data)
+    dependency_metadata.setdefault("execution_status", "review")
 
     return {
         "id": cluster_name,
@@ -214,7 +236,7 @@ def _build_cluster_meta(
             cluster_data,
             detector=detector,
         ),
-        "execution_status": cluster_data.get("execution_status", "review"),
+        **dependency_metadata,
         "confidence": "high",
         "detector": detector,
         "file": "",
