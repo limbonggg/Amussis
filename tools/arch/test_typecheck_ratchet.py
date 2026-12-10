@@ -107,9 +107,15 @@ def _nested_entries(entries: Sequence[str]) -> list[tuple[str, str]]:
 
 
 def _run_mypy(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run mypy from the repository root with captured output and no summary."""
+    """Run mypy from the repository root with captured output and no summary.
+
+    The allowlist is a Linux contract: the platform is pinned so the
+    ratchet evaluates the same types on every host (a Windows runner would
+    otherwise flag POSIX-only ``os`` members and platform branches as errors
+    the Linux allowlist never contained).
+    """
     return subprocess.run(
-        [sys.executable, "-m", "mypy", *args],
+        [sys.executable, "-m", "mypy", "--platform", "linux", *args],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
