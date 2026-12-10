@@ -62,7 +62,11 @@ def detect_uncalled_functions(
     path: Path,
     graph: dict,
 ) -> tuple[list[dict], int]:
-    """Find underscore-prefixed top-level functions with zero references."""
+    """Find underscore-prefixed top-level functions with zero references.
+
+    Returns ``(entries, total_files_checked)`` — every project file the
+    detector evaluated, matching the denominator contract scoring assumes.
+    """
     project_files = [f for f in graph if f.endswith(".py")]
     if not project_files:
         return [], 0
@@ -102,4 +106,4 @@ def detect_uncalled_functions(
         if name not in refs
     ]
 
-    return sorted(entries, key=lambda e: -e["loc"]), len(candidates)
+    return sorted(entries, key=lambda e: -e["loc"]), len(project_files)

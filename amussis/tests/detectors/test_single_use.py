@@ -66,7 +66,8 @@ class TestDetectSingleUseAbstractions:
         }
         entries, total = detect_single_use_abstractions(tmp_path, graph, barrel_names=set())
         assert entries == []
-        assert total == 0
+        assert total == 1  # checked, not zero: the test-only importer excludes
+        # the finding, not the denominator
 
     def test_barrel_files_skipped(self, tmp_path):
         """Barrel files (e.g., index.ts, __init__.py) should be skipped."""

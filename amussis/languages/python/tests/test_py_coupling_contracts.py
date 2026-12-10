@@ -24,8 +24,8 @@ def test_detects_implicit_mixin_contract_dependencies(tmp_path):
             "        return self.db + self.runpod + self.config + self.last_scale_down_at\n"
         ),
     )
-    entries, candidates = detect_implicit_mixin_contracts(tmp_path)
-    assert candidates == 1
+    entries, total_checked = detect_implicit_mixin_contracts(tmp_path)
+    assert total_checked == 1
     assert len(entries) == 1
     assert entries[0]["class"] == "WorkerCapacityMixin"
     assert entries[0]["required_count"] == 4
@@ -84,8 +84,8 @@ def test_ignores_mixin_calling_own_class_body_methods(tmp_path):
             "        return self.db\n"
         ),
     )
-    entries, candidates = detect_implicit_mixin_contracts(tmp_path)
-    assert candidates == 1
+    entries, total_checked = detect_implicit_mixin_contracts(tmp_path)
+    assert total_checked == 1
     assert entries == []
 
 
