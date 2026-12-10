@@ -576,6 +576,11 @@ nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
 
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestTrustDecision.test_fifo_candidate_is_refused_without_reading"
+platform = "win32"
+reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
+
 # --- windows-shebang ---
 
 [[skip]]
