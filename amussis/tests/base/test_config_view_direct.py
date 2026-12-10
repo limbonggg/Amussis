@@ -73,6 +73,30 @@ def test_typed_accessors_fall_back_to_schema_defaults_on_wrong_types() -> None:
     assert view.languages == {}
 
 
+
+def test_int_accessors_coerce_numeric_strings() -> None:
+    view = ConfigView.from_mapping(
+        {
+            "large_files_threshold": "1200",
+            "review_max_age_days": " 45 ",
+            "props_threshold": "+14",
+        }
+    )
+
+    assert view.large_files_threshold == 1200
+    assert view.props_threshold == 14
+    assert view.review_max_age_days == 45
+
+
+def test_int_accessors_degrade_non_coercible_strings_to_defaults() -> None:
+    view = ConfigView.from_mapping(
+        {"large_files_threshold": "many", "props_threshold": "1.5"}
+    )
+
+    assert view.large_files_threshold == 0
+    assert view.props_threshold == 0
+
+
 @pytest.mark.parametrize("key", list(CONFIG_SCHEMA))
 def test_every_schema_key_has_a_typed_accessor(key: str) -> None:
     view = ConfigView.from_mapping(None)

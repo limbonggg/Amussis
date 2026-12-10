@@ -177,8 +177,12 @@ class ConfigView(Mapping[str, Any]):
     ``from_mapping`` starts from :func:`default_config`, overlays every known
     provided key verbatim (deep-copied, without type filtering so raw values
     such as ``"96"`` survive for downstream coercion), and drops unknown keys.
-    Typed properties return the stored value when its runtime type matches,
-    else a deep-copied schema default.
+    Typed properties return the stored value when its runtime type matches.
+    An int-typed key stored as a numeric string (``"1200"``) is coerced with
+    ``int()`` instead -- a saved JSON string used to reach the language
+    runtime, which accepted it, so silently degrading it to the schema
+    default would quietly override the operator's setting. Non-coercible
+    strings still fall back to the default.
     """
 
     _values: Mapping[str, Any]
@@ -209,6 +213,11 @@ class ConfigView(Mapping[str, Any]):
         value = self._values[key]
         if matches(value):
             return value
+        if CONFIG_SCHEMA[key].type is int and isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                pass
         return copy.deepcopy(CONFIG_SCHEMA[key].default)
 
     @property
