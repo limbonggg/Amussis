@@ -255,6 +255,12 @@ def test_reimport_is_idempotent_across_the_outcome_query_write(
         naming = persisted["dimension_coverage"]["naming_quality"]
         assert naming["expected_evidence_files"] == ["a.py", "b.py"]
         assert naming["files_expected"] == 2
+    # ``imported_at`` is the honest last-import wall clock and is restamped
+    # by every import; the join itself is what must be idempotent. Comparing
+    # the whole record made this pin fail whenever the two imports straddled
+    # a second boundary (reproduced 5/20 on main itself).
+    for persisted in (first, second):
+        persisted["dimension_coverage"]["naming_quality"].pop("imported_at", None)
     assert first["dimension_coverage"] == second["dimension_coverage"]
 
 
