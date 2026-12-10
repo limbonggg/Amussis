@@ -18,6 +18,7 @@ __all__ = [
     "matched_ignore_pattern",
     "IgnoreSet",
     "issue_suppression_fingerprint",
+    "merge_group_adjacency",
     "merge_group_representative",
     "remove_ignored_issues",
     "make_issue",
@@ -125,28 +126,16 @@ def issue_suppression_fingerprint(issue: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
-def merge_group_representative(
-    duplicate_id: str,
+def merge_group_adjacency(
     work_items: Mapping[str, Any],
     legacy_primary_of: Callable[[str], str | None] | None = None,
-) -> str:
-    """Return the open work item that still represents a merged duplicate.
+) -> dict[str, set[str]]:
+    """Build the undirected merge edges from every row.
 
-    A duplicate merged by ``review --merge`` stays closed only while some
-    member of its merge group is still an open, unsuppressed work item.
-    Membership is the connected component of undirected merge edges:
-    ``resolution_attestation.merged_into`` points a duplicate at its
-    primary, and a primary's ``detail.merged_from`` lists its members,
-    so edges run in both directions. Searching the whole group means a
-    refresh that replaces the primary's detail cannot dissolve it --
-    the duplicates' own attestations still connect them -- and a
-    sibling listed only under a closed intermediate primary is still
-    found. Legacy rows whose attestation has no ``merged_into`` resolve
-    through ``legacy_primary_of``. Return the first open, unsuppressed
-    item sorted by id -- ``""`` when nothing represents the concept
-    anymore, in which case the duplicate itself should reopen as the
-    group's stand-in. Targets missing from state and cycles are dead
-    ends; the search is deterministic for any state shape.
+    Attestations point duplicates at primaries and member lists point
+    primaries at members, so edges run in both directions; build this
+    once per pass because reopens only advance status and never touch
+    the edge sources, and legacy rows resolve through the fallback.
     """
     adjacency: dict[str, set[str]] = {}
     for node_id, node in work_items.items():
@@ -171,6 +160,37 @@ def merge_group_representative(
         for neighbor_id in links:
             adjacency.setdefault(node_id, set()).add(neighbor_id)
             adjacency.setdefault(neighbor_id, set()).add(node_id)
+    return adjacency
+
+
+def merge_group_representative(
+    duplicate_id: str,
+    work_items: Mapping[str, Any],
+    legacy_primary_of: Callable[[str], str | None] | None = None,
+    adjacency: dict[str, set[str]] | None = None,
+) -> str:
+    """Return the open work item that still represents a merged duplicate.
+
+    A duplicate merged by ``review --merge`` stays closed only while some
+    member of its merge group is still an open, unsuppressed work item.
+    Membership is the connected component of undirected merge edges:
+    ``resolution_attestation.merged_into`` points a duplicate at its
+    primary, and a primary's ``detail.merged_from`` lists its members,
+    so edges run in both directions. Searching the whole group means a
+    refresh that replaces the primary's detail cannot dissolve it --
+    the duplicates' own attestations still connect them -- and a
+    sibling listed only under a closed intermediate primary is still
+    found. Legacy rows whose attestation has no ``merged_into`` resolve
+    through ``legacy_primary_of``. Callers that decide many rows in one
+    pass can build the adjacency once with ``merge_group_adjacency``
+    and pass it in. Return the first open, unsuppressed
+    item sorted by id -- ``""`` when nothing represents the concept
+    anymore, in which case the duplicate itself should reopen as the
+    group's stand-in. Targets missing from state and cycles are dead
+    ends; the search is deterministic for any state shape.
+    """
+    if adjacency is None:
+        adjacency = merge_group_adjacency(work_items, legacy_primary_of)
     visited: set[str] = set()
     frontier: deque[str] = deque([duplicate_id])
     while frontier:

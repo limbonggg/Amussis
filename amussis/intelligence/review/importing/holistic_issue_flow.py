@@ -260,6 +260,11 @@ def _restore_reported_merged_duplicates(
         issue_id: dict(row) if isinstance(row, dict) else row
         for issue_id, row in work_items.items()
     }
+    # The snapshot only advances status on reopens, so one adjacency
+    # serves the whole pass.
+    adjacency = _state_filtering.merge_group_adjacency(
+        representative_state, legacy_primary_by_duplicate.get
+    )
 
     for duplicate_id in sorted(new_ids):
         duplicate = work_items.get(duplicate_id)
@@ -274,6 +279,7 @@ def _restore_reported_merged_duplicates(
             duplicate_id,
             representative_state,
             legacy_primary_of=legacy_primary_by_duplicate.get,
+            adjacency=adjacency,
         ):
             continue
         duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1

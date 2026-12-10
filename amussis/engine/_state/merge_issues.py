@@ -15,6 +15,7 @@ from amussis.engine._state.filtering import (
     issue_suppression_fingerprint,
     merge_group_representative,
 )
+import amussis.engine._state.filtering as _state_filtering
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
     is_import_only_issue,
@@ -829,11 +830,17 @@ def upsert_issues(
             issue_id: dict(row) if isinstance(row, dict) else row
             for issue_id, row in existing.items()
         }
+        # The snapshot only advances status on reopens, so one adjacency
+        # serves the whole pass.
+        adjacency = _state_filtering.merge_group_adjacency(
+            representative_state, legacy_primary_by_duplicate.get
+        )
         for issue_id, detector in deferred_merges:
             if merge_group_representative(
                 issue_id,
                 representative_state,
                 legacy_primary_of=legacy_primary_by_duplicate.get,
+                adjacency=adjacency,
             ):
                 continue
             duplicate = existing[issue_id]
