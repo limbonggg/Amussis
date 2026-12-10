@@ -109,3 +109,27 @@ def test_flags_host_provided_attrs_not_defined_in_mixin(tmp_path):
     assert entries[0]["required_count"] == 3
     assert set(entries[0]["required_attrs"]) == {"db", "config", "session"}
 
+def test_denominator_counts_all_files_not_only_mixin_candidates(tmp_path):
+    """Regression pin: the denominator is total files checked.
+
+    A single-file fixture cannot distinguish candidate-counting from
+    file-counting (both are 1); with several non-mixin modules present the
+    counts diverge, and only the file count survives scoring's zone
+    adjustment.
+    """
+    _write(
+        tmp_path,
+        "control/phases/worker_capacity.py",
+        (
+            "class WorkerCapacityMixin:\n"
+            "    def scale(self):\n"
+            "        return self.db + self.runpod + self.config\n"
+        ),
+    )
+    _write(tmp_path, "plain_a.py", "def a():\n    return 1\n")
+    _write(tmp_path, "plain_b.py", "def b():\n    return 2\n")
+    entries, total_checked = detect_implicit_mixin_contracts(tmp_path)
+
+    assert total_checked == 3
+    assert len(entries) == 1
+
