@@ -6,7 +6,7 @@ import fnmatch
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 __all__ = [
@@ -17,10 +17,12 @@ __all__ = [
     "matched_ignore_pattern",
     "IgnoreSet",
     "issue_suppression_fingerprint",
+    "merge_chain_representative",
     "remove_ignored_issues",
     "make_issue",
 ]
 
+from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel, rel_to_project
 from amussis.engine._state.issue_semantics import ensure_work_item_semantics
 from amussis.engine._state.schema import (
@@ -121,6 +123,45 @@ def issue_suppression_fingerprint(issue: Mapping[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
+
+def merge_chain_representative(
+    duplicate_id: str,
+    work_items: Mapping[str, Any],
+    legacy_primary_of: Callable[[str], str | None] | None = None,
+) -> tuple[str, str]:
+    """Follow a merged duplicate's chain to the item representing it.
+
+    A duplicate merged by ``review --merge`` stays closed only while some
+    item along its ``resolution_attestation.merged_into`` chain (legacy
+    rows: the primary's ``detail.merged_from`` claim, resolved through
+    ``legacy_primary_of``) is still an open, unsuppressed work item.
+    Return ``(representative_id, terminal_id)``: the first open,
+    unsuppressed item on the chain — ``""`` when nothing represents the
+    concept anymore — and the id where the walk stopped. The terminal
+    identifies one merged concept, so a caller can reopen at most one
+    duplicate per terminal instead of one per link. Targets missing from
+    state, links that lead nowhere, and cycles are dead ends; the walk is
+    deterministic for any state shape.
+    """
+    current = duplicate_id
+    visited: set[str] = set()
+    while current and current not in visited:
+        visited.add(current)
+        node = work_items.get(current)
+        if not isinstance(node, Mapping):
+            return "", current
+        if node.get("status") == "open" and not node.get("suppressed"):
+            return current, current
+        attestation = coerce_mapping(node.get("resolution_attestation"))
+        if attestation.get("kind") != "issue_merge":
+            return "", current
+        next_id = str(attestation.get("merged_into") or "").strip()
+        if not next_id and legacy_primary_of is not None:
+            next_id = str(legacy_primary_of(current) or "").strip()
+        if not next_id or next_id == current:
+            return "", current
+        current = next_id
+    return "", current
 
 def _metadata_fingerprints(
     pattern: str,

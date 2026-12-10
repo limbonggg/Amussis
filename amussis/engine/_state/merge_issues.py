@@ -13,6 +13,7 @@ from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.engine._state.filtering import (
     IgnoreSet,
     issue_suppression_fingerprint,
+    merge_chain_representative,
 )
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
@@ -594,79 +595,17 @@ def verify_disappeared(
     return resolved, skipped_other_lang, resolved_out_of_scope, resolved_detectors
 
 
-class _MergedFromIndex:
-    """Incremental ``duplicate_id -> primary`` lookup for one upsert pass.
-
-    Deriving a legacy merge link used to scan every primary's
-    ``detail.merged_from`` per reappearing duplicate — quadratic over a pass
-    with many merged rows. The claims are indexed once here and maintained as
-    each upsert inserts or replaces issue details. Claimant order follows the
-    insertion order of the ``existing`` mapping — the order the linear scan
-    used — so the first claimant wins exactly as before, and keyed mutations
-    keep the index in lockstep with the state the scan would have seen.
-    """
-
-    __slots__ = ("_order", "_candidate_ids", "_claims", "_by_duplicate", "_next_seq")
-
-    def __init__(self) -> None:
-        self._order: dict[str, int] = {}
-        self._candidate_ids: dict[str, str] = {}
-        self._claims: dict[str, frozenset[str]] = {}
-        self._by_duplicate: dict[str, list[str]] = {}
-        self._next_seq = 0
-
-    @classmethod
-    def build(cls, existing: Mapping[str, Any]) -> _MergedFromIndex:
-        index = cls()
-        for key, candidate in existing.items():
-            if isinstance(candidate, dict):
-                index.register(key, candidate)
-        return index
-
-    def register(self, key: str, candidate: Mapping[str, Any]) -> None:
-        """Record the current ``merged_from`` claims of one primary."""
-        if key not in self._order:
-            self._order[key] = self._next_seq
-            self._next_seq += 1
-        self._candidate_ids[key] = str(candidate.get("id", "") or "").strip()
-        for duplicate_id in self._claims.pop(key, ()):
-            claimants = self._by_duplicate.get(duplicate_id)
-            if claimants is not None and key in claimants:
-                claimants.remove(key)
-                if not claimants:
-                    del self._by_duplicate[duplicate_id]
-        merged_from = coerce_mapping(candidate.get("detail")).get("merged_from")
-        if not isinstance(merged_from, list):
-            return
-        claims = frozenset(v for v in merged_from if isinstance(v, str) and v)
-        if not claims:
-            return
-        self._claims[key] = claims
-        position = self._order[key]
-        for duplicate_id in claims:
-            claimants = self._by_duplicate.setdefault(duplicate_id, [])
-            slot = 0
-            while slot < len(claimants) and self._order[claimants[slot]] < position:
-                slot += 1
-            claimants.insert(slot, key)
-
-    def primary_of(self, duplicate_id: str) -> str:
-        """First claimant of ``duplicate_id`` in scan order, mirroring the linear scan."""
-        for key in self._by_duplicate.get(duplicate_id, ()):
-            candidate_id = self._candidate_ids.get(key, "")
-            if candidate_id and candidate_id != duplicate_id:
-                return candidate_id
-        return ""
-
-
-def _merged_duplicate_primary_id(previous: dict, merged_from_index: _MergedFromIndex) -> str:
+def _merged_duplicate_primary_id(
+    previous: dict, legacy_primary_by_duplicate: Mapping[str, str]
+) -> str:
     """Return the primary id an ``issue_merge`` resolution points at.
 
     Rows resolved by the current merge carry it in
-    ``resolution_attestation.merged_into``. Legacy rows recorded the link only
-    in the surviving primary's ``detail.merged_from``; derive it from the
-    per-upsert index so old state keeps honoring its merges. Empty when this
-    is not an ``issue_merge`` resolution or no primary is recorded.
+    ``resolution_attestation.merged_into``. Legacy rows recorded the link
+    only in the surviving primary's ``detail.merged_from``; resolve it
+    from the pre-batch claim map so old state keeps honoring its merges.
+    Empty when this is not an ``issue_merge`` resolution or no primary is
+    recorded.
     """
     attestation = coerce_mapping(previous.get("resolution_attestation"))
     if attestation.get("kind") != "issue_merge":
@@ -677,7 +616,7 @@ def _merged_duplicate_primary_id(previous: dict, merged_from_index: _MergedFromI
     duplicate_id = str(previous.get("id", "")).strip()
     if not duplicate_id:
         return ""
-    return merged_from_index.primary_of(duplicate_id)
+    return str(legacy_primary_by_duplicate.get(duplicate_id) or "")
 
 def upsert_issues(
     existing: dict,
@@ -697,6 +636,7 @@ def upsert_issues(
     new_count = reopened_count = ignored_count = 0
     by_detector: dict[str, int] = {}
     changed_detectors: set[str] = set()
+    deferred_merges: list[tuple[str, str]] = []
     effective_ignore_metadata, suppression_fingerprints = (
         _suppression_metadata_from_state(
             existing,
@@ -704,7 +644,28 @@ def upsert_issues(
         )
     )
 
-    merged_from_index = _MergedFromIndex.build(existing)
+    # Legacy rows recorded the merge link only in the primary's
+    # ``detail.merged_from``. Snapshot the claims before the pass runs:
+    # the loop below replaces primary details (withdrawing their claims)
+    # as it merges, but a duplicate's merge target was fixed when the
+    # merge happened, so legacy links must resolve against the claims this
+    # batch started with, not the mid-pass residue. First claimant wins,
+    # mirroring the merge that wrote the claims.
+    legacy_primary_by_duplicate: dict[str, str] = {}
+    for primary_id, primary in existing.items():
+        if not isinstance(primary, dict):
+            continue
+        detail = primary.get("detail")
+        merged_from = detail.get("merged_from") if isinstance(detail, dict) else None
+        if not isinstance(merged_from, list):
+            continue
+        for duplicate_id in merged_from:
+            if (
+                isinstance(duplicate_id, str)
+                and duplicate_id
+                and duplicate_id not in legacy_primary_by_duplicate
+            ):
+                legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
     ignore_set = IgnoreSet(
         ignore,
         effective_ignore_metadata,
@@ -737,7 +698,6 @@ def upsert_issues(
 
         if issue_id not in existing:
             existing[issue_id] = dict(issue)
-            merged_from_index.register(issue_id, existing[issue_id])
             if matched_ignore:
                 existing[issue_id]["suppressed"] = True
                 existing[issue_id]["suppressed_at"] = now
@@ -755,7 +715,6 @@ def upsert_issues(
             summary=issue["summary"],
             detail=issue.get("detail", {}),
         )
-        merged_from_index.register(issue_id, previous)
         if "zone" in issue:
             previous["zone"] = issue["zone"]
         if lang and not previous.get("lang"):
@@ -793,22 +752,16 @@ def upsert_issues(
                 and (coerce_mapping(previous.get("resolution_attestation"))).get("kind") == "agent_import"
             ):
                 continue
-            # A merged duplicate stays closed only while its primary is
-            # still the open, unsuppressed representative. A primary that
-            # is gone, already closed, or suppressed no longer represents
-            # the concept, so this re-report falls through to the reopen
-            # below (the same path used when the primary disappeared from
-            # state entirely).
+            # A merged duplicate stays closed only while its chain still
+            # has an open, unsuppressed representative. The chain can
+            # change under this same batch (a later entry reopens the
+            # primary, an ignore suppresses it), so the decision is
+            # deferred to the post-batch pass below instead of being read
+            # mid-pass; rows without a merge link keep the inline reopen.
             if previous["status"] == "auto_resolved":
-                primary_id = _merged_duplicate_primary_id(previous, merged_from_index)
-                primary = existing.get(primary_id) if primary_id else None
-                if (
-                    primary_id
-                    and primary_id != issue_id
-                    and isinstance(primary, dict)
-                    and primary.get("status") == "open"
-                    and not primary.get("suppressed")
-                ):
+                primary_id = _merged_duplicate_primary_id(previous, legacy_primary_by_duplicate)
+                if primary_id and primary_id != issue_id:
+                    deferred_merges.append((issue_id, detector))
                     continue
             previous_status = previous["status"]
             previous["reopen_count"] = previous.get("reopen_count", 0) + 1
@@ -828,6 +781,50 @@ def upsert_issues(
                 or issue_id not in canonical_false_positive_ids
             ):
                 changed_detectors.add(detector)
+
+    if deferred_merges:
+        # Every payload entry has landed, so each deferred duplicate's
+        # chain now reflects this batch's status and suppression changes.
+        # Walk each chain to its representative and reopen at most one
+        # duplicate per dead terminal, pointing the terminal's other
+        # reported duplicates at that reopened representative so one
+        # merged concept can never come back as two open rows.
+        dead_chains: dict[str, list[tuple[str, str]]] = {}
+        for issue_id, detector in deferred_merges:
+            representative_id, terminal_id = merge_chain_representative(
+                issue_id,
+                existing,
+                legacy_primary_of=legacy_primary_by_duplicate.get,
+            )
+            if representative_id:
+                continue
+            dead_chains.setdefault(terminal_id, []).append((issue_id, detector))
+        for deferred_entries in dead_chains.values():
+            representative_id, detector = deferred_entries[0]
+            representative = existing[representative_id]
+            representative.pop("resolution_attestation", None)
+            representative["reopen_count"] = (
+                representative.get("reopen_count", 0) + 1
+            )
+            representative.update(
+                status="open",
+                resolved_at=None,
+                resolution_kind=None,
+                note=(
+                    f"Reopened (×{representative['reopen_count']}) "
+                    "— reappeared in scan (was auto_resolved)"
+                ),
+            )
+            reopened_count += 1
+            changed_detectors.add(detector)
+            for issue_id, _detector in deferred_entries[1:]:
+                duplicate = existing[issue_id]
+                attestation = dict(
+                    coerce_mapping(duplicate.get("resolution_attestation"))
+                )
+                attestation["merged_into"] = representative_id
+                duplicate["resolution_attestation"] = attestation
+                duplicate["note"] = f"merged into {representative_id}"
 
     return current_ids, new_count, reopened_count, by_detector, ignored_count, changed_detectors
 
