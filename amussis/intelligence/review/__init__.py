@@ -22,6 +22,8 @@ whole review stack in — shared review types import it from ``app`` on the
 cold path, and an eager ``__init__`` cost ~259 ms there.
 """
 
+from __future__ import annotations
+
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
