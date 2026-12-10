@@ -260,6 +260,23 @@ def apply_assessment_import_policy(
         provenance=provenance_status,
     )
 
+    # Validate an explicitly chosen score-import mode before anything can
+    # short-circuit: on an assessment-free payload the no-assessments return
+    # below would otherwise let a missing or junk --attest sail through as
+    # issues-only, degrading the flag the operator set into decoration.
+    if attested_external and validate_attested_external_attestation(attested_attest) is None:
+        return None, [
+            "--attested-external requires --attest containing both "
+            "'without awareness' and 'unbiased'"
+        ]
+    if operator_attested and validate_attested_external_attestation(operator_attest) is None:
+        return None, [
+            "--operator-attested requires --attest containing both "
+            "'without awareness' and 'unbiased'"
+        ]
+    if manual_override and not (isinstance(manual_attest, str) and manual_attest.strip()):
+        return None, ["--manual-override requires --attest"]
+
     if not has_assessments:
         return _attach_assessment_policy(issues_data, policy), []
 

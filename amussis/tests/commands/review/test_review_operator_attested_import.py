@@ -191,6 +191,10 @@ def _stub_review_runtime(monkeypatch) -> None:
             {"attested_external": True},
             "--operator-attested cannot be combined with --attested-external",
         ),
+        (
+            {"allow_partial": True},
+            "--operator-attested cannot be combined with --allow-partial",
+        ),
     ],
 )
 def test_cmd_review_operator_attested_conflicts_are_usage_errors(monkeypatch, extra, message):
@@ -208,6 +212,42 @@ def test_cmd_review_operator_attested_conflicts_are_usage_errors(monkeypatch, ex
 
     assert excinfo.value.exit_code == EXIT_USAGE
     assert message in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    ("mode_options", "attest", "message"),
+    [
+        (
+            {"operator_attested": True},
+            "junk",
+            "--operator-attested requires --attest containing both",
+        ),
+        (
+            {"attested_external": True},
+            "junk",
+            "--attested-external requires --attest containing both",
+        ),
+        ({"manual_override": True}, None, "--manual-override requires --attest"),
+    ],
+)
+def test_score_modes_refuse_junk_attest_even_without_assessments(
+    tmp_path, mode_options, attest, message
+):
+    """An assessment-free payload must not launder a missing or junk --attest.
+
+    The no-assessments early return used to fire before the mode validation,
+    so an explicitly chosen score mode silently degraded to issues-only.
+    """
+    payload = {"issues": [], "assessments": {}}
+    issues_path = _write_payload(tmp_path, payload)
+
+    with pytest.raises(ImportPayloadLoadError) as excinfo:
+        load_import_issues_data(
+            str(issues_path),
+            options=ImportParseOptions(manual_attest=attest, **mode_options),
+        )
+
+    assert message in str(excinfo.value)
 
 
 def test_operator_attested_unsigned_batch_applies_durable_scores_and_clears_queue(

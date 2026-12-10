@@ -136,6 +136,11 @@ def _validate_mode_selection(
         raise UsageError(
             "--operator-attested cannot be combined with --attested-external."
         )
+    if opts.operator_attested and opts.allow_partial:
+        raise UsageError(
+            "--operator-attested cannot be combined with --allow-partial; "
+            "operator-attested score imports require fully valid issues payloads."
+        )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
         if opts.merge:
