@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import json
 import re
+from collections import deque
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -17,7 +18,7 @@ __all__ = [
     "matched_ignore_pattern",
     "IgnoreSet",
     "issue_suppression_fingerprint",
-    "merge_chain_representative",
+    "merge_group_representative",
     "remove_ignored_issues",
     "make_issue",
 ]
@@ -124,7 +125,7 @@ def issue_suppression_fingerprint(issue: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
-def merge_chain_representative(
+def merge_group_representative(
     duplicate_id: str,
     work_items: Mapping[str, Any],
     legacy_primary_of: Callable[[str], str | None] | None = None,
@@ -133,49 +134,62 @@ def merge_chain_representative(
 
     A duplicate merged by ``review --merge`` stays closed only while some
     member of its merge group is still an open, unsuppressed work item.
-    Walk the ``resolution_attestation.merged_into`` chain (legacy rows:
-    the primary's ``detail.merged_from`` claim, resolved through
-    ``legacy_primary_of``); at each link, an open sibling in that link's
-    ``detail.merged_from`` member list represents the concept just as well
-    as an open chain target, because the merge wrote the whole group
-    there. Return the first open, unsuppressed item found — ``""`` when
-    nothing represents the concept anymore, in which case the duplicate
-    itself should reopen as the group's stand-in. Targets missing from
-    state, links that lead nowhere, and cycles are dead ends; the walk is
-    deterministic for any state shape.
+    Membership is the connected component of undirected merge edges:
+    ``resolution_attestation.merged_into`` points a duplicate at its
+    primary, and a primary's ``detail.merged_from`` lists its members,
+    so edges run in both directions. Searching the whole group means a
+    refresh that replaces the primary's detail cannot dissolve it --
+    the duplicates' own attestations still connect them -- and a
+    sibling listed only under a closed intermediate primary is still
+    found. Legacy rows whose attestation has no ``merged_into`` resolve
+    through ``legacy_primary_of``. Return the first open, unsuppressed
+    item sorted by id -- ``""`` when nothing represents the concept
+    anymore, in which case the duplicate itself should reopen as the
+    group's stand-in. Targets missing from state and cycles are dead
+    ends; the search is deterministic for any state shape.
     """
-    current = duplicate_id
-    visited: set[str] = set()
-    while current and current not in visited:
-        visited.add(current)
-        node = work_items.get(current)
+    adjacency: dict[str, set[str]] = {}
+    for node_id, node in work_items.items():
         if not isinstance(node, Mapping):
-            return ""
-        if node.get("status") == "open" and not node.get("suppressed"):
-            return current
+            continue
+        links: list[str] = []
+        attestation = coerce_mapping(node.get("resolution_attestation"))
+        if attestation.get("kind") == "issue_merge":
+            target = str(attestation.get("merged_into") or "").strip()
+            if not target and legacy_primary_of is not None:
+                target = str(legacy_primary_of(node_id) or "").strip()
+            if target and target != node_id:
+                links.append(target)
         detail = coerce_mapping(node.get("detail"))
         merged_from = detail.get("merged_from")
         if isinstance(merged_from, list):
             for member_id in merged_from:
                 if not isinstance(member_id, str):
                     continue
-                if member_id in (duplicate_id, current):
-                    continue
-                member = work_items.get(member_id)
-                if not isinstance(member, Mapping):
-                    continue
-                if member.get("status") == "open" and not member.get("suppressed"):
-                    return member_id
-        attestation = coerce_mapping(node.get("resolution_attestation"))
-        if attestation.get("kind") != "issue_merge":
-            return ""
-        next_id = str(attestation.get("merged_into") or "").strip()
-        if not next_id and legacy_primary_of is not None:
-            next_id = str(legacy_primary_of(current) or "").strip()
-        if not next_id or next_id == current:
-            return ""
-        current = next_id
-    return ""
+                if member_id != node_id:
+                    links.append(member_id)
+        for neighbor_id in links:
+            adjacency.setdefault(node_id, set()).add(neighbor_id)
+            adjacency.setdefault(neighbor_id, set()).add(node_id)
+    visited: set[str] = set()
+    frontier: deque[str] = deque([duplicate_id])
+    while frontier:
+        node_id = frontier.popleft()
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        for neighbor_id in adjacency.get(node_id, ()):
+            if neighbor_id not in visited:
+                frontier.append(neighbor_id)
+    candidates: list[str] = []
+    for nid in visited:
+        node = work_items.get(nid)
+        if not isinstance(node, Mapping):
+            continue
+        if node.get("status") == "open" and not node.get("suppressed"):
+            candidates.append(nid)
+    candidates.sort()
+    return candidates[0] if candidates else ""
 
 def _metadata_fingerprints(
     pattern: str,

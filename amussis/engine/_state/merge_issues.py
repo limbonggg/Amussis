@@ -13,7 +13,7 @@ from amussis.base.discovery.file_paths import _normalize_exclusion
 from amussis.engine._state.filtering import (
     IgnoreSet,
     issue_suppression_fingerprint,
-    merge_chain_representative,
+    merge_group_representative,
 )
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
@@ -708,6 +708,7 @@ def upsert_issues(
             continue
 
         previous = existing[issue_id]
+        previous_detail = previous.get("detail")
         previous.update(
             last_seen=now,
             tier=issue["tier"],
@@ -715,6 +716,33 @@ def upsert_issues(
             summary=issue["summary"],
             detail=issue.get("detail", {}),
         )
+        # Merge metadata in detail is state-owned (written by
+        # ``review --merge``), never by the reporting payload, so
+        # it survives refreshes: carry merged_from/merged_at forward
+        # when the incoming detail lacks them (and the previous
+        # value has the right shape). A refresh replacing detail
+        # wholesale must not erase a primary's merged_from member
+        # list, or the group registry is lost for later passes once
+        # a reopened stand-in's own attestation has been popped.
+        if isinstance(previous_detail, Mapping):
+            current_detail = previous.get("detail")
+            if isinstance(current_detail, Mapping):
+                merged_detail = dict(current_detail)
+                carried_any = False
+                if "merged_from" not in merged_detail:
+                    members = previous_detail.get("merged_from")
+                    if isinstance(members, list) and all(
+                        isinstance(member, str) for member in members
+                    ):
+                        merged_detail["merged_from"] = list(members)
+                        carried_any = True
+                if "merged_at" not in merged_detail:
+                    merged_at = previous_detail.get("merged_at")
+                    if isinstance(merged_at, str):
+                        merged_detail["merged_at"] = merged_at
+                        carried_any = True
+                if carried_any:
+                    previous["detail"] = merged_detail
         if "zone" in issue:
             previous["zone"] = issue["zone"]
         if lang and not previous.get("lang"):
@@ -790,10 +818,21 @@ def upsert_issues(
         # later entries, and a payload that repeats a row re-decides it
         # against its own reopened state, so one merged concept can never
         # come back as two open rows.
+        # Decide against a snapshot taken before any reopening:
+        # reopening pops the attestation connecting the stand-in to
+        # its group, so later entries decided against live state
+        # could no longer reach it once a refreshed primary's member
+        # list is gone too. The snapshot keeps those edges; its
+        # status advances as each stand-in reopens, while live rows
+        # keep the attestation-pop behaviour.
+        representative_state = {
+            issue_id: dict(row) if isinstance(row, dict) else row
+            for issue_id, row in existing.items()
+        }
         for issue_id, detector in deferred_merges:
-            if merge_chain_representative(
+            if merge_group_representative(
                 issue_id,
-                existing,
+                representative_state,
                 legacy_primary_of=legacy_primary_by_duplicate.get,
             ):
                 continue
@@ -809,6 +848,9 @@ def upsert_issues(
                     "— reappeared in scan (was auto_resolved)"
                 ),
             )
+            snapshot_duplicate = representative_state.get(issue_id)
+            if isinstance(snapshot_duplicate, dict):
+                snapshot_duplicate["status"] = "open"
             reopened_count += 1
             changed_detectors.add(detector)
 

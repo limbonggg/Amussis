@@ -131,7 +131,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   later in the same payload no longer reopens its duplicate beside it;
   merge chains are followed through intermediates that were themselves
   merged, so successive merges keep the oldest duplicate merged into the
-  surviving terminal primary; and the stale-cleanup reconciliation
+  surviving terminal primary; group membership now resolves through the
+  whole connected merge group in both directions (duplicates' own
+  attestations plus member lists), and state-owned merge metadata
+  survives wholesale detail refreshes, so a refreshed primary's
+  replaced detail and multi-branch merges still keep one open row per
+  concept; and the stale-cleanup reconciliation
   reopens exactly one reported duplicate per closed merge group — its
   sibling resolves through the group's member list instead of
   reopening, and no merge attestation is ever rewritten, so identical

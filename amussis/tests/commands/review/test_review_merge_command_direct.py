@@ -1145,6 +1145,201 @@ def test_holistic_reimport_of_returning_primary_keeps_one_open_row(
         assert open_rows == [primary_id], f"{round_name}: more than the primary is open"
 
 
+def test_holistic_reimport_after_primary_refresh_keeps_one_open_row(
+    tmp_path: Path,
+) -> None:
+    """A refreshed primary must not dissolve its merge group.
+
+    Merging three rows writes ``detail.merged_from`` on the primary and
+    a ``merged_into`` attestation on each duplicate. Importing the
+    primary alone refreshes it and replaces its detail wholesale; the
+    state-owned ``merged_from`` list is carried forward across that
+    replacement, and each duplicate's own attestation still connects
+    it to the primary. A later import reporting only the two
+    duplicates must resolve the group through those links: exactly
+    one duplicate reopens as the stand-in, the sibling stays merged
+    into the (stale-fixed) primary, and a repeated identical import
+    changes nothing.
+    """
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+
+    orders = tmp_path / "src" / "api" / "orders.ts"
+    orders.parent.mkdir(parents=True)
+    orders.write_text("export const updateOrder = () => undefined;\n")
+
+    def payload(identifier: str) -> dict:
+        return {
+            "dimension": "cross_module_architecture",
+            "identifier": identifier,
+            "summary": "Request handlers mutate persistence records directly",
+            "confidence": "high",
+            "suggestion": "Introduce an application service boundary",
+            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+            "evidence": ["src/api/orders.ts writes order records from the request handler"],
+            "reasoning": "The API and storage modules share one persistence operation",
+            "concern_verdict": "confirmed",
+            "concern_type": "design_concern",
+            "concern_file": "src/api/orders.ts",
+        }
+
+    state = state_mod.empty_state()
+    identifiers = (
+        "ordering_data_coupling",
+        "presentation_data_coupling",
+        "persistence_data_coupling",
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        import_holistic_issues(
+            {"assessments": {}, "issues": [payload(i) for i in identifiers]},
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+    rows = list(state["work_items"].values())
+    assert len(rows) == 3
+    merged_pairs = merge_mod._apply_merge_groups(
+        [rows], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = merged_pairs[0]
+    assert len(duplicate_ids) == 2
+    primary_identifier = primary_id.rsplit("::", 1)[-1]
+    duplicate_identifiers = [
+        duplicate_id.rsplit("::", 1)[-1] for duplicate_id in duplicate_ids
+    ]
+    representative_id = min(duplicate_ids)
+    sibling_id = next(d for d in duplicate_ids if d != representative_id)
+
+    # Refresh the primary alone: it is open, so this is a normal update
+    # whose detail replaces the merged_from member list wholesale.
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        import_holistic_issues(
+            {"assessments": {}, "issues": [payload(primary_identifier)]},
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        diff = import_holistic_issues(
+            {
+                "assessments": {},
+                "issues": [payload(i) for i in duplicate_identifiers],
+            },
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+
+    assert diff.get("reopened") == 1
+    assert state["work_items"][primary_id]["status"] == "fixed"
+    assert state["work_items"][representative_id]["status"] == "open"
+    assert state["work_items"][sibling_id]["status"] == "auto_resolved"
+    assert (
+        state["work_items"][sibling_id]["resolution_attestation"]["merged_into"]
+        == primary_id
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        repeat_diff = import_holistic_issues(
+            {
+                "assessments": {},
+                "issues": [payload(i) for i in duplicate_identifiers],
+            },
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+
+    assert repeat_diff.get("reopened") == 0
+    assert state["work_items"][sibling_id]["status"] == "auto_resolved"
+    assert (
+        state["work_items"][sibling_id]["resolution_attestation"]["merged_into"]
+        == primary_id
+    )
+    open_rows = [
+        row["id"] for row in state["work_items"].values() if row["status"] == "open"
+    ]
+    assert open_rows == [representative_id]
+
+
+def test_upsert_successive_merges_resolve_through_connected_group() -> None:
+    """Successive merges leave one stand-in behind a closed intermediate.
+
+    Merging Alpha into Beta, Delta into Zeta, then Beta into Zeta
+    leaves Alpha listed only under the closed intermediate Beta, while
+    Beta and Delta are listed under Zeta. With Zeta fixed, re-reporting
+    Alpha and Delta reopens Alpha as the group's stand-in; Delta's
+    group is the same connected component, reachable through Beta's
+    member list, so Delta stays merged into Zeta without any
+    attestation being rewritten.
+    """
+    summary = "Command runner drops nonzero exit codes from batch helpers"
+    shared = "amussis/app/commands/helpers/runtime.py"
+    alpha = _pipeline_holistic_issue(
+        identifier="alpha_branch", summary=summary, related_files=[shared]
+    )
+    beta = _pipeline_holistic_issue(
+        identifier="beta_branch", summary=summary, related_files=[shared]
+    )
+    delta = _pipeline_holistic_issue(
+        identifier="delta_branch", summary=summary, related_files=[shared]
+    )
+    zeta = _pipeline_holistic_issue(
+        identifier="zeta_branch", summary=summary, related_files=[shared]
+    )
+    re_reports = {
+        issue["id"]: copy.deepcopy(issue)
+        for issue in (alpha, beta, delta, zeta)
+    }
+    alpha_id, beta_id, delta_id, zeta_id = (
+        alpha["id"],
+        beta["id"],
+        delta["id"],
+        zeta["id"],
+    )
+
+    pairs = merge_mod._apply_merge_groups(
+        [[alpha, beta]], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = pairs[0]
+    assert primary_id == beta_id
+    assert duplicate_ids == [alpha_id]
+
+    pairs = merge_mod._apply_merge_groups(
+        [[delta, zeta]], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = pairs[0]
+    assert primary_id == zeta_id
+    assert duplicate_ids == [delta_id]
+
+    pairs = merge_mod._apply_merge_groups(
+        [[beta, zeta]], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = pairs[0]
+    assert primary_id == zeta_id
+    assert duplicate_ids == [beta_id]
+
+    existing = {issue["id"]: issue for issue in (alpha, beta, delta, zeta)}
+    existing[zeta_id]["status"] = "fixed"
+
+    result = upsert_issues(
+        existing,
+        [re_reports[alpha_id], re_reports[delta_id]],
+        [],
+        _RESCAN_TIMESTAMP,
+        lang="python",
+    )
+
+    assert result[2] == 1
+    assert existing[alpha_id]["status"] == "open"
+    assert "resolution_attestation" not in existing[alpha_id]
+    assert existing[delta_id]["status"] == "auto_resolved"
+    assert existing[delta_id]["resolution_attestation"]["merged_into"] == zeta_id
+    assert existing[beta_id]["status"] == "auto_resolved"
+    assert existing[zeta_id]["status"] == "fixed"
+
+
 def test_upsert_repeated_merged_row_in_payload_reopens_once_without_self_merge() -> None:
     """A payload repeating a merged row reopens it once, attestation intact.
 

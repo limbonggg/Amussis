@@ -219,7 +219,10 @@ def _restore_reported_merged_duplicates(
     group for the later ones, and no merge attestation is ever rewritten:
     unreported duplicates stay closed, a still-represented group keeps its
     duplicates merged, and a primary that returns later finds them merged
-    into itself again.
+    into itself again. Decisions are made against the group as this
+    pass found it: a reopen severs the reopened row's own merge link,
+    but later siblings still resolve through the pass-start edges,
+    and reopens within the pass are visible to later entries.
     """
     if not new_ids:
         return
@@ -247,6 +250,17 @@ def _restore_reported_merged_duplicates(
             ):
                 legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
 
+    # Decide against a snapshot taken before any reopening: reopening
+    # pops the attestation connecting the stand-in to its group, so
+    # later siblings decided against live state could no longer reach
+    # it once a refreshed primary's member list is gone too. The
+    # snapshot keeps those edges; its status advances as each
+    # stand-in reopens, while live rows keep the attestation pop.
+    representative_state = {
+        issue_id: dict(row) if isinstance(row, dict) else row
+        for issue_id, row in work_items.items()
+    }
+
     for duplicate_id in sorted(new_ids):
         duplicate = work_items.get(duplicate_id)
         if not isinstance(duplicate, dict):
@@ -256,9 +270,9 @@ def _restore_reported_merged_duplicates(
         attestation = duplicate.get("resolution_attestation")
         if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
             continue
-        if _state_filtering.merge_chain_representative(
+        if _state_filtering.merge_group_representative(
             duplicate_id,
-            work_items,
+            representative_state,
             legacy_primary_of=legacy_primary_by_duplicate.get,
         ):
             continue
@@ -273,6 +287,9 @@ def _restore_reported_merged_duplicates(
                 "— reappeared in import (was auto_resolved)"
             ),
         )
+        snapshot_duplicate = representative_state.get(duplicate_id)
+        if isinstance(snapshot_duplicate, dict):
+            snapshot_duplicate["status"] = "open"
         diff.setdefault("reopened", 0)
         diff["reopened"] += 1
 
