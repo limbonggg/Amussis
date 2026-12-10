@@ -169,6 +169,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
   coverage (collapsing Test-health confidence) instead of the diagnostics
   it fully collected. The lints now run at warn level, preserving
   detection without breaking the exit contract.
+- Scan denominators for `responsibility_cohesion`, `uncalled_functions`,
+  the implicit-mixin coupling count and `single_use` counted eligible
+  candidates instead of files checked, then went through zone adjustment
+  that subtracts non-production file counts — collapsing the cohesion
+  denominator to zero on real trees (degrading its score to a synthesized
+  lower bound) and unit-mismatching the others. All four now count total
+  files checked per the documented detector contract.
 - Review-import provenance is now anchored rather than self-declared: an
   import payload's assessments and issues must be bound to the digests the
   scan that produced them recorded, so a hand-written or edited review file
