@@ -122,3 +122,90 @@ def test_mark_stale_holistic_marks_old_entries_stale_only() -> None:
     assert stale_issue["note"].startswith("holistic review stale")
     assert state["work_items"]["review::fresh"]["status"] == "open"
     assert state["work_items"]["review::bad-time"]["status"] == "open"
+
+
+def test_mark_stale_holistic_includes_imported_confirmed_concerns() -> None:
+    stale = (datetime.now(UTC) - timedelta(days=45)).isoformat()
+    fresh = (datetime.now(UTC) - timedelta(days=5)).isoformat()
+    confirmed_detail = {
+        "holistic": True,
+        "dimension": "cross_module_architecture",
+        "concern_verdict": "confirmed",
+    }
+    state = {
+        "issues": {
+            "concerns::src/a.ts::concern::cross_module_architecture::stale": {
+                "status": "open",
+                "detector": "concerns",
+                "detail": dict(confirmed_detail),
+                "last_seen": stale,
+            },
+            "concerns::src/a.ts::concern::cross_module_architecture::fresh": {
+                "status": "open",
+                "detector": "concerns",
+                "detail": dict(confirmed_detail),
+                "last_seen": fresh,
+            },
+            "concerns::src/a.ts::scan-signal": {
+                "status": "open",
+                "detector": "concerns",
+                "detail": {"holistic": True, "dimension": "cross_module_architecture"},
+                "last_seen": stale,
+            },
+        }
+    }
+
+    expired = issues_mod.mark_stale_holistic(state, max_age_days=30)
+
+    stale_id = "concerns::src/a.ts::concern::cross_module_architecture::stale"
+    assert expired == [stale_id]
+    assert state["work_items"][stale_id]["note"].startswith("holistic review stale")
+    assert state["work_items"][stale_id]["status"] == "open"
+    fresh_id = "concerns::src/a.ts::concern::cross_module_architecture::fresh"
+    assert "note" not in state["work_items"][fresh_id]
+    assert "note" not in state["work_items"]["concerns::src/a.ts::scan-signal"]
+
+
+def test_list_open_review_issues_excludes_suppressed_rows(monkeypatch) -> None:
+    monkeypatch.setattr(
+        issues_mod,
+        "issue_weight",
+        lambda issue: (issue["weight"], "impact", issue["id"]),
+    )
+    confirmed_detail = {"concern_verdict": "confirmed"}
+    state = {
+        "issues": {
+            "suppressed-concern": {
+                "id": "concerns::suppressed",
+                "status": "open",
+                "detector": "concerns",
+                "detail": dict(confirmed_detail),
+                "suppressed": True,
+                "weight": 99.0,
+            },
+            "active-concern": {
+                "id": "concerns::active",
+                "status": "open",
+                "detector": "concerns",
+                "detail": dict(confirmed_detail),
+                "weight": 5.0,
+            },
+            "suppressed-review": {
+                "id": "review::suppressed",
+                "status": "open",
+                "detector": "review",
+                "suppressed": True,
+                "weight": 98.0,
+            },
+            "active-review": {
+                "id": "review::active",
+                "status": "open",
+                "detector": "review",
+                "weight": 7.0,
+            },
+        }
+    }
+
+    listed = issues_mod.list_open_review_issues(state)
+
+    assert [item["id"] for item in listed] == ["review::active", "concerns::active"]

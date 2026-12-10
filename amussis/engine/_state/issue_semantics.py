@@ -7,8 +7,6 @@ moves to the contract module. New code should import the contract directly.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
-
 from amussis.engine.contracts.issues import (
     ASSESSMENT_REQUEST,
     MECHANICAL_DEFECT,
@@ -17,63 +15,32 @@ from amussis.engine.contracts.issues import (
     REVIEW_IMPORT_ORIGIN,
     SCAN_ORIGIN,
     SCORING_EXCLUDED_DETECTORS,
+    SYNTHETIC_PREFIXES,
     SYNTHETIC_TASK_ORIGIN,
     WORK_ITEM_KINDS,
     WORK_ITEM_ORIGINS,
     WorkItemKind,
     WorkItemOrigin,
     _detail_dict,
+    counts_toward_objective_backlog,
     ensure_work_item_semantics,
     infer_work_item_kind,
     infer_work_item_origin,
+    is_assessment_request,
+    is_concern_finding,
+    is_defect_work_item,
+    is_imported_confirmed_concern,
+    is_import_only_work_item,
+    is_non_objective_issue,
+    is_objective_work_item,
+    is_review_defect_work_item,
+    is_review_work_item,
+    is_scoring_excluded_detector,
+    is_synthetic_id,
+    is_triage_finding,
     normalized_work_item_kind,
     normalized_work_item_origin,
 )
-
-SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
-
-
-def is_synthetic_id(issue_id: str) -> bool:
-    """Return True when a raw plan ID refers to synthetic queue work."""
-    return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
-
-
-def is_defect_work_item(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) in {
-        MECHANICAL_DEFECT,
-        REVIEW_DEFECT,
-        REVIEW_CONCERN,
-    }
-
-
-def is_objective_work_item(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) == MECHANICAL_DEFECT
-
-
-def is_review_defect_work_item(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) == REVIEW_DEFECT
-
-
-def is_review_work_item(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) in {REVIEW_DEFECT, REVIEW_CONCERN}
-
-
-def is_assessment_request(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) == ASSESSMENT_REQUEST
-
-
-def counts_toward_objective_backlog(issue: Mapping[str, Any]) -> bool:
-    return is_objective_work_item(issue)
-
-
-def is_import_only_work_item(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_origin(issue) == REVIEW_IMPORT_ORIGIN
-
-
-def is_scoring_excluded_detector(detector: object) -> bool:
-    detector_name = str(detector or "").strip()
-    return detector_name in SCORING_EXCLUDED_DETECTORS
-
 
 __all__ = [
     "ASSESSMENT_REQUEST",
@@ -85,20 +52,26 @@ __all__ = [
     "SCORING_EXCLUDED_DETECTORS",
     "SYNTHETIC_PREFIXES",
     "SYNTHETIC_TASK_ORIGIN",
+    "WORK_ITEM_KINDS",
+    "WORK_ITEM_ORIGINS",
+    "WorkItemKind",
+    "WorkItemOrigin",
     "counts_toward_objective_backlog",
     "ensure_work_item_semantics",
     "infer_work_item_kind",
     "infer_work_item_origin",
     "is_assessment_request",
+    "is_concern_finding",
     "is_defect_work_item",
+    "is_imported_confirmed_concern",
     "is_import_only_work_item",
+    "is_non_objective_issue",
     "is_objective_work_item",
     "is_review_defect_work_item",
     "is_review_work_item",
     "is_scoring_excluded_detector",
     "is_synthetic_id",
+    "is_triage_finding",
     "normalized_work_item_kind",
     "normalized_work_item_origin",
-    "WORK_ITEM_KINDS",
-    "WORK_ITEM_ORIGINS",
 ]

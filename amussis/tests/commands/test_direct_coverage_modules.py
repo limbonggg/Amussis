@@ -654,6 +654,10 @@ def test_serialize_cluster_item_caps_member_payload():
         "cluster_auto": True,
         "detector": "security",
         "primary_command": "amussis next --cluster auto/security --count 10",
+        "depends_on_clusters": ["security/base"],
+        "dependency_order": 0,
+        "priority": 0,
+        "execution_status": "active",
     }
 
     result = next_output.serialize_item(cluster)
@@ -662,6 +666,10 @@ def test_serialize_cluster_item_caps_member_payload():
     assert len(result["members"]) == 25
     assert result["members_truncated"] is True
     assert result["members_sample_limit"] == 25
+    assert result["depends_on_clusters"] == ["security/base"]
+    assert result["dependency_order"] == 0
+    assert result["priority"] == 0
+    assert result["execution_status"] == "active"
     assert "plan_cluster" not in result["members"][0]
 
 

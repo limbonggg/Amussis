@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 24 -->
+<!-- amussis-skill-version: 29 -->
 
 # Amussis
 
@@ -47,6 +47,7 @@ The scan will tell you if subjective dimensions need review. Follow its instruct
 amussis review --prepare                # writes a blind packet (score anchors stripped)
 # review every investigation batch in the blind packet it prints — never query.json,
 # which carries the score anchors the blind packet removes (parallel batches are fine),
+# copying the printed blind-packet SHA-256 into reviewed_packet.packet_sha256,
 # write ALL findings to issues.json, then:
 amussis review --import issues.json --scan-after-import
 ```
@@ -155,10 +156,11 @@ Scores blend two pools whose weights adapt to what has actually been reviewed. `
 
 The review flow is deterministic; the reviewing agent is yours to choose:
 
-- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped). Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Write ALL findings to one `issues.json` in the documented format.
+- **Prepare**: `amussis review --prepare` writes `query.json` (context + investigation batches + prompts) and announces a blind packet (score-anchoring fields stripped) plus its SHA-256. Review every batch in the blind packet only — `query.json` carries the score anchors the blind copy strips, so opening it contaminates the review. Each batch for a mapped scored dimension carries an `evidence_files` list: use it as that dimension's reading list and report what you actually read under `dimension_coverage`. Copy the printed blind-packet SHA-256 into `reviewed_packet.packet_sha256` so the import can bind coverage to the exact packet you reviewed. Write ALL findings to one `issues.json` in the documented format.
 - **Import**: `amussis review --import issues.json` adds the findings to state; add `--scan-after-import` to refresh scores immediately. Import is fail-closed on invalid findings unless `--allow-partial` is passed.
 - **Trusted scores**: a bare `--import` imports issues only (no subjective scores). `--manual-override --attest "..."` applies provisional scores that reset on the next scan. `--attested-external --attest "..."` remains supported for an externally run review that carries valid blind-packet provenance.
 - **Validate first**: `--validate-import issues.json` renders the outcome without mutating state.
+- **Coverage**: `amussis review --coverage` inspects what reviewers self-reported: per dimension the packet's expected files, files read, their overlap percentage, whether a real assessment exists, and the last import. Add `--format json` for the machine document. Coverage is self-reported, display-only metadata — not evidence of reading, understanding, or assessment trust.
 
 **Subagent parallelism limit:** Do not launch every review batch at once. Run subagents in small waves, usually **3-5 concurrent agents**, and wait for a wave to finish before starting the next. If agents return empty, partial, or rate-limit-shaped results, reduce the wave size and retry only failed batches. Launching 20+ subagents at once can exhaust API quota and produce no usable review output.
 
@@ -172,11 +174,26 @@ The review flow is deterministic; the reviewing agent is yours to choose:
 #### Review output format
 
 Return machine-readable JSON for review imports:
-
 ```json
 {
+  "reviewed_packet": {
+    "packet_sha256": "<sha256 printed by prepare for the blind packet>"
+  },
   "assessments": {
     "<dimension_from_query>": 0
+  },
+  "dimension_coverage": {
+    "<dimension_from_query>": {
+      "files_read": ["relative/path/to/file.py"]
+    }
+  },
+  "runner_usage": {
+    "<batch name>": {
+      "model": "your-model",
+      "tokens_in": 12000,
+      "tokens_out": 800,
+      "wall_seconds": 42.5
+    }
   },
   "findings": [
     {
@@ -193,6 +210,14 @@ Return machine-readable JSON for review imports:
 ```
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
+
+`reviewed_packet`, `dimension_coverage` and `runner_usage` are optional top-level keys. Since batch bytes changed, a packet prepared before this addition must be re-prepared; its blind packet does not carry the evidence lists.
+
+- `reviewed_packet.packet_sha256`: the SHA-256 printed by `review --prepare` for the exact blind packet the reviewer read. It is a binding, not proof of reading: the importer treats it as a content address over the immutable blind packets prepare retains under `.amussis/review_packets/` and joins expected evidence from the one packet whose bytes hash to exactly that value — never from `query.json`, which `status`, `next`, and other commands rewrite, so an everyday command between prepare and import cannot break the join. A packet a later prepare has superseded still joins its own evidence list: the measurement describes the exact packet the reviewer read rather than silently switching to a newer one. If the value is absent, coverage expectation is unknown without fuss; if it is malformed, conflicts with provenance (two disagreeing valid-format values never cancel into a pass), or names no retained packet, coverage is honestly recorded with unknown expected evidence (`null` count and an empty list) and a stderr warning says why. Trusted provenance's `provenance.packet_sha256` is reused the same way when present. The binding is to those exact bytes, not to a prepare the operator ran: `.amussis/review_packets/` sits inside the scanned tree — and can even arrive committed inside a clone — so anyone who can write that directory can plant bytes whose hash they control. Without the HMAC below, the join is self-report, not packet authenticity.
+- `provenance.packet_hmac` (also accepted as `reviewed_packet.packet_hmac`): when `AMUSSIS_REVIEW_ANCHOR_KEY` (at least 32 characters, set in the operator's own environment outside the scanned repository) was set at prepare time, prepare prints an HMAC alongside the SHA-256. Copying it here is what turns the binding into packet authenticity: the importer recomputes the HMAC over the exact retained packet bytes with the operator key (it never reads the `.hmac` sidecar or any mutable artifact) and joins only when the digest verifies — planted bytes whose hash the writer controlled cannot produce that digest without the key. A mismatching HMAC, or any supplied HMAC while the key is unset at import time, degrades to the same honest unknown with a warning. Supplying no HMAC at all leaves the unkeyed content-address join working as usual — setting the key does not make it mandatory. The HMAC binds evidence only — it is never proof of reading and carries no score authority.
+- `dimension_coverage`: per scored dimension, `files_read` lists the project-relative posix paths you actually read. Paths are validated fail-closed — absolute paths, `..` segments, and paths that resolve outside the project refuse the import. Valid spellings are canonicalized to the resolved file identity, so a symlink alias or doubled separator for a file you read measures as that file rather than as a miss. With `--allow-partial`, only the invalid entries are dropped (each with a stderr warning) and the valid ones import.
+- `runner_usage`: optional machine-local metadata keyed by the batch name as printed in the packet. Known fields (`model`, `tokens_in`, `tokens_out`, `wall_seconds`) are type-checked when present; unknown fields are dropped. It is display-only — never scored, never interpreted as a quality signal.
+- Batches for mapped scored dimensions also carry `evidence_collector` (the collector that produced the list) and, when the per-batch cap dropped entries, `evidence_files_truncated`; `evidence_collector_error` appears only when collection failed, with an empty list. Custom/unmapped dimensions have no evidence keys. The full-sweep batch lists no files: it declares `evidence_scope: "all_scoped_files"` and `scoped_file_count`. Use `amussis review --coverage` to review the persisted self-report; absence of imports is honest empty output, not an error.
 
 #### Import paths
 
@@ -211,6 +236,8 @@ dimension 0-100 from evidence only, and return JSON in the required format.
 Do not anchor to target thresholds. When evidence is mixed, score lower and
 explain uncertainty.
 ```
+
+The orchestrating harness — not the isolated reviewer model — should copy the blind-packet SHA-256 printed by prepare into the final `issues.json`. A reviewer that cannot see that value should leave `reviewed_packet` absent rather than inventing one; expected coverage then remains honestly unknown.
 
 ### Plan commands
 

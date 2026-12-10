@@ -25,7 +25,10 @@ from amussis.engine._scoring.state_integration import (
     rebuild_strict_dimension_payload,
     recompute_stats,
 )
-from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
+from amussis.engine._scoring.subjective.core import (
+    DISPLAY_NAMES,
+    _placeholder_assessment as placeholder_assessment,
+)
 from amussis.state_score_snapshot import (
     ScoreSnapshot,
     get_objective_score,
@@ -54,6 +57,7 @@ __all__ = [
     "get_verified_strict_score",
     "measured_score_snapshot",
     "merge_potentials",
+    "placeholder_assessment",
     "rebuild_strict_dimension_payload",
     "recompute_stats",
     "score_snapshot",

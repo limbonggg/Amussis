@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from amussis.engine.plan_state import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
@@ -42,6 +42,34 @@ def new_item_ids(state: StateModel) -> set[str]:
     }
 
 
+class _DependencyMetadata(TypedDict, total=False):
+    """Persisted cluster dependency fields passed through unchanged."""
+
+    depends_on_clusters: list[str]
+    dependency_order: int
+    priority: int
+    execution_status: str
+
+
+def _dependency_metadata(cluster_data: dict[str, Any]) -> _DependencyMetadata:
+    """Pass through optional persisted cluster dependency fields unchanged."""
+    metadata: _DependencyMetadata = {}
+    if "depends_on_clusters" in cluster_data:
+        deduped_dependencies: list[str] = []
+        for dependency in coerce_sequence(cluster_data.get("depends_on_clusters")):
+            if isinstance(dependency, str) and dependency not in deduped_dependencies:
+                deduped_dependencies.append(dependency)
+        metadata["depends_on_clusters"] = deduped_dependencies
+    for key in ("dependency_order", "priority"):
+        value = cluster_data.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            metadata[key] = value
+    execution_status = cluster_data.get("execution_status")
+    if isinstance(execution_status, str):
+        metadata["execution_status"] = execution_status
+    return metadata
+
+
 def enrich_plan_metadata(items: list[WorkQueueItem], plan: PlanModel) -> None:
     """Stamp plan description, note, and cluster info from overrides."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
@@ -61,12 +89,13 @@ def enrich_plan_metadata(items: list[WorkQueueItem], plan: PlanModel) -> None:
             payload = cluster_payloads.get(cluster_name)
             if payload is None:
                 cluster_data = coerce_mapping(clusters.get(cluster_name))
-                payload = {
-                    "name": cluster_name,
-                    "description": cluster_data.get("description"),
-                    "total_items": len(cluster_issue_ids(cluster_data)),
-                    "action_steps": coerce_sequence(cluster_data.get("action_steps")),
-                }
+                payload = PlanClusterRef(
+                    name=cluster_name,
+                    description=cluster_data.get("description"),
+                    total_items=len(cluster_issue_ids(cluster_data)),
+                    action_steps=coerce_sequence(cluster_data.get("action_steps")),
+                    **_dependency_metadata(cluster_data),
+                )
                 cluster_payloads[cluster_name] = payload
             item["plan_cluster"] = PlanClusterRef(**payload)
 
@@ -203,6 +232,8 @@ def _build_cluster_meta(
     estimated_impact = max(
         (m.get("estimated_impact", 0.0) for m in members), default=0.0
     )
+    dependency_metadata = _dependency_metadata(cluster_data)
+    dependency_metadata.setdefault("execution_status", "review")
 
     cluster_item: ClusterQueueItem = {
         "id": cluster_name,
@@ -220,7 +251,7 @@ def _build_cluster_meta(
             cluster_data,
             detector=detector,
         ),
-        "execution_status": cluster_data.get("execution_status", "review"),
+        **dependency_metadata,
         "confidence": "high",
         "detector": detector,
         "file": "",

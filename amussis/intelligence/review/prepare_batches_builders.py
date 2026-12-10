@@ -6,14 +6,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .personas import assign_personas
-from .prepare_batches_collectors import _DIMENSION_FILE_MAPPING
+from .prepare_batches_collectors import _DIMENSION_FILE_MAPPING, _FILE_COLLECTORS
 from .prepare_batches_core import (
     _ensure_holistic_context,
     _normalize_file_path,
 )
 
 if TYPE_CHECKING:
+    from amussis.intelligence.review._context.models import HolisticContext
     from amussis.state_io import StateModel
+
+EVIDENCE_FILES_CAP: int = 100
+_EVIDENCE_ERROR_MAX_CHARS = 200
+_EVIDENCE_KEYS = (
+    "evidence_files",
+    "evidence_collector",
+    "evidence_files_truncated",
+    "evidence_collector_error",
+)
 
 
 def _count_findings_for_dimensions(
@@ -125,6 +135,59 @@ def filter_batches_to_dimensions(
     return filtered
 
 
+def attach_evidence_manifest(
+    batches: list[dict],
+    holistic_ctx: HolisticContext | dict,
+    *,
+    cap: int = EVIDENCE_FILES_CAP,
+) -> None:
+    """Attach per-dimension file evidence to investigation batches.
+
+    Runs after dimension filtering, so ``--dimensions`` restricts which
+    collectors execute, and before scope filtering, so collector output passes
+    through the same scope boundary as the rest of the batch payload.
+
+    Collectors run with ``max_files=None`` and the cap is applied here: a
+    collector that truncated first would make ``evidence_files_truncated``
+    understate how many files its priority order actually emitted. Truncation
+    drops the tail (collectors emit strongest signals first) and is always
+    disclosed, mirroring ``concern_signals_dropped``.
+
+    A dimension absent from the mapping (for example a synthesized custom
+    dimension) gets no evidence keys at all: absence is the honest signal, and
+    an empty list would falsely claim the collector ran and found nothing.
+    Collector failures stamp an empty list plus a bounded error description
+    rather than crashing preparation.
+    """
+    ctx = _ensure_holistic_context(holistic_ctx)
+    for batch in batches:
+        if any(key in batch for key in _EVIDENCE_KEYS):
+            continue
+        dimensions = batch.get("dimensions")
+        if not isinstance(dimensions, list) or len(dimensions) != 1:
+            continue
+        dimension = dimensions[0]
+        if not isinstance(dimension, str):
+            continue
+        family = _DIMENSION_FILE_MAPPING.get(dimension)
+        if family is None:
+            continue
+        batch["evidence_collector"] = family
+        try:
+            collector = _FILE_COLLECTORS[family]
+            files = collector(ctx, max_files=None)
+        except Exception as exc:  # noqa: BLE001 - prepare must not crash on evidence
+            batch["evidence_files"] = []
+            message = f"{type(exc).__name__}: {exc}"
+            batch["evidence_collector_error"] = message[:_EVIDENCE_ERROR_MAX_CHARS]
+            continue
+        if len(files) > cap:
+            batch["evidence_files"] = files[:cap]
+            batch["evidence_files_truncated"] = len(files) - cap
+        else:
+            batch["evidence_files"] = files
+
+
 def batch_concerns(
     concerns: list,
     *,
@@ -223,6 +286,8 @@ def batch_concerns(
 
 
 __all__ = [
+    "EVIDENCE_FILES_CAP",
+    "attach_evidence_manifest",
     "batch_concerns",
     "build_investigation_batches",
     "filter_batches_to_dimensions",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from amussis.app.commands.helpers.guardrails import triage_guardrail_messages
 from amussis.app.commands.helpers.lang import resolve_lang
@@ -520,6 +520,19 @@ def _build_and_render_queue_view(
                 ),
                 target_strict=target_strict,
             )
+        )
+    if (
+        explain_snapshot is not None
+        and view.collapse_plan_clusters
+        and effective_cluster
+    ):
+        focused_items = filter_cluster_focus(
+            list(explain_snapshot.execution_items),
+            plan_for_queue,
+            effective_cluster,
+        )
+        explain_snapshot = replace(
+            explain_snapshot, execution_items=tuple(focused_items)
         )
 
     inv = QueueViewInvocation(

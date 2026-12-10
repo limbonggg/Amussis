@@ -282,6 +282,19 @@ def _warn_if_running_installed_package_from_checkout() -> None:
     )
 
 
+def _wants_review_coverage_document(args: argparse.Namespace) -> bool:
+    """Whether this review invocation asked for the coverage JSON document.
+
+    ``--json`` is an alias for ``--format json``; both spellings are read
+    here so the funnel answers correctly however the namespace was built.
+    """
+    if not getattr(args, "coverage", False):
+        return False
+    return bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+
+
 def _wants_error_document(
     args: argparse.Namespace,
     *,
@@ -313,6 +326,15 @@ def _wants_error_document(
     the caller still gets exactly one document.  ``handler_started`` is the
     seam for those two; ``main`` sets it immediately before invoking the
     resolved handler.
+
+    ``review --coverage --format json`` is the one review mode that publishes
+    a machine document. Its scan gate writes that document in-command and
+    marks the exception; every other refusal of that mode -- a mode conflict
+    after dispatch, an untrusted target or state entry, a config load failure
+    -- is the funnel's, so stdout holds exactly one document instead of
+    staying empty. The other review modes keep their existing stdout
+    behavior (no funnel document), and ``document_emitted`` keeps the
+    self-emitted scan gate from receiving a second envelope.
     """
     if document_emitted:
         return False
@@ -325,6 +347,8 @@ def _wants_error_document(
         return not handler_started and bool(getattr(args, "json", False))
     if command == "next":
         return not handler_started and getattr(args, "format", "terminal") == "json"
+    if command == "review":
+        return _wants_review_coverage_document(args)
     return False
 
 

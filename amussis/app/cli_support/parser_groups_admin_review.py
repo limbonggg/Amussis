@@ -24,13 +24,25 @@ examples:
   amussis review --prepare
   amussis review --import issues.json --scan-after-import
   amussis review --validate-import issues.json
-  amussis review --merge --similarity 0.8""",
+  amussis review --merge --similarity 0.8
+  amussis review --coverage --format json""",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
     _add_core_options(p_review)
     _add_trust_options(p_review)
     _add_postprocessing_options(p_review)
+    p_review.add_argument(
+        "--format",
+        choices=["terminal", "json"],
+        default="terminal",
+        help="Output format (default: terminal)",
+    )
+    p_review.add_argument(
+        "--json",
+        action="store_true",
+        help="Alias for --format json",
+    )
 
 
 __all__ = ["_add_review_parser"]

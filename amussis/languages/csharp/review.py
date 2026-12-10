@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 
 HOLISTIC_REVIEW_DIMENSIONS: list[str] = [
     "cross_module_architecture",
@@ -74,7 +74,13 @@ def module_patterns(content: str) -> list[str]:
 
 
 def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
-    """Compute C# API-surface consistency context."""
+    """Compute C# API-surface consistency context.
+
+    ``file_contents`` keys are discovery keys -- already stated relative to
+    the project root -- so they are anchored with :func:`rel_to_project`,
+    never the CWD-anchored ``rel``: a prepare started from a project
+    subdirectory must still emit the canonical project-relative spelling.
+    """
     sync_async_mix: list[str] = []
     for filepath, content in file_contents.items():
         has_sync = bool(re.search(r"\bpublic\s+(?:\w+\s+)+\w+\s*\(", content))
@@ -82,7 +88,7 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
             re.search(r"\bpublic\s+async\s+Task(?:<[^>]+>)?\s+\w+\s*\(", content)
         )
         if has_sync and has_async:
-            sync_async_mix.append(rel(filepath))
+            sync_async_mix.append(rel_to_project(filepath))
     if not sync_async_mix:
         return {}
     return {"sync_async_mix": sync_async_mix[:20]}

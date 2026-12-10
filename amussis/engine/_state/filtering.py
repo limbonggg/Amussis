@@ -6,7 +6,8 @@ import fnmatch
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 __all__ = [
@@ -17,9 +18,12 @@ __all__ = [
     "matched_ignore_pattern",
     "IgnoreSet",
     "issue_suppression_fingerprint",
+    "merge_group_adjacency",
+    "merge_group_representative",
     "remove_ignored_issues",
 ]
 
+from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel
 from amussis.engine._state.schema import (
     Issue,
@@ -119,6 +123,91 @@ def issue_suppression_fingerprint(issue: Mapping[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
+
+def merge_group_adjacency(
+    work_items: Mapping[str, Any],
+    legacy_primary_of: Callable[[str], str | None] | None = None,
+) -> dict[str, set[str]]:
+    """Build the undirected merge edges from every row.
+
+    Attestations point duplicates at primaries and member lists point
+    primaries at members, so edges run in both directions; build this
+    once per pass because reopens only advance status and never touch
+    the edge sources, and legacy rows resolve through the fallback.
+    """
+    adjacency: dict[str, set[str]] = {}
+    for node_id, node in work_items.items():
+        if not isinstance(node, Mapping):
+            continue
+        links: list[str] = []
+        attestation = coerce_mapping(node.get("resolution_attestation"))
+        if attestation.get("kind") == "issue_merge":
+            target = str(attestation.get("merged_into") or "").strip()
+            if not target and legacy_primary_of is not None:
+                target = str(legacy_primary_of(node_id) or "").strip()
+            if target and target != node_id:
+                links.append(target)
+        detail = coerce_mapping(node.get("detail"))
+        merged_from = detail.get("merged_from")
+        if isinstance(merged_from, list):
+            for member_id in merged_from:
+                if not isinstance(member_id, str):
+                    continue
+                if member_id != node_id:
+                    links.append(member_id)
+        for neighbor_id in links:
+            adjacency.setdefault(node_id, set()).add(neighbor_id)
+            adjacency.setdefault(neighbor_id, set()).add(node_id)
+    return adjacency
+
+
+def merge_group_representative(
+    duplicate_id: str,
+    work_items: Mapping[str, Any],
+    legacy_primary_of: Callable[[str], str | None] | None = None,
+    adjacency: dict[str, set[str]] | None = None,
+) -> str:
+    """Return the open work item that still represents a merged duplicate.
+
+    A duplicate merged by ``review --merge`` stays closed only while some
+    member of its merge group is still an open, unsuppressed work item.
+    Membership is the connected component of undirected merge edges:
+    ``resolution_attestation.merged_into`` points a duplicate at its
+    primary, and a primary's ``detail.merged_from`` lists its members,
+    so edges run in both directions. Searching the whole group means a
+    refresh that replaces the primary's detail cannot dissolve it --
+    the duplicates' own attestations still connect them -- and a
+    sibling listed only under a closed intermediate primary is still
+    found. Legacy rows whose attestation has no ``merged_into`` resolve
+    through ``legacy_primary_of``. Callers that decide many rows in one
+    pass can build the adjacency once with ``merge_group_adjacency``
+    and pass it in. Return the first open, unsuppressed
+    item sorted by id -- ``""`` when nothing represents the concept
+    anymore, in which case the duplicate itself should reopen as the
+    group's stand-in. Targets missing from state and cycles are dead
+    ends; the search is deterministic for any state shape.
+    """
+    if adjacency is None:
+        adjacency = merge_group_adjacency(work_items, legacy_primary_of)
+    visited: set[str] = set()
+    frontier: deque[str] = deque([duplicate_id])
+    while frontier:
+        node_id = frontier.popleft()
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+        for neighbor_id in adjacency.get(node_id, ()):
+            if neighbor_id not in visited:
+                frontier.append(neighbor_id)
+    candidates: list[str] = []
+    for nid in visited:
+        node = work_items.get(nid)
+        if not isinstance(node, Mapping):
+            continue
+        if node.get("status") == "open" and not node.get("suppressed"):
+            candidates.append(nid)
+    candidates.sort()
+    return candidates[0] if candidates else ""
 
 def _metadata_fingerprints(
     pattern: str,

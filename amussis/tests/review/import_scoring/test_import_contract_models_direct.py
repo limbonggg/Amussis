@@ -61,10 +61,14 @@ def test_review_import_payload_is_raw_optional_envelope() -> None:
         "reviewed_files",
         "review_scope",
         "provenance",
+        "reviewed_packet",
         "dimension_notes",
         "dimension_judgment",
         "context_updates",
+        "dimension_coverage",
+        "runner_usage",
         "_assessment_policy",
+        "_coverage_warnings",
     }.issubset(optional)
 
 
@@ -75,9 +79,13 @@ def test_normalized_review_import_payload_requires_fully_populated_contract() ->
         "assessments",
         "reviewed_files",
         "review_scope",
+        "reviewed_packet",
         "provenance",
         "dimension_notes",
         "dimension_judgment",
         "context_updates",
+        "dimension_coverage",
+        "runner_usage",
         "_assessment_policy",
+        "_coverage_warnings",
     }

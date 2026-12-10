@@ -223,6 +223,78 @@ def _detail_dict(issue: Mapping[str, Any]) -> Mapping[str, Any]:
     detail = coerce_mapping(issue.get("detail"))
     return detail if isinstance(detail, Mapping) else {}
 
+SYNTHETIC_PREFIXES = ("triage::", "workflow::", "subjective::", "strategy::")
+
+
+def is_synthetic_id(issue_id: str) -> bool:
+    """Return True when a raw plan ID refers to synthetic queue work."""
+    return any(issue_id.startswith(prefix) for prefix in SYNTHETIC_PREFIXES)
+
+
+def is_defect_work_item(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) in {
+        MECHANICAL_DEFECT,
+        REVIEW_DEFECT,
+        REVIEW_CONCERN,
+    }
+
+
+def is_objective_work_item(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) == MECHANICAL_DEFECT
+
+
+def is_review_defect_work_item(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) == REVIEW_DEFECT
+
+
+def is_concern_finding(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) == REVIEW_CONCERN
+
+
+def is_imported_confirmed_concern(issue: Mapping[str, Any]) -> bool:
+    """True for a concern retained from a review import with a confirmed verdict.
+
+    Imported confirmed concerns persist as ``review_concern`` work items with
+    ``review_import`` origin. Scan-origin concern signals stay
+    ``review_concern`` kind but infer ``scan`` origin (no confirmed verdict),
+    so they are excluded here.
+    """
+    return (
+        normalized_work_item_kind(issue) == REVIEW_CONCERN
+        and normalized_work_item_origin(issue) == REVIEW_IMPORT_ORIGIN
+        and str(_detail_dict(issue).get("concern_verdict", "")).strip().lower()
+        == "confirmed"
+    )
+
+
+def is_review_work_item(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) in {REVIEW_DEFECT, REVIEW_CONCERN}
+
+
+def is_triage_finding(issue: Mapping[str, Any]) -> bool:
+    return is_defect_work_item(issue)
+
+
+def is_assessment_request(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_kind(issue) == ASSESSMENT_REQUEST
+
+
+def is_non_objective_issue(issue: Mapping[str, Any]) -> bool:
+    return not is_objective_work_item(issue)
+
+
+def counts_toward_objective_backlog(issue: Mapping[str, Any]) -> bool:
+    return is_objective_work_item(issue)
+
+
+def is_import_only_work_item(issue: Mapping[str, Any]) -> bool:
+    return normalized_work_item_origin(issue) == REVIEW_IMPORT_ORIGIN
+
+
+def is_scoring_excluded_detector(detector: object) -> bool:
+    detector_name = str(detector or "").strip()
+    return detector_name in SCORING_EXCLUDED_DETECTORS
+
 
 __all__ = [
     "ASSESSMENT_REQUEST",
@@ -233,15 +305,29 @@ __all__ = [
     "REVIEW_IMPORT_ORIGIN",
     "SCAN_ORIGIN",
     "SCORING_EXCLUDED_DETECTORS",
+    "SYNTHETIC_PREFIXES",
     "SYNTHETIC_TASK_ORIGIN",
     "WORK_ITEM_KINDS",
     "WORK_ITEM_ORIGINS",
     "WorkItem",
     "WorkItemKind",
     "WorkItemOrigin",
+    "counts_toward_objective_backlog",
     "ensure_work_item_semantics",
     "infer_work_item_kind",
     "infer_work_item_origin",
+    "is_assessment_request",
+    "is_concern_finding",
+    "is_defect_work_item",
+    "is_imported_confirmed_concern",
+    "is_import_only_work_item",
+    "is_non_objective_issue",
+    "is_objective_work_item",
+    "is_review_defect_work_item",
+    "is_review_work_item",
+    "is_scoring_excluded_detector",
+    "is_synthetic_id",
+    "is_triage_finding",
     "make_issue",
     "normalized_work_item_kind",
     "normalized_work_item_origin",

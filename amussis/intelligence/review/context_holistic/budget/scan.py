@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 
 from .analysis import _count_signature_params, _extract_type_names
 from .axes import _assemble_context, _compute_sub_axes
@@ -93,7 +93,7 @@ def _scan_file(
     content: str,
 ) -> None:
     """Scan a single file and accumulate results into *col*."""
-    rpath = rel(filepath)
+    rpath = rel_to_project(filepath)
     loc = len(content.splitlines())
     basename = Path(rpath).stem.lower()
     if basename in {"utils", "helpers", "util", "helper", "common", "misc"}:

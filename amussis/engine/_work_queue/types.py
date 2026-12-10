@@ -22,6 +22,10 @@ class PlanClusterRef(TypedDict, total=False):
     description: str | None
     total_items: int
     action_steps: list[ActionStep]
+    depends_on_clusters: list[str]
+    dependency_order: int
+    priority: int
+    execution_status: str
 
 
 class QueueItemBase(TypedDict):
@@ -61,6 +65,10 @@ class QueueItemCommon(QueueItemBase, total=False):
     action_type: str
     execution_policy: str
     execution_status: str
+    depends_on_clusters: list[str]
+    dependency_order: int
+    priority: int
+    dependency_warnings: list[str]
     explain: dict[str, Any]
 
     _plan_position: int | None
@@ -192,6 +200,11 @@ class SerializedQueueItem(TypedDict, total=False):
     members_sample_limit: int
     autofix_hint: str
     execution_policy: str
+    execution_status: str
+    depends_on_clusters: list[str]
+    dependency_order: int
+    priority: int
+    dependency_warnings: list[str]
     action_steps: list[ActionStep]
 
 

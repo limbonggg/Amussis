@@ -18,6 +18,8 @@ import pytest
 import amussis.app.commands.plan.override.plan_verbs as misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as resolve_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
+import amussis.app.commands.scan.plan_reconcile as reconcile_mod
+from amussis import state as state_mod
 from amussis.base.exception_sets import (
     CommandError,
     PlanGateBlockedError,
@@ -28,6 +30,7 @@ from amussis.engine._plan.constants import (
     WORKFLOW_SCORE_CHECKPOINT_ID,
 )
 from amussis.engine._plan.schema import empty_plan
+from amussis.engine.plan_state import load_plan, save_plan
 
 
 def _resolve_expecting_refusal(args: argparse.Namespace) -> None:
@@ -455,6 +458,74 @@ class TestScanGateCommand:
 
         out = capsys.readouterr().out
         assert "not applicable" in out
+
+
+class TestScanGateCycleBoundary:
+    """A manual waiver satisfies only the cycle in which it was recorded."""
+
+    def test_new_seed_requires_fresh_scan_or_note_and_keeps_audit_history(
+        self, set_project_root, monkeypatch, capsys
+    ):
+        monkeypatch.chdir(set_project_root)
+        state_file = set_project_root / ".amussis" / "state-python.json"
+        state = state_mod.empty_state()
+        state["last_scan"] = "2026-03-01T00:00:00+00:00"
+        state["scan_count"] = 5
+        state_mod.save_state(state, state_file)
+        save_plan(
+            _plan_with_workflow_item(
+                triage_complete=True,
+                scan_count_at_start=5,
+            )
+        )
+        first_note = (
+            "Cycle N skip is justified by manual validation of every current finding."
+        )
+
+        misc_mod.cmd_plan_scan_gate(
+            _scan_gate_args(skip=True, note=first_note, state=state_file)
+        )
+        assert load_plan()["scan_gate_skipped"] is True
+        misc_mod.cmd_plan_scan_gate(_scan_gate_args(state=state_file))
+        assert "SKIPPED" in capsys.readouterr().out
+
+        next_plan = load_plan()
+        next_plan["plan_start_scores"] = {"reset": True}
+        assert (
+            reconcile_mod._seed_plan_start_scores(
+                next_plan, state_mod.load_state(state_file)
+            )
+            is True
+        )
+        save_plan(next_plan)
+
+        _resolve_expecting_refusal(_args(state=state_file, lang="python", path="."))
+        assert "scan_gate_skipped" not in load_plan()
+
+        second_note = (
+            "Cycle N+1 skip follows another complete manual review without a rescan."
+        )
+        misc_mod.cmd_plan_scan_gate(
+            _scan_gate_args(skip=True, note=second_note, state=state_file)
+        )
+        misc_mod.cmd_plan_scan_gate(_scan_gate_args(state=state_file))
+        assert "SKIPPED" in capsys.readouterr().out
+
+        scanned_state = state_mod.load_state(state_file)
+        scanned_state["scan_count"] = 6
+        scanned_state["last_scan"] = "2026-03-02T00:00:00+00:00"
+        state_mod.save_state(scanned_state, state_file)
+        misc_mod.cmd_plan_scan_gate(_scan_gate_args(state=state_file))
+        assert "PASSED" in capsys.readouterr().out
+
+        execution_log = load_plan()["execution_log"]
+        skip_notes = [
+            entry["note"]
+            for entry in execution_log
+            if entry["action"] == "scan_gate_skip"
+        ]
+        assert skip_notes == [first_note, second_note]
+        assert any(entry["action"] == "scan_gate_blocked" for entry in execution_log)
 
 
 class TestBothGatesInteraction:

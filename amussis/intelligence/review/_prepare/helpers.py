@@ -7,6 +7,7 @@ from typing import Any
 HOLISTIC_WORKFLOW = [
     "Read .amussis/query.json for context, excerpts, and investigation batches",
     "For each batch: explore the codebase freely from this dimension's perspective; evaluate the batch's dimension (each batch covers exactly one dimension; batches are independent — parallelize)",
+    "Copy the blind packet SHA-256 printed by prepare into reviewed_packet.packet_sha256 in issues.json; without it expected coverage remains unknown",
     "Cross-reference issues with the sibling_behavior and convention data",
     "IMPORTANT: issues must be defects only — never positive observations. High scores capture quality; issues capture problems.",
     "Write ALL issues to issues.json — do NOT fix code before importing. Import creates tracked state entries that let amussis correlate fixes to issues.",
@@ -20,14 +21,23 @@ def append_full_sweep_batch(
     *,
     batches: list[dict[str, Any]],
     dims: list[str],
+    scoped_file_count: int | None = None,
 ) -> None:
-    """Append an optional cross-cutting full-codebase batch."""
+    """Append an optional cross-cutting full-codebase batch.
+
+    The sweep deliberately carries no file list: enumerable evidence belongs to
+    the per-dimension batches. When *scoped_file_count* is provided the sweep
+    declares its scope instead, so a reader can tell "review everything that
+    survived scope filtering" apart from an unstated default.
+    """
     if not dims:
         return
-    batches.append(
-        {
-            "name": "Full Codebase Sweep",
-            "dimensions": list(dims),
-            "why": "thorough default: evaluate cross-cutting quality across all production files",
-        }
-    )
+    batch: dict[str, Any] = {
+        "name": "Full Codebase Sweep",
+        "dimensions": list(dims),
+        "why": "thorough default: evaluate cross-cutting quality across all production files",
+    }
+    if scoped_file_count is not None:
+        batch["evidence_scope"] = "all_scoped_files"
+        batch["scoped_file_count"] = scoped_file_count
+    batches.append(batch)

@@ -8,8 +8,77 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Initial public release: a codebase health scanner that scores mechanical and
 subjective quality, then works through a persistent, prioritized fix queue.
 
+### Added
+
+- Review packets now carry a measurable evidence manifest: each batch for a
+  mapped scored dimension lists the canonical project-root-relative files
+  that dimension is expected to read (`evidence_files`, with
+  `evidence_files_truncated` when the per-batch cap dropped entries and
+  `evidence_collector_error` when collection failed), constrained to the
+  resolved project and review scope. Custom/unmapped dimensions have no
+  evidence keys; the full-sweep batch declares its scope and scoped file
+  count instead of listing files. Batch content is part of the blind packet,
+  so its bytes change — a review prepared before this
+  addition must be re-prepared before import.
+- Review imports accept three optional top-level keys: `reviewed_packet`
+  (`packet_sha256` identifying the exact blind packet reviewed),
+  `dimension_coverage` (per-dimension `files_read`, validated fail-closed
+  against the project root — absolute, `..`, and out-of-containment paths
+  refuse the import, and `--allow-partial` drops only the invalid entries
+  with stderr warnings) and `runner_usage` (display-only per-batch model,
+  token, and wall-time metadata; never scored). Valid `files_read` spellings
+  are canonicalized to the resolved file identity, so symlink aliases and
+  doubled separators measure as the single physical file they name. The
+  packet's frozen evidence instead keeps its prepare-time spelling —
+  resolution is used only to prove containment — so a path retargeted by a
+  later symlink cannot drag the expectation onto whatever the reviewer
+  happened to read. The
+  import records the packet's expected evidence count and list alongside
+  the self-report by treating the supplied SHA-256 as a content address
+  over the immutable blind packets retained under `.amussis/review_packets/`
+  — never the mutable `query.json` artifact — so a `status`, `next`, or
+  re-import between prepare and import cannot break the join, and a packet
+  a later prepare superseded still joins its own exact evidence. Absent
+  identity stays silently unknown; malformed or conflicting identity
+  (including two disagreeing valid-format values) and identities naming no
+  retained packet degrade to unknown expected evidence with a stderr
+  warning instead of a false join. When `AMUSSIS_REVIEW_ANCHOR_KEY` (32+
+  characters) was set at prepare time, a supplied `provenance.packet_hmac`
+  is recomputed over the exact retained packet bytes with the operator key
+  — never compared against a mutable recorded digest — and a mismatching
+  or unverifiable HMAC degrades to the same honest unknown.
+- `amussis review --coverage` inspects the persisted self-report read-only:
+  expected files, files read, overlap percentage, whether a real assessment
+  exists, and the last import per dimension; `--format json` emits the
+  machine envelope. Once project/language resolution succeeds, it exits `3`
+  before the first scan and `0` with an honest empty table when no review
+  has imported coverage yet. Coverage is self-reported by reviewers, not
+  proof of reading.
+- `next` JSON, plan-cluster summaries, and `next --explain` now explain
+  recorded `depends_on_clusters` relationships and `dependency_order` context,
+  alongside cluster priority and execution status. Cycle warnings cover every
+  member of a multi-cluster strongly connected component with one valid witness
+  cycle, which need not visit every member; direct-self and unknown-name
+  diagnostics retain their existing behavior, and shared acyclic dependencies
+  remain silent. This is informational only: it does not substantively change
+  ranking or blocking or introduce a scheduler, and it provides no
+  priority/queue-order, readiness, wave-count, parallel-safety, or
+  resolve-completion guarantee.
+
 ### Changed
 
+- Documentation-only clarification of the review-evidence trust model in
+  `reference/trust.md`, `docs/SKILL.md`, and `reference/cli.md`: a blind
+  packet's SHA-256 is a content address over bytes retained under
+  `.amussis/review_packets/` — a directory inside the scanned tree that a
+  local writer can plant or a repository can commit into a clone — so the
+  unkeyed coverage join binds those exact bytes but never proves the
+  operator prepared them, and stays self-reported display-only metadata
+  rather than evidence of reading, understanding, or assessment trust.
+  Packet authenticity requires the operator-held `AMUSSIS_REVIEW_ANCHOR_KEY`
+  plus a correct `provenance.packet_hmac` (or `reviewed_packet.packet_hmac`),
+  recomputed over the exact retained bytes; the HMAC stays optional. No
+  behavior, schema, or migration change.
 - Scorecard PNGs are now branded editorial health reports: an
   equal-weight Overall / Strict / Verified strict triptych with
   threshold bars (passing line 70 and excellent 90 marked inside the
@@ -77,6 +146,29 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - The plugin trust gate no longer hashes one copy of a file and executes
   another: the loader runs the same resolved path whose bytes were hashed,
   closing the check-then-exec window a concurrent write could exploit.
+- Merge-link semantics for review imports now hold across payload order
+  and repeated identical imports. A merged duplicate re-reported by a
+  payload is decided against the post-batch state, so a primary returning
+  later in the same payload no longer reopens its duplicate beside it;
+  merge chains are followed through intermediates that were themselves
+  merged, so successive merges keep the oldest duplicate merged into the
+  surviving terminal primary; group membership now resolves through the
+  whole connected merge group in both directions (duplicates' own
+  attestations plus member lists), and state-owned merge metadata
+  survives wholesale detail refreshes, so a refreshed primary's
+  replaced detail and multi-branch merges still keep one open row per
+  concept; and the stale-cleanup reconciliation
+  reopens exactly one reported duplicate per closed merge group — its
+  sibling resolves through the group's member list instead of
+  reopening, and no merge attestation is ever rewritten, so identical
+  re-imports and returning primaries keep one open row per merged
+  concept.
+- Holistic review imports now retain an exact `concern_verdict: "confirmed"`
+  and create open `concerns::...` work items with the intended concern file,
+  type, verdict, and stable identity instead of misrouting them to ordinary
+  `review::...` items. Ordinary reviews, dismissed or positive observations,
+  and per-file imports are unchanged; existing stored work items are not
+  rewritten by this fix.
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source
   file, before client or server directives, including before leading comments.
   Sources are read as explicit UTF-8 rather than through the host locale, so
@@ -137,6 +229,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
   Triage stage commands and mixed `plan resolve` batches save the plan more
   than once per invocation; only the first save now rotates the backup, so
   recovery no longer lands on an intermediate state.
+- `plan scan-gate --skip` now waives the gate only for the current plan cycle.
+  Starting a new cycle or refreshing its scan baseline clears the old waiver,
+  so gated resolution requires a fresh scan or a new note-backed skip. Earlier
+  skip and blocked-attempt notes remain in the execution log, and other
+  workflow markers are unchanged.
 - A disabled badge (`--no-badge`, `generate_scorecard: false`, or
   `AMUSSIS_NO_BADGE`) no longer errors on installs without Pillow when a
   badge path is also set: a cycle-8 regression gated the scorecard module

@@ -36,7 +36,7 @@ from amussis.engine._work_queue.plan_order import (
     collapse_clusters,
     filter_cluster_focus,
 )
-from amussis.engine._work_queue.policy import explain_queue
+from amussis.engine._work_queue.policy import cluster_dependency_warnings, explain_queue
 from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
@@ -80,6 +80,7 @@ __all__ = [
     "build_work_queue_with_visibility",
     "cluster_exists",
     "collapse_clusters",
+    "cluster_dependency_warnings",
     "explain_queue",
     "filter_cluster_focus",
     "fixer_matches_issue",

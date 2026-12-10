@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.base.discovery.file_paths import rel, resolve_path
+from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.base.discovery.source import (
     disable_file_cache,
     enable_file_cache,
@@ -55,7 +55,7 @@ def dep_graph_lookup(
     entry = graph.get(resolved)
     if entry is not None:
         return entry
-    rpath = rel(filepath)
+    rpath = rel_to_project(filepath)
     entry = graph.get(rpath)
     if entry is not None:
         return entry
@@ -99,7 +99,7 @@ def build_review_context(
             ReviewContextBuildServices(
                 read_file_text=read_file_text,
                 abs_path=resolve_path,
-                rel_path=rel,
+                rel_path=rel_to_project,
                 importer_count=importer_count,
                 default_review_module_patterns=default_review_module_patterns,
                 gather_ai_debt_signals=gather_ai_debt_signals,

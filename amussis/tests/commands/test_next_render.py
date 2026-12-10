@@ -325,6 +325,33 @@ def test_render_cluster_item_output(monkeypatch, capsys) -> None:
         assert command in commands
 
 
+def test_render_cluster_dependency_order_is_informational(monkeypatch, capsys) -> None:
+    """Recorded dependency order does not advise blocking or a new schedule."""
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    item = _cluster_item(dependency_order=2)
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+
+    assert "Dependency order: 2 (informational; queue order unchanged)" in out
+    assert "complete before other clusters" not in out
+
+
+def test_render_cluster_dependency_order_rejects_bool_and_float(monkeypatch, capsys) -> None:
+    """A bool/float dependency_order is not an int order and must not render."""
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    for malformed in (True, 1.5):
+        item = _cluster_item(dependency_order=malformed)
+        render_mod.render_terminal_items(
+            [item], {}, {}, group="item", explain=False,
+        )
+        out = capsys.readouterr().out
+        assert "Dependency order:" not in out
+
+
 def test_render_optional_cluster_shows_skip(monkeypatch, capsys) -> None:
     """Optional clusters show a Skip command."""
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)

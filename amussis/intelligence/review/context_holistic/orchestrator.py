@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 
 from amussis.base.discovery.source import (
 
@@ -17,6 +17,7 @@ from amussis.base.discovery.source import (
 
 )
 from amussis.intelligence.review._context.models import HolisticContext
+from amussis.intelligence.review.prepare_holistic_scope import canonical_project_path
 from amussis.intelligence.review._context.structure import (
     compute_structure_context,
 )
@@ -70,21 +71,21 @@ def build_holistic_context_model(
     if not already_cached:
         enable_file_cache()
     try:
-        return _build_holistic_context_inner(path, selected_files, lang, state)
+        return _build_holistic_context_inner(selected_files, lang, state)
     finally:
         if not already_cached:
             disable_file_cache()
 
 
 def _build_holistic_context_inner(
-    path: Path, files: list[str], lang: LangRuntimeContract, state: StateModel
+    files: list[str], lang: LangRuntimeContract, state: StateModel
 ) -> HolisticContext:
     """Inner holistic context builder (runs with file cache enabled)."""
     file_contents = _read_file_contents(files)
     allowed_rel_files = {
-        rel(filepath)
+        canonical
         for filepath in files
-        if isinstance(filepath, str) and filepath
+        if (canonical := canonical_project_path(filepath)) is not None
     }
 
     context = HolisticContext(
@@ -92,7 +93,7 @@ def _build_holistic_context_inner(
         coupling=_coupling_context(file_contents),
         conventions={
             "naming_by_directory": _naming_conventions_context(file_contents),
-            "sibling_behavior": _sibling_behavior_context(file_contents, base_path=path),
+            "sibling_behavior": _sibling_behavior_context(file_contents),
         },
         errors={
             "strategy_by_directory": _error_strategy_context(file_contents),
@@ -109,16 +110,16 @@ def _build_holistic_context_inner(
         structure=compute_structure_context(file_contents, lang),
     )
 
-    auth_ctx = gather_auth_context(file_contents, rel_fn=rel)
+    auth_ctx = gather_auth_context(file_contents, rel_fn=rel_to_project)
     if auth_ctx:
         context.authorization = auth_ctx
 
-    ai_debt = gather_ai_debt_signals(file_contents, rel_fn=rel)
+    ai_debt = gather_ai_debt_signals(file_contents, rel_fn=rel_to_project)
     if ai_debt.get("file_signals"):
         context.ai_debt_signals = ai_debt
 
     migration = gather_migration_signals(
-        file_contents, cast(MigrationLangConfig, lang), rel_fn=rel
+        file_contents, cast(MigrationLangConfig, lang), rel_fn=rel_to_project
     )
     if migration:
         context.migration_signals = migration

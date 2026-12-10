@@ -12,6 +12,8 @@ from copy import deepcopy
 from typing import Any
 
 _BLIND_PACKET_DROP_KEYS = {
+    "blind_packet_sha256",
+    "blind_packet_hmac",
     "narrative",
     "next_command",
     "score_snapshot",

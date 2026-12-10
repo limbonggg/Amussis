@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.discovery.file_paths import (
-
-    rel,
-
-    resolve_path,
-
-)
-from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.intelligence.review._context.patterns import (
     ERROR_PATTERNS as _ERROR_PATTERNS,
@@ -32,8 +24,6 @@ from amussis.intelligence.review.context import file_excerpt, importer_count
 if TYPE_CHECKING:
     from amussis.languages._framework.base.types import LangRuntimeContract
 
-logger = logging.getLogger(__name__)
-
 
 def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str]) -> dict[str, Any]:
     arch: dict[str, Any] = {}
@@ -44,7 +34,7 @@ def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str
     for filepath, entry in lang.dep_graph.items():
         entry_importer_count = importer_count(entry)
         if entry_importer_count > 0:
-            importer_counts[rel(filepath)] = entry_importer_count
+            importer_counts[rel_to_project(filepath)] = entry_importer_count
     top_imported = sorted(importer_counts.items(), key=lambda item: -item[1])[:10]
     arch["god_modules"] = [
         {"file": filepath, "importers": count, "excerpt": file_excerpt(filepath) or ""}
@@ -71,7 +61,7 @@ def coupling_context(file_contents: dict[str, str]) -> dict[str, Any]:
             ):
                 module_level_io.append(
                     {
-                        "file": rel(filepath),
+                        "file": rel_to_project(filepath),
                         "line": idx + 1,
                         "code": stripped[:100],
                     }
@@ -81,13 +71,20 @@ def coupling_context(file_contents: dict[str, str]) -> dict[str, Any]:
     return coupling
 
 
+def _canonical_directory(filepath: str) -> str | None:
+    """Return the file's project-relative parent directory with a trailing slash."""
+    parent = PurePosixPath(rel_to_project(filepath)).parent
+    if parent.as_posix() == ".":
+        return None
+    return f"{parent.as_posix()}/"
+
+
 def naming_conventions_context(file_contents: dict[str, str]) -> dict[str, Any]:
     dir_styles: dict[str, Counter] = {}
     for filepath, content in file_contents.items():
-        parts = Path(filepath).parts
-        if len(parts) < 2:
+        dir_name = _canonical_directory(filepath)
+        if dir_name is None:
             continue
-        dir_name = parts[-2] + "/"
         counter = dir_styles.setdefault(dir_name, Counter())
         for name in _FUNC_NAME_RE.findall(content):
             if "_" in name and name.islower():
@@ -103,54 +100,17 @@ def naming_conventions_context(file_contents: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def sibling_behavior_context(
-    file_contents: dict[str, str],
-    *,
-    base_path: Path | str | None = None,
-) -> dict[str, Any]:
-    root = Path(base_path).resolve() if base_path is not None else None
+def sibling_behavior_context(file_contents: dict[str, str]) -> dict[str, Any]:
     boilerplate_names = frozenset({"__init__.py", "conftest.py", "setup.py", "__main__.py"})
-
-    def _bucket_for(filepath: str) -> str | None:
-        if Path(filepath).name in boilerplate_names:
-            return None
-        target = Path(filepath).resolve()
-        if root is not None:
-            try:
-                parts = target.relative_to(root).parts
-                if len(parts) >= 2:
-                    return "/".join(parts[:-1]) + "/"
-                return None
-            except ValueError as exc:
-                log_best_effort_failure(
-                    logger,
-                    f"bucket path {filepath} relative to root {root}",
-                    exc,
-                )
-        parts = Path(filepath).parts
-        if len(parts) < 2:
-            return None
-        return f"{parts[-2]}/"
-
-    def _display_path(filepath: str) -> str:
-        target = Path(filepath).resolve()
-        if root is not None:
-            try:
-                return target.relative_to(root).as_posix()
-            except ValueError as exc:
-                log_best_effort_failure(
-                    logger,
-                    f"display path {filepath} relative to root {root}",
-                    exc,
-                )
-        return rel(filepath)
-
     dir_imports: dict[str, dict[str, set[str]]] = {}
     for filepath, content in file_contents.items():
-        dir_name = _bucket_for(filepath)
-        if dir_name is None:
+        file_rel = rel_to_project(filepath)
+        canonical = PurePosixPath(file_rel)
+        if canonical.name in boilerplate_names:
             continue
-        file_rel = _display_path(filepath)
+        if canonical.parent.as_posix() == ".":
+            continue
+        dir_name = f"{canonical.parent.as_posix()}/"
         dir_imports.setdefault(dir_name, {})[file_rel] = _extract_imported_names(content)
 
     sibling_behavior: dict[str, Any] = {}
@@ -186,10 +146,9 @@ def sibling_behavior_context(
 def error_strategy_context(file_contents: dict[str, str]) -> dict[str, Any]:
     dir_errors: dict[str, Counter] = {}
     for filepath, content in file_contents.items():
-        parts = Path(filepath).parts
-        if len(parts) < 2:
+        dir_name = _canonical_directory(filepath)
+        if dir_name is None:
             continue
-        dir_name = parts[-2] + "/"
         counter = dir_errors.setdefault(dir_name, Counter())
         for pattern_name, pattern in _ERROR_PATTERNS.items():
             matches = pattern.findall(content)
@@ -205,7 +164,7 @@ def error_strategy_context(file_contents: dict[str, str]) -> dict[str, Any]:
 def in_allowed_files(filepath: str, allowed_files: set[str] | None) -> bool:
     if allowed_files is None:
         return True
-    return filepath in allowed_files
+    return rel_to_project(filepath) in allowed_files
 
 
 def dependencies_context(
@@ -244,7 +203,7 @@ def testing_context(
         return testing
 
     tc_issues = {
-        issue["file"]
+        rel_to_project(issue["file"])
         for issue in (work_items_of(state) or coerce_mapping(state.get("issues"))).values()
         if issue.get("detector") == "test_coverage"
         and issue.get("status") == "open"
@@ -261,9 +220,13 @@ def testing_context(
             critical_untested.append(
                 {"file": filepath, "importers": entry_importer_count}
             )
+    # ``tc_issues`` is a set: its iteration order changes with the process hash
+    # seed, so the sort must decide every tie on its own or the ten-file cutoff
+    # keeps different files in different processes.  The path is already the
+    # canonical project-relative spelling, which makes the tiebreak total.
     testing["critical_untested"] = sorted(
         critical_untested,
-        key=lambda item: -item["importers"],
+        key=lambda item: (-item["importers"], item["file"]),
     )[:10]
     return testing
 

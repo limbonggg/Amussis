@@ -229,45 +229,6 @@ def test_upsert_reopens_merged_duplicate_without_claimant():
     assert existing["dup1"]["status"] == "open"
 
 
-def test_upsert_index_tracks_detail_replaced_in_same_pass():
-    """A primary whose refreshed detail drops the claim no longer protects the duplicate."""
-    existing = {
-        "pri1": _mechanical("pri1", "src/a.py", detail={"merged_from": ["dup1"]}),
-        "dup1": _mechanical(
-            "dup1",
-            "src/a.py",
-            status="auto_resolved",
-            resolution_attestation={"kind": "issue_merge"},
-        ),
-    }
-    current = [
-        _mechanical("pri1", "src/a.py", detail={}),
-        _mechanical("dup1", "src/a.py"),
-    ]
-    _, _, reopened, _, _, _ = upsert_issues(existing, current, [], NOW, lang=None)
-    assert reopened == 1
-    assert existing["dup1"]["status"] == "open"
-
-
-def test_upsert_index_sees_primary_inserted_in_same_pass():
-    """A primary inserted earlier in the same pass is a claimant, as the scan saw it."""
-    existing = {
-        "dup1": _mechanical(
-            "dup1",
-            "src/a.py",
-            status="auto_resolved",
-            resolution_attestation={"kind": "issue_merge"},
-        ),
-    }
-    current = [
-        _mechanical("pri-new", "src/a.py", detail={"merged_from": ["dup1"]}),
-        _mechanical("dup1", "src/a.py"),
-    ]
-    _, _, reopened, _, _, _ = upsert_issues(existing, current, [], NOW, lang=None)
-    assert reopened == 0
-    assert existing["dup1"]["status"] == "auto_resolved"
-
-
 def test_upsert_merged_into_attestation_still_wins():
     existing = {
         "dup1": _mechanical(

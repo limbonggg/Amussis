@@ -104,6 +104,30 @@ def test_issue_semantics_normalize_legacy_detector_rows():
     assert mechanical_issue["origin"] == issue_semantics_mod.SCAN_ORIGIN
 
 
+def test_is_imported_confirmed_concern_scopes_by_verdict_and_origin():
+    confirmed = {
+        "id": "concerns::src/a.py::concern::naming_quality::x",
+        "detector": "concerns",
+        "detail": {"concern_verdict": "confirmed"},
+    }
+    scan_signal = {
+        "id": "concerns::src/b.py::dup",
+        "detector": "concerns",
+        "detail": {},
+    }
+    dismissed = {
+        "id": "concerns::src/c.py::concern::naming_quality::y",
+        "detector": "concerns",
+        "detail": {"concern_verdict": "dismissed"},
+    }
+    for row in (confirmed, scan_signal, dismissed):
+        issue_semantics_mod.ensure_work_item_semantics(row)
+
+    assert issue_semantics_mod.is_imported_confirmed_concern(confirmed) is True
+    assert issue_semantics_mod.is_imported_confirmed_concern(scan_signal) is False
+    assert issue_semantics_mod.is_imported_confirmed_concern(dismissed) is False
+
+
 def test_validate_state_invariants_rejects_invalid_issue_semantics():
     state = schema_mod.empty_state()
     state["work_items"] = {

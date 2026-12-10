@@ -18,7 +18,10 @@ from amussis.base.text_utils import is_numeric
 from amussis.base.rounding import display_score
 from amussis.engine._state import recompute_stats
 from amussis.engine._state.filtering import _matches_pattern
-from amussis.engine._state.issue_semantics import is_review_defect_work_item
+from amussis.engine._state.issue_semantics import (
+    is_imported_confirmed_concern,
+    is_review_defect_work_item,
+)
 from amussis.engine._state.schema import (
     StateModel,
     SubjectiveAssessment,
@@ -67,7 +70,7 @@ def _mark_stale_assessments_on_review_resolve(
 
     touched_dimensions: set[str] = set()
     for issue in resolved_issues:
-        if not is_review_defect_work_item(issue):
+        if not is_review_defect_work_item(issue) and not is_imported_confirmed_concern(issue):
             continue
         dimension = str(coerce_mapping(issue.get("detail")).get("dimension", "")).strip()
         if dimension:

@@ -387,6 +387,8 @@ def _repair_optional_collections(
         "concern_dismissals",
         "scan_completeness",
         "zone_distribution",
+        "dimension_coverage",
+        "runner_usage",
     ):
         if optional_mapping_key in state and not isinstance(
             state[optional_mapping_key], dict
@@ -407,6 +409,72 @@ def _repair_optional_collections(
                 state.get("attestation_log")
             )
         state["attestation_log"] = []
+
+
+def _coverage_entry_is_valid(entry: object) -> bool:
+    """True when a persisted coverage entry matches the declared shape."""
+    if not isinstance(entry, dict):
+        return False
+    files_read = entry.get("files_read")
+    if not isinstance(files_read, list) or any(
+        not isinstance(path, str) for path in files_read
+    ):
+        return False
+    if "expected_evidence_files" in entry:
+        expected_evidence_files = entry["expected_evidence_files"]
+        if not isinstance(expected_evidence_files, list) or any(
+            not isinstance(path, str) for path in expected_evidence_files
+        ):
+            return False
+    files_expected = entry.get("files_expected")
+    if files_expected is None:
+        return True
+    return (
+        isinstance(files_expected, int)
+        and not isinstance(files_expected, bool)
+        and files_expected >= 0
+    )
+
+
+def _repair_dimension_coverage(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Drop coverage entries whose persisted shape no reader can trust.
+
+    ``files_read``, ``expected_evidence_files`` and ``files_expected`` are the
+    fields every coverage surface reads; a wrong shape there is not coercible
+    without inventing a measurement, so the entry is dropped and reported.
+    Absent optional fields are left alone (older entries may predate the
+    expected list).
+    """
+    coverage = state.get("dimension_coverage")
+    if not isinstance(coverage, dict):
+        return
+    for dimension in list(coverage):
+        entry = coverage[dimension]
+        if _coverage_entry_is_valid(entry):
+            continue
+        coverage.pop(dimension, None)
+        if report is not None:
+            report.replaced[f"dimension_coverage.{dimension}"] = discarded_shape(
+                entry
+            )
+
+
+def _repair_runner_usage(
+    state: StateModel | dict[str, Any], report: RepairReport | None
+) -> None:
+    """Drop runner-usage entries that are not objects."""
+    usage = state.get("runner_usage")
+    if not isinstance(usage, dict):
+        return
+    for batch_key in list(usage):
+        entry = usage[batch_key]
+        if isinstance(entry, dict):
+            continue
+        usage.pop(batch_key, None)
+        if report is not None:
+            report.replaced[f"runner_usage.{batch_key}"] = discarded_shape(entry)
 
 
 _CODEBASE_METRIC_COUNT_FIELDS = ("total_files", "total_loc", "total_directories")
@@ -679,6 +747,8 @@ def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, 
     _seed_state_defaults_and_version(view)
     _repair_declared_containers(view, report)
     _repair_optional_collections(view, report)
+    _repair_dimension_coverage(view, report)
+    _repair_runner_usage(view, report)
     _normalize_codebase_metrics(view, report)
     _normalize_ignore_integrity(view, report)
     _normalize_scan_metadata(view)

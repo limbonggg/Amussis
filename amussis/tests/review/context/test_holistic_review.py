@@ -467,7 +467,7 @@ class TestPrepareHolisticReview:
         assert "judgment_finding_counts" not in batch
 
     def test_prepare_holistic_review_applies_max_files_to_concern_batch(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, set_project_root
     ):
         tracked_files = [
             _make_file(str(tmp_path), f"src/file_{idx}.ts", lines=30)
@@ -560,7 +560,7 @@ class TestPrepareHolisticReview:
         assert len(concern_batches) == 0
 
     def test_prepare_holistic_review_filters_out_of_scope_batch_files(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, set_project_root
     ):
         in_scope_file = _make_file(str(tmp_path), "source/worker.py", lines=30)
         _make_file(str(tmp_path), "Wan2GP/wgp.py", lines=30)
@@ -1186,7 +1186,7 @@ class TestExtractImportedNames:
 
 
 class TestSiblingBehavior:
-    def test_detects_outlier(self, tmp_path):
+    def test_detects_outlier(self, tmp_path, set_project_root):
         """A file missing an import shared by >60% of siblings is flagged."""
         for i in range(3):
             _make_file(
@@ -1214,7 +1214,7 @@ class TestSiblingBehavior:
         shared = sibling["commands/"]["shared_patterns"]
         assert "compute_narrative" in shared
 
-    def test_no_outlier_when_all_share(self, tmp_path):
+    def test_no_outlier_when_all_share(self, tmp_path, set_project_root):
         """No outliers when all files import the same things."""
         for i in range(4):
             _make_file(
@@ -1232,7 +1232,7 @@ class TestSiblingBehavior:
         if "lib/" in sibling:
             assert len(sibling["lib/"]["outliers"]) == 0
 
-    def test_too_few_siblings_skipped(self, tmp_path):
+    def test_too_few_siblings_skipped(self, tmp_path, set_project_root):
         """Directories with <3 files are skipped."""
         _make_file(str(tmp_path), "tiny/a.py", content="import sys\n")
         _make_file(str(tmp_path), "tiny/b.py", content="import os\n")

@@ -539,3 +539,45 @@ def test_guard_blocks_detector_pattern_that_matches_a_nonfront_item(
 
     assert blocked is True
     assert "complexity::src/c.py::y" in capsys.readouterr().out
+
+
+def test_dependency_explanation_does_not_relax_later_resolve_guard(
+    tmp_path, monkeypatch, capsys
+):
+    """A visible predecessor remains informational, not resolve permission."""
+    from amussis.engine._work_queue.context import queue_context
+    from amussis.engine._work_queue.policy import explain_queue
+
+    state = _state_with_issues("a", "b", "c", "d")
+    clusters = {
+        "predecessor": {
+            "name": "predecessor",
+            "issue_ids": ["a", "b"],
+            "priority": 1,
+            "execution_status": "active",
+        },
+        "dependent": {
+            "name": "dependent",
+            "issue_ids": ["c", "d"],
+            "depends_on_clusters": ["predecessor"],
+            "dependency_order": 2,
+            "priority": 1,
+            "execution_status": "active",
+        },
+    }
+    plan = empty_plan()
+    plan["queue_order"] = ["a", "b", "c", "d"]
+    plan["clusters"] = clusters
+    save_plan(plan, tmp_path / "plan.json")
+
+    import amussis.engine._plan.persistence as persist_mod
+
+    monkeypatch.setattr(persist_mod, "PLAN_FILE", tmp_path / "plan.json")
+    snapshot = queue_context(state, plan=plan, config={}).snapshot
+    explanation = explain_queue(snapshot, plan)
+    assert "dependent: depends on predecessor" in explanation
+    assert "queue order and resolve eligibility are unchanged" in explanation
+
+    assert _check_queue_order_guard(state, ["a"], "fixed") is False
+    assert _check_queue_order_guard(state, ["c"], "fixed") is True
+    assert "Queue order violation" in capsys.readouterr().out

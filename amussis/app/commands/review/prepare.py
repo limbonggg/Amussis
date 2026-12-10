@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -102,18 +103,21 @@ def do_prepare(
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
     _write_blind_packet_snapshot(data, blind_path=blind_path, stamp=stamp)
+    blind_bytes = blind_path.read_bytes()
+    data["blind_packet_sha256"] = hashlib.sha256(blind_bytes).hexdigest()
     key = review_anchor_key()
     if key is None:
         print(
             colorize(
                 f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
-                "characters; the blind packet has no HMAC anchor and its "
-                "provenance will be refused at import.",
+                "characters; the blind packet has no HMAC anchor, so a supplied "
+                "packet HMAC cannot be verified at import and coverage "
+                "expectations record as unknown.",
                 "yellow",
             )
         )
     else:
-        digest = packet_hmac_hex(blind_path.read_bytes(), key)
+        digest = packet_hmac_hex(blind_bytes, key)
         safe_write_text(blind_path.with_suffix(".hmac"), digest + "\n")
         data["blind_packet_hmac"] = digest
     data["blind_packet_path"] = str(blind_path)
@@ -271,14 +275,25 @@ def _print_prepare_summary(
             "dim",
         )
     )
+    packet_sha = data.get("blind_packet_sha256")
+    if isinstance(packet_sha, str) and packet_sha:
+        print(colorize(f"  Blind packet SHA-256: {packet_sha}", "bold"))
+        print(
+            colorize(
+                "  Copy that hex into reviewed_packet.packet_sha256 in issues.json "
+                "so coverage joins to this exact packet; without it coverage "
+                "expectations are honestly unknown.",
+                "dim",
+            )
+        )
     hmac_digest = data.get("blind_packet_hmac")
     if hmac_digest:
         print(colorize(f"  Blind packet HMAC: {hmac_digest}", "bold"))
         print(
             colorize(
                 "  Copy that hex into provenance.packet_hmac in issues.json; "
-                "the importer verifies it against the packet bytes (it never "
-                "reads the .hmac file).",
+                "the importer recomputes the HMAC over the exact retained "
+                "packet bytes with the operator key (it never reads the .hmac file).",
                 "dim",
             )
         )

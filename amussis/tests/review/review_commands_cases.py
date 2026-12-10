@@ -32,7 +32,7 @@ from amussis.tests.review.shared_review_fixtures import (
 
 class TestCmdReviewPrepare:
     def test_do_prepare_writes_query_json(
-        self, mock_lang_with_zones, empty_state, tmp_path
+        self, mock_lang_with_zones, empty_state, tmp_path, set_project_root
     ):
         src = tmp_path / "src"
         src.mkdir()
@@ -98,7 +98,7 @@ class TestCmdReviewPrepare:
         assert len(empty_state["work_items"]) == 1
         assert state_file.exists()
 
-    def test_do_prepare_prints_narrative_reminders(self, mock_lang_with_zones, empty_state, tmp_path, capsys):
+    def test_do_prepare_prints_narrative_reminders(self, mock_lang_with_zones, empty_state, tmp_path, capsys, set_project_root):
         from unittest.mock import MagicMock, patch
 
         from amussis.app.commands.review.prepare import do_prepare as _do_prepare

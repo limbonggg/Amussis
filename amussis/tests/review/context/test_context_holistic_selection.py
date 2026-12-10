@@ -55,7 +55,7 @@ def test_select_holistic_files_skips_excluded_zones(tmp_path):
     assert selected == ["prod.py", "script.py"]
 
 
-def test_sibling_behavior_context_reports_shared_pattern_outlier(tmp_path):
+def test_sibling_behavior_context_reports_shared_pattern_outlier(tmp_path, set_project_root):
     svc_dir = tmp_path / "service"
     files = {
         str(svc_dir / "alpha.py"): "import shared_one\nimport shared_two\n",
@@ -63,7 +63,7 @@ def test_sibling_behavior_context_reports_shared_pattern_outlier(tmp_path):
         str(svc_dir / "gamma.py"): "import shared_two\n",
     }
 
-    context = selection_mod._sibling_behavior_context(files, base_path=tmp_path)
+    context = selection_mod._sibling_behavior_context(files)
 
     svc = context["service/"]
     assert "shared_one" in svc["shared_patterns"]
@@ -73,7 +73,7 @@ def test_sibling_behavior_context_reports_shared_pattern_outlier(tmp_path):
     assert "shared_one" in svc["outliers"][0]["missing"]
 
 
-def test_testing_context_includes_high_importer_untested_file(tmp_path):
+def test_testing_context_includes_high_importer_untested_file(tmp_path, set_project_root):
     target = tmp_path / "pkg" / "module.py"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("def run():\n    return 1\n")
@@ -99,7 +99,7 @@ def test_testing_context_includes_high_importer_untested_file(tmp_path):
     context = selection_mod._testing_context(lang, state, file_contents)
 
     assert context["total_files"] == 1
-    assert context["critical_untested"] == [{"file": str(target), "importers": 3}]
+    assert context["critical_untested"] == [{"file": "pkg/module.py", "importers": 3}]
 
 
 def test_coupling_context_detects_module_level_io(tmp_path):
@@ -149,7 +149,7 @@ def test_coupling_context_limits_to_first_50_lines(tmp_path):
     assert context == {}
 
 
-def test_naming_conventions_detects_snake_case_and_camel_case(tmp_path):
+def test_naming_conventions_detects_snake_case_and_camel_case(tmp_path, set_project_root):
     d = tmp_path / "pkg"
     d.mkdir()
     files = {
@@ -164,7 +164,7 @@ def test_naming_conventions_detects_snake_case_and_camel_case(tmp_path):
     assert "camelCase" in context["pkg/"]
 
 
-def test_naming_conventions_skips_dirs_with_few_functions(tmp_path):
+def test_naming_conventions_skips_dirs_with_few_functions(tmp_path, set_project_root):
     """Directories with fewer than 3 total functions are excluded."""
     d = tmp_path / "tiny"
     d.mkdir()
@@ -178,7 +178,7 @@ def test_naming_conventions_skips_dirs_with_few_functions(tmp_path):
     assert "tiny/" not in context
 
 
-def test_naming_conventions_detects_pascal_case(tmp_path):
+def test_naming_conventions_detects_pascal_case(tmp_path, set_project_root):
     """_naming_conventions_context uses FUNC_NAME_RE which matches function names.
     PascalCase function names (e.g. React components) are detected."""
     d = tmp_path / "components"
@@ -193,7 +193,7 @@ def test_naming_conventions_detects_pascal_case(tmp_path):
     assert "PascalCase" in context["components/"]
 
 
-def test_error_strategy_detects_try_catch_and_throws(tmp_path):
+def test_error_strategy_detects_try_catch_and_throws(tmp_path, set_project_root):
     d = tmp_path / "handlers"
     d.mkdir()
     content = (
@@ -212,7 +212,7 @@ def test_error_strategy_detects_try_catch_and_throws(tmp_path):
     assert "throws" in context["handlers/"]
 
 
-def test_error_strategy_skips_dirs_below_threshold(tmp_path):
+def test_error_strategy_skips_dirs_below_threshold(tmp_path, set_project_root):
     """Directories with < 2 total error pattern matches are excluded."""
     d = tmp_path / "clean"
     d.mkdir()
@@ -292,7 +292,7 @@ def test_api_surface_context_returns_empty_when_hook_returns_non_dict():
     assert result == {}
 
 
-def test_sibling_behavior_context_empty_when_no_shared_patterns(tmp_path):
+def test_sibling_behavior_context_empty_when_no_shared_patterns(tmp_path, set_project_root):
     """When no import is shared by 60%+ of files, no outliers reported."""
     d = tmp_path / "pkg"
     d.mkdir()
@@ -302,12 +302,12 @@ def test_sibling_behavior_context_empty_when_no_shared_patterns(tmp_path):
         str(d / "c.py"): "import gamma\n",
     }
 
-    context = selection_mod._sibling_behavior_context(files, base_path=tmp_path)
+    context = selection_mod._sibling_behavior_context(files)
 
     assert context == {}
 
 
-def test_sibling_behavior_context_no_outliers_when_all_share_everything(tmp_path):
+def test_sibling_behavior_context_no_outliers_when_all_share_everything(tmp_path, set_project_root):
     """When all files import the same names, no outliers exist -> dir excluded."""
     d = tmp_path / "pkg"
     d.mkdir()
@@ -318,12 +318,12 @@ def test_sibling_behavior_context_no_outliers_when_all_share_everything(tmp_path
         str(d / "c.py"): common,
     }
 
-    context = selection_mod._sibling_behavior_context(files, base_path=tmp_path)
+    context = selection_mod._sibling_behavior_context(files)
 
     assert context == {}
 
 
-def test_sibling_behavior_context_skips_dirs_with_fewer_than_3_files(tmp_path):
+def test_sibling_behavior_context_skips_dirs_with_fewer_than_3_files(tmp_path, set_project_root):
     d = tmp_path / "tiny"
     d.mkdir()
     files = {
@@ -331,7 +331,7 @@ def test_sibling_behavior_context_skips_dirs_with_fewer_than_3_files(tmp_path):
         str(d / "b.py"): "import y\n",
     }
 
-    context = selection_mod._sibling_behavior_context(files, base_path=tmp_path)
+    context = selection_mod._sibling_behavior_context(files)
 
     assert context == {}
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_optional_str
+from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import format_name_list, safe_display
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import (
@@ -31,6 +32,10 @@ from amussis.intelligence.review.importing.contracts_types import (
 from amussis.intelligence.review.importing.contracts_validation import (
     validate_review_issue_payload,
 )
+from amussis.intelligence.review.importing.coverage import (
+    validate_dimension_coverage,
+    validate_runner_usage,
+)
 from amussis.intelligence.review.importing.payload import (
     normalize_legacy_findings_alias,
 )
@@ -51,9 +56,12 @@ class ImportRootPayload(TypedDict, total=False):
     reviewed_files: list[object]
     review_scope: dict[str, Any]
     provenance: dict[str, Any]
+    reviewed_packet: dict[str, Any]
     dimension_notes: dict[str, Any]
     dimension_judgment: dict[str, Any]
     context_updates: dict[str, Any]
+    dimension_coverage: dict[str, Any]
+    runner_usage: dict[str, Any]
     _assessment_policy: dict[str, Any]
 
 
@@ -82,6 +90,16 @@ class ImportParseOptions:
     attested_external: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
+    project_root: str | Path | None = None
+
+
+def _coerce_optional_path(value: object) -> Path | None:
+    """Normalize an optional path option without inventing one from blanks."""
+    if isinstance(value, Path):
+        return value
+    if isinstance(value, str) and value.strip():
+        return Path(value.strip())
+    return None
 
 
 def _coerce_import_parse_options(
@@ -97,6 +115,7 @@ def _coerce_import_parse_options(
         attested_external=bool(base.attested_external),
         manual_override=bool(base.manual_override),
         manual_attest=coerce_optional_str(base.manual_attest),
+        project_root=_coerce_optional_path(base.project_root),
     )
 
 
@@ -114,9 +133,14 @@ def _normalize_import_payload_shape(
     normalized_reviewed_files = _coerce_reviewed_files(payload, errors=errors)
     review_scope = _coerce_optional_object(payload, key="review_scope", errors=errors)
     provenance = _coerce_optional_object(payload, key="provenance", errors=errors)
+    reviewed_packet = _coerce_optional_object(payload, key="reviewed_packet", errors=errors)
     dimension_notes = _coerce_optional_object(payload, key="dimension_notes", errors=errors)
     dimension_judgment = _coerce_optional_object(payload, key="dimension_judgment", errors=errors)
     context_updates = _coerce_optional_object(payload, key="context_updates", errors=errors)
+    dimension_coverage = _coerce_optional_object(
+        payload, key="dimension_coverage", errors=errors
+    )
+    runner_usage = _coerce_optional_object(payload, key="runner_usage", errors=errors)
 
     policy = payload.get(ASSESSMENT_POLICY_KEY)
     normalized_policy = (
@@ -132,10 +156,14 @@ def _normalize_import_payload_shape(
         "reviewed_files": normalized_reviewed_files,
         "review_scope": review_scope,
         "provenance": provenance,
+        "reviewed_packet": reviewed_packet,
         "dimension_notes": dimension_notes,
         "dimension_judgment": dimension_judgment,
         "context_updates": context_updates,
+        "dimension_coverage": dimension_coverage,
+        "runner_usage": runner_usage,
         ASSESSMENT_POLICY_KEY: normalized_policy,
+        "_coverage_warnings": [],
     }
     return normalized, []
 
@@ -540,6 +568,35 @@ def _validate_schema_requirements(
     return errors
 
 
+def _validated_review_evidence(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    lang_name: str | None,
+    project_root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Validate the optional coverage/usage blocks under the language whitelist."""
+    valid_dimensions: set[str] = set()
+    if (
+        issues_data["dimension_coverage"]
+        and isinstance(lang_name, str)
+        and lang_name.strip()
+    ):
+        valid_dimensions = {
+            normalize_dimension_name(dimension)
+            for dimension in scored_dimensions_for_lang(lang_name.strip())
+            if isinstance(dimension, str)
+        }
+        valid_dimensions.discard("")
+
+    coverage, coverage_problems = validate_dimension_coverage(
+        issues_data["dimension_coverage"],
+        valid_dimensions=valid_dimensions,
+        project_root=project_root,
+    )
+    usage, usage_problems = validate_runner_usage(issues_data["runner_usage"])
+    return coverage, usage, [*coverage_problems, *usage_problems]
+
+
 def _parse_and_validate_import(
     import_file: str,
     *,
@@ -562,6 +619,35 @@ def _parse_and_validate_import(
         return None, shape_errors
     if normalized_issues_data is None:
         return None, ["issues payload normalization returned no data"]
+
+    project_root = (
+        Path(resolved_options.project_root)
+        if resolved_options.project_root is not None
+        else get_project_root()
+    )
+    coverage, usage, evidence_problems = _validated_review_evidence(
+        normalized_issues_data,
+        lang_name=resolved_options.lang_name,
+        project_root=project_root,
+    )
+    if evidence_problems and not resolved_options.allow_partial:
+        visible_problems = evidence_problems[:10]
+        remaining = len(evidence_problems) - len(visible_problems)
+        evidence_errors = [
+            "dimension_coverage/runner_usage validation failed. "
+            "Fix payload or rerun with --allow-partial to continue.",
+            *visible_problems,
+        ]
+        if remaining > 0:
+            evidence_errors.append(
+                f"... {remaining} additional evidence error(s) omitted"
+            )
+        return None, evidence_errors
+    normalized_issues_data["dimension_coverage"] = coverage
+    normalized_issues_data["runner_usage"] = usage
+    normalized_issues_data["_coverage_warnings"] = (
+        evidence_problems if resolved_options.allow_partial else []
+    )
 
     assessment_score_errors = _validate_assessment_scores(normalized_issues_data)
     if assessment_score_errors:

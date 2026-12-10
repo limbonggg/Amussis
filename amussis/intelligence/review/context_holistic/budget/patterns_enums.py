@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from amussis.base.discovery.file_paths import rel
+from amussis.base.discovery.file_paths import rel_to_project
 
 _GENERIC_INT_VALUES: frozenset[object] = frozenset({0, 1, 2, 3, -1})
 _EQUALITY_OPS: tuple[type[ast.AST], ...] = (ast.Eq, ast.NotEq)
@@ -17,7 +17,7 @@ def _collect_enum_defs(
     enum_bases = {"StrEnum", "IntEnum", "Enum"}
     result: dict[tuple[str, str], dict] = {}
     for filepath, tree in parsed_trees.items():
-        rpath = rel(filepath)
+        rpath = rel_to_project(filepath)
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -64,7 +64,7 @@ def _find_enum_bypass(
 
     results: list[dict] = []
     for filepath, tree in parsed_trees.items():
-        rpath = rel(filepath)
+        rpath = rel_to_project(filepath)
         if rpath in enum_def_files:
             continue
         for node in ast.walk(tree):
@@ -101,7 +101,7 @@ def _census_type_strategies(
         "NamedTuple": [],
     }
     for filepath, tree in parsed_trees.items():
-        rpath = rel(filepath)
+        rpath = rel_to_project(filepath)
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
