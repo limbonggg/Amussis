@@ -121,12 +121,13 @@ Everything a script or agent needs to verify is grep-able:
 
 ```bash
 amussis --version   # prints the version and exits 0 — install proof
-amussis scan --path . >/dev/null 2>&1; echo $?   # 0 even with findings
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 on a clear queue — even
+                                                  # with findings; 3 while
+                                                  # queue items remain
 ```
 
-A scan exits 0 on success regardless of what it finds — exit codes carry
-workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate
-(for example a mid-queue rescan, which the tool refuses unless forced).
+A scan that runs exits 0 regardless of what it finds — exit codes carry
+workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate.
 The full taxonomy: [reference/cli.md](reference/cli.md).
 
 <details>
