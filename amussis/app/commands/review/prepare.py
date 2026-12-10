@@ -21,10 +21,13 @@ from amussis.intelligence.review.packet.build import (
 from amussis.intelligence.review.blind_packet import blind_workflow
 from amussis.intelligence.review.dimensions.parse import parse_dimension_list
 from amussis.intelligence.review.importing.policy import (
+    ATTESTED_EXTERNAL_RUNNERS,
+    BLIND_PROVENANCE_KIND,
     REVIEW_ANCHOR_ENV,
     packet_hmac_hex,
     review_anchor_key,
 )
+from amussis.intelligence.review.runtime.paths import runtime_project_root
 from .packet.build import run_identity, write_review_packet_snapshot
 from .runtime.setup import setup_lang_concrete
 from amussis.intelligence.review.runtime.paths import (
@@ -299,6 +302,38 @@ def _print_prepare_summary(
                 "  Copy that hex into provenance.packet_hmac in issues.json; "
                 "the importer recomputes the HMAC over the exact retained "
                 "packet bytes with the operator key (it never reads the .hmac file).",
+                "dim",
+            )
+        )
+    if hmac_digest and isinstance(packet_sha, str) and packet_sha:
+        print(
+            colorize(
+                "  Trusted import (--attested-external) needs this exact "
+                "provenance block in issues.json — every field required:",
+                "dim",
+            )
+        )
+        try:
+            display_path = blind_path.resolve().relative_to(
+                runtime_project_root().resolve()
+            )
+        except ValueError:
+            display_path = blind_path
+        for prov_line in (
+            '    "provenance": {',
+            f'      "kind": {json.dumps(BLIND_PROVENANCE_KIND)},',
+            '      "blind": true,',
+            f'      "runner": {json.dumps(sorted(ATTESTED_EXTERNAL_RUNNERS)[0])},',
+            f'      "packet_sha256": {json.dumps(packet_sha)},',
+            f'      "packet_hmac": {json.dumps(str(hmac_digest))},',
+            f'      "packet_path": {json.dumps(str(display_path))}',
+            "    }",
+        ):
+            print(colorize(prov_line, "dim"))
+        print(
+            colorize(
+                "  The same anchor key must be set at import time; without "
+                "packet_path the importer cannot locate the retained packet.",
                 "dim",
             )
         )

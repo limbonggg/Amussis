@@ -163,6 +163,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- `review --prepare` never told the orchestrating agent how to build
+  the `provenance` block trusted imports require: `kind`/`blind`/`runner`
+  were undocumented anywhere, and `packet_path` was never mentioned —
+  yet without it the importer looks for the packet at a legacy flat path
+  prepare no longer writes, so `--attested-external` could not succeed by
+  following the printed instructions. Prepare now prints the exact
+  provenance block with real values inline, and SKILL.md documents the
+  contract.
 - `cargo rustdoc` detection lints no longer run at deny level: a crate
   with broken intra-doc links exits non-zero under `-D`, which the runner
   classified as tool failure — the rustdoc detector reported reduced

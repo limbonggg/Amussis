@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 30 -->
+<!-- amussis-skill-version: 31 -->
 
 # Amussis
 
@@ -179,6 +179,14 @@ Return machine-readable JSON for review imports:
   "reviewed_packet": {
     "packet_sha256": "<sha256 printed by prepare for the blind packet>"
   },
+  "provenance": {
+    "kind": "blind_review_batch_import",
+    "blind": true,
+    "runner": "claude",
+    "packet_sha256": "<same sha256 as above>",
+    "packet_hmac": "<hmac printed by prepare when the anchor key was set>",
+    "packet_path": "<blind packet path printed by prepare>"
+  },
   "assessments": {
     "<dimension_from_query>": 0
   },
@@ -208,6 +216,9 @@ Return machine-readable JSON for review imports:
   ]
 }
 ```
+
+`provenance` is required for trusted score imports (`--attested-external`; runner must be `claude`). Every field is mandatory: without `packet_path` the importer cannot locate the retained blind packet, without a verifiable `packet_hmac` the packet is unauthenticated, and the same `AMUSSIS_REVIEW_ANCHOR_KEY` must be set at import time. Prepare prints the exact block with real values inline — copy it verbatim. Omit `provenance` only for an issues-only `--import` (findings land without subjective scores).
+
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
 
