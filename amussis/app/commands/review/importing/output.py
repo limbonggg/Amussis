@@ -166,6 +166,10 @@ def print_assessment_policy_notice(
             policy_model,
             colorize_fn=colorize_fn,
         ),
+        "operator_attested": lambda: _print_operator_attested_policy_notice(
+            policy_model,
+            colorize_fn=colorize_fn,
+        ),
         "issues_only": lambda: _print_issues_only_policy_notice(
             policy_model,
             import_file=import_file,
@@ -236,6 +240,21 @@ def _print_attested_external_policy_notice(
         colorize_fn(
             f"  Assessment updates applied via attested external blind review: {count} dimension(s).",
             "dim",
+        )
+    )
+    _print_reason_line(policy_model.reason.strip(), colorize_fn=colorize_fn)
+
+
+def _print_operator_attested_policy_notice(
+    policy_model: AssessmentImportPolicyModel,
+    *,
+    colorize_fn,
+) -> None:
+    count = int(policy_model.assessment_count or 0)
+    print(
+        colorize_fn(
+            f"  Assessment updates applied via operator attestation without verified provenance: {count} dimension(s).",
+            "yellow",
         )
     )
     _print_reason_line(policy_model.reason.strip(), colorize_fn=colorize_fn)

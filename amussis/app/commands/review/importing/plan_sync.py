@@ -16,6 +16,7 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize, safe_display
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.plan_ops import append_log_entry
 from amussis.engine.plan_state import (
     has_living_plan,
@@ -464,7 +465,7 @@ def sync_plan_after_import(
             plan = load_plan(plan_path)
             phase_before = current_lifecycle_phase(plan)
             sync_inputs = _build_import_sync_inputs(diff, import_payload)
-            trusted = assessment_mode in {"trusted_internal", "attested_external"}
+            trusted = assessment_mode in TRUSTED_ASSESSMENT_MODES
             was_boundary_ready = live_planned_queue_empty(plan)
 
             transition = _apply_import_plan_transitions(

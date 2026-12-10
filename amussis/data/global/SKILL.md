@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 29 -->
+<!-- amussis-skill-version: 30 -->
 
 # Amussis
 
@@ -224,6 +224,7 @@ Return machine-readable JSON for review imports:
 - Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
 - Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the next scan.
 - Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
+- Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`/`--attested-external`. Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
 
 #### Reviewer agent prompt
 

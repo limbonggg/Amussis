@@ -35,6 +35,7 @@ from amussis.engine.plan_ops import (
     import_scores_meta_matches,
     pending_import_scores_meta,
 )
+from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,
@@ -174,7 +175,7 @@ def _apply_assessment_policy(
             working_state,
             assessment_keys=assessment_keys,
         )
-    if assessment_policy.mode in {"trusted_internal", "attested_external"}:
+    if assessment_policy.mode in TRUSTED_ASSESSMENT_MODES:
         clear_provisional_override_flags(
             working_state,
             assessment_keys=assessment_keys,
@@ -217,7 +218,7 @@ def _append_assessment_import_audit(
     provenance = import_payload.get("provenance")
     provenance_dict = provenance if isinstance(provenance, dict) else {}
     reconcile_provenance: dict = {}
-    if assessment_policy.mode in {"trusted_internal", "attested_external"}:
+    if assessment_policy.mode in TRUSTED_ASSESSMENT_MODES:
         import_id = uuid4().hex
         for dimension in imported_assessment_keys(import_payload):
             payload = coerce_mapping(working_state.get("subjective_assessments")).get(dimension)
@@ -247,6 +248,7 @@ def _append_assessment_import_audit(
             "reason": assessment_policy.reason,
             "override_used": bool(assessment_policy.mode == "manual_override"),
             "attested_external": bool(assessment_policy.mode == "attested_external"),
+            "operator_attested": bool(assessment_policy.mode == "operator_attested"),
             "provisional": bool(assessment_policy.mode == "manual_override"),
             "provisional_count": int(provisional_count),
             "attest": (override_attest or "").strip(),
@@ -403,7 +405,7 @@ def _guard_pending_import_scores_match(
     assessment_policy: AssessmentImportPolicyModel,
 ) -> None:
     """Refuse durable imports that do not match the queued score-import batch."""
-    if assessment_policy.mode not in {"trusted_internal", "attested_external"}:
+    if assessment_policy.mode not in TRUSTED_ASSESSMENT_MODES:
         return
     plan_path = plan_path_for_state(Path(state_file))
     if not has_living_plan(plan_path):

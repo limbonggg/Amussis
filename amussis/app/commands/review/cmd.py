@@ -45,6 +45,7 @@ class ReviewOptions:
     dry_run: bool = False
     manual_override: bool = False
     attested_external: bool = False
+    operator_attested: bool = False
     attest: str | None = None
     prepare: bool = False
     coverage: bool = False
@@ -61,6 +62,7 @@ class ReviewOptions:
             dry_run=bool(getattr(args, "dry_run", False)),
             manual_override=bool(getattr(args, "manual_override", False)),
             attested_external=bool(getattr(args, "attested_external", False)),
+            operator_attested=bool(getattr(args, "operator_attested", False)),
             attest=getattr(args, "attest", None),
             prepare=bool(getattr(args, "prepare", False)),
             coverage=bool(getattr(args, "coverage", False)),
@@ -126,6 +128,14 @@ def _validate_mode_selection(
             "choose one review mode per command "
             "(--merge | --import | --validate-import | --coverage)."
         )
+    if opts.operator_attested and opts.manual_override:
+        raise UsageError(
+            "--operator-attested cannot be combined with --manual-override."
+        )
+    if opts.operator_attested and opts.attested_external:
+        raise UsageError(
+            "--operator-attested cannot be combined with --attested-external."
+        )
     if opts.prepare and any(mode_flags):
         explicit_modes = []
         if opts.merge:
@@ -171,6 +181,7 @@ def _run_review_mode(
                 allow_partial=opts.allow_partial,
                 manual_override=opts.manual_override,
                 attested_external=opts.attested_external,
+                operator_attested=opts.operator_attested,
                 manual_attest=opts.attest,
             ),
         )
@@ -187,6 +198,7 @@ def _run_review_mode(
                 allow_partial=opts.allow_partial,
                 manual_override=opts.manual_override,
                 attested_external=opts.attested_external,
+                operator_attested=opts.operator_attested,
                 manual_attest=opts.attest,
             ),
             dry_run=opts.dry_run,

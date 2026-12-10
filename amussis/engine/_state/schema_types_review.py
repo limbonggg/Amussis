@@ -66,6 +66,7 @@ class AssessmentImportAuditEntry(TypedDict, total=False):
     reason: str
     override_used: bool
     attested_external: bool
+    operator_attested: bool
     provisional: bool
     provisional_count: int
     attest: str

@@ -22,6 +22,8 @@ class ReviewImportConfig:
     ``attested_external`` is typed by the operator: an attested external
     import pairs ``--attested-external`` with ``--attest`` and valid blind
     packet provenance.
+    ``operator_attested`` pairs ``--operator-attested`` with ``--attest``
+    alone — the retroactive recovery path for unsigned batches.
     """
 
     config: ConfigView | None = None
@@ -29,6 +31,7 @@ class ReviewImportConfig:
     trusted_assessment_source: bool = False
     trusted_assessment_label: str | None = None
     attested_external: bool = False
+    operator_attested: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
 
@@ -46,6 +49,7 @@ def build_import_load_config(
         trusted_assessment_source=import_config.trusted_assessment_source,
         trusted_assessment_label=import_config.trusted_assessment_label,
         attested_external=import_config.attested_external,
+        operator_attested=import_config.operator_attested,
         manual_override=override_enabled,
         manual_attest=override_attest,
     )
