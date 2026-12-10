@@ -218,6 +218,27 @@ class TestTrustDecision:
         assert decision.reason == "not_allowlisted"
         assert decision.source is None
 
+    def test_unstatable_candidate_is_unreadable_not_a_crash(
+        self, operator_file, tmp_path, monkeypatch
+    ):
+        """A stat failure classifies as unreadable instead of escaping.
+
+        On Python 3.11 a non-strict resolve can return a path whose parent
+        the operator cannot traverse; the next probe then raises
+        PermissionError. Letting it escape crashed plugin listing and made
+        discovery skip every remaining candidate.
+        """
+        plugin_file = self._plugin_file(tmp_path / "proj")
+
+        def _denied(self, *args, **kwargs):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "stat", _denied)
+        decision = plugin_trust_decision(plugin_file)
+        assert decision.allowed is False
+        assert decision.reason == "unreadable"
+        assert decision.source is None
+
     def test_env_opt_in_allows(self, operator_file, tmp_path, monkeypatch):
         monkeypatch.setenv("AMUSSIS_TRUST_PLUGINS", "1")
         decision = plugin_trust_decision(self._plugin_file(tmp_path / "proj"))

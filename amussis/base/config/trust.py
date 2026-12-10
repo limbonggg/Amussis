@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -243,23 +244,29 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             resolved=None,
         )
 
-    if not resolved.is_file():
-        if resolved.exists():
-            return TrustDecision(
-                allowed=False,
-                reason="not_regular_file",
-                message=(
-                    f"Skipping plugin {resolved} — it is not a regular file, "
-                    f"so it is refused without being read. A non-regular plugin "
-                    f"file (a directory, FIFO, device, or socket) can never be "
-                    f"an approved plugin: replace it with a regular .py file."
-                ),
-                resolved=str(resolved),
-            )
+    try:
+        candidate_stat = resolved.stat()
+    except OSError:
+        # Missing file, untraversable parent, dangling symlink -- anything
+        # that keeps stat itself from answering. Classify as unreadable
+        # rather than letting PermissionError escape into discovery, where
+        # one inaccessible candidate used to abort the whole sweep.
         return TrustDecision(
             allowed=False,
             reason="unreadable",
             message=f"Skipping {resolved} — its bytes could not be read.",
+            resolved=str(resolved),
+        )
+    if not stat.S_ISREG(candidate_stat.st_mode):
+        return TrustDecision(
+            allowed=False,
+            reason="not_regular_file",
+            message=(
+                f"Skipping {resolved} — it is not a regular file, "
+                f"so it is refused without being read. A non-regular plugin "
+                f"file (a directory, FIFO, device, or socket) can never be "
+                f"an approved plugin: replace it with a regular .py file."
+            ),
             resolved=str(resolved),
         )
 
