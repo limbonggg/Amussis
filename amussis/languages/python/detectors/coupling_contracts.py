@@ -79,11 +79,16 @@ def _collect_self_attrs(node: ast.ClassDef) -> tuple[set[str], set[str]]:
 def detect_implicit_mixin_contracts(
     path: Path, *, min_required_attrs: int = 3
 ) -> tuple[list[dict], int]:
-    """Detect mixin-like classes that rely on undeclared host self-attributes."""
-    entries: list[dict] = []
-    candidates = 0
+    """Detect mixin-like classes that rely on undeclared host self-attributes.
 
-    for filepath in find_py_files(path):
+    Returns ``(entries, total_files_checked)`` — every file the detector
+    evaluated, not the mixin-candidate classes, matching the denominator
+    contract scoring potentials assume.
+    """
+    entries: list[dict] = []
+
+    files = find_py_files(path)
+    for filepath in files:
         full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
         content = read_python_source(str(full))
         if content is None:
@@ -98,8 +103,6 @@ def detect_implicit_mixin_contracts(
                 continue
             if not _is_mixin_candidate(filepath, node.name):
                 continue
-            candidates += 1
-
             declared = _class_declared_contract_attrs(node)
             reads, writes = _collect_self_attrs(node)
             required = {
@@ -124,7 +127,7 @@ def detect_implicit_mixin_contracts(
             )
 
     entries.sort(key=lambda item: (-item["required_count"], item["file"], item["class"]))
-    return entries, candidates
+    return entries, len(files)
 
 
 __all__ = ["detect_implicit_mixin_contracts"]

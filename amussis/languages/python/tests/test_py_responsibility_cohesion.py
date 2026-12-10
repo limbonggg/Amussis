@@ -37,8 +37,8 @@ def test_detects_disconnected_dumping_ground_module(tmp_path):
         + "\n"
     )
     _write(tmp_path, "utils.py", module)
-    entries, candidates = detect_responsibility_cohesion(tmp_path)
-    assert candidates == 1
+    entries, total_checked = detect_responsibility_cohesion(tmp_path)
+    assert total_checked == 1
     assert len(entries) == 1
     assert entries[0]["file"].endswith("utils.py")
     assert entries[0]["component_count"] >= 3
@@ -76,7 +76,36 @@ def test_ignores_small_files_even_if_disconnected(tmp_path):
         "def h():\n    return 8\n\n"
     )
     _write(tmp_path, "small_utils.py", module)
-    entries, candidates = detect_responsibility_cohesion(tmp_path)
-    assert candidates == 0
+    entries, total_checked = detect_responsibility_cohesion(tmp_path)
+    assert total_checked == 1  # the small file was checked, just not eligible
     assert entries == []
+
+
+def test_denominator_counts_every_checked_file_not_only_eligible(tmp_path):
+    """Regression pin: the denominator must not be the eligible-candidate count.
+
+    Scoring subtracts non-production *files* from the potential; an
+    eligible-only count collapses to zero and degrades score integrity.
+    """
+    big = (
+        "import os\nimport json\nimport subprocess\n\n"
+        "def path_rel(p):\n    return os.path.relpath(p)\n\n"
+        "def path_abs(p):\n    return os.path.abspath(path_rel(p))\n\n"
+        "def path_join(a, b):\n    return os.path.join(a, b)\n\n"
+        "def json_loads(s):\n    return json.loads(s)\n\n"
+        "def json_dumps(v):\n    return json.dumps(v)\n\n"
+        "def json_read(fp):\n    return json_loads(open(fp).read())\n\n"
+        "def cmd_run(args):\n    return subprocess.run(args, capture_output=True)\n\n"
+        "def cmd_check(args):\n    return subprocess.check_output(args)\n\n"
+        "def cmd_echo(msg):\n    return cmd_run(['echo', msg])\n\n"
+        "def cmd_popen(args):\n    return subprocess.Popen(args)\n\n"
+        + _padding_lines(270)
+        + "\n"
+    )
+    _write(tmp_path, "utils.py", big)
+    _write(tmp_path, "tiny_a.py", "def a():\n    return 1\n")
+    _write(tmp_path, "tiny_b.py", "def b():\n    return 2\n")
+    entries, total_checked = detect_responsibility_cohesion(tmp_path)
+    assert total_checked == 3
+    assert len(entries) == 1
 

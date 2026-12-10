@@ -51,9 +51,12 @@ def detect_single_use_abstractions(
     graph: dict,
     barrel_names: set[str],
 ) -> tuple[list[dict], int]:
-    """Find files imported by exactly one file as inlining candidates."""
+    """Find files imported by exactly one file as inlining candidates.
+
+    Returns ``(entries, total_files_checked)`` — every file in the
+    dependency graph, whose importer count the detector evaluated.
+    """
     entries = []
-    total_candidates = 0
     for filepath, entry in graph.items():
         if entry["importer_count"] != 1:
             continue
@@ -69,7 +72,6 @@ def detect_single_use_abstractions(
             importer = list(entry["importers"])[0]
             if _is_test_importer(importer):
                 continue
-            total_candidates += 1
             loc = count_lines(p)
             if loc < 20 or loc > 300:
                 continue
@@ -90,7 +92,7 @@ def detect_single_use_abstractions(
                 exc,
             )
             continue
-    return sorted(entries, key=lambda e: (-e["loc"], e["file"])), total_candidates
+    return sorted(entries, key=lambda e: (-e["loc"], e["file"])), len(graph)
 
 
 __all__ = ["detect_single_use_abstractions"]

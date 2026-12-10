@@ -333,3 +333,27 @@ def test_self_scan_no_false_positives():
     }
     false_positives = flagged_names & known_used
     assert not false_positives, f"False positives on known-used functions: {false_positives}"
+
+def test_denominator_counts_all_files_checked_not_candidates(tmp_path: Path):
+    """Regression pin: the denominator is total files checked.
+
+    Scoring's zone adjustment subtracts non-production *file* counts from the
+    potential, so a function-level candidate count both mismatches units and
+    can collapse the denominator — the detector then degrades scoring
+    integrity instead of reporting a clean rate.
+    """
+    dead = _write(
+        tmp_path / "module.py",
+        "def _dead():\n    x = 1\n    y = 2\n    return x + y\n",
+    )
+    clean = _write(
+        tmp_path / "clean.py",
+        "def used():\n    return 2\n",
+    )
+    empty = _write(tmp_path / "empty_mod.py", "x = 3\n")
+    graph = {dead: _graph_entry(), clean: _graph_entry(), empty: _graph_entry()}
+    entries, total = detect_uncalled_functions(tmp_path, graph)
+
+    assert total == 3
+    assert len(entries) == 1
+

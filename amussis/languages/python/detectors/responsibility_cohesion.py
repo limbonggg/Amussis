@@ -90,11 +90,16 @@ def detect_responsibility_cohesion(
     min_loc: int = 300,
     min_functions: int = 10,
 ) -> tuple[list[dict], int]:
-    """Detect large modules that split into disconnected responsibility clusters."""
-    entries: list[dict] = []
-    candidates = 0
+    """Detect large modules that split into disconnected responsibility clusters.
 
-    for filepath in find_py_files(path):
+    Returns ``(entries, total_files_checked)`` — the denominator is every file
+    the detector evaluated, not only the threshold-eligible subset, matching
+    the detector-count contract the scoring potentials assume.
+    """
+    entries: list[dict] = []
+    files = find_py_files(path)
+
+    for filepath in files:
         full = Path(filepath) if Path(filepath).is_absolute() else get_project_root() / filepath
         source = read_python_source(str(full))
         if source is None:
@@ -111,7 +116,6 @@ def detect_responsibility_cohesion(
         functions = _extract_top_level_functions(tree)
         if len(functions) < min_functions:
             continue
-        candidates += 1
 
         function_names = [fn.name for fn in functions]
         function_name_set = set(function_names)
@@ -177,7 +181,7 @@ def detect_responsibility_cohesion(
             item["file"],
         )
     )
-    return entries, candidates
+    return entries, len(files)
 
 
 __all__ = ["detect_responsibility_cohesion"]

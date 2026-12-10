@@ -256,8 +256,8 @@ def test_raw_key_callers_read_content_when_cwd_is_not_project_root(
         assert graph["src/Foo.kt"]["importers"] == {"src/Bar.kt"}
         assert graph["src/Bar.kt"]["imports"] == {"src/Foo.kt"}
 
-        entries, candidates = detect_uncalled_functions(root, py_graph)
-        assert candidates == 2
+        entries, total_checked = detect_uncalled_functions(root, py_graph)
+        assert total_checked == 3  # every file in the graph was checked
         assert entries == [
             {
                 "file": "pkg/_helper.py",
