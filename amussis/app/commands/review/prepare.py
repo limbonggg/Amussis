@@ -110,9 +110,13 @@ def do_prepare(
         print(
             colorize(
                 f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
-                "characters; the blind packet has no HMAC anchor, so a supplied "
-                "packet HMAC cannot be verified at import and coverage "
-                "expectations record as unknown.",
+                "characters; the blind packet has no HMAC anchor. Findings can "
+                "still be imported, but assessment scores from this batch will "
+                "never verify, so they can never be imported — the "
+                "score-import queue item becomes unresolvable and the review "
+                "cost is wasted. Set "
+                f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
+                "the review, then prepare again.",
                 "yellow",
             )
         )

@@ -14,6 +14,7 @@ from amussis.base.coercions import coerce_mapping, coerce_number, coerce_sequenc
 from amussis.base.output.user_message import print_user_message
 from amussis.base import registry as registry_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
+from amussis.base.output.emit import emit_warning
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.pluralize import pluralize
 from amussis.base.output.terminal import (
@@ -284,7 +285,12 @@ def print_llm_summary(
     Only shown when running inside an agent (CLAUDE_CODE or AMUSSIS_AGENT env).
     """
     if not is_agent_environment():
+        emit_warning(
+            "set AMUSSIS_AGENT=1 and rescan to print the full agent "
+            "workflow instructions."
+        )
         return
+
 
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     scores = _load_scores(state)

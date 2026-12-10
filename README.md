@@ -107,10 +107,10 @@ pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 From the project you want to scan:
 
 ```bash
-amussis scan --path .
+AMUSSIS_AGENT=1 amussis scan --path .
 ```
 
-`scan` prints the score, the dimension table, and the instructions your agent should follow. Then:
+`scan` prints the score, the dimension table, and the instructions your agent should follow. The instructions only print inside a recognised agent harness; `AMUSSIS_AGENT=1` guarantees them everywhere — without it the scan prints a one-line reminder instead. Then:
 
 ```bash
 amussis status   # dashboard: scores, dimensions, queue
@@ -148,7 +148,7 @@ Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 printf '\n.amussis/\n' >> .gitignore
-amussis scan --path .
+AMUSSIS_AGENT=1 amussis scan --path .
 
 Goal: the highest honest strict score. Follow the scan's instructions for agents.
 Loop: run `amussis next`, do the item it prints, run the resolve command it
