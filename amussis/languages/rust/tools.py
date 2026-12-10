@@ -62,8 +62,8 @@ CARGO_ERROR_CMD = (
 
 RUSTDOC_WARNING_CMD = (
     "cargo rustdoc --package {package} --all-features --lib --message-format=json "
-    "-- -D rustdoc::broken_intra_doc_links "
-    "-D rustdoc::private_intra_doc_links "
+    "-- -W rustdoc::broken_intra_doc_links "
+    "-W rustdoc::private_intra_doc_links "
     "-W rustdoc::missing_crate_level_docs 2>&1"
 )
 

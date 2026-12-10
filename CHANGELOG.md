@@ -159,6 +159,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- `cargo rustdoc` detection lints no longer run at deny level: a crate
+  with broken intra-doc links exits non-zero under `-D`, which the runner
+  classified as tool failure — the rustdoc detector reported reduced
+  coverage (collapsing Test-health confidence) instead of the diagnostics
+  it fully collected. The lints now run at warn level, preserving
+  detection without breaking the exit contract.
 - Review-import provenance is now anchored rather than self-declared: an
   import payload's assessments and issues must be bound to the digests the
   scan that produced them recorded, so a hand-written or edited review file

@@ -743,6 +743,18 @@ def test_build_rustdoc_warning_cmd_targets_one_package():
     assert "--lib" in command
 
 
+def test_build_rustdoc_warning_cmd_never_denies_lints():
+    """Detection lints must stay warn-level: deny-level lints turn ordinary
+    findings into a non-zero cargo exit, which run_cargo_result classifies as
+    tool_failed — the whole detector then reports reduced coverage instead of
+    the diagnostics it successfully collected."""
+    command = build_rustdoc_warning_cmd("demo-crate")
+
+    assert "-D rustdoc::" not in command
+    assert "-W rustdoc::broken_intra_doc_links" in command
+    assert "-W rustdoc::private_intra_doc_links" in command
+
+
 def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
