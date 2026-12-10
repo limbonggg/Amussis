@@ -8,7 +8,7 @@ reaching into private state modules.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Mapping, NotRequired, TypeAlias, TypedDict
+from typing import Any, Mapping, NotRequired, TypeAlias, TypedDict, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project
@@ -51,6 +51,19 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _coerce_confidence(confidence: str) -> Confidence:
+    """Return the enum member for a known token; pass custom strings through.
+
+    Language plugins may invent their own confidence tokens, so an unknown
+    value must not crash issue creation -- it crosses unchanged and simply
+    is not a :class:`Confidence` member.
+    """
+    try:
+        return Confidence(confidence)
+    except ValueError:
+        return cast(Confidence, confidence)
+
+
 def make_issue(
     detector: str,
     file: str,
@@ -79,7 +92,7 @@ def make_issue(
         "detector": detector,
         "file": rfile,
         "tier": tier,
-        "confidence": confidence,
+        "confidence": _coerce_confidence(confidence),
         "summary": summary,
         "detail": detail or {},
         "status": Status.OPEN,
