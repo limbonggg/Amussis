@@ -162,6 +162,7 @@ def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, c
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
+    assert "INSTRUCTIONS FOR LLM" in captured.out
     assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
 
 

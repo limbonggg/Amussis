@@ -112,9 +112,10 @@ def do_prepare(
                 f"\n  WARNING: {REVIEW_ANCHOR_ENV} is unset or shorter than 32 "
                 "characters; the blind packet has no HMAC anchor. Findings can "
                 "still be imported, but assessment scores from this batch will "
-                "never verify, so they can never be imported — the "
-                "score-import queue item becomes unresolvable and the review "
-                "cost is wasted. Set "
+                "never verify, so they can never be imported as trusted scores "
+                "— the score-import queue item becomes unresolvable (a "
+                "--manual-override import would only apply provisional scores "
+                "that reset on the next scan). Set "
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
                 "yellow",

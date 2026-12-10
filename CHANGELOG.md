@@ -73,8 +73,9 @@ subjective quality, then works through a persistent, prioritized fix queue.
   scan with `AMUSSIS_AGENT=1` so the workflow instructions print in any
   harness. The `review --prepare` unsigned-packet warning now states the
   consequence plainly: findings still import, but assessment scores can
-  never verify without the HMAC anchor key, so the score-import queue item
-  becomes unresolvable — set `AMUSSIS_REVIEW_ANCHOR_KEY` before reviewing.
+  never verify without the HMAC anchor key, so they can never be imported
+  as trusted scores and the score-import queue item becomes unresolvable —
+  set `AMUSSIS_REVIEW_ANCHOR_KEY` before reviewing.
 
 - Documentation-only clarification of the review-evidence trust model in
   `reference/trust.md`, `docs/SKILL.md`, and `reference/cli.md`: a blind
