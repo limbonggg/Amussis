@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.constants import (
@@ -51,7 +51,7 @@ def _has_existing_repairs_before_triage(
     for cluster in coerce_mapping(plan.get("clusters")).values():
         if not cluster.get("auto") or cluster.get("user_modified"):
             owned.update(coerce_sequence(cluster.get("issue_ids")))
-    pending = open_review_ids(state) - owned
+    pending = open_review_ids(cast(StateModel, state)) - owned
     if not pending:
         return True
 
@@ -60,7 +60,7 @@ def _has_existing_repairs_before_triage(
         issue_id: issue for issue_id, issue in issues.items() if issue_id not in pending
     }
     filtered_state = {**state, "work_items": existing, "issues": existing}
-    remaining = compute_subjective_visibility(filtered_state, plan=plan)
+    remaining = compute_subjective_visibility(cast(StateModel, filtered_state), plan=plan)
     if remaining.has_objective_backlog:
         return True
     if policy is None:
@@ -105,10 +105,7 @@ def decide_triage_start(
 
     has_objective = _has_existing_repairs_before_triage(plan, state, policy)
     refresh_state = plan.get("refresh_state")
-    planning_mode = (
-        isinstance(refresh_state, dict)
-        and refresh_state.get("lifecycle_phase") == "plan"
-    )
+    planning_mode = isinstance(refresh_state, dict) and refresh_state.get("lifecycle_phase") == "plan"
     if not planning_mode and is_mid_cycle(plan) and has_objective:
         if explicit_start and attested_override:
             return TriageStartDecision(action="inject", reason="attested_override")

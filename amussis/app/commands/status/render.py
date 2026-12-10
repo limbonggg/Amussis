@@ -10,15 +10,14 @@ from amussis.app.commands.helpers.rendering import (
     print_ranked_actions,
 )
 from amussis.app.commands.helpers.subjective import print_subjective_followup
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import (
     coerce_count,
     coerce_mapping,
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.base.rounding import display_score
 from amussis.state_scoring import merge_potentials
@@ -508,7 +507,7 @@ def show_review_summary(state: StateModel) -> None:
     review_open = [
         f
         for f in issues.values()
-        if f.get("status") == "open" and f.get("detector") == "review"
+        if f.get("status") == Status.OPEN and f.get("detector") == "review"
     ]
     if not review_open:
         return

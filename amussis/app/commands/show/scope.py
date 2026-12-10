@@ -8,16 +8,17 @@ from typing import Any
 from amussis import state as state_mod
 from amussis.base import registry as registry_mod
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.state_scoring import DIMENSIONS
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel, work_items_of
-from amussis.engine._work_queue.core import (
+from amussis.engine.work_queue import (
     QueueBuildOptions,
+    build_issue_items,
     build_work_queue,
+    scope_matches,
 )
-from amussis.engine._work_queue.helpers import scope_matches
-from amussis.engine._work_queue.ranking import build_issue_items
 
 
 @dataclass(frozen=True)
@@ -229,7 +230,7 @@ def _matching_issue_ids_for_scope(
     scope: str | None,
 ) -> set[str]:
     """Return persisted IDs matching a show scope, bypassing queue thresholds."""
-    issue_map = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issue_map: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issue_map, dict):
         return set()
     if not scope:
@@ -248,7 +249,7 @@ def _matching_issue_ids_for_scope(
 
 
 def resolve_noise(
-    config: dict[str, Any],
+    config: ConfigView,
     matches: list[dict[str, Any]],
     *,
     no_budget: bool = False,

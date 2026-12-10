@@ -13,7 +13,7 @@ from amussis.base.exception_sets import CommandError
 from amussis.base.output.emit import emit_document, emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 
 from .flow_helpers import resolve_cluster_focus
 from .options import NextOptions
@@ -47,10 +47,10 @@ def _render_next(args: argparse.Namespace) -> None:
     """The queue render itself, with no error-document handling."""
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
     require_issue_inventory(state)
 
-    config_warning = check_config_staleness(config)
+    config_warning = check_config_staleness(runtime.config)
     if config_warning:
         emit_warning(config_warning)
 
@@ -66,7 +66,7 @@ def _render_next(args: argparse.Namespace) -> None:
     build_and_render_queue(
         args,
         state,
-        config,
+        settings,
         view=EXECUTION_QUEUE_VIEW,
         deps=QueueRenderDeps(
             resolve_lang_fn=resolve_lang,

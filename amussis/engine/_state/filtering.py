@@ -8,7 +8,7 @@ import json
 import re
 from collections import deque
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 __all__ = [
     "issue_in_scan_scope",
@@ -21,12 +21,10 @@ __all__ = [
     "merge_group_adjacency",
     "merge_group_representative",
     "remove_ignored_issues",
-    "make_issue",
 ]
 
 from amussis.base.coercions import coerce_mapping
-from amussis.base.discovery.file_paths import rel, rel_to_project
-from amussis.engine._state.issue_semantics import ensure_work_item_semantics
+from amussis.base.discovery.file_paths import rel
 from amussis.engine._state.schema import (
     Issue,
     StateModel,
@@ -275,7 +273,7 @@ class IgnoreSet:
         fingerprints: Mapping[str, str] | None = None,
     ) -> None:
         self._fingerprints = fingerprints
-        entries = []
+        entries: list[tuple[str, str, str | set[str] | tuple[str, ...]]] = []
         for pattern in ignore_patterns:
             if "*" in pattern:
                 kind = "glob_id" if "::" in pattern else "glob_file"
@@ -305,11 +303,11 @@ class IgnoreSet:
         fingerprint_computed = False
         for kind, pattern, data in self._entries:
             if kind == "glob_id":
-                if fnmatch.fnmatch(issue_id, data):
+                if fnmatch.fnmatch(issue_id, cast(str, data)):
                     return pattern
                 continue
             if kind == "glob_file":
-                if fnmatch.fnmatch(file, data):
+                if fnmatch.fnmatch(file, cast(str, data)):
                     return pattern
                 continue
             if kind == "prefix":
@@ -326,10 +324,10 @@ class IgnoreSet:
                     if fingerprint is None and issue:
                         fingerprint = issue_suppression_fingerprint(issue)
                     fingerprint_computed = True
-                if fingerprint and fingerprint in data:
+                if fingerprint and fingerprint in cast(set[str], data):
                     return pattern
                 continue
-            for base in data:
+            for base in cast(tuple[str, ...], data):
                 if file == base or file.startswith(base + "/"):
                     return pattern
         return None
@@ -373,48 +371,6 @@ def remove_ignored_issues(state: StateModel, pattern: str) -> int:
     )
     validate_state_invariants(state)
     return len(matched_ids)
-
-
-def make_issue(
-    detector: str,
-    file: str,
-    name: str,
-    *,
-    tier: int,
-    confidence: str,
-    summary: str,
-    detail: dict | None = None,
-) -> Issue:
-    """Create a normalized issue dict with a stable ID.
-
-    ``file`` is a discovery key: it is either already relative to the project
-    root (``"a.js"``) or absolute. It is normalized with
-    :func:`~amussis.base.discovery.file_paths.rel_to_project`, so the stored
-    ``file`` — and therefore the issue ID — is the same no matter which
-    directory the process was started from. Anchoring at the CWD here would
-    turn ``"a.js"`` into ``"../a.js"`` for every scan whose project root is not
-    the CWD.
-    """
-    rfile = rel_to_project(file)
-    issue_id = f"{detector}::{rfile}::{name}" if name else f"{detector}::{rfile}"
-    now = utc_now()
-    issue: Issue = {
-        "id": issue_id,
-        "detector": detector,
-        "file": rfile,
-        "tier": tier,
-        "confidence": confidence,
-        "summary": summary,
-        "detail": detail or {},
-        "status": "open",
-        "note": None,
-        "first_seen": now,
-        "last_seen": now,
-        "resolved_at": None,
-        "reopen_count": 0,
-    }
-    ensure_work_item_semantics(issue)
-    return issue
 
 
 _HEX8_RE = re.compile(r'^[0-9a-f]{8}$')

@@ -7,7 +7,7 @@ Traditional tools catch mechanical issues — linters, formatters, dead code fin
 ```
 amussis/
 ├── cli.py              # Argparse, main(), CommandError → exit-code mapping
-├── state.py            # Legacy frozen re-export surface over state_compat
+├── state.py            # Legacy frozen re-export surface over the canonical state doors
 ├── state_io.py         # Public state persistence + schema facade
 ├── state_scoring.py    # Public score-only state facade
 ├── app/                # L6  CLI layer
@@ -28,7 +28,8 @@ amussis/
 │   ├── _scoring/       # Scoring policy, detection, results, subjective
 │   ├── _state/         # State schema, persistence, merge, resolution
 │   ├── _work_queue/    # Canonical queue snapshot and queue assembly
-│   ├── planning/       # Read-only plan/queue rendering + issue generation
+│   ├── planning/       # Read-only plan rendering and selection
+│   ├── concerns.py     # Public concerns generation/types facade
 │   ├── hook_registry.py # Detector-safe language hook registry
 │   ├── plan_state.py   # Public plan state/schema/policy facade
 │   ├── plan_ops.py     # Public plan mutation facade
@@ -74,7 +75,7 @@ L6  app/                      CLI surface: parser, command routing, confirmation
 ```
 
 `amussis/state_io.py`, `state_scoring.py`, `state_score_snapshot.py`,
-`state_compat.py` and `state.py` are **unplaced** (the model's `ROOT` sentinel):
+`state_ops.py` and `state.py` are **unplaced** (the model's `ROOT` sentinel):
 they are the 1.x state shims, imported from every layer, and calling them "app
 layer" would launder real violations. Edges into them are budgeted per source
 layer instead.
@@ -137,7 +138,7 @@ detect:  LangConfig.detect_commands[name](args) → display
 - Function-local imports are the normal way to break an import cycle (see `engine/planning/__init__.py`, `engine/_state/__init__.py`); `importlib` is used where the target is genuinely dynamic — plugin discovery, optional dependencies, and per-language fixer/visitor modules. Neither pattern is enumerated or linted, so prefer the plain import when the cycle allows it
 - Persistent schema is owned by `engine/_state/`; `state.py` is compatibility-only. Command modules don't introduce ad-hoc persisted fields
 - `LangRun` owns per-run mutable state, not `LangConfig`
-- `base/` imports nothing from a higher layer except one pinned edge (`base/subjective_dimensions_providers.py` → `intelligence.review.dimensions.data`, a lazy import), budgeted by the architecture ratchet. Do not add a second — see [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.
+- `base/` imports nothing from a higher layer. The one pinned lazy edge to `intelligence.review.dimensions.data` lives in `engine/contracts/review_dimensions/providers.py`, budgeted by the architecture ratchet. Do not add a second — see [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.
 
 ## Where Do I Put This?
 

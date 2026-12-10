@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.app.commands.helpers.score_update import print_score_update
+from amussis.base.config import ConfigView
 from amussis.state import ScoreSnapshot
 
 
@@ -88,7 +89,9 @@ def test_score_update_never_shows_an_imperfect_score_as_perfect(capsys: object) 
     prev = ScoreSnapshot(
         overall=99.96, objective=99.96, strict=99.96, verified=99.96
     )
-    print_score_update(state, prev, config={"target_strict_score": 100})
+    print_score_update(
+        state, prev, config=ConfigView.from_mapping({"target_strict_score": 100})
+    )
 
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert "100.0/100" not in out

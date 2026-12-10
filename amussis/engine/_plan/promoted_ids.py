@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import guarded_protected_ids
 
 
-def _promoted_ids(plan: dict[str, Any]) -> list[str]:
-    promoted = plan.get("promoted_ids")
+def _promoted_ids(plan: PlanModel) -> list[str]:
+    promoted = cast(dict[str, Any], plan).get("promoted_ids")
     if isinstance(promoted, list):
         return promoted
     promoted = []
@@ -17,7 +18,7 @@ def _promoted_ids(plan: dict[str, Any]) -> list[str]:
     return promoted
 
 
-def add_promoted_ids(plan: dict[str, Any], issue_ids: list[str]) -> None:
+def add_promoted_ids(plan: PlanModel, issue_ids: list[str]) -> None:
     """Append issue IDs to promoted_ids preserving existing order."""
     promoted = _promoted_ids(plan)
     existing = set(promoted)
@@ -29,7 +30,7 @@ def add_promoted_ids(plan: dict[str, Any], issue_ids: list[str]) -> None:
         existing.add(issue_id)
 
 
-def prune_promoted_ids(plan: dict[str, Any], issue_ids: set[str] | list[str]) -> None:
+def prune_promoted_ids(plan: PlanModel, issue_ids: set[str] | list[str]) -> None:
     """Remove issue IDs from promoted_ids if present."""
     remove_set = set(issue_ids)
     if not remove_set:
@@ -38,7 +39,7 @@ def prune_promoted_ids(plan: dict[str, Any], issue_ids: set[str] | list[str]) ->
     plan["promoted_ids"] = [issue_id for issue_id in promoted if issue_id not in remove_set]
 
 
-def promoted_insertion_index(order: list[str], plan: dict[str, Any]) -> int:
+def promoted_insertion_index(order: list[str], plan: PlanModel) -> int:
     """Return insertion index immediately after the last promoted item."""
     promoted = set(_promoted_ids(plan))
     if not promoted:
@@ -51,11 +52,11 @@ def promoted_insertion_index(order: list[str], plan: dict[str, Any]) -> int:
 
 
 def has_promoted_execution_candidate(
-    plan: dict[str, Any] | None,
+    plan: Mapping[str, Any] | None,
     candidate_ids: Iterable[str],
 ) -> bool:
     """Return whether a live execution candidate was explicitly promoted."""
-    if not isinstance(plan, dict):
+    if not isinstance(plan, Mapping):
         return False
     promoted = plan.get("promoted_ids")
     if not isinstance(promoted, list) or not promoted:

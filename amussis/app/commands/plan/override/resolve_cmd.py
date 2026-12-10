@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 
+from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
     show_note_length_requirement,
@@ -19,13 +20,14 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
 )
 from amussis.engine.plan_state import STRATEGY_PREFIX
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
+from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
+
+from amussis.engine.plan_ops import split_synthetic_patterns
 
 from .resolve_helpers import (
     check_cluster_guard,
     refuse_protected_resolution,
-    split_synthetic_patterns,
 )
 
 from .resolve_workflow import resolve_workflow_patterns
@@ -87,7 +89,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
         save_once = workflow_outcome.save_transaction
         args.patterns = patterns
 
-    plan: dict | None = None
+    plan: PlanModel | None = None
     try:
         runtime = command_runtime(args)
         state = runtime.state

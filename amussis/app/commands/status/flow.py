@@ -19,15 +19,13 @@ from amussis.app.commands.helpers.queue_progress import (
     score_display_mode,
 )
 from amussis.app.commands.next.render_nudges import render_uncommitted_reminder
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_mapping
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
-from amussis.base.tooling import check_config_staleness, check_tool_staleness
-from amussis.engine._work_queue.context import queue_context
+from amussis.base.tooling import check_tool_staleness
+from amussis.engine.work_queue import queue_context
 from amussis.engine.plan_state import load_plan
 from amussis.intelligence.narrative.core import NarrativeContext, compute_narrative
 from amussis.intelligence.narrative.review_staleness import (
@@ -57,14 +55,18 @@ from .render import (
 _logger = logging.getLogger(__name__)
 
 
-def _print_status_warnings(config: dict, state: dict) -> None:
-    if config.get("hermes_enabled"):
+def _print_status_warnings(
+    config: ConfigView,
+    state: dict,
+    *,
+    config_warning: str | None = None,
+) -> None:
+    if config.hermes_enabled:
         print(colorize(
             '  ⚕ Hermes agent mode — model switching, autoreply, task handoff active'
             '\n    To disable: set "hermes_enabled": false in config.json',
             "cyan",
         ))
-    config_warning = check_config_staleness(config)
     if config_warning:
         print(colorize(f"  {config_warning}", "yellow"))
     tool_warning = check_tool_staleness(state)
@@ -88,7 +90,7 @@ def _build_status_context(
     args: argparse.Namespace,
     *,
     state: dict,
-    config: dict,
+    config: ConfigView,
     target_strict_score: float,
 ) -> tuple[dict, object, dict, list[str]]:
     lang = resolve_lang(args)
@@ -105,7 +107,7 @@ def _build_status_context(
         plan=plan,
         target_strict=target_strict_score,
     )
-    ignores = config.get("ignore", [])
+    ignores = config.ignore
     return plan, queue_ctx, narrative, ignores
 
 
@@ -132,7 +134,7 @@ def _show_status_progress(
     show_tier_progress_table(by_tier)
 
 
-def _print_review_staleness(state: StateModel, config: dict) -> None:
+def _print_review_staleness(state: StateModel, config: ConfigView) -> None:
     """Print the measured age of the review on record, not the threshold.
 
     The threshold is only meaningful next to a real age: printing the configured
@@ -181,11 +183,11 @@ def print_score_section(
         try:
             from amussis.app.commands.status.sparkline import (
                 extract_strict_trend,
-                render_sparkline,
+                format_sparkline,
             )
-            from amussis.state_compat import load_progression
+            from amussis.state_ops import load_progression
 
-            spark = render_sparkline(extract_strict_trend(load_progression()))
+            spark = format_sparkline(extract_strict_trend(load_progression()))
             if spark:
                 print(colorize(f"  {spark}", "dim"))
         except Exception:
@@ -203,7 +205,8 @@ def render_terminal_status(
     args: argparse.Namespace,
     *,
     state: dict,
-    config: dict,
+    config: ConfigView,
+    config_warning: str | None = None,
     stats: dict,
     dim_scores: dict,
     scorecard_dims: list[dict],
@@ -211,7 +214,7 @@ def render_terminal_status(
     suppression: dict,
 ) -> None:
     """Render full terminal status output and write status query payload."""
-    _print_status_warnings(config, state)
+    _print_status_warnings(config, state, config_warning=config_warning)
     scores = measured_score_snapshot(state)
     by_tier = {
         tier: coerce_mapping(value)

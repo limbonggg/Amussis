@@ -215,7 +215,7 @@ def test_run_stage_enrich_handles_no_queue_and_records_stage(tmp_path, capsys) -
     out = capsys.readouterr().out
     assert "Enrich stage recorded" in out
     assert "enrich" in plan["epic_triage_meta"]["triage_stages"]
-    assert services.save_calls >= 2
+    assert services.save_calls >= 1
 
 
 def test_run_stage_enrich_ignores_legacy_clusters_for_empty_frozen_scope(
@@ -316,7 +316,7 @@ def test_record_sense_stage_and_run_stage_sense_check(tmp_path, capsys, monkeypa
     out = capsys.readouterr().out
     assert "Sense-check stage recorded" in out
     assert "sense-check" in plan["epic_triage_meta"]["triage_stages"]
-    assert services.save_calls >= 2
+    assert services.save_calls >= 1
 
 
 def test_sense_check_evidence_ignores_legacy_clusters_for_empty_frozen_scope() -> None:

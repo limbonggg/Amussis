@@ -118,7 +118,7 @@ def _print_tree(
     )
 
 
-def render_tree_lines(
+def format_tree_lines(
     root: dict,
     *,
     max_depth: int,
@@ -131,4 +131,4 @@ def render_tree_lines(
     return lines
 
 
-__all__ = ["render_tree_lines"]
+__all__ = ["format_tree_lines"]

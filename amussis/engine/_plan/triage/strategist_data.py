@@ -8,9 +8,10 @@ families from ``strategist_trajectories`` and ``strategist_lifecycle``.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.core import detect_recurring_patterns
 from amussis.engine._plan.triage.strategist_lifecycle import (
@@ -97,10 +98,10 @@ def _open_review_and_resolved_review_issues(
         if not isinstance(issue, dict) or not is_review_work_item(issue):
             continue
         status = str(issue.get("status", ""))
-        if status == "open":
-            open_review[issue_id] = issue
+        if status == Status.OPEN:
+            open_review[issue_id] = cast(dict[str, Any], issue)
         elif status in _ACTIVELY_RESOLVED_STATUSES or issue.get("resolved_at"):
-            resolved_review[issue_id] = issue
+            resolved_review[issue_id] = cast(dict[str, Any], issue)
     return open_review, resolved_review
 
 
@@ -156,7 +157,7 @@ def collect_strategist_input(
         open_issue_count=sum(
             1
             for issue in (work_items or {}).values()
-            if isinstance(issue, dict) and str(issue.get("status", "")) == "open"
+            if isinstance(issue, dict) and str(issue.get("status", "")) == Status.OPEN
         ),
         scan_count=int(state.get("scan_count", len(scan_history)) or 0),
         backlog_by_dimension=inventory["backlog_by_dimension"],

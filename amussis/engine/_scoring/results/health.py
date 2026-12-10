@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, overload
 
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.text_utils import is_numeric
@@ -10,7 +10,6 @@ from amussis.engine._scoring.policy.core import (
     MECHANICAL_DIMENSION_WEIGHTS,
     MECHANICAL_WEIGHT_FRACTION,
     MIN_SAMPLE,
-    SUBJECTIVE_DIMENSION_WEIGHTS,
     SUBJECTIVE_WEIGHT_FRACTION,
 )
 from amussis.base.rounding import display_score
@@ -79,27 +78,15 @@ def _mechanical_dimension_weight(name: str) -> float:
 
 
 def _subjective_dimension_weight(name: str, data: dict) -> float:
-    subjective_meta = (
-        coerce_mapping(
-            coerce_mapping(data.get("detectors")).get("subjective_assessment")
-        )
-        if isinstance(data, dict)
-        else {}
+    subjective_meta = coerce_mapping(
+        coerce_mapping(data.get("detectors")).get("subjective_assessment")
     )
-    configured = (
-        subjective_meta.get("configured_weight")
-        if isinstance(subjective_meta, dict)
-        else None
-    )
-    if is_numeric(configured):
+    configured: object = subjective_meta.get("configured_weight")
+    # isinstance narrows object; is_numeric owns the bool and finite policy.
+    if isinstance(configured, (int, float)) and is_numeric(configured):
         return max(0.0, float(configured))
 
-    return float(
-        SUBJECTIVE_DIMENSION_WEIGHTS.get(
-            _normalize_dimension_name(name),
-            1.0,
-        )
-    )
+    return 1.0
 
 
 def _empty_health_breakdown() -> HealthBreakdown:
@@ -207,7 +194,21 @@ def _categorize_dimension_row(
     return pool, row
 
 
-def _pool_average(weighted_sum: float, total_weight: float, *, empty_default: float | None) -> float | None:
+@overload
+def _pool_average(
+    weighted_sum: float, total_weight: float, *, empty_default: float
+) -> float: ...
+
+
+@overload
+def _pool_average(
+    weighted_sum: float, total_weight: float, *, empty_default: None
+) -> float | None: ...
+
+
+def _pool_average(
+    weighted_sum: float, total_weight: float, *, empty_default: float | None
+) -> float | None:
     if total_weight <= 0:
         return empty_default
     return weighted_sum / total_weight
@@ -343,7 +344,7 @@ def compute_health_breakdown(
         mech_weight += effective
         mechanical_rows.append(row)
 
-    mech_avg = float(_pool_average(mech_sum, mech_weight, empty_default=100.0))
+    mech_avg = _pool_average(mech_sum, mech_weight, empty_default=100.0)
     subj_avg = _pool_average(subj_sum, subj_weight, empty_default=None)
     mechanical_fraction, subjective_fraction = _pool_fractions(
         mech_weight,

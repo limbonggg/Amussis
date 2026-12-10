@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from amussis.base import config as config_mod
+from amussis.base.config import ConfigView
 from amussis.base.config.zone_scope import ZoneOverrideView
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.base.discovery.paths import get_project_root
+from amussis.base.enums import Status
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
@@ -26,7 +29,7 @@ _IGNORED_SCOPE_RANK: dict[str | None, int] = {
 }
 
 
-def _zone_overrides(config: dict) -> dict[str, str]:
+def _zone_overrides(config: ConfigView) -> dict[str, str]:
     """Return the flat effective override mapping loaded into *config*.
 
     ``load_config`` projects the v2/legacy storage down to one flat
@@ -131,20 +134,18 @@ def _resolve_zone_target(filepath: str) -> tuple[Path, str]:
 
 def _open_issue_count(state, key: str, resolved: Path) -> int:
     """Count the open issues a zone override touches (read-only)."""
-    issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
+    issues: Mapping[str, object] = work_items_of(state)
     targets = {key, str(resolved)}
     return sum(
         1
         for issue in issues.values()
         if isinstance(issue, dict)
-        and issue.get("status") == "open"
+        and issue.get("status") == Status.OPEN
         and str(issue.get("file", "")) in targets
     )
 
 
-def _warn_scores_may_be_stale(config: dict) -> None:
+def _warn_scores_may_be_stale(config: ConfigView) -> None:
     """Tell the user the published score predates the change."""
     warning = check_config_staleness(config)
     if warning:

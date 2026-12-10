@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from amussis.base.enums import Confidence
 from amussis.engine._state import filtering as state_query_mod
 from amussis.engine._state.issue_semantics import MECHANICAL_DEFECT, SCAN_ORIGIN
 from amussis.engine._state.schema import CURRENT_VERSION
@@ -222,6 +223,20 @@ class TestMakeIssue:
         assert f["summary"] == "sum"
         assert f["issue_kind"] == MECHANICAL_DEFECT
         assert f["origin"] == SCAN_ORIGIN
+
+    def test_confidence_string_becomes_enum_member(self, monkeypatch):
+        monkeypatch.setattr(state_query_mod, "rel", lambda p: p)
+        f = make_issue("d", "f.py", "n", tier=2, confidence="medium", summary="sum")
+        assert isinstance(f["confidence"], Confidence)
+        assert f["confidence"] is Confidence.MEDIUM
+
+    def test_unknown_confidence_passes_through_unchanged(self, monkeypatch):
+        monkeypatch.setattr(state_query_mod, "rel", lambda p: p)
+        f = make_issue(
+            "d", "f.py", "n", tier=2, confidence="custom-token", summary="sum"
+        )
+        assert f["confidence"] == "custom-token"
+        assert not isinstance(f["confidence"], Confidence)
 
 
 class TestEmptyState:

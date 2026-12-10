@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, NotRequired, Required, TypedDict, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -224,6 +225,8 @@ class EpicTriageMeta(TypedDict, total=False):
     triage_defer_state: dict[str, Any]
     issue_dispositions: dict[str, IssueDisposition]
     triage_force_visible: bool
+    triage_recommended: bool
+    workflow_plan_just_resolved: bool
     strategist_briefing: StrategistBriefing
 
 
@@ -233,12 +236,21 @@ class RefreshState(TypedDict, total=False):
     lifecycle_phase: str
     postflight_scan_completed_at_scan_count: int
     pending_import_scores: dict[str, Any]
+    workflow_plan_just_resolved: bool
+    subjective_review_completed_at_scan_count: int
+    _subjective_migration_pruned: bool
 
 
-class PlanModel(TypedDict, total=False):
-    version: Required[int]
-    created: Required[str]
-    updated: Required[str]
+class PlanPayload(TypedDict, total=False):
+    """Pre-normalization plan document.
+
+    Parsed JSON may omit any key; ``ensure_plan_defaults`` seeds the keys
+    ``empty_plan`` guarantees before the payload becomes a ``PlanModel``.
+    """
+
+    version: int
+    created: str
+    updated: str
     queue_order: list[str]
     deferred: list[str]
     skipped: dict[str, SkipEntry]
@@ -256,8 +268,51 @@ class PlanModel(TypedDict, total=False):
     commit_log: list[CommitRecord]
     uncommitted_issues: list[str]
     commit_tracking_branch: str | None
-    completed_clusters: NotRequired[list[dict[str, Any]]]
-    _forward_incompatible: bool
+    completed_clusters: list[dict[str, Any]]
+    _forward_incompatible: int
+    scan_count_at_plan_start: int
+    scan_gate_skipped: bool
+    create_plan_resolved_this_cycle: bool
+    epic_triage_meta_corrupt: str
+
+
+class PlanModel(TypedDict, total=False):
+    """Post-load plan document: every key ``empty_plan`` seeds is Required.
+
+    Standalone rather than a ``PlanPayload`` subclass: mypy forbids
+    redeclaring an inherited optional key as Required (the base would allow
+    ``del`` on it), and TypedDicts with differing requiredness are not
+    structural subtypes either.  Payload functions therefore take
+    ``PlanPayload | dict[str, Any]`` and post-load callers reach them through
+    the ``dict[str, Any]`` arm.
+    """
+
+    version: Required[int]
+    created: Required[str]
+    updated: Required[str]
+    queue_order: Required[list[str]]
+    deferred: Required[list[str]]
+    skipped: Required[dict[str, SkipEntry]]
+    active_cluster: Required[str | None]
+    overrides: Required[dict[str, ItemOverride]]
+    clusters: Required[dict[str, Cluster]]
+    superseded: Required[dict[str, SupersededEntry]]
+    promoted_ids: Required[list[str]]
+    plan_start_scores: Required[PlanStartScores]
+    refresh_state: Required[RefreshState]
+    execution_log: Required[list[ExecutionLogEntry]]
+    epic_triage_meta: Required[EpicTriageMeta]
+    commit_log: Required[list[CommitRecord]]
+    uncommitted_issues: Required[list[str]]
+    commit_tracking_branch: Required[str | None]
+    previous_plan_start_scores: PlanStartScores
+    subjective_defer_meta: dict[str, Any]
+    completed_clusters: list[dict[str, Any]]
+    _forward_incompatible: int
+    scan_count_at_plan_start: int
+    scan_gate_skipped: bool
+    create_plan_resolved_this_cycle: bool
+    epic_triage_meta_corrupt: str
 
 
 def empty_plan() -> PlanModel:
@@ -285,39 +340,43 @@ def empty_plan() -> PlanModel:
     }
 
 
-def ensure_plan_defaults(plan: dict[str, Any]) -> None:
+def ensure_plan_defaults(plan: PlanModel) -> None:
     """Normalize a loaded plan to ensure all keys exist.
 
     Runtime contract is v8-only. Legacy payloads are upgraded in-place once.
+    The mutation itself happens through a ``dict[str, Any]`` view: TypedDicts
+    are not assignable to mutable mapping types in either direction, and the
+    payload is a plain dict at runtime regardless of its annotation.
     """
-    _upgrade_plan_to_v8(plan)
+    view = cast(dict[str, Any], plan)
+    _upgrade_plan_to_v8(view)
     defaults = empty_plan()
     for key, value in defaults.items():
-        plan.setdefault(key, value)
-    subjective_defer_meta = plan.get("subjective_defer_meta")
+        view.setdefault(key, value)
+    subjective_defer_meta = view.get("subjective_defer_meta")
     if isinstance(subjective_defer_meta, dict):
         subjective_defer_meta.pop("force_visible_ids", None)
-    epic_triage_meta = plan.get("epic_triage_meta")
+    epic_triage_meta = view.get("epic_triage_meta")
     if isinstance(epic_triage_meta, dict):
         epic_triage_meta.pop("triage_force_visible", None)
 
 
-def triage_clusters(plan: dict[str, Any]) -> dict[str, Cluster]:
+def triage_clusters(plan: PlanModel) -> dict[str, Cluster]:
     """Return clusters whose name starts with ``EPIC_PREFIX``."""
     clusters: dict[str, Cluster] = {}
-    for name, cluster in coerce_mapping(plan.get("clusters")).items():
+    for name, cluster in coerce_mapping(plan["clusters"]).items():
         if name.startswith(EPIC_PREFIX) and isinstance(cluster, dict):
             clusters[name] = cast(Cluster, cluster)
     return clusters
 
 
-def live_planned_queue_ids(plan: dict[str, Any] | None) -> set[str]:
+def live_planned_queue_ids(plan: Mapping[str, Any] | None) -> set[str]:
     """Return substantive live queue IDs sourced only from ``queue_order``.
 
     Overrides and clusters are ownership metadata — they must never expand
     the live queue.  Only explicit ``queue_order`` entries count.
     """
-    if not isinstance(plan, dict):
+    if not isinstance(plan, Mapping):
         return set()
     skipped_ids = set(coerce_mapping(plan.get("skipped")).keys())
     return {
@@ -332,7 +391,7 @@ def live_planned_queue_ids(plan: dict[str, Any] | None) -> set[str]:
 
 def executable_objective_ids(
     all_objective_ids: set[str],
-    plan: dict[str, Any] | None,
+    plan: PlanModel | None,
 ) -> set[str]:
     """Return objective IDs eligible for execution.
 
@@ -360,7 +419,7 @@ def executable_objective_ids(
     return set()
 
 
-def validate_plan(plan: dict[str, Any]) -> None:
+def validate_plan(plan: Mapping[str, Any]) -> None:
     """Raise ValueError when plan invariants are violated."""
     if not isinstance(plan.get("version"), int):
         raise ValueError("plan.version must be an int")
@@ -400,6 +459,7 @@ __all__ = [
     "ItemOverride",
     "LastTriageSnapshot",
     "PlanModel",
+    "PlanPayload",
     "PlanStartScores",
     "RefreshState",
     "SkipEntry",

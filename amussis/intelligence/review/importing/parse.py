@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from amussis.base.coercions import coerce_optional_str
 from amussis.base.discovery.paths import get_project_root
@@ -143,7 +144,9 @@ def _normalize_import_payload_shape(
 
     policy = payload.get(ASSESSMENT_POLICY_KEY)
     normalized_policy = (
-        policy if isinstance(policy, dict) else AssessmentImportPolicyModel().to_dict()
+        AssessmentImportPolicyModel.from_mapping(policy).to_dict()
+        if isinstance(policy, dict)
+        else AssessmentImportPolicyModel().to_dict()
     )
     if errors:
         return None, errors
@@ -212,7 +215,7 @@ def _coerce_optional_object(
 
 
 def _coerce_reviewed_files(
-    payload: ImportRootPayload, *, errors: list[str]
+    payload: Mapping[str, object], *, errors: list[str]
 ) -> list[str]:
     """Normalize reviewed_files to trimmed string list."""
     reviewed_files = payload.get("reviewed_files")
@@ -482,7 +485,7 @@ def _normalize_import_root_payload(
     )
     if key_error is not None:
         return None, [key_error]
-    return payload, []
+    return cast(ImportRootPayload, payload), []
 
 
 def _validate_override_option_conflicts(

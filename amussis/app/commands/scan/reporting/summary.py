@@ -10,17 +10,15 @@ import amussis.state_scoring as scoring_mod
 from amussis.app.commands.helpers.score_update import print_strict_target_nudge
 from amussis.base.output.terminal import format_score_delta
 from amussis.base.rounding import display_score
-from amussis.app.commands.scan.reporting import presentation as presentation_mod
+from amussis.app.output import presentation as presentation_mod
 from amussis.app.commands.scan.reporting.agent_context import is_agent_environment
 from amussis.app.commands.scan.reporting.attribution import show_score_attribution
-from amussis.app.commands.scan.reporting.subjective import BLIND_PACKET_POINTER
-from amussis.app.commands.status.strict_target import (
-    format_strict_target_progress,
-)
+from amussis.app.commands.helpers.subjective import BLIND_PACKET_POINTER
+from amussis.app.commands.helpers.rendering import format_strict_target_progress
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
-from amussis.engine._concerns.generators import generate_concerns
+from amussis.engine.concerns import generate_concerns
 from amussis.state_io import StateModel
 
 logger = logging.getLogger(__name__)
@@ -30,7 +28,7 @@ def _consecutive_subjective_integrity_status(
     state: StateModel, status: str
 ) -> int:
     """Return consecutive trailing scans with the given subjective-integrity status."""
-    history = state.get("scan_history", [])
+    history: object = state.get("scan_history", [])
     if not isinstance(history, list):
         return 0
 
@@ -191,8 +189,6 @@ def _subjective_score_composition(
 
     weights: dict[str, float] = {}
     for entry in breakdown.get("entries", ()):
-        if not isinstance(entry, dict):
-            continue
         try:
             weights[str(entry.get("name"))] = float(
                 entry.get("effective_weight") or 0.0

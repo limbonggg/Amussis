@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections import defaultdict
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.discovery.paths import get_area
-from amussis.state_compat import path_scoped_issues
-from amussis.state_compat import is_assessment_request
+from amussis.state_ops import path_scoped_issues
+from amussis.state_ops import is_assessment_request
 from amussis.state_io import work_items_of
 
 
@@ -32,7 +33,7 @@ def collect_structural_areas(
         issue
         for issue in issues.values()
         if issue["tier"] in (3, 4)
-        and issue["status"] in ("open", "wontfix")
+        and issue["status"] in (Status.OPEN, Status.WONTFIX)
         and not is_assessment_request(issue)
     ]
     if len(structural) < 5:
@@ -64,8 +65,8 @@ def build_area_rows(
     for area, area_issues in sorted_areas[:max_areas]:
         t3 = sum(1 for issue in area_issues if issue["tier"] == 3)
         t4 = sum(1 for issue in area_issues if issue["tier"] == 4)
-        open_count = sum(1 for issue in area_issues if issue["status"] == "open")
-        debt_count = sum(1 for issue in area_issues if issue["status"] == "wontfix")
+        open_count = sum(1 for issue in area_issues if issue["status"] == Status.OPEN)
+        debt_count = sum(1 for issue in area_issues if issue["status"] == Status.WONTFIX)
         weight = sum(issue["tier"] for issue in area_issues)
         rows.append(
             [

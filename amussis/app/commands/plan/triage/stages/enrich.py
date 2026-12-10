@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.user_message import print_user_message
@@ -25,14 +26,48 @@ from ..validation.enrich_rendering import (
     _require_organize_stage_for_enrich,
 )
 from ..validation.refusals import refuse_blocked
-from ..completion_flow import count_log_activity_since
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from amussis.engine.plan_triage import ensure_triage_meta
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback
-from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ..services import (
+    TriageServices,
+    default_triage_services,
+    plan_lock_scope,
+    save_plan_with_log,
+)
 from amussis.base.coercions import coerce_mapping
 
 ColorizeFn = Callable[[str, str], str]
+
+
+class RecordEnrichStageFn(Protocol):
+    """Contract for recording the enrich stage into triage stages."""
+
+    def __call__(
+        self,
+        stages: dict,
+        *,
+        report: str,
+        shallow_count: int,
+        existing_stage: dict | None,
+        is_reuse: bool,
+    ) -> list[str]: ...
+
+
+class AutoConfirmOrganizeForCompleteFn(Protocol):
+    """Contract for auto-confirming the organize stage during enrichment."""
+
+    def __call__(
+        self,
+        *,
+        plan: dict,
+        stages: dict,
+        stage: str,
+        attestation: str | None,
+        save_plan_fn: Callable[[dict], None] | None = None,
+    ) -> bool: ...
+
 
 _ORGANIZE_UNCONFIRMED = (
     "Cannot enrich: organize stage not confirmed.\n"
@@ -52,7 +87,7 @@ class EnrichStageDeps:
     resolve_reusable_report: Callable[[str | None, dict | None], tuple[str | None, bool]] = (
         resolve_reusable_report
     )
-    record_enrich_stage: Callable[..., list[str]] = record_enrich_stage
+    record_enrich_stage: RecordEnrichStageFn = record_enrich_stage
     count_log_activity_since: Callable[[dict, str | None], dict[str, int]] = (
         count_log_activity_since
     )
@@ -61,7 +96,10 @@ class EnrichStageDeps:
     print_cascade_clear_feedback: Callable[[list[str], dict], None] = print_cascade_clear_feedback
     default_triage_services: Callable[[], TriageServices] = default_triage_services
     get_project_root: Callable[[], Path] | None = None
-    auto_confirm_organize_for_complete: Callable[..., bool] | None = None
+    auto_confirm_organize_for_complete: AutoConfirmOrganizeForCompleteFn | None = None
+
+
+_DEFAULT_ENRICH_DEPS = EnrichStageDeps()
 
 
 def _resolve_enrich_stage_context(
@@ -214,7 +252,7 @@ def run_stage_enrich(
     deps: EnrichStageDeps | None = None,
 ) -> None:
     """Record the ENRICH stage with validation and optional auto-confirm."""
-    resolved_deps = deps or EnrichStageDeps()
+    resolved_deps = deps or _DEFAULT_ENRICH_DEPS
     resolved_services, plan, state, stages, report, attestation = _resolve_enrich_stage_context(
         args=args,
         services=services,
@@ -248,7 +286,9 @@ def run_stage_enrich(
 
     get_project_root = resolved_deps.get_project_root
     if get_project_root is None:
-        from amussis.base.discovery.paths import get_project_root
+        from amussis.base.discovery.paths import get_project_root as _default_project_root
+
+        get_project_root = _default_project_root
 
     triage_ids = active_triage_issue_scope(plan, state)
     quality_report = evaluate_enrich_quality(
@@ -284,15 +324,12 @@ def run_stage_enrich(
         is_reuse=is_reuse,
     )
 
-    resolved_services.save_plan(plan)
-
-    resolved_services.append_log_entry(
+    save_plan_with_log(
+        resolved_services,
         plan,
         "triage_enrich",
-        actor="user",
         detail={"shallow_count": total_bare, "reuse": is_reuse},
     )
-    resolved_services.save_plan(plan)
 
     print(
         resolved_deps.colorize(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
@@ -33,18 +35,15 @@ def clear_focus(plan: PlanModel) -> None:
 
 def clear_focus_if_cluster_empty(plan: PlanModel) -> None:
     """Clear focus when a normalized active cluster has no queue members."""
-    active = plan.get("active_cluster")
+    active = plan["active_cluster"]
     if not active:
         return
-    cluster = coerce_mapping(coerce_mapping(plan.get("clusters")).get(active))
-    if cluster is None:
-        plan["active_cluster"] = None
-        return
+    cluster = coerce_mapping(coerce_mapping(plan["clusters"]).get(active))
     issue_ids = coerce_sequence(cluster.get("issue_ids"))
     if not issue_ids:
         plan["active_cluster"] = None
         return
-    queue_order = set(coerce_sequence(plan.get("queue_order")))
+    queue_order = set(coerce_sequence(plan["queue_order"]))
     if not any(issue_id in queue_order for issue_id in issue_ids):
         plan["active_cluster"] = None
 
@@ -59,15 +58,16 @@ def reset_plan(plan: PlanModel) -> None:
     not about its contents: clearing the keys must not drop it, or a reset
     would rewrite a newer-version file as the current schema.
     """
-    created = plan.get("created", utc_now())
+    view = cast(dict[str, Any], plan)
+    created = plan["created"]
     forward_incompatible = plan.get("_forward_incompatible")
-    plan.clear()
+    view.clear()
     for k, v in empty_plan().items():
-        plan[k] = v
-    plan["created"] = created
-    plan["plan_start_scores"] = {"reset": True}
+        view[k] = v
+    view["created"] = created
+    view["plan_start_scores"] = {"reset": True}
     if forward_incompatible:
-        plan["_forward_incompatible"] = forward_incompatible
+        view["_forward_incompatible"] = forward_incompatible
 
 
 def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:
@@ -94,13 +94,13 @@ def purge_ids(plan: PlanModel, issue_ids: list[str]) -> int:
         if fid in skipped:
             skipped.pop(fid)
             was_present = True
-        for cluster_name, cluster in coerce_mapping(plan.get("clusters")).items():
+        for cluster_name, cluster in coerce_mapping(plan["clusters"]).items():
             ids = coerce_sequence(coerce_mapping(cluster).get("issue_ids"))
             if fid in ids:
                 ids.remove(fid)
                 removed_by_cluster.setdefault(cluster_name, []).append(fid)
                 was_present = True
-        override = coerce_mapping(plan.get("overrides")).get(fid)
+        override = coerce_mapping(plan["overrides"]).get(fid)
         if override and override.get("cluster"):
             override["cluster"] = None
             override["updated_at"] = utc_now()

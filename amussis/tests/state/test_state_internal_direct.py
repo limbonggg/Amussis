@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import amussis.engine._state.filtering as filtering_mod
+import amussis.engine.contracts.issues as issues_contract
 import amussis.engine._state.issue_semantics as issue_semantics_mod
 import amussis.engine._state.noise as noise_mod
 import amussis.engine._state.persistence as persistence_mod
@@ -187,7 +188,7 @@ def test_state_persistence_honors_monkeypatched_state_file(monkeypatch, tmp_path
 
 def test_match_and_resolve_issues_updates_state():
     state = schema_mod.empty_state()
-    open_issue = filtering_mod.make_issue(
+    open_issue = issues_contract.make_issue(
         "unused",
         "pkg/a.py",
         "name",
@@ -195,7 +196,7 @@ def test_match_and_resolve_issues_updates_state():
         confidence="high",
         summary="unused name",
     )
-    hidden_issue = filtering_mod.make_issue(
+    hidden_issue = issues_contract.make_issue(
         "unused",
         "pkg/b.py",
         "name",
@@ -233,7 +234,7 @@ def test_match_and_resolve_issues_updates_state():
 
 def test_fixed_resolution_can_verify_auto_resolved_issue():
     state = schema_mod.empty_state()
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "test_coverage",
         "pkg/a.py",
         "untested_module",
@@ -298,7 +299,7 @@ def test_open_scope_breakdown_splits_in_scope_and_out_of_scope():
 def test_resolve_fixed_review_marks_assessment_stale_preserves_score():
     """Resolving a review issue as fixed marks assessment stale but keeps score."""
     state = schema_mod.empty_state()
-    review_issue = filtering_mod.make_issue(
+    review_issue = issues_contract.make_issue(
         "review",
         "pkg/a.py",
         "naming",
@@ -334,7 +335,7 @@ def test_resolve_fixed_review_marks_assessment_stale_preserves_score():
 def test_resolve_wontfix_review_marks_assessment_stale():
     """Resolving a review issue as wontfix also marks assessment stale."""
     state = schema_mod.empty_state()
-    review_issue = filtering_mod.make_issue(
+    review_issue = issues_contract.make_issue(
         "review",
         "pkg/a.py",
         "naming",
@@ -366,7 +367,7 @@ def test_resolve_wontfix_review_marks_assessment_stale():
 def test_resolve_false_positive_review_marks_assessment_stale():
     """Resolving a review issue as false_positive also marks assessment stale."""
     state = schema_mod.empty_state()
-    review_issue = filtering_mod.make_issue(
+    review_issue = issues_contract.make_issue(
         "review",
         "pkg/a.py",
         "naming",
@@ -397,7 +398,7 @@ def test_resolve_false_positive_review_marks_assessment_stale():
 def test_resolve_non_review_issue_does_not_mark_stale():
     """Resolving a non-review issue does not touch subjective assessments."""
     state = schema_mod.empty_state()
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "unused",
         "pkg/a.py",
         "name",
@@ -426,7 +427,7 @@ def test_resolve_non_review_issue_does_not_mark_stale():
 def test_resolve_wontfix_captures_snapshot_metadata():
     state = schema_mod.empty_state()
     state["scan_count"] = 17
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "structural",
         "pkg/a.py",
         "",
@@ -456,7 +457,7 @@ def test_resolve_wontfix_captures_snapshot_metadata():
 def test_resolve_stale_wontfix_refreshes_original_wontfix_snapshot():
     state = schema_mod.empty_state()
     state["scan_count"] = 24
-    original = filtering_mod.make_issue(
+    original = issues_contract.make_issue(
         "smells",
         "pkg/a.py",
         "monster_function",
@@ -471,7 +472,7 @@ def test_resolve_stale_wontfix_refreshes_original_wontfix_snapshot():
         "scan_count": 1,
         "detail": {"loc": 180, "complexity_score": 40},
     }
-    stale = filtering_mod.make_issue(
+    stale = issues_contract.make_issue(
         "stale_wontfix",
         "pkg/a.py",
         original["id"],
@@ -503,7 +504,7 @@ def test_resolve_stale_wontfix_refreshes_original_wontfix_snapshot():
 
 def test_resolve_open_reopens_non_open_issue_and_increments_reopen_count():
     state = schema_mod.empty_state()
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "review",
         "pkg/a.py",
         "naming",

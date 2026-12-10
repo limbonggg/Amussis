@@ -49,7 +49,7 @@ def normalize_legacy_findings_alias(
     return None
 
 
-def extract_reviewed_files(data: list[dict] | dict) -> list[str]:
+def extract_reviewed_files(data: object) -> list[str]:
     """Parse optional reviewed-file list from import payload."""
     if not isinstance(data, dict):
         return []

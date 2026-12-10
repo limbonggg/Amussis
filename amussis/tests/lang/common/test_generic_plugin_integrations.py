@@ -192,13 +192,6 @@ class TestFixers:
             result = fixer.fix(entries, dry_run=False, path=Path("."))
         assert result.skip_reasons == {"tool_unavailable": 1}
 
-    def test_fixer_takes_scan_path(self):
-        tool = {
-            "label": "t", "cmd": "echo", "fmt": "gnu",
-            "id": "test_fixer_path_flag", "tier": 2, "fix_cmd": "echo --fix",
-        }
-        assert make_generic_fixer(tool).takes_scan_path is True
-
     def test_fixer_dry_run_groups_issues_by_file(self):
         tool = {
             "label": "t", "cmd": "echo", "fmt": "gnu",

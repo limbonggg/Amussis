@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
+from amussis.base.enums import Status
 
 __all__ = [
     "MergeScanOptions",
@@ -45,7 +47,7 @@ from amussis.engine._state.scope import path_scoped_issues, scan_path_of
 
 def _latest_trusted_assessment_import_timestamp(state: StateModel) -> str:
     """Return the newest trusted assessment-import timestamp, if present."""
-    for raw_entry in reversed(state.get("assessment_import_audit", []) or []):
+    for raw_entry in reversed(cast(Sequence[object], state.get("assessment_import_audit", []) or [])):
         if not isinstance(raw_entry, dict):
             continue
         if raw_entry.get("mode") not in TRUSTED_ASSESSMENT_MODES:
@@ -70,9 +72,10 @@ def _preserve_fresh_assessment_on_reconcile(
     assessment was imported after the previous scan, we should not immediately
     invalidate it based on that older scan delta.
     """
+    state_map: Mapping[str, Any] = state if state is not None else {}
     import_id = payload.get("assessment_import_id")
     if import_id:
-        for entry in reversed((state or {}).get("assessment_import_audit", []) or []):
+        for entry in reversed(cast(Sequence[object], state_map.get("assessment_import_audit", []) or [])):
             if not isinstance(entry, dict) or entry.get("assessment_import_id") != import_id:
                 continue
             scan_count = entry.get("reconciled_scan_count")
@@ -80,7 +83,7 @@ def _preserve_fresh_assessment_on_reconcile(
                 entry.get("mode") in TRUSTED_ASSESSMENT_MODES
                 and isinstance(scan_count, int)
                 and not isinstance(scan_count, bool)
-                and (state or {}).get("scan_count") == scan_count + 1
+                and state_map.get("scan_count") == scan_count + 1
             )
         return False
     if previous_last_scan == "" or latest_trusted_import_ts == "":
@@ -105,7 +108,7 @@ def _mark_stale_on_mechanical_change(
     Only marks dimensions that already have an assessment — doesn't create
     new entries for dimensions that have never been reviewed.
     """
-    assessments = state.get("subjective_assessments")
+    assessments = cast(Mapping[str, object], state.get("subjective_assessments"))
     if not isinstance(assessments, dict) or not assessments:
         return
 
@@ -353,7 +356,7 @@ def merge_scan(
     chronic_reopeners = [
         issue
         for issue in existing.values()
-        if issue.get("reopen_count", 0) >= 2 and issue["status"] == "open"
+        if issue.get("reopen_count", 0) >= 2 and issue["status"] == Status.OPEN
     ]
 
     validate_state_invariants(state)

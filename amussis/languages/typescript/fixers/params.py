@@ -1,12 +1,15 @@
 """Unused params fixer: prefixes unused function/callback params with _."""
 
 import re
+from pathlib import Path
 
 from amussis.languages._framework.base.types import FixResult
 from amussis.languages.typescript.fixers.fixer_io import apply_fixer
 
 
-def fix_unused_params(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+def fix_unused_params(
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+) -> FixResult:
     """Prefix unused function/callback/catch parameters with _ to signal intentional non-use."""
 
     def _transform(lines: list[str], file_entries: list[dict]):

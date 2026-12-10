@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import amussis.app.commands.status.flow as flow_mod
 from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 from amussis.app.commands.status.render_io import show_tier_progress_table
+from amussis.base.config import ConfigView
 
 
 def test_print_score_section_frozen_mode_uses_frozen_renderer(monkeypatch) -> None:
@@ -77,7 +78,7 @@ def test_render_terminal_status_writes_query_payload_with_empty_plan(monkeypatch
             "files_scanned": 0,
             "scan_count": 0,
         },
-        config={"review_max_age_days": 7},
+        config=ConfigView.from_mapping({"review_max_age_days": 7}),
         stats={"by_tier": {}},
         dim_scores={},
         scorecard_dims=[],
@@ -126,7 +127,7 @@ def test_render_terminal_status_never_prints_placeholder_scores_on_plan_reconstr
     flow_mod.render_terminal_status(
         argparse.Namespace(path=".", lang=None),
         state=state,
-        config={},
+        config=ConfigView.from_mapping({}),
         stats={"by_tier": {}},
         dim_scores={},
         scorecard_dims=[],

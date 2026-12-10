@@ -6,7 +6,7 @@ import argparse
 
 import pytest
 
-import amussis.app.commands.plan.triage.command as triage_mod
+import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import PlanGateBlockedError, TriageValidationError
 from amussis.engine._plan.schema import empty_plan
@@ -66,7 +66,7 @@ def _fake_services(plan, state, save_plan_fn=None):
         load_plan=lambda *a, **kw: plan,
         save_plan=save_plan_fn or (lambda p, *a, **kw: None),
         collect_triage_input=lambda p, s: type("TI", (), {
-            "open_issues": s.get("issues", {}),
+            "review_issues": s.get("issues", {}),
             "resolved_issues": {},
             "new_since_last": [],
             "resolved_since_last": [],

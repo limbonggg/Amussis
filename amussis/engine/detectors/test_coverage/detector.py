@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from amussis.engine.detectors.coverage.mapping import (
+from .mapping import (
     analyze_test_quality,
     import_based_mapping,
     naming_based_mapping,
     promote_owner_coverage,
     transitive_coverage,
 )
-from amussis.engine.detectors.coverage.mapping_imports import (
+from .mapping.imports import (
     _discover_additional_test_mapping_files,
 )
 from amussis.engine.contracts.zones import FileZoneMap

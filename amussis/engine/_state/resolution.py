@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
+from amussis.base.enums import Status
 
 __all__ = [
     "coerce_assessment_score",
@@ -19,10 +20,11 @@ from amussis.engine._state import recompute_stats
 from amussis.engine._state.filtering import _matches_pattern
 from amussis.engine._state.issue_semantics import (
     is_imported_confirmed_concern,
-    is_review_finding,
+    is_review_defect_work_item,
 )
 from amussis.engine._state.schema import (
     StateModel,
+    SubjectiveAssessment,
     ensure_state_defaults,
     preserve_integrity_target,
     utc_now,
@@ -36,11 +38,11 @@ def coerce_assessment_score(value: object) -> float | None:
     Returns ``None`` when the value cannot be interpreted as a numeric score
     (e.g. bools, non-numeric strings, missing keys).
     """
-    if is_numeric(value):
+    if isinstance(value, (str, bytes, int, float)) and is_numeric(value):
         return display_score(max(0.0, min(100.0, float(value))))
     if isinstance(value, dict):
         raw = value.get("score")
-        if not is_numeric(raw):
+        if not isinstance(raw, (str, bytes, int, float)) or not is_numeric(raw):
             return None
         return display_score(max(0.0, min(100.0, float(raw))))
     return None
@@ -68,7 +70,7 @@ def _mark_stale_assessments_on_review_resolve(
 
     touched_dimensions: set[str] = set()
     for issue in resolved_issues:
-        if not is_review_finding(issue) and not is_imported_confirmed_concern(issue):
+        if not is_review_defect_work_item(issue) and not is_imported_confirmed_concern(issue):
             continue
         dimension = str(coerce_mapping(issue.get("detail")).get("dimension", "")).strip()
         if dimension:
@@ -85,7 +87,7 @@ def _mark_stale_assessments_on_review_resolve(
             payload["stale_since"] = now
         else:
             score = coerce_percent(payload)
-            stale: dict[str, object] = {
+            stale: SubjectiveAssessment = {
                 "score": 0.0 if score is None else score,
                 "needs_review_refresh": True,
                 "refresh_reason": f"review_issue_{status}",
@@ -129,12 +131,12 @@ def resolve_issues(
     """Set issue status for matches and return affected issue IDs."""
     status_filter = (
         "all"
-        if status == "open"
+        if status == Status.OPEN
         or (
-            status == "fixed"
+            status == Status.FIXED
             and bool(attestation)
         )
-        else "open"
+        else Status.OPEN
     )
     matches = match_issues(state, pattern, status_filter=status_filter)
     return _resolve_matches(state, matches, status, note, attestation)
@@ -160,7 +162,7 @@ def resolve_issue_ids(
         for issue_id in dict.fromkeys(issue_ids)
         if (issue := issues.get(issue_id)) is not None
         and not issue.get("suppressed")
-        and (status == "open" or issue["status"] == "open")
+        and (status == Status.OPEN or issue["status"] == Status.OPEN)
     ]
     return _resolve_matches(state, matches, status, note, attestation)
 
@@ -178,16 +180,16 @@ def _resolve_matches(
     resolved_issues: list[dict] = []
 
     def _refresh_original_wontfix(issue: dict) -> None:
-        if status != "fixed" or issue.get("detector") != "stale_wontfix":
+        if status != Status.FIXED or issue.get("detector") != "stale_wontfix":
             return
         detail = coerce_mapping(issue.get("detail"))
         original_issue_id = detail.get("original_issue_id")
         if not isinstance(original_issue_id, str) or not original_issue_id:
             return
         original = state["work_items"].get(original_issue_id)
-        if not isinstance(original, dict) or original.get("status") != "wontfix":
+        if not isinstance(original, dict) or original.get("status") != Status.WONTFIX:
             return
-        snapshot_scan_count = int(state.get("scan_count", 0) or 0)
+        snapshot_scan_count = state["scan_count"]
         original["wontfix_scan_count"] = snapshot_scan_count
         original["wontfix_snapshot"] = {
             "captured_at": now,
@@ -198,15 +200,15 @@ def _resolve_matches(
         }
 
     for issue in matches:
-        previous_status = str(issue.get("status", "open")).strip() or "open"
-        if status == "fixed" and previous_status not in {"open", "auto_resolved"}:
+        previous_status = str(issue.get("status", Status.OPEN)).strip() or Status.OPEN
+        if status == Status.FIXED and previous_status not in {Status.OPEN, Status.AUTO_RESOLVED}:
             continue
-        if status == "open" and previous_status == "open":
+        if status == Status.OPEN and previous_status == Status.OPEN:
             continue
 
         extra_updates: dict[str, object] = {}
-        if status == "wontfix":
-            snapshot_scan_count = int(state.get("scan_count", 0) or 0)
+        if status == Status.WONTFIX:
+            snapshot_scan_count = state["scan_count"]
             extra_updates["wontfix_scan_count"] = snapshot_scan_count
             extra_updates["wontfix_snapshot"] = {
                 "captured_at": now,
@@ -215,7 +217,7 @@ def _resolve_matches(
                 "confidence": issue.get("confidence"),
                 "detail": copy.deepcopy(issue.get("detail", {})),
             }
-        if status == "open":
+        if status == Status.OPEN:
             issue["reopen_count"] = int(issue.get("reopen_count", 0) or 0) + 1
             issue.pop("wontfix_scan_count", None)
             issue.pop("wontfix_snapshot", None)
@@ -238,7 +240,7 @@ def _resolve_matches(
             "attested_at": now,
             "scan_verified": False,
         }
-        if previous_status == "auto_resolved":
+        if previous_status == Status.AUTO_RESOLVED:
             resolution_attestation["previous_status"] = previous_status
         updates: dict[str, object] = {
             "status": status,

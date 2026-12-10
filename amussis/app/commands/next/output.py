@@ -10,11 +10,11 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
-from amussis.engine.work_queue import cluster_dependency_warnings
-from amussis.engine._work_queue.types import (
+from amussis.engine.work_queue import (
     SerializedClusterMember,
     SerializedQueueItem,
     WorkQueueItem,
+    cluster_dependency_warnings,
 )
 
 _CLUSTER_MEMBER_SAMPLE_LIMIT = 25
@@ -280,7 +280,7 @@ def build_query_payload(
     return payload
 
 
-def render_markdown_for_command(
+def format_markdown_for_command(
     items: Sequence[WorkQueueItem],
     *,
     command: str,
@@ -312,7 +312,7 @@ def render_markdown_for_command(
     return "\n".join(lines)
 
 
-def render_output_document(
+def format_output_document(
     output_format: str,
     payload: dict[str, Any],
     items: Sequence[WorkQueueItem],
@@ -329,7 +329,7 @@ def render_output_document(
     """
     if output_format == "md":
         return (
-            render_markdown_for_command(
+            format_markdown_for_command(
                 items,
                 command=command,
                 queue_explanation=payload.get("queue_explanation"),
@@ -364,7 +364,7 @@ def write_output_file(
     try:
         safe_write_text_fn(
             output_file,
-            render_output_document(output_format, payload, items, command=command),
+            format_output_document(output_format, payload, items, command=command),
         )
         print(
             colorize_fn(
@@ -391,7 +391,7 @@ def emit_non_terminal_output(
     queue_explanation = payload.get("queue_explanation")
     renderers = {
         "json": lambda: print(json.dumps(payload, indent=2)),
-        "md": lambda: print(render_markdown_for_command(
+        "md": lambda: print(format_markdown_for_command(
             items, command=command, queue_explanation=queue_explanation,
         )),
     }
@@ -426,8 +426,8 @@ __all__ = [
     "build_query_payload",
     "emit_non_terminal_output",
     "next_error_payload",
-    "render_markdown_for_command",
-    "render_output_document",
+    "format_markdown_for_command",
+    "format_output_document",
     "serialize_item",
     "write_output_file",
 ]

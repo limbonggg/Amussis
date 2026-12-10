@@ -13,7 +13,7 @@ from amussis.base.discovery.source import find_ts_and_tsx_files
 from amussis.base.output.terminal import colorize, print_table
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.search.grep import grep_count_files, grep_files
-from amussis.base.signal_patterns import DEPRECATION_MARKER_RE
+from amussis.languages._framework.base.signal_patterns import DEPRECATION_MARKER_RE
 from amussis.languages.typescript.detectors.contracts import DetectorResult
 
 logger = logging.getLogger(__name__)

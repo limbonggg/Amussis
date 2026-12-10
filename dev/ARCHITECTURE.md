@@ -52,7 +52,7 @@ Assignment is mechanical:
 | **L4 engine** | everything else under `engine`: `_concerns`, `_plan`, `_scoring`, `_state`, `_work_queue`, `planning`, `hook_registry`, `plan_ops`, `plan_state`, `plan_triage`, `scoring`, `work_queue` | remaining `top == "engine"` |
 | **L5 intelligence** | `intelligence`, `intelligence.narrative`, `intelligence.review`, `intelligence.integrity` | `top == "intelligence"` |
 | **L6 app** | `app`, `app.cli_support`, `app.commands`, `app.output`, plus `cli.py` and `__main__.py` | `top == "app"`, or module in `ENTRY_MODULES` |
-| **ROOT** *(unplaced, not a layer)* | `state`, `state_compat`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
+| **ROOT** *(unplaced, not a layer)* | `state`, `state_ops`, `state_io`, `state_scoring`, `state_score_snapshot`, `conftest`, and any module the model does not recognise | `ROOT = 99` sentinel |
 | **outside the model** | `amussis.data`, `amussis.tests` | in `arch_graph.EXCLUDE_DIRS`; not in the graph |
 
 Four notes that are easy to get wrong:
@@ -93,8 +93,8 @@ of the 27 pinned edges in §3.
 
 | Source layer | May import | Must not import |
 | --- | --- | --- |
-| L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` — except the 1 pinned edge in §3 |
-| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
+| L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` |
+| L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 3 pinned `hook_registry` edges; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
 | L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 9 pinned L4 edges (`_state.filtering`, `_scoring.policy.core`) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
 | L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 11 pinned edges |
 | L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
@@ -112,24 +112,25 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
 budgets are ceilings, not required counts. Current measurements: **24**
 runtime upward edges against the **27** ceiling, **0** cross-layer runtime
-SCCs, and 4 runtime SCCs holding 13 modules (largest 6).
+SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 
 | Target | Ceiling | Why the direction is allowed |
 | --- | --- | --- |
 | `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
 | `engine.hook_registry` | 3 | detectors need language hooks; the registry is the documented seam |
 | `engine._scoring.policy.core` | 1 | plugin registration asks the scoring policy for detector metadata |
-| `intelligence.review.dimensions.data` | 2 | dimension payload loading from `base` and `_scoring` |
+| `intelligence.review.dimensions.data` | 2 | dimension payload loading from `engine.contracts` and `_scoring` |
 | `engine._state.schema_types_issues` | 2 | Rust phases build issue TypedDicts |
 | `intelligence.integrity` | 1 | `_work_queue.synthetic` reads review staleness |
 | `languages.framework` | 1 | `languages/__init__.py` (L2) imports the L3-filed facade module |
 
 Root edges (`MAX_ROOT_EDGES`, runtime scope) — edges whose *target* is an
 unplaced `state*` shim, keyed by source layer. The first five columns are the
-pinned **ceilings**. Measured counts equal those ceilings; L6-to-root and
+pinned **ceilings**. Measured budgeted sources are at or below the ceilings
+(currently L4 measures 6 against its ceiling of 7); L6-to-root and
 root-to-root edges are deliberately unbudgeted. The L5 ceiling moved 13 → 16
 in cycle 8 as a deliberate direction change: intelligence/review narrative
-callers now import the sanctioned root state facades (`state_compat`,
+callers now import the sanctioned root state facades (`state_ops`,
 `state_scoring`) instead of private `engine._scoring`/`engine._state`
 internals — facade bypasses shrank (state 331 → 323, scoring 50 → 46) while
 the sanctioned-facade edge budget grew.
@@ -137,7 +138,7 @@ the sanctioned-facade edge budget grew.
 | | L0 base | L2 framework | L3 plugin | L4 engine | L5 intelligence | L6 app | root |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | budget (ceiling) | 1 | 10 | 13 | 7 | 16 | — | — |
-| measured now | 1 | 10 | 13 | 7 | 16 | 62 | 4 |
+| measured now | 1 | 10 | 13 | 6 | 16 | 151 | 7 |
 
 L6 and root-to-root edges are measured and printed but deliberately unbudgeted:
 the app layer wiring state is the designed direction, and budgeting it would
@@ -147,7 +148,7 @@ layering decision.
 
 Cycles: a large **annotation-only** cycle remains in the static graph —
 `TYPE_CHECKING` imports only, so nothing executes. At runtime the cross-layer
-cycle count is **0**. The budget is 36
+cycle count is **0**. The budget is 33
 (`MAX_STATIC_CROSS_LAYER_MODULES`). It measures **module count** inside the
 cycle, not coupling strength: it was raised once to buy a lazily imported
 tree-sitter lookup in `generic_support.capabilities`, and again to 36 when the
@@ -169,9 +170,10 @@ not real.
 
 | Private package | Public facade | Rule | Budget |
 | --- | --- | --- | --- |
-| `engine._work_queue` | `engine.work_queue` | enforced, may only shrink | 104 bypass pairs |
+| `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
+| `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_compat`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 323 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 272 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
@@ -182,9 +184,11 @@ growth. Read the command, not this table, for today's measurement.
 `from x import a, b` statement produces three pairs. Only growth fails; removing
 a pair passes and prints a hint to re-baseline.
 
-`engine.planning` is a public package, not a facade: it owns read-only
-plan/queue rendering and selection (`generate_plan_md`, `get_next_item`,
-`generate_issues`), and its `__init__` states the ownership split explicitly.
+`engine.planning` is a public package, not a facade: it owns read-only plan
+rendering and selection (`generate_plan_md`, `get_next_item`,
+`get_next_items`); scan issue generation lives in `engine/scan.py`, queue
+builders in `engine/_work_queue/plan_policy.py`, and scorecard projection in
+`engine/scorecard/`.
 
 ---
 
@@ -314,8 +318,9 @@ loader uses the primitive directly.
 The schema owners are `engine/_state/schema.py` and `engine/_plan/schema/`.
 `amussis/state_io.py` (persistence + schema) and
 `amussis/state_scoring.py` (score-only) are the public facades;
-`amussis/state.py` is a frozen legacy re-export surface over `state_compat.py`
-(explicit names, migration pending — it may only shrink, never grow).
+`amussis/state.py` is a frozen legacy re-export surface over the canonical
+state doors `state_io.py`, `state_ops.py` and `state_score_snapshot.py`
+(explicit names — it may only shrink, never grow).
 Command modules do not introduce ad-hoc persisted fields.
 
 ---
@@ -324,7 +329,7 @@ Command modules do not introduce ad-hoc persisted fields.
 
 ```
 scan ─→ generate_issues ─→ merge_scan ─→ recompute_stats ─→ save_state ─→ reconcile_plan
-         (planning/scan)    (_state/merge)  (_scoring/state_integration)         (_plan/sync)
+         (scan)             (_state/merge)  (_scoring/state_integration)         (_plan/sync)
                                                                                     │
 review ─→ prepare packets ─→ external reviewing agent ─→ import ─→ merge_scan ─────┤
          (intelligence/review)                                                        │
@@ -333,7 +338,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
          (_work_queue/core)                                (+ app command adapters)
 ```
 
-* **Detect.** `engine/planning/scan.py::generate_issues` runs a language's
+* **Detect.** `engine/scan.py::generate_issues` runs a language's
   `LangRun` phases: extractors → detectors → normalization. Detectors are
   data-in/data-out and live at L1; language knowledge lives at L3.
 * **Merge.** `engine/_state/merge.py::merge_scan` upserts findings into
@@ -365,7 +370,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
   orchestration, confirmations, display, and the deterministic per-stage
   prompt builders (`prompts/`). Triage writes clusters,
   overrides and queue order into `plan.json`; `next` then renders the projection:
-  `app/commands/next/cmd.py` → `engine/planning/queue_policy.py::build_execution_queue`
+  `app/commands/next/cmd.py` → `engine/_work_queue/plan_policy.py::build_execution_queue`
   → `engine/_work_queue/core.py::build_work_queue`.
 
 ---

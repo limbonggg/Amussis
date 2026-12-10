@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from amussis.engine.contracts.issues import utc_now
 from amussis.base.coercions import (
     coerce_count,
     coerce_mapping,
@@ -42,6 +42,7 @@ from amussis.engine._state.schema_types import (
     ScoreConfidenceDetector,
     ScoreConfidenceModel,
     StateModel,
+    StatePayload,
     StateStats,
     SubjectiveAssessment,
     SubjectiveAssessmentJudgment,
@@ -115,11 +116,6 @@ def get_state_file() -> Path:
 CURRENT_VERSION = 3
 
 
-def utc_now() -> str:
-    """Return current UTC timestamp with second-level precision."""
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 def empty_state() -> StateModel:
     """Return a new empty state payload."""
     work_items: dict[str, WorkItem] = {}
@@ -162,7 +158,7 @@ def _as_non_negative_int(value: Any, default: int = 0) -> int:
     return int(number) if number >= 0 else 0
 
 
-def work_items_of(state: StateModel | dict[str, Any]) -> dict[str, WorkItem]:
+def work_items_of(state: Mapping[str, Any]) -> dict[str, WorkItem]:
     """Return the canonical work-item mapping. Never returns a copy.
 
     This is the only sanctioned way to reach work items. ``state["issues"]`` is
@@ -249,7 +245,7 @@ def migrate_state_version(state: StateModel | dict[str, Any]) -> MigrationReport
     for step in STATE_MIGRATIONS:
         if _coerce_version(state) != step.from_version:
             continue
-        step.apply(state)
+        step.apply(cast(dict[str, Any], state))
         state["version"] = step.to_version
         applied.append(f"v{step.from_version}->v{step.to_version}")
     final = _coerce_version(state)
@@ -716,13 +712,13 @@ def _normalize_scan_history(
     state: StateModel | dict[str, Any], report: RepairReport | None
 ) -> None:
     """Drop non-object history entries, then repair per-entry mapping fields."""
-    clean_history: list[dict] = []
+    clean_history: list[ScanHistoryEntry] = []
     dropped_history = 0
-    for entry in state["scan_history"]:
+    for entry in cast(list[object], state["scan_history"]):
         if not isinstance(entry, dict):
             dropped_history += 1
             continue
-        clean_history.append(entry)
+        clean_history.append(cast(ScanHistoryEntry, entry))
     if dropped_history:
         if report is not None:
             report.dropped["scan_history"] = [
@@ -734,7 +730,7 @@ def _normalize_scan_history(
         _repair_history_entry_fields(entry, entry_index, report)
 
 
-def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | None = None) -> None:
+def ensure_state_defaults(state: StatePayload | StateModel | dict[str, Any], *, report: RepairReport | None = None) -> None:
     """Normalize loose/legacy state payloads to a valid base shape in-place.
 
     ``report``, when supplied, collects every field this function silently
@@ -746,18 +742,19 @@ def ensure_state_defaults(state: StateModel | dict, *, report: RepairReport | No
     fields), then the container shape repairs guarantee the ``work_items``/
     ``scan_history`` collections the per-item and per-entry stages iterate.
     """
-    migrate_state_keys(state)
-    _seed_state_defaults_and_version(state)
-    _repair_declared_containers(state, report)
-    _repair_optional_collections(state, report)
-    _repair_dimension_coverage(state, report)
-    _repair_runner_usage(state, report)
-    _normalize_codebase_metrics(state, report)
-    _normalize_ignore_integrity(state, report)
-    _normalize_scan_metadata(state)
-    _normalize_work_items(state, report)
-    _normalize_scan_history(state, report)
-    state["scan_count"] = _as_non_negative_int(state.get("scan_count", 0), default=0)
+    view = cast(dict[str, Any], state)
+    migrate_state_keys(view)
+    _seed_state_defaults_and_version(view)
+    _repair_declared_containers(view, report)
+    _repair_optional_collections(view, report)
+    _repair_dimension_coverage(view, report)
+    _repair_runner_usage(view, report)
+    _normalize_codebase_metrics(view, report)
+    _normalize_ignore_integrity(view, report)
+    _normalize_scan_metadata(view)
+    _normalize_work_items(view, report)
+    _normalize_scan_history(view, report)
+    view["scan_count"] = _as_non_negative_int(view.get("scan_count", 0), default=0)
 
 
 def validate_work_item(issue_id: str, issue: object) -> list[str]:
@@ -830,7 +827,7 @@ def repair_state_document(state: StateModel | dict[str, Any]) -> RepairReport:
         return report
 
     for key in list(items):
-        issue = items[key]
+        issue: object = items[key]
         if not isinstance(issue, dict):
             report.dropped[str(key)] = ["not an object"]
             items.pop(key, None)
@@ -869,8 +866,14 @@ def normalize_and_repair(state: StateModel | dict[str, Any]) -> RepairReport:
     return report
 
 
-def validate_state_invariants(state: StateModel) -> None:
-    """Raise ValueError when core state invariants are violated."""
+def validate_state_invariants(state: StatePayload | StateModel) -> None:
+    """Raise ValueError when core state invariants are violated.
+
+    Typed for the pre-cast payload because the isinstance checks are honest
+    only before normalization is trusted; post-load ``StateModel`` callers
+    validate the same runtime object through the second union arm (mypy does
+    not treat required-key models as subtypes of optional-key payloads).
+    """
     if not isinstance(state.get("work_items"), dict):
         raise ValueError("state.work_items must be a dict")
     if not isinstance(state.get("stats"), dict):
@@ -896,11 +899,11 @@ def validate_state_invariants(state: StateModel) -> None:
 
 
 def _coerce_scan_source(
-    state: StateModel | dict[str, Any],
-    metadata: dict[str, Any] | None = None,
+    state: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None = None,
 ) -> str:
-    raw_metadata = metadata if isinstance(metadata, dict) else state.get("scan_metadata")
-    metadata_dict = raw_metadata if isinstance(raw_metadata, dict) else {}
+    raw_metadata = metadata if isinstance(metadata, Mapping) else state.get("scan_metadata")
+    metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     raw_source = metadata_dict.get("source")
     source = raw_source if isinstance(raw_source, str) else ""
     if state.get("last_scan"):
@@ -910,33 +913,33 @@ def _coerce_scan_source(
     return "empty"
 
 
-def scan_source(state: StateModel | dict[str, Any]) -> str:
+def scan_source(state: Mapping[str, Any]) -> str:
     """Return the normalized source that backs the current runtime state."""
     metadata = state.get("scan_metadata")
-    return _coerce_scan_source(state, metadata if isinstance(metadata, dict) else None)
+    return _coerce_scan_source(state, metadata if isinstance(metadata, Mapping) else None)
 
 
-def scan_metadata(state: StateModel | dict[str, Any]) -> ScanMetadataModel:
+def scan_metadata(state: Mapping[str, Any]) -> ScanMetadataModel:
     """Return normalized scan metadata for capability-aware command logic."""
     raw = state.get("scan_metadata")
-    if isinstance(raw, dict):
+    if isinstance(raw, Mapping):
         return cast(ScanMetadataModel, raw)
     if state.get("last_scan"):
         return {"source": "scan"}
     return empty_state()["scan_metadata"]
 
 
-def scan_inventory_available(state: StateModel | dict[str, Any]) -> bool:
+def scan_inventory_available(state: Mapping[str, Any]) -> bool:
     """Whether command consumers can rely on the current issue inventory."""
     return scan_source(state) in {"scan", "plan_reconstruction"}
 
 
-def scan_metrics_available(state: StateModel | dict[str, Any]) -> bool:
+def scan_metrics_available(state: Mapping[str, Any]) -> bool:
     """Whether scan-derived metrics/timestamps are present."""
     return scan_source(state) == "scan"
 
 
-def scan_reconstructed_issue_count(state: StateModel | dict[str, Any]) -> int:
+def scan_reconstructed_issue_count(state: Mapping[str, Any]) -> int:
     """Return the number of issues reconstructed from a saved plan, if any."""
     if scan_source(state) != "plan_reconstruction":
         return 0
@@ -949,9 +952,10 @@ def scan_reconstructed_issue_count(state: StateModel | dict[str, Any]) -> int:
 
 def preserve_integrity_target(state: StateModel) -> float | None:
     """Extract the current subjective integrity target so recompute doesn't erase it."""
-    integrity = state.get("subjective_integrity")
-    if not isinstance(integrity, dict):
+    raw_integrity = cast(object, state.get("subjective_integrity"))
+    if not isinstance(raw_integrity, dict):
         return None
+    integrity = raw_integrity
     raw = integrity.get("target_score")
     if raw is None:
         return None

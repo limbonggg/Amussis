@@ -9,8 +9,9 @@ impossible.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
-from amussis.base.config import target_strict_for_state
+from amussis.base.config import ConfigView, target_strict_for_state
 from amussis.engine._plan.persistence import (
     resolve_plan_load_status as resolve_persisted_plan_load_status,
 )
@@ -69,7 +70,7 @@ def resolve_plan_load_status(
 def queue_context(
     state: StateModel,
     *,
-    config: dict | None = None,
+    config: ConfigView | None = None,
     plan: PlanOption = _PLAN_AUTO_LOAD,
     target_strict: float | None = None,
     scan_path: ScanPathOption | _ScanPathUnset = _SCAN_PATH_UNSET,
@@ -119,7 +120,7 @@ def queue_context(
         target_strict=resolved_target,
         plan_load_status=plan_load_status,
         snapshot=snapshot,
-        snapshot_scan_path=resolved_scan_path,
+        snapshot_scan_path=cast(str | None, resolved_scan_path),
         snapshot_scope=scope,
         snapshot_chronic=chronic,
     )

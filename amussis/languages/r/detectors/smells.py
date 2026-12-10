@@ -135,9 +135,9 @@ def _find_library_calls_in_node(node, source: bytes, filepath: str, raw_content:
         if current.type == "call":
             fn_child = current.child_by_field_name("function")
             if fn_child and fn_child.type == "identifier":
-                fn_name = source[fn_child.start_byte:fn_child.end_byte]
-                if isinstance(fn_name, bytes):
-                    fn_name = fn_name.decode("utf-8", errors="replace")
+                fn_name = source[fn_child.start_byte:fn_child.end_byte].decode(
+                    "utf-8", errors="replace"
+                )
                 if fn_name in ("library", "require"):
                     line = current.start_point[0] + 1
                     if line not in seen_lines:

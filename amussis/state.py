@@ -1,32 +1,56 @@
-"""Legacy ``amussis.state`` umbrella — frozen surface, migration pending.
+"""Legacy ``amussis.state`` umbrella — frozen re-export surface.
 
-Prefer the canonical facades in new code: ``amussis.state_io`` (persistence
-and schema), ``amussis.state_scoring`` (scoring reads),
-``amussis.state_score_snapshot`` (the four-score snapshot) and
-``amussis.state_compat`` (state operations).  This module remains only to
-preserve the long-standing ``from amussis import state`` import path that
-twenty-odd runtime modules still use.
+New code imports the canonical doors directly: ``amussis.state_io`` (schema and
+persistence), ``amussis.state_score_snapshot`` (the four-score snapshot),
+``amussis.state_scoring`` (scoring reads) and ``amussis.state_ops`` (state
+operations).  This module keeps the long-standing ``from amussis import state``
+path working for the twenty-odd runtime modules that still use it.
 
-The surface is re-exported explicitly rather than wildcarded, frozen at the
-81 names below: additions to ``amussis.state_compat`` no longer leak through
-this door.  New names belong on the canonical facades, never here; this list
-may only shrink as importers migrate.
+The surface is re-exported explicitly, frozen at the 81 names below; additions
+to the canonical doors never leak through this door, and this list may only
+shrink as importers migrate.
 """
 
-from amussis.state_compat import (
+from amussis.state_io import (
     CURRENT_VERSION,
-    DEFAULT_ISSUE_NOISE_BUDGET,
-    DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,
     ConcernDismissal,
     DimensionScore,
     Issue,
-    MergeScanOptions,
     ScanMetadataModel,
-    ScoreSnapshot,
     StateModel,
     StateStats,
     SubjectiveAssessment,
     SubjectiveIntegrity,
+    empty_state,
+    ensure_state_defaults,
+    get_state_dir,
+    get_state_file,
+    json_default,
+    load_state,
+    migrate_state_keys,
+    mutate_state,
+    save_state,
+    scan_inventory_available,
+    scan_metadata,
+    scan_metrics_available,
+    scan_reconstructed_issue_count,
+    scan_source,
+    utc_now,
+    validate_state_invariants,
+)
+from amussis.state_score_snapshot import (
+    ScoreSnapshot,
+    get_objective_score,
+    get_overall_score,
+    get_strict_score,
+    get_verified_strict_score,
+    score_snapshot,
+    suppression_metrics,
+)
+from amussis.state_ops import (
+    DEFAULT_ISSUE_NOISE_BUDGET,
+    DEFAULT_ISSUE_NOISE_GLOBAL_BUDGET,
+    MergeScanOptions,
     append_progression_event,
     apply_issue_noise_budget,
     build_plan_checkpoint_event,
@@ -37,39 +61,27 @@ from amussis.state_compat import (
     build_triage_complete_event,
     coerce_assessment_score,
     counts_toward_objective_backlog,
-    empty_state,
-    ensure_state_defaults,
     ensure_work_item_semantics,
     execution_log_ids_since,
     extract_review_payload_detail,
     find_suspect_detectors,
-    get_objective_score,
-    get_overall_score,
-    get_state_dir,
-    get_state_file,
-    get_strict_score,
-    get_verified_strict_score,
     has_saved_plan_without_scan,
     is_assessment_request,
+    is_defect_work_item,
     is_ignored,
-    is_review_finding,
+    is_review_defect_work_item,
     is_review_work_item,
     is_synthetic_id,
-    is_triage_finding,
     issue_in_scan_scope,
     issue_suppression_fingerprint,
-    json_default,
     last_plan_checkpoint_timestamp,
     load_progression,
-    load_state,
     make_issue,
     match_issues,
     matched_ignore_pattern,
     maybe_append_entered_planning,
     maybe_append_execution_drain,
     merge_scan,
-    migrate_state_keys,
-    mutate_state,
     objective_backlog_count,
     open_scope_breakdown,
     path_scoped_issues,
@@ -83,18 +95,8 @@ from amussis.state_compat import (
     resolve_issue_noise_settings,
     resolve_issue_ids,
     resolve_issues,
-    save_state,
-    scan_inventory_available,
-    scan_metadata,
-    scan_metrics_available,
     scan_path_of,
-    scan_reconstructed_issue_count,
-    scan_source,
-    score_snapshot,
-    suppression_metrics,
     upsert_issues,
-    utc_now,
-    validate_state_invariants,
 )
 
 __all__ = [
@@ -135,11 +137,11 @@ __all__ = [
     "get_verified_strict_score",
     "has_saved_plan_without_scan",
     "is_assessment_request",
+    "is_defect_work_item",
     "is_ignored",
-    "is_review_finding",
+    "is_review_defect_work_item",
     "is_review_work_item",
     "is_synthetic_id",
-    "is_triage_finding",
     "issue_in_scan_scope",
     "issue_suppression_fingerprint",
     "json_default",

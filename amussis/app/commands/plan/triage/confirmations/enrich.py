@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from typing import Protocol
 
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.user_message import print_user_message
 
 from ..services import TriageServices, default_triage_services
 from amussis.engine.plan_triage import active_triage_issue_scope, scoped_manual_clusters_with_issues
-from amussis.engine.plan_triage import (
-    EnrichQualityIssue as _ConfirmationCheckIssue,
-)
 from amussis.engine.plan_triage import (
     EnrichQualityReport as _ConfirmationCheckReport,
 )
@@ -25,6 +23,16 @@ from .shared import (
     finalize_stage_confirmation,
 )
 from ..validation.refusals import refuse_blocked
+
+
+class _ConfirmationCheckIssue(Protocol):
+    """The report fields confirmation rendering reads."""
+
+    @property
+    def total(self) -> int: ...
+
+    @property
+    def rows(self) -> list[tuple]: ...
 
 
 def _refuse_confirmation_failure(

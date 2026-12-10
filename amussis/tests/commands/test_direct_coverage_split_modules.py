@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.engine.planning.scorecard_dimensions as scorecard_dimensions
+import amussis.engine.scorecard.dimensions as scorecard_dimensions
 import amussis.app.output.scorecard_parts.theme as scorecard_theme
 import amussis.engine._scoring.detection as scoring_detection
 import amussis.engine._scoring.policy.core as scoring_policy

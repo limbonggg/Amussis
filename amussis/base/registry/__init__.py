@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any
+from typing import Any, overload
 
 from .catalog_entries import DETECTORS as _CATALOG_DETECTORS
 from .catalog_models import (
@@ -35,6 +35,12 @@ class _DetectorRegistryState:
 
 class _DisplayOrderView(Sequence[str]):
     """Read-only compatibility view for legacy `_DISPLAY_ORDER` users."""
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[str, ...]: ...
 
     def __getitem__(self, index: int | slice) -> str | tuple[str, ...]:
         if isinstance(index, slice):

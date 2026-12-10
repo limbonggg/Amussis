@@ -8,9 +8,9 @@ impact-ranked narrative action whose order is unrelated to the queue.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import build_execution_queue
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     cluster_exists,
@@ -19,13 +19,15 @@ from amussis.engine.work_queue import (
 )
 
 if TYPE_CHECKING:
+    from amussis.engine.plan_state import PlanModel
+    from amussis.engine.work_queue import WorkQueueItem
     from amussis.state_io import StateModel
 
 
 def served_queue_head(
     state: StateModel,
-    plan: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    plan: PlanModel | None,
+) -> WorkQueueItem | None:
     """Return the item ``next`` renders first, or ``None`` for an empty queue.
 
     Mirrors the view transforms in ``next``: a persisted cluster focus filters
@@ -41,7 +43,7 @@ def served_queue_head(
         options=QueueBuildOptions(
             status="open",
             count=None,
-            plan=plan,
+            plan=cast(dict[str, Any], plan),
             include_skipped=False,
         ),
     )
@@ -59,11 +61,11 @@ def served_queue_head(
 
 def subjective_review_head(
     state: StateModel,
-    plan: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    plan: PlanModel | None,
+) -> WorkQueueItem | None:
     """Return the served head only when it is subjective review work."""
     head = served_queue_head(state, plan)
-    if not isinstance(head, dict):
+    if head is None:
         return None
     if head.get("kind") == "subjective_dimension":
         return head

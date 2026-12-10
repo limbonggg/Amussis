@@ -8,16 +8,18 @@ import pytest
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine.detectors.coverage.mapping import (
-    _map_test_to_source,
-    _strip_test_markers,
+from amussis.engine.detectors.test_coverage.mapping import (
     analyze_test_quality,
     build_test_import_index,
     get_test_files_for_prod,
     import_based_mapping,
     transitive_coverage,
 )
-from amussis.engine.detectors.coverage.mapping_imports import (
+from amussis.engine.detectors.test_coverage.mapping.core import (
+    _map_test_to_source,
+    _strip_test_markers,
+)
+from amussis.engine.detectors.test_coverage.mapping.imports import (
     _infer_lang_name,
     _parse_test_imports,
 )
@@ -33,7 +35,7 @@ def _make_zone_map(file_list: list[str]) -> FileZoneMap:
     """Build a minimal FileZoneMap with standard test-detection rules.
 
     ``rel_fn=rel_to_project`` mirrors production
-    (``engine/planning/scan.py::_build_zone_map``): zone rules match
+    (``engine/scan.py::_build_zone_map``): zone rules match
     project-relative, ``/``-separated paths, so classifying on raw absolute
     paths would make every ``/tests/``-style rule miss on Windows.
     """

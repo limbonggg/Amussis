@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from amussis.engine.planning.scan import PlanScanOptions, generate_issues
+from amussis.engine.scan import PlanScanOptions, generate_issues
 from amussis.languages._framework.base.types import DetectorPhase
 from amussis.languages._framework.runtime_support.runtime import (
     LangRun,

@@ -2,40 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, NotRequired, TypedDict
-
-from amussis.base.enums import Status
-
-
-class WorkItem(TypedDict):
-    """The central data structure: a normalized tracked work item."""
-
-    id: str
-    detector: str
-    work_item_kind: str
-    issue_kind: str
-    origin: str
-    file: str
-    tier: int
-    confidence: str
-    summary: str
-    detail: dict[str, Any]
-    status: Status
-    note: str | None
-    first_seen: str
-    last_seen: str
-    resolved_at: str | None
-    resolution_kind: NotRequired[str | None]
-    reopen_count: int
-    suppressed: NotRequired[bool]
-    suppressed_at: NotRequired[str | None]
-    suppression_pattern: NotRequired[str | None]
-    resolution_attestation: NotRequired[dict[str, str | bool | None]]
-    lang: NotRequired[str]
-    zone: NotRequired[str]
-
-
-Issue = WorkItem
+from typing import Any, TypedDict
 
 
 class TierStats(TypedDict, total=False):
@@ -130,8 +97,6 @@ class ScanHistoryEntry(TypedDict, total=False):
 
 
 __all__ = [
-    "WorkItem",
-    "Issue",
     "TierStats",
     "StateStats",
     "DimensionScore",

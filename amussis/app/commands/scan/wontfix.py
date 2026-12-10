@@ -8,6 +8,7 @@ from typing import Any
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import resolve_path
+from amussis.base.enums import Status
 from amussis.state_io import work_items_of
 
 _STRUCTURAL_COMPLEXITY_GROWTH_THRESHOLD = 10
@@ -149,7 +150,7 @@ def augment_with_stale_wontfix_issues(
     decay_scans: int,
 ) -> tuple[list[dict[str, Any]], int]:
     """Append re-triage issues for stale or worsening wontfix debt."""
-    existing = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    existing: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(existing, dict):
         return issues, 0
 
@@ -164,7 +165,7 @@ def augment_with_stale_wontfix_issues(
     for issue_id, previous in existing.items():
         if not isinstance(previous, dict):
             continue
-        if previous.get("status") != "wontfix":
+        if previous.get("status") != Status.WONTFIX:
             continue
         if issue_id not in current_by_id:
             continue
@@ -176,7 +177,7 @@ def augment_with_stale_wontfix_issues(
             continue
 
         monitored += 1
-        scan_count = int(state.get("scan_count", 0) or 0)
+        scan_count = state["scan_count"]
         since_scan = scan_count - int(previous.get("wontfix_scan_count", scan_count) or 0)
         since_scan = max(since_scan, 0)
 

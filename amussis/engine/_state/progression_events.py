@@ -15,6 +15,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.engine._state.issue_semantics import is_synthetic_id
 from amussis.engine._state.schema import utc_now, work_items_of
 
@@ -99,11 +100,9 @@ def extract_review_payload_detail(
 
 def _open_issue_count(state: dict[str, Any]) -> int:
     issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
     return sum(
         1 for issue in issues.values()
-        if isinstance(issue, dict) and issue.get("status") == "open"
+        if isinstance(issue, dict) and issue.get("status") == Status.OPEN
     )
 
 
@@ -410,7 +409,7 @@ def build_plan_checkpoint_event(
     before post-reconcile clearing can wipe them.  When provided they take
     precedence over the (possibly already cleared) plan dict values.
     """
-    payload = {
+    payload: dict[str, Any] = {
         "scores": _scores_snapshot(state),
         "dimension_scores": _dimensions_snapshot(state),
         "plan_start_scores": (

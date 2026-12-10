@@ -49,7 +49,7 @@ from amussis.base.prompt_text import (
     fence_lines,
     fence_untrusted,
     new_fence_nonce,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
 )
 
 __all__ = [
@@ -58,6 +58,6 @@ __all__ = [
     "fence_lines",
     "fence_untrusted",
     "new_fence_nonce",
-    "render_untrusted_data_notice",
+    "format_untrusted_data_notice",
     "UNTRUSTED_NOTICE",
 ]

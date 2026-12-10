@@ -22,7 +22,7 @@ TypeScript config rather than a stub.
 from __future__ import annotations
 
 import amussis.app.commands.scan.helpers as scan_helpers_mod
-from amussis.engine.planning import scan as plan_scan_mod
+from amussis.engine import scan as plan_scan_mod
 from amussis.languages.framework import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
 

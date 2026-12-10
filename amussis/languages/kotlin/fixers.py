@@ -102,7 +102,9 @@ def make_ktlint_fixer(
                 entries.append({**entry, "file": str(filepath)})
         return entries
 
-    def fix(entries: list[dict], *, dry_run: bool = False) -> FixResult:
+    def fix(
+        entries: list[dict], *, dry_run: bool = False, path: Path | None = None
+    ) -> FixResult:
         root = get_project_root()
         eligible = eligible_files(root)
         grouped: dict[Path, list[dict]] = {}

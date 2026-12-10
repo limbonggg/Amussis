@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from amussis.engine.plan_triage import extract_issue_citations
 from amussis.engine._plan.triage.parsing import build_short_id_maps
@@ -30,9 +30,10 @@ class ReflectDisposition:
         """Deserialize from persisted plan data, or pass through unchanged."""
         if isinstance(data, cls):
             return data
-        issue_id = data.get("issue_id", "")
-        target = data.get("target", "")
-        decision = _decision_kind_or_none(data.get("decision")) or "cluster"
+        payload = cast(dict, data)
+        issue_id = payload.get("issue_id", "")
+        target = payload.get("target", "")
+        decision = _decision_kind_or_none(payload.get("decision")) or "cluster"
         return cls(
             issue_id=issue_id if isinstance(issue_id, str) else "",
             decision=decision,

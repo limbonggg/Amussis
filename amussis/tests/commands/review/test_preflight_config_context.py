@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from amussis.app.commands.review import cmd as review_cmd
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import CommandError
 from amussis.engine._plan import persistence as plan_persistence
 from amussis.engine._plan.schema import empty_plan
@@ -80,7 +81,12 @@ def _fixture(
     path.write_text(json.dumps(plan))
     monkeypatch.setattr(plan_persistence, "PLAN_FILE", path)
     config = {} if target is None else {"target_strict_score": target}
-    runtime = SimpleNamespace(state=state, state_path=None, config=config)
+    runtime = SimpleNamespace(
+        state=state,
+        state_path=None,
+        config=config,
+        settings=ConfigView.from_mapping(config),
+    )
     return runtime
 
 

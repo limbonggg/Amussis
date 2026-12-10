@@ -45,6 +45,7 @@ from amussis.app.commands.scan.workflow_reporting import (
     persist_reminder_history,
     resolve_noise_snapshot,
 )
+from amussis.base.config import ConfigView
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import (
     disable_file_cache,
@@ -52,8 +53,8 @@ from amussis.base.discovery.source import (
     get_exclusions,
 )
 from amussis.base.output.terminal import colorize, safe_display
-from amussis.engine.planning.scan import PlanScanOptions
-from amussis.engine.planning.scan import generate_issues as generate_plan_issues
+from amussis.engine.scan import PlanScanOptions
+from amussis.engine.scan import generate_issues as generate_plan_issues
 from amussis.languages.framework import (
     LangRunOverrides,
     available_langs,
@@ -77,7 +78,7 @@ def _scan_state_baseline(state: Any) -> dict[str, Any]:
 
 def _configure_lang_runtime(
     args: argparse.Namespace,
-    config: dict[str, object],
+    config: ConfigView,
     state: StateModel,
     lang: LangRun | None,
     *,
@@ -93,13 +94,13 @@ def _configure_lang_runtime(
         lang,
         overrides=LangRunOverrides(
             review_cache=review_cache,
-            review_max_age_days=config.get("review_max_age_days", 30),
+            review_max_age_days=config.review_max_age_days,
             subjective_assessments=_state_subjective_assessments(state),
             runtime_settings=lang_settings,
             runtime_options=lang_options,
-            large_threshold_override=config.get("large_files_threshold", 0),
-            props_threshold_override=config.get("props_threshold", 0),
-            test_roots=config.get("test_roots", []),
+            large_threshold_override=config.large_files_threshold,
+            props_threshold_override=config.props_threshold,
+            test_roots=config.test_roots,
         ),
     )
 
@@ -190,7 +191,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
     )
     lang = _configure_lang_runtime(
         args,
-        config,
+        runtime.settings,
         state,
         lang_config,
         review_cache=scan_review_cache,
@@ -205,6 +206,7 @@ def prepare_scan_runtime(args: argparse.Namespace) -> ScanRuntime:
         state=state,
         path=path,
         config=config,
+        settings=runtime.settings,
         lang=lang,
         lang_label=f" ({lang.name})" if lang else "",
         profile=profile,
@@ -273,7 +275,7 @@ def _augment_with_stale_wontfix_issues(
 
 def run_scan_generation(
     runtime: ScanRuntime,
-) -> tuple[list[dict[str, Any]], dict[str, object], dict[str, object] | None]:
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
     """Run detector pipeline and return issues, potentials, and codebase metrics."""
     enable_file_cache()
     enable_parse_cache(root=runtime.path)

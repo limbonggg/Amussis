@@ -7,6 +7,7 @@ import logging
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import load_config
+from amussis.base.enums import Status
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.git_context import detect_git_context
 from amussis.base.output.terminal import colorize, safe_display
@@ -24,7 +25,7 @@ def _print_resolve_summary(
                 "green",
             )
         )
-    verb = "Reopened" if status == "open" else "Resolved"
+    verb = "Reopened" if status == Status.OPEN else "Resolved"
     print(colorize(f"\n{verb} {len(all_resolved)} issue(s) as {status}:", "green"))
     for fid in all_resolved[:20]:
         print(f"  {fid}")
@@ -119,7 +120,7 @@ def render_commit_guidance(
     status: str,
 ) -> None:
     """Show commit tracking guidance after a resolve."""
-    if status != "fixed" or plan is None:
+    if status != Status.FIXED or plan is None:
         return
 
     try:
@@ -168,7 +169,7 @@ def _print_next_command(state: dict) -> str:
     remaining = sum(
         1
         for issue in work_items.values()
-        if issue["status"] == "open"
+        if issue["status"] == Status.OPEN
         and not issue.get("suppressed")
     )
     next_command = "amussis scan"

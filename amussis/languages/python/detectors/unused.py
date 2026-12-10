@@ -138,12 +138,12 @@ def detect_unused(path: Path, category: str = "all") -> tuple[list[dict], int]:
 
     Stays tolerant of a missing linter: ``phases.py`` runs this inside a scan
     that must not die because ruff is absent. ``cmd_unused`` uses
-    :func:`detect_unused_checked` to tell "no unused symbols" from "no linter".
+    :func:`detect_unused_result` to tell "no unused symbols" from "no linter".
     """
-    entries, total_files, _ = detect_unused_checked(path, category)
+    entries, total_files, _ = detect_unused_result(path, category)
     return entries, total_files
 
-def detect_unused_checked(
+def detect_unused_result(
     path: Path, category: str = "all"
 ) -> tuple[list[dict], int, str | None]:
     """Detect unused symbols, reporting why when no linter could answer.

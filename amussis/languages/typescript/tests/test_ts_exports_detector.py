@@ -19,7 +19,7 @@ def test_detect_dead_exports_returns_empty_when_knip_unavailable():
     """Returns ([], 0) when Knip is not installed / returns None."""
     with patch.object(
         exports_mod,
-        "detect_with_knip_status",
+        "detect_with_knip_result",
         return_value=(None, KnipRunStatus("missing_tool", "knip is not installed")),
     ):
         entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
@@ -36,7 +36,7 @@ def test_detect_dead_exports_returns_knip_results():
     ]
     with patch.object(
         exports_mod,
-        "detect_with_knip_status",
+        "detect_with_knip_result",
         return_value=(fake_entries, KnipRunStatus("ok")),
     ):
         entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
@@ -48,7 +48,7 @@ def test_detect_dead_exports_empty_results():
     """Returns ([], 0) when Knip finds no dead exports."""
     with patch.object(
         exports_mod,
-        "detect_with_knip_status",
+        "detect_with_knip_result",
         return_value=([], KnipRunStatus("ok")),
     ):
         entries, total = exports_mod.detect_dead_exports(Path("/tmp/fake"))
@@ -65,7 +65,7 @@ def test_cmd_exports_json_output(capsys):
     fake_entries = [
         {"file": "src/utils.ts", "name": "unused1", "line": 10, "kind": "export"},
     ]
-    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 1, None)):
+    with patch.object(exports_mod, "detect_dead_exports_result", return_value=(fake_entries, 1, None)):
         exports_mod.cmd_exports(_make_args(json_output=True))
 
     out = capsys.readouterr().out
@@ -77,7 +77,7 @@ def test_cmd_exports_json_output(capsys):
 
 def test_cmd_exports_no_dead_exports(capsys):
     """Prints 'No dead exports found.' when result is empty."""
-    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=([], 0, None)):
+    with patch.object(exports_mod, "detect_dead_exports_result", return_value=([], 0, None)):
         exports_mod.cmd_exports(_make_args())
 
     out = capsys.readouterr().out
@@ -92,7 +92,7 @@ def test_cmd_exports_table_output(capsys):
         {"file": "src/api.ts", "name": "oldFetch", "line": 5, "kind": "export"},
     ]
     with (
-        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 3, None)),
+        patch.object(exports_mod, "detect_dead_exports_result", return_value=(fake_entries, 3, None)),
         patch.object(exports_mod, "rel", side_effect=lambda p: p),
         patch.object(exports_mod, "print_table") as mock_table,
     ):
@@ -117,7 +117,7 @@ def test_cmd_exports_table_respects_top_limit(capsys):
         for i in range(5)
     ]
     with (
-        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 5, None)),
+        patch.object(exports_mod, "detect_dead_exports_result", return_value=(fake_entries, 5, None)),
         patch.object(exports_mod, "rel", side_effect=lambda p: p),
         patch.object(exports_mod, "print_table") as mock_table,
     ):
@@ -135,7 +135,7 @@ def test_cmd_exports_truncates_export_names_over_five(capsys):
         for i in range(8)
     ]
     with (
-        patch.object(exports_mod, "detect_dead_exports_checked", return_value=(fake_entries, 8, None)),
+        patch.object(exports_mod, "detect_dead_exports_result", return_value=(fake_entries, 8, None)),
         patch.object(exports_mod, "rel", side_effect=lambda p: p),
         patch.object(exports_mod, "print_table") as mock_table,
     ):
@@ -152,29 +152,29 @@ def test_cmd_exports_truncates_export_names_over_five(capsys):
 
 def test_cmd_exports_prints_scanning_message(capsys):
     """Prints 'Scanning exports via Knip...' to stderr."""
-    with patch.object(exports_mod, "detect_dead_exports_checked", return_value=([], 0, None)):
+    with patch.object(exports_mod, "detect_dead_exports_result", return_value=([], 0, None)):
         exports_mod.cmd_exports(_make_args())
 
     err = capsys.readouterr().err
     assert "Scanning exports via Knip" in err
 
 
-def test_detect_dead_exports_checked_reports_why_knip_could_not_run():
+def test_detect_dead_exports_result_reports_why_knip_could_not_run():
     """The reason names what was missing, not just "detector failed"."""
     status = KnipRunStatus("missing_tool", "knip is not installed in node_modules")
-    with patch.object(exports_mod, "detect_with_knip_status", return_value=(None, status)):
-        entries, total, reason = exports_mod.detect_dead_exports_checked(Path("/tmp/fake"))
+    with patch.object(exports_mod, "detect_with_knip_result", return_value=(None, status)):
+        entries, total, reason = exports_mod.detect_dead_exports_result(Path("/tmp/fake"))
     assert entries == []
     assert total == 0
     assert reason is not None
     assert "knip is not installed" in reason
 
-def test_detect_dead_exports_checked_clean_run_has_no_reason():
+def test_detect_dead_exports_result_clean_run_has_no_reason():
     """Knip ran and found nothing: a genuine clean result, not a refusal."""
     with patch.object(
-        exports_mod, "detect_with_knip_status", return_value=([], KnipRunStatus("ok"))
+        exports_mod, "detect_with_knip_result", return_value=([], KnipRunStatus("ok"))
     ):
-        entries, total, reason = exports_mod.detect_dead_exports_checked(Path("/tmp/fake"))
+        entries, total, reason = exports_mod.detect_dead_exports_result(Path("/tmp/fake"))
     assert (entries, total, reason) == ([], 0, None)
 
 def test_cmd_exports_refuses_when_knip_is_not_installed(tmp_path, capsys):
@@ -301,7 +301,7 @@ def test_knip_report_paths_resolve_against_the_run_root(tmp_path):
             return_value=completed,
         ),
     ):
-        entries, _total, reason = exports_mod.detect_dead_exports_checked(src_dir)
+        entries, _total, reason = exports_mod.detect_dead_exports_result(src_dir)
 
     assert reason is None
     assert len(entries) == 1
@@ -371,7 +371,7 @@ def test_detect_dead_exports_measures_a_flat_layout_given_the_root(tmp_path):
             return_value=completed,
         ),
     ):
-        entries, total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+        entries, total, reason = exports_mod.detect_dead_exports_result(tmp_path)
 
     assert reason is None
     assert total == 1
@@ -395,7 +395,7 @@ def test_knip_timeout_is_a_refusal_not_a_clean_result(tmp_path):
             side_effect=subprocess.TimeoutExpired("npx", 120),
         ),
     ):
-        _entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+        _entries, _total, reason = exports_mod.detect_dead_exports_result(tmp_path)
 
     assert reason is not None
     assert "timed out" in reason
@@ -418,7 +418,7 @@ def test_knip_that_cannot_execute_is_a_refusal_not_a_clean_result(tmp_path):
             side_effect=FileNotFoundError("npx"),
         ),
     ):
-        _entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+        _entries, _total, reason = exports_mod.detect_dead_exports_result(tmp_path)
 
     assert reason is not None
     assert "npx" in reason
@@ -540,7 +540,7 @@ def test_flat_symbol_line_is_read_instead_of_the_character_offset(tmp_path):
             return_value=tmp_path,
         ),
     ):
-        entries, _total, reason = exports_mod.detect_dead_exports_checked(tmp_path)
+        entries, _total, reason = exports_mod.detect_dead_exports_result(tmp_path)
 
     assert reason is None
     assert [entry["line"] for entry in entries] == [7]

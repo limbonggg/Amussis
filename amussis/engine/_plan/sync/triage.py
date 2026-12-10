@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Literal, cast
+
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.constants import (
     TRIAGE_IDS,
@@ -14,7 +16,7 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine._plan.schema import EpicTriageMeta, PlanModel, ensure_plan_defaults
 from amussis.engine._plan.triage.lifecycle import (
     ensure_active_triage_issue_ids,
     inject_triage_stages,
@@ -30,16 +32,18 @@ from .defer_policy import (
 )
 from .triage_start_policy import decide_triage_start
 
-_TRIAGE_DEFER_META_KEY = "triage_defer_state"
+_TRIAGE_DEFER_META_KEY: Literal["triage_defer_state"] = "triage_defer_state"
 _TRIAGE_DEFER_IDS_FIELD = "deferred_review_ids"
-_TRIAGE_FORCE_VISIBLE_KEY = "triage_force_visible"
-_WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
+_TRIAGE_FORCE_VISIBLE_KEY: Literal["triage_force_visible"] = "triage_force_visible"
+_WORKFLOW_PLAN_JUST_RESOLVED_KEY: Literal["workflow_plan_just_resolved"] = (
+    "workflow_plan_just_resolved"
+)
 
 
 def _new_review_ids_since_triage(
     plan: PlanModel,
     state: StateModel,
-    meta: dict,
+    meta: EpicTriageMeta,
 ) -> set[str]:
     """Return review issue IDs that are new since the last triage."""
     triaged_ids = set(meta.get("triaged_ids", []))
@@ -49,7 +53,7 @@ def _new_review_ids_since_triage(
     return review_ids - known_ids if known_ids else set()
 
 
-def _baseline_triage_issue_ids(meta: dict) -> set[str]:
+def _baseline_triage_issue_ids(meta: EpicTriageMeta) -> set[str]:
     triaged_ids = set(meta.get("triaged_ids", []))
     active_ids = set(coerce_sequence(meta.get("active_triage_issue_ids")))
     return triaged_ids | active_ids
@@ -85,13 +89,13 @@ def _inject_pending_triage_stages(
     return injected
 
 
-def _clear_triage_defer_tracking(meta: dict) -> None:
+def _clear_triage_defer_tracking(meta: EpicTriageMeta) -> None:
     """Clear defer metadata once triage is no longer deferred."""
     meta.pop(_TRIAGE_DEFER_META_KEY, None)
     meta.pop(_TRIAGE_FORCE_VISIBLE_KEY, None)
 
 
-def _store_triage_meta(plan: PlanModel, meta: dict) -> None:
+def _store_triage_meta(plan: PlanModel, meta: EpicTriageMeta) -> None:
     plan["epic_triage_meta"] = meta
 
 
@@ -112,9 +116,9 @@ def _inject_triage_result(
 
 def _mark_triage_deferred(
     plan: PlanModel,
-    meta: dict,
+    meta: EpicTriageMeta,
     *,
-    defer_state: dict,
+    defer_state: dict[str, Any],
 ) -> QueueSyncResult:
     meta[_TRIAGE_DEFER_META_KEY] = defer_state
     meta["triage_recommended"] = True
@@ -123,13 +127,13 @@ def _mark_triage_deferred(
     return QueueSyncResult(deferred=True)
 
 
-def _mark_triage_escalated(plan: PlanModel, meta: dict) -> None:
+def _mark_triage_escalated(plan: PlanModel, meta: EpicTriageMeta) -> None:
     meta[_TRIAGE_FORCE_VISIBLE_KEY] = True
     meta.pop("triage_recommended", None)
     _store_triage_meta(plan, meta)
 
 
-def _mark_triage_ready(plan: PlanModel, meta: dict) -> None:
+def _mark_triage_ready(plan: PlanModel, meta: EpicTriageMeta) -> None:
     _clear_triage_defer_tracking(meta)
     meta.pop("triage_recommended", None)
     _store_triage_meta(plan, meta)
@@ -140,7 +144,7 @@ def _prune_stale_present_stages(
     plan: PlanModel,
     state: StateModel,
     order: list[str],
-    meta: dict,
+    meta: EpicTriageMeta,
     last_hash: str,
     confirmed: set[str],
     recorded_unconfirmed: set[str],
@@ -167,7 +171,7 @@ def _backfill_partial_triage_snapshot(
     *,
     plan: PlanModel,
     state: StateModel,
-    meta: dict,
+    meta: EpicTriageMeta,
     last_hash: str,
 ) -> None:
     stages = coerce_mapping(meta.get("triage_stages"))
@@ -183,9 +187,9 @@ def _backfill_partial_triage_snapshot(
         plan["epic_triage_meta"] = meta
 
 
-def _consume_workflow_plan_resolution_marker(plan: PlanModel, meta: dict) -> bool:
+def _consume_workflow_plan_resolution_marker(plan: PlanModel, meta: EpicTriageMeta) -> bool:
     """Consume the transient marker written before reconcile by workflow resolve."""
-    refresh_state = plan.get("refresh_state")
+    refresh_state = plan["refresh_state"]
     consumed = False
     if isinstance(refresh_state, dict):
         consumed = bool(refresh_state.pop(_WORKFLOW_PLAN_JUST_RESOLVED_KEY, None))
@@ -199,7 +203,7 @@ def _defer_or_inject_triage(
     plan: PlanModel,
     state: StateModel,
     order: list[str],
-    meta: dict,
+    meta: EpicTriageMeta,
     confirmed: set[str],
     policy: SubjectiveVisibility | None,
     new_since_triage: set[str],
@@ -234,7 +238,7 @@ def _defer_or_inject_triage(
         return _inject_triage_result(
             order,
             confirmed,
-            skipped=coerce_mapping(plan.get("skipped")),
+            skipped=coerce_mapping(plan["skipped"]),
             normalize=True,
         )
 
@@ -242,7 +246,7 @@ def _defer_or_inject_triage(
     return _inject_triage_result(
         order,
         confirmed,
-        skipped=coerce_mapping(plan.get("skipped")),
+        skipped=coerce_mapping(plan["skipped"]),
     )
 
 
@@ -251,7 +255,7 @@ def _sync_hash_change(
     plan: PlanModel,
     state: StateModel,
     order: list[str],
-    meta: dict,
+    meta: EpicTriageMeta,
     confirmed: set[str],
     policy: SubjectiveVisibility | None,
     current_hash: str,
@@ -318,7 +322,7 @@ def sync_triage_needed(
     clear_protected_triage_artifacts(plan, state)
     result = QueueSyncResult()
     order: list[str] = plan["queue_order"]
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    meta = cast(EpicTriageMeta, coerce_mapping(plan["epic_triage_meta"]))
     # ``ensure_plan_defaults`` only ``setdefault``s the key: a persisted non-dict
     # value stays corrupt unless the coerced mapping is written back in place.
     plan["epic_triage_meta"] = meta

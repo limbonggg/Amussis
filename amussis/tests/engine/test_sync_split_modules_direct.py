@@ -21,7 +21,8 @@ import amussis.engine._scoring.state_integration_subjective as scoring_subjectiv
 import amussis.engine._work_queue.core as work_queue_core_mod
 import amussis.engine._work_queue.snapshot as snapshot_mod
 import amussis.engine._work_queue.synthetic as synthetic_mod
-import amussis.engine.planning.queue_policy as queue_policy_mod
+import amussis.engine._work_queue.plan_policy as queue_policy_mod
+from amussis.state_score_snapshot import ScoreSnapshot
 
 
 def test_sync_context_helpers_cover_policy_and_fallback_paths() -> None:
@@ -969,7 +970,7 @@ def test_sync_communicate_score_reinjects_after_trusted_score_import_when_sentin
     result = sync_workflow_mod.sync_communicate_score_needed(
         plan,
         state={"issues": {}},
-        current_scores=sync_workflow_mod.ScoreSnapshot(
+        current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
             objective=97.5,
@@ -993,7 +994,7 @@ def test_sync_communicate_score_defers_when_subjective_items_still_queued() -> N
         plan,
         state={"issues": {}},
         policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
-        current_scores=sync_workflow_mod.ScoreSnapshot(
+        current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
             objective=97.5,
@@ -1017,7 +1018,7 @@ def test_sync_communicate_score_still_auto_resolves_when_no_subjective_items_que
         plan,
         state={"issues": {}},
         policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
-        current_scores=sync_workflow_mod.ScoreSnapshot(
+        current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
             objective=97.5,
@@ -1040,7 +1041,7 @@ def test_sync_communicate_score_default_behavior_ignores_subjective_queue_conten
         plan,
         state={"issues": {}},
         policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
-        current_scores=sync_workflow_mod.ScoreSnapshot(
+        current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
             objective=97.5,

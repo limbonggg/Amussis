@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_area
@@ -20,7 +21,6 @@ from amussis.languages._framework.base.shared_phases_helpers import (
 )
 from amussis.languages._framework.base.types import (
     BoundaryRule,
-    DetectorEntry,
     DetectorPhase,
     LangConfig,
     LangRuntimeContract,
@@ -68,6 +68,9 @@ from amussis.languages.typescript.plugin_contract import (
     TS_LARGE_THRESHOLD,
 )
 
+if TYPE_CHECKING:
+    from amussis.state_io import Issue
+
 
 def _ts_treesitter_phases() -> list[DetectorPhase]:
     """Cherry-pick tree-sitter phases that complement TS's own detectors."""
@@ -110,7 +113,7 @@ def _sql_zone_rules(zone_rules: list[ZoneRule]) -> list[ZoneRule]:
 
 def phase_sql_security(
     path: Path, lang: LangRuntimeContract
-) -> tuple[list[DetectorEntry], dict[str, int]]:
+) -> tuple[list[Issue], dict[str, int]]:
     """Run the SQL-grammar security checks over discovered ``.sql`` files.
 
     ``.sql`` is in no language plugin's ``extensions``, so it is in no

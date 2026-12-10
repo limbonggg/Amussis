@@ -356,7 +356,7 @@ def confirm_reflect(
     print(colorize("  Stage: REFLECT — Form strategy & present to user", "bold"))
     print(colorize("  " + "─" * 50, "dim"))
 
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     recurring = resolved_services.detect_recurring_patterns(review_issues, si.resolved_issues)
     if recurring:
         print(f"  Your strategy identified {len(recurring)} recurring dimension(s):")

@@ -3,63 +3,56 @@
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import logging
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from amussis.engine.plan_state import PlanModel
 from amussis import state as state_mod
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.helpers.transition_messages import emit_transition_message
-from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
     has_open_review_issues,
 )
-from amussis.engine.plan_triage import (
-    has_triage_in_queue,
-    inject_triage_stages,
-)
 from amussis.base.config import target_strict_for_state
-from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
     WORKFLOW_CREATE_PLAN_ID,
-    WORKFLOW_SCORE_CHECKPOINT_ID,
-)
-from amussis.engine.plan_ops import (
-    current_lifecycle_phase,
-)
-from amussis.engine.plan_ops import live_planned_queue_empty, reconcile_plan
-from amussis.state_compat import (
-    maybe_append_entered_planning,
-    maybe_append_execution_drain,
-)
-from amussis.engine.plan_ops import (
-    append_log_entry,
-    auto_complete_steps,
-    purge_ids,
-)
-from amussis.engine.plan_state import (
     load_plan,
     plan_lock,
     save_plan,
 )
+from amussis.engine.plan_ops import (
+    WORKFLOW_GATE_IDS,
+    append_log_entry,
+    blocked_triage_stages,
+    current_lifecycle_phase,
+    ensure_triage_queue,
+    expand_synthetic_patterns,
+    finalize_workflow_resolution,
+    live_planned_queue_empty,
+    missing_triage_stages,
+    reconcile_plan,
+    required_triage_stages,
+    resolvable_synthetic_ids,
+    scan_gate_status,
+    triage_gate_stage_order,
+)
+from amussis.state_ops import (
+    maybe_append_entered_planning,
+    maybe_append_execution_drain,
+)
 from amussis.engine.plan_triage import (
-    TRIAGE_PREFIX,
     TRIAGE_STAGE_NAMES,
-    confirmed_triage_stage_names,
-    recorded_unconfirmed_triage_stage_names,
     triage_manual_stage_command,
     triage_stage_prompt_command,
 )
 
-from .resolve_helpers import blocked_triage_stages, preflight_real_patterns
+from .resolve_helpers import preflight_real_patterns
 from ..save_transaction import PlanSaveTransaction
-from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 _logger = logging.getLogger(__name__)
 
-WORKFLOW_GATE_IDS = frozenset({WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_CREATE_PLAN_ID})
 _WORKFLOW_PLAN_JUST_RESOLVED_KEY = "workflow_plan_just_resolved"
 
 
@@ -86,11 +79,11 @@ class StageCoaching:
     footer: tuple[str, ...] = ()
 
 
-# Workflow-gate stages: the full vocabulary minus ``sense-check`` (which is
-# confirmed inside the stage flow rather than blocking these gates). Names
-# come from the single owner; the tuple order is the canonical order.
+# Coaching covers every gate-required stage, in the canonical vocabulary
+# order. The engine module owns which stages are required; this tuple only
+# keeps the message order aligned with ``TRIAGE_STAGE_NAMES``.
 _TRIAGE_GATE_REQUIRED_STAGES: tuple[str, ...] = tuple(
-    name for name in TRIAGE_STAGE_NAMES if name != "sense-check"
+    name for name in TRIAGE_STAGE_NAMES if name in required_triage_stages()
 )
 _STAGE_COACHING_VALUES: tuple[StageCoaching, ...] = (
     StageCoaching(
@@ -132,24 +125,6 @@ STAGE_COACHING = dict(
 )
 
 
-def _resolve_required_triage_stages() -> set[str]:
-    """Stages that must be confirmed before workflow items may resolve."""
-    return set(_TRIAGE_GATE_REQUIRED_STAGES)
-
-
-def _triage_gate_stage_order() -> list[str]:
-    """Stages scanned first when picking the next coaching target.
-
-    ``strategize`` is excluded because the gate starts coaching at ``observe``;
-    ``sense-check`` is confirmed inside the stage flow, not at the gate.
-    """
-    return [
-        name
-        for name in TRIAGE_STAGE_NAMES
-        if name not in {"strategize", "sense-check"}
-    ]
-
-
 def _print_stage_prompt_guidance(next_stage: str) -> None:
     if next_stage == "commit":
         print(colorize("  Finalize the execution plan:", "yellow"))
@@ -179,27 +154,8 @@ def _print_stage_coaching(next_stage: str) -> None:
             print(colorize(line, "dim"))
 
 
-def _resolve_missing_triage_stages(plan: dict) -> set[str]:
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    if meta.get("last_completed_at"):
-        return set()
-    confirmed_stages = confirmed_triage_stage_names(meta)
-    required_stages = _resolve_required_triage_stages()
-    return required_stages - confirmed_stages
-
-
-def _ensure_triage_queue(plan: dict, save: PlanSaveTransaction) -> None:
-    if has_triage_in_queue(plan):
-        return
-    inject_triage_stages(plan)
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    meta["triage_stages"] = coerce_mapping(meta.get("triage_stages"))
-    plan["epic_triage_meta"] = meta
-    save(plan)
-
-
 def _log_workflow_blocked(
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
@@ -244,14 +200,14 @@ def _print_triage_gate_block(
 
 
 def _handle_missing_triage_stages(
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
     force: bool,
     save: PlanSaveTransaction,
 ) -> WorkflowResolveOutcome | None:
-    missing = _resolve_missing_triage_stages(plan)
+    missing = missing_triage_stages(plan)
     if not missing:
         return None
     if force:
@@ -280,8 +236,9 @@ def _handle_missing_triage_stages(
         save(plan)
         return None
 
-    _ensure_triage_queue(plan, save)
-    stage_order = _triage_gate_stage_order()
+    if ensure_triage_queue(plan):
+        save(plan)
+    stage_order = triage_gate_stage_order()
     next_stage = next((stage for stage in stage_order if stage in missing), "observe")
     _print_triage_gate_block(gated_ids, missing=missing, next_stage=next_stage)
     _log_workflow_blocked(
@@ -296,16 +253,12 @@ def _handle_missing_triage_stages(
 
 
 def _scan_gate_status(
-    args: argparse.Namespace, plan: dict
+    args: argparse.Namespace, plan: PlanModel
 ) -> tuple[bool, int, int] | None:
-    scan_count_at_start = plan.get("scan_count_at_plan_start")
-    if scan_count_at_start is None:
+    if plan.get("scan_count_at_plan_start") is None:
         return None
-    resolved_state_path = state_path(args)
-    state_data = state_mod.load_state(resolved_state_path)
-    current_scan_count = int(state_data.get("scan_count", 0) or 0)
-    scan_ran = current_scan_count > scan_count_at_start
-    return scan_ran, int(scan_count_at_start), current_scan_count
+    state_data = state_mod.load_state(state_path(args))
+    return scan_gate_status(plan, int(state_data.get("scan_count", 0) or 0))
 
 
 def _print_scan_gate_block(
@@ -354,7 +307,7 @@ def _print_scan_gate_block(
 
 def _handle_scan_gate(
     args: argparse.Namespace,
-    plan: dict,
+    plan: PlanModel,
     *,
     gated_ids: list[str],
     note: str | None,
@@ -389,26 +342,9 @@ def _handle_scan_gate(
     return WorkflowResolveOutcome(status="blocked", remaining_patterns=[])
 
 
-def _finalize_workflow_resolution(
-    plan: dict,
-    *,
-    synthetic_ids: list[str],
-    note: str | None,
-    save: PlanSaveTransaction,
-) -> None:
-    purge_ids(plan, synthetic_ids)
-    step_messages = auto_complete_steps(plan)
-    for message in step_messages:
-        print(colorize(message, "green"))
-    append_log_entry(plan, "done", issue_ids=synthetic_ids, actor="user", note=note)
-    save(plan)
-    for synthetic_id in synthetic_ids:
-        print(colorize(f"  Resolved: {synthetic_id}", "green"))
-
-
 def _reconcile_if_queue_drained(
     args: argparse.Namespace,
-    plan: dict,
+    plan: PlanModel,
     *,
     synthetic_ids: list[str],
     phase_before: str | None,
@@ -420,7 +356,7 @@ def _reconcile_if_queue_drained(
     resolved_state_path = state_path(args)
     state_data = state_mod.load_state(resolved_state_path)
     if WORKFLOW_CREATE_PLAN_ID in synthetic_ids and has_open_review_issues(
-        state_data, plan
+        state=state_data, plan=plan
     ):
         plan.setdefault("refresh_state", {})[_WORKFLOW_PLAN_JUST_RESOLVED_KEY] = True
     result = reconcile_plan(
@@ -486,80 +422,6 @@ def resolve_workflow_patterns(
         )
     return replace(outcome, save_transaction=save_once)
 
-def _resolvable_synthetic_ids(plan: dict) -> set[str]:
-    """Return the synthetic ids the plan still treats as live work.
-
-    Membership mirrors the places ``purge_ids`` can actually remove an id —
-    ``queue_order``, ``skipped``, ``promoted_ids``, and cluster
-    ``issue_ids`` — plus triage stages recorded unconfirmed in
-    ``epic_triage_meta`` (``blocked_triage_stages`` unions the same set). A
-    synthetic-prefixed id outside this set is not plan-known, so printing
-    ``Resolved:`` for it would report success for work that never existed.
-    """
-    resolvable = set(coerce_sequence(plan.get("queue_order")))
-    resolvable.update(coerce_mapping(plan.get("skipped")))
-    resolvable.update(coerce_sequence(plan.get("promoted_ids")))
-    for cluster in coerce_mapping(plan.get("clusters")).values():
-        resolvable.update(cluster_issue_ids(coerce_mapping(cluster)))
-    resolvable.update(
-        f"{TRIAGE_PREFIX}{name}"
-        for name in recorded_unconfirmed_triage_stage_names(
-            coerce_mapping(plan.get("epic_triage_meta"))
-        )
-    )
-    return resolvable
-
-
-def _expand_synthetic_patterns(
-    synthetic_ids: list[str], resolvable: set[str]
-) -> list[str]:
-    """Expand glob synthetic patterns against the plan's resolvable ids.
-
-    ``plan resolve`` advertises glob matching, and ``plan skip`` resolves the
-    same ``subjective::*`` shape through ``resolve_ids_from_patterns``; the
-    synthetic path must not treat the pattern as a literal id and refuse it
-    as unknown. A pattern carrying glob metacharacters (``*``, ``?``, ``[``)
-    expands via :mod:`fnmatch` against ``resolvable``; a pattern that matches
-    nothing is bad input, named in the refusal. A literal id keeps the exact
-    membership check. Expanded ids replace their pattern, deduplicated with
-    first-seen order preserved, and are what downstream gate/purge/log calls
-    consume.
-    """
-    expanded: list[str] = []
-    seen: set[str] = set()
-    unmatched: list[str] = []
-
-    def _add(issue_id: str) -> None:
-        if issue_id not in seen:
-            seen.add(issue_id)
-            expanded.append(issue_id)
-
-    for synthetic_id in synthetic_ids:
-        if any(meta in synthetic_id for meta in "*?["):
-            matches = sorted(
-                issue_id
-                for issue_id in resolvable
-                if fnmatch.fnmatch(issue_id, synthetic_id)
-            )
-            if not matches:
-                unmatched.append(synthetic_id)
-                continue
-            for issue_id in matches:
-                _add(issue_id)
-        elif synthetic_id in resolvable:
-            _add(synthetic_id)
-        else:
-            unmatched.append(synthetic_id)
-    if unmatched:
-        raise UsageError(
-            f"Unknown synthetic id(s) or unmatched pattern(s): "
-            f"{', '.join(unmatched)} — not in the plan queue, skipped items, "
-            "promoted ids, cluster membership, or recorded unconfirmed "
-            "triage stages."
-        )
-    return expanded
-
-
 def _resolve_workflow_patterns_locked(
     args: argparse.Namespace,
     *,
@@ -573,8 +435,8 @@ def _resolve_workflow_patterns_locked(
     force = getattr(args, "force_resolve", False)
     save_once = save_transaction or PlanSaveTransaction(save_plan)
 
-    resolvable = _resolvable_synthetic_ids(plan)
-    synthetic_ids = _expand_synthetic_patterns(synthetic_ids, resolvable)
+    resolvable = resolvable_synthetic_ids(plan)
+    synthetic_ids = expand_synthetic_patterns(synthetic_ids, resolvable)
 
     blocked_map = blocked_triage_stages(plan)
     for synthetic_id in synthetic_ids:
@@ -630,12 +492,12 @@ def _resolve_workflow_patterns_locked(
             return blocked
 
     phase_before = current_lifecycle_phase(plan)
-    _finalize_workflow_resolution(
-        plan,
-        synthetic_ids=synthetic_ids,
-        note=note,
-        save=save_once,
-    )
+    step_messages = finalize_workflow_resolution(plan, synthetic_ids, note)
+    for message in step_messages:
+        print(colorize(message, "green"))
+    save_once(plan)
+    for synthetic_id in synthetic_ids:
+        print(colorize(f"  Resolved: {synthetic_id}", "green"))
     _reconcile_if_queue_drained(
         args,
         plan,

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self, cast
 
 from amussis.base.text_utils import is_numeric
 
@@ -149,10 +150,198 @@ def default_config() -> dict[str, Any]:
     return {k: copy.deepcopy(v.default) for k, v in CONFIG_SCHEMA.items()}
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _is_str(value: object) -> bool:
+    return isinstance(value, str)
+
+
+def _is_str_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_dict(value: object) -> bool:
+    return isinstance(value, dict)
+
+
+@dataclass(frozen=True)
+class ConfigView(Mapping[str, Any]):
+    """Read-only typed view over a config mapping.
+
+    ``from_mapping`` starts from :func:`default_config`, overlays every known
+    provided key verbatim (deep-copied, without type filtering so raw values
+    such as ``"96"`` survive for downstream coercion), and drops unknown keys.
+    Typed properties return the stored value when its runtime type matches.
+    An int-typed key stored as a numeric string (``"1200"``) is coerced with
+    ``int()`` instead -- a saved JSON string used to reach the language
+    runtime, which accepted it, so silently degrading it to the schema
+    default would quietly override the operator's setting. Non-coercible
+    strings still fall back to the default.
+    """
+
+    _values: Mapping[str, Any]
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any] | None = None) -> Self:
+        merged = default_config()
+        if values is not None:
+            for key, value in values.items():
+                if key in CONFIG_SCHEMA:
+                    merged[key] = copy.deepcopy(value)
+        return cls(_values=merged)
+
+    def __getitem__(self, key: str) -> Any:
+        return self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def as_mapping(self) -> dict[str, Any]:
+        """Return a plain dict copy for serializers and packet builders."""
+        return dict(self._values)
+
+    def _typed(self, key: str, matches: Callable[[object], bool]) -> Any:
+        value = self._values[key]
+        if matches(value):
+            return value
+        if CONFIG_SCHEMA[key].type is int and isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                pass
+        return copy.deepcopy(CONFIG_SCHEMA[key].default)
+
+    @property
+    def target_strict_score(self) -> int:
+        return cast(int, self._typed("target_strict_score", _is_int))
+
+    @property
+    def review_max_age_days(self) -> int:
+        return cast(int, self._typed("review_max_age_days", _is_int))
+
+    @property
+    def review_batch_max_files(self) -> int:
+        return cast(int, self._typed("review_batch_max_files", _is_int))
+
+    @property
+    def holistic_max_age_days(self) -> int:
+        return cast(int, self._typed("holistic_max_age_days", _is_int))
+
+    @property
+    def generate_scorecard(self) -> bool:
+        return cast(bool, self._typed("generate_scorecard", _is_bool))
+
+    @property
+    def badge_path(self) -> str:
+        return cast(str, self._typed("badge_path", _is_str))
+
+    @property
+    def exclude(self) -> list[str]:
+        return cast(list[str], self._typed("exclude", _is_str_list))
+
+    @property
+    def ignore(self) -> list[str]:
+        return cast(list[str], self._typed("ignore", _is_str_list))
+
+    @property
+    def ignore_metadata(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("ignore_metadata", _is_dict))
+
+    @property
+    def zone_overrides(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("zone_overrides", _is_dict))
+
+    @property
+    def bandit_skip_tests(self) -> list[str]:
+        return cast(list[str], self._typed("bandit_skip_tests", _is_str_list))
+
+    @property
+    def test_roots(self) -> list[str]:
+        return cast(list[str], self._typed("test_roots", _is_str_list))
+
+    @property
+    def large_files_threshold(self) -> int:
+        return cast(int, self._typed("large_files_threshold", _is_int))
+
+    @property
+    def props_threshold(self) -> int:
+        return cast(int, self._typed("props_threshold", _is_int))
+
+    @property
+    def issue_noise_budget(self) -> int:
+        return cast(int, self._typed("issue_noise_budget", _is_int))
+
+    @property
+    def issue_noise_global_budget(self) -> int:
+        return cast(int, self._typed("issue_noise_global_budget", _is_int))
+
+    @property
+    def execution_log_max_entries(self) -> int:
+        return cast(int, self._typed("execution_log_max_entries", _is_int))
+
+    @property
+    def needs_rescan(self) -> bool:
+        return cast(bool, self._typed("needs_rescan", _is_bool))
+
+    @property
+    def languages(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("languages", _is_dict))
+
+    @property
+    def commit_tracking_enabled(self) -> bool:
+        return cast(bool, self._typed("commit_tracking_enabled", _is_bool))
+
+    @property
+    def commit_pr(self) -> int:
+        return cast(int, self._typed("commit_pr", _is_int))
+
+    @property
+    def commit_default_branch(self) -> str:
+        return cast(str, self._typed("commit_default_branch", _is_str))
+
+    @property
+    def commit_message_template(self) -> str:
+        return cast(str, self._typed("commit_message_template", _is_str))
+
+    @property
+    def trust_plugins(self) -> bool:
+        return cast(bool, self._typed("trust_plugins", _is_bool))
+
+    @property
+    def trusted_plugins(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("trusted_plugins", _is_dict))
+
+    @property
+    def transition_messages(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("transition_messages", _is_dict))
+
+    @property
+    def hermes_enabled(self) -> bool:
+        return cast(bool, self._typed("hermes_enabled", _is_bool))
+
+    @property
+    def hermes_models(self) -> dict[str, Any]:
+        return cast(dict[str, Any], self._typed("hermes_models", _is_dict))
+
+
 def _coerce_target_strict_score(value: object) -> tuple[int, bool]:
     """Coerce target strict score and report whether it is in range."""
     try:
-        parsed = int(value)
+        if isinstance(value, bool):
+            parsed = int(value)
+        elif isinstance(value, (str, bytes, int, float)):
+            parsed = int(value)
+        else:
+            return MIN_TARGET_STRICT_SCORE, False
     except (TypeError, ValueError):
         return MIN_TARGET_STRICT_SCORE, False
     valid = MIN_TARGET_STRICT_SCORE <= parsed <= MAX_TARGET_STRICT_SCORE
@@ -193,17 +382,21 @@ def coerce_target_score(
 
 
 def target_strict_score_from_config(
-    config: dict | None, *, fallback: float = DEFAULT_TARGET_STRICT_SCORE
+    config: Mapping[str, Any] | None,
+    *,
+    fallback: float = DEFAULT_TARGET_STRICT_SCORE,
 ) -> float:
     """Read and normalize target strict score from config."""
-    if isinstance(config, dict):
+    if isinstance(config, Mapping):
         raw = config.get("target_strict_score", fallback)
     else:
         raw = fallback
     return coerce_target_score(raw, fallback=fallback)
 
 
-def target_strict_for_state(state: object, *, config: dict | None = None) -> float:
+def target_strict_for_state(
+    state: object, *, config: Mapping[str, Any] | None = None
+) -> float:
     """Resolve the effective target strict score for a state payload.
 
     Resolution order (first hit wins):
@@ -217,7 +410,7 @@ def target_strict_for_state(state: object, *, config: dict | None = None) -> flo
     files, so a reader falling back to it would silently drop the operator's
     configured target.
     """
-    if isinstance(config, dict) and "target_strict_score" in config:
+    if isinstance(config, Mapping) and "target_strict_score" in config:
         return target_strict_score_from_config(config)
 
     integrity = state.get("subjective_integrity") if isinstance(state, dict) else None
@@ -234,6 +427,7 @@ __all__ = [
     "MAX_TARGET_STRICT_SCORE",
     "MIN_TARGET_STRICT_SCORE",
     "ConfigKey",
+    "ConfigView",
     "_coerce_target_strict_score",
     "coerce_target_score",
     "default_config",

@@ -12,8 +12,12 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 
+from amussis.base.enums import Status
 from amussis.base.output.issues import issue_weight
-import amussis.engine._state.issue_semantics as issue_semantics_mod
+from amussis.engine.contracts.issues import (
+    is_imported_confirmed_concern,
+    is_review_defect_work_item,
+)
 from amussis.engine._work_queue.helpers import detail_dict
 
 logger = logging.getLogger(__name__)
@@ -64,11 +68,11 @@ def list_open_review_issues(state: dict) -> list[dict]:
     review = [
         issue
         for issue in issues.values()
-        if issue.get("status") == "open"
+        if issue.get("status") == Status.OPEN
         and not issue.get("suppressed")
         and (
-            issue_semantics_mod.is_review_finding(issue)
-            or issue_semantics_mod.is_imported_confirmed_concern(issue)
+            is_review_defect_work_item(issue)
+            or is_imported_confirmed_concern(issue)
         )
     ]
 
@@ -96,7 +100,7 @@ def update_investigation(state: dict, issue_id: str, text: str) -> bool:
             "Investigation note skipped: %s is not a known work item", issue_id
         )
         return False
-    if issue.get("status") != "open":
+    if issue.get("status") != Status.OPEN:
         logger.warning(
             "Investigation note skipped: %s is %s, not open",
             issue_id,
@@ -119,11 +123,11 @@ def mark_stale_holistic(state: dict, max_age_days: int = 30) -> list[str]:
 
     for issue_id, issue in _state_work_items(state).items():
         if not (
-            issue_semantics_mod.is_review_finding(issue)
-            or issue_semantics_mod.is_imported_confirmed_concern(issue)
+            is_review_defect_work_item(issue)
+            or is_imported_confirmed_concern(issue)
         ):
             continue
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if not detail_dict(issue).get("holistic"):
             continue

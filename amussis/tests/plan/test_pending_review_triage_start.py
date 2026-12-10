@@ -11,7 +11,7 @@ from amussis.engine._plan.constants import TRIAGE_IDS
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.triage_start_policy import decide_triage_start
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 
 

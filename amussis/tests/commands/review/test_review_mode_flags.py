@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.review.cmd as review_cmd
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 
 
@@ -21,7 +22,12 @@ def _stub_runtime(monkeypatch) -> None:
     monkeypatch.setattr(
         review_cmd,
         "command_runtime",
-        lambda _args: SimpleNamespace(state_path=None, state={}, config={}),
+        lambda _args: SimpleNamespace(
+            state_path=None,
+            state={},
+            config={},
+            settings=ConfigView.from_mapping({}),
+        ),
     )
     monkeypatch.setattr(
         review_cmd,

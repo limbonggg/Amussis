@@ -5,17 +5,18 @@ from __future__ import annotations
 import logging
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize
 from amussis.state_io import work_items_of
-from amussis.engine._work_queue.context import (
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
+    collapse_clusters,
     queue_context,
 )
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.plan_order import collapse_clusters
-from amussis.engine.planning.queue_policy import build_execution_queue
 
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from .plan_load import ResolvePlanAccess, load_resolve_plan_access
 
 _logger = logging.getLogger(__name__)
@@ -69,11 +70,11 @@ def _filter_open_or_cluster_targets(
         if (
             issue_id in clusters
             and any(
-                issues.get(member_id, {}).get("status") == "open"
+                issues.get(member_id, {}).get("status") == Status.OPEN
                 for member_id in coerce_sequence(clusters[issue_id].get("issue_ids"))
             )
         )
-        or (issue_id in issues and issues[issue_id].get("status") == "open")
+        or (issue_id in issues and issues[issue_id].get("status") == Status.OPEN)
     }
 
 
@@ -89,7 +90,7 @@ def _front_planned_issue_ids(
     front: list[str] = []
     for issue_id in queue_order:
         issue = issues.get(issue_id)
-        if not isinstance(issue, dict) or issue.get("status") != "open":
+        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
             continue
         front.append(issue_id)
         if len(front) >= depth:
@@ -110,7 +111,7 @@ def _prune_front_covered_clusters(
         alive_members = {
             issue_id
             for issue_id in coerce_sequence(clusters[cluster_id].get("issue_ids"))
-            if issue_id in issues and issues[issue_id].get("status") == "open"
+            if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
         }
         if alive_members and alive_members <= front_ids:
             out_of_order.discard(cluster_id)
@@ -135,7 +136,7 @@ def _check_queue_order_guard(
     plan_access: ResolvePlanAccess | None = None,
 ) -> bool:
     """Warn and block if resolving items not at the front of the plan queue."""
-    if status != "fixed":
+    if status != Status.FIXED:
         return False
     resolved_plan_access = plan_access or load_resolve_plan_access()
     plan = resolved_plan_access.usable_plan(
@@ -150,7 +151,9 @@ def _check_queue_order_guard(
     if not queue_order:
         return False
 
-    ctx = queue_context(state, plan=plan, config=load_config())
+    ctx = queue_context(
+        state, plan=plan, config=ConfigView.from_mapping(load_config())
+    )
     result = build_work_queue(
         state,
         options=QueueBuildOptions(

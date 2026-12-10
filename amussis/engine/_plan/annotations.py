@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping
 
 
-def get_issue_override(plan: dict[str, Any], issue_id: str) -> dict[str, Any]:
+def get_issue_override(plan: PlanModel, issue_id: str) -> dict[str, Any]:
     """Return override payload for an issue ID or an empty mapping."""
     overrides = coerce_mapping(plan.get("overrides"))
     payload = overrides.get(issue_id, {})
@@ -15,19 +16,19 @@ def get_issue_override(plan: dict[str, Any], issue_id: str) -> dict[str, Any]:
     return {}
 
 
-def get_issue_description(plan: dict[str, Any], issue_id: str) -> str | None:
+def get_issue_description(plan: PlanModel, issue_id: str) -> str | None:
     """Return per-issue plan description if one is set."""
     value = get_issue_override(plan, issue_id).get("description")
     return value if isinstance(value, str) else None
 
 
-def get_issue_note(plan: dict[str, Any], issue_id: str) -> str | None:
+def get_issue_note(plan: PlanModel, issue_id: str) -> str | None:
     """Return per-issue plan note if one is set."""
     value = get_issue_override(plan, issue_id).get("note")
     return value if isinstance(value, str) else None
 
 
-def annotation_counts(plan: dict[str, Any]) -> tuple[int, int]:
+def annotation_counts(plan: PlanModel) -> tuple[int, int]:
     """Return counts of non-empty descriptions and notes in overrides."""
     overrides = coerce_mapping(plan.get("overrides"))
     described = 0

@@ -13,18 +13,18 @@ from amussis.app.commands.resolve.plan_load import (
 from amussis.app.commands.resolve.queue_guard import _check_queue_order_guard
 from amussis.app.commands.review import preflight
 from amussis.base.exception_sets import CommandError
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     _resolve_reconcile_display_phase,
 )
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.resolution import resolve_issues
 from amussis.engine._state.schema import empty_state
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.models import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )

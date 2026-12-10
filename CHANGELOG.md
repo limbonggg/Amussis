@@ -98,6 +98,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 - Review diagnostics that are not payloads (follow-up-scan deferral
   notices, plan-sync degraded notices, assessment-import mode lines)
   now print to stderr; stdout stays payloads-only.
+- Review path-token validation now raises `UsageError` and drops the
+  literal `Error: ` prefix from its messages (still usage exit 2), and
+  the `next` render wrappers collapsed into their `render_workflow`
+  call sites with no output change.
 - `config unset <scored-lever>` now stamps and persists
   `needs_rescan` before popping the operator value, so a failed or
   skipped rescan can never leave a changed pass mark without its
@@ -135,6 +139,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review-import provenance is now anchored rather than self-declared: an
+  import payload's assessments and issues must be bound to the digests the
+  scan that produced them recorded, so a hand-written or edited review file
+  can no longer claim arbitrary provenance and overwrite scan findings.
+- The plugin trust gate no longer hashes one copy of a file and executes
+  another: the loader runs the same resolved path whose bytes were hashed,
+  closing the check-then-exec window a concurrent write could exploit.
 - Merge-link semantics for review imports now hold across payload order
   and repeated identical imports. A merged duplicate re-reported by a
   payload is decided against the post-batch state, so a primary returning

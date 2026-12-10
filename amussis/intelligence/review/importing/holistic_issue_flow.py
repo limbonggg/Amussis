@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 import amussis.engine._state.filtering as _state_filtering
 from amussis.engine._state.schema import Issue, StateModel
 from amussis.intelligence.review.dimensions import normalize_dimension_name
@@ -16,6 +16,9 @@ from amussis.intelligence.review.importing.contracts_types import (
 from amussis.intelligence.review.importing.contracts_validation import (
     validate_review_issue_payload,
 )
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
+
 from amussis.intelligence.review.importing.payload import (
     normalize_review_confidence,
     review_tier,
@@ -142,14 +145,16 @@ def validate_and_build_issues(
         prefix = "concern" if is_confirmed_concern else "holistic"
         issue_file = issue.get("concern_file", "") if is_confirmed_concern else ""
         confidence = normalize_review_confidence(issue.get("confidence", "low"))
-        imported = make_issue(
-            detector=detector,
-            file=issue_file,
-            name=f"{prefix}::{dimension}::{issue['identifier']}",
-            tier=review_tier(confidence, holistic=True),
-            confidence=confidence,
-            summary=summary_text,
-            detail=detail,
+        imported: dict[str, Any] = dict(
+            make_issue(
+                detector=detector,
+                file=issue_file,
+                name=f"{prefix}::{dimension}::{issue['identifier']}",
+                tier=review_tier(confidence, holistic=True),
+                confidence=confidence,
+                summary=summary_text,
+                detail=detail,
+            )
         )
         imported["lang"] = lang_name
         review_issues.append(imported)
@@ -176,10 +181,8 @@ def collect_imported_dimensions(
                 if normalized in valid_dimensions:
                     imported_dimensions.add(normalized)
 
-    for issue in issues_list:
-        if not isinstance(issue, dict):
-            continue
-        normalized = normalize_dimension_name(str(issue.get("dimension", "")))
+    for payload_issue in issues_list:
+        normalized = normalize_dimension_name(str(payload_issue.get("dimension", "")))
         if normalized in valid_dimensions:
             imported_dimensions.add(normalized)
 
@@ -226,7 +229,7 @@ def _restore_reported_merged_duplicates(
     """
     if not new_ids:
         return
-    work_items = state.get("work_items")
+    work_items: object = state.get("work_items")
     if not isinstance(work_items, dict):
         work_items = state.get("issues")
     if not isinstance(work_items, dict):
@@ -302,7 +305,7 @@ def _restore_reported_merged_duplicates(
 def auto_resolve_stale_holistic(
     state: StateModel,
     new_ids: set[str],
-    diff: dict[str, Any],
+    diff: ScanDiff,
     utc_now_fn,
     *,
     imported_dimensions: set[str] | None = None,

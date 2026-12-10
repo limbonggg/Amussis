@@ -7,12 +7,15 @@ A single frozen dataclass computed once per operation replaces the scattered
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.schema import (
     executable_objective_ids as _executable_objective_ids,
 )
@@ -66,7 +69,7 @@ class SubjectiveVisibility:
         return self.has_objective_backlog
 
 
-def _is_evidence_only(issue: dict) -> bool:
+def _is_evidence_only(issue: Mapping[str, Any]) -> bool:
     """Return True if the issue is below its detector's standalone threshold."""
     detector = issue.get("detector", "")
     meta = DETECTORS.get(detector)
@@ -83,7 +86,7 @@ def compute_subjective_visibility(
     *,
     target_strict: float = DEFAULT_TARGET_STRICT_SCORE,
     scan_path: ScanPathOption = _SCAN_PATH_FROM_STATE,
-    plan: dict | None = None,
+    plan: PlanModel | None = None,
 ) -> SubjectiveVisibility:
     """Build the policy snapshot from current state.
 
@@ -108,7 +111,7 @@ def compute_subjective_visibility(
     )
 
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
+    skipped_ids = set(coerce_mapping(plan.get("skipped")).keys()) if plan is not None else set()
     forced_ids = live_planned_queue_ids(plan)
 
     objective_issue_ids = [

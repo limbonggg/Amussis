@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 from amussis.base.coercions import coerce_mapping
 
 
-def _get_detail(issue: dict, key: str, default: Any = None) -> Any:
+def _get_detail(issue: Mapping[str, Any], key: str, default: Any = None) -> Any:
     detail = coerce_mapping(issue.get("detail"))
-    if not isinstance(detail, dict):
-        return default
     return detail.get(key, default)
 
 
-def _get_signals(issue: dict) -> dict:
+def _get_signals(issue: Mapping[str, Any]) -> dict:
     detail = coerce_mapping(issue.get("detail"))
-    if not isinstance(detail, dict):
-        return {}
     signals = detail.get("signals")
     if isinstance(signals, dict):
         return signals

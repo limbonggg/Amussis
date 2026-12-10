@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+from amussis.engine.plan_state import PlanModel
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
@@ -116,7 +117,7 @@ def _print_cluster_import_preview(entries: list[dict], clusters: dict) -> None:
     print(colorize("  (dry run — no changes saved)", "dim"))
 
 
-def _import_cluster_entry(plan: dict, clusters: dict, entry: dict) -> tuple[bool, dict] | None:
+def _import_cluster_entry(plan: PlanModel, clusters: dict, entry: dict) -> tuple[bool, dict] | None:
     if not isinstance(entry, dict) or "name" not in entry:
         print(colorize(f"  Skipping entry without 'name': {entry!r}", "yellow"))
         return None

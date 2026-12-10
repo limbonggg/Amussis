@@ -262,9 +262,16 @@ Practical notes:
   Language plugins self-register via `load_all()` discovery with per-plugin
   failure isolation; user plugins in `.amussis/plugins/` are trust-gated per
   file by sha256.
-- **Naming/shape contracts.** Detectors: `detect_*(data, config) ->
-  list[dict]`. Phase runners: `phase_<name>(path, lang) -> tuple[list[Issue],
-  dict[str, int]]`. Commands: `cmd_<name>(args: argparse.Namespace) -> None`.
+- **Naming/shape contracts.** A bare `detect_*(data, config) -> list[dict]`
+  returns findings only. Status-carrying variants take the `_result` suffix
+  and return their subject's carrier: `detect_deprecated_result` and
+  `detect_dead_exports_result` carry run status, `detect_unused_result`
+  returns its reason tuple, `detect_with_ruff_smells_result` and
+  `detect_with_knip_result` return their tool report. Phase runners:
+  `phase_<name>(path, lang) -> tuple[list[Issue], dict[str, int]]`.
+  Commands: `cmd_<name>(args: argparse.Namespace) -> None`.
+  `render_*` writes to stdout and returns `None`; a function that returns text
+  or an object is `format_*`.
   `LangConfig` is the static per-language contract; `LangRun` is the
   per-invocation mutable runtime (zone_map, dep_graph, complexity_map) —
   mutable state belongs on `LangRun`, never on `LangConfig`. Issue IDs are

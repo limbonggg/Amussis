@@ -64,17 +64,16 @@ COMMAND_ENTRY_POINTS = (
     ("amussis.app.commands.next.output", "build_query_payload", "amussis.app.commands.next.output"),
     ("amussis.app.commands.next.render_support", "render_queue_header", "amussis.app.commands.next.render_support"),
     ("amussis.app.commands.review.importing.cmd", "do_import", "amussis.app.commands.review.importing.cmd"),
-    ("amussis.app.commands.review.importing.helpers", "load_import_issues_data", "amussis.app.commands.review.importing.helpers"),
     ("amussis.app.commands.review.prepare", "do_prepare", "amussis.app.commands.review.prepare"),
     ("amussis.app.commands.review.runtime.setup", "setup_lang", "amussis.app.commands.review.runtime.setup"),
     ("amussis.app.commands.status.cmd", "cmd_status", "amussis.app.commands.status.cmd"),
     ("amussis.app.commands.status.render", "show_tier_progress_table", "amussis.app.commands.status.render_io"),
     ("amussis.app.commands.status.summary", "score_summary_lines", "amussis.app.commands.status.summary"),
-    ("amussis.app.commands.scan.reporting.presentation", "show_score_model_breakdown", "amussis.app.commands.scan.reporting.presentation"),
-    ("amussis.app.commands.scan.reporting.presentation", "show_detector_progress", "amussis.app.commands.scan.reporting.presentation"),
-    ("amussis.app.commands.scan.reporting.subjective", "subjective_rerun_command", "amussis.app.commands.scan.reporting.subjective"),
-    ("amussis.app.commands.scan.reporting.subjective", "subjective_integrity_followup", "amussis.app.commands.scan.reporting.subjective"),
-    ("amussis.app.commands.scan.reporting.subjective", "build_subjective_followup", "amussis.app.commands.scan.reporting.subjective"),
+    ("amussis.app.output.presentation", "show_score_model_breakdown", "amussis.app.output.presentation"),
+    ("amussis.app.output.presentation", "show_detector_progress", "amussis.app.output.presentation"),
+    ("amussis.app.commands.helpers.subjective", "subjective_rerun_command", "amussis.app.commands.helpers.subjective"),
+    ("amussis.app.commands.helpers.subjective", "subjective_integrity_followup", "amussis.app.commands.helpers.subjective"),
+    ("amussis.app.commands.helpers.subjective", "build_subjective_followup", "amussis.app.commands.helpers.subjective"),
 )
 
 ENGINE_ENTRY_POINTS = (
@@ -133,7 +132,7 @@ INTELLIGENCE_ENTRY_POINTS = (
     ("amussis.intelligence.review._context.structure", "compute_structure_context", "amussis.intelligence.review._context.structure"),
     ("amussis.intelligence.review.dimensions.validation", "parse_dimensions_payload", "amussis.intelligence.review.dimensions.validation"),
     ("amussis.intelligence.integrity", "subjective_review_open_breakdown", "amussis.intelligence.integrity"),
-    ("amussis.app.output.scorecard_parts.draw", "render_scorecard", "amussis.app.output.scorecard_parts.draw"),
+    ("amussis.app.output.scorecard_parts.draw", "format_scorecard", "amussis.app.output.scorecard_parts.draw"),
     ("amussis.app.output.scorecard_parts.dimension_tables", "layout_dimension_tables", "amussis.app.output.scorecard_parts.dimension_tables"),
     ("amussis.app.output.scorecard_parts.mark", "draw_scan_lens", "amussis.app.output.scorecard_parts.mark"),
     ("amussis.app.output.scorecard_parts.text_layout", "fit_lines", "amussis.app.output.scorecard_parts.text_layout"),
@@ -688,8 +687,8 @@ def test_build_query_payload_structure():
     assert payload["narrative"] is None
 
 
-def test_render_markdown_for_backlog_uses_backlog_heading():
-    text = next_output.render_markdown_for_command([], command="backlog")
+def test_format_markdown_for_backlog_uses_backlog_heading():
+    text = next_output.format_markdown_for_command([], command="backlog")
     assert "# Amussis Backlog" in text
 
 

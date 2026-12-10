@@ -18,8 +18,6 @@ def _write_layout(root: Path) -> None:
         d = root / dirname
         d.mkdir(parents=True, exist_ok=True)
         (d / "__init__.py").write_text("\n")
-        if dirname == "tests":
-            (d / "test_smoke.py").write_text("def test_smoke():\n    assert True\n")
 
 
 def test_validate_lang_structure_reports_missing_required_file(tmp_path):
@@ -39,4 +37,3 @@ def test_validate_lang_structure_accepts_valid_layout(tmp_path):
 
     validate_lang_structure(lang_dir, "dummy")
     assert (lang_dir / "extractors.py").exists()
-    assert (lang_dir / "tests" / "test_smoke.py").exists()

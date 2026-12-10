@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine.plan_state import cluster_issue_ids
 from .enrich_checks import (
     steps_missing_issue_refs,
@@ -73,16 +74,16 @@ def _append_issue(
     )
 
 
-def _active_cluster_names(plan: dict, triage_issue_ids: set[str]) -> set[str]:
+def _active_cluster_names(plan: PlanModel, triage_issue_ids: set[str]) -> set[str]:
     """Return cluster names that overlap with the current triage cycle's issue IDs."""
     return {
         name
-        for name, cluster in coerce_mapping(plan.get("clusters")).items()
+        for name, cluster in coerce_mapping(plan["clusters"]).items()
         if set(cluster_issue_ids(cluster)) & triage_issue_ids
     }
 
 
-def _scoped_plan(plan: dict, triage_issue_ids: set[str] | None) -> dict:
+def _scoped_plan(plan: PlanModel, triage_issue_ids: set[str] | None) -> PlanModel:
     """Narrow plan to only clusters relevant to the current triage cycle.
 
     ``None`` means no triage scoping is needed. An empty set is an explicitly
@@ -91,27 +92,33 @@ def _scoped_plan(plan: dict, triage_issue_ids: set[str] | None) -> dict:
     if triage_issue_ids is None:
         return plan
     if not triage_issue_ids:
-        return {
+        return cast(
+            PlanModel,
+            {
+                **plan,
+                "clusters": {
+                    name: cluster
+                    for name, cluster in coerce_mapping(plan["clusters"]).items()
+                    if cluster.get("execution_status") == "active"
+                },
+            },
+        )
+    active = _active_cluster_names(plan, triage_issue_ids)
+    return cast(
+        PlanModel,
+        {
             **plan,
             "clusters": {
                 name: cluster
-                for name, cluster in coerce_mapping(plan.get("clusters")).items()
-                if cluster.get("execution_status") == "active"
+                for name, cluster in coerce_mapping(plan["clusters"]).items()
+                if name in active
             },
-        }
-    active = _active_cluster_names(plan, triage_issue_ids)
-    return {
-        **plan,
-        "clusters": {
-            name: cluster
-            for name, cluster in coerce_mapping(plan.get("clusters")).items()
-            if name in active
         },
-    }
+    )
 
 
 def evaluate_enrich_quality(
-    plan: dict,
+    plan: PlanModel,
     repo_root: Path,
     *,
     phase_label: str,
@@ -217,7 +224,7 @@ def evaluate_enrich_quality(
         )
 
     if stale_issue_refs_severity is not None:
-        stale_refs = steps_referencing_skipped_issues(plan)
+        stale_refs = steps_referencing_skipped_issues(cast(dict[str, Any], plan))
         total_stale_refs = sum(len(refs) for _, _, refs in stale_refs)
         _append_issue(
             sink[stale_issue_refs_severity],

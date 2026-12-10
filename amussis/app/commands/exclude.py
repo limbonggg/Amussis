@@ -31,6 +31,7 @@ from amussis.base.config.operator import (
     operator_config_in_project,
 )
 from amussis.base.discovery.file_paths import matches_exclusion
+from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.output.terminal import colorize
 from amussis.base.tooling import check_config_staleness
@@ -41,13 +42,11 @@ from amussis.engine.work_queue import ATTEST_EXAMPLE
 def _matching_open_issue_count(state, pattern: str) -> int:
     """Count the open issues a pattern covers (read-only)."""
     issues = work_items_of(state)
-    if not isinstance(issues, dict):
-        return 0
     return sum(
         1
         for issue in issues.values()
         if isinstance(issue, dict)
-        and issue.get("status") == "open"
+        and issue.get("status") == Status.OPEN
         and matches_exclusion(str(issue.get("file", "")), pattern)
     )
 

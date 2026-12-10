@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from amussis.base.enums import Tier
+from amussis.base.coercions import coerce_number
+from amussis.base.enums import Status, Tier
 from amussis.base.registry import DETECTORS, on_detector_unregistered
+from amussis.base.registry.reset_hooks import register_reset_hook
 from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
     HOLISTIC_MULTIPLIER,
 )
-from amussis.base.subjective_dimension_catalog import SUBJECTIVE_WEIGHTS_BY_DISPLAY
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
@@ -161,27 +162,25 @@ MECHANICAL_DIMENSION_WEIGHTS: dict[str, float] = {
     "security": 1.0,
 }
 
-SUBJECTIVE_DIMENSION_WEIGHTS: dict[str, float] = SUBJECTIVE_WEIGHTS_BY_DISPLAY
-
 SUBJECTIVE_CHECKS = 10
 
 FAILURE_STATUSES_BY_MODE: dict[ScoreMode, frozenset[str]] = {
-    "lenient": frozenset({"open", "deferred", "triaged_out"}),
-    "strict": frozenset({"open", "wontfix", "auto_resolved", "deferred", "triaged_out"}),
+    "lenient": frozenset({Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT}),
+    "strict": frozenset({Status.OPEN, Status.WONTFIX, Status.AUTO_RESOLVED, Status.DEFERRED, Status.TRIAGED_OUT}),
     "verified_strict": frozenset(
         {
-            "open",
-            "wontfix",
-            "auto_resolved",
-            "fixed",
-            "false_positive",
-            "deferred",
-            "triaged_out",
+            Status.OPEN,
+            Status.WONTFIX,
+            Status.AUTO_RESOLVED,
+            Status.FIXED,
+            Status.FALSE_POSITIVE,
+            Status.DEFERRED,
+            Status.TRIAGED_OUT,
         }
     ),
 }
 
-ATTESTED_RESOLUTION_STATUSES = frozenset({"fixed", "false_positive"})
+ATTESTED_RESOLUTION_STATUSES = frozenset({Status.FIXED, Status.FALSE_POSITIVE})
 
 SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS = frozenset({"scan_out_of_scope"})
 
@@ -203,12 +202,12 @@ def is_failure(issue: Mapping[str, Any], mode: ScoreMode) -> bool:
       file confirmed the disposition. Unverified manual resolutions are what
       this channel exists to surface.
     """
-    status = issue.get("status", "open")
+    status = issue.get("status", Status.OPEN)
     if status not in FAILURE_STATUSES_BY_MODE[mode]:
         return False
     if status in ATTESTED_RESOLUTION_STATUSES:
         return not _scan_corroborated(issue)
-    if status == "auto_resolved":
+    if status == Status.AUTO_RESOLVED:
         return issue.get("resolution_kind") not in VERIFIED_RESOLUTION_KINDS
     return True
 
@@ -241,13 +240,11 @@ def matches_target_score(
     tolerance: float = SUBJECTIVE_TARGET_MATCH_TOLERANCE,
 ) -> bool:
     """Return True when score is within tolerance of target."""
-    try:
-        score_value = float(score)
-        target_value = float(target)
-        tolerance_value = max(0.0, float(tolerance))
-    except (TypeError, ValueError):
+    score_value = coerce_number(score)
+    target_value = coerce_number(target)
+    if score_value is None or target_value is None:
         return False
-    return abs(score_value - target_value) <= tolerance_value
+    return abs(score_value - target_value) <= max(0.0, tolerance)
 
 
 def register_scoring_policy(policy: DetectorScoringPolicy) -> None:
@@ -281,6 +278,9 @@ def reset_registered_scoring_policies() -> None:
     DETECTOR_SCORING_POLICIES.clear()
     DETECTOR_SCORING_POLICIES.update(_BASE_DETECTOR_SCORING_POLICIES)
     _rebuild_derived()
+
+
+register_reset_hook(reset_registered_scoring_policies)
 
 
 def _rebuild_derived() -> None:
@@ -327,7 +327,6 @@ __all__ = [
     "SCORING_MODES",
     "SECURITY_EXCLUDED_ZONES",
     "SUBJECTIVE_CHECKS",
-    "SUBJECTIVE_DIMENSION_WEIGHTS",
     "SUBJECTIVE_TARGET_MATCH_TOLERANCE",
     "SUBJECTIVE_WEIGHT_FRACTION",
     "TIER_WEIGHTS",
@@ -337,6 +336,5 @@ __all__ = [
     "detector_policy",
     "matches_target_score",
     "register_scoring_policy",
-    "reset_registered_scoring_policies",
     "unregister_scoring_policy",
 ]

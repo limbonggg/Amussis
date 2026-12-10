@@ -19,6 +19,7 @@ import pytest
 
 import amussis.app.commands.next.queue_flow as queue_flow_mod
 import amussis.app.commands.plan.queue_render as queue_render_mod
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import UsageError
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.plan_order import collapse_clusters, stamp_positions
@@ -81,7 +82,7 @@ def test_next_unknown_cluster_raises_usage_error() -> None:
         queue_flow_mod.build_and_render_execution_queue(
             _args(cluster="typo", count=5),
             _state(*issues),
-            {},
+            ConfigView.from_mapping({}),
             deps=queue_flow_mod.QueueRenderDeps(
                 load_plan_fn=lambda: plan,
                 write_query_fn=lambda _payload: None,
@@ -91,7 +92,7 @@ def test_next_unknown_cluster_raises_usage_error() -> None:
 
 def test_plan_queue_unknown_cluster_raises_usage_error(monkeypatch, capsys) -> None:
     plan = _plan()
-    monkeypatch.setattr(queue_render_mod, "command_runtime", lambda _a: SimpleNamespace(state={}, config={}))
+    monkeypatch.setattr(queue_render_mod, "command_runtime", lambda _a: SimpleNamespace(state={}, config={}, settings=ConfigView.from_mapping({})))
     monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
     monkeypatch.setattr(
@@ -114,7 +115,7 @@ def test_plan_queue_stale_focus_is_not_printed(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         queue_render_mod,
         "command_runtime",
-        lambda _a: SimpleNamespace(state=_state(*issues), config={}),
+        lambda _a: SimpleNamespace(state=_state(*issues), config={}, settings=ConfigView.from_mapping({})),
     )
     monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
@@ -134,7 +135,7 @@ def test_plan_queue_existing_empty_cluster_names_the_filter(monkeypatch, capsys)
     monkeypatch.setattr(
         queue_render_mod,
         "command_runtime",
-        lambda _a: SimpleNamespace(state=_state(*issues), config={}),
+        lambda _a: SimpleNamespace(state=_state(*issues), config={}, settings=ConfigView.from_mapping({})),
     )
     monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
@@ -162,7 +163,7 @@ def test_plan_queue_focus_line_names_the_applied_filter(monkeypatch, capsys) -> 
     monkeypatch.setattr(
         queue_render_mod,
         "command_runtime",
-        lambda _a: SimpleNamespace(state=_state(*issues), config={}),
+        lambda _a: SimpleNamespace(state=_state(*issues), config={}, settings=ConfigView.from_mapping({})),
     )
     monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
     monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
@@ -184,7 +185,7 @@ def test_next_existing_empty_cluster_keeps_empty_message(capsys) -> None:
     queue_flow_mod.build_and_render_execution_queue(
         _args(cluster="empty", count=5),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),
@@ -216,7 +217,7 @@ def test_empty_cluster_remedy_matches_filter_source(
     queue_flow_mod.build_and_render_execution_queue(
         _args(cluster=cluster if from_arg else None, count=5),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda _payload: None,
@@ -235,7 +236,7 @@ def test_next_json_total_is_pre_truncation_size(capsys) -> None:
     queue_flow_mod.build_and_render_execution_queue(
         _args(count=1),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),
@@ -295,7 +296,7 @@ def test_next_json_cluster_position_matches_emitted_order() -> None:
     queue_flow_mod.build_and_render_execution_queue(
         _args(count=10),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),
@@ -326,7 +327,7 @@ def test_focused_cluster_header_counts_the_cluster_not_the_queue(
     queue_flow_mod.build_and_render_execution_queue(
         _args(cluster="c0", count=count),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),
@@ -356,7 +357,7 @@ def test_backlog_does_not_apply_a_cluster_focus(capsys) -> None:
     queue_flow_mod.build_and_render_backlog_queue(
         _args(count=5),
         _state(*issues),
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),

@@ -37,7 +37,7 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
     pruned: list[str] = []
     seen: set[str] = set()
 
-    queue_order = coerce_sequence(plan.get("queue_order"))
+    queue_order = coerce_sequence(plan["queue_order"])
     kept_order: list[str] = []
     for raw_id in queue_order:
         if not isinstance(raw_id, str) or not _matches_any_prefix(raw_id, prefixes):
@@ -48,13 +48,13 @@ def prune_synthetic_for_phase(plan: PlanModel, phase: str) -> list[str]:
             seen.add(raw_id)
     plan["queue_order"] = kept_order
 
-    overrides = plan.get("overrides")
+    overrides = plan["overrides"]
     if isinstance(overrides, dict):
         for issue_id in list(overrides):
             if isinstance(issue_id, str) and _matches_any_prefix(issue_id, prefixes):
                 overrides.pop(issue_id, None)
 
-    clusters = plan.get("clusters")
+    clusters: object = plan["clusters"]
     if isinstance(clusters, dict):
         for cluster in clusters.values():
             if not isinstance(cluster, dict):

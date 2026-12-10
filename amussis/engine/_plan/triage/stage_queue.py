@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping
 
@@ -52,7 +53,7 @@ def cascade_clear_dispositions(meta: dict[str, Any], from_stage: str) -> None:
 
 
 def cascade_clear_later_confirmations(
-    stages: dict[str, dict[str, Any]],
+    stages: Mapping[str, Mapping[str, object]],
     from_stage: str,
 ) -> list[str]:
     """Clear later-stage confirmations after mutating an earlier stage."""
@@ -63,8 +64,9 @@ def cascade_clear_later_confirmations(
     cleared: list[str] = []
     for later in STAGE_ORDER[idx + 1 :]:
         if later in stages and coerce_mapping(stages[later]).get("confirmed_at"):
-            stages[later].pop("confirmed_at", None)
-            stages[later].pop("confirmed_text", None)
+            stage = cast(dict[str, Any], stages[later])
+            stage.pop("confirmed_at", None)
+            stage.pop("confirmed_text", None)
             cleared.append(later)
     return cleared
 

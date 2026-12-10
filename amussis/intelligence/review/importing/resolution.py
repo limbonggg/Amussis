@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._state.schema import Issue, StateModel, utc_now, work_items_of
+from amussis.base.enums import Status
+from amussis.engine._state.schema import (
+    Issue,
+    StateModel,
+    utc_now,
+    work_items_of,
+)
+
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
 
 
 def auto_resolve_review_issues(
     state: StateModel,
     *,
     new_ids: set[str],
-    diff: dict[str, Any],
+    diff: ScanDiff,
     note: str,
     should_resolve: Callable[[Issue], bool],
     utc_now_fn=utc_now,
@@ -29,7 +38,7 @@ def auto_resolve_review_issues(
         if not should_resolve(issue):
             continue
         now = utc_now_fn()
-        issue["status"] = "fixed"
+        issue["status"] = Status.FIXED
         issue["resolved_at"] = now
         issue["note"] = note
         issue["resolution_attestation"] = {

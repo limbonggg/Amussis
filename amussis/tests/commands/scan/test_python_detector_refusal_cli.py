@@ -37,7 +37,7 @@ import textwrap
 from pathlib import Path
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.persistence import load_state, save_state
 from amussis.engine._state.schema import empty_state
@@ -151,11 +151,11 @@ _BRIDGE = textwrap.dedent(
     _security.detect_with_bandit_files = _bandit_skipped
 
     if SCENARIO == "unused_refused":
-        unused.detect_unused_checked = _unused_refused
-        phases_quality.detect_with_ruff_smells_status = _ruff_ran
+        unused.detect_unused_result = _unused_refused
+        phases_quality.detect_with_ruff_smells_result = _ruff_ran
     elif SCENARIO == "ruff_refused":
-        unused.detect_unused_checked = _unused_clean
-        phases_quality.detect_with_ruff_smells_status = _ruff_missing
+        unused.detect_unused_result = _unused_clean
+        phases_quality.detect_with_ruff_smells_result = _ruff_missing
     else:
         raise SystemExit(f"unknown scenario: {SCENARIO}")
 

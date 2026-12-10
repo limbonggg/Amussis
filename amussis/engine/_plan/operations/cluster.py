@@ -114,7 +114,7 @@ def add_to_cluster(
     ensure_plan_defaults(plan)
     cluster = _cluster_or_raise(plan, cluster_name)
     member_ids: list[str] = cluster["issue_ids"]
-    queue_order: list[str] = coerce_sequence(plan.get("queue_order"))
+    queue_order: list[str] = coerce_sequence(plan["queue_order"])
     is_manual = not cluster.get("auto")
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     count = 0
@@ -159,7 +159,7 @@ def remove_from_cluster(
             timestamp=now,
         )
 
-    steps = cluster.get("action_steps")
+    steps: object = cluster.get("action_steps")
     if isinstance(steps, list):
         for step in steps:
             if not isinstance(step, dict):
@@ -198,7 +198,7 @@ def delete_cluster(plan: PlanModel, name: str) -> list[str]:
             timestamp=now,
         )
 
-    if plan.get("active_cluster") == name:
+    if plan["active_cluster"] == name:
         plan["active_cluster"] = None
 
     return orphaned
@@ -239,7 +239,7 @@ def merge_clusters(
     target["updated_at"] = now
 
     plan["clusters"].pop(source_name, None)
-    if plan.get("active_cluster") == source_name:
+    if plan["active_cluster"] == source_name:
         plan["active_cluster"] = None
 
     return added, source_ids

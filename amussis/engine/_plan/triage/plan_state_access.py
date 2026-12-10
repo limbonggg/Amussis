@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine.plan_state import (
@@ -42,7 +42,7 @@ def require_readable_protection(plan: PlanModel) -> set[str]:
 
 def ensure_queue_order(plan: PlanModel) -> list[str]:
     """Return queue order, creating the stored list when missing."""
-    order = plan.get("queue_order")
+    order = cast(dict[str, Any], plan).get("queue_order")
     if isinstance(order, list):
         return order
     normalized: list[str] = []
@@ -52,7 +52,7 @@ def ensure_queue_order(plan: PlanModel) -> list[str]:
 
 def ensure_skipped_map(plan: PlanModel) -> dict[str, SkipEntry]:
     """Return skipped metadata, creating the stored map when missing."""
-    skipped = plan.get("skipped")
+    skipped = cast(dict[str, Any], plan).get("skipped")
     if isinstance(skipped, dict):
         return cast(dict[str, SkipEntry], skipped)
     normalized: dict[str, SkipEntry] = {}
@@ -62,7 +62,7 @@ def ensure_skipped_map(plan: PlanModel) -> dict[str, SkipEntry]:
 
 def ensure_cluster_map(plan: PlanModel) -> dict[str, Cluster]:
     """Return cluster map, creating the stored map when missing."""
-    clusters = plan.get("clusters")
+    clusters = cast(dict[str, Any], plan).get("clusters")
     if isinstance(clusters, dict):
         return cast(dict[str, Cluster], clusters)
     normalized: dict[str, Cluster] = {}
@@ -72,7 +72,7 @@ def ensure_cluster_map(plan: PlanModel) -> dict[str, Cluster]:
 
 def ensure_triage_meta(plan: PlanModel) -> EpicTriageMeta:
     """Return triage metadata, creating the stored map when missing."""
-    meta = plan.get("epic_triage_meta")
+    meta = cast(dict[str, Any], plan).get("epic_triage_meta")
     if isinstance(meta, dict):
         return cast(EpicTriageMeta, meta)
     normalized: EpicTriageMeta = {}
@@ -82,15 +82,15 @@ def ensure_triage_meta(plan: PlanModel) -> EpicTriageMeta:
 
 def ensure_execution_log(plan: PlanModel) -> list[ExecutionLogEntry]:
     """Return execution log, creating the stored list when missing."""
-    log = plan.get("execution_log")
+    log = cast(dict[str, Any], plan).get("execution_log")
     if isinstance(log, list):
         normalized = [entry for entry in log if isinstance(entry, dict)]
         if normalized is not log:
-            plan["execution_log"] = normalized
+            plan["execution_log"] = cast(list[ExecutionLogEntry], normalized)
         return cast(list[ExecutionLogEntry], normalized)
-    normalized: list[ExecutionLogEntry] = []
-    plan["execution_log"] = normalized
-    return normalized
+    empty_log: list[ExecutionLogEntry] = []
+    plan["execution_log"] = empty_log
+    return empty_log
 
 
 def normalized_issue_id_list(raw_ids: object) -> list[str]:

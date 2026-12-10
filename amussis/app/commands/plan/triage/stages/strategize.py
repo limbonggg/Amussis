@@ -8,12 +8,14 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
+from amussis.base.enums import Status
+from amussis.state_io import StateModel
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_display
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from amussis.engine.plan_triage import collect_strategist_input
 from amussis.state_io import mutate_state_and_plan
-from amussis.state_compat import append_progression_event, load_progression
+from amussis.state_ops import append_progression_event, load_progression
 from amussis.state_io import utc_now
 from amussis.engine.plan_state import mutate_plan, plan_path_for_state
 
@@ -101,7 +103,7 @@ def _parse_briefing(report: str) -> dict:
 
 def _append_progression_event(
     *,
-    state: dict,
+    state: StateModel,
     plan: dict,
     briefing: dict,
 ) -> None:
@@ -112,7 +114,7 @@ def _append_progression_event(
                 "event_type": "strategist_complete",
                 "timestamp": utc_now(),
                 "source_command": "plan triage",
-                "scan_count": int(state.get("scan_count", 0) or 0),
+                "scan_count": state["scan_count"],
                 "payload": {
                     "score_trend": briefing.get("score_trend", "stable"),
                     "debt_trend": briefing.get("debt_trend", "stable"),
@@ -163,7 +165,7 @@ def _parse_strategic_issues(briefing: dict) -> list[dict]:
 
 
 def _create_strategic_work_items(
-    state: dict,
+    state: StateModel,
     plan: dict,
     strategic_issues: list[dict],
 ) -> int:
@@ -195,7 +197,7 @@ def _create_strategic_work_items(
         if issue_id in skipped_ids:
             continue
         work_items[issue_id] = {
-            "status": "open",
+            "status": Status.OPEN,
             "detector": "strategy",
             "tier": _PRIORITY_TO_TIER.get(entry["priority"], 3),
             "priority": entry["priority"],
@@ -224,7 +226,7 @@ def _create_strategic_work_items(
 class _StrategizeCommit(NamedTuple):
     """Post-transaction documents plus the facts the caller renders."""
 
-    state: dict
+    state: StateModel
     plan: dict
     cleared: list[str]
     created: int
@@ -264,7 +266,7 @@ def _commit_strategize_stage(
     """
     state_file, plan_path = _strategize_paths(runtime)
 
-    def _apply(current_state: dict, current_plan: dict) -> _StrategizeCommit:
+    def _apply(current_state: StateModel, current_plan: dict) -> _StrategizeCommit:
         meta = coerce_mapping(current_plan.get("epic_triage_meta"))
         current_plan["epic_triage_meta"] = meta
         stages = coerce_mapping(meta.get("triage_stages"))

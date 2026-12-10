@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
 from amussis.app.commands.helpers.queue_progress import (
@@ -13,23 +16,21 @@ from amussis.app.commands.helpers.queue_progress import (
     plan_ordered_in_queue,
 )
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.app.commands.next.render_support import CLUSTER_TYPE_LABELS
+from amussis.app.commands.helpers.rendering import CLUSTER_TYPE_LABELS
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize, print_table, safe_display
 from amussis.engine.plan_ops import compute_new_issue_ids
-from amussis.engine._work_queue.core import (
-    QueueBuildOptions,
-)
-from amussis.engine._work_queue.context import queue_context
+from amussis.engine.plan_state import load_plan
 from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
     cluster_exists,
     collapse_clusters,
     filter_cluster_focus,
+    queue_context,
 )
-from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
 
 
 def _truncate(text: str, width: int) -> str:
@@ -186,12 +187,12 @@ def _resolve_effective_cluster(plan: dict, cluster_filter: str | None) -> str | 
 
 def _build_queue_items(
     *,
-    state: dict,
+    state: StateModel,
     plan: dict,
     include_skipped: bool,
     effective_cluster: str | None,
     subjective_threshold: float | None = None,
-    config: dict | None = None,
+    config: ConfigView | None = None,
 ) -> tuple[list[dict], dict]:
     """Build queue items with focus/collapse view transforms applied."""
     context = queue_context(state, config=config, plan=plan)
@@ -251,6 +252,7 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     """Render a compact table of all upcoming queue items."""
     runtime = command_runtime(args)
     state = runtime.state
+    settings = runtime.settings
     require_issue_inventory(state)
 
     top = getattr(args, "top", 30)
@@ -269,8 +271,8 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
         plan=plan,
         include_skipped=include_skipped,
         effective_cluster=effective_cluster,
-        subjective_threshold=target_strict_score_from_config(runtime.config),
-        config=runtime.config,
+        subjective_threshold=target_strict_score_from_config(settings),
+        config=settings,
     )
 
     sort_by = getattr(args, "sort", "priority")

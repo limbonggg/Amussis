@@ -6,9 +6,11 @@ import hashlib
 import importlib.metadata
 import logging
 import tomllib
+from collections.abc import Mapping
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from amussis.base.output.fallbacks import log_best_effort_failure
 
@@ -166,7 +168,7 @@ _NEEDS_RESCAN_WARNING = (
 )
 
 
-def check_config_staleness(config: dict) -> str | None:
+def check_config_staleness(config: Mapping[str, Any]) -> str | None:
     """Return warning if config changes have invalidated cached scores."""
     if config.get("needs_rescan"):
         return _NEEDS_RESCAN_WARNING

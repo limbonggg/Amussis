@@ -108,7 +108,7 @@ def _print_complete_summary(plan: dict, stages: dict) -> None:
 
 def _print_new_issues_since_last(si) -> None:
     print(colorize(f"  {len(si.new_since_last)} new issue(s) since last triage:", "cyan"))
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     for fid in sorted(si.new_since_last):
         issue = review_issues.get(fid, {})
         short = safe_display(short_issue_id(fid), limit=0)

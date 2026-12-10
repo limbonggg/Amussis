@@ -78,7 +78,7 @@ def test_breakdown_entry_marks_carried_like_dimension_scores():
 def test_status_json_fields_agree_on_which_dimensions_were_measured():
     """The real ``status --json`` payload must not contradict itself."""
     from amussis.app.commands.status.cmd import _status_json_payload
-    from amussis.engine.planning.scorecard_projection import (
+    from amussis.engine.scorecard.projection import (
         scorecard_dimensions_payload,
     )
     from amussis.state_scoring import suppression_metrics

@@ -252,7 +252,7 @@ def test_c_parser_initialization_failure_keeps_cpp_findings(tmp_path, monkeypatc
 
 
 def test_native_c_findings_reach_scan_pipeline(tmp_path):
-    from amussis.engine.planning.scan import generate_issues
+    from amussis.engine.scan import generate_issues
 
     source = tmp_path / "main.c"
     source.write_bytes((_FIXTURES / "native_c" / "callback.c").read_bytes())

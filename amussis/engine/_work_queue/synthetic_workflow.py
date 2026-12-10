@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import shlex
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from amussis.engine.plan_state import PlanModel
+    from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.engine._plan.constants import (
@@ -80,7 +85,7 @@ def _stage_planning_tools(
     return tools
 
 
-def _triage_progression_target(plan: dict) -> tuple[str | None, bool]:
+def _triage_progression_target(plan: PlanModel) -> tuple[str | None, bool]:
     """Return current triage stage target and whether it requires confirmation."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     triage_stages = coerce_mapping(meta.get("triage_stages")) or {}
@@ -101,7 +106,7 @@ def _triage_progression_target(plan: dict) -> tuple[str | None, bool]:
     return None, False
 
 
-def _create_plan_primary_command(plan: dict) -> str:
+def _create_plan_primary_command(plan: PlanModel) -> str:
     stage, needs_confirm = _triage_progression_target(plan)
     if stage is None:
         return triage_stage_prompt_command("strategize")
@@ -116,7 +121,7 @@ def _create_plan_primary_command(plan: dict) -> str:
     return triage_stage_prompt_command(stage)
 
 
-def _create_plan_planning_tools(plan: dict) -> list[dict[str, str]]:
+def _create_plan_planning_tools(plan: PlanModel) -> list[dict[str, str]]:
     stage, needs_confirm = _triage_progression_target(plan)
     if needs_confirm:
         return []
@@ -135,7 +140,7 @@ def _create_plan_planning_tools(plan: dict) -> list[dict[str, str]]:
     )
 
 
-def _measured_strict_score(state: dict) -> float | None:
+def _measured_strict_score(state: StateModel) -> float | None:
     """The strict score as a *measured* number, or ``None`` when it is not one.
 
     ``get_strict_score`` already reads an absent, null or out-of-domain value as
@@ -156,7 +161,7 @@ def _measured_strict_score(state: dict) -> float | None:
     return state_mod.score_snapshot(state).strict
 
 
-def _plan_start_strict(plan: dict, key: str) -> float | None:
+def _plan_start_strict(plan: PlanModel, key: str) -> float | None:
     """Read one ``plan_start_scores`` entry as a percentage, or ``None``.
 
     ``plan.json`` is persisted input. The block can be a list or a string and
@@ -168,7 +173,7 @@ def _plan_start_strict(plan: dict, key: str) -> float | None:
 
 
 def _strict_claim(
-    label: str, state: dict, plan_start: float | None
+    label: str, state: StateModel, plan_start: float | None
 ) -> tuple[str, float | None, float | None]:
     """Build the score sentence plus the ``(strict, delta)`` to persist.
 
@@ -184,7 +189,9 @@ def _strict_claim(
     return f"{label}: strict {strict:.1f}/100{delta_str}", strict, delta
 
 
-def build_score_checkpoint_item(plan: dict, state: dict) -> WorkflowActionItem | None:
+def build_score_checkpoint_item(
+    plan: PlanModel, state: StateModel
+) -> WorkflowActionItem | None:
     """Build a synthetic work item for ``workflow::score-checkpoint`` if queued."""
     if WORKFLOW_SCORE_CHECKPOINT_ID not in coerce_sequence(plan.get("queue_order")):
         return None
@@ -209,8 +216,8 @@ def build_score_checkpoint_item(plan: dict, state: dict) -> WorkflowActionItem |
 
 
 def build_create_plan_item(
-    plan: dict,
-    state: dict | None = None,
+    plan: PlanModel,
+    state: StateModel | None = None,
 ) -> WorkflowActionItem | None:
     """Build a synthetic work item for ``workflow::create-plan`` if queued."""
     if WORKFLOW_CREATE_PLAN_ID not in coerce_sequence(plan.get("queue_order")):
@@ -235,7 +242,9 @@ def build_create_plan_item(
     )
 
 
-def build_import_scores_item(plan: dict, state: dict) -> WorkflowActionItem | None:
+def build_import_scores_item(
+    plan: PlanModel, state: StateModel
+) -> WorkflowActionItem | None:
     """Build a synthetic work item for ``workflow::import-scores`` if queued."""
     if WORKFLOW_IMPORT_SCORES_ID not in coerce_sequence(plan.get("queue_order")):
         return None
@@ -268,7 +277,9 @@ def build_import_scores_item(plan: dict, state: dict) -> WorkflowActionItem | No
     )
 
 
-def build_communicate_score_item(plan: dict, state: dict) -> WorkflowActionItem | None:
+def build_communicate_score_item(
+    plan: PlanModel, state: StateModel
+) -> WorkflowActionItem | None:
     """Build a synthetic work item for ``workflow::communicate-score`` if queued."""
     if WORKFLOW_COMMUNICATE_SCORE_ID not in coerce_sequence(plan.get("queue_order")):
         return None
@@ -295,7 +306,7 @@ def build_communicate_score_item(plan: dict, state: dict) -> WorkflowActionItem 
     )
 
 
-def build_run_scan_item(plan: dict) -> WorkflowActionItem | None:
+def build_run_scan_item(plan: PlanModel) -> WorkflowActionItem | None:
     """Build a synthetic item for the first post-flight scan step."""
     if not postflight_scan_pending(plan):
         return None
@@ -312,7 +323,7 @@ def build_run_scan_item(plan: dict) -> WorkflowActionItem | None:
     return item
 
 
-def _temporary_skipped_ids(plan: dict) -> list[str]:
+def _temporary_skipped_ids(plan: PlanModel) -> list[str]:
     skipped = coerce_mapping(plan.get("skipped"))
     deferred: list[str] = []
     for issue_id, entry in skipped.items():
@@ -328,7 +339,7 @@ def _temporary_skipped_ids(plan: dict) -> list[str]:
 
 
 def _deferred_cluster_breakdown(
-    plan: dict,
+    plan: PlanModel,
     deferred_ids: list[str],
 ) -> tuple[int, int]:
     deferred_set = set(deferred_ids)
@@ -353,7 +364,7 @@ def _deferred_cluster_breakdown(
     return cluster_count, individual_count
 
 
-def build_deferred_disposition_item(plan: dict) -> WorkflowActionItem | None:
+def build_deferred_disposition_item(plan: PlanModel) -> WorkflowActionItem | None:
     """Build a synthetic item prompting deferred backlog disposition."""
     deferred_ids = _temporary_skipped_ids(plan)
     if not deferred_ids:

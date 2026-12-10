@@ -13,10 +13,10 @@ import pytest
 
 import amussis.app.commands.next.render as next_render_mod
 import amussis.app.commands.plan.queue_render as queue_render_mod
-import amussis.app.commands.scan.reporting.dimensions as scan_dimensions_mod
+import amussis.app.output.dimensions as scan_dimensions_mod
 import amussis.app.commands.status.render as status_render_mod
 import amussis.app.commands.status.render_dimensions as status_dimensions_mod
-from amussis.app.commands.scan.reporting.presentation import dimension_bar
+from amussis.app.output.presentation import dimension_bar
 from amussis.base.output.terminal import format_percent_cell, safe_display
 from amussis.intelligence.narrative.headline import compute_headline
 

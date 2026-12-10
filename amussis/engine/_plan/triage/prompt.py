@@ -14,7 +14,7 @@ of our lines).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import (
     coerce_count,
@@ -22,9 +22,10 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.enums import Status
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 from amussis.engine._plan.cluster_semantics import cluster_autofix_hint
@@ -37,7 +38,7 @@ from amussis.engine._plan.schema import (
 )
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
-from amussis.engine._state.issue_semantics import is_triage_finding
+from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine._state.schema import StateModel, work_items_of
 
 
@@ -73,25 +74,10 @@ class TriageInput:
         resolved_issues: dict[str, dict],
         completed_clusters: list[dict],
         value_check_targets: list[str] | None = None,
-        open_issues: dict[str, dict] | None = None,
-        mechanical_issues: dict[str, dict] | None = None,
     ) -> None:
-        if review_issues is not None and open_issues is not None:
-            raise TypeError("Pass either review_issues or open_issues, not both.")
-        if objective_backlog_issues is not None and mechanical_issues is not None:
-            raise TypeError(
-                "Pass either objective_backlog_issues or mechanical_issues, not both."
-            )
-
-        self.review_issues = (
-            review_issues
-            if review_issues is not None
-            else (open_issues if open_issues is not None else {})
-        )
+        self.review_issues = review_issues if review_issues is not None else {}
         self.objective_backlog_issues = (
-            objective_backlog_issues
-            if objective_backlog_issues is not None
-            else (mechanical_issues if mechanical_issues is not None else {})
+            objective_backlog_issues if objective_backlog_issues is not None else {}
         )
         self.auto_clusters = auto_clusters if auto_clusters is not None else {}
         self.existing_clusters = existing_clusters
@@ -104,15 +90,6 @@ class TriageInput:
         self.completed_clusters = completed_clusters
         self.value_check_targets = value_check_targets
 
-    @property
-    def open_issues(self) -> dict[str, dict]:
-        """Backward-compatible alias for older triage callsites."""
-        return self.review_issues
-
-    @property
-    def mechanical_issues(self) -> dict[str, dict]:
-        """Backward-compatible alias for older triage callsites."""
-        return self.objective_backlog_issues
 
 def _issue_dimension(issue: dict) -> str:
     detail = coerce_mapping(issue.get("detail"))
@@ -157,14 +134,14 @@ def _split_open_issue_buckets(
     open_review: dict[str, dict] = {}
     open_mechanical: dict[str, dict] = {}
     for issue_id, issue in issues.items():
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         kind = issue.get("work_item_kind", issue.get("issue_kind", ""))
         if kind in ("review_defect", "review_concern"):
             open_review[issue_id] = issue
         elif kind == "mechanical_defect":
             open_mechanical[issue_id] = issue
-        elif is_triage_finding(issue):
+        elif is_defect_work_item(issue):
             from amussis.engine._state.issue_semantics import is_review_work_item
             if is_review_work_item(issue):
                 open_review[issue_id] = issue
@@ -191,8 +168,11 @@ def _recent_completed_clusters(meta: dict, plan: PlanModel) -> list[dict]:
 def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
     """Gather all data needed for the triage LLM prompt."""
     ensure_plan_defaults(plan)
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    issues = cast(
+        dict[str, dict],
+        work_items_of(state) or coerce_mapping(state.get("issues")),
+    )
+    meta = coerce_mapping(plan["epic_triage_meta"])
     protected_ids = protected_review_issue_ids(plan)
     epics = {
         name: {
@@ -216,7 +196,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         }
         for name, cluster in (
             (name, value)
-            for name, value in coerce_mapping(plan.get("clusters")).items()
+            for name, value in coerce_mapping(plan["clusters"]).items()
             if isinstance(value, dict)
         )
         if cluster.get("auto") and not name.startswith(EPIC_PREFIX)
@@ -257,7 +237,7 @@ def collect_triage_input(plan: PlanModel, state: StateModel) -> TriageInput:
         review_issues=open_review,
         objective_backlog_issues=open_mechanical,
         auto_clusters=auto_clusters,
-        existing_clusters=dict(epics),
+        existing_clusters=cast(dict[str, Cluster], dict(epics)),
         dimension_scores=coerce_mapping(state.get("dimension_scores")),
         new_since_last=new_since,
         resolved_since_last=resolved_since,
@@ -640,7 +620,7 @@ def build_triage_prompt(
     below are data. Every repository-derived line in the sections that follow is
     fenced; see the module docstring.
     """
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
     _append_existing_clusters_section(parts, si.existing_clusters)
     _append_changed_issue_section(
         parts,

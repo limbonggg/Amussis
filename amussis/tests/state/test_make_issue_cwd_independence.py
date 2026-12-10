@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from amussis.base.discovery.file_paths import rel
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, FileZoneMap, Zone
 
 

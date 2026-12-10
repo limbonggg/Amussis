@@ -158,12 +158,19 @@ def make_cmd_naming(
     """Factory: detect naming inconsistencies."""
 
     def cmd_naming(args: argparse.Namespace) -> None:
-        kwargs = dict(file_finder=file_finder, skip_names=skip_names)
         if skip_dirs:
-            kwargs["skip_dirs"] = skip_dirs
-        entries, _ = naming_detector.detect_naming_inconsistencies(
-            Path(args.path), **kwargs
-        )
+            entries, _ = naming_detector.detect_naming_inconsistencies(
+                Path(args.path),
+                file_finder=file_finder,
+                skip_names=skip_names,
+                skip_dirs=skip_dirs,
+            )
+        else:
+            entries, _ = naming_detector.detect_naming_inconsistencies(
+                Path(args.path),
+                file_finder=file_finder,
+                skip_names=skip_names,
+            )
         display_entries(
             args,
             entries,

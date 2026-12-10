@@ -120,7 +120,7 @@ def _default_state_file() -> Path:
     If tests monkeypatch ``STATE_FILE`` in this module, use that override.
     """
     if STATE_FILE is not _STATE_FILE_SENTINEL:
-        return Path(STATE_FILE)
+        return Path(cast(str | Path, STATE_FILE))
     return get_state_file()
 
 
@@ -181,20 +181,12 @@ def _log_best_effort(level: int, message: str) -> None:
 
 
 def _quarantine_copy(state_path: Path) -> Path | None:
-    """Copy the *pre-repair* file aside, leaving the original in place.
+    """Preserve a pre-repair state file; return None when preservation fails.
 
-    Copy, not rename: a repair that drops a record must not also remove the
-    user's only evidence of it.  It is also the fallback for a file the tool
-    does not own -- the bytes are preserved, the file stays where it is.
-
-    The name, the no-follow write and the byte-identical reuse are the shared
-    quarantine core's job, so one glob finds every archive the tool has kept.
-    What stays here is this layer's error contract: a preservation that fails is
-    logged and reported as ``None``, never raised, because the caller is
-    mid-repair and has to hand back a usable document either way.  The WARNING
-    is logged on every preservation, including a reuse of an identical archive —
-    the caller reports the repair to stderr each time it happens, so the log
-    line stays in step with what the user sees.
+    Copy-not-rename, archive naming and the no-follow write live in
+    ``quarantine_copy_best_effort``; this layer supplies only its message set
+    and logger.  The caller is mid-repair, so any OSError (including a missing
+    source) is logged and returns None instead of raising.
     """
     return quarantine_copy_best_effort(
         state_path, messages=_QUARANTINE_MESSAGES, logger=logger
@@ -308,7 +300,7 @@ def _load_forward_incompatible(data: dict[str, Any], state_path: Path) -> StateM
         ensure_state_defaults(data)
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         log_best_effort_failure(logger, "normalize a newer-version state file", exc)
-        fresh = cast(StateModel, empty_state())
+        fresh = empty_state()
         fresh["_forward_incompatible"] = True
         return fresh
     state = cast(StateModel, data)
@@ -331,18 +323,18 @@ def _reconstruct_from_saved_plan_if_available(
             f" {plan_status.error_kind}",
         )
         if scan_source(state) == "plan_reconstruction":
-            return cast(StateModel, _normalize_loaded_state(empty_state()))
+            return _normalize_loaded_state(empty_state())
         return state
     plan = plan_status.plan
     if plan is None:
         if scan_source(state) == "plan_reconstruction":
-            return cast(StateModel, _normalize_loaded_state(empty_state()))
+            return _normalize_loaded_state(empty_state())
         return state
     if has_saved_plan_without_scan(state, plan):
         reconstructed = reconstruct_state_from_saved_plan(empty_state(), plan)
-        return cast(StateModel, _normalize_loaded_state(reconstructed))
+        return _normalize_loaded_state(reconstructed)
     if scan_source(state) == "plan_reconstruction":
-        return cast(StateModel, _normalize_loaded_state(empty_state()))
+        return _normalize_loaded_state(empty_state())
     return state
 
 
@@ -410,11 +402,7 @@ def load_state(path: Path | None = None) -> StateModel:
                     normalized_backup = _normalize_loaded_state(
                         backup_data, source_file=backup
                     )
-            except (
-                *JSON_PARSE_EXCEPTIONS,
-                TypeError,
-                AttributeError,
-            ) as backup_ex:
+            except (JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError)) as backup_ex:
                 _log_best_effort(
                     logging.WARNING,
                     f"Backup state load failed from {backup} after corruption"
@@ -449,15 +437,15 @@ def load_state(path: Path | None = None) -> StateModel:
         _stderr_best_effort(f"  ⚠ State file corrupted ({ex}). Starting fresh.")
         quarantine = _quarantine_rename(state_path)
         if quarantine is None:
-            preserved = _quarantine_copy(state_path)
+            preserved_copy = _quarantine_copy(state_path)
             _log_best_effort(
                 logging.ERROR,
                 f"Corrupted state file retained at original path: {state_path}"
-                + (f"; bytes preserved at {preserved}" if preserved else ""),
+                + (f"; bytes preserved at {preserved_copy}" if preserved_copy else ""),
             )
             _stderr_best_effort(
                 "  ⚠ Corrupted state file left at its original path"
-                + (f"; a copy of its bytes is at {preserved}" if preserved else "")
+                + (f"; a copy of its bytes is at {preserved_copy}" if preserved_copy else "")
                 + "."
             )
         return _reconstruct_from_saved_plan_if_available(state_path, empty_state())
@@ -487,7 +475,7 @@ def load_state(path: Path | None = None) -> StateModel:
 
 
 def _coerce_integrity_target(value: object) -> float | None:
-    if not is_numeric(value):
+    if not isinstance(value, (str, bytes, int, float)) or not is_numeric(value):
         return None
     return max(0.0, min(100.0, float(value)))
 
@@ -500,10 +488,10 @@ def _resolve_integrity_target(
     if target is not None:
         return target
 
-    integrity = state.get("subjective_integrity")
-    if not isinstance(integrity, dict):
+    raw_integrity = cast(object, state.get("subjective_integrity"))
+    if not isinstance(raw_integrity, dict):
         return None
-    return _coerce_integrity_target(integrity.get("target_score"))
+    return _coerce_integrity_target(raw_integrity.get("target_score"))
 
 
 def _parses_as_state_document(data: bytes) -> bool:
@@ -527,12 +515,7 @@ def _parses_as_state_document(data: bytes) -> bool:
     try:
         candidate = copy.deepcopy(payload)
         _normalize_loaded_state(candidate)
-    except (
-        *JSON_PARSE_EXCEPTIONS,
-        TypeError,
-        AttributeError,
-        KeyError,
-    ):
+    except (JSON_PARSE_EXCEPTIONS + (TypeError, AttributeError, KeyError)):
         return False
     return True
 

@@ -487,7 +487,7 @@ reason = "Pillow (the `badge`/`full` extra) is not installed, so text measuremen
 # --- missing-setuptools ---
 
 [[skip]]
-nodeid = "amussis.tests.lang.common.test_lang_test_layout.test_packaging_includes_lang_plugin_tests"
+nodeid = "amussis.tests.lang.common.test_lang_test_layout.test_packaging_excludes_lang_plugin_tests"
 missing = "setuptools"
 reason = "setuptools is not importable, so the packaging test has nothing to call."
 
@@ -575,6 +575,11 @@ reason = "the test is skipif(os.name != 'posix'): creating symlinks needs a priv
 nodeid = "amussis.tests.test_hermetic_state.test_guard_refuses_os_open_through_a_dir_fd"
 platform = "win32"
 reason = "the test is skipif(os.name != 'posix'): dir_fd and /proc/self/fd are POSIX-only."
+
+[[skip]]
+nodeid = "amussis.tests.security.test_operator_scope.TestTrustDecision.test_fifo_candidate_is_refused_without_reading"
+platform = "win32"
+reason = "the test skips when os.mkfifo is absent: FIFO creation is POSIX-only, and the regression pins a POSIX-specific plugin-file shape."
 
 # --- windows-shebang ---
 

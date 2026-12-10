@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base import config as config_mod
 from amussis.base.output.terminal import colorize, format_score_delta
 from amussis.base.rounding import display_delta, display_score
@@ -13,7 +13,7 @@ def print_score_update(
     state: dict,
     prev: ScoreSnapshot,
     *,
-    config: dict | None = None,
+    config: ConfigView | None = None,
     label: str = "Scores",
 ) -> None:
     """Print score quartet with deltas and strict target progress."""
@@ -52,7 +52,7 @@ def print_score_update(
         ))
 
     if config is None:
-        config = config_mod.load_config()
+        config = ConfigView.from_mapping(config_mod.load_config())
 
     target = target_strict_score_from_config(config)
     print_strict_target_nudge(new.strict, target)

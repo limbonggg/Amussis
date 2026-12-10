@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
@@ -21,8 +21,11 @@ from amussis.intelligence.review._context.patterns import (
 )
 from amussis.intelligence.review.context import file_excerpt, importer_count
 
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import LangRuntimeContract
 
-def architecture_context(lang: object, file_contents: dict[str, str]) -> dict[str, Any]:
+
+def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str]) -> dict[str, Any]:
     arch: dict[str, Any] = {}
     if not lang.dep_graph:
         return arch
@@ -170,9 +173,8 @@ def dependencies_context(
     allowed_files: set[str] | None = None,
 ) -> dict[str, Any]:
     cycle_issues = []
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
-    if not isinstance(issues, dict):
-        issues = {}
+    raw_issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issues = raw_issues if isinstance(raw_issues, dict) else {}
     for issue in issues.values():
         if not isinstance(issue, dict):
             continue
@@ -190,7 +192,7 @@ def dependencies_context(
 
 
 def testing_context(
-    lang: object,
+    lang: LangRuntimeContract,
     state: StateModel,
     file_contents: dict[str, str],
     *,
@@ -210,7 +212,7 @@ def testing_context(
     if not tc_issues:
         return testing
 
-    critical_untested = []
+    critical_untested: list[dict[str, Any]] = []
     for filepath in tc_issues:
         entry = lang.dep_graph.get(resolve_path(filepath), {})
         entry_importer_count = importer_count(entry)
@@ -229,7 +231,7 @@ def testing_context(
     return testing
 
 
-def api_surface_context(lang: object, file_contents: dict[str, str]) -> dict[str, Any]:
+def api_surface_context(lang: LangRuntimeContract, file_contents: dict[str, str]) -> dict[str, Any]:
     api_surface_fn = getattr(lang, "review_api_surface_fn", None)
     if not callable(api_surface_fn):
         return {}

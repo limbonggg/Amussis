@@ -1,6 +1,6 @@
 """Coverage fallback extension routing must agree with plugin ownership.
 
-``amussis.engine.detectors.coverage.mapping_imports._infer_lang_name`` picks a
+``amussis.engine.detectors.test_coverage.mapping.imports._infer_lang_name`` picks a
 language from file extensions when the caller passes none.  Its extension table
 used to route ``.js`` and ``.jsx`` to ``typescript`` even though the JavaScript
 plugin owns those extensions, so a JavaScript-only scan resolved its imports
@@ -13,7 +13,7 @@ instead of a copy of them.
 
 from __future__ import annotations
 
-from amussis.engine.detectors.coverage.mapping_imports import _infer_lang_name
+from amussis.engine.detectors.test_coverage.mapping.imports import _infer_lang_name
 from amussis.languages import available_langs, get_lang
 
 

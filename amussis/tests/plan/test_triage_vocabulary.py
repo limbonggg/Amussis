@@ -78,12 +78,16 @@ def test_stage_queue_order_is_the_owner_minus_commit() -> None:
 
 def test_resolve_workflow_vocabulary_is_derived() -> None:
     from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+    from amussis.engine.plan_ops import (
+        required_triage_stages,
+        triage_gate_stage_order,
+    )
     from amussis.app.commands.plan.override import resolve_workflow
 
     expected = set(TRIAGE_STAGE_NAMES) - {"sense-check"}
     assert set(resolve_workflow.STAGE_COACHING) == expected
-    assert resolve_workflow._resolve_required_triage_stages() == expected
-    assert resolve_workflow._triage_gate_stage_order() == [
+    assert required_triage_stages() == expected
+    assert triage_gate_stage_order() == [
         name
         for name in TRIAGE_STAGE_NAMES
         if name not in {"strategize", "sense-check"}

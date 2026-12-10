@@ -34,7 +34,7 @@ from amussis.base.config.zone_scope import (
     read_zone_overrides,
 )
 from amussis.engine.contracts.zones import Zone
-from amussis.engine.planning.scan import (
+from amussis.engine.scan import (
     PlanScanOptions,
     _build_zone_map,
     _stamp_issue_context,

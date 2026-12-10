@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from amussis.app.commands.review.importing import cmd as import_cmd
 from amussis.app.commands.scan import artifacts as scan_artifacts
 from amussis.app.output.scorecard import get_badge_config
+from amussis.base.config import ConfigView
 from amussis.base.config.schema import CONFIG_SCHEMA
 from amussis.base.output.contract import OutputResult
 from amussis.cli import create_parser
@@ -52,7 +53,7 @@ def test_review_badge_refresh_passes_env_only_remedies(monkeypatch) -> None:
 
     refreshed = import_cmd._refresh_scorecard_after_import(
         state=state,
-        config={},
+        config=ConfigView.from_mapping({}),
         assessment_policy=SimpleNamespace(assessments_present=True, trusted=True),
     )
 
@@ -73,7 +74,7 @@ def test_review_badge_hint_names_env_vars_not_scan_flags(
         badge_remedies=scan_artifacts.REVIEW_BADGE_REMEDIES,
     )
 
-    scan_artifacts.emit_scorecard_badge(args, {}, {})
+    scan_artifacts.emit_scorecard_badge(args, ConfigView.from_mapping(), {})
 
     out = capsys.readouterr().out
     assert "disable: AMUSSIS_NO_BADGE=true" in out
@@ -86,7 +87,9 @@ def test_scan_badge_hint_keeps_scan_flags(monkeypatch, capsys, tmp_path) -> None
     _stub_badge_helpers(monkeypatch, tmp_path)
 
     scan_artifacts.emit_scorecard_badge(
-        SimpleNamespace(no_badge=False, badge_path=None), {}, {}
+        SimpleNamespace(no_badge=False, badge_path=None),
+        ConfigView.from_mapping(),
+        {},
     )
 
     out = capsys.readouterr().out
@@ -122,7 +125,7 @@ def test_env_badge_path_moves_the_review_badge_output(
 
     scan_artifacts.emit_scorecard_badge(
         args,
-        {"badge_path": CONFIG_SCHEMA["badge_path"].default},
+        ConfigView.from_mapping({"badge_path": CONFIG_SCHEMA["badge_path"].default}),
         {},
     )
 
@@ -139,7 +142,7 @@ def test_explicit_non_default_config_path_still_beats_env(
 
     path, disabled = get_badge_config(
         SimpleNamespace(no_badge=False, badge_path=None),
-        {"badge_path": "badges/custom.png"},
+        ConfigView.from_mapping({"badge_path": "badges/custom.png"}),
     )
 
     assert disabled is False

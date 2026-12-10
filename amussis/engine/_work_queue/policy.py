@@ -43,7 +43,8 @@ def _dependencies_by_cluster(
     if plan is None:
         return {}
     dependencies: dict[str, list[str]] = {}
-    for name, raw_cluster in coerce_mapping(plan.get("clusters")).items():
+    for raw_name, raw_cluster in coerce_mapping(plan.get("clusters")).items():
+        name: object = raw_name
         if not isinstance(name, str):
             continue
         cluster = coerce_mapping(raw_cluster)
@@ -180,7 +181,8 @@ def _visible_cluster_names(
 ) -> set[str]:
     clusters = coerce_mapping(plan.get("clusters"))
     names_by_issue: dict[str, set[str]] = {}
-    for name, raw_cluster in clusters.items():
+    for raw_name, raw_cluster in clusters.items():
+        name: object = raw_name
         if not isinstance(name, str):
             continue
         cluster = coerce_mapping(raw_cluster)

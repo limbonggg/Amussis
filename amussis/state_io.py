@@ -19,17 +19,22 @@ from amussis.engine._state.persistence import (
     save_state,
     state_dir_anchor,
 )
+from amussis.engine.contracts.issues import Issue, WorkItem
+from amussis.engine._state.schema_types_review import (
+    ContextInsight,
+    DimensionContext,
+)
 from amussis.engine._state.schema import (
     CURRENT_VERSION,
     ConcernDismissal,
     DimensionScore,
-    Issue,
     ScanMetadataModel,
+    ScanDiff,
     StateModel,
     StateStats,
     SubjectiveAssessment,
+    SubjectiveAssessmentJudgment,
     SubjectiveIntegrity,
-    WorkItem,
     empty_state,
     ensure_state_defaults,
     get_state_dir,
@@ -49,12 +54,16 @@ from amussis.engine._state.schema import (
 __all__ = [
     "ConcernDismissal",
     "CURRENT_VERSION",
+    "ContextInsight",
+    "DimensionContext",
     "DimensionScore",
     "Issue",
     "ScanMetadataModel",
+    "ScanDiff",
     "StateModel",
     "StateStats",
     "SubjectiveAssessment",
+    "SubjectiveAssessmentJudgment",
     "SubjectiveIntegrity",
     "WorkItem",
     "detector_cache_path",

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import argparse
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
+from amussis.base.enums import Status
 
 if TYPE_CHECKING:
     from amussis.languages.framework import LangRun
@@ -25,6 +25,7 @@ from amussis.app.commands.scan.plan_reconcile import (
     reconcile_plan_post_scan as _reconcile_plan_post_scan_impl,
 )
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.config import save_config as _save_config
 from amussis.base.config import target_strict_score_from_config
 from amussis.base.discovery.file_paths import rel
@@ -32,12 +33,12 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import get_exclusions
 from amussis.base.exception_sets import EXIT_BLOCKED
 from amussis.base.output.emit import emit_warning
-from amussis.base.subjective_dimensions_metadata import (
+from amussis.engine.contracts.review_dimensions.metadata import (
     resettable_default_dimensions,
 )
-from amussis.state_compat import path_scoped_issues
-from amussis.state_compat import MergeScanOptions, merge_scan
-from amussis.state_compat import (
+from amussis.state_ops import path_scoped_issues
+from amussis.state_ops import MergeScanOptions, merge_scan
+from amussis.state_ops import (
     apply_issue_noise_budget,
     resolve_issue_noise_settings,
 )
@@ -78,7 +79,7 @@ class ScanTargetUnscannableError(ScanStateContractError):
 
     exit_code: ClassVar[int] = EXIT_BLOCKED
 
-def _attested_excludes(config: Mapping[str, Any]) -> tuple[str, ...]:
+def _attested_excludes(config: ConfigView) -> tuple[str, ...]:
     """Operator-attested exclude patterns from the effective scan config.
 
     ``exclude`` is an operator-scope key: only ``amussis exclude`` writes
@@ -117,7 +118,7 @@ def _reconcile_plan_post_scan(runtime: ScanRuntime) -> None:
         persist_state=lambda: save_state(
             runtime.state,
             runtime.state_path,
-            subjective_integrity_target=target_strict_score_from_config(runtime.config),
+            subjective_integrity_target=target_strict_score_from_config(runtime.settings),
             rotate_backup=False,
             stats_fresh=True,
         ),
@@ -127,7 +128,7 @@ def _state_subjective_assessments(
     state: StateModel,
 ) -> dict[str, object]:
     """Return normalized subjective assessment store from state."""
-    assessments = state.get("subjective_assessments")
+    assessments = state["subjective_assessments"]
     if isinstance(assessments, dict):
         return assessments
     raise ScanStateContractError(
@@ -241,7 +242,7 @@ def _persist_detector_cache(runtime: ScanRuntime) -> None:
 
 def _state_issues(state: StateModel) -> dict[str, dict[str, Any]]:
     """Return normalized issue map from state."""
-    issues = state.get("work_items")
+    issues = state["work_items"]
     if isinstance(issues, dict):
         return issues
     raise ScanStateContractError(
@@ -261,11 +262,12 @@ class ScanRuntime:
     state: StateModel
     path: Path
     config: dict[str, object]
+    settings: ConfigView
     lang: LangRun | None
     lang_label: str
     profile: str
     effective_include_slow: bool
-    zone_overrides: dict[str, object] | None
+    zone_overrides: dict[str, str] | None
     reset_subjective_count: int = 0
     expired_provisional_keys: list[str] = field(default_factory=list)
     coverage_warnings: list[DetectorCoverageRecord] = field(default_factory=list)
@@ -355,7 +357,7 @@ def _expire_provisional_overrides(state: StateModel, *, now: str) -> list[str]:
     would be half-recognised.
     """
     assessments = _state_subjective_assessments(state)
-    current_scan_index = int(state.get("scan_count", 0) or 0) + 1
+    current_scan_index = state["scan_count"] + 1
     expired: list[str] = []
     for key in sorted(assessments):
         payload = assessments.get(key)
@@ -402,8 +404,8 @@ def _reset_subjective_assessments_for_scan_reset(
 def merge_scan_results(
     runtime: ScanRuntime,
     issues: list[dict[str, Any]],
-    potentials: dict[str, object],
-    codebase_metrics: dict[str, object] | None,
+    potentials: dict[str, int],
+    codebase_metrics: dict[str, Any] | None,
 ) -> ScanMergeResult:
     """Merge issues into persistent state and return diff + previous score snapshot.
 
@@ -412,7 +414,7 @@ def merge_scan_results(
     the lock a concurrent ``resolve``/``scan`` between the scan's load and its
     write was silently overwritten by the whole-state save.
     """
-    target_score = target_strict_score_from_config(runtime.config)
+    target_score = target_strict_score_from_config(runtime.settings)
 
     def _merge(state: StateModel) -> ScanMergeResult:
         _carry_scan_accumulated_state(runtime, state)
@@ -435,7 +437,7 @@ def merge_scan_results(
         _persist_scan_coverage(runtime.state, runtime.lang)
         unconfirmed_detectors = _reduced_detector_ids(runtime.lang)
 
-        runtime.prev_last_scan = str(runtime.state.get("last_scan", "") or "") or None
+        runtime.prev_last_scan = runtime.state["last_scan"]
 
         runtime.expired_provisional_keys = _expire_provisional_overrides(
             runtime.state,
@@ -454,11 +456,11 @@ def merge_scan_results(
                     runtime.state_path
                 ),
                 exclude=get_exclusions(),
-                attested_excludes=_attested_excludes(runtime.config),
+                attested_excludes=_attested_excludes(runtime.settings),
                 potentials=potentials,
                 codebase_metrics=codebase_metrics,
                 include_slow=runtime.effective_include_slow,
-                ignore=runtime.config.get("ignore", []),
+                ignore=runtime.settings.ignore,
                 subjective_integrity_target=target_score,
                 project_root=str(get_project_root()),
                 zone_map=runtime.lang.zone_map if runtime.lang else None,
@@ -470,9 +472,7 @@ def merge_scan_results(
             ),
         )
 
-        mark_stale_holistic(
-            runtime.state, runtime.config.get("holistic_max_age_days", 30)
-        )
+        mark_stale_holistic(runtime.state, runtime.settings.holistic_max_age_days)
         runtime.scan_diff = diff
         runtime.prev_dim_scores = prev_dim_scores
         save_state(
@@ -511,7 +511,7 @@ def merge_scan_results(
 
 def resolve_noise_snapshot(
     state: StateModel,
-    config: dict[str, object],
+    config: ConfigView,
 ) -> ScanNoiseSnapshot:
     """Resolve noise budget settings and hidden issue counters."""
     noise_budget, global_noise_budget, budget_warning = (
@@ -523,7 +523,7 @@ def resolve_noise_snapshot(
         for issue in path_scoped_issues(
             issues_by_id, state.get("scan_path")
         ).values()
-        if issue.get("status") == "open"
+        if issue.get("status") == Status.OPEN
     ]
     _, hidden_by_detector = apply_issue_noise_budget(
         open_issues,
@@ -547,7 +547,7 @@ def persist_reminder_history(
     if not (narrative and "reminder_history" in narrative):
         return
 
-    target_score = target_strict_score_from_config(runtime.config)
+    target_score = target_strict_score_from_config(runtime.settings)
     history = cast(Any, narrative["reminder_history"])
 
     def _apply(state: StateModel) -> StateModel:

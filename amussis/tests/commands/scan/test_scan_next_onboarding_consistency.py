@@ -19,7 +19,8 @@ from amussis.app.commands.next.queue_flow import (
     QueueRenderDeps,
     build_and_render_execution_queue,
 )
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.base.config import ConfigView
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.intelligence.narrative.served_queue import served_queue_head
 
 _DIM_KEYS = ("naming_quality", "logic_clarity", "type_safety")
@@ -112,7 +113,9 @@ def _next_head_summary(state: dict, plan: dict, capsys) -> str:
         write_query_fn=lambda _payload: None,
         resolve_lang_fn=lambda _args: None,
     )
-    build_and_render_execution_queue(args, state, {}, deps=deps)
+    build_and_render_execution_queue(
+        args, state, ConfigView.from_mapping({}), deps=deps
+    )
     payload = json.loads(capsys.readouterr().out)
     return payload["items"][0]["summary"]
 

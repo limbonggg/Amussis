@@ -12,10 +12,11 @@ import amussis.app.commands.next.queue_flow as next_queue
 import amussis.app.commands.plan.queue_render as plan_queue
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.helpers.queue_progress import plan_aware_queue_breakdown
+from amussis.base.config import ConfigView
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.context import queue_context
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )
@@ -82,7 +83,7 @@ def test_next_plan_queue_and_footer_share_configured_target(
             format="terminal",
         ),
         state=state,
-        config=config,
+        config=ConfigView.from_mapping(config),
         deps=next_queue.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: plan,
@@ -104,7 +105,7 @@ def test_next_plan_queue_and_footer_share_configured_target(
     assert "Reopened mechanical finding" in rendered
     assert "subjective_assessment" not in rendered
 
-    context = queue_context(state, config=config, plan=plan)
+    context = queue_context(state, config=ConfigView.from_mapping(config), plan=plan)
     breakdown = plan_aware_queue_breakdown(state, context=context)
     assert breakdown.queue_total == 1
     assert breakdown.subjective == 0
@@ -116,7 +117,9 @@ def test_next_plan_queue_and_footer_share_configured_target(
 @pytest.mark.parametrize("target,expected", [(85.0, 0), (95.0, 1)])
 def test_execution_queue_defaults_to_context_target(postflight_queue, target, expected):
     state, plan, _ = postflight_queue
-    context = queue_context(state, config={"target_strict_score": target}, plan=plan)
+    context = queue_context(
+        state, config=ConfigView.from_mapping({"target_strict_score": target}), plan=plan
+    )
     queue = build_execution_queue(
         state,
         options=QueueBuildOptions(count=None, context=context),
@@ -133,7 +136,9 @@ def test_execution_queue_defaults_to_context_target(postflight_queue, target, ex
 def test_backlog_does_not_invent_assessment_above_context_target(postflight_queue):
     state, plan, _ = postflight_queue
     plan["refresh_state"]["lifecycle_phase"] = "execute"
-    context = queue_context(state, config={"target_strict_score": 85.0}, plan=plan)
+    context = queue_context(
+        state, config=ConfigView.from_mapping({"target_strict_score": 85.0}), plan=plan
+    )
     queue = build_backlog_queue(
         state,
         options=QueueBuildOptions(count=None, context=context),

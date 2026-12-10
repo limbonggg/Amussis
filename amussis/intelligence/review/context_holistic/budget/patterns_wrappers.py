@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 
-from ._nodes import FUNCTION_NODES
 from .analysis import _strip_docstring
 
 
@@ -25,7 +24,7 @@ def _find_python_passthrough_wrappers(tree: ast.Module) -> list[tuple[str, str]]
     """Find Python wrapper pairs via AST traversal."""
     wrappers: list[tuple[str, str]] = []
     for node in ast.walk(tree):
-        if not isinstance(node, FUNCTION_NODES):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
 
         body = _strip_docstring(list(node.body))
@@ -76,7 +75,7 @@ def _find_delegation_heavy_classes(tree: ast.Module) -> list[dict]:
         methods: list[ast.FunctionDef | ast.AsyncFunctionDef] = [
             child
             for child in node.body
-            if isinstance(child, FUNCTION_NODES)
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
             and child.name != "__init__"
         ]
         if len(methods) <= 3:
@@ -128,7 +127,7 @@ def _find_facade_modules(tree: ast.Module, *, loc: int) -> dict | None:
                     continue
                 name = alias.asname or alias.name
                 import_names.add(name)
-        elif isinstance(node, FUNCTION_NODES):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defined_names.add(node.name)
         elif isinstance(node, ast.ClassDef):
             defined_names.add(node.name)

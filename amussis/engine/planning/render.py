@@ -16,8 +16,8 @@ from amussis.base.registry import dimension_action_type
 from amussis.engine._scoring.policy.core import DIMENSIONS
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.schema import work_items_of
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
     build_backlog_queue,
     build_execution_queue,
 )
@@ -25,7 +25,7 @@ from amussis.engine.planning.render_items import (
     plan_item_sections as _plan_item_sections_core,
 )
 from amussis.engine.planning.render_items import (
-    render_queue_item_sections as _render_queue_item_sections,
+    format_queue_item_sections as _format_queue_item_sections,
 )
 from amussis.engine.planning.render_sections import (
     addressed_section as _addressed_section,
@@ -174,7 +174,7 @@ def _plan_dimension_table(state: PlanState) -> list[str]:
         rendered_names.add(dim.name)
         lines.append(_plan_dimension_row(dim.name, ds, tier=dim.tier, action=dimension_action_type(dim.name, state=state)))
 
-    from amussis.engine.planning.dimension_rows import scorecard_dimension_rows
+    from amussis.engine.scorecard.rows import scorecard_dimension_rows
 
     scorecard_rows = scorecard_dimension_rows(state)
     scorecard_subjective_rows = [
@@ -240,7 +240,7 @@ def _backlog_item_section(items: list[dict]) -> list[str]:
     if not items:
         return []
     lines = ["---", f"## Backlog ({len(items)})", ""]
-    lines.extend(_render_queue_item_sections(items, include_header=False))
+    lines.extend(_format_queue_item_sections(items, include_header=False))
     return lines
 
 

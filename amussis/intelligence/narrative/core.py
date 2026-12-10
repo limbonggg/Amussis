@@ -56,6 +56,7 @@ from amussis.intelligence.narrative.types import (
 )
 from amussis.state_io import StateModel, scan_source
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.config import ConfigView
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class NarrativeContext:
     command: str
     diff: dict[str, Any] | None = None
     lang: str | None = None
-    config: dict[str, Any] | None = None
+    config: ConfigView | None = None
     plan: dict[str, Any] | None = None
 
 
@@ -86,7 +87,8 @@ def compute_narrative(
     history = _history_for_lang(raw_history, lang)
     dim_scores = coerce_mapping(state.get("dimension_scores"))
     stats = coerce_mapping(state.get("stats"))
-    strict_score, overall_score = _score_snapshot(state)
+    scores = _score_snapshot(state)
+    strict_score, overall_score = scores.strict, scores.overall
     issues = _scoped_issues(state)
 
     by_detector = _count_open_by_detector(issues)
@@ -106,9 +108,9 @@ def compute_narrative(
         lang=lang,
         clusters=clusters,
     )
-    actions = [dict(action) for action in compute_actions(action_context)]
+    actions = compute_actions(action_context)
     strategy = compute_strategy(issues, by_detector, actions, phase, lang)
-    tools = dict(compute_tools(by_detector, state, lang, badge))
+    tools = compute_tools(by_detector, state, lang, badge)
     primary_action = _compute_primary_action(actions)
     why_now = _compute_why_now(phase, strategy, primary_action)
     verification_step = _compute_verification_step(command)

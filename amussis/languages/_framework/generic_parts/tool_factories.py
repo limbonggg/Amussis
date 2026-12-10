@@ -17,10 +17,12 @@ from amussis.languages._framework.base.types import (
     DetectorPhase,
     FixerConfig,
     FixResult,
+    LangRuntimeContract,
 )
 from amussis.languages._framework.generic_parts.parsers import PARSERS
 from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
+    ToolParser,
     ToolRunResult,
     resolve_command_argv,
     run_tool_result,
@@ -29,7 +31,7 @@ from amussis.languages._framework.generic_parts.tool_spec import ToolSpec
 from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import Issue, make_issue
 
 
 def _record_tool_failure_coverage(
@@ -71,7 +73,7 @@ def make_tool_phase(
     """Create a DetectorPhase that runs an external tool and parses output."""
     parser = PARSERS[fmt]
 
-    def run(path: Path, lang: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    def run(path: Path, lang: Any) -> tuple[list[Issue], dict[str, int]]:
         run_path = cwd_fn(path, lang).resolve() if cwd_fn is not None else path
         run_result = run_tool_result(cmd, run_path, parser)
         if run_result.status == "error":
@@ -126,7 +128,7 @@ def tool_failure_message(cmd: str, result: ToolRunResult) -> str:
 
 def make_detect_fn(
     cmd: str,
-    parser: Callable[[str, Path], list[dict[str, Any]]],
+    parser: ToolParser,
     *,
     run_subprocess: SubprocessRun | None = None,
 ) -> Callable:
@@ -181,11 +183,10 @@ def make_generic_fixer(
 
     def fix(
         entries: list[dict[str, Any]],
+        *,
         dry_run: bool = False,
         path: Path | None = None,
-        **kwargs: Any,
     ) -> FixResult:
-        del kwargs
         before = Counter(e["file"] for e in entries)
         if dry_run:
             return FixResult(
@@ -237,7 +238,6 @@ def make_generic_fixer(
         detector=smell_id,
         verb="Fixed",
         dry_verb="Would fix",
-        takes_scan_path=True,
     )
 
 

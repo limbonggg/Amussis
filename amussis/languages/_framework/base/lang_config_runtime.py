@@ -41,22 +41,26 @@ def coerce_value(raw: object, expected: type, default: object) -> object:
     if expected is int:
         if isinstance(raw, bool):
             return fallback
-        if _is_numeric(raw):
+        if isinstance(raw, (int, float)):
             return int(raw)
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            return fallback
+        if isinstance(raw, (str, bytes)):
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return fallback
+        return fallback
 
     if expected is float:
         if isinstance(raw, bool):
             return fallback
-        if _is_numeric(raw):
+        if isinstance(raw, (int, float)):
             return float(raw)
-        try:
-            return float(raw)
-        except (TypeError, ValueError):
-            return fallback
+        if isinstance(raw, (str, bytes)):
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                return fallback
+        return fallback
 
     if expected is str:
         return raw if isinstance(raw, str) else str(raw)

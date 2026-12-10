@@ -30,7 +30,7 @@ from amussis.engine._scoring.policy.core import (
     is_failure,
 )
 from amussis.engine._scoring.results.core import compute_score_bundle
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge_issues import verify_disappeared
 from amussis.engine._state.resolution import resolve_issues
 from amussis.engine._state.schema import empty_state

@@ -11,6 +11,7 @@ synthesis in :mod:`amussis.engine._scoring.state_integration_denominators`."""
 
 from __future__ import annotations
 
+from typing import Any, cast
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.enums import issue_status_tokens
 from amussis.base.rounding import display_score
@@ -25,7 +26,7 @@ from amussis.engine._scoring.state_integration_denominators import (
     _synthesize_denominators,
 )
 from amussis.engine._scoring.state_integration_dimensions import (
-    _aggregate_scores,
+    _publish_aggregate_scores,
     _carried_forward_checks as _carried_forward_checks,
     _carried_forward_dimension as _carried_forward_dimension,
     _carried_score as _carried_score,
@@ -228,7 +229,7 @@ def _publish_nothing_measured(state: StateModel) -> None:
         dimensions = coerce_mapping(state.get("dimension_scores"))
         dimensions.update(measured)
         state["dimension_scores"] = dimensions
-        state.update(_aggregate_scores(dimensions))
+        _publish_aggregate_scores(state, dimensions)
         return
     if carried:
         return
@@ -279,7 +280,8 @@ def _update_objective_health(
             subjective_assessments,
             target=integrity_target,
         )
-    state["subjective_integrity"] = integrity_meta
+    mutable = cast(dict[str, Any], state)
+    mutable["subjective_integrity"] = integrity_meta
 
     has_active_checks = any(
         (count or 0) > 0 and _can_contribute_to_score(detector)
@@ -314,7 +316,8 @@ def recompute_stats(
         scan_path if isinstance(scan_path, str) else None,
     )
     counters, tier_stats = _count_issues(issues)
-    state["stats"] = {
+    mutable_stats = cast(dict[str, Any], state)
+    mutable_stats["stats"] = {
         "total": sum(counters.values()),
         **counters,
         "by_tier": {

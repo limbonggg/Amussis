@@ -80,7 +80,7 @@ def _validation_requirements(stage: str) -> str:
     return ""
 
 
-def render_validation_requirements(stage: str | None = None) -> str:
+def format_validation_requirements(stage: str | None = None) -> str:
     """Render validation requirements for one stage, or every triage stage."""
     stages = (stage,) if stage else _STAGES
     blocks = []
@@ -92,4 +92,4 @@ def render_validation_requirements(stage: str | None = None) -> str:
     return "\n\n".join(blocks)
 
 
-__all__ = ["_validation_requirements", "render_validation_requirements"]
+__all__ = ["_validation_requirements", "format_validation_requirements"]

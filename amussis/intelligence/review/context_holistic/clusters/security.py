@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
+from typing import Any
+from typing import cast
 from amussis.base.coercions import coerce_mapping
 
 
-def _build_security_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_security_hotspots(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """Files with 3+ security issues grouped by severity."""
     file_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for issue in by_detector.get("security", []):
@@ -30,11 +33,11 @@ def _build_security_hotspots(by_detector: dict[str, list[dict]]) -> list[dict]:
                 "total": total,
             }
         )
-    results.sort(key=lambda e: (-e["high_severity"], -e["total"]))
+    results.sort(key=lambda e: (-cast(int, e["high_severity"]), -cast(int, e["total"])))
     return results[:20]
 
 
-def _build_signal_density(by_file: dict[str, list[dict]]) -> list[dict]:
+def _build_signal_density(by_file: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """Top 20 files by number of distinct detectors firing."""
     results: list[dict] = []
     for filepath, file_issues in by_file.items():

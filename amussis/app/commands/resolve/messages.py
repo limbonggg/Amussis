@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 
+from amussis.base.enums import Status
 from amussis.base.output.user_message import print_user_message
 
 from .living_plan import ClusterContext
@@ -76,7 +77,7 @@ def no_match_message(args: argparse.Namespace) -> str:
     that matched nothing is therefore accurate rather than the old "no open
     issues" claim about an existing, held item.
     """
-    status_label = "resolved" if args.status == "open" else "open"
+    status_label = "resolved" if args.status == Status.OPEN else "open"
     return f"No {status_label} issues matching: {' '.join(args.patterns)}"
 
 
@@ -88,7 +89,7 @@ def print_fixed_next_user_message(
     mid_cluster: bool,
     cluster_ctx: ClusterContext,
 ) -> None:
-    if args.status != "fixed" or plan is None or next_command != "amussis next":
+    if args.status != Status.FIXED or plan is None or next_command != "amussis next":
         return
 
     if mid_cluster:

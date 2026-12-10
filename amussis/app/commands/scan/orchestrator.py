@@ -19,6 +19,8 @@ from amussis.app.commands.scan.workflow import (
     resolve_noise_snapshot,
     run_scan_generation,
 )
+from amussis.base.config import ConfigView
+from amussis.state_io import StateModel
 
 
 @dataclass
@@ -28,14 +30,14 @@ class ScanOrchestrator:
     runtime: ScanRuntime
     run_scan_generation_fn: Callable[
         [ScanRuntime],
-        tuple[list[dict[str, Any]], dict[str, object], dict[str, object] | None],
+        tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None],
     ] = run_scan_generation
     merge_scan_results_fn: Callable[
-        [ScanRuntime, list[dict[str, Any]], dict[str, object], dict[str, object] | None],
+        [ScanRuntime, list[dict[str, Any]], dict[str, int], dict[str, Any] | None],
         ScanMergeResult,
     ] = merge_scan_results
     resolve_noise_snapshot_fn: Callable[
-        [dict[str, Any], dict[str, object]],
+        [StateModel, ConfigView],
         ScanNoiseSnapshot,
     ] = resolve_noise_snapshot
     persist_reminder_history_fn: Callable[
@@ -45,15 +47,15 @@ class ScanOrchestrator:
 
     def generate(
         self,
-    ) -> tuple[list[dict[str, object]], dict[str, object], dict[str, object] | None]:
+    ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, Any] | None]:
         """Run detector generation and lifecycle augmenters."""
         return self.run_scan_generation_fn(self.runtime)
 
     def merge(
         self,
-        issues: list[dict[str, object]],
-        potentials: dict[str, object],
-        codebase_metrics: dict[str, object] | None,
+        issues: list[dict[str, Any]],
+        potentials: dict[str, int],
+        codebase_metrics: dict[str, Any] | None,
     ) -> ScanMergeResult:
         """Merge generated issues and persist scan state updates."""
         return self.merge_scan_results_fn(
@@ -65,7 +67,7 @@ class ScanOrchestrator:
 
     def noise_snapshot(self) -> ScanNoiseSnapshot:
         """Resolve effective noise budgets for display/query payloads."""
-        return self.resolve_noise_snapshot_fn(self.runtime.state, self.runtime.config)
+        return self.resolve_noise_snapshot_fn(self.runtime.state, self.runtime.settings)
 
     def persist_reminders(self, narrative: dict[str, object]) -> None:
         """Persist reminder history emitted by post-scan narrative analysis."""

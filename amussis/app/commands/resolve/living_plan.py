@@ -11,6 +11,7 @@ from amussis.app.commands.helpers.transition_messages import emit_transition_mes
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import target_strict_for_state
+from amussis.base.enums import Status
 from amussis.base.exception_sets import CommandError, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import EXECUTION_STATUS_DONE
@@ -21,7 +22,7 @@ from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
 )
 from amussis.engine.plan_ops import live_planned_queue_empty, reconcile_plan
-from amussis.state_compat import (
+from amussis.state_ops import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
 )
@@ -40,7 +41,7 @@ from amussis.engine.plan_state import (
 )
 
 _logger = logging.getLogger(__name__)
-_RESOLVED_STATUSES = frozenset({"fixed", "auto_resolved", "wontfix", "false_positive"})
+_RESOLVED_STATUSES = frozenset({Status.FIXED, Status.AUTO_RESOLVED, Status.WONTFIX, Status.FALSE_POSITIVE})
 
 
 def _step_ref_sets(
@@ -54,7 +55,8 @@ def _step_ref_sets(
         return None, None
     resolved_refs = set(resolved_ids)
     open_refs: set[str] = set()
-    for issue_id, issue in (work_items_of(state)).items():
+    for issue_id, raw_issue in (work_items_of(state)).items():
+        issue: object = raw_issue
         if not isinstance(issue, dict):
             continue
         refs = {issue_id}
@@ -63,7 +65,7 @@ def _step_ref_sets(
             refs.add(detail["summary_hash"])
         if issue_id in resolved_refs:
             resolved_refs.update(refs)
-        if issue.get("status") == "open" and issue_id not in resolved_ids:
+        if issue.get("status") == Status.OPEN and issue_id not in resolved_ids:
             open_refs.update(refs)
     return resolved_refs, open_refs
 
@@ -257,11 +259,11 @@ def _cluster_has_open_member(
     cluster = (coerce_mapping(plan.get("clusters"))).get(cluster_name)
     if not isinstance(cluster, dict):
         return False
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issues, dict):
         return False
     return any(
-        issues.get(issue_id, {}).get("status") == "open"
+        issues.get(issue_id, {}).get("status") == Status.OPEN
         if isinstance(issues.get(issue_id), dict)
         else True
         for issue_id in coerce_sequence(cluster.get("issue_ids"))
@@ -314,7 +316,7 @@ def update_living_plan_after_resolve(
                 note=getattr(args, "note", None),
                 detail={"status": args.status, "attestation": attestation},
             )
-            if args.status == "fixed":
+            if args.status == Status.FIXED:
                 resolved_refs, open_refs = _step_ref_sets(state, all_resolved)
                 step_messages = auto_complete_steps(
                     plan, resolved_refs=resolved_refs, open_refs=open_refs
@@ -341,9 +343,9 @@ def update_living_plan_after_resolve(
                 and _cluster_has_open_member(plan, state, ctx.cluster_name)
             ):
                 plan["active_cluster"] = ctx.cluster_name
-            if args.status == "fixed":
+            if args.status == Status.FIXED:
                 add_uncommitted_issues(plan, all_resolved)
-            elif args.status == "open":
+            elif args.status == Status.OPEN:
                 purge_uncommitted_ids(plan, all_resolved)
             transition_phase: str | None = None
             invalidated = invalidate_postflight_scan(

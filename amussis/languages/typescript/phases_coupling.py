@@ -12,7 +12,7 @@ from amussis.engine.detectors import graph as graph_detector_mod
 from amussis.engine.detectors import naming as naming_detector_mod
 from amussis.engine.detectors import orphaned as orphaned_detector_mod
 from amussis.engine.detectors import single_use as single_use_detector_mod
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.issue_factories import (

@@ -25,6 +25,7 @@ from amussis.cli import (
     state_path,
 )
 from amussis.languages.csharp import CSharpConfig
+from amussis.base.config import ConfigView
 from amussis.base.config.trust import trust_plugin_path, trusted_plugin_pins
 from amussis.base.exception_sets import (
     EXIT_USAGE,
@@ -358,7 +359,7 @@ class TestCreateParser:
                 }
             }
         }
-        settings = resolve_lang_settings(config, lang)
+        settings = resolve_lang_settings(ConfigView.from_mapping(config), lang)
         assert settings["corroboration_min_signals"] == 3
         assert settings["high_fanout_threshold"] == 8
 

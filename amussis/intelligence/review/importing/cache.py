@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ def refresh_review_file_cache(
     state: StateModel,
     *,
     reviewed_files: list[str] | None,
-    issues_by_file: dict[str, int | None] | None = None,
+    issues_by_file: Mapping[str, int | None] | None = None,
     project_root: Path | str | None = None,
     hash_file_fn,
     utc_now_fn=utc_now,

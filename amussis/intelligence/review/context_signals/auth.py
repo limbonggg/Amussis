@@ -6,11 +6,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from amussis.base.signal_patterns import (
+from amussis.base.discovery.file_paths import is_server_only_path
+from amussis.languages._framework.base.signal_patterns import (
     AUTH_GUARD_TOKEN_RE,
     AUTH_LOOKUP_TOKEN_RE,
     SERVICE_ROLE_TOKEN_RE,
-    is_server_only_path,
 )
 
 _ROUTE_AUTH_RE = re.compile(

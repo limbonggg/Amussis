@@ -15,7 +15,7 @@ from amussis.engine.work_queue import cluster_exists
 
 if TYPE_CHECKING:
     from amussis.app.commands.helpers.queue_progress import QueueBreakdown
-    from amussis.engine._work_queue.context import QueueContext
+    from amussis.engine.work_queue import QueueContext
 
 logger = logging.getLogger(__name__)
 

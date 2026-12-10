@@ -13,7 +13,8 @@ class FunctionInfo:
     name: str
     file: str
     line: int
-    end_line: int
+    # Extractors write an int; a plugin/legacy producer may not have the bound.
+    end_line: int | None
     loc: int
     body: str
     normalized: str = ""

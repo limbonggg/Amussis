@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import Protocol, cast
 
 from .shared_phases import (
     _detect_security_issues_default,
@@ -16,6 +17,14 @@ from .shared_phases import (
 from .types import DetectorPhase
 
 
+
+class _PhaseFactory(Protocol):
+    """Callable phase factory carrying its exclusive detector ownership."""
+
+    exclusive_detector: str | None
+
+    def __call__(self) -> DetectorPhase: ...
+
 def _make_detector_phase_factory(
     label: str,
     run_fn,
@@ -23,7 +32,7 @@ def _make_detector_phase_factory(
     slow: bool = False,
     exclusive_detector: str | None = None,
     detector_ids: tuple[str, ...] = (),
-):
+) -> _PhaseFactory:
     """Return a phase factory with explicit label/run/slow semantics.
 
     *exclusive_detector*: if set, the detector module path that this phase owns.
@@ -31,8 +40,9 @@ def _make_detector_phase_factory(
     """
     def factory() -> DetectorPhase:
         return DetectorPhase(label, run_fn, slow=slow, detector_ids=detector_ids)
-    factory.exclusive_detector = exclusive_detector
-    return factory
+    typed_factory = cast(_PhaseFactory, factory)
+    typed_factory.exclusive_detector = exclusive_detector
+    return typed_factory
 
 
 SHARED_PHASE_FACTORIES = {

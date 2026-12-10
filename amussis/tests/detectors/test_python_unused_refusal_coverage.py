@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.languages.framework import get_lang, make_lang_run
 from amussis.languages.python.detectors import unused as unused_mod
 from amussis.languages.python.phases import phase_unused
@@ -45,7 +45,7 @@ def _lang():
 def _stub_checked(monkeypatch, result: tuple[list[dict], int, str | None]) -> None:
     monkeypatch.setattr(
         unused_mod,
-        "detect_unused_checked",
+        "detect_unused_result",
         lambda path, category="all": result,
     )
 
@@ -270,7 +270,7 @@ def test_the_phase_seam_is_the_checked_detector(tmp_path, monkeypatch):
     def tolerant(*args, **kwargs):
         raise AssertionError("the phase used the tolerant wrapper, not the seam")
 
-    monkeypatch.setattr(unused_mod, "detect_unused_checked", checked)
+    monkeypatch.setattr(unused_mod, "detect_unused_result", checked)
     monkeypatch.setattr(unused_mod, "detect_unused", tolerant)
 
     phase_unused(tmp_path, _lang())
@@ -375,6 +375,6 @@ def test_non_unused_pyflakes_diagnostics_are_a_completed_run(
     monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
 
     assert unused_mod._try_pyflakes(tmp_path, "all") == []
-    entries, _total, reason = unused_mod.detect_unused_checked(tmp_path, "all")
+    entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
     assert entries == []
     assert reason is None

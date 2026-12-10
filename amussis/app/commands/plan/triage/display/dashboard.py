@@ -7,7 +7,7 @@ import argparse
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.base.output.user_message import print_user_message
-from amussis.engine.plan_triage import build_triage_snapshot
+from amussis.engine.plan_triage import TriageInput, build_triage_snapshot
 
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
@@ -176,7 +176,7 @@ def print_organize_result(
 
 
 def print_reflect_dashboard(
-    si: object,
+    si: TriageInput,
     plan: dict,
     *,
     services: TriageServices | None = None,
@@ -185,7 +185,7 @@ def print_reflect_dashboard(
     resolved_services = services or default_triage_services()
     completed = getattr(si, "completed_clusters", [])
     resolved = getattr(si, "resolved_issues", {})
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
 
     _print_completed_clusters(completed)
     _print_resolved_issue_deltas(resolved)
@@ -256,8 +256,6 @@ def _print_recurring_or_first_triage(
 
 def _print_strategist_briefing(meta: dict) -> None:
     briefing = coerce_mapping(meta.get("strategist_briefing"))
-    if not isinstance(briefing, dict):
-        return
     focus = [
         safe_display(entry.get("name", ""), limit=0)
         for entry in briefing.get("focus_dimensions", [])
@@ -308,7 +306,7 @@ def cmd_triage_dashboard(
     _print_strategist_briefing(meta)
     print_action_guidance(stages, meta, si, plan, snapshot=snapshot)
     print_prior_stage_reports(stages)
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     print_issues_by_dimension(review_issues)
 
     if "observe" in stages and "reflect" not in stages:

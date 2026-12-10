@@ -8,9 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.engine._state.filtering as filtering_mod
+import amussis.engine.contracts.issues as issues_contract
 import amussis.engine.planning.helpers as plan_common_mod
-import amussis.engine.planning.queue_policy as queue_policy_mod
-import amussis.engine.planning.scan as plan_scan_mod
+import amussis.engine._work_queue.plan_policy as queue_policy_mod
+import amussis.engine.scan as plan_scan_mod
 import amussis.engine.planning.select as plan_select_mod
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine.contracts.zones import FileZoneMap, Zone, ZoneRule
@@ -71,7 +72,7 @@ def test_stamp_issue_context_excludes_all_test_flat_directory_from_score():
     files = ["auth_test.go", "internal/runner/runner.go"]
     overrides = {file_path: "test" for file_path in files}
     zone_map = FileZoneMap(files, [], overrides=overrides)
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "flat_dirs",
         ".",
         "",
@@ -93,7 +94,7 @@ def test_stamp_issue_context_excludes_all_test_flat_directory_from_score():
 
 def test_stamp_issue_context_keeps_production_flat_directory_scored():
     zone_map = FileZoneMap(["app.go", "internal/service.go"], [])
-    issue = filtering_mod.make_issue(
+    issue = issues_contract.make_issue(
         "flat_dirs",
         ".",
         "",
@@ -254,15 +255,15 @@ def test_resolve_lang_prefers_explicit_and_refuses_without_evidence(monkeypatch)
 
 
 def test_get_next_items_orders_by_tier_confidence_and_count():
-    issue_a = filtering_mod.make_issue(
+    issue_a = issues_contract.make_issue(
         "unused", "pkg/a.py", "a", tier=3, confidence="low", summary="a"
     )
     issue_a["detail"] = {"count": 2}
-    issue_b = filtering_mod.make_issue(
+    issue_b = issues_contract.make_issue(
         "unused", "pkg/b.py", "b", tier=2, confidence="medium", summary="b"
     )
     issue_b["detail"] = {"count": 1}
-    issue_c = filtering_mod.make_issue(
+    issue_c = issues_contract.make_issue(
         "unused", "other/c.py", "c", tier=2, confidence="high", summary="c"
     )
     issue_c["detail"] = {"count": 10}

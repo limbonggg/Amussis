@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import amussis.app.commands.status.flow as flow_mod
 from amussis.app.commands.status.sparkline import (
     extract_strict_trend,
-    render_sparkline,
+    format_sparkline,
 )
 
 SPARK_CHARS = set("▁▂▃▄▅▆▇█")
@@ -21,34 +21,34 @@ def _sparkline_lines(output: str) -> list[str]:
     ]
 
 
-def test_render_sparkline_returns_empty_for_short_sequences() -> None:
-    assert render_sparkline([]) == ""
-    assert render_sparkline([80.0, 81.0]) == ""
+def test_format_sparkline_returns_empty_for_short_sequences() -> None:
+    assert format_sparkline([]) == ""
+    assert format_sparkline([80.0, 81.0]) == ""
 
 
-def test_render_sparkline_preserves_exact_length_for_short_input() -> None:
-    spark = render_sparkline([70.0, 72.0, 74.0, 76.0])
+def test_format_sparkline_preserves_exact_length_for_short_input() -> None:
+    spark = format_sparkline([70.0, 72.0, 74.0, 76.0])
     assert len(spark) == 4
 
 
-def test_render_sparkline_returns_flat_line_for_equal_values() -> None:
-    assert render_sparkline([80.0, 80.0, 80.0]) == "▄▄▄"
+def test_format_sparkline_returns_flat_line_for_equal_values() -> None:
+    assert format_sparkline([80.0, 80.0, 80.0]) == "▄▄▄"
 
 
-def test_render_sparkline_increasing_sequence_spans_low_to_high() -> None:
-    spark = render_sparkline([70.0, 75.0, 80.0, 85.0])
+def test_format_sparkline_increasing_sequence_spans_low_to_high() -> None:
+    spark = format_sparkline([70.0, 75.0, 80.0, 85.0])
     assert spark[0] == "▁"
     assert spark[-1] == "█"
 
 
-def test_render_sparkline_decreasing_sequence_spans_high_to_low() -> None:
-    spark = render_sparkline([85.0, 80.0, 75.0, 70.0])
+def test_format_sparkline_decreasing_sequence_spans_high_to_low() -> None:
+    spark = format_sparkline([85.0, 80.0, 75.0, 70.0])
     assert spark[0] == "█"
     assert spark[-1] == "▁"
 
 
-def test_render_sparkline_resamples_longer_input_to_requested_width() -> None:
-    spark = render_sparkline([float(score) for score in range(30)], width=10)
+def test_format_sparkline_resamples_longer_input_to_requested_width() -> None:
+    spark = format_sparkline([float(score) for score in range(30)], width=10)
     assert len(spark) == 10
     assert spark[0] == "▁"
     assert spark[-1] == "█"
@@ -97,7 +97,7 @@ def test_print_score_section_renders_sparkline_when_three_checkpoints_exist(
             {"event_type": "plan_checkpoint", "payload": {"scores": {"strict": 75.0}}},
         ]
 
-    monkeypatch.setattr("amussis.state_compat.load_progression", fake_load_progression)
+    monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
     flow_mod.print_score_section(
         state={},
@@ -128,7 +128,7 @@ def test_print_score_section_omits_sparkline_when_checkpoint_count_is_below_thre
             {"event_type": "plan_checkpoint", "payload": {"scores": {"strict": 72.0}}},
         ]
 
-    monkeypatch.setattr("amussis.state_compat.load_progression", fake_load_progression)
+    monkeypatch.setattr("amussis.state_ops.load_progression", fake_load_progression)
 
     flow_mod.print_score_section(
         state={},
@@ -153,7 +153,7 @@ def test_print_score_section_ignores_sparkline_failures(
         raise OSError("broken progression")
 
     monkeypatch.setattr(
-        "amussis.state_compat.load_progression",
+        "amussis.state_ops.load_progression",
         raising_load_progression,
     )
 

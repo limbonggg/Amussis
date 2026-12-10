@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from . import state
 from ..base.types import LangConfig
@@ -51,10 +52,18 @@ def get_lang(name: str) -> LangConfig:
     if not state.is_registered(name):
         available = ", ".join(sorted(state.all_keys()))
         raise ValueError(f"Unknown language: {name!r}. Available: {available}")
-    obj = state.get(name)
+    obj: object = state.get(name)
     if isinstance(obj, LangConfig):
         return obj
-    return make_lang_config(name, obj)
+    if obj is None:
+        raise ValueError(f"Unknown language: {name!r}")
+    return make_lang_config(name, cast(type, obj))
+
+
+def _file_count(cfg: LangConfig, project_root: Path) -> int:
+    """Count discoverable files when the language provides a finder."""
+    finder = cfg.file_finder
+    return len(finder(project_root)) if finder is not None else 0
 
 
 def auto_detect_lang(project_root: Path) -> str | None:
@@ -92,7 +101,7 @@ def auto_detect_lang(project_root: Path) -> str | None:
     if not candidates:
         best, best_count = None, 0
         for lang_name in sorted(configs):
-            count = len(configs[lang_name].file_finder(project_root))
+            count = _file_count(configs[lang_name], project_root)
             if count > best_count:
                 best, best_count = lang_name, count
         return best if best_count > 0 else None
@@ -102,7 +111,7 @@ def auto_detect_lang(project_root: Path) -> str | None:
 
     best, best_count = None, 0
     for lang_name in sorted(candidates):
-        count = len(configs[lang_name].file_finder(project_root))
+        count = _file_count(configs[lang_name], project_root)
         if count > best_count:
             best, best_count = lang_name, count
     return best if best_count > 0 else None

@@ -6,6 +6,7 @@ from collections import defaultdict
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine._state.schema import StateModel, work_items_of
 
 
@@ -14,7 +15,7 @@ def _open_issues(state: StateModel) -> list[dict[str, Any]]:
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
     return [
         finding for finding in issues.values()
-        if isinstance(finding, dict) and finding.get("status") == "open"
+        if isinstance(finding, dict) and finding.get("status") == Status.OPEN
     ]
 
 

@@ -5,8 +5,8 @@ from __future__ import annotations
 import amussis.intelligence.narrative.core as narrative_core
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
-from amussis.app.commands.scan.reporting import dimensions as reporting_dimensions
-from amussis.base.config import target_strict_score_from_config
+from amussis.app.output import dimensions as reporting_dimensions
+from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.output.terminal import colorize
 from amussis.intelligence.narrative.core import NarrativeContext
 
@@ -22,7 +22,7 @@ def report_review_import_outcome(
     *,
     state: dict,
     lang_name: str,
-    config: dict | None,
+    config: ConfigView | None,
     diff: dict,
     prev,
     label: str,
@@ -71,7 +71,7 @@ def report_review_import_outcome(
     show_score_with_plan_context(state, prev)
     at_target = print_review_import_scores_and_integrity(
         state,
-        config or {},
+        config,
         target_strict_score_from_config_fn=target_strict_score_from_config,
         subjective_at_target_fn=scorecard_subjective_at_target_fn,
         subjective_rerun_command_fn=reporting_dimensions.subjective_rerun_command,

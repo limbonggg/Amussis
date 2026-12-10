@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.output.scorecard as scorecard_mod
+from amussis.base.config import ConfigView
 from amussis.app.output.scorecard import (
     SCALE,
     _scorecard_ignore_warning,
@@ -187,7 +188,7 @@ class TestGetBadgeConfig:
     def test_config_generate_scorecard_false_disables(self, monkeypatch):
         monkeypatch.delenv("AMUSSIS_NO_BADGE", raising=False)
         args = SimpleNamespace()
-        config = {"generate_scorecard": False}
+        config = ConfigView.from_mapping({"generate_scorecard": False})
         path, disabled = get_badge_config(args, config)
         assert disabled is True
         assert path is None
@@ -196,7 +197,7 @@ class TestGetBadgeConfig:
         monkeypatch.delenv("AMUSSIS_NO_BADGE", raising=False)
         monkeypatch.delenv("AMUSSIS_BADGE_PATH", raising=False)
         args = SimpleNamespace()
-        config = {"badge_path": "badges/custom.png"}
+        config = ConfigView.from_mapping({"badge_path": "badges/custom.png"})
         path, disabled = get_badge_config(args, config)
         assert disabled is False
         assert path.name == "custom.png"
@@ -204,9 +205,26 @@ class TestGetBadgeConfig:
     def test_cli_badge_path_overrides_config(self, monkeypatch):
         monkeypatch.delenv("AMUSSIS_NO_BADGE", raising=False)
         args = SimpleNamespace(no_badge=False, badge_path="/cli/path.png")
-        config = {"badge_path": "config/path.png"}
+        config = ConfigView.from_mapping({"badge_path": "config/path.png"})
         path, disabled = get_badge_config(args, config)
         assert path == Path("/cli/path.png")
+
+    def test_malformed_configured_badge_path_raises_type_error(self, monkeypatch):
+        monkeypatch.delenv("AMUSSIS_NO_BADGE", raising=False)
+        monkeypatch.delenv("AMUSSIS_BADGE_PATH", raising=False)
+        args = SimpleNamespace()
+        config = ConfigView.from_mapping({"badge_path": 5})
+        with pytest.raises(TypeError):
+            get_badge_config(args, config)
+
+    @pytest.mark.parametrize("generate_scorecard", [None, 0])
+    def test_legacy_falsy_configured_generate_scorecard_disables(
+        self, monkeypatch, generate_scorecard
+    ):
+        monkeypatch.delenv("AMUSSIS_NO_BADGE", raising=False)
+        args = SimpleNamespace()
+        config = ConfigView.from_mapping({"generate_scorecard": generate_scorecard})
+        assert get_badge_config(args, config) == (None, True)
 
 
 class TestGetProjectName:
@@ -1073,7 +1091,7 @@ class TestScorecardDimensionDisplay:
         collapse helper's ``detectors`` payload straight to the suffix, so it
         stayed green while the real projection dropped that payload.
         """
-        from amussis.app.commands.scan.reporting.dimensions import (
+        from amussis.app.output.dimensions import (
             show_scorecard_subjective_measures,
         )
 
@@ -1174,7 +1192,7 @@ class TestScorecardDimensionDisplay:
         Mutating the table must change the subjective pick order; a second
         hardcoded copy would silently keep the stale order and fail here.
         """
-        import amussis.engine.planning.scorecard_policy as scorecard_policy_mod
+        import amussis.engine.scorecard.policy as scorecard_policy_mod
 
         monkeypatch.setitem(
             scorecard_policy_mod._SCORECARD_DIMENSIONS_BY_LANG,

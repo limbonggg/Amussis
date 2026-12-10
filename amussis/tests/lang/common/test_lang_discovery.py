@@ -6,12 +6,19 @@ import importlib
 import logging
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
 import amussis.languages._framework.registry.discovery as discovery_mod
 import amussis.languages._framework.registry.state as registry_state
 from amussis.languages._framework.registry.discovery import load_all, raise_load_errors
+from amussis.base.registry import DETECTORS, DetectorMeta, register_detector
+from amussis.engine._scoring.policy.core import (
+    DETECTOR_SCORING_POLICIES,
+    DetectorScoringPolicy,
+    register_scoring_policy,
+)
 
 
 def test_raise_load_errors_includes_module_name_and_exception_type(monkeypatch):
@@ -209,15 +216,6 @@ def test_user_plugin_discovery_is_direct_child_only(monkeypatch, tmp_path):
 
 
 def test_reset_runtime_state_clears_registry_and_hooks():
-    saved_registry = {name: registry_state.get(name) for name in registry_state.all_keys()}
-    saved_attempted = registry_state.was_load_attempted()
-    saved_errors = dict(registry_state.get_load_errors())
-    saved_hooks = {
-        name: dict(hooks) for name, hooks in registry_state._STATE.hooks.items()
-    }
-    stale_modules = getattr(discovery_mod, "_STALE_PLUGIN_MODULES", None)
-    saved_stale = set(stale_modules) if stale_modules is not None else set()
-
     registry_state.register("python", object())
     registry_state.register_hook("python", "test_coverage", object())
 
@@ -225,18 +223,15 @@ def test_reset_runtime_state_clears_registry_and_hooks():
 
     assert registry_state.all_keys() == []
     assert registry_state.get_hook("python", "test_coverage") is None
+    stale_modules = getattr(discovery_mod, "_STALE_PLUGIN_MODULES", None)
     if stale_modules is not None:
         assert stale_modules
 
-    for name, cfg in saved_registry.items():
-        registry_state.register(name, cfg)
-    registry_state.set_load_attempted(saved_attempted)
-    registry_state.set_load_errors(saved_errors)
-    registry_state._STATE.hooks.clear()
-    registry_state._STATE.hooks.update(saved_hooks)
-    if stale_modules is not None:
-        stale_modules.clear()
-        stale_modules.update(saved_stale)
+    # Teardown: the paired reset boundary restores every registry -- language,
+    # hook, detector and scoring-policy -- once load_all re-fires plugin bodies.
+    discovery_mod.reset_runtime_state()
+    discovery_mod.load_all()
+
 
 def test_builtin_plugin_unexpected_error_degrades_per_plugin(
     monkeypatch, tmp_path, caplog
@@ -391,9 +386,11 @@ def test_user_plugin_attribute_error_rolls_back_for_retry(monkeypatch, tmp_path)
         return _Registers("pkg_good_lang")
 
     class _Allowed:
-        allowed = True
-        message = "allowed"
-        resolved = None
+        def __init__(self, path) -> None:
+            self.allowed = True
+            self.message = "allowed"
+            self.resolved = str(path)
+            self.source = Path(path).read_bytes()
 
     saved_registry = dict(registry_state.all_items())
     saved_attempted = registry_state.was_load_attempted()
@@ -404,7 +401,7 @@ def test_user_plugin_attribute_error_rolls_back_for_retry(monkeypatch, tmp_path)
     monkeypatch.setattr(discovery_mod, "get_project_root", lambda: tmp_path)
     monkeypatch.setattr(discovery_mod, "_user_plugins_trusted", lambda **_kwargs: True)
     monkeypatch.setattr(
-        discovery_mod, "plugin_trust_decision", lambda _path: _Allowed()
+        discovery_mod, "plugin_trust_decision", lambda _path: _Allowed(_path)
     )
 
     try:
@@ -458,6 +455,66 @@ def test_reset_runtime_state_restores_import_time_registrations():
     assert registry_state.get_hook("javascript", "test_coverage") is not None
     assert sys.modules["amussis.languages.python"] is python_module
     assert python_module.detectors is sys.modules["amussis.languages.python.detectors"]
+
+
+def test_reset_runtime_state_drops_and_restores_plugin_registered_detectors():
+    """Plugin-registered detectors and policies leave on reset, return on load.
+
+    The detector and scoring-policy resets restore import-time snapshots taken
+    before any plugin body ran, so reset alone strands entries such as
+    ``ktlint_violation`` that plugins register as an import side effect.
+    ``reset_runtime_state()`` paired with ``load_all()`` is the one public
+    reset entry point: the reload re-fires those bodies and the entries return.
+    """
+    plugin_entries = ("ktlint_violation", "air_format", "credo_issue")
+
+    load_all()
+    assert len(DETECTORS) == 73
+    assert len(DETECTOR_SCORING_POLICIES) == 73
+    for name in plugin_entries:
+        assert name in DETECTORS
+        assert name in DETECTOR_SCORING_POLICIES
+
+    probe = "_reset_hook_probe_detector"
+    register_detector(
+        DetectorMeta(
+            name=probe,
+            display="probe",
+            dimension="Code quality",
+            action_type="manual_fix",
+            guidance="reset hook probe",
+        )
+    )
+    register_scoring_policy(
+        DetectorScoringPolicy(
+            detector=probe,
+            dimension="Code quality",
+            tier=3,
+            file_based=False,
+        )
+    )
+    assert len(DETECTORS) == 74
+    assert len(DETECTOR_SCORING_POLICIES) == 74
+    assert probe in DETECTORS
+    assert probe in DETECTOR_SCORING_POLICIES
+
+    discovery_mod.reset_runtime_state()
+
+    assert len(DETECTORS) == 48
+    assert len(DETECTOR_SCORING_POLICIES) == 48
+    assert probe not in DETECTORS
+    assert probe not in DETECTOR_SCORING_POLICIES
+    for name in plugin_entries:
+        assert name not in DETECTORS
+        assert name not in DETECTOR_SCORING_POLICIES
+
+    discovery_mod.load_all()
+
+    assert len(DETECTORS) == 73
+    assert len(DETECTOR_SCORING_POLICIES) == 73
+    for name in plugin_entries:
+        assert name in DETECTORS
+        assert name in DETECTOR_SCORING_POLICIES
 
 
 def test_reset_runtime_state_reloads_plugin_bodies_for_the_next_load(

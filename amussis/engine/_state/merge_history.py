@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import (
     coerce_mapping,
@@ -12,7 +13,7 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.base.tooling import compute_tool_hash, current_tool_version
-from amussis.engine._state.schema import ScanDiff, StateModel
+from amussis.engine._state.schema import ScanDiff, ScanHistoryEntry, StateModel
 
 
 def _record_scan_metadata(
@@ -65,7 +66,7 @@ def _compute_suppression(raw_issues: int, ignored_count: int) -> float:
     return round(ignored_count / raw_issues * 100, 1) if raw_issues else 0.0
 
 
-def _subjective_integrity_snapshot(integrity: dict | None) -> dict[str, object] | None:
+def _subjective_integrity_snapshot(integrity: Mapping[str, Any] | None) -> dict[str, object] | None:
     """Snapshot the subjective-integrity verdict into the scan history.
 
     ``integrity`` is persisted input, so ``matched_count`` can be a string and
@@ -88,7 +89,7 @@ def _subjective_integrity_snapshot(integrity: dict | None) -> dict[str, object] 
     }
 
 
-def _score_confidence_snapshot(confidence: dict | None) -> dict[str, object] | None:
+def _score_confidence_snapshot(confidence: Mapping[str, Any] | None) -> dict[str, object] | None:
     if not isinstance(confidence, dict):
         return None
     status = confidence.get("status")
@@ -158,7 +159,7 @@ def refresh_scan_history_scores(state: StateModel) -> None:
     latest = history[-1]
     if isinstance(latest, dict) and latest.get("timestamp") == current_scan:
         previous_objective = latest.get("objective_score")
-        latest.update(_scan_score_snapshot(state))
+        latest.update(cast(ScanHistoryEntry, _scan_score_snapshot(state)))
         if latest.get("objective_score") != previous_objective:
             latest.pop("score_attribution", None)
 
@@ -182,7 +183,7 @@ def _append_scan_history(
     reach this function: a history row asserts that a scan measured the tree.
     """
     history = state.setdefault("scan_history", [])
-    entry: dict[str, Any] = {
+    entry = cast(ScanHistoryEntry, {
         "timestamp": now,
         "lang": lang,
         **_scan_score_snapshot(state),
@@ -192,7 +193,7 @@ def _append_scan_history(
         "raw_issues": raw_issues,
         "suppressed_pct": suppressed_pct,
         "ignore_patterns": ignore_pattern_count,
-    }
+    })
     if score_attribution is not None:
         entry["score_attribution"] = score_attribution
     history.append(entry)

@@ -22,7 +22,7 @@ from amussis.app.commands.scan.reporting.agent_context import (
     _print_score_lines,
     _print_stats_summary,
 )
-from amussis.app.commands.scan.reporting.presentation import (
+from amussis.app.output.presentation import (
     _dimension_delta_entry,
     _render_detector_progress_row,
     _score_recipe_lines,

@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.app.commands.helpers.subjective import print_subjective_followup
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     flatten_cli_keys,
-    render_subjective_names,
-    render_subjective_scores,
+    print_subjective_followup,
+    format_subjective_names,
+    format_subjective_scores,
 )
 from amussis.app.commands.show import concerns_view
 from amussis.app.commands.show.concerns_view import _show_concerns
@@ -368,7 +368,7 @@ def test_no_concerns_prints_existing_line(monkeypatch, capsys):
 
 
 def test_subjective_scores_hostile_name_stays_inline():
-    rendered = render_subjective_scores(
+    rendered = format_subjective_scores(
         [{"name": HOSTILE, "score": 87.5, "strict": 87.5}]
     )
     assert rendered == f"{HOSTILE_FLAT} 87.5%"
@@ -378,7 +378,7 @@ def test_subjective_scores_hostile_name_stays_inline():
 
 def test_subjective_scores_canonical_name_is_byte_identical():
     assert (
-        render_subjective_scores(
+        format_subjective_scores(
             [{"name": "Code quality", "score": 87.5, "strict": 87.5}]
         )
         == "Code quality 87.5%"
@@ -387,7 +387,7 @@ def test_subjective_scores_canonical_name_is_byte_identical():
 
 def test_subjective_scores_multiline_name_collapses():
     assert (
-        render_subjective_scores(
+        format_subjective_scores(
             [{"name": "Abstraction\nfit", "score": 87.5, "strict": 87.5}]
         )
         == "Abstraction fit 87.5%"
@@ -395,7 +395,7 @@ def test_subjective_scores_multiline_name_collapses():
 
 
 def test_subjective_names_hostile_name_stays_inline():
-    rendered = render_subjective_names([{"name": HOSTILE}])
+    rendered = format_subjective_names([{"name": HOSTILE}])
     assert rendered == HOSTILE_FLAT
     _assert_neutralised(rendered)
     assert "\n" not in rendered
@@ -408,14 +408,14 @@ def test_subjective_names_canonical_names_are_byte_identical_and_capped():
         {"name": "Abstraction fit"},
         {"name": "Elegance"},
     ]
-    assert render_subjective_names(entries) == (
+    assert format_subjective_names(entries) == (
         "Code quality, Naming quality, Abstraction fit, +1 more"
     )
 
 
 def test_subjective_names_multiline_name_collapses():
     assert (
-        render_subjective_names([{"name": "Abstraction\nfit"}])
+        format_subjective_names([{"name": "Abstraction\nfit"}])
         == "Abstraction fit"
     )
 
@@ -431,7 +431,7 @@ class _Followup:
 
 
 def test_followup_line_with_hostile_rendered_name_stays_inline(capsys):
-    rendered = render_subjective_scores(
+    rendered = format_subjective_scores(
         [{"name": HOSTILE, "score": 87.5, "strict": 87.5}]
     )
     print_subjective_followup(_Followup(rendered))

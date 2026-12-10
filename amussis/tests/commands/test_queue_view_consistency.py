@@ -6,9 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.plan import queue_render
+from amussis.base.config import ConfigView
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import (
+from amussis.engine._work_queue.plan_policy import (
     build_backlog_queue,
     build_execution_queue,
 )
@@ -70,7 +71,9 @@ def test_plan_queue_matches_execution_target(monkeypatch, capsys, target, expect
     monkeypatch.setattr(
         queue_render,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state, config=config),
+        lambda _args: SimpleNamespace(
+            state=state, config=config, settings=ConfigView.from_mapping(config)
+        ),
     )
     monkeypatch.setattr(queue_render, "load_plan", lambda: plan)
 

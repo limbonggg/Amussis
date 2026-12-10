@@ -34,7 +34,7 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
     assert by_name["state"]["private"] == "amussis.engine._state"
     assert set(by_name["state"]["facades"]) == {
         "amussis.state",
-        "amussis.state_compat",
+        "amussis.state_ops",
         "amussis.state_io",
         "amussis.state_scoring",
         "amussis.state_score_snapshot",

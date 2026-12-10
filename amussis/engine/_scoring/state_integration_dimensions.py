@@ -6,9 +6,12 @@ aggregate over them. Pure functions of the state mappings they are handed."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any, cast
+
 from amussis.base.coercions import coerce_mapping, coerce_number, coerce_percent
 from amussis.base.rounding import display_score
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.results.core import ScoreBundle, compute_health_score
 from amussis.engine._scoring.state_coverage import (
     apply_scan_coverage_to_dimension_scores as _apply_scan_coverage_to_dimension_scores,
@@ -46,7 +49,20 @@ def _aggregate_scores(dim_scores: dict) -> dict[str, float]:
         ),
     }
 
-def _unscored_subjective_dimension(data: dict) -> bool:
+def _publish_aggregate_scores(state: StateModel, dim_scores: dict) -> None:
+    """Assign the four aggregate score keys individually onto a StateModel.
+
+    ``state.update(_aggregate_scores(...))`` is rejected by the TypedDict seam:
+    the mapping carries exactly these four keys, so publish them one at a time.
+    """
+    aggregated = _aggregate_scores(dim_scores)
+    state["overall_score"] = aggregated["overall_score"]
+    state["strict_score"] = aggregated["strict_score"]
+    state["objective_score"] = aggregated["objective_score"]
+    state["verified_strict_score"] = aggregated["verified_strict_score"]
+
+
+def _unscored_subjective_dimension(data: Mapping[str, object]) -> bool:
     """Whether a dimension entry is a subjective placeholder (no evidence yet)."""
     meta = coerce_mapping(
         coerce_mapping(data.get("detectors")).get("subjective_assessment")
@@ -244,7 +260,7 @@ def _materialize_dimension_scores(
             continue
         if "subjective_assessment" in _detector_payload(prev_data.get("detectors")):
             continue
-        state["dimension_scores"][dim_name] = _carried_forward_dimension(prev_data)
+        cast(dict[str, Any], state["dimension_scores"])[dim_name] = _carried_forward_dimension(prev_data)
         carried_forward_names.add(dim_name)
 
     # coverage metadata must not be projected onto it: it was listed among the
@@ -256,7 +272,7 @@ def _materialize_dimension_scores(
             if name not in carried_forward_names
         },
     )
-    state.update(_aggregate_scores(state["dimension_scores"]))
+    _publish_aggregate_scores(state, state["dimension_scores"])
 
 def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:
     """Re-report prior mechanical dimensions when this scan measured nothing.
@@ -272,7 +288,7 @@ def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:
     where 100 is honest: there was never a measurement to contradict it.
     """
     prior = coerce_mapping(state.get("dimension_scores"))
-    carried: dict[str, dict] = {}
+    carried: dict[str, Any] = {}
     for name, data in prior.items():
         if not isinstance(data, dict):
             continue
@@ -282,7 +298,7 @@ def _carry_prior_mechanical_dimensions(state: StateModel) -> bool:
     if not carried:
         return False
     state["dimension_scores"] = carried
-    state.update(_aggregate_scores(carried))
+    _publish_aggregate_scores(state, carried)
     return True
 
 def _subjective_dimension_assessment_key(name: str, data: dict) -> str:

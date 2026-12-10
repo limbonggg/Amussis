@@ -6,7 +6,7 @@ from amussis.app.commands.helpers.by_language import reduced_coverage_message
 from amussis.base.coercions import coerce_count, coerce_mapping
 from amussis.base.output.terminal import LOC_COMPACT_THRESHOLD, colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.state_io import (
     scan_metrics_available,
@@ -149,7 +149,7 @@ def print_scan_completeness(state: dict) -> None:
 
 def print_open_scope_breakdown(state: dict) -> None:
     """Print open counts with explicit in-scope/out-of-scope semantics."""
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(issues, dict):
         return
 

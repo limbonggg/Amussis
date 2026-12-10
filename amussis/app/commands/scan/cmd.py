@@ -33,7 +33,7 @@ from amussis.app.commands.scan.plan_nudge import (
     print_plan_workflow_nudge as _print_plan_workflow_nudge_impl,
 )
 from amussis.app.commands.scan.reporting.agent_context import print_llm_summary
-from amussis.app.commands.scan.reporting.dimensions import (
+from amussis.app.output.dimensions import (
     show_dimension_deltas,
     show_score_model_breakdown,
     show_scorecard_subjective_measures,
@@ -56,7 +56,7 @@ from amussis.app.commands.scan.workflow import (
     resolve_noise_snapshot,
     run_scan_generation,
 )
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.base.exception_sets import (
     EXIT_BLOCKED,
     EXIT_FAILURE,
@@ -74,7 +74,7 @@ from amussis.engine.detectors.test_coverage.io import (
     CoverageReadLoss,
     track_coverage_read_loss,
 )
-from amussis.engine.planning.scan import phase_failures
+from amussis.engine.scan import phase_failures
 from amussis.languages.framework import (
     DetectorCoverageStatus,
     available_langs,
@@ -469,7 +469,7 @@ def cmd_scan(args: argparse.Namespace) -> None:
         runtime.state,
         runtime.lang,
         target_strict_score=target_value,
-        config=runtime.config,
+        config=runtime.settings,
         new_assessment_requests=new_assessment_requests,
     )
     orchestrator.persist_reminders(narrative)
@@ -488,10 +488,12 @@ def cmd_scan(args: argparse.Namespace) -> None:
         query_file=query_file_path(),
     )
 
-    badge_path, badge_result = emit_scorecard_badge(args, runtime.config, runtime.state)
+    badge_path, badge_result = emit_scorecard_badge(
+        args, runtime.settings, runtime.state
+    )
     print_llm_summary(runtime.state, badge_path, narrative, merge.diff)
     _raise_if_scan_degraded(runtime)
-    enforce_explicit_badge_request(args, runtime.config, badge_result)
+    enforce_explicit_badge_request(args, runtime.settings, badge_result)
 
 
 def _reconcile_absent_languages(

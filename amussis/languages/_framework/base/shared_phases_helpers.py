@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +12,7 @@ from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_files
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issue
 from amussis.languages._framework.base.types import (
     DetectorCoverageRecord,
@@ -57,11 +57,11 @@ def _zone_map_keys(zone_map) -> set[str]:
 
 
 def _filter_boilerplate_entries_by_zone(
-    entries: list[DetectorEntry],
+    entries: list[dict[str, Any]],
     zone_map,
     *,
     scan_root: Path | None = None,
-) -> list[DetectorEntry]:
+) -> list[dict[str, Any]]:
     """Keep only in-scope, zone-allowed boilerplate clusters.
 
     ``scan_root`` is the directory the entries were produced from; pass it so
@@ -72,7 +72,7 @@ def _filter_boilerplate_entries_by_zone(
         return entries
 
     known_files = _zone_map_keys(zone_map)
-    filtered: list[DetectorEntry] = []
+    filtered: list[dict[str, Any]] = []
     skipped = 0
     for entry in entries:
         kept_locations = []
@@ -226,7 +226,7 @@ def _find_external_test_files(
 
 def _entries_to_issues(
     detector: str,
-    entries: list[DetectorEntry],
+    entries: Sequence[Mapping[str, Any]],
     *,
     default_name: str = "",
     include_zone: bool = False,
@@ -334,13 +334,13 @@ def normalize_coverage_record(raw: object) -> DetectorCoverageRecord | None:
     }
 
 
-def _coverage_is_reduced(payload: dict[str, Any]) -> bool:
+def _coverage_is_reduced(payload: Mapping[str, Any]) -> bool:
     return str(payload.get("status") or "").strip().lower() == "reduced"
 
 
 def _merge_detector_coverage(
-    existing: dict[str, Any],
-    incoming: dict[str, Any],
+    existing: Mapping[str, Any],
+    incoming: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Merge one detector's coverage without losing either loss.
 
@@ -382,7 +382,7 @@ def _merge_detector_coverage(
 def _publish_coverage_warning(
     warnings: list[Any],
     detector: str,
-    record: dict[str, Any],
+    record: Mapping[str, Any],
 ) -> None:
     """Make the runtime warning list carry exactly one copy of a reduced record.
 

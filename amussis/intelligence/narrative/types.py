@@ -148,7 +148,7 @@ class NarrativeResult(TypedDict):
     tools: ToolInventory
     debt: DebtAnalysis
     milestone: str | None
-    primary_action: dict[str, str] | None
+    primary_action: PrimaryAction | None
     why_now: str | None
     verification_step: VerificationStep
     risk_flags: list[RiskFlag]

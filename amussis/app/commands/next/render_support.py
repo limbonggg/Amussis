@@ -3,47 +3,26 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from amussis.base.enums import Status
 
 if TYPE_CHECKING:
-    from amussis.engine._work_queue.snapshot import QueueSnapshot
+    from amussis.engine.work_queue import QueueSnapshot
 
 from amussis.app.commands.helpers.queue_progress import format_plan_delta
+from amussis.app.commands.helpers.rendering import (
+    CLUSTER_TYPE_LABELS,
+    ClusterTypeLabels,
+)
 from amussis.base.coercions import coerce_sequence
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import is_review_finding
-from amussis.engine._work_queue.helpers import is_auto_fix_item
-from amussis.engine.planning.scorecard_projection import (
+from amussis.state_ops import is_review_defect_work_item
+from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
 )
-from amussis.engine.work_queue import group_queue_items
+from amussis.engine.work_queue import group_queue_items, is_auto_fix_item
 from amussis.intelligence.integrity import subjective_review_open_breakdown
-
-_ACTION_TYPE_LABELS = {
-    "auto_fix": "Auto-fixable batch",
-    "reorganize": "Reorganize batch",
-    "refactor": "Refactor batch",
-    "manual_fix": "Grouped task",
-}
-_CLUSTER_NAME_LABELS = {
-    "auto/initial-review": "Initial subjective review",
-    "auto/stale-review": "Stale subjective review",
-    "auto/under-target-review": "Below-target re-review",
-}
-
-
-@dataclass(frozen=True)
-class ClusterTypeLabels:
-    action_types: dict[str, str]
-    cluster_names: dict[str, str]
-
-
-CLUSTER_TYPE_LABELS = ClusterTypeLabels(
-    action_types=_ACTION_TYPE_LABELS,
-    cluster_names=_CLUSTER_NAME_LABELS,
-)
 
 
 def scorecard_subjective(
@@ -73,7 +52,7 @@ def is_auto_fix_command(command: str | None) -> bool:
 
 def effort_tag(item: dict) -> str:
     """Return a short effort/type tag for a queue item."""
-    if is_review_finding(item):
+    if is_review_defect_work_item(item):
         return "[review]"
     if is_auto_fix_item(item):
         return "[auto]"
@@ -239,7 +218,7 @@ def render_queue_explanation(
     plan: dict | None,
 ) -> None:
     """Print a queue explanation preamble from the canonical snapshot."""
-    from amussis.engine._work_queue.policy import explain_queue
+    from amussis.engine.work_queue import explain_queue
 
     text = explain_queue(snapshot, plan)
     print(colorize("\n  Queue context:", "cyan"))
@@ -309,7 +288,7 @@ def show_empty_queue(
         filter_label = f"cluster '{cluster}'"
         filter_name = "cluster"
 
-    if status != "open":
+    if status != Status.OPEN:
         if filter_label:
             print(colorize(
                 f"\n  No items match {filter_label} with status '{status}'.",

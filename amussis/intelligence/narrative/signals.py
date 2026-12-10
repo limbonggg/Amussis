@@ -2,41 +2,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any, Literal
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import (
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
     MIN_TARGET_STRICT_SCORE,
-)
-from amussis.base.config import (
+    ConfigView,
     load_config as _load_config,
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.pluralize import pluralize
 from amussis.base.rounding import display_score
-from amussis.base.subjective_dimensions_constants import normalize_dimension_name
+from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
 from amussis.engine._scoring.policy.core import detector_policy
 from amussis.engine._state.issue_semantics import (
     SYNTHETIC_TASK_ORIGIN,
     is_assessment_request,
-    is_review_finding,
+    is_review_defect_work_item,
     is_review_work_item,
     normalized_work_item_origin,
 )
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
+from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import (
     BadgeStatus,
+    DebtAnalysis,
     PrimaryAction,
+    StrategyResult,
     RiskFlag,
     StrictTarget,
     VerificationStep,
 )
 from amussis.engine._state.filtering import path_scoped_issues
 from amussis.state_io import Issue, StateModel
-from amussis.state_scoring import score_snapshot as state_score_snapshot
+from amussis.state_scoring import score_snapshot
 
 _RISK_SEVERITY_ORDER = {
     "critical": 0,
@@ -50,16 +54,18 @@ _HIGH_IGNORE_SUPPRESSION_THRESHOLD = 30.0
 _WONTFIX_GAP_THRESHOLD = 1.0
 
 
-def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
+def resolve_target_strict_score(
+    config: Mapping[str, Any] | None,
+) -> tuple[int, str | None]:
     """Resolve strict-score target from config with bounded fallback."""
     raw_target = DEFAULT_TARGET_STRICT_SCORE
-    if isinstance(config, dict):
+    if isinstance(config, Mapping):
         raw_target = config.get("target_strict_score", DEFAULT_TARGET_STRICT_SCORE)
     try:
         target = int(raw_target)
     except (TypeError, ValueError):
         return (
-            DEFAULT_TARGET_STRICT_SCORE,
+            int(DEFAULT_TARGET_STRICT_SCORE),
             (
                 f"Invalid config `target_strict_score={raw_target!r}`; using "
                 f"{DEFAULT_TARGET_STRICT_SCORE}"
@@ -67,7 +73,7 @@ def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
         )
     if target < MIN_TARGET_STRICT_SCORE or target > MAX_TARGET_STRICT_SCORE:
         return (
-            DEFAULT_TARGET_STRICT_SCORE,
+            int(DEFAULT_TARGET_STRICT_SCORE),
             (
                 f"Invalid config `target_strict_score={raw_target!r}`; using "
                 f"{DEFAULT_TARGET_STRICT_SCORE}"
@@ -76,7 +82,9 @@ def resolve_target_strict_score(config: dict | None) -> tuple[int, str | None]:
     return target, None
 
 
-def compute_strict_target(strict_score: float | None, config: dict | None) -> StrictTarget:
+def compute_strict_target(
+    strict_score: float | None, config: ConfigView | None
+) -> StrictTarget:
     """Build strict-target context for command rendering and agents."""
     target, warning = resolve_target_strict_score(config)
     if not isinstance(strict_score, int | float):
@@ -90,6 +98,7 @@ def compute_strict_target(strict_score: float | None, config: dict | None) -> St
 
     current = display_score(float(strict_score))
     gap = round(float(target) - current, 1)
+    state: Literal["below", "above", "at"]
     if gap > 0:
         state = "below"
     elif gap < 0:
@@ -115,7 +124,7 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
         if detector in STRUCTURAL_MERGE:
             detector = "structural"
         by_detector[detector] = by_detector.get(detector, 0) + 1
-        if is_review_finding(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
+        if is_review_defect_work_item(issue) and coerce_mapping(issue.get("detail")).get("holistic"):
             by_detector["review_holistic"] = by_detector.get("review_holistic", 0) + 1
         if is_assessment_request(issue):
             by_detector["assessment_request"] = by_detector.get("assessment_request", 0) + 1
@@ -125,7 +134,7 @@ def count_open_by_detector(issues: dict) -> dict[str, int]:
             for issue in issues.values()
             if issue.get("status") == "open"
             and not issue.get("suppressed")
-            and is_review_finding(issue)
+            and is_review_defect_work_item(issue)
             and not coerce_mapping(issue.get("detail")).get("investigation")
         )
     return by_detector
@@ -220,7 +229,7 @@ def compute_badge_status() -> BadgeStatus:
     }
 
 
-def compute_primary_action(actions: list[dict]) -> PrimaryAction | None:
+def compute_primary_action(actions: list[ActionItem]) -> PrimaryAction | None:
     """Pick the highest-priority action for user-facing guidance."""
     if not actions:
         return None
@@ -237,11 +246,11 @@ def compute_primary_action(actions: list[dict]) -> PrimaryAction | None:
 
 def compute_why_now(
     phase: str,
-    strategy: dict[str, object],
-    primary_action: dict | None,
+    strategy: StrategyResult,
+    primary_action: PrimaryAction | None,
 ) -> str:
     """Explain why the recommended action should happen now."""
-    hint = str(strategy.get("hint", "")).strip() if isinstance(strategy, dict) else ""
+    hint = str(strategy.get("hint", "")).strip()
     if hint:
         return hint
     if primary_action and primary_action.get("description"):
@@ -263,7 +272,7 @@ def compute_verification_step(_command: str | None) -> VerificationStep:
     }
 
 
-def compute_risk_flags(state: StateModel, debt: dict) -> list[RiskFlag]:
+def compute_risk_flags(state: StateModel, debt: DebtAnalysis) -> list[RiskFlag]:
     """Build ordered risk flags from suppression and wontfix debt signals."""
     flags: list[RiskFlag] = []
 
@@ -314,11 +323,6 @@ def scoped_issues(state: StateModel) -> dict[str, Issue]:
     return path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
-
-
-def score_snapshot(state: StateModel) -> tuple[float | None, float | None]:
-    scores = state_score_snapshot(state)
-    return scores.strict, scores.overall
 
 
 __all__ = [

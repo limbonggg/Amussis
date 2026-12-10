@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_percent
-from amussis.base.config import target_strict_score_from_config
+from amussis.base.config import ConfigView, target_strict_score_from_config
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import is_triage_finding
+from amussis.state_ops import is_defect_work_item
 from amussis.state_io import work_items_of
 
 from .render import show_subjective_followup
@@ -86,7 +87,7 @@ def _render_judgment(state: dict, dimension_key: str) -> None:
 
 def _render_subjective_dimension(
     state: dict,
-    config: dict,
+    config: ConfigView,
     entity,
     pattern_raw: str,
 ) -> None:
@@ -105,8 +106,8 @@ def _render_subjective_dimension(
     dim_reviews = [
         issue
         for issue in (work_items_of(state)).values()
-        if is_triage_finding(issue)
-        and issue.get("status") == "open"
+        if is_defect_work_item(issue)
+        and issue.get("status") == Status.OPEN
         and lowered
         in str(coerce_mapping(issue.get("detail")).get("dimension", "")).lower().replace(" ", "_")
     ]
@@ -166,7 +167,7 @@ def _render_no_matches(entity, pattern, status_filter, state, config):
     the single document writer; this function only renders prose for the
     terminal path.
     """
-    if not pattern and entity.kind == "file_or_pattern" and status_filter == "open":
+    if not pattern and entity.kind == "file_or_pattern" and status_filter == Status.OPEN:
         print(
             colorize(
                 "No chronic reopeners. An issue becomes chronic after it is "

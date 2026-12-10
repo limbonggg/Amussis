@@ -6,10 +6,10 @@ from typing import Any
 
 from amussis import state as state_mod
 from amussis.base.coercions import coerce_confidence, coerce_count, coerce_mapping, coerce_percent
-from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE, ConfigView
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_delta
-from amussis.state_compat import is_assessment_request
+from amussis.state_ops import is_assessment_request
 from amussis.state_io import StateModel
 from amussis.engine.plan_state import has_living_plan, load_plan
 import amussis.intelligence.narrative.core as narrative_mod
@@ -17,8 +17,6 @@ import amussis.intelligence.narrative.core as narrative_mod
 
 def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
     scan_coverage = coerce_mapping(state.get("scan_coverage"))
-    if not isinstance(scan_coverage, dict):
-        return {}
     lang_name = getattr(lang, "name", None) if lang is not None else None
     if isinstance(lang_name, str) and lang_name:
         entry = scan_coverage.get(lang_name, {})
@@ -29,8 +27,6 @@ def _current_scan_coverage(state: StateModel, lang) -> dict[str, Any]:
 def _coverage_reduction_warnings(state: StateModel, lang) -> list[str]:
     coverage = _current_scan_coverage(state, lang)
     detectors = coerce_mapping(coverage.get("detectors"))
-    if not isinstance(detectors, dict):
-        return []
 
     warnings: list[str] = []
     for detector, payload in detectors.items():
@@ -100,7 +96,7 @@ def _post_scan_warnings(
     # anything — ``scan_count`` is read after the merge advanced it, so 1
     # means this scan is the project's first.  A corrupt count reads as 0 and
     # degrades the same way: a warning is never better than silence.
-    prior_scans = coerce_count(state.get("scan_count")) or 0
+    prior_scans = state.get("scan_count", 0)
     new_count = coerce_count(diff.get("new")) or 0
     if prior_scans > 1:
         new_count = max(new_count - (coerce_count(new_assessment_requests) or 0), 0)
@@ -133,7 +129,7 @@ def show_post_scan_analysis(
     lang,
     *,
     target_strict_score: float = DEFAULT_TARGET_STRICT_SCORE,
-    config: dict[str, Any] | None = None,
+    config: ConfigView | None = None,
     new_assessment_requests: int = 0,
 ) -> tuple[list[str], dict[str, Any]]:
     """Print critical warnings + headline + pointers. Returns (warnings, narrative).
@@ -179,7 +175,7 @@ def show_post_scan_analysis(
 
     show_score_integrity(state, diff)
 
-    return warnings, narrative
+    return warnings, dict(narrative)
 
 
 def _should_show_score_integrity(
@@ -210,8 +206,6 @@ def _print_dimension_gap_summary(state: StateModel) -> None:
     gap is simply not a gap to report.
     """
     dim_scores = coerce_mapping(state.get("dimension_scores"))
-    if not isinstance(dim_scores, dict):
-        return
     gaps: list[tuple[str, float]] = []
     for name, data in dim_scores.items():
         if not isinstance(data, dict):

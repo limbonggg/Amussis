@@ -1,8 +1,9 @@
 """State persistence, filtering, scoring, and merge internals.
 
 This is the internal implementation of state management. External code
-should use ``state.py`` (the root-level public facade) instead of
-importing from this package directly.
+should import the root state doors: ``amussis.state_io`` (schema and
+persistence), ``amussis.state_score_snapshot`` or ``amussis.state_scoring``
+(scores), and ``amussis.state_ops`` (operations), instead of this package.
 
 ``recompute_stats`` is the package's documented cycle-breaking seam: the
 scoring implementation lives in ``engine._scoring.state_integration``, whose

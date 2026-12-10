@@ -11,7 +11,7 @@ from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.output.emit import emit_warning
 from amussis.base.tooling import check_config_staleness
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_backlog_queue
+from amussis.engine.work_queue import build_backlog_queue
 
 from amussis.app.commands.next.queue_flow import (
     BACKLOG_QUEUE_VIEW,
@@ -24,17 +24,17 @@ def cmd_backlog(args: argparse.Namespace) -> None:
     """Show backlog items that are not currently part of the execution queue."""
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
     require_issue_inventory(state)
 
-    config_warning = check_config_staleness(config)
+    config_warning = check_config_staleness(runtime.config)
     if config_warning:
         emit_warning(config_warning)
 
     build_and_render_queue(
         args,
         state,
-        config,
+        settings,
         view=BACKLOG_QUEUE_VIEW,
         deps=QueueRenderDeps(
             resolve_lang_fn=resolve_lang,

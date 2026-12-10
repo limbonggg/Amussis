@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import TypedDict
 
 from amussis.engine.detectors.base import FunctionInfo
 
@@ -64,6 +65,31 @@ _ALLOWLIST = {
 }
 
 
+class _SignatureVariant(TypedDict):
+    """One function's signature inside a variance group."""
+
+    file: str
+    line: int
+    params: list[str]
+    param_count: int
+    return_annotation: str | None
+
+
+class _SignatureEntry(TypedDict):
+    """One reported name group whose signatures differ."""
+
+    name: str
+    group_type: str
+    occurrences: int
+    files: list[str]
+    file_count: int
+    variants: list[_SignatureVariant]
+    signature_count: int
+    return_signature_count: int
+    has_param_variance: bool
+    has_return_variance: bool
+
+
 def _signature_group_keys(name: str) -> list[tuple[str, str]]:
     """Return grouping keys: exact name and selected naming-pattern buckets."""
     keys = [("name", name)]
@@ -76,7 +102,7 @@ def _signature_group_keys(name: str) -> list[tuple[str, str]]:
 def detect_signature_variance(
     functions: list[FunctionInfo],
     min_occurrences: int = 3,
-) -> tuple[list[dict], int]:
+) -> tuple[list[_SignatureEntry], int]:
     """Find function names appearing 3+ times across files with different signatures.
 
     Returns (entries, total_functions_checked).
@@ -102,26 +128,26 @@ def detect_signature_variance(
         for key in _signature_group_keys(fn.name):
             by_group[key].append(fn)
 
-    entries = []
+    entries: list[_SignatureEntry] = []
     for (group_type, group_name), fns in by_group.items():
-        distinct_files = set(getattr(f, "file", "") for f in fns)
+        distinct_files = {f.file for f in fns}
         if len(distinct_files) < min_occurrences:
             continue
 
-        variants = []
+        variants: list[_SignatureVariant] = []
         for fn in fns:
             params = [p for p in fn.params if p not in ("self", "cls")]
             variants.append(
                 {
-                    "file": getattr(fn, "file", ""),
+                    "file": fn.file,
                     "line": fn.line,
                     "params": params,
                     "param_count": len(params),
-                    "return_annotation": getattr(fn, "return_annotation", None),
+                    "return_annotation": fn.return_annotation,
                 }
             )
 
-        param_signatures = set()
+        param_signatures: set[tuple[str, ...]] = set()
         for v in variants:
             param_signatures.add(tuple(v["params"]))
         return_signatures = {

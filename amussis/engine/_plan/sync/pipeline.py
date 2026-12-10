@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.engine._plan.auto_cluster import auto_cluster_issues
 from amussis.engine._plan.constants import (
@@ -32,23 +34,25 @@ from amussis.engine._plan.refresh_lifecycle import (
     has_live_triaged_execution_board,
     user_facing_mode,
 )
-from amussis.engine._plan.schema import live_planned_queue_ids
+from amussis.engine._plan.schema import PlanModel, live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.workflow import (
-    ScoreSnapshot,
     sync_communicate_score_needed,
     sync_create_plan_needed,
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine._state.issue_semantics import is_assessment_request
-from amussis.engine._state.issue_semantics import is_triage_finding
-from amussis.engine._work_queue.ranking import build_issue_items
-from amussis.engine._work_queue.review_scope import review_blockers, scored_dimensions
-from amussis.engine._work_queue.synthetic import build_subjective_items
-from amussis.state_scoring import measured_score_snapshot
+from amussis.engine._state.issue_semantics import is_defect_work_item
+from amussis.engine.work_queue import (
+    build_issue_items,
+    build_subjective_items,
+    review_blockers,
+    scored_dimensions,
+)
+from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 _SCAN_PHASE_WORKFLOW_IDS = {
     WORKFLOW_DEFERRED_DISPOSITION_ID,
@@ -117,21 +121,15 @@ def _current_scores(state: StateModel) -> ScoreSnapshot:
     unless a scan measured the scores, which is the same abstention contract
     the writer already encodes.
     """
-    snapshot = measured_score_snapshot(state)
-    return ScoreSnapshot(
-        strict=snapshot.strict,
-        overall=snapshot.overall,
-        objective=snapshot.objective,
-        verified=snapshot.verified,
-    )
+    return measured_score_snapshot(state)
 
 
-def _log_gate_changes(plan: dict, action: str, detail: dict[str, object]) -> None:
+def _log_gate_changes(plan: PlanModel, action: str, detail: dict[str, object]) -> None:
     append_log_entry(plan, action, actor="system", detail=detail)
 
 
 def _resolve_reconcile_display_phase(
-    plan: dict,
+    plan: PlanModel,
     state: StateModel,
     *,
     result: ReconcileResult,
@@ -148,10 +146,10 @@ def _resolve_reconcile_display_phase(
     """
     order = [
         item
-        for item in coerce_sequence(plan.get("queue_order"))
+        for item in coerce_sequence(plan["queue_order"])
         if isinstance(item, str) and item
     ]
-    plan_start_scores = plan.get("plan_start_scores")
+    plan_start_scores = plan["plan_start_scores"]
     fresh_boundary = not plan_start_scores or (
         isinstance(plan_start_scores, dict) and bool(plan_start_scores.get("reset"))
     )
@@ -202,7 +200,7 @@ def _resolve_reconcile_display_phase(
         item
         for item in order
         if not item.startswith(("subjective::", "workflow::", "triage::"))
-        and item not in (coerce_mapping(plan.get("skipped")))
+        and item not in (coerce_mapping(plan["skipped"]))
     }
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     promoted_execution_ids: set[str] = set()
@@ -210,7 +208,7 @@ def _resolve_reconcile_display_phase(
         issue = issues.get(issue_id) if isinstance(issues, dict) else None
         if (
             isinstance(issue, dict)
-            and issue.get("status") == "open"
+            and issue.get("status") == Status.OPEN
             and not is_assessment_request(issue)
         ):
             promoted_execution_ids.add(issue_id)
@@ -228,7 +226,7 @@ def _resolve_reconcile_display_phase(
         has_review_postflight = False
 
     ready_blockers = []
-    triage_meta = coerce_mapping(plan.get("epic_triage_meta"))
+    triage_meta = coerce_mapping(plan["epic_triage_meta"])
     if (
         triage_meta.get("last_completed_at")
         and triage_snapshot.triage_has_run
@@ -244,7 +242,7 @@ def _resolve_reconcile_display_phase(
             forced_ids=live_planned_queue_ids(plan),
         )
         ready_blockers = review_blockers(
-            (item for item in items if is_triage_finding(item)),
+            (item for item in items if is_defect_work_item(item)),
             blocking_dims=scored_dimensions(state),
         )
 
@@ -267,10 +265,12 @@ def _resolve_reconcile_display_phase(
     )
 
 
-_MIGRATION_PRUNED_KEY = "_subjective_migration_pruned"
+_MIGRATION_PRUNED_KEY: Literal["_subjective_migration_pruned"] = (
+    "_subjective_migration_pruned"
+)
 
 
-def _migrate_prune_stale_subjective(plan: dict) -> list[str]:
+def _migrate_prune_stale_subjective(plan: PlanModel) -> list[str]:
     """One-time migration: remove stale subjective:: items from queue_order.
 
     The old system re-injected stale subjective items on every reconcile
@@ -278,14 +278,12 @@ def _migrate_prune_stale_subjective(plan: dict) -> list[str]:
     re-added, but old plan files may still have them.  Prune them so they
     don't pollute phase derivation.  Runs at most once per plan.
     """
-    refresh_state = plan.get("refresh_state")
+    refresh_state = cast(dict[str, Any], plan).get("refresh_state")
     if not isinstance(refresh_state, dict):
         return []
     if refresh_state.get(_MIGRATION_PRUNED_KEY):
         return []
-    queue_order = plan.get("queue_order")
-    if not isinstance(queue_order, list):
-        return []
+    queue_order = plan["queue_order"]
     stale_ids = [
         item_id
         for item_id in queue_order
@@ -297,8 +295,8 @@ def _migrate_prune_stale_subjective(plan: dict) -> list[str]:
 
 
 def _prune_stale_review_queue_entries(
-    plan: dict,
-    state: dict,
+    plan: PlanModel,
+    state: StateModel,
     *,
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
@@ -313,7 +311,7 @@ def _prune_stale_review_queue_entries(
     live_review_ids = open_review_ids(state)
     stale_ids = [
         issue_id
-        for issue_id in coerce_sequence(plan.get("queue_order"))
+        for issue_id in coerce_sequence(plan["queue_order"])
         if isinstance(issue_id, str)
         and issue_id.startswith(("review::", "concerns::"))
         and issue_id not in live_review_ids
@@ -328,44 +326,38 @@ def _prune_stale_review_queue_entries(
 
 
 def _prune_execute_synthetic_queue_entries(
-    plan: dict,
+    plan: PlanModel,
     *,
     force_rescan: bool,
 ) -> list[str]:
     """Clear planning residue from an ordinary persisted execute handoff."""
     if force_rescan:
         return []
-    refresh_state = plan.get("refresh_state")
-    if not (
-        isinstance(refresh_state, dict)
-        and refresh_state.get("lifecycle_phase") == "execute"
-    ):
+    refresh_state = cast(dict[str, Any], plan).get("refresh_state")
+    if not isinstance(refresh_state, dict) or refresh_state.get("lifecycle_phase") != "execute":
         return []
     return remove_queue_entries(
         plan,
         [
             issue_id
-            for issue_id in coerce_sequence(plan.get("queue_order"))
+            for issue_id in coerce_sequence(plan["queue_order"])
             if isinstance(issue_id, str) and is_synthetic_id(issue_id)
         ],
     )
 
 
-def _has_live_execution_work(plan: dict, state: dict) -> bool:
+def _has_live_execution_work(plan: PlanModel, state: StateModel) -> bool:
     """Return whether an explicit queue entry still maps to open work state."""
     queued_ids = live_planned_queue_ids(plan)
     if not queued_ids:
         return False
 
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
-    if not isinstance(work_items, dict):
-        return False
-
     for issue_id in queued_ids:
         issue = work_items.get(issue_id)
         if not isinstance(issue, dict):
             continue
-        if issue.get("suppressed") or issue.get("status", "open") != "open":
+        if issue.get("suppressed") or issue.get("status", Status.OPEN) != Status.OPEN:
             continue
         if is_assessment_request(issue):
             continue
@@ -374,28 +366,25 @@ def _has_live_execution_work(plan: dict, state: dict) -> bool:
 
 
 def _persisted_execute_board_active(
-    plan: dict,
-    state: dict,
+    plan: PlanModel,
+    state: StateModel,
     *,
     force_rescan: bool,
 ) -> bool:
     """Return whether a persisted execution handoff still owns reconciliation."""
     if force_rescan or not _has_live_execution_work(plan, state):
         return False
-    refresh_state = plan.get("refresh_state")
-    return (
-        isinstance(refresh_state, dict)
-        and refresh_state.get("lifecycle_phase") == "execute"
-    )
+    refresh_state = cast(dict[str, Any], plan).get("refresh_state")
+    return isinstance(refresh_state, dict) and refresh_state.get("lifecycle_phase") == "execute"
 
 
-def live_planned_queue_empty(plan: dict) -> bool:
+def live_planned_queue_empty(plan: PlanModel) -> bool:
     """Return True when queue_order has no remaining substantive items.
 
     Overrides and clusters are ownership metadata — they must never expand
     the live queue.  Only explicit ``queue_order`` entries count.
     """
-    order = coerce_sequence(plan.get("queue_order"))
+    order = coerce_sequence(plan["queue_order"])
     skipped = coerce_mapping(plan.get("skipped"))
     return not any(
         isinstance(item_id, str)
@@ -407,7 +396,7 @@ def live_planned_queue_empty(plan: dict) -> bool:
 
 
 def reconcile_plan(
-    plan: dict,
+    plan: PlanModel,
     state: StateModel,
     *,
     target_strict: float,
@@ -497,7 +486,7 @@ def reconcile_plan(
         if result.communicate_score.changes:
             _log_gate_changes(plan, "sync_communicate_score", {"auto_resolved": True})
             if result.communicate_score.auto_resolved:
-                result.checkpoint_plan_start = dict(coerce_mapping(plan.get("plan_start_scores")))
+                result.checkpoint_plan_start = dict(coerce_mapping(plan["plan_start_scores"]))
                 result.checkpoint_prev_start = dict(
                     coerce_mapping(plan.get("previous_plan_start_scores"))
                 )

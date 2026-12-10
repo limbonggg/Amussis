@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import logging
-
-from amussis.languages.framework import available_langs, get_lang
+from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def available_langs() -> list[str]:
+    """Return registered language names, importing the registry lazily."""
+    from amussis.languages.framework import available_langs as _available_langs
+
+    return _available_langs()
+
+
+def get_lang(lang_name: str) -> Any:
+    """Return the language config, importing the registry lazily."""
+    from amussis.languages.framework import get_lang as _get_lang
+
+    return _get_lang(lang_name)
 
 
 def _collect_holistic_dims_by_lang() -> dict[str, list[str]]:
@@ -19,15 +32,9 @@ def _collect_holistic_dims_by_lang() -> dict[str, list[str]]:
     return out
 
 
-_HOLISTIC_DIMENSIONS_BY_LANG: dict[str, list[str]] | None = None
-
-
 def get_holistic_dimensions_by_lang() -> dict[str, list[str]]:
-    """Return the per-language defaults, collecting them on first use."""
-    global _HOLISTIC_DIMENSIONS_BY_LANG
-    if _HOLISTIC_DIMENSIONS_BY_LANG is None:
-        _HOLISTIC_DIMENSIONS_BY_LANG = _collect_holistic_dims_by_lang()
-    return _HOLISTIC_DIMENSIONS_BY_LANG
+    """Return the per-language defaults, collecting them on every call."""
+    return _collect_holistic_dims_by_lang()
 
 
 def get_holistic_dimensions(lang_name: str) -> list[str]:
@@ -47,11 +54,11 @@ def get_holistic_dimensions(lang_name: str) -> list[str]:
 
 
 def __getattr__(name: str) -> object:
-    """Resolve the public mapping lazily (PEP 562)."""
+    """Resolve the public mappings lazily (PEP 562)."""
     if name == "HOLISTIC_DIMENSIONS_BY_LANG":
-        value = get_holistic_dimensions_by_lang()
-        globals()[name] = value
-        return value
+        return get_holistic_dimensions_by_lang()
+    if name == "LANG_GUIDANCE":
+        return _lang_guidance_map()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -69,13 +76,21 @@ def _collect_lang_guidance() -> dict[str, dict[str, object]]:
     return out
 
 
-LANG_GUIDANCE: dict[str, dict[str, object]] = _collect_lang_guidance()
+_LANG_GUIDANCE: dict[str, dict[str, object]] | None = None
+
+
+def _lang_guidance_map() -> dict[str, dict[str, object]]:
+    """Return the full guidance map, collecting it on first use."""
+    global _LANG_GUIDANCE
+    if _LANG_GUIDANCE is None:
+        _LANG_GUIDANCE = _collect_lang_guidance()
+    return _LANG_GUIDANCE
 
 
 def get_lang_guidance(lang_name: str) -> dict[str, object]:
     """Return language-specific review guidance from plugin configuration."""
-    if lang_name in LANG_GUIDANCE:
-        return LANG_GUIDANCE[lang_name]
+    if _LANG_GUIDANCE is not None and lang_name in _LANG_GUIDANCE:
+        return _LANG_GUIDANCE[lang_name]
 
     try:
         guide = getattr(get_lang(lang_name), "review_guidance", {}) or {}
@@ -83,6 +98,6 @@ def get_lang_guidance(lang_name: str) -> dict[str, object]:
         logger.debug("Failed to load review guidance for %s: %s", lang_name, exc)
         guide = {}
 
-    if guide:
-        LANG_GUIDANCE[lang_name] = guide
+    if guide and _LANG_GUIDANCE is not None:
+        _LANG_GUIDANCE[lang_name] = guide
     return guide

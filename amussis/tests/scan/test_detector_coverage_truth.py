@@ -36,7 +36,8 @@ from amussis.app.commands.scan.coverage import (
 )
 from amussis.app.commands.status.render_io import StatusQueryRequest
 from amussis.app.commands.status.summary import print_scan_completeness
-from amussis.engine.planning.scan import (
+from amussis.base.config import ConfigView
+from amussis.engine.scan import (
     PHASE_FAILURE_REASON,
     _run_phases,
     phase_failures,
@@ -712,7 +713,12 @@ def test_plain_status_json_retains_coverage_evidence(monkeypatch, capsys) -> Non
     monkeypatch.setattr(
         status_cmd_mod,
         "command_runtime",
-        lambda _args: SimpleNamespace(state=state, config={}, state_path=None),
+        lambda _args: SimpleNamespace(
+            state=state,
+            config={},
+            settings=ConfigView.from_mapping({}),
+            state_path=None,
+        ),
     )
 
     status_cmd_mod.cmd_status(SimpleNamespace(json=True))

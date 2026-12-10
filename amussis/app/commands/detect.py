@@ -402,7 +402,7 @@ def cmd_detect(args: argparse.Namespace) -> None:
     )
 
     runtime = command_runtime(args)
-    lang_settings = resolve_lang_settings(runtime.config, lang_cfg)
+    lang_settings = resolve_lang_settings(runtime.settings, lang_cfg)
     try:
         lang_options = resolve_lang_runtime_options(args, lang_cfg)
     except LangRuntimeOptionsError as exc:

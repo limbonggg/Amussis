@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import CommandError
+from amussis.base.exception_sets import UsageError
 
 _UNSAFE_TOKEN_PARTS = ("/", "\\", "..")
 
@@ -50,9 +50,9 @@ def validate_path_token(token: object, *, label: str) -> str:
     """
     text = token.strip() if isinstance(token, str) else ""
     if not text:
-        raise CommandError(f"Error: {label} is required.", exit_code=2)
+        raise UsageError(f"{label} is required.")
     if any(part in text for part in _UNSAFE_TOKEN_PARTS):
-        raise CommandError(f"Error: invalid {label} value.", exit_code=2)
+        raise UsageError(f"invalid {label} value.")
     return text
 
 

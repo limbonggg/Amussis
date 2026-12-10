@@ -482,7 +482,7 @@ class TestPrepareHolisticReview:
             for idx in range(6)
         ]
         monkeypatch.setattr(
-            "amussis.engine._concerns.generators.generate_concerns",
+            "amussis.engine.concerns.generate_concerns",
             lambda *_args, **_kwargs: concerns,
         )
 
@@ -531,7 +531,7 @@ class TestPrepareHolisticReview:
             for idx in range(3)
         ]
         monkeypatch.setattr(
-            "amussis.engine._concerns.generators.generate_concerns",
+            "amussis.engine.concerns.generate_concerns",
             lambda *_args, **_kwargs: concerns,
         )
 
@@ -603,7 +603,7 @@ class TestPrepareHolisticReview:
             ),
         ]
         monkeypatch.setattr(
-            "amussis.engine._concerns.generators.generate_concerns",
+            "amussis.engine.concerns.generate_concerns",
             lambda *_args, **_kwargs: concerns,
         )
 

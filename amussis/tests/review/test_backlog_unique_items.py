@@ -7,7 +7,7 @@ from copy import deepcopy
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.snapshot import build_queue_snapshot
-from amussis.engine.planning.queue_policy import build_backlog_queue
+from amussis.engine._work_queue.plan_policy import build_backlog_queue
 
 
 def _issue(identifier: str, *, detector: str = "smells", status: str = "open") -> dict:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any, cast
+
 from amussis.engine._plan.policy.stale import open_review_ids, triage_open_review_ids
 from amussis.engine._plan.triage.lifecycle import ensure_active_triage_issue_ids
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
@@ -39,22 +42,25 @@ _UNDISPOSITIONED_TRIAGE_ISSUES_KEY = "undispositioned_issue_ids"
 _UNDISPOSITIONED_TRIAGE_COUNT_KEY = "undispositioned_issue_count"
 
 
-def open_review_ids_from_state(state: StateModel) -> set[str]:
+def open_review_ids_from_state(state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return open review IDs from the current state snapshot."""
     return open_review_ids(state)
 
 
-def triage_open_review_ids_from_state(plan: PlanModel, state: StateModel) -> set[str]:
+def triage_open_review_ids_from_state(
+    plan: PlanModel, state: StateModel | Mapping[str, Any]
+) -> set[str]:
     """Return live review IDs that remain in automated triage scope."""
     return open_review_ids_from_state(state) - protected_review_issue_ids(plan)
 
 
 def has_open_review_issues(
+    *,
     state: StateModel | dict | None,
     plan: PlanModel | None = None,
 ) -> bool:
     """Return True when any review issues remain eligible for triage work."""
-    state_data = state or {}
+    state_data = cast(StateModel, state or {})
     if plan is None:
         return bool(open_review_ids_from_state(state_data))
     return bool(triage_open_review_ids(plan, state_data))
@@ -72,7 +78,7 @@ def coverage_open_ids(plan: PlanModel, state: StateModel) -> set[str]:
 
 def active_triage_issue_ids(
     plan: PlanModel,
-    state: StateModel | None = None,
+    state: StateModel | Mapping[str, Any] | None = None,
 ) -> set[str]:
     """Return the frozen review issue set for the current triage run."""
     return _active_triage_issue_ids(plan, state)
@@ -80,7 +86,7 @@ def active_triage_issue_ids(
 
 def live_active_triage_issue_ids(
     plan: PlanModel,
-    state: StateModel | None = None,
+    state: StateModel | Mapping[str, Any] | None = None,
 ) -> set[str]:
     """Return frozen triage IDs that are still open review issues in state."""
     return _live_active_triage_issue_ids(plan, state)
@@ -107,13 +113,14 @@ def sync_undispositioned_triage_meta(
 ) -> list[str]:
     """Persist the current undispositioned triage issue set for recovery UX."""
     meta = ensure_triage_meta(plan)
+    meta_view = cast(dict[str, Any], meta)
     missing = undispositioned_triage_issue_ids(plan, state)
     if missing:
-        meta[_UNDISPOSITIONED_TRIAGE_ISSUES_KEY] = missing
-        meta[_UNDISPOSITIONED_TRIAGE_COUNT_KEY] = len(missing)
+        meta_view[_UNDISPOSITIONED_TRIAGE_ISSUES_KEY] = missing
+        meta_view[_UNDISPOSITIONED_TRIAGE_COUNT_KEY] = len(missing)
     else:
-        meta.pop(_UNDISPOSITIONED_TRIAGE_ISSUES_KEY, None)
-        meta.pop(_UNDISPOSITIONED_TRIAGE_COUNT_KEY, None)
+        meta_view.pop(_UNDISPOSITIONED_TRIAGE_ISSUES_KEY, None)
+        meta_view.pop(_UNDISPOSITIONED_TRIAGE_COUNT_KEY, None)
     return missing
 
 

@@ -226,6 +226,10 @@ def _add_framework_importers(
     the resolver rejects is skipped without affecting the rest of the file or
     the scan.
     """
+    resolve_import = spec.resolve_import
+    if resolve_import is None:
+        return
+
     if framework_file_finder is not None:
         framework_files = framework_file_finder(path)
     else:
@@ -241,7 +245,7 @@ def _add_framework_importers(
         )
         for match in _FRAMEWORK_IMPORT_RE.finditer(content):
             try:
-                resolved = spec.resolve_import(
+                resolved = resolve_import(
                     match.group(1), str(importer_path), str(scan_path)
                 )
             except (OSError, ValueError, TypeError, AttributeError) as exc:

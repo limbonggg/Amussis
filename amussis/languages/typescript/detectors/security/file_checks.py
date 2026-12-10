@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from amussis.base.signal_patterns import AUTH_LOOKUP_TOKEN_RE
+from amussis.languages._framework.base.signal_patterns import AUTH_LOOKUP_TOKEN_RE
 from amussis.languages.typescript.detectors.security.entries import (
     _make_security_entry,
 )

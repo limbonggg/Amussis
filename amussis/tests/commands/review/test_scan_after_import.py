@@ -55,6 +55,7 @@ from amussis.app.commands.review.followup_scan import (
     FOLLOWUP_SCAN_TIMEOUT_SECONDS,
 )
 from amussis.app.commands.review.followup_scan import FollowupScanDeps
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.cli import create_parser
 
@@ -71,6 +72,7 @@ def _fake_runtime(tmp_path: Path) -> SimpleNamespace:
     """Runtime shape cmd_review consumes: config, state, state_path."""
     return SimpleNamespace(
         config={},
+        settings=ConfigView.from_mapping({}),
         state={},
         state_path=tmp_path / "state.json",
     )

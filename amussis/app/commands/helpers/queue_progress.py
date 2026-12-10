@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import enum
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from amussis.app.commands.helpers.dynamic_loaders import load_score_update_module
 from amussis.app.commands.helpers.queue_progress_render import (
@@ -14,25 +15,32 @@ from amussis.app.commands.helpers.queue_progress_render import (
     format_queue_headline,
 )
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
+from amussis.base.enums import Status
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.terminal import colorize
-from amussis.state_compat import objective_backlog_count, scan_path_of
+from amussis.state_ops import objective_backlog_count, scan_path_of
 from amussis.state_io import work_items_of
-from amussis.engine._work_queue.context import queue_context
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine._work_queue.helpers import is_subjective_queue_item
+from amussis.engine.plan_state import PlanModel
+from amussis.state_io import StateModel
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning.queue_policy import build_execution_queue
-from amussis.engine.work_queue import cluster_exists, collapse_clusters, filter_cluster_focus
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
+    cluster_exists,
+    collapse_clusters,
+    filter_cluster_focus,
+    is_subjective_queue_item,
+    queue_context,
+)
 from amussis.state_scoring import measured_score_snapshot
 
 _logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from amussis.engine._work_queue.context import QueueContext
+    from amussis.engine.work_queue import QueueContext
 
 
-def plan_ordered_in_queue(items, plan: dict) -> int:
+def plan_ordered_in_queue(items, plan: Mapping[str, Any]) -> int:
     """Count queue entries the plan orders, in **queue** units.
 
     The headline reads ``Queue: N items (M planned)``, so ``M > N`` is a
@@ -174,8 +182,8 @@ def score_display_mode(
 
 
 def plan_aware_queue_breakdown(
-    state: dict,
-    plan: dict | None = None,
+    state: StateModel,
+    plan: PlanModel | None = None,
     *,
     context: QueueContext | None = None,
     focus: str | None = None,
@@ -279,7 +287,7 @@ def plan_aware_queue_breakdown(
                 open_issues = {
                     fid
                     for fid, f in all_issues.items()
-                    if f.get("status") == "open"
+                    if f.get("status") == Status.OPEN
                 }
                 focus_cluster_count = len(cluster_member_ids & open_issues)
 
@@ -298,7 +306,7 @@ def plan_aware_queue_breakdown(
         focus_queue_total=focus_queue_total,
         focus_ephemeral=(
             focus_cluster is not None
-            and focus_cluster != effective_plan.get("active_cluster")
+            and focus_cluster != (effective_plan or {}).get("active_cluster")
         ),
         focus_plan_ordered=focus_plan_ordered,
     )
@@ -338,7 +346,7 @@ def _snapshot_item_ids(snapshot: object) -> set[str] | None:
     return item_ids
 
 
-def get_plan_start_strict(plan: dict | None) -> float | None:
+def get_plan_start_strict(plan: Mapping[str, Any] | None) -> float | None:
     """Extract the frozen plan-start strict score, or None if unset.
 
     ``plan_start_scores`` is persisted input: a hand-edited plan.json, a corrupt
@@ -350,7 +358,7 @@ def get_plan_start_strict(plan: dict | None) -> float | None:
     """
     if not plan:
         return None
-    raw = plan.get("plan_start_scores")
+    raw: object = plan.get("plan_start_scores")
     if not isinstance(raw, dict):
         return None
     if raw.get("reset"):
@@ -417,9 +425,9 @@ def print_objective_drained_banner(
 
 
 def print_execution_or_reveal(
-    state: dict,
+    state: StateModel,
     prev,
-    plan: dict | None,
+    plan: PlanModel | None,
 ) -> None:
     """Context-aware score display using :func:`score_display_mode`."""
     frozen_strict = get_plan_start_strict(plan)
@@ -434,6 +442,8 @@ def print_execution_or_reveal(
     mode = score_display_mode(breakdown, frozen_strict)
 
     if mode is ScoreDisplayMode.FROZEN:
+        assert frozen_strict is not None
+        assert breakdown is not None
         print_frozen_score_with_queue_context(
             breakdown,
             frozen_strict=frozen_strict,
@@ -445,10 +455,11 @@ def print_execution_or_reveal(
     score_update_mod.print_score_update(state, prev)
 
     if mode is ScoreDisplayMode.PHASE_TRANSITION:
+        assert frozen_strict is not None and breakdown is not None
         print_objective_drained_banner(frozen_strict, breakdown.queue_total, breakdown)
 
 
-def show_score_with_plan_context(state: dict, prev) -> None:
+def show_score_with_plan_context(state: StateModel, prev) -> None:
     """Load plan (best-effort) and show frozen or live score context.
 
     Encapsulates the common load_plan + PLAN_LOAD_EXCEPTIONS + reveal

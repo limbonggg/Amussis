@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine._work_queue.helpers import ALL_STATUSES, scope_matches
 from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine.scan_path_option import _ScanPathFromState
@@ -29,8 +30,11 @@ def resolve_queue_inputs(
     if status not in ALL_STATUSES:
         raise ValueError(f"Unsupported status filter: {status}")
 
+    threshold_value = (
+        ctx.target_strict if ctx is not None else opts.subjective_threshold
+    )
     try:
-        threshold = float(ctx.target_strict if ctx is not None else opts.subjective_threshold)
+        threshold = float(threshold_value) if threshold_value is not None else 100.0
     except (TypeError, ValueError):
         threshold = 100.0
     threshold = max(0.0, min(100.0, threshold))
@@ -45,7 +49,7 @@ def gather_subjective_items(
     """Build subjective dimension candidates for non-open issue list views."""
     if not opts.include_subjective:
         return []
-    if opts.status not in {"open", "all"}:
+    if opts.status not in {Status.OPEN, "all"}:
         return []
     if opts.chronic:
         return []

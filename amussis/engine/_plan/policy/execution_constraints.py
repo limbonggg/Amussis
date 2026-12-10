@@ -13,7 +13,7 @@ EXECUTION_CONSTRAINTS: tuple[str, ...] = (
 )
 
 
-def render_constraints(*, header: str = "", bullet: str = "- ") -> str:
+def format_constraints(*, header: str = "", bullet: str = "- ") -> str:
     """Render the constraint list with an optional header."""
     lines: list[str] = []
     if header:
@@ -23,4 +23,4 @@ def render_constraints(*, header: str = "", bullet: str = "- ") -> str:
     return "\n".join(lines)
 
 
-__all__ = ["EXECUTION_CONSTRAINTS", "render_constraints"]
+__all__ = ["EXECUTION_CONSTRAINTS", "format_constraints"]

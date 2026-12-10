@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from amussis.base.signal_patterns import SERVICE_ROLE_TOKEN_RE
+from amussis.languages._framework.base.signal_patterns import SERVICE_ROLE_TOKEN_RE
 from amussis.languages.typescript.detectors.security.entries import _make_security_entry
 from amussis.languages.typescript.detectors.security.patterns import (
     _ATOB_JWT_RE,

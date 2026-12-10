@@ -15,7 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
-from amussis.base.subjective_dimension_catalog import DISPLAY_NAMES
+import amussis.engine._plan.sync.post_scan as post_scan_mod
+from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._plan.constants import (
     TRIAGE_STAGE_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,
@@ -96,8 +97,8 @@ def _build_state(
 def _reconcile(state: dict, plan: dict, monkeypatch) -> dict:
     """Simulate a scan boundary: run reconcile_plan_post_scan with mocked I/O."""
     saved: list[dict] = []
-    monkeypatch.setattr(reconcile_mod, "load_plan", lambda _path=None: plan)
-    monkeypatch.setattr(reconcile_mod, "save_plan", lambda p, _path=None: saved.append(p))
+    monkeypatch.setattr(post_scan_mod, "load_plan", lambda _path=None: plan)
+    monkeypatch.setattr(post_scan_mod, "save_plan", lambda p, _path=None: saved.append(p))
     reconcile_mod.reconcile_plan_post_scan(SimpleNamespace(
         state=state, state_path=Path("/tmp/fake-state.json"), config={},
     ))

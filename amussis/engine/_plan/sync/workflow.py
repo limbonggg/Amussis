@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.constants import (
@@ -22,26 +23,29 @@ from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine._plan.refresh_lifecycle import (
     subjective_review_completed_for_scan,
 )
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    PlanModel,
+    PlanStartScores,
+    RefreshState,
+    ensure_plan_defaults,
+)
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
 from amussis.engine._state.schema import StateModel
 
 from .context import has_objective_backlog
 
-_PENDING_IMPORT_SCORES_KEY = "pending_import_scores"
+if TYPE_CHECKING:
+    from amussis.state_score_snapshot import ScoreSnapshot
+
+_PENDING_IMPORT_SCORES_KEY: Literal["pending_import_scores"] = "pending_import_scores"
 
 
-def _get_refresh_state(plan: PlanModel) -> dict[str, Any] | None:
-    refresh_state = plan.get("refresh_state")
-    return refresh_state if isinstance(refresh_state, dict) else None
+def _get_refresh_state(plan: PlanModel) -> RefreshState | None:
+    return plan["refresh_state"]
 
 
-def _ensure_refresh_state(plan: PlanModel) -> dict[str, Any]:
-    refresh_state = plan.get("refresh_state")
-    if not isinstance(refresh_state, dict):
-        refresh_state = {}
-        plan["refresh_state"] = refresh_state
-    return refresh_state
+def _ensure_refresh_state(plan: PlanModel) -> RefreshState:
+    return plan["refresh_state"]
 
 
 @dataclass(frozen=True)
@@ -83,9 +87,9 @@ def _normalize_match_path(raw_path: object) -> str | None:
 def _latest_assessment_audit(
     state: StateModel,
     *,
-    modes: set[str],
+    modes: AbstractSet[str],
 ) -> dict[str, Any] | None:
-    audit = state.get("assessment_import_audit", [])
+    audit: object = state.get("assessment_import_audit", [])
     if not isinstance(audit, list):
         return None
     for entry in reversed(audit):
@@ -225,7 +229,7 @@ def _pending_import_scores_stale(
 
 
 def _record_pending_import_scores(
-    refresh_state: dict[str, Any],
+    refresh_state: RefreshState,
     *,
     import_file: str | None,
     import_payload: dict[str, Any] | None,
@@ -288,7 +292,7 @@ def _inject(plan: PlanModel, item_id: str) -> QueueSyncResult:
     if item_id not in order:
         order.append(item_id)
     normalize_queue_workflow_and_triage_prefix(order)
-    skipped = coerce_mapping(plan.get("skipped"))
+    skipped = coerce_mapping(plan["skipped"])
     skipped.pop(item_id, None)
     return QueueSyncResult(injected=[item_id])
 
@@ -360,13 +364,13 @@ def sync_create_plan_needed(
     ensure_plan_defaults(plan)
     order: list[str] = plan["queue_order"]
 
-    triage_meta = coerce_mapping(plan.get("epic_triage_meta"))
+    triage_meta = coerce_mapping(plan["epic_triage_meta"])
     triage_was_completed = bool(triage_meta.get("last_completed_at"))
     if triage_was_completed and not stale_policy_mod.open_review_ids(state):
         if WORKFLOW_CREATE_PLAN_ID not in order:
             return _EMPTY()
         order[:] = [item for item in order if item != WORKFLOW_CREATE_PLAN_ID]
-        skipped = coerce_mapping(plan.get("skipped"))
+        skipped = coerce_mapping(plan["skipped"])
         skipped.pop(WORKFLOW_CREATE_PLAN_ID, None)
         return QueueSyncResult(pruned=[WORKFLOW_CREATE_PLAN_ID])
 
@@ -442,25 +446,6 @@ def sync_import_scores_needed(
     return result
 
 
-class ScoreSnapshot:
-    """Minimal score snapshot for rebaseline — avoids importing state.py."""
-
-    __slots__ = ("strict", "overall", "objective", "verified")
-
-    def __init__(
-        self,
-        *,
-        strict: float | None,
-        overall: float | None,
-        objective: float | None,
-        verified: float | None,
-    ) -> None:
-        self.strict = strict
-        self.overall = overall
-        self.objective = objective
-        self.verified = verified
-
-
 def sync_communicate_score_needed(
     plan: PlanModel,
     state: StateModel,
@@ -508,24 +493,26 @@ def _rebaseline_plan_start_scores(
     scores: ScoreSnapshot,
 ) -> None:
     """Snapshot the current score as the new baseline, preserving the old one."""
-    old_start = plan.get("plan_start_scores")
+    old_start = plan["plan_start_scores"]
     if not isinstance(old_start, dict) or not old_start:
         return
     if scores.strict is None:
         return
 
-    plan["previous_plan_start_scores"] = dict(old_start)
-    plan["plan_start_scores"] = {
-        "strict": scores.strict,
-        "overall": scores.overall,
-        "objective": scores.objective,
-        "verified": scores.verified,
-    }
+    plan["previous_plan_start_scores"] = cast(PlanStartScores, dict(old_start))
+    plan["plan_start_scores"] = cast(
+        PlanStartScores,
+        {
+            "strict": scores.strict,
+            "overall": scores.overall,
+            "objective": scores.objective,
+            "verified": scores.verified,
+        },
+    )
 
 
 __all__ = [
     "PendingImportScoresMeta",
-    "ScoreSnapshot",
     "clear_create_plan_sentinel",
     "clear_score_communicated_sentinel",
     "import_scores_meta_matches",

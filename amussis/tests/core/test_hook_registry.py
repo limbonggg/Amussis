@@ -9,17 +9,17 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.engine.hook_registry as registry_mod
-from amussis.engine.detectors.coverage.mapping_imports import _parse_test_imports
+from amussis.engine.detectors.test_coverage.mapping.imports import _parse_test_imports
 from amussis.languages._framework.registry import state as registry_state
 from amussis.engine.hook_registry import (
-    clear_lang_hooks_for_tests,
+    clear_lang_hooks,
     get_lang_hook,
     resolve_lang_hook,
 )
 
 
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
 
     hook = get_lang_hook("python", "test_coverage")
 
@@ -30,7 +30,7 @@ def test_get_lang_hook_lazy_loads_language_hooks() -> None:
 def test_get_lang_hook_bootstraps_after_test_clear_without_reload(monkeypatch) -> None:
     importlib.import_module("amussis.languages.python")
 
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
     monkeypatch.setattr(
         registry_mod.importlib,
         "reload",
@@ -43,7 +43,7 @@ def test_get_lang_hook_bootstraps_after_test_clear_without_reload(monkeypatch) -
 
 
 def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
 
     sentinel = object()
     attempts = {"count": 0}
@@ -67,7 +67,7 @@ def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
 
 
 def test_register_lang_hooks_supports_module_register_entrypoint(monkeypatch) -> None:
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
     sentinel = object()
     real_import_module = importlib.import_module
 
@@ -89,7 +89,7 @@ def test_register_lang_hooks_supports_module_register_entrypoint(monkeypatch) ->
 
 
 def test_resolve_lang_hook_reports_ok_for_a_registered_hook() -> None:
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
 
     resolution = resolve_lang_hook("python", "test_coverage")
 
@@ -100,7 +100,7 @@ def test_resolve_lang_hook_reports_ok_for_a_registered_hook() -> None:
 
 def test_resolve_lang_hook_reports_absent_when_language_defines_no_hook() -> None:
     """A language that simply has no such hook is normal and must stay silent."""
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
 
     resolution = resolve_lang_hook("python", "no_such_hook")
 
@@ -110,7 +110,7 @@ def test_resolve_lang_hook_reports_absent_when_language_defines_no_hook() -> Non
 
 
 def test_resolve_lang_hook_reports_unavailable_on_bootstrap_failure(monkeypatch) -> None:
-    clear_lang_hooks_for_tests()
+    clear_lang_hooks()
     real_import_module = importlib.import_module
 
     def _fake_import_module(name: str, package: str | None = None):

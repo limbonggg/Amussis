@@ -1,13 +1,16 @@
-"""Tests for amussis.base.signal_patterns — regex patterns and helpers."""
+"""Tests for amussis.languages._framework.base.signal_patterns and
+amussis.base.discovery.file_paths."""
 
 from __future__ import annotations
 
-from amussis.base.signal_patterns import (
+from amussis.base.discovery.file_paths import (
+    SERVER_ONLY_PATH_HINTS,
+    is_server_only_path,
+)
+from amussis.languages._framework.base.signal_patterns import (
     DEPRECATION_MARKER_RE,
     MIGRATION_TODO_RE,
-    SERVER_ONLY_PATH_HINTS,
     SERVICE_ROLE_TOKEN_RE,
-    is_server_only_path,
 )
 
 

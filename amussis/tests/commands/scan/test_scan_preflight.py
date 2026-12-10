@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from amussis.app.commands.scan.preflight import scan_queue_preflight
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import (
     CommandError,
     ScanQueueBlockedError,
@@ -320,7 +321,9 @@ def test_scan_preflight_uses_configured_target_for_queue_context():
         state = {"issues": {}}
         mock_state_mod.load_state.return_value = state
         scan_queue_preflight(args)
-    mock_context.assert_called_once_with(state, config=config, plan=plan)
+    mock_context.assert_called_once_with(
+        state, config=ConfigView.from_mapping(config), plan=plan
+    )
 
 
 def test_force_rescan_without_attest_exits():

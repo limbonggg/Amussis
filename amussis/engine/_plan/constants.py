@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -102,7 +103,7 @@ class QueueSyncResult:
         )
 
 
-def _resolve_triage_stages(meta_or_stages: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_triage_stages(meta_or_stages: Mapping[str, Any] | None) -> dict[str, Any]:
     """Extract the triage stages dict from meta or a raw stages dict.
 
     The stored stage map is the only view: a stage that never ran must not
@@ -127,7 +128,7 @@ def _resolve_triage_stages(meta_or_stages: dict[str, Any] | None) -> dict[str, A
     return {}
 
 
-def confirmed_triage_stage_names(meta_or_stages: dict[str, Any] | None) -> set[str]:
+def confirmed_triage_stage_names(meta_or_stages: Mapping[str, Any] | None) -> set[str]:
     """Return triage stage names with an explicit ``confirmed_at`` marker."""
     return {
         str(name)
@@ -136,7 +137,7 @@ def confirmed_triage_stage_names(meta_or_stages: dict[str, Any] | None) -> set[s
     }
 
 
-def recorded_unconfirmed_triage_stage_names(meta_or_stages: dict[str, Any] | None) -> set[str]:
+def recorded_unconfirmed_triage_stage_names(meta_or_stages: Mapping[str, Any] | None) -> set[str]:
     """Return recorded triage stage names that still need confirmation."""
     return {
         str(name)

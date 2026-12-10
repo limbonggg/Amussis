@@ -10,8 +10,9 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
 from amussis.base.config.schema import CONFIG_SCHEMA
-from amussis.engine.planning.scorecard_dimensions import (
+from amussis.engine.scorecard.dimensions import (
     collapse_elegance_dimensions,
     is_unassessed_subjective_placeholder,
     limit_scorecard_dimensions,
@@ -58,7 +59,7 @@ def generate_scorecard(state: dict, output_path: str | Path) -> Path:
         if isinstance(created, str) and len(created) >= 10
         else None
     )
-    img = scorecard_draw_mod.render_scorecard(
+    img = scorecard_draw_mod.format_scorecard(
         scores,
         active_dims,
         project_name,
@@ -138,7 +139,7 @@ def _refuse_symlinked_badge_path(output_path: Path) -> None:
     )
 
 
-def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, bool]:
+def get_badge_config(args, config: ConfigView | None = None) -> tuple[Path | None, bool]:
     """Resolve badge output path and whether badge generation is disabled.
 
     Returns (output_path, disabled). Path precedence: the CLI ``--badge-path``,
@@ -148,10 +149,11 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
     "unset", not an operator choice: ranking it above the env var made the env
     var unable to move the output.
     """
-    cfg = config or {}
     disabled = getattr(args, "no_badge", False)
-    if not disabled:
-        disabled = not cfg.get("generate_scorecard", True)
+    if not disabled and config is not None:
+        # Raw read, not typed: the schema fallback would turn malformed falsy
+        # values (None/0) back into the default True and wrongly enable.
+        disabled = not config.get("generate_scorecard", True)
     if not disabled:
         disabled = os.environ.get("AMUSSIS_NO_BADGE", "").lower() in (
             "1",
@@ -162,7 +164,9 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
         return None, True
 
     default_badge_path = CONFIG_SCHEMA["badge_path"].default
-    configured_badge_path = cfg.get("badge_path")
+    # Raw read, not typed: the schema fallback would mask a malformed persisted
+    # path (e.g. numeric) that must fail resolution as a TypeError below.
+    configured_badge_path = config.get("badge_path") if config is not None else None
     explicit_config_path = (
         configured_badge_path
         if configured_badge_path and configured_badge_path != default_badge_path
@@ -185,8 +189,6 @@ def get_badge_config(args, config: dict | None = None) -> tuple[Path | None, boo
 def _scorecard_ignore_warning(state: dict) -> str | None:
     """Return an ignore-suppression warning line for scorecard context."""
     info = coerce_mapping(state.get("ignore_integrity")) if isinstance(state, dict) else {}
-    if not isinstance(info, dict):
-        return None
     ignored = int(info.get("ignored", 0) or 0)
     if ignored <= 0:
         return None

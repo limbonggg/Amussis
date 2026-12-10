@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.enums import Status
+from amussis.base.text_utils import slugify
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.schema import StateModel, work_items_of
-from amussis.engine._work_queue.helpers import slugify
-from amussis.engine.planning.scorecard_projection import all_subjective_entries
+from amussis.engine.scorecard.projection import all_subjective_entries
 
 
-def open_review_ids(state: StateModel) -> set[str]:
+def open_review_ids(state: StateModel | Mapping[str, Any]) -> set[str]:
     """Return IDs of open review/concerns issues from state.
 
-    With the unified pipeline, ``is_triage_finding`` now includes mechanical
+    With the unified pipeline, ``is_defect_work_item`` now includes mechanical
     defects. For staleness/snapshot purposes we still track only review-type
     issues; mechanical findings never make triage stale — they are carried by
     the objective backlog, not by re-running triage.
@@ -24,7 +28,7 @@ def open_review_ids(state: StateModel) -> set[str]:
     return {
         fid
         for fid, f in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
-        if f.get("status") == "open" and is_review_work_item(f)
+        if f.get("status") == Status.OPEN and is_review_work_item(f)
     }
 
 
@@ -47,7 +51,7 @@ def open_review_dimension_ids(
     covered: set[str] = set()
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     for issue in issues.values():
-        if not isinstance(issue, dict) or issue.get("status") != "open":
+        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
             continue
         if not is_review_work_item(issue):
             continue
@@ -63,7 +67,9 @@ def open_review_dimension_ids(
     return covered
 
 
-def triage_open_review_ids(plan: dict, state: StateModel) -> set[str]:
+def triage_open_review_ids(
+    plan: PlanModel, state: StateModel | Mapping[str, Any]
+) -> set[str]:
     """Return open review IDs that are in automated triage scope.
 
     Explicitly protected IDs remain open in state.  They are excluded here so
@@ -111,7 +117,9 @@ def _subjective_entries(state: StateModel) -> list[dict]:
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     if not dim_scores:
         return []
-    return list(all_subjective_entries(state, dim_scores=dim_scores))
+    return list(
+        all_subjective_entries(cast(dict[str, Any], state), dim_scores=dim_scores)
+    )
 
 
 def _collect_subjective_entry_ids(
@@ -238,7 +246,7 @@ def current_unscored_ids(
     measurement. The result is a set, so a key present in both sources is
     reported once.
     """
-    assessments = state.get("subjective_assessments")
+    assessments: object = state.get("subjective_assessments")
     if not isinstance(assessments, dict):
         assessments = {}
     entries = _subjective_entries(state)
@@ -304,7 +312,7 @@ def review_issue_snapshot_hash(state: StateModel) -> str:
     return hashlib.sha256("|".join(review_ids).encode()).hexdigest()[:16]
 
 
-def triage_review_issue_snapshot_hash(plan: dict, state: StateModel) -> str:
+def triage_review_issue_snapshot_hash(plan: PlanModel, state: StateModel) -> str:
     """Hash only the review IDs that automated triage is allowed to process."""
     review_ids = sorted(triage_open_review_ids(plan, state))
     if not review_ids:
@@ -312,7 +320,7 @@ def triage_review_issue_snapshot_hash(plan: dict, state: StateModel) -> str:
     return hashlib.sha256("|".join(review_ids).encode()).hexdigest()[:16]
 
 
-def compute_new_issue_ids(plan: dict, state: StateModel) -> set[str]:
+def compute_new_issue_ids(plan: PlanModel, state: StateModel) -> set[str]:
     """Return open review/concerns IDs that appeared since the last triage."""
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     triaged = set(meta.get("triaged_ids", []))

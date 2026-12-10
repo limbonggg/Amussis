@@ -6,16 +6,25 @@ import argparse
 
 from amussis.base.output.terminal import colorize
 from amussis.base.output.user_message import print_user_message
+from amussis.engine import plan_triage
 from amussis.engine.plan_triage import (
     clear_protected_triage_artifacts,
+    format_evidence_failures_for_display,
     protected_review_issue_ids,
+    resolve_short_hash_to_full_id,
 )
 from amussis.base.coercions import coerce_mapping
 
+from ..confirmations import basic as confirmations_basic
 from ..lifecycle import TriageLifecycleDeps, ensure_triage_started
 from amussis.engine.plan_triage import observe_dimension_breakdown
 from amussis.engine.plan_triage import ensure_triage_meta, require_readable_protection
-from ..services import TriageServices, default_triage_services, plan_lock_scope
+from ..services import (
+    TriageServices,
+    default_triage_services,
+    plan_lock_scope,
+    save_plan_with_log,
+)
 from amussis.engine.plan_triage import (
     cascade_clear_dispositions,
     has_triage_in_queue,
@@ -44,6 +53,103 @@ def cmd_stage_observe(
             has_triage_in_queue_fn=has_triage_in_queue_fn,
             inject_triage_stages_fn=inject_triage_stages_fn,
         )
+
+def _record_observe_without_issues(
+    stages,
+    plan,
+    resolved_services,
+    report,
+    existing_stage,
+    is_reuse,
+) -> None:
+    """Record an observe stage that has no review issues to analyse."""
+    cleared = record_observe_stage(
+        stages,
+        report=report,
+        issue_count=0,
+        cited_ids=[],
+        existing_stage=existing_stage,
+        is_reuse=is_reuse,
+        dimension_names=[],
+        dimension_counts={},
+    )
+    resolved_services.save_plan(plan)
+    print(colorize("  Observe stage recorded (no issues to analyse).", "green"))
+    if is_reuse:
+        print(colorize("  Observe data preserved (no changes).", "dim"))
+        if cleared:
+            print_cascade_clear_feedback(cleared, stages)
+
+def _parse_observe_evidence(
+    report,
+    valid_ids,
+    issue_count,
+    *,
+    services,
+):
+    """Extract citations and verdict evidence, refusing on blocking failures."""
+    cited = services.extract_issue_citations(report, valid_ids)
+    evidence = plan_triage.parse_observe_evidence(report, valid_ids)
+    cluster_verdicts = plan_triage.parse_cluster_verdicts(report)
+    evidence_failures = plan_triage.validate_observe_evidence(evidence, issue_count)
+    blocking = [failure for failure in evidence_failures if failure.blocking]
+    advisory = [failure for failure in evidence_failures if not failure.blocking]
+    if blocking:
+        raise refuse_usage(
+            format_evidence_failures_for_display(blocking, stage_label="observe").strip()
+        )
+    if advisory:
+        print(colorize(format_evidence_failures_for_display(advisory, stage_label="observe"), "yellow"))
+
+    assessments = [
+        {
+            "hash": entry.issue_hash,
+            "verdict": entry.verdict,
+            "verdict_reasoning": entry.verdict_reasoning,
+            "files_read": entry.files_read,
+            "recommendation": entry.recommendation,
+        }
+        for entry in evidence.entries
+    ]
+    return cited, evidence, cluster_verdicts, assessments
+
+def _apply_observe_verdicts(
+    meta,
+    plan,
+    evidence,
+    protected_ids,
+    valid_ids,
+    cluster_verdicts,
+    is_reuse,
+) -> None:
+    """Write observe dispositions and cluster verdicts into triage meta."""
+    if not is_reuse:
+        confirmations_basic._undo_observe_auto_skips(plan, meta)
+        cascade_clear_dispositions(meta, "observe")
+
+    dispositions: dict[str, dict] = {}
+    for entry in evidence.entries:
+        full_id = resolve_short_hash_to_full_id(entry.issue_hash, valid_ids)
+        if full_id and full_id not in protected_ids:
+            dispositions[full_id] = {
+                "verdict": entry.verdict,
+                "verdict_reasoning": entry.verdict_reasoning,
+                "files_read": entry.files_read,
+                "recommendation": entry.recommendation,
+            }
+    meta["issue_dispositions"] = dispositions
+
+    if cluster_verdicts:
+        meta["cluster_verdicts"] = [
+            {
+                "cluster": v.cluster_name,
+                "verdict": v.verdict,
+                "sample_count": v.sample_count,
+                "false_positive_rate": v.false_positive_rate,
+                "recommendation": v.recommendation,
+            }
+            for v in cluster_verdicts
+        ]
 
 def _observe_stage_locked(
     args: argparse.Namespace,
@@ -96,25 +202,12 @@ def _observe_stage_locked(
         raise refuse_usage(requirement or "--report is required for --stage observe.")
 
     si = resolved_services.collect_triage_input(plan, state)
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     issue_count = len(review_issues)
     if issue_count == 0:
-        cleared = record_observe_stage(
-            stages,
-            report=report,
-            issue_count=0,
-            cited_ids=[],
-            existing_stage=existing_stage,
-            is_reuse=is_reuse,
-            dimension_names=[],
-            dimension_counts={},
+        _record_observe_without_issues(
+            stages, plan, resolved_services, report, existing_stage, is_reuse
         )
-        resolved_services.save_plan(plan)
-        print(colorize("  Observe stage recorded (no issues to analyse).", "green"))
-        if is_reuse:
-            print(colorize("  Observe data preserved (no changes).", "dim"))
-            if cleared:
-                print_cascade_clear_feedback(cleared, stages)
         return
 
     by_dim, dim_names = observe_dimension_breakdown(si)
@@ -130,68 +223,14 @@ def _observe_stage_locked(
     if not length_ok:
         raise refuse_usage(short_report or "Report too short for the issue volume.")
 
-    from amussis.engine.plan_triage import (
-        format_evidence_failures_for_display,
-        parse_cluster_verdicts,
-        parse_observe_evidence,
-        resolve_short_hash_to_full_id,
-        validate_observe_evidence,
+    valid_ids = set(review_issues.keys())
+    cited, evidence, cluster_verdicts, assessments = _parse_observe_evidence(
+        report, valid_ids, issue_count, services=resolved_services
     )
 
-    valid_ids = set(review_issues.keys())
-    cited = resolved_services.extract_issue_citations(report, valid_ids)
-    evidence = parse_observe_evidence(report, valid_ids)
-    cluster_verdicts = parse_cluster_verdicts(report)
-    evidence_failures = validate_observe_evidence(evidence, issue_count)
-    blocking = [failure for failure in evidence_failures if failure.blocking]
-    advisory = [failure for failure in evidence_failures if not failure.blocking]
-    if blocking:
-        raise refuse_usage(
-            format_evidence_failures_for_display(blocking, stage_label="observe").strip()
-        )
-    if advisory:
-        print(colorize(format_evidence_failures_for_display(advisory, stage_label="observe"), "yellow"))
-
-    assessments = [
-        {
-            "hash": entry.issue_hash,
-            "verdict": entry.verdict,
-            "verdict_reasoning": entry.verdict_reasoning,
-            "files_read": entry.files_read,
-            "recommendation": entry.recommendation,
-        }
-        for entry in evidence.entries
-    ]
-
-    if not is_reuse:
-        from ..confirmations.basic import _undo_observe_auto_skips
-
-        _undo_observe_auto_skips(plan, meta)
-        cascade_clear_dispositions(meta, "observe")
-
-    dispositions: dict[str, dict] = {}
-    for entry in evidence.entries:
-        full_id = resolve_short_hash_to_full_id(entry.issue_hash, valid_ids)
-        if full_id and full_id not in protected_ids:
-            dispositions[full_id] = {
-                "verdict": entry.verdict,
-                "verdict_reasoning": entry.verdict_reasoning,
-                "files_read": entry.files_read,
-                "recommendation": entry.recommendation,
-            }
-    meta["issue_dispositions"] = dispositions
-
-    if cluster_verdicts:
-        meta["cluster_verdicts"] = [
-            {
-                "cluster": v.cluster_name,
-                "verdict": v.verdict,
-                "sample_count": v.sample_count,
-                "false_positive_rate": v.false_positive_rate,
-                "recommendation": v.recommendation,
-            }
-            for v in cluster_verdicts
-        ]
+    _apply_observe_verdicts(
+        meta, plan, evidence, protected_ids, valid_ids, cluster_verdicts, is_reuse
+    )
 
     cleared = record_observe_stage(
         stages,
@@ -204,14 +243,12 @@ def _observe_stage_locked(
         dimension_names=dim_names,
         dimension_counts=by_dim,
     )
-    resolved_services.save_plan(plan)
-    resolved_services.append_log_entry(
+    save_plan_with_log(
+        resolved_services,
         plan,
         "triage_observe",
-        actor="user",
         detail={"issue_count": issue_count, "cited_ids": sorted(cited), "reuse": is_reuse},
     )
-    resolved_services.save_plan(plan)
 
     print(colorize(f"  Observe stage recorded: {issue_count} issues analysed.", "green"))
     if is_reuse:

@@ -7,7 +7,13 @@ subjective dimension items, and subjective score lookups.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+from amussis.base.enums import Status
+from amussis.engine.plan_state import PlanModel
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 from amussis.base.coercions import (
     coerce_count,
@@ -15,6 +21,7 @@ from amussis.base.coercions import (
     coerce_percent,
     coerce_sequence,
 )
+from amussis.base.text_utils import slugify
 from amussis.engine._plan.constants import (
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
@@ -26,14 +33,10 @@ from amussis.engine._plan.refresh_lifecycle import (
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.issue_semantics import is_review_work_item
-from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
-from amussis.engine._work_queue.helpers import (
-    detail_dict,
-    slugify,
-)
+from amussis.engine._work_queue.helpers import detail_dict
 from amussis.engine._work_queue.synthetic_workflow import (
     build_communicate_score_item,
     build_create_plan_item,
@@ -42,7 +45,11 @@ from amussis.engine._work_queue.synthetic_workflow import (
     build_run_scan_item,
     build_score_checkpoint_item,
 )
-from amussis.engine._work_queue.types import WorkQueueItem
+from amussis.engine._work_queue.types import (
+    SubjectiveDimensionItem,
+    WorkQueueItem,
+    WorkflowStageItem,
+)
 from amussis.engine.plan_triage import (
     TRIAGE_IDS,
     TRIAGE_STAGE_DEPENDENCIES,
@@ -51,7 +58,7 @@ from amussis.engine.plan_triage import (
     triage_manual_stage_command,
     triage_stage_prompt_command,
 )
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     all_subjective_entries,
 )
 from amussis.intelligence.integrity import (
@@ -88,7 +95,7 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
     if not dim_scores:
         return {}
 
-    entries = all_subjective_entries(state, dim_scores=dim_scores)
+    entries = all_subjective_entries(cast(dict[str, Any], state), dim_scores=dim_scores)
     scores: dict[str, float] = {}
     for entry in entries:
         name = str(entry.get("name", "")).strip()
@@ -113,7 +120,7 @@ def subjective_strict_scores(state: StateModel | dict[str, Any]) -> dict[str, fl
     return scores
 
 
-def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
+def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQueueItem]:
     """Build synthetic work items for each ``triage::*`` stage ID in the queue.
 
     Returns an empty list when no triage stages are pending.
@@ -165,7 +172,7 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
             else triage_stage_prompt_command(name)
         )
 
-        item: WorkQueueItem = {
+        item: WorkflowStageItem = {
             "id": sid,
             "tier": 1,
             "confidence": "high",
@@ -194,7 +201,7 @@ def build_triage_stage_items(plan: dict, state: dict) -> list[WorkQueueItem]:
 
 def _suppressed_same_cycle_refresh(
     *,
-    state: dict,
+    state: StateModel,
     dimension_key: str,
     stale: bool,
     current_phase: str | None,
@@ -276,11 +283,11 @@ def _needs_subjective_review(
 
 
 def build_subjective_items(
-    state: dict,
+    state: StateModel,
     issues: dict,
     *,
     threshold: float = 100.0,
-    plan: dict | None = None,
+    plan: PlanModel | None = None,
 ) -> list[WorkQueueItem]:
     """Create synthetic subjective work items."""
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
@@ -288,7 +295,9 @@ def build_subjective_items(
         return []
     threshold = max(0.0, min(100.0, float(threshold)))
 
-    subjective_entries = all_subjective_entries(state, dim_scores=dim_scores)
+    subjective_entries = all_subjective_entries(
+        cast(dict[str, Any], state), dim_scores=dim_scores
+    )
     if not subjective_entries:
         return []
     unassessed_dims = {
@@ -300,7 +309,7 @@ def build_subjective_items(
 
     review_open_by_dim: dict[str, int] = {}
     for issue in issues.values():
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if is_review_work_item(issue):
             dim_key = str(detail_dict(issue).get("dimension", "")).strip().lower()
@@ -308,7 +317,12 @@ def build_subjective_items(
                 review_open_by_dim[dim_key] = review_open_by_dim.get(dim_key, 0) + 1
 
     items: list[WorkQueueItem] = []
-    current_phase = current_lifecycle_phase(plan) if isinstance(plan, dict) else None
+    plan_model: PlanModel | None = None
+    if isinstance(plan, dict):
+        plan_model = cast(PlanModel, plan)
+    current_phase = (
+        current_lifecycle_phase(plan_model) if plan_model is not None else None
+    )
     current_scan_count = int(state.get("scan_count", 0) or 0)
     postflight_scan_completed_this_scan = False
     if isinstance(plan, dict):
@@ -319,12 +333,16 @@ def build_subjective_items(
                 == current_scan_count
             )
     review_completed_this_scan = (
-        subjective_review_completed_for_scan(plan, scan_count=current_scan_count)
-        if isinstance(plan, dict)
+        subjective_review_completed_for_scan(
+            plan_model, scan_count=current_scan_count
+        )
+        if plan_model is not None
         else False
     )
     covered_revisions, legacy_latest_audit_ts = same_cycle_assessment_coverage(
-        state, plan, review_completed_this_scan=review_completed_this_scan
+        cast(dict[str, Any], state),
+        cast(dict[str, Any] | None, plan),
+        review_completed_this_scan=review_completed_this_scan,
     )
 
     for entry in subjective_entries:
@@ -385,7 +403,7 @@ def build_subjective_items(
         reasons = ", ".join(reason_tags)
         score_cell = "n/a" if strict_val is None else f"{strict_val:.1f}"
         summary = f"Subjective review needed: {name} ({score_cell}%) [{reasons}]"
-        item: WorkQueueItem = {
+        item: SubjectiveDimensionItem = {
             "id": f"subjective::{slugify(dim_key)}",
             "detector": "subjective_assessment",
             "file": ".",
@@ -399,9 +417,9 @@ def build_subjective_items(
                 "open_review_issues": open_review,
                 "cli_keys": cli_keys,
             },
-            "status": "open",
+            "status": Status.OPEN,
+            "kind": "subjective_dimension",
         }
-        item["kind"] = "subjective_dimension"
         item["primary_command"] = primary_command
         item["initial_review"] = is_unassessed
         items.append(item)

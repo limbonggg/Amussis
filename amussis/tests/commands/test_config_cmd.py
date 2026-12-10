@@ -12,7 +12,7 @@ import pytest
 from amussis.app.commands import config as config_cmd
 from amussis.base.config import migrate_operator_scope
 from amussis.base.exception_sets import CommandError, UsageError
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.persistence import load_state, save_state
 from amussis.engine._state.schema import empty_state
 

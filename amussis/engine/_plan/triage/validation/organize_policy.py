@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.cluster_semantics import cluster_is_active
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.validation.backlog_decisions import BacklogDecision
-from amussis.engine._plan.triage.validation.reflect_accounting import ReflectDisposition
+from amussis.engine._plan.triage.validation.reflect_accounting import DecisionKind, ReflectDisposition
 from amussis.engine.plan_state import cluster_issue_ids
 
 
@@ -22,19 +23,20 @@ class ActualDisposition:
 
     def describe(self, intended: ReflectDisposition | None = None) -> str:
         """Human-readable description for error messages."""
-        if self.kind == "skipped":
+        kind: str = self.kind
+        if kind == "skipped":
             return "permanently skipped"
-        if self.kind == "deferred":
+        if kind == "deferred":
             return "temporarily deferred without a cluster"
-        if self.kind == "clustered":
+        if kind == "clustered":
             if intended and intended.decision == "cluster" and self.cluster_name != intended.target:
                 return f'in cluster "{self.cluster_name}" (expected "{intended.target}")'
             return f'clustered in "{self.cluster_name}"'
-        if self.kind == "unplaced":
+        if kind == "unplaced":
             if intended and intended.decision == "cluster":
                 return "not in any cluster"
             return "not skipped, not clustered"
-        return "unknown state"  # type: ignore[unreachable]
+        return "unknown state"
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,7 @@ class LedgerMismatch:
         return self.actual.describe(self.intended)
 
 
-def _build_actual_disposition_index(plan: dict) -> dict[str, ActualDisposition]:
+def _build_actual_disposition_index(plan: PlanModel) -> dict[str, ActualDisposition]:
     """Build a lookup from issue ID to its actual disposition in plan state."""
     index: dict[str, ActualDisposition] = {}
 
@@ -73,8 +75,6 @@ def _build_actual_disposition_index(plan: dict) -> dict[str, ActualDisposition]:
             index[fid] = ActualDisposition(kind="clustered", cluster_name=cluster_name)
 
     for fid, entry in (coerce_mapping(plan.get("skipped")) or {}).items():
-        if not isinstance(fid, str):
-            continue
         if isinstance(entry, dict) and entry.get("kind") == "temporary":
             index.setdefault(fid, ActualDisposition(kind="deferred"))
         else:
@@ -85,16 +85,17 @@ def _build_actual_disposition_index(plan: dict) -> dict[str, ActualDisposition]:
 
 def _disposition_matches(intended: ReflectDisposition, actual: ActualDisposition) -> bool:
     """True when the actual plan state satisfies the intended disposition."""
-    if intended.decision == "permanent_skip":
+    decision: str = intended.decision
+    if decision == "permanent_skip":
         return actual.kind == "skipped"
-    if intended.decision == "cluster":
+    if decision == "cluster":
         return actual.kind == "clustered" and actual.cluster_name == intended.target
     return False
 
 
 def validate_organize_against_dispositions(
     *,
-    plan: dict,
+    plan: PlanModel,
 ) -> list[LedgerMismatch]:
     """Check that plan mutations match the unified issue_dispositions map.
 
@@ -125,7 +126,7 @@ def validate_organize_against_dispositions(
         reflect_decision = "permanent_skip" if decision == "skip" else decision
         intended = ReflectDisposition(
             issue_id=issue_id,
-            decision=reflect_decision,
+            decision=cast(DecisionKind, reflect_decision),
             target=target,
         )
         actual = actuals.get(issue_id, unplaced)
@@ -137,7 +138,7 @@ def validate_organize_against_dispositions(
 
 def validate_organize_against_reflect_ledger(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
 ) -> list[LedgerMismatch]:
     """Check that plan mutations match the reflect disposition ledger."""
@@ -158,7 +159,7 @@ def validate_organize_against_reflect_ledger(
 
 def validate_backlog_promotions_executed(
     *,
-    plan: dict,
+    plan: PlanModel,
     stages: dict,
 ) -> list[str]:
     """Warn when reflect requested backlog promotions that organize didn't execute.
@@ -176,7 +177,7 @@ def validate_backlog_promotions_executed(
         return []
 
     clusters = coerce_mapping(plan.get("clusters"))
-    queue_order = plan.get("queue_order")
+    queue_order = plan["queue_order"]
     queued_ids = {
         issue_id
         for issue_id in queue_order

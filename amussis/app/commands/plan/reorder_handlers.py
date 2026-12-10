@@ -6,8 +6,9 @@ import argparse
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
+from amussis.base.enums import Status
 from amussis.engine.plan_state import cluster_issue_ids
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
@@ -23,7 +24,7 @@ from amussis.engine.plan_ops import (
 )
 from amussis.engine.plan_ops import add_promoted_ids
 
-_ACTIONABLE_PROMOTE_STATUSES = {"open", "deferred", "triaged_out"}
+_ACTIONABLE_PROMOTE_STATUSES = {Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT}
 
 
 def _actionable_issue_ids(state: dict, issue_ids: list[str]) -> list[str]:
@@ -34,7 +35,7 @@ def _actionable_issue_ids(state: dict, issue_ids: list[str]) -> list[str]:
         issue = issues.get(issue_id)
         if issue is None:
             continue
-        if issue.get("status", "open") in _ACTIONABLE_PROMOTE_STATUSES:
+        if issue.get("status", Status.OPEN) in _ACTIONABLE_PROMOTE_STATUSES:
             actionable.append(issue_id)
     return actionable
 

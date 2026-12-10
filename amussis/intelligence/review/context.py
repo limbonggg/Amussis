@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.discovery.file_paths import rel_to_project, resolve_path
 from amussis.base.discovery.source import (
@@ -31,6 +31,9 @@ from amussis.intelligence.review.context_builder import (
     ReviewContextBuildServices,
     build_review_context_inner,
 )
+
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import LangRuntimeContract
 
 
 def file_excerpt(filepath: str, max_lines: int = 30) -> str | None:
@@ -69,7 +72,7 @@ def importer_count(entry: dict[str, Any]) -> int:
 
 def build_review_context(
     path: Path,
-    lang: object,
+    lang: LangRuntimeContract,
     state: StateModel,
     files: list[str] | None = None,
 ) -> ReviewContext:

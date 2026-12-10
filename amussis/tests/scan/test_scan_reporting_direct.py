@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import amussis.app.commands.scan.reporting.agent_context as scan_reporting_llm_mod
-import amussis.app.commands.scan.reporting.dimensions as scan_reporting_dimensions_mod
+import amussis.app.output.dimensions as scan_reporting_dimensions_mod
 import amussis.app.commands.scan.reporting.integrity_report as integrity_report_mod
 import amussis.app.commands.scan.reporting.summary as scan_reporting_summary_mod
 import amussis.state as state_mod

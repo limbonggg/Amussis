@@ -9,9 +9,7 @@ import pytest
 
 from amussis.app.commands.plan.override.resolve_cmd import cmd_plan_resolve
 from amussis.base.exception_sets import CommandError
-from amussis.app.commands.plan.override.resolve_helpers import (
-    split_synthetic_patterns,
-)
+from amussis.engine.plan_ops import split_synthetic_patterns
 from amussis.app.commands.plan.triage.stages.strategize import (
     _create_strategic_work_items,
 )

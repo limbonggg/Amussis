@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.app.commands.plan.reorder_handlers import resolve_target
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
 from amussis.engine._plan.operations.queue import move_items

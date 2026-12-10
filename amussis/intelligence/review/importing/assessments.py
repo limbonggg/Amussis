@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.text_utils import is_numeric
 from amussis.engine._state.resolution import coerce_assessment_score
 from amussis.engine._state.schema import StateModel, utc_now
-from amussis.engine._state.schema_types_review import (
-    ContextInsight,
-    DimensionContext,
-)
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.base.coercions import coerce_mapping
 
+if TYPE_CHECKING:
+    from amussis.state_io import (
+        ContextInsight,
+        DimensionContext,
+        SubjectiveAssessment,
+        SubjectiveAssessmentJudgment,
+    )
 
-def _clean_judgment(raw: dict[str, Any]) -> dict[str, Any] | None:
+
+def _clean_judgment(raw: dict[str, Any]) -> SubjectiveAssessmentJudgment | None:
     """Validate and clean a dimension judgment payload. Returns None if empty."""
     strengths_raw = raw.get("strengths")
     strengths: list[str] = []
@@ -44,7 +49,7 @@ def _clean_judgment(raw: dict[str, Any]) -> dict[str, Any] | None:
     if not strengths and not dimension_character and not score_rationale:
         return None
 
-    result: dict[str, Any] = {}
+    result: SubjectiveAssessmentJudgment = {}
     if strengths:
         result["strengths"] = strengths
     if dimension_character:
@@ -86,7 +91,7 @@ def store_assessments(
     now = utc_now_fn()
     judgments = dimension_judgment or {}
 
-    pending: list[tuple[str, dict[str, Any]]] = []
+    pending: list[tuple[str, SubjectiveAssessment]] = []
     for dimension_name, value in assessments.items():
         score = coerce_assessment_score(value)
         if score is None:
@@ -125,23 +130,22 @@ def store_assessments(
                 cleaned_scores[key.strip()] = round(max(0.0, min(100.0, float(raw))), 1)
 
         judgment_raw = judgments.get(dimension_name) or judgments.get(dimension_key)
-        cleaned_judgment: dict[str, Any] | None = None
+        cleaned_judgment: SubjectiveAssessmentJudgment | None = None
         if isinstance(judgment_raw, dict):
             cleaned_judgment = _clean_judgment(judgment_raw)
 
-        pending.append(
-            (
-                dimension_key,
-                {
-                    "score": score,
-                    "source": source,
-                    "assessed_at": now,
-                    **({"components": cleaned_components} if cleaned_components else {}),
-                    **({"component_scores": cleaned_scores} if cleaned_scores else {}),
-                    **({"judgment": cleaned_judgment} if cleaned_judgment else {}),
-                },
-            )
-        )
+        entry: SubjectiveAssessment = {
+            "score": score,
+            "source": source,
+            "assessed_at": now,
+        }
+        if cleaned_components:
+            entry["components"] = cleaned_components
+        if cleaned_scores:
+            entry["component_scores"] = cleaned_scores
+        if cleaned_judgment:
+            entry["judgment"] = cleaned_judgment
+        pending.append((dimension_key, entry))
 
     if pending:
         target = state.setdefault("subjective_assessments", {})
@@ -156,7 +160,7 @@ def store_assessments(
 
 def store_context_updates(
     state: StateModel,
-    context_updates: dict[str, dict[str, Any]] | None,
+    context_updates: Mapping[str, object] | None,
     *,
     valid_dimensions: set[str] | None = None,
     utc_now_fn=utc_now,

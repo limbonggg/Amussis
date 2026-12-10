@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import StateModel, utc_now
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
@@ -27,6 +27,9 @@ from amussis.intelligence.review.importing.payload import (
     parse_review_import_payload,
     review_tier,
 )
+if TYPE_CHECKING:
+    from amussis.state_io import ScanDiff
+
 from amussis.intelligence.review.importing.resolution import (
     auto_resolve_review_issues,
 )
@@ -67,7 +70,7 @@ def import_review_issues(
     ignore: list[str] | None = None,
     ignore_metadata: dict[str, Any] | None = None,
     utc_now_fn=utc_now,
-) -> dict[str, Any]:
+) -> ScanDiff:
     """Import agent-produced per-file review issues into state."""
     payload: ReviewImportEnvelope = parse_review_import_payload(
         issues_data, mode_name="Per-file"
@@ -120,21 +123,23 @@ def import_review_issues(
             str(issue["file"]),
             project_root=resolved_project_root,
         )
-        imported = make_issue(
-            detector="review",
-            file=imported_file,
-            name=f"{dimension}::{issue['identifier']}",
-            tier=review_tier(confidence, holistic=False),
-            confidence=confidence,
-            summary=issue["summary"],
-            detail={
-                "dimension": dimension,
-                "evidence": issue.get("evidence", []),
-                "suggestion": issue.get("suggestion", ""),
-                "reasoning": issue.get("reasoning", ""),
-                "evidence_lines": issue.get("evidence_lines", []),
-                "content_hash": content_hash,
-            },
+        imported: dict[str, Any] = dict(
+            make_issue(
+                detector="review",
+                file=imported_file,
+                name=f"{dimension}::{issue['identifier']}",
+                tier=review_tier(confidence, holistic=False),
+                confidence=confidence,
+                summary=issue["summary"],
+                detail={
+                    "dimension": dimension,
+                    "evidence": issue.get("evidence", []),
+                    "suggestion": issue.get("suggestion", ""),
+                    "reasoning": issue.get("reasoning", ""),
+                    "evidence_lines": issue.get("evidence_lines", []),
+                    "content_hash": content_hash,
+                },
+            )
         )
         imported["lang"] = lang_name
         review_issues.append(imported)

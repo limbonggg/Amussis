@@ -6,7 +6,7 @@ import logging
 
 from amussis.base.discovery.source import read_file_text_result
 from amussis.base.output.fallbacks import log_best_effort_failure
-from amussis.base.signal_patterns import is_server_only_path
+from amussis.base.discovery.file_paths import is_server_only_path
 from amussis.engine.contracts.zones import FileZoneMap, Zone
 from amussis.languages.typescript.detectors.contracts import DetectorResult
 from amussis.languages.typescript.detectors.security.entries import (

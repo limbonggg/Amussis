@@ -13,14 +13,14 @@ from amussis.app.commands.scan.workflow import (
     ScanNoiseSnapshot,
 )
 from amussis.base.coercions import coerce_mapping, coerce_optional_mapping, coerce_sequence
-from amussis.base.config import CONFIG_SCHEMA, config_for_query
+from amussis.base.config import CONFIG_SCHEMA, ConfigView, config_for_query
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS, CommandError
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.terminal import colorize
 from amussis.base.output.contract import OutputResult
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import compute_health_breakdown
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
 from amussis.state_scoring import score_snapshot
@@ -67,7 +67,9 @@ def build_scan_query_payload(
         "open_scope": open_scope,
         "warnings": warnings,
         "dimension_scores": coerce_optional_mapping(state.get("dimension_scores")),
-        "score_breakdown": compute_health_breakdown(dim_scores) if dim_scores else None,
+        "score_breakdown": (
+            dict(compute_health_breakdown(dim_scores)) if dim_scores else None
+        ),
         "subjective_integrity": coerce_optional_mapping(state.get("subjective_integrity")),
         "score_confidence": coerce_optional_mapping(state.get("score_confidence")),
         "potentials": coerce_optional_mapping(state.get("potentials")),
@@ -106,7 +108,7 @@ def _load_scorecard_helpers():
     return generate, badge_config
 
 
-def _badge_explicitly_requested(args, config: dict[str, object]) -> bool:
+def _badge_explicitly_requested(args, config: ConfigView) -> bool:
     """Whether the operator explicitly asked for a scorecard badge.
 
     ``--badge-path`` and ``AMUSSIS_BADGE_PATH`` are unambiguous.  A
@@ -116,7 +118,7 @@ def _badge_explicitly_requested(args, config: dict[str, object]) -> bool:
     request -- on a base install the default would otherwise make every scan
     exit 1.
     """
-    configured = (config or {}).get("badge_path")
+    configured = config.get("badge_path")
     return bool(
         getattr(args, "badge_path", None)
         or (configured and configured != CONFIG_SCHEMA["badge_path"].default)
@@ -124,7 +126,7 @@ def _badge_explicitly_requested(args, config: dict[str, object]) -> bool:
     )
 
 
-def _missing_scorecard_result(args, config: dict[str, object]) -> tuple[Path | None, OutputResult]:
+def _missing_scorecard_result(args, config: ConfigView) -> tuple[Path | None, OutputResult]:
     if _badge_explicitly_requested(args, config):
         print(
             colorize(
@@ -176,7 +178,7 @@ def _badge_remedy_hint(args) -> str:
 
 
 def emit_scorecard_badge(
-    args, config: dict[str, object], state: dict[str, object]
+    args, config: ConfigView, state: dict[str, object]
 ) -> tuple[Path | None, OutputResult]:
     """Generate a scorecard image badge and print usage hints.
 
@@ -258,7 +260,7 @@ def emit_scorecard_badge(
     )
 
 def enforce_explicit_badge_request(
-    args, config: dict[str, object], result: OutputResult | None
+    args, config: ConfigView, result: OutputResult | None
 ) -> None:
     """Surface a failed badge generation the caller explicitly asked for.
 

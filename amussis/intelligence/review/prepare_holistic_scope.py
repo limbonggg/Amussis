@@ -213,7 +213,8 @@ def filter_batches_to_file_scope(
         return []
 
     scoped_batches: list[dict[str, Any]] = []
-    for raw_batch in batches:
+    for raw_batch_obj in batches:
+        raw_batch: object = raw_batch_obj
         if not isinstance(raw_batch, dict):
             continue
         batch = filter_evidence_to_scope(raw_batch, allowed_files)

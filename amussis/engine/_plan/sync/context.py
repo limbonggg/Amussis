@@ -12,6 +12,10 @@ consistent and changes propagate everywhere at once.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.policy.subjective import (
     NON_OBJECTIVE_DETECTORS as _NON_OBJECTIVE_DETECTORS,
@@ -35,7 +39,7 @@ def has_objective_backlog(
     if policy is not None:
         return policy.has_objective_backlog
 
-    issues = state_or_issues
+    issues: Mapping[str, Any] = state_or_issues
     if isinstance(state_or_issues, dict):
         maybe_issues = state_or_issues.get("work_items")
         if not isinstance(maybe_issues, dict):
@@ -43,7 +47,7 @@ def has_objective_backlog(
         if isinstance(maybe_issues, dict):
             issues = maybe_issues
     return any(
-        f.get("status") == "open"
+        f.get("status") == Status.OPEN
         and f.get("detector") not in _NON_OBJECTIVE_DETECTORS
         and not f.get("suppressed")
         for f in issues.values()

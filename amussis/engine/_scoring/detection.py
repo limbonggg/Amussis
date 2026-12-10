@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from amussis.base.coercions import coerce_mapping, coerce_number
+from amussis.base.enums import Confidence
 from amussis.base.scoring_constants import CONFIDENCE_WEIGHTS
 from amussis.engine.contracts.zones import Zone
 from amussis.engine._scoring.policy.core import (
@@ -44,7 +45,7 @@ def merge_potentials(potentials_by_lang: dict[str, dict[str, int]]) -> dict[str,
     return merged
 
 
-_CONFIDENCE_DEFAULT = CONFIDENCE_WEIGHTS["medium"]
+_CONFIDENCE_DEFAULT = CONFIDENCE_WEIGHTS[Confidence.MEDIUM]
 _DEFAULT_WEIGHT = 1.0
 
 def issue_scoring_zone(issue: Mapping[str, object]) -> str:
@@ -65,8 +66,7 @@ def issue_scoring_zone(issue: Mapping[str, object]) -> str:
 
 def _detail_mapping(issue: Mapping[str, object]) -> Mapping[str, object]:
     """Return the issue's ``detail`` mapping, tolerating JSON ``null``."""
-    detail = coerce_mapping(issue.get("detail"))
-    return detail if isinstance(detail, Mapping) else {}
+    return coerce_mapping(issue.get("detail"))
 
 def _coerce_weight(value: object) -> float:
     """Coerce a persisted weight to a finite, non-negative float."""
@@ -142,10 +142,14 @@ def _issue_weight(issue: Issue, *, use_loc_weight: bool) -> float:
     """
     if use_loc_weight:
         return _loc_file_weight(_detail_mapping(issue))
-    confidence = issue.get("confidence", "medium")
+    confidence: object = issue.get("confidence", "medium")
     if not isinstance(confidence, str):
         return _CONFIDENCE_DEFAULT
-    return CONFIDENCE_WEIGHTS.get(confidence, _CONFIDENCE_DEFAULT)
+    try:
+        confidence_key = Confidence(confidence)
+    except ValueError:
+        return _CONFIDENCE_DEFAULT
+    return CONFIDENCE_WEIGHTS.get(confidence_key, _CONFIDENCE_DEFAULT)
 
 
 def _file_count_cap(issues_in_file: int) -> float:

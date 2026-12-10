@@ -11,7 +11,7 @@ from amussis.engine._plan.triage.protection import guarded_protected_ids
 def _remove_id_from_lists(plan: PlanModel, issue_id: str) -> None:
     """Remove an issue ID from queue_order and skipped."""
     order: list[str] = plan["queue_order"]
-    skipped: dict[str, SkipEntry] = coerce_mapping(plan.get("skipped"))
+    skipped: dict[str, SkipEntry] = coerce_mapping(plan["skipped"])
     if issue_id in order:
         order.remove(issue_id)
     skipped.pop(issue_id, None)
@@ -105,7 +105,7 @@ def move_items(
 
     order: list[str] = plan["queue_order"]
 
-    skipped: dict[str, SkipEntry] = coerce_mapping(plan.get("skipped"))
+    skipped: dict[str, SkipEntry] = coerce_mapping(plan["skipped"])
     for fid in issue_ids:
         skipped.pop(fid, None)
 

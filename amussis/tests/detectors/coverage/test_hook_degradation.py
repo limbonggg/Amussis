@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from amussis.engine.detectors.coverage import mapping_imports
+from amussis.engine.detectors.test_coverage.mapping import imports as mapping_imports
 from amussis.engine.detectors.test_coverage import _lang_loader as lang_loader_mod
 from amussis.engine.detectors.test_coverage import heuristics as heuristics_mod
 from amussis.engine.detectors.test_coverage.degradation import (

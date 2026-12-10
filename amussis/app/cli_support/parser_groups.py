@@ -21,6 +21,7 @@ from amussis.app.cli_support.arg_types import (
     non_negative_int,
     positive_int,
 )
+from amussis.app.cli_support.output_options import add_output_options
 from amussis.app.cli_support.parser_groups_plan_impl import add_plan_parser
 from amussis.app.cli_support.target_path_help import TARGET_PATH_HELP
 from amussis.base.enums import issue_status_tokens
@@ -158,7 +159,7 @@ examples:
 def _add_status_parser(sub) -> None:
     p_status = sub.add_parser("status", help="Full project dashboard: score, dimensions, progress, coaching")
     p_status.add_argument("--state", type=str, default=None, help="Path to state file")
-    p_status.add_argument("--json", action="store_true", help="Output as JSON")
+    add_output_options(p_status, formats=("terminal", "json"))
     p_status.add_argument(
         "--by-language",
         action="store_true",
@@ -280,12 +281,7 @@ examples:
         default="item",
         help="Group output by item, file, or detector",
     )
-    p_next.add_argument(
-        "--format",
-        choices=["terminal", "json", "md"],
-        default="terminal",
-        help="Output format (default: terminal)",
-    )
+    add_output_options(p_next)
     p_next.add_argument(
         "--explain",
         action="store_true",
@@ -345,12 +341,7 @@ examples:
         default="item",
         help="Group output by item, file, or detector",
     )
-    p_backlog.add_argument(
-        "--format",
-        choices=["terminal", "json", "md"],
-        default="terminal",
-        help="Output format (default: terminal)",
-    )
+    add_output_options(p_backlog)
     p_backlog.add_argument(
         "--explain",
         action="store_true",

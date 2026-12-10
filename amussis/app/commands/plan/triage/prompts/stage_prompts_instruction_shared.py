@@ -199,7 +199,7 @@ def triage_prompt_preamble(mode: PromptMode) -> str:
     return _PREAMBLE_SELF_RECORD
 
 
-def render_cli_reference(cli_command: str = "amussis") -> str:
+def format_cli_reference(cli_command: str = "amussis") -> str:
     """Render the CLI reference with the exact command prefix to execute."""
     return _CLI_REFERENCE_TEMPLATE.format(cli_command=single_line(cli_command))
 
@@ -232,6 +232,6 @@ __all__ = [
     "observe_false_positive_guidance",
     "observe_structured_template",
     "observe_verification_checklist",
-    "render_cli_reference",
+    "format_cli_reference",
     "triage_prompt_preamble",
 ]

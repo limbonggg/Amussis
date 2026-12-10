@@ -23,7 +23,7 @@ def _services(
     plan: dict,
     *,
     state: dict | None = None,
-    open_issues: dict | None = None,
+    review_issues: dict | None = None,
     resolved_issues: dict | None = None,
 ):
     saved: list[dict] = []
@@ -34,7 +34,7 @@ def _services(
         load_plan=lambda: plan,
         save_plan=lambda current: saved.append(current.copy()),
         collect_triage_input=lambda _plan, _state: SimpleNamespace(
-            open_issues=open_issues or {},
+            review_issues=review_issues or {},
             resolved_issues=resolved_issues or {},
         ),
         extract_issue_citations=lambda _report, _valid_ids: set(),
@@ -125,7 +125,7 @@ def test_reflect_humanized_dimension_name_passes_recurring_gate_hits_accounting(
             }
         }
     }
-    services, _saved, _logs = _services(plan, open_issues={"review::type_safety::aabbccdd": {}})
+    services, _saved, _logs = _services(plan, review_issues={"review::type_safety::aabbccdd": {}})
     services.detect_recurring_patterns = lambda _open, _resolved: {
         "type_safety": {"open": ["review::type_safety::aabbccdd"], "resolved": []}
     }
@@ -244,7 +244,7 @@ def test_reflect_rejects_incomplete_issue_accounting(monkeypatch, capsys) -> Non
         "review::design::aaaabbbb": {"status": "open"},
         "review::design::ccccdddd": {"status": "open"},
     }
-    services, _saved, _logs = _services(plan, open_issues=open_issues)
+    services, _saved, _logs = _services(plan, review_issues=open_issues)
     monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
 
     with pytest.raises(TriageValidationError) as excinfo:
@@ -292,7 +292,7 @@ def test_reflect_preserves_observe_auto_disposition_during_fresh_persist(
         "review::complexity::aaaa1111": {"status": "open"},
         "review::naming::bbbb2222": {"status": "open"},
     }
-    services, saved, _logs = _services(plan, open_issues=open_issues)
+    services, saved, _logs = _services(plan, review_issues=open_issues)
     monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
     monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
     monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)

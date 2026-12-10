@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import logging
 
+from amussis.base.enums import Status
+from amussis.engine._plan.schema import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 logger = logging.getLogger(__name__)
 
 
 def prune_stale_clusters(
-    plan: dict,
+    plan: PlanModel,
     issues: dict,
     clusters: dict,
     active_auto_keys: set[str],
@@ -48,7 +50,7 @@ def prune_stale_clusters(
             alive = [
                 issue_id
                 for issue_id in issue_ids
-                if issue_id in issues and issues[issue_id].get("status") == "open"
+                if issue_id in issues and issues[issue_id].get("status") == Status.OPEN
             ]
             if alive:
                 if len(alive) != len(issue_ids):
@@ -58,11 +60,11 @@ def prune_stale_clusters(
                 continue
         del clusters[name]
         for issue_id in coerce_sequence(cluster.get("issue_ids")):
-            override = coerce_mapping(plan.get("overrides")).get(issue_id)
+            override = coerce_mapping(plan["overrides"]).get(issue_id)
             if override and override.get("cluster") == name:
                 override["cluster"] = None
                 override["updated_at"] = now
-        if plan.get("active_cluster") == name:
+        if plan["active_cluster"] == name:
             plan["active_cluster"] = None
         changes += 1
     return changes

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from amussis.intelligence.review._prepare.issue_history import (
     ReviewHistoryOptions,
@@ -11,6 +11,10 @@ from amussis.intelligence.review._prepare.issue_history import (
 )
 
 from .prepare_holistic_scope import filter_batches_to_file_scope
+
+if TYPE_CHECKING:
+    from amussis.intelligence.review.prepare import HolisticReviewPrepareOptions
+    from amussis.state_io import StateModel
 
 
 def _build_selected_prompts(
@@ -33,8 +37,8 @@ def _build_selected_prompts(
 def _attach_issue_history_context(
     payload: dict[str, Any],
     batches: list[dict[str, Any]],
-    state: dict,
-    options: object,
+    state: StateModel,
+    options: HolisticReviewPrepareOptions,
     allowed_review_files: set[str],
 ) -> list[dict[str, Any]]:
     """Attach issue history to payload and per-batch focus; re-scope batches."""
@@ -48,8 +52,6 @@ def _attach_issue_history_context(
     )
     payload["historical_review_issues"] = history_payload
     for batch in batches:
-        if not isinstance(batch, dict):
-            continue
         batch_dims = batch.get("dimensions", [])
         batch["historical_issue_focus"] = build_batch_issue_focus(
             history_payload,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from amussis.base.discovery.file_paths import rel_to_project
 
@@ -23,8 +24,13 @@ from amussis.intelligence.review._context.structure import (
 from amussis.intelligence.review.context_signals.ai import gather_ai_debt_signals
 from amussis.intelligence.review.context_signals.auth import gather_auth_context
 from amussis.intelligence.review.context_signals.migration import (
+    MigrationLangConfig,
     gather_migration_signals,
 )
+
+if TYPE_CHECKING:
+    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.state_io import StateModel
 
 from .budget import _abstractions_context, _codebase_stats
 from .mechanical import gather_mechanical_evidence
@@ -44,8 +50,8 @@ from .selection import (
 
 def build_holistic_context(
     path: Path,
-    lang: object,
-    state: dict,
+    lang: LangRuntimeContract,
+    state: StateModel,
     files: list[str] | None = None,
 ) -> dict[str, object]:
     """Gather codebase-wide data for holistic review."""
@@ -54,8 +60,8 @@ def build_holistic_context(
 
 def build_holistic_context_model(
     path: Path,
-    lang: object,
-    state: dict,
+    lang: LangRuntimeContract,
+    state: StateModel,
     files: list[str] | None = None,
 ) -> HolisticContext:
     """Gather holistic context and return a typed context contract."""
@@ -72,7 +78,7 @@ def build_holistic_context_model(
 
 
 def _build_holistic_context_inner(
-    files: list[str], lang: object, state: dict
+    files: list[str], lang: LangRuntimeContract, state: StateModel
 ) -> HolisticContext:
     """Inner holistic context builder (runs with file cache enabled)."""
     file_contents = _read_file_contents(files)
@@ -112,7 +118,9 @@ def _build_holistic_context_inner(
     if ai_debt.get("file_signals"):
         context.ai_debt_signals = ai_debt
 
-    migration = gather_migration_signals(file_contents, lang, rel_fn=rel_to_project)
+    migration = gather_migration_signals(
+        file_contents, cast(MigrationLangConfig, lang), rel_fn=rel_to_project
+    )
     if migration:
         context.migration_signals = migration
 

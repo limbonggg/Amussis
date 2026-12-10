@@ -149,7 +149,7 @@ def run_tool_result(
             returncode=result.returncode,
         )
     try:
-        parsed = parser(parse_input, path)
+        parsed: object = parser(parse_input, path)
     except ToolParserError as exc:
         logger.debug("Parser decode error for tool output: %s", exc)
         preview = _output_preview(combined)

@@ -9,10 +9,11 @@ from types import SimpleNamespace
 import pytest
 
 import amussis.app.commands.next.queue_flow as queue_flow_mod
+from amussis.base.config import ConfigView
 from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.models import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine._work_queue.plan_policy import build_execution_queue
 from amussis.engine.work_queue import cluster_dependency_warnings
 
 
@@ -228,7 +229,7 @@ def test_build_and_render_execution_queue_renders_real_issue_and_payload(capsys)
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: {},
@@ -275,7 +276,7 @@ def test_build_and_render_execution_queue_uses_real_execution_policy(capsys) -> 
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: plan,
@@ -317,7 +318,7 @@ def test_next_keeps_singleton_prerequisites_before_a_manual_cluster(count, capsy
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: plan,
@@ -358,7 +359,7 @@ def test_build_and_render_backlog_queue_uses_real_backlog_policy(capsys) -> None
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: plan,
@@ -399,7 +400,7 @@ def test_build_and_render_backlog_queue_reports_empty_scope(capsys) -> None:
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             build_work_queue_fn=queue_flow_mod.build_backlog_queue,
@@ -432,7 +433,7 @@ def test_build_and_render_backlog_queue_hides_execution_prompt(capsys) -> None:
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             resolve_lang_fn=lambda _args: SimpleNamespace(name="python"),
             load_plan_fn=lambda: {"queue_order": ["smells::planned"]},
@@ -472,7 +473,7 @@ def test_build_and_render_queue_respects_explicit_view_flags(capsys) -> None:
             "potentials": {},
             "scan_count": 0,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         view=queue_flow_mod.QueueViewConfig(
             command_name="custom-backlog",
             show_plan_context=False,
@@ -524,7 +525,7 @@ def test_scoped_view_filters_postflight_scan_but_global_queue_keeps_it(capsys) -
     queue_flow_mod.build_and_render_execution_queue(
         _args(scope="missing"),
         state=state,
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),
@@ -583,7 +584,7 @@ def test_empty_execution_view_respects_filter_context(
             "potentials": {},
             "scan_count": 5,
         },
-        config={},
+        config=ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),

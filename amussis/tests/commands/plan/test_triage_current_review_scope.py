@@ -20,7 +20,7 @@ from amussis.app.commands.plan.triage.validation.organize_rendering import (
     _manual_clusters_or_error,
 )
 from amussis.engine._plan.triage.snapshot import manual_clusters_with_issues
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_state import empty_plan
 from amussis.engine.plan_triage import (

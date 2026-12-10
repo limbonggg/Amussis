@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import cast
 
 from amussis.engine._state.schema import Issue
 from amussis.engine.plan_triage import TriageInput
@@ -12,7 +13,7 @@ from amussis.base.coercions import coerce_mapping
 
 def observe_dimension_breakdown(si: TriageInput) -> tuple[dict[str, int], list[str]]:
     """Count open triage issues by review dimension."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     by_dim: dict[str, int] = defaultdict(int)
     for issue in review_issues.values():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
@@ -27,10 +28,10 @@ def group_issues_into_observe_batches(
     max_batches: int = 5,
 ) -> list[tuple[list[str], dict[str, Issue]]]:
     """Group observe issues into dimension-balanced batches."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     by_dim, dim_names = observe_dimension_breakdown(si)
     if len(dim_names) <= 1:
-        return [(dim_names, dict(review_issues))]
+        return [(dim_names, cast(dict[str, Issue], dict(review_issues)))]
 
     num_batches = min(max_batches, len(dim_names))
     batch_dims: list[list[str]] = [[] for _ in range(num_batches)]
@@ -44,7 +45,7 @@ def group_issues_into_observe_batches(
     for fid, issue in review_issues.items():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
         dim = detail.get("dimension", "unknown")
-        dim_to_issues[dim][fid] = issue
+        dim_to_issues[dim][fid] = cast(Issue, issue)
 
     result: list[tuple[list[str], dict[str, Issue]]] = []
     for dims in batch_dims:
@@ -78,10 +79,7 @@ def sample_auto_clusters(
     higher severity) so the observe stage can spot-check false-positive rates.
     """
     auto_clusters = getattr(si, "auto_clusters", {})
-    backlog = getattr(
-        si, "objective_backlog_issues",
-        getattr(si, "mechanical_issues", {}),
-    )
+    backlog = si.objective_backlog_issues
     samples: list[AutoClusterSample] = []
     for name, cluster in sorted(auto_clusters.items()):
         issue_ids = cluster.get("issue_ids", [])
@@ -103,7 +101,7 @@ def sample_auto_clusters(
             cluster_name=name,
             total_count=len(member_ids),
             sample_ids=selected,
-            sample_issues={iid: backlog[iid] for iid in selected},
+            sample_issues={iid: cast(Issue, backlog[iid]) for iid in selected},
         ))
     return samples
 

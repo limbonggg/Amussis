@@ -5,7 +5,7 @@ any JSON value can reach the readers. ``data.get("detectors", {})`` only covers
 an *absent* key — a JSON ``null`` passes through and the next ``in``/``.get``
 raises, which took down the whole ``status`` command:
 
-    File "amussis/engine/planning/scorecard_dimensions.py", line 66
+    File "amussis/engine/scorecard/dimensions.py", line 66
     TypeError: argument of type 'NoneType' is not a container or iterable
 
 Every site below feeds a null payload (or a wrong-typed one) and asserts the
@@ -30,13 +30,13 @@ from amussis.app.commands.scan.reporting.agent_context import (
     _print_dimension_table,
     _split_dimension_scores,
 )
-from amussis.app.commands.scan.reporting.dimensions import (
+from amussis.app.output.dimensions import (
     _count_or_none,
     scorecard_dimension_entries,
     show_low_dimension_hints,
     show_score_model_breakdown,
 )
-from amussis.app.commands.scan.reporting.subjective import subjective_rerun_command
+from amussis.app.commands.helpers.subjective import subjective_rerun_command
 from amussis.base.coercions import coerce_count
 from amussis.base.output.terminal import format_count_cell
 from amussis.engine._plan.triage.strategist_data import (
@@ -50,7 +50,7 @@ from amussis.intelligence.review.importing.contracts_models import (
     AssessmentImportPolicyModel,
 )
 from amussis.engine._work_queue.synthetic import build_subjective_items
-from amussis.app.commands.scan.reporting.presentation import (
+from amussis.app.output.presentation import (
     _dimension_delta_entry,
     _score_recipe_lines,
 )
@@ -95,13 +95,13 @@ from amussis.engine._state.schema_scores import (
 )
 from amussis.engine.planning.render import _plan_dimension_table, _plan_header
 from amussis.engine.planning.render_sections import summary_lines
-from amussis.engine.planning.scorecard_dimensions import (
+from amussis.engine.scorecard.dimensions import (
     collapse_elegance_dimensions,
     is_unassessed_subjective_placeholder,
     limit_scorecard_dimensions,
     prepare_scorecard_dimensions,
 )
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     all_subjective_entries,
     scorecard_dimension_cli_keys,
     scorecard_dimensions_payload,

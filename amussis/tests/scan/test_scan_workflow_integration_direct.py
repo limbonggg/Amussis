@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,8 @@ from amussis.app.commands.scan.workflow_reporting import (
     _attested_excludes,
 )
 from amussis.base.discovery.file_paths import rel
+
+from amussis.base.config import ConfigView, load_config
 from amussis.base.exception_sets import TargetOutsideProjectError
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.engine._plan.policy.stale import current_unscored_ids
@@ -73,6 +76,7 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
         scan_runtime = prepare_scan_runtime(args)
 
     assert scan_runtime.state_path == tmp_path / "state.json"
+    assert scan_runtime.settings is runtime.settings
     assert scan_runtime.path == tmp_path
     assert scan_runtime.profile == "full"
     assert scan_runtime.effective_include_slow is True
@@ -82,6 +86,48 @@ def test_prepare_scan_runtime_uses_real_runtime_and_resets_subjective(tmp_path):
     assert naming["score"] == 0.0
     assert naming["source"] == "scan_reset_subjective"
     assert naming["reset_by"] == "scan_reset_subjective"
+
+
+def test_prepare_scan_runtime_honors_numeric_string_large_files_threshold(
+    tmp_path, monkeypatch
+):
+    """A saved operator JSON string ``"1200"`` must reach the detector threshold.
+
+    ``large_files_threshold`` is operator-scoped, so the saved JSON here is
+    the operator config, overlaid verbatim by ``load_config``. The language
+    runtime used to accept the string via ``int()``; the typed config view
+    must not silently degrade it to the schema default (0 = language
+    default, 500 for Python) -- the scan must actually use 1200.
+    """
+    project = tmp_path / "proj"
+    (project / ".amussis").mkdir(parents=True)
+    (project / ".amussis" / "config.json").write_text("{}", encoding="utf-8")
+    (project / "foo.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    operator_config = tmp_path / "operator" / "config.json"
+    operator_config.parent.mkdir(parents=True)
+    operator_config.write_text(
+        json.dumps({"large_files_threshold": "1200"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(operator_config))
+
+    with runtime_scope(RuntimeContext(project_root=project)):
+        config = load_config(project / ".amussis" / "config.json")
+        runtime = CommandRuntime(
+            config=config, state={}, state_path=project / "state.json"
+        )
+        args = SimpleNamespace(
+            path=str(project),
+            runtime=runtime,
+            lang=None,
+            reset_subjective=False,
+            skip_slow=False,
+            profile=None,
+        )
+        scan_runtime = prepare_scan_runtime(args)
+
+    assert scan_runtime.settings.large_files_threshold == 1200
+    assert scan_runtime.lang is not None
+    assert scan_runtime.lang.large_threshold == 1200
 
 
 def test_prepare_scan_runtime_rejects_file_scan_path(tmp_path):
@@ -255,6 +301,13 @@ def test_merge_scan_results_persists_state_and_reconciles_plan(tmp_path):
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -364,6 +417,13 @@ def test_merge_scan_results_expires_provisional_manual_overrides(tmp_path):
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -401,6 +461,13 @@ def _expiry_runtime(state_path: Path, tmp_path: Path, state: dict) -> ScanRuntim
             "needs_rescan": False,
             "holistic_max_age_days": 30,
         },
+        settings=ConfigView.from_mapping(
+            {
+                "ignore": [],
+                "needs_rescan": False,
+                "holistic_max_age_days": 30,
+            }
+        ),
         lang=None,
         lang_label="",
         profile="full",
@@ -815,6 +882,7 @@ def test_operator_config_exclude_stamps_the_verified_excluded_kind(tmp_path):
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = ["billing/*"]
+    runtime.settings = ConfigView.from_mapping(runtime.config)
 
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -866,6 +934,7 @@ def test_operator_attestation_later_promotes_the_stranded_record(tmp_path):
     assert stranded["status"] == "auto_resolved"
 
     runtime.config["exclude"] = ["billing/*"]
+    runtime.settings = ConfigView.from_mapping(runtime.config)
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
     ):
@@ -883,6 +952,7 @@ def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
     state_path, state, issue_id = _stranded_billing_state(tmp_path)
     runtime = _expiry_runtime(state_path, tmp_path, state)
     runtime.config["exclude"] = "billing/*"
+    runtime.settings = ConfigView.from_mapping(runtime.config)
 
     with runtime_scope(
         RuntimeContext(project_root=tmp_path, exclusions=("billing/*",))
@@ -905,5 +975,5 @@ def test_legacy_scalar_config_exclude_grants_no_exemption(tmp_path):
     ],
 )
 def test_attested_excludes_normalizes_legacy_config(raw, expected):
-    config = {} if raw is None else {"exclude": raw}
+    config = ConfigView.from_mapping({} if raw is None else {"exclude": raw})
     assert _attested_excludes(config) == expected

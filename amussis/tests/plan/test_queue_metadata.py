@@ -353,16 +353,16 @@ def test_explain_queue_scan_phase() -> None:
 
 def test_markdown_output_includes_explanation() -> None:
     """--format md should include the queue_explanation when present."""
-    from amussis.app.commands.next.output import render_markdown_for_command
+    from amussis.app.commands.next.output import format_markdown_for_command
 
     items = [{"kind": "issue", "confidence": "high", "summary": "test", "primary_command": ""}]
     explanation = "  Mode: execute\n  Items in queue: 1"
-    md = render_markdown_for_command(items, command="next", queue_explanation=explanation)
+    md = format_markdown_for_command(items, command="next", queue_explanation=explanation)
     assert "## Queue context" in md
     assert "Mode: execute" in md
     assert "| issue |" in md
 
-    md_no_explain = render_markdown_for_command(items, command="next")
+    md_no_explain = format_markdown_for_command(items, command="next")
     assert "Queue context" not in md_no_explain
 
 

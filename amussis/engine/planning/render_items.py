@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections import defaultdict
 
 from amussis.base.config import target_strict_for_state
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
 from amussis.engine.planning.types import PlanState
-from amussis.engine.work_queue import QueueContext
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    QueueContext,
+    build_execution_queue,
+)
 
 build_work_queue = build_execution_queue
 
@@ -17,7 +19,7 @@ def _subjective_threshold_for_state(state: PlanState | dict | None) -> float:
     return target_strict_for_state(state)
 
 
-def render_queue_item_sections(
+def format_queue_item_sections(
     open_items: list[dict],
     *,
     include_header: bool = True,
@@ -85,7 +87,7 @@ def plan_item_sections(
             context=context,
         ),
     )
-    return render_queue_item_sections(queue.get("items", []))
+    return format_queue_item_sections(queue.get("items", []))
 
 
-__all__ = ["plan_item_sections", "render_queue_item_sections"]
+__all__ = ["plan_item_sections", "format_queue_item_sections"]

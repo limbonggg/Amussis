@@ -1,27 +1,29 @@
-"""Plan progression reporting and reconciliation mutation steps for scan reconciliation."""
+"""Plan progression reporting for scan reconciliation.
+
+The reconciliation mutations live in
+:mod:`amussis.engine._plan.sync.post_scan`; this module only renders the
+engine outcome and appends the postflight progression event.
+"""
 
 from __future__ import annotations
 
 import logging
 
 from amussis import state as state_mod
-from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import colorize
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_postflight_scan_event,
 )
-from amussis.state_compat import is_synthetic_id
 from amussis.engine.plan_ops import (
     ReconcileResult,
-    clear_create_plan_sentinel,
-    clear_score_communicated_sentinel,
     live_planned_queue_empty,
-    reconcile_plan_after_scan,
 )
 from amussis.engine.plan_triage import is_mid_cycle
 
 logger = logging.getLogger(__name__)
+
 
 def _display_reconcile_results(
     result: ReconcileResult,
@@ -117,62 +119,3 @@ def _is_mid_cycle_scan(plan: dict[str, object], state: state_mod.StateModel) -> 
     if not is_mid_cycle(plan):
         return False
     return not live_planned_queue_empty(plan)
-
-
-def _reset_cycle_for_force_rescan(plan: dict[str, object]) -> int:
-    """Clear synthetic queue items when --force-rescan is used.
-
-    Preserves ``plan_start_scores`` so that ``is_mid_cycle()`` still
-    returns True — this prevents ``auto_cluster_issues()`` from running
-    full cluster regeneration, which would wipe manual cluster items.
-
-    Returns the number of synthetic items removed.  The caller reports it only
-    after the plan save succeeds, so a failed write cannot claim a reset that
-    was not persisted.
-    """
-    order: list[str] = coerce_sequence(plan.get("queue_order"))
-    synthetic = [item for item in order if is_synthetic_id(item)]
-    if not synthetic:
-        return 0
-    for item in synthetic:
-        order.remove(item)
-    clear_score_communicated_sentinel(plan)
-    clear_create_plan_sentinel(plan)
-    meta = coerce_mapping(plan.get("epic_triage_meta"))
-    if isinstance(meta, dict):
-        meta.pop("triage_recommended", None)
-    return len(synthetic)
-
-
-def _apply_plan_reconciliation(
-    plan: dict[str, object],
-    state: state_mod.StateModel,
-    *,
-    known_ids: set[str] | None = None,
-    has_unreadable_sibling: bool = False,
-) -> tuple[bool, int]:
-    """Reconcile the plan against the scanned state.
-
-    Returns ``(changed, resurfaced)``.  The resurface count is returned rather
-    than printed: the caller reports it only after the plan save succeeds, so
-    a failed write cannot announce a resurface the file never received.
-    """
-    if not _plan_has_user_content(plan):
-        return False, 0
-    recon = reconcile_plan_after_scan(
-        plan,
-        state,
-        known_ids=known_ids,
-        has_unreadable_sibling=has_unreadable_sibling,
-    )
-    return bool(recon.changes), len(recon.resurfaced)
-
-
-def _plan_has_user_content(plan: dict[str, object]) -> bool:
-    return bool(
-        plan.get("queue_order")
-        or plan.get("overrides")
-        or plan.get("clusters")
-        or plan.get("skipped")
-        or plan.get("uncommitted_issues")
-    )

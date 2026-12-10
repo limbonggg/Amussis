@@ -30,6 +30,7 @@ import pytest
 import amussis.app.commands.scan.cmd as scan_cmd_mod
 import amussis.app.commands.scan.preflight as scan_preflight_mod
 from amussis.app.commands.scan.cmd import cmd_scan
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import EXIT_FAILURE, CommandError
 from amussis.engine._plan.persistence import save_plan
 from amussis.engine._plan.schema import empty_plan
@@ -110,7 +111,9 @@ def test_disabled_badge_is_skipped_not_failed(monkeypatch):
     for args, config, env in cases:
         for key, value in env.items():
             monkeypatch.setenv(key, value)
-        _path, result = emit_scorecard_badge(args, config, {})
+        _path, result = emit_scorecard_badge(
+            args, ConfigView.from_mapping(config), {}
+        )
         assert result is not None and result.ok is True, (args, config, env)
         for key in env:
             monkeypatch.delenv(key, raising=False)
@@ -331,7 +334,9 @@ def test_badge_path_is_derived_per_language_in_a_sweep(monkeypatch, tmp_path):
     )
 
     scan_artifacts_mod.emit_scorecard_badge(
-        SimpleNamespace(badge_path=None, _badge_language="python"), {}, {}
+        SimpleNamespace(badge_path=None, _badge_language="python"),
+        ConfigView.from_mapping(),
+        {},
     )
 
     assert written == [tmp_path / "scorecard-python.png"]

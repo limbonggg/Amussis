@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from fnmatch import fnmatch
-from typing import Any
+from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.enums import issue_status_tokens
@@ -13,7 +13,7 @@ from amussis.engine._plan.cluster_semantics import ACTION_TYPE_AUTO_FIX
 from amussis.engine._plan.constants import is_triage_id
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
-    is_review_finding,
+    is_review_defect_work_item,
 )
 from amussis.engine._state.schema import StateModel
 from amussis.engine._work_queue.types import WorkQueueItem
@@ -41,7 +41,7 @@ def is_subjective_issue(item: WorkQueueItem | dict[str, Any]) -> bool:
 
 
 def is_review_issue(item: WorkQueueItem | dict[str, Any]) -> bool:
-    return is_review_finding(item)
+    return is_review_defect_work_item(item)
 
 
 def is_subjective_queue_item(item: WorkQueueItem | dict[str, Any]) -> bool:
@@ -49,7 +49,7 @@ def is_subjective_queue_item(item: WorkQueueItem | dict[str, Any]) -> bool:
     if item.get("kind") == "subjective_dimension":
         return True
     if item.get("kind") == "cluster":
-        members = item.get("members", [])
+        members = cast(list[WorkQueueItem], item.get("members", []))
         return bool(members) and all(
             m.get("kind") == "subjective_dimension" for m in members
         )
@@ -134,10 +134,6 @@ def workflow_stage_name(item: WorkQueueItem | dict[str, Any]) -> str:
     return ""
 
 
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
-
-
 def supported_fixers_for_item(
     state: StateModel, item: WorkQueueItem
 ) -> set[str] | None:
@@ -213,7 +209,6 @@ __all__ = [
     "primary_command_for_issue",
     "review_issue_weight",
     "scope_matches",
-    "slugify",
     "status_matches",
     "supported_fixers_for_item",
     "workflow_stage_name",

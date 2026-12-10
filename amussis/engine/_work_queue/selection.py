@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.enums import Status
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._state.schema import StateModel
@@ -53,10 +54,11 @@ def select_queue_items(
     visibility: str,
 ) -> list[WorkQueueItem]:
     """Select the raw queue item list before ranking/finalization."""
-    if status == "open" and not opts.chronic:
+    if status == Status.OPEN and not opts.chronic:
+        ctx = opts.context
         snapshot = (
-            opts.context.snapshot
-            if _context_snapshot_matches(opts, scan_path)
+            ctx.snapshot
+            if ctx is not None and _context_snapshot_matches(opts, scan_path)
             else build_queue_snapshot(
                 state,
                 options=opts,
@@ -141,11 +143,11 @@ def items_for_visibility(*, snapshot, visibility: str) -> list[WorkQueueItem]:
         if not snapshot.plan_tracks_work and not has_visible:
             source_items = snapshot.execution_items
         return [
-            dict(item)
+            item.copy()
             for item in source_items
             if item.get("kind") not in {"workflow_stage", "workflow_action"}
         ]
-    return [dict(item) for item in snapshot.execution_items]
+    return [item.copy() for item in snapshot.execution_items]
 
 
 def filter_snapshot_items(

@@ -16,6 +16,7 @@ from amussis.app.commands.review.preflight import (
     clear_stale_subjective_entries,
     review_rerun_preflight,
 )
+from amussis.base.config import ConfigView
 from amussis.base.exception_sets import CommandError
 from amussis.engine._work_queue.context import queue_context
 
@@ -151,7 +152,7 @@ def test_configured_target_is_forwarded_instead_of_queue_default():
         return context
 
     with patch(_QUEUE_CONTEXT, side_effect=capture_queue_context):
-        review_rerun_preflight(state, _make_args(), config=config)
+        review_rerun_preflight(state, _make_args(), config=ConfigView.from_mapping(config))
 
     assert observed_contexts[0].target_strict == 100.0
     assert queue_context(state, plan=None).target_strict == 85.0
@@ -776,6 +777,7 @@ def _mock_runtime():
     rt.state_path = "/tmp/state.json"
     rt.state = {"last_scan": "2024-01-01T00:00:00"}
     rt.config = {}
+    rt.settings = ConfigView.from_mapping({})
     return rt
 
 
@@ -793,12 +795,12 @@ def test_prepare_calls_preflight():
         mock_pf.assert_called_once()
 
 
-def test_prepare_passes_runtime_config_to_preflight():
+def test_prepare_passes_runtime_settings_to_preflight():
     """Prepare preflight uses the same configured target as the command."""
     from amussis.app.commands.review.cmd import cmd_review
 
     runtime = _mock_runtime()
-    runtime.config = {"target_strict_score": 100.0}
+    runtime.settings = ConfigView.from_mapping({"target_strict_score": 100.0})
     args = _review_args()
     with (
         patch(_PREFLIGHT) as mock_pf,
@@ -812,7 +814,7 @@ def test_prepare_passes_runtime_config_to_preflight():
         runtime.state,
         args,
         state_file=runtime.state_path,
-        config=runtime.config,
+        config=runtime.settings,
     )
 
 

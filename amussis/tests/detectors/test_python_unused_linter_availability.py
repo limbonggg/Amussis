@@ -59,7 +59,7 @@ class TestMissingLinterIsNotACleanResult:
         monkeypatch.setattr(unused_mod, "_try_ruff", lambda path, category: None)
         monkeypatch.setattr(unused_mod, "_try_pyflakes", lambda path, category: None)
 
-        entries, _total, reason = unused_mod.detect_unused_checked(tmp_path, "all")
+        entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
 
         assert entries == []
         assert reason is not None
@@ -74,7 +74,7 @@ class TestMissingLinterIsNotACleanResult:
             lambda path, category: pytest.fail("ruff answered; no fallback needed"),
         )
 
-        entries, _total, reason = unused_mod.detect_unused_checked(tmp_path, "all")
+        entries, _total, reason = unused_mod.detect_unused_result(tmp_path, "all")
 
         assert entries == []
         assert reason is None

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from amussis.app.commands.plan.shared import patterns as plan_patterns
+from amussis.app.commands.helpers import patterns as plan_patterns
 from amussis.engine._state.resolution import match_issues, resolve_issues
 from amussis.engine.plan_state import empty_plan, plan_path_for_state, save_plan
 from amussis.state import empty_state, ensure_state_defaults, make_issue, save_state

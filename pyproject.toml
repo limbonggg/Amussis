@@ -55,7 +55,7 @@ amussis = "amussis.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["amussis*"]
-exclude = ["amussis.tests", "amussis.tests.*"]
+exclude = ["amussis.tests", "amussis.tests.*", "amussis.languages.*.tests"]
 
 [tool.setuptools]
 include-package-data = false
@@ -83,7 +83,7 @@ pythonpath = ["."]
 # integration.yml only (`make arch-timing`) and must not be able to fail a
 # required check.  Listing the two deterministic files keeps that split explicit —
 # a new instrument has to be added here, which is a reviewable decision.
-testpaths = ['amussis/tests', 'amussis/languages/python/tests', 'amussis/languages/typescript/tests', 'amussis/languages/csharp/tests', 'amussis/languages/cxx/tests', 'amussis/languages/dart/tests', 'amussis/languages/gdscript/tests', 'amussis/languages/go/tests', 'amussis/languages/rust/tests', 'amussis/languages/ruby/tests', 'amussis/languages/javascript/tests', 'amussis/languages/r/tests', 'tools/arch/test_arch_boundaries.py', 'tools/arch/test_facade_state_scoring.py', 'tools/arch/test_lifecycle_signals.py']
+testpaths = ['amussis/tests', 'amussis/languages/python/tests', 'amussis/languages/typescript/tests', 'amussis/languages/csharp/tests', 'amussis/languages/cxx/tests', 'amussis/languages/dart/tests', 'amussis/languages/gdscript/tests', 'amussis/languages/go/tests', 'amussis/languages/rust/tests', 'amussis/languages/ruby/tests', 'amussis/languages/javascript/tests', 'amussis/languages/r/tests', 'tools/arch/test_arch_boundaries.py', 'tools/arch/test_facade_state_scoring.py', 'tools/arch/test_lifecycle_signals.py', 'tools/arch/test_typecheck_ratchet.py']
 norecursedirs = ["amussis/tests/fixtures"]
 
 [tool.ruff]
@@ -109,22 +109,72 @@ ignore_missing_imports = true
 follow_imports = "skip"
 pretty = true
 files = [
-  "amussis/app/commands/review/cmd.py",
-  "amussis/app/commands/review/prepare.py",
-  "amussis/app/commands/review/importing/cmd.py",
-  "amussis/app/commands/review/runtime/__init__.py",
+  "amussis/app/commands/review/",
   "amussis/app/commands/scan/",
   "amussis/app/cli_support/parser.py",
   "amussis/app/cli_support/parser_groups.py",
-  "amussis/engine/planning/render_sections.py",
-  "amussis/app/commands/helpers/score_update.py",
+  "amussis/app/output/dimensions.py",
+  "amussis/app/output/presentation.py",
+  "amussis/app/commands/plan/",
+  "amussis/engine/_state/",
+  "amussis/engine/_work_queue/",
+  "amussis/engine/scan.py",
+  "amussis/engine/scorecard/dimensions.py",
+  "amussis/engine/scorecard/policy.py",
+  "amussis/engine/scorecard/projection.py",
+  "amussis/engine/scorecard/rows.py",
+  "amussis/engine/planning/",
+  "amussis/app/commands/helpers/",
   "amussis/app/commands/resolve/render.py",
-  "amussis/base/optional_deps.py",
-  "amussis/engine/_scoring/state_integration.py",
-  "amussis/engine/_scoring/state_integration_dimensions.py",
-  "amussis/engine/_scoring/state_integration_denominators.py",
-  "amussis/languages/_framework/registry/discovery.py",
-  "amussis/languages/_framework/registry/resolution.py",
+  "amussis/base/",
+  "amussis/engine/contracts/review_dimensions/__init__.py",
+  "amussis/engine/contracts/review_dimensions/keys.py",
+  "amussis/engine/contracts/review_dimensions/merge.py",
+  "amussis/engine/contracts/review_dimensions/metadata.py",
+  "amussis/engine/contracts/review_dimensions/providers.py",
+  "amussis/engine/_plan/",
+  "amussis/engine/_scoring/",
+  "amussis/engine/detectors/",
+  "amussis/intelligence/",
+  "amussis/languages/_framework/",
   "amussis/state_score_snapshot.py",
   "amussis/state_scoring.py",
 ]
+
+# Untyped bodies in the newly allowlisted packages are checked too; keep this
+# scoped (a global check_untyped_defs exposes the whole-tree error surface).
+[[tool.mypy.overrides]]
+module = [
+  "amussis.base",
+  "amussis.base.*",
+  "amussis.engine.planning",
+  "amussis.engine.planning.*",
+  "amussis.app.commands.review",
+  "amussis.app.commands.review.*",
+  "amussis.app.commands.helpers",
+  "amussis.app.commands.helpers.*",
+  "amussis.app.commands.plan",
+  "amussis.app.commands.plan.*",
+  "amussis.engine._state",
+  "amussis.engine._state.*",
+  "amussis.app.output.presentation",
+  "amussis.app.output.dimensions",
+  "amussis.engine.scan",
+  "amussis.engine._work_queue",
+  "amussis.engine._work_queue.*",
+  "amussis.engine.scorecard",
+  "amussis.engine.scorecard.*",
+  "amussis.engine.contracts.review_dimensions",
+  "amussis.engine.contracts.review_dimensions.*",
+  "amussis.engine._scoring",
+  "amussis.engine._scoring.*",
+  "amussis.engine.detectors",
+  "amussis.engine.detectors.*",
+  "amussis.engine._plan",
+  "amussis.engine._plan.*",
+  "amussis.intelligence",
+  "amussis.intelligence.*",
+  "amussis.languages._framework",
+  "amussis.languages._framework.*",
+]
+check_untyped_defs = true

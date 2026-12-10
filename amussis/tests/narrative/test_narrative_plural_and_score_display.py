@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     _strict_cell,
     _subjective_summary_parts,
 )

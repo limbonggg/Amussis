@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
+from amussis.engine.plan_state import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.cluster_semantics import (
@@ -11,14 +12,19 @@ from amussis.engine._plan.cluster_semantics import (
     infer_cluster_action_type,
     infer_cluster_execution_policy,
 )
-from amussis.engine._state.schema import work_items_of
-from amussis.engine._work_queue.types import WorkQueueItem
+from amussis.engine._work_queue.types import (
+    ClusterQueueItem,
+    PlanClusterRef,
+    WorkQueueItem,
+)
 from amussis.engine.plan_ops import (
     get_issue_description,
     get_issue_note,
     get_issue_override,
 )
-from amussis.state_io import StateModel
+
+if TYPE_CHECKING:
+    from amussis.state_io import StateModel
 
 
 def new_item_ids(state: StateModel) -> set[str]:
@@ -31,14 +37,23 @@ def new_item_ids(state: StateModel) -> set[str]:
         return set()
     return {
         issue_id
-        for issue_id, issue in (work_items_of(state) or coerce_mapping(state.get("issues"))).items()
+        for issue_id, issue in (coerce_mapping(state.get("work_items")) or coerce_mapping(state.get("issues"))).items()
         if coerce_text(issue.get("first_seen")) >= threshold
     }
 
 
-def _dependency_metadata(cluster_data: dict[str, Any]) -> dict[str, Any]:
+class _DependencyMetadata(TypedDict, total=False):
+    """Persisted cluster dependency fields passed through unchanged."""
+
+    depends_on_clusters: list[str]
+    dependency_order: int
+    priority: int
+    execution_status: str
+
+
+def _dependency_metadata(cluster_data: dict[str, Any]) -> _DependencyMetadata:
     """Pass through optional persisted cluster dependency fields unchanged."""
-    metadata: dict[str, Any] = {}
+    metadata: _DependencyMetadata = {}
     if "depends_on_clusters" in cluster_data:
         deduped_dependencies: list[str] = []
         for dependency in coerce_sequence(cluster_data.get("depends_on_clusters")):
@@ -55,10 +70,10 @@ def _dependency_metadata(cluster_data: dict[str, Any]) -> dict[str, Any]:
     return metadata
 
 
-def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
+def enrich_plan_metadata(items: list[WorkQueueItem], plan: PlanModel) -> None:
     """Stamp plan description, note, and cluster info from overrides."""
     clusters: dict = coerce_mapping(plan.get("clusters"))
-    cluster_payloads: dict[Any, dict[str, Any]] = {}
+    cluster_payloads: dict[Any, PlanClusterRef] = {}
 
     for item in items:
         issue_id = item["id"]
@@ -74,20 +89,20 @@ def enrich_plan_metadata(items: list[WorkQueueItem], plan: dict) -> None:
             payload = cluster_payloads.get(cluster_name)
             if payload is None:
                 cluster_data = coerce_mapping(clusters.get(cluster_name))
-                payload = {
-                    "name": cluster_name,
-                    "description": cluster_data.get("description"),
-                    "total_items": len(cluster_issue_ids(cluster_data)),
-                    "action_steps": coerce_sequence(cluster_data.get("action_steps")),
+                payload = PlanClusterRef(
+                    name=cluster_name,
+                    description=cluster_data.get("description"),
+                    total_items=len(cluster_issue_ids(cluster_data)),
+                    action_steps=coerce_sequence(cluster_data.get("action_steps")),
                     **_dependency_metadata(cluster_data),
-                }
+                )
                 cluster_payloads[cluster_name] = payload
-            item["plan_cluster"] = dict(payload)
+            item["plan_cluster"] = PlanClusterRef(**payload)
 
 
 def stamp_plan_sort_keys(
     items: list[WorkQueueItem],
-    plan: dict,
+    plan: PlanModel,
     new_ids: set[str],
 ) -> None:
     """Stamp ``_plan_position`` and ``_is_new`` on each item.
@@ -112,7 +127,7 @@ def stamp_plan_sort_keys(
 
 def separate_skipped(
     items: list[WorkQueueItem],
-    plan: dict,
+    plan: PlanModel,
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
     """Separate skipped items from the main list.
 
@@ -131,7 +146,7 @@ def separate_skipped(
     return non_skipped, skipped
 
 
-def cluster_exists(plan: dict, cluster: str | None) -> bool:
+def cluster_exists(plan: PlanModel, cluster: str | None) -> bool:
     """True when *cluster* names an entry in ``plan["clusters"]``.
 
     A cluster that exists with no members is a real, empty cluster; a name the
@@ -145,7 +160,7 @@ def cluster_exists(plan: dict, cluster: str | None) -> bool:
 
 def filter_cluster_focus(
     items: list[WorkQueueItem],
-    plan: dict,
+    plan: PlanModel,
     cluster: str | None,
 ) -> list[WorkQueueItem]:
     """Filter to only cluster members when a cluster focus is active.
@@ -174,7 +189,7 @@ def filter_cluster_focus(
     ]
 
 
-def stamp_positions(items: list[WorkQueueItem], plan: dict) -> None:
+def stamp_positions(items: list[WorkQueueItem], plan: PlanModel) -> None:
     """Stamp queue_position and plan_skipped metadata on each item."""
     skipped_map: dict = coerce_mapping(plan.get("skipped"))
     skipped_ids: set[str] = set(skipped_map.keys())
@@ -220,7 +235,7 @@ def _build_cluster_meta(
     dependency_metadata = _dependency_metadata(cluster_data)
     dependency_metadata.setdefault("execution_status", "review")
 
-    return {
+    cluster_item: ClusterQueueItem = {
         "id": cluster_name,
         "kind": "cluster",
         "action_type": action_type,
@@ -243,9 +258,10 @@ def _build_cluster_meta(
         "estimated_impact": estimated_impact,
         "action_steps": coerce_sequence(cluster_data.get("action_steps")),
     }
+    return cluster_item
 
 
-def collapse_clusters(items: list[WorkQueueItem], plan: dict) -> list[WorkQueueItem]:
+def collapse_clusters(items: list[WorkQueueItem], plan: PlanModel) -> list[WorkQueueItem]:
     """Replace cluster member items with single cluster meta-items.
 
     Both auto-clusters and manual (triage) clusters are collapsed.  Manual

@@ -51,3 +51,58 @@ def test_validate_lang_contract_rejects_bad_runtime_option_specs_type():
         ValueError, match=r"runtime_option_specs\['flag'\] is not LangValueSpec"
     ):
         validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_non_callable_build_dep_graph():
+    cfg = _good_config()
+    cfg.build_dep_graph = None
+
+    with pytest.raises(ValueError, match="build_dep_graph must be callable"):
+        validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_missing_file_finder():
+    cfg = _good_config()
+    cfg.file_finder = None
+
+    with pytest.raises(ValueError, match="file_finder must be callable"):
+        validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_missing_extract_functions():
+    cfg = _good_config()
+    cfg.extract_functions = None
+
+    with pytest.raises(ValueError, match="extract_functions must be callable"):
+        validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_non_callable_signature_extractor():
+    accepted = _good_config()
+    accepted.extract_signature_functions = None
+    assert validate_lang_contract("dummy", accepted) is None
+
+    cfg = _good_config()
+    cfg.extract_signature_functions = object()
+
+    with pytest.raises(
+        ValueError,
+        match="extract_signature_functions must be callable when provided",
+    ):
+        validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_non_callable_phase_run():
+    cfg = _good_config()
+    cfg.phases = [DetectorPhase("phase", None)]
+
+    with pytest.raises(ValueError, match=r"phase\[0\] run must be callable"):
+        validate_lang_contract("dummy", cfg)
+
+
+def test_validate_lang_contract_rejects_non_callable_detect_command():
+    cfg = _good_config()
+    cfg.detect_commands = {"deps": object()}
+
+    with pytest.raises(ValueError, match="detect command 'deps' is not callable"):
+        validate_lang_contract("dummy", cfg)

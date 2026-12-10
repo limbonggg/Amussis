@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
-from amussis.base.coercions import coerce_sequence
+from typing import cast
 
-if TYPE_CHECKING:
-    from amussis.engine._plan.schema import ActionStep
+from amussis.base.coercions import coerce_sequence
+from amussis.engine._plan.schema import ActionStep
 
 _STEP_HEADER_RE = re.compile(r"^(\d+)\.\s+(.+)$")
 _REFS_RE = re.compile(r"^\s*Refs?:\s*(.+)$", re.IGNORECASE)
@@ -44,7 +43,7 @@ def _consume_indented_line(
     detail_lines.append(line.strip())
 
 
-def _format_step_lines(index: int, step: ActionStep) -> list[str]:
+def _format_step_lines(index: int, step: object) -> list[str]:
     """Render a single step block into numbered text lines."""
     if not isinstance(step, dict):
         return [""]
@@ -143,9 +142,7 @@ def format_steps(steps: list[ActionStep]) -> str:
 
 def normalize_step(step: ActionStep) -> ActionStep:
     """Return a shallow ActionStep copy for callers that normalize step payloads."""
-    if isinstance(step, str):
-        return {"title": step}
-    return dict(step)
+    return cast(ActionStep, dict(step))
 
 
 def step_summary(step: ActionStep) -> str:

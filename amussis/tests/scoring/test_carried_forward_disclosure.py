@@ -177,7 +177,7 @@ def test_a_prior_scans_coverage_metadata_is_stripped_on_every_carry_path():
     assert "coverage_impacts" not in carried
 
 def test_scorecard_marks_the_carried_dimension_while_the_headline_counts_it():
-    from amussis.app.commands.scan.reporting.dimensions import (
+    from amussis.app.output.dimensions import (
         scorecard_dimension_entries,
     )
 
@@ -381,7 +381,7 @@ def test_unreadable_prior_count_is_dropped_not_zeroed():
     default) and ``status``'s focus line reports the count as unknown rather
     than "fix 0 items".
     """
-    from amussis.app.commands.scan.reporting.dimensions import (
+    from amussis.app.output.dimensions import (
         scorecard_dimension_entries,
     )
     from amussis.app.commands.status.render import _lowest_focus_context
@@ -444,7 +444,7 @@ def test_unknowable_sample_size_keeps_the_dimension_visible():
     keeps the unreadable value when neither it nor the detector potentials can
     supply a count, and still recovers it when the potentials can.
     """
-    from amussis.app.commands.scan.reporting.dimensions import (
+    from amussis.app.output.dimensions import (
         scorecard_dimension_entries,
     )
     from amussis.app.commands.status.render_dimensions import (
@@ -545,7 +545,7 @@ def test_negative_check_count_recovers_the_real_sample_size():
     scorecard, and the headline read 99.8 instead of 59.9 — corrupt evidence
     discarding evidence that was still readable.
     """
-    from amussis.app.commands.scan.reporting.dimensions import (
+    from amussis.app.output.dimensions import (
         scorecard_dimension_entries,
     )
 
@@ -580,7 +580,7 @@ def test_out_of_domain_prior_score_is_indistinguishable_from_absent():
     ``-5``, ``100.5``, ``"x"`` and ``None`` all become ``0.0`` here, and the
     entry, the breakdown, the headline and the persisted history agree on it.
     """
-    from amussis.app.commands.scan.reporting.dimensions import (
+    from amussis.app.output.dimensions import (
         scorecard_dimension_entries,
     )
     from amussis.app.commands.status.render_dimensions import (
@@ -815,7 +815,7 @@ def test_a_carried_dimension_with_no_sample_size_stays_visible():
     the user saw a headline with no line explaining it and no way to learn a
     prior value existed.
     """
-    from amussis.engine.planning.scorecard_dimensions import _has_scored_data
+    from amussis.engine.scorecard.dimensions import _has_scored_data
 
     for prior in (
         {"score": 40.0, "detectors": {}},

@@ -27,7 +27,7 @@ _EVIDENCE_KEYS = (
 
 
 def _count_findings_for_dimensions(
-    state: dict,
+    state: StateModel,
     dimensions: list[str],
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Count open findings for detectors relevant to the given dimensions.
@@ -43,7 +43,7 @@ def _count_findings_for_dimensions(
     if not relevant:
         return {}, {}
 
-    issues = state.get("work_items")
+    issues: object = state.get("work_items")
     if not isinstance(issues, dict):
         return {}, {}
 
@@ -70,7 +70,7 @@ def build_investigation_batches(
     *,
     repo_root: Path | None = None,
     max_files_per_batch: int | None = None,
-    state: dict | None = None,
+    state: StateModel | None = None,
 ) -> list[dict]:
     """Build one batch per dimension from holistic context."""
     _ensure_holistic_context(holistic_ctx)

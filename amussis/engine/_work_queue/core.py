@@ -22,14 +22,14 @@ def build_work_queue(
     options: QueueBuildOptions | None = None,
 ) -> WorkQueueResult:
     """Build the active canonical work queue for the current invocation."""
-    return _build_work_queue_with_visibility(
+    return build_work_queue_with_visibility(
         state,
         options=options,
         visibility=QueueVisibility.ALL,
     )
 
 
-def _build_work_queue_with_visibility(
+def build_work_queue_with_visibility(
     state: StateModel,
     *,
     options: QueueBuildOptions | None = None,
@@ -60,8 +60,8 @@ __all__ = [
     "QueueContext",
     "QueueVisibility",
     "WorkQueueResult",
-    "_build_work_queue_with_visibility",
     "build_work_queue",
+    "build_work_queue_with_visibility",
     "collapse_clusters",
     "group_queue_items",
 ]

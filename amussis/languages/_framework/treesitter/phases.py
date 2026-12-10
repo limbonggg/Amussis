@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential
 from amussis.languages._framework.base.shared_phases_helpers import (
     _record_detector_coverage,
@@ -37,6 +37,12 @@ if TYPE_CHECKING:
 _PARSE_COVERAGE_DETECTOR = "treesitter_parse"
 
 GRAMMAR_UNAVAILABLE_REASON = "grammar_unavailable"
+
+
+def _phase_file_list(path: Path, lang: LangRuntimeContract) -> list[str]:
+    """Resolve the language's files when a file-finder is configured."""
+    finder = lang.file_finder
+    return finder(path) if finder is not None else []
 
 
 def _record_grammar_unavailable(
@@ -189,7 +195,7 @@ def make_ast_smells_phase(
             detect_unreachable_code,
         )
 
-        groups = _group_files_by_spec(lang.file_finder(path), spec, spec_for_file)
+        groups = _group_files_by_spec(_phase_file_list(path, lang), spec, spec_for_file)
         issues: list[Issue] = []
 
         catch_entries: list[dict] = []
@@ -259,7 +265,7 @@ def make_cohesion_phase(
             detect_responsibility_cohesion,
         )
 
-        groups = _group_files_by_spec(lang.file_finder(path), spec, spec_for_file)
+        groups = _group_files_by_spec(_phase_file_list(path, lang), spec, spec_for_file)
         issues: list[Issue] = []
 
         entries: list[dict] = []
@@ -314,7 +320,7 @@ def make_unused_imports_phase(spec: TreeSitterLangSpec) -> DetectorPhase:
             detect_unused_imports,
         )
 
-        file_list = lang.file_finder(path)
+        file_list = _phase_file_list(path, lang)
         issues: list[Issue] = []
 
         try:

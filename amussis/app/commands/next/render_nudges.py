@@ -9,19 +9,19 @@ from amussis.app.commands.helpers.queue_progress import (
     print_frozen_score_with_queue_context,
     score_display_mode,
 )
-from amussis.app.commands.scan.reporting.subjective import (
+from amussis.app.commands.helpers.subjective import (
     build_subjective_followup,
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import load_config
+from amussis.base.enums import Status
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.output.terminal import log
 from amussis.base.rounding import display_score
 from amussis.base.output.user_message import print_user_message
 from amussis.state_scoring import compute_health_breakdown
-from amussis.state_compat import is_assessment_request
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
-from amussis.engine._work_queue.helpers import is_auto_fix_item
+from amussis.state_ops import is_assessment_request
+from amussis.engine.work_queue import ATTEST_EXAMPLE, is_auto_fix_item
 from amussis.intelligence.integrity import (
     unassessed_subjective_dimensions,
 )
@@ -210,7 +210,7 @@ def _subjective_summary_parts(
     open_review_count = sum(
         1
         for issue in issues_scoped.values()
-        if issue.get("status") == "open" and issue.get("detector") == "review"
+        if issue.get("status") == Status.OPEN and issue.get("detector") == "review"
     )
     if low_dims:
         parts.append(f"{low_dims} dimension{'s' if low_dims != 1 else ''} below target")

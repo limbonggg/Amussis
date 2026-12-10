@@ -5,9 +5,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
-from amussis.base.signal_patterns import DEPRECATION_MARKER_RE, MIGRATION_TODO_RE
+from amussis.languages._framework.base.signal_patterns import (
+    DEPRECATION_MARKER_RE,
+    MIGRATION_TODO_RE,
+)
 from amussis.languages.framework import get_lang
 
 
@@ -31,7 +34,9 @@ def gather_migration_signals_by_name(
         lang_cfg = get_lang(lang_name)
     except (ImportError, ValueError, TypeError, AttributeError) as exc:
         raise ValueError(f"Unsupported language for migration signals: {lang_name}") from exc
-    return gather_migration_signals_by_config(file_contents, lang_cfg, rel_fn=rel_fn)
+    return gather_migration_signals_by_config(
+        file_contents, cast(MigrationLangConfig, lang_cfg), rel_fn=rel_fn
+    )
 
 
 def gather_migration_signals_by_config(

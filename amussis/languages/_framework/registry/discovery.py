@@ -16,6 +16,8 @@ from amussis.base.config.trust import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.fallbacks import log_best_effort_failure
+from amussis.base.registry import reset_registered_detectors
+from amussis.base.registry.reset_hooks import run_reset_hooks
 
 from . import state
 
@@ -342,11 +344,21 @@ def reset_runtime_state() -> None:
     those side effects.  The re-execution is left to the load: a reset imports
     nothing and therefore executes no (possibly user-supplied) plugin.
 
+    Detector, scoring-policy, hook and language registries reset behind this
+    one boundary: the detector and scoring-policy registries return to their
+    import-time snapshots, which predate plugin loading, so the reset drops
+    plugin-registered entries (e.g. ``ktlint_violation``).  A following
+    :func:`load_all` is required to re-register the plugins -- it re-fires the
+    import-time side effects that re-add their detectors and scoring policies.
+
     Names are computed before anything is cleared, so an unreadable language
     directory raises with the registry untouched instead of leaving a
     half-reset state behind.
     """
     module_names = _plugin_module_names(_language_package_dir())
+
+    reset_registered_detectors()
+    run_reset_hooks()
     state.clear()
     _STALE_PLUGIN_MODULES.clear()
     _STALE_PLUGIN_MODULES.update(module_names)
@@ -446,17 +458,26 @@ def _load_user_plugins(
         if not decision.allowed:
             logger.warning("%s", decision.message)
             continue
+        if decision.source is None:
+            failures[f"user:{f.name}"] = RuntimeError(
+                "trust decision carried no approved source bytes"
+            )
+            continue
         logger.info("%s", decision.message)
-        spec = importlib.util.spec_from_file_location(
-            f"amussis_user_plugin_{f.stem}", decision.resolved or f
-        )
-        if spec and spec.loader:
-            try:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _register_module_entrypoint(mod)
-            except _PLUGIN_IMPORT_ERRORS as ex:
-                failures[f"user:{f.name}"] = ex
+        module_name = f"amussis_user_plugin_{f.stem}"
+        spec = importlib.util.spec_from_loader(module_name, loader=None)
+        if spec is None:
+            failures[f"user:{f.name}"] = RuntimeError(
+                f"cannot build an import spec for plugin module {module_name!r}"
+            )
+            continue
+        mod = importlib.util.module_from_spec(spec)
+        mod.__file__ = decision.resolved or str(f)
+        try:
+            exec(compile(decision.source, mod.__file__, "exec"), mod.__dict__)
+            _register_module_entrypoint(mod)
+        except _PLUGIN_IMPORT_ERRORS as ex:
+            failures[f"user:{f.name}"] = ex
 
 
 def user_plugins_present(project_root: Path | None = None) -> bool:

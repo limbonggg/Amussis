@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 import amussis.app.commands.scan.cmd as scan_cmd_mod
@@ -41,13 +43,13 @@ def test_post_scan_narrative_honours_configured_threshold() -> None:
         diff,
         state,
         SimpleNamespace(name="python"),
-        config={"review_max_age_days": 7},
+        config=ConfigView.from_mapping({"review_max_age_days": 7}),
     )
     _warnings, default_narrative = show_post_scan_analysis(
         diff,
         state,
         SimpleNamespace(name="python"),
-        config={"review_max_age_days": 30},
+        config=ConfigView.from_mapping({"review_max_age_days": 30}),
     )
 
     assert "review_stale" in _reminder_types(stale_narrative)
@@ -94,6 +96,7 @@ def test_cmd_scan_forwards_runtime_config_to_the_narrative(
     runtime = SimpleNamespace(
         state=state,
         config={"ignore": [], "review_max_age_days": 7},
+        settings=ConfigView.from_mapping({"ignore": [], "review_max_age_days": 7}),
         lang=SimpleNamespace(name="python"),
         lang_label=" (python)",
         profile="full",
@@ -152,7 +155,7 @@ def test_narrative_threshold_follows_config(configured: int) -> None:
             diff=diff,
             lang="python",
             command="scan",
-            config={"review_max_age_days": configured},
+            config=ConfigView.from_mapping({"review_max_age_days": configured}),
         ),
     )
 

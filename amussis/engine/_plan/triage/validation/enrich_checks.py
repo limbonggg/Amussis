@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import cast
 
+from amussis.base.enums import Status
+from amussis.engine._plan.schema import PlanModel
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
@@ -19,7 +22,7 @@ def strip_line_suffix(path_str: str) -> str:
     return _LINE_SUFFIX_RE.sub("", path_str)
 
 
-def _manual_clusters_with_issues(plan: dict):
+def _manual_clusters_with_issues(plan: PlanModel):
     """Yield manual clusters that still carry issue IDs."""
     for name, cluster in coerce_mapping(plan.get("clusters")).items():
         if cluster.get("auto") or not cluster_issue_ids(cluster):
@@ -66,7 +69,7 @@ def _path_exists_or_alt_exists(repo_root: Path, path_str: str) -> bool:
     return False
 
 
-def underspecified_steps(plan: dict) -> list[tuple[str, int, int]]:
+def underspecified_steps(plan: PlanModel) -> list[tuple[str, int, int]]:
     """Return (cluster_name, bare_count, total_count) for steps missing detail or issue_refs."""
     results: list[tuple[str, int, int]] = []
     for name, cluster in _manual_clusters_with_issues(plan):
@@ -83,7 +86,7 @@ def underspecified_steps(plan: dict) -> list[tuple[str, int, int]]:
     return results
 
 
-def steps_with_bad_paths(plan: dict, repo_root: Path) -> list[tuple[str, int, list[str]]]:
+def steps_with_bad_paths(plan: PlanModel, repo_root: Path) -> list[tuple[str, int, list[str]]]:
     """Return steps referencing file paths that don't exist on disk."""
     results: list[tuple[str, int, list[str]]] = []
     for name, cluster in _manual_clusters_with_issues(plan):
@@ -101,7 +104,7 @@ def steps_with_bad_paths(plan: dict, repo_root: Path) -> list[tuple[str, int, li
     return results
 
 
-def steps_without_effort(plan: dict) -> list[tuple[str, int, int]]:
+def steps_without_effort(plan: PlanModel) -> list[tuple[str, int, int]]:
     """Return (cluster_name, missing_count, total) for steps without effort tags."""
     results: list[tuple[str, int, int]] = []
     for name, cluster in _manual_clusters_with_issues(plan):
@@ -116,7 +119,7 @@ def steps_without_effort(plan: dict) -> list[tuple[str, int, int]]:
     return results
 
 
-def cluster_file_overlaps(plan: dict) -> list[tuple[str, str, list[str]]]:
+def cluster_file_overlaps(plan: PlanModel) -> list[tuple[str, str, list[str]]]:
     """Return pairs of clusters with overlapping file references in step details."""
     cluster_files: dict[str, set[str]] = {}
     for name, cluster in _manual_clusters_with_issues(plan):
@@ -137,7 +140,7 @@ def cluster_file_overlaps(plan: dict) -> list[tuple[str, str, list[str]]]:
 
 
 def clusters_with_directory_scatter(
-    plan: dict,
+    plan: PlanModel,
     *,
     threshold: int = 5,
 ) -> list[tuple[str, int, list[str]]]:
@@ -158,7 +161,7 @@ def clusters_with_directory_scatter(
 
 
 def clusters_with_high_step_ratio(
-    plan: dict,
+    plan: PlanModel,
     *,
     max_ratio: float = 1.0,
 ) -> list[tuple[str, int, int, float]]:
@@ -174,7 +177,7 @@ def clusters_with_high_step_ratio(
     return results
 
 
-def steps_missing_issue_refs(plan: dict) -> list[tuple[str, int, int]]:
+def steps_missing_issue_refs(plan: PlanModel) -> list[tuple[str, int, int]]:
     """Return (cluster_name, missing_count, total) for steps without issue_refs."""
     results: list[tuple[str, int, int]] = []
     for name, cluster in _manual_clusters_with_issues(plan):
@@ -187,7 +190,7 @@ def steps_missing_issue_refs(plan: dict) -> list[tuple[str, int, int]]:
     return results
 
 
-def steps_with_vague_detail(plan: dict, repo_root: Path) -> list[tuple[str, int, str]]:
+def steps_with_vague_detail(plan: PlanModel, repo_root: Path) -> list[tuple[str, int, str]]:
     """Return steps with detail too vague to be executor-ready."""
     del repo_root
     results: list[tuple[str, int, str]] = []
@@ -207,7 +210,7 @@ def steps_referencing_skipped_issues(plan: dict) -> list[tuple[str, int, list[st
     """Return steps whose issue_refs include wontfixed/skipped issues."""
     wontfixed = set()
     for fid, issue in coerce_mapping(plan.get("issues")).items():
-        if isinstance(issue, dict) and issue.get("status") in ("wontfix", "skipped"):
+        if isinstance(issue, dict) and issue.get("status") in (Status.WONTFIX, "skipped"):
             wontfixed.add(fid)
     for fid in coerce_mapping(plan.get("wontfix")):
         wontfixed.add(fid)
@@ -216,7 +219,8 @@ def steps_referencing_skipped_issues(plan: dict) -> list[tuple[str, int, list[st
         return []
 
     results: list[tuple[str, int, list[str]]] = []
-    for name, cluster in _manual_clusters_with_issues(plan):
+    view = cast(PlanModel, plan)
+    for name, cluster in _manual_clusters_with_issues(view):
         for i, step in enumerate(_cluster_steps(cluster)):
             refs = step.get("issue_refs") or []
             stale = [ref for ref in refs if ref in wontfixed]

@@ -24,8 +24,11 @@ def _short_refs(refs: list[str]) -> list[str]:
     return [r.rsplit("::", 1)[-1] for r in refs]
 
 
-def print_step(i: int, step: dict, *, colorize_fn) -> None:
+def print_step(i: int, step: dict | str, *, colorize_fn) -> None:
     """Print a single step with title, effort, detail, and refs."""
+    if isinstance(step, str):
+        print(f"    {i}. [ ] {step}")
+        return
     done = step.get("done", False)
     marker = "[x]" if done else "[ ]"
     title = step.get("title", "")

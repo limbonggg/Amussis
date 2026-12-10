@@ -328,7 +328,6 @@ def _write_lang_layout(
     missing_files: set[str] | None = None,
     missing_dirs: set[str] | None = None,
     missing_dir_inits: set[str] | None = None,
-    include_tests: bool = True,
 ):
     missing_files = missing_files or set()
     missing_dirs = missing_dirs or set()
@@ -346,8 +345,6 @@ def _write_lang_layout(
         d.mkdir(parents=True, exist_ok=True)
         if dirname not in missing_dir_inits:
             (d / "__init__.py").write_text("\n")
-        if dirname == "tests" and include_tests:
-            (d / "test_smoke.py").write_text("def test_smoke():\n    assert True\n")
 
 
 def test_validate_lang_structure_missing_file(tmp_path):
@@ -374,17 +371,6 @@ def test_validate_lang_structure_missing_dir_init(tmp_path):
     _write_lang_layout(lang_dir, missing_dir_inits={"fixers"})
 
     with pytest.raises(ValueError, match=r"missing fixers/__init__\.py"):
-        lang_mod.validate_lang_structure(lang_dir, "dummy")
-
-
-def test_validate_lang_structure_missing_tests_file(tmp_path):
-    lang_dir = tmp_path / "dummy_lang"
-    lang_dir.mkdir()
-    _write_lang_layout(lang_dir, include_tests=False)
-
-    with pytest.raises(
-        ValueError, match=r"tests directory must contain at least one test_\*\.py file"
-    ):
         lang_mod.validate_lang_structure(lang_dir, "dummy")
 
 

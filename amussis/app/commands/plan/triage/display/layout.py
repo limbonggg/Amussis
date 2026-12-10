@@ -21,6 +21,7 @@ from amussis.engine.plan_triage import (
     TRIAGE_CMD_ORGANIZE,
     TRIAGE_CMD_REFLECT,
     TRIAGE_CMD_STRATEGIZE,
+    TriageInput,
     TriageSnapshot,
 )
 
@@ -51,7 +52,7 @@ def _print_stage_paths(
 
 
 def print_dashboard_header(
-    si: object,
+    si: TriageInput,
     stages: dict,
     meta: dict,
     plan: dict,
@@ -59,7 +60,7 @@ def print_dashboard_header(
     snapshot: TriageSnapshot | None = None,
 ) -> None:
     """Print the header section: title, open issues count, stage progress, overall status."""
-    review_issues = getattr(si, "review_issues", getattr(si, "open_issues", {}))
+    review_issues = si.review_issues
     print(colorize("  Cluster triage", "bold"))
     print(colorize("  " + "─" * 60, "dim"))
     print(f"  Open review issues: {len(review_issues)}")
@@ -100,7 +101,7 @@ def print_dashboard_header(
         )
 
 
-def _print_completed_guidance(si: object) -> None:
+def _print_completed_guidance(si: TriageInput) -> None:
     """Triage completed, no new issues — point to execution."""
     print(colorize("  Triage complete. Executing current plan.", "green"))
     print(colorize("    amussis next", "dim"))
@@ -108,7 +109,7 @@ def _print_completed_guidance(si: object) -> None:
         print(colorize(f"  {len(si.resolved_since_last)} issue(s) resolved since last triage.", "dim"))
 
 
-def _print_retriage_guidance(si: object, meta: dict) -> None:
+def _print_retriage_guidance(si: TriageInput, meta: dict) -> None:
     """Triage completed but new issues arrived — offer re-triage paths."""
     has_only_additions = bool(si.new_since_last) and not si.resolved_since_last
     if has_only_additions and meta.get("strategy_summary"):
@@ -210,7 +211,7 @@ def _print_in_progress_guidance(
 def print_action_guidance(
     stages: dict,
     meta: dict,
-    si: object,
+    si: TriageInput,
     plan: dict,
     *,
     snapshot: TriageSnapshot,

@@ -21,7 +21,7 @@ from amussis.engine.plan_ops import (
     append_log_entry,
     remove_from_cluster,
 )
-from amussis.app.commands.plan.shared.patterns import resolve_ids_from_patterns
+from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.exception_sets import EXIT_USAGE, CommandError
 from amussis.base.output.terminal import colorize
 
@@ -73,8 +73,8 @@ def _pattern_suggestions(all_ids: list[str], pattern: str) -> tuple[list[str], s
 
     if _HEX8_RE.match(last_seg):
         suffix = last_seg
-        suggestions = [fid for fid in all_ids if fid.endswith(f"::{suffix}") or fid == suffix]
-        return suggestions, f"match by hash suffix alone: {suffix}"
+        hash_suggestions = [fid for fid in all_ids if fid.endswith(f"::{suffix}") or fid == suffix]
+        return hash_suggestions, f"match by hash suffix alone: {suffix}"
 
     slug = segments[-2] if len(segments) >= 2 else ""
     suggestions: list[str] = []
@@ -262,7 +262,7 @@ def cmd_cluster_dispatch(args: argparse.Namespace) -> None:
         "export": _cmd_cluster_export,
         "import": _cmd_cluster_import,
     }
-    handler = dispatch.get(cluster_action)
+    handler = dispatch.get(cluster_action) if isinstance(cluster_action, str) else None
     if handler is None:
         _cmd_cluster_list(args)
         return

@@ -25,12 +25,12 @@ from amussis.base.rounding import display_delta, display_score
 from amussis.base.discovery.paths import get_project_root
 from amussis.state_scoring import DISPLAY_NAMES
 from amussis.state_io import StateModel
-from amussis.engine._work_queue.core import ATTEST_EXAMPLE
+from amussis.engine.work_queue import ATTEST_EXAMPLE
 from amussis.engine.plan_state import load_plan
-from amussis.engine.planning import scorecard_projection as scorecard_projection_mod
+from amussis.engine.scorecard import projection as scorecard_projection_mod
 from amussis.intelligence.narrative.served_queue import subjective_review_head
 
-from . import presentation as presentation_mod
+from amussis.app.output import presentation as presentation_mod
 from .text import build_workflow_guide
 
 logger = logging.getLogger(__name__)
@@ -365,11 +365,9 @@ def _load_living_plan_snapshot() -> tuple[
         "active_cluster": None,
     }
     try:
-        loaded_plan = load_plan()
+        loaded_plan = coerce_mapping(load_plan())
     except PLAN_LOAD_EXCEPTIONS:
         return fallback, False, None
-    if not isinstance(loaded_plan, dict):
-        loaded_plan = {}
     loaded_plan.setdefault("queue_order", [])
     loaded_plan.setdefault("clusters", {})
     loaded_plan.setdefault("skipped", {})

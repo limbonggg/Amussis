@@ -1,7 +1,7 @@
-"""Contract tests for ``render_plan_item`` (declared ``-> list[str]``).
+"""Contract tests for ``format_plan_item`` (declared ``-> list[str]``).
 
 Batch F, finding F1/M2: the function is annotated ``-> list[str]`` and all three
-call sites in the same module do ``lines.extend(render_plan_item(...))``, yet a
+call sites in the same module do ``lines.extend(format_plan_item(...))``, yet a
 ``return None`` mutation left the whole suite green. Nothing reached the
 function, so nothing could notice the contract breaking.
 
@@ -14,7 +14,7 @@ from __future__ import annotations
 from amussis.engine.planning import render_sections
 
 
-def test_render_plan_item_returns_list_of_strings() -> None:
+def test_format_plan_item_returns_list_of_strings() -> None:
     item = {
         "id": "naming::src/a.py::1",
         "confidence": "high",
@@ -29,9 +29,9 @@ def test_render_plan_item_returns_list_of_strings() -> None:
         }
     }
 
-    lines = render_sections.render_plan_item(item, plan)
+    lines = render_sections.format_plan_item(item, plan)
 
-    assert isinstance(lines, list), "render_plan_item is declared -> list[str]"
+    assert isinstance(lines, list), "format_plan_item is declared -> list[str]"
     assert lines, "a plan item must render at least its headline line"
     assert all(isinstance(line, str) for line in lines)
     assert lines[0] == "- [ ] [high] Untangle the import graph"
@@ -40,14 +40,14 @@ def test_render_plan_item_returns_list_of_strings() -> None:
     assert "      Note: Deferred from Q1" in lines
 
 
-def test_render_plan_item_without_annotations_is_exact() -> None:
+def test_format_plan_item_without_annotations_is_exact() -> None:
     """Defaults and optional lines: no description, no note, medium confidence."""
-    lines = render_sections.render_plan_item({"id": "naming::src/b.py::2"}, {})
+    lines = render_sections.format_plan_item({"id": "naming::src/b.py::2"}, {})
 
     assert lines == ["- [ ] [medium] ", "      `naming::src/b.py::2`"]
 
 
-def test_render_plan_item_feeds_the_caller_that_extends_with_it() -> None:
+def test_format_plan_item_feeds_the_caller_that_extends_with_it() -> None:
     """The three ``lines.extend(...)`` call sites are the reason for the contract.
 
     Rendering a real queue section exercises that path: a ``None`` return here

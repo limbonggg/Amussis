@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.engine.planning import scan as plan_scan_mod
+from amussis.engine import scan as plan_scan_mod
 from amussis.languages._framework.frameworks.detection import (
     detect_ecosystem_frameworks,
 )
@@ -37,7 +37,7 @@ from amussis.languages._framework.node.frameworks.nextjs.scanners import (
 )
 from amussis.languages.framework import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
-from amussis.state_compat import MergeScanOptions, merge_scan
+from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_io import empty_state
 from amussis.state_score_snapshot import measured_score_snapshot
 

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from typing import Any
+from amussis.intelligence.narrative.action_models import ActionItem
+from amussis.intelligence.narrative.types import FixerLeverage, LaneInfo
 
 
 def compute_fixer_leverage(
     by_detector: dict[str, int],
-    actions: list[dict[str, Any]],
+    actions: list[ActionItem],
     phase: str,
     _lang: str | None,
-) -> dict[str, float | int | str]:
+) -> FixerLeverage:
     """Estimate how much value automated fixers would deliver."""
     auto_fixable = sum(
         action.get("count", 0) for action in actions if action.get("type") == "auto_fix"
@@ -46,8 +48,8 @@ def compute_fixer_leverage(
 
 
 def compute_strategy_hint(
-    fixer_leverage: dict[str, Any],
-    lanes: dict[str, dict[str, Any]],
+    fixer_leverage: FixerLeverage,
+    lanes: dict[str, LaneInfo],
     can_parallelize: bool,
     phase: str,
 ) -> str:

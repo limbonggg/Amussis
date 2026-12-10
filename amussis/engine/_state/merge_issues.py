@@ -10,6 +10,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.discovery.file_paths import _normalize_exclusion
+from amussis.base.enums import Status
 from amussis.engine._state.filtering import (
     IgnoreSet,
     issue_suppression_fingerprint,
@@ -18,13 +19,13 @@ from amussis.engine._state.filtering import (
 import amussis.engine._state.filtering as _state_filtering
 from amussis.engine._state.issue_semantics import (
     is_assessment_request,
-    is_import_only_issue,
+    is_import_only_work_item,
 )
 from amussis.engine.contracts.zones import should_skip_issue
 
 _SCAN_CORROBORATED_KIND = "scan_corroborated"
 _SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"
-_ATTESTED_STATUSES = ("fixed", "false_positive")
+_ATTESTED_STATUSES = (Status.FIXED, Status.FALSE_POSITIVE)
 _LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
 
 class _ExclusionSet:
@@ -96,7 +97,7 @@ def find_suspect_detectors(
 
     previous_open_by_detector: dict[str, int] = {}
     for issue in existing.values():
-        if issue["status"] != "open":
+        if issue["status"] != Status.OPEN:
             continue
         detector = coerce_text(issue.get("detector")) or "unknown"
         previous_open_by_detector[detector] = (
@@ -106,7 +107,7 @@ def find_suspect_detectors(
     suspect: set[str] = {
         coerce_text(issue.get("detector")) or "unknown"
         for issue in existing.values()
-        if isinstance(issue, dict) and is_import_only_issue(issue)
+        if isinstance(issue, dict) and is_import_only_work_item(issue)
     }
 
     if ran_detectors is not None:
@@ -217,7 +218,7 @@ def apply_semantic_corrections(
         previous = existing.get(issue_id)
         if not isinstance(previous, dict) or issue_id in current_ids:
             continue
-        if previous.get("status") != "open" or previous.get("suppressed"):
+        if previous.get("status") != Status.OPEN or previous.get("suppressed"):
             continue
         detector = str(correction.get("detector", ""))
         correction_kind = str(correction.get("kind", "")).strip()
@@ -249,7 +250,7 @@ def apply_semantic_corrections(
             continue
 
         previous.update(
-            status="false_positive",
+            status=Status.FALSE_POSITIVE,
             resolved_at=now,
             note=f"Detector semantic correction ({rule}): {evidence}",
             resolution_kind=None,
@@ -288,7 +289,7 @@ def _backfill_resolution_kinds(existing: dict) -> None:
       because they were never checked.
     """
     for previous in existing.values():
-        if previous.get("status") == "auto_resolved":
+        if previous.get("status") == Status.AUTO_RESOLVED:
             _backfill_auto_resolution_kind(previous)
             continue
         _repair_legacy_out_of_scope_stamp(previous)
@@ -340,7 +341,7 @@ def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> N
     record); a scan-time exclude stamps ``scan_excluded`` so a later
     attestation can still promote it (see ``_attest_stranded_scan_exclusions``).
     """
-    previous["status"] = "auto_resolved"
+    previous["status"] = Status.AUTO_RESOLVED
     previous["resolved_at"] = now
     previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
     previous["note"] = _exclusion_resolution_note(attested)
@@ -361,7 +362,7 @@ def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[st
     attested_matcher = _ExclusionSet(attested_excludes)
     promoted = 0
     for previous in existing.values():
-        if previous.get("status") != "auto_resolved":
+        if previous.get("status") != Status.AUTO_RESOLVED:
             continue
         if previous.get("resolution_kind") != "scan_excluded":
             continue
@@ -430,6 +431,7 @@ def verify_disappeared(
     def file_still_exists(rel_file: str) -> bool:
         cached = existence_cache.get(rel_file)
         if cached is None:
+            assert project_root is not None
             cached = os.path.exists(os.path.join(project_root, rel_file))
             existence_cache[rel_file] = cached
         return cached
@@ -440,10 +442,10 @@ def verify_disappeared(
             continue
         previous_status = previous.get("status")
         if issue_id in current_ids or previous_status not in (
-            "open",
-            "wontfix",
-            "fixed",
-            "false_positive",
+            Status.OPEN,
+            Status.WONTFIX,
+            Status.FIXED,
+            Status.FALSE_POSITIVE,
         ):
             continue
 
@@ -467,7 +469,7 @@ def verify_disappeared(
         # import door, and a scan-time exclusion must not auto-resolve
         # user-held review work. They fall through to the deletion probe (a
         # scan merge still resolves a gone file) and the suspect guard.
-        open_mechanical = previous_status == "open" and not is_import_only_issue(previous)
+        open_mechanical = previous_status == Status.OPEN and not is_import_only_work_item(previous)
         excluded = exclusions.matches(previous_file) if open_mechanical else None
         if open_mechanical and excluded:
             attested = attested_exclusions.matches(previous_file)
@@ -499,9 +501,9 @@ def verify_disappeared(
         # scan merge probes every origin: a file that no longer exists cannot
         # yield its finding again for any detector.
         if (
-            previous_status == "open"
+            previous_status == Status.OPEN
             and project_root
-            and not (import_merge and is_import_only_issue(previous))
+            and not (import_merge and is_import_only_work_item(previous))
         ):
             early_file_path = previous_file
             if (
@@ -509,7 +511,7 @@ def verify_disappeared(
                 and early_file_path != "."
                 and not file_still_exists(early_file_path)
             ):
-                previous["status"] = "auto_resolved"
+                previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "file_deleted"
                 previous["note"] = "Auto-resolved: source file no longer exists"
@@ -520,7 +522,7 @@ def verify_disappeared(
         if detector_key in suspect_detectors:
             continue
 
-        if previous_status != "open" and (
+        if previous_status != Status.OPEN and (
             confirmed_detectors is None
             or detector_key not in confirmed_detectors
         ):
@@ -532,7 +534,7 @@ def verify_disappeared(
                 not previous_file.startswith(prefix)
                 and previous_file != scan_path
             ):
-                if previous_status != "open":
+                if previous_status != Status.OPEN:
                     scope_note = f"Still absent in current scan scope ({scan_path})"
                     if _mark_out_of_scope_absence(
                         previous,
@@ -551,18 +553,18 @@ def verify_disappeared(
         if excluded is None:
             excluded = exclusions.matches(previous_file)
         if excluded:
-            if previous_status == "open":
+            if previous_status == Status.OPEN:
                 attested = attested_exclusions.matches(previous_file)
                 _stamp_excluded_resolution(previous, attested=attested, now=now)
                 resolved_detectors.add(detector_key)
                 resolved += 1
             continue
 
-        if previous_status == "open":
+        if previous_status == Status.OPEN:
             file_path = previous_file
             detector = detector_text
             if zone_map and file_path and should_skip_issue(zone_map, file_path, detector):
-                previous["status"] = "auto_resolved"
+                previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "zone_policy"
                 previous["note"] = f"Auto-resolved: zone policy now skips {detector} for this file"
@@ -570,7 +572,7 @@ def verify_disappeared(
                 resolved += 1
                 continue
             if detector and confirmed_detectors is not None and detector in confirmed_detectors:
-                previous["status"] = "auto_resolved"
+                previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = None
                 previous["note"] = "Auto-resolved: absent from latest detector output"
@@ -581,7 +583,7 @@ def verify_disappeared(
 
         verification_note = (
             "Still absent from scan after manual wontfix"
-            if previous_status == "wontfix"
+            if previous_status == Status.WONTFIX
             else "Still absent from scan after manual resolution"
         )
         if _mark_scan_verified(
@@ -751,7 +753,7 @@ def upsert_issues(
 
         attestation = previous.get("resolution_attestation")
         if (
-            previous["status"] == "wontfix"
+            previous["status"] == Status.WONTFIX
             and isinstance(attestation, dict)
             and attestation.get("scan_verified")
         ):
@@ -769,15 +771,15 @@ def upsert_issues(
         previous["suppressed_at"] = None
         previous["suppression_pattern"] = None
 
-        if previous["status"] == "wontfix":
+        if previous["status"] == Status.WONTFIX:
             attestation = previous.get("resolution_attestation")
             if isinstance(attestation, dict):
                 attestation["scan_verified"] = False
 
-        if previous["status"] in ("fixed", "auto_resolved", "false_positive"):
+        if previous["status"] in (Status.FIXED, Status.AUTO_RESOLVED, Status.FALSE_POSITIVE):
             if (
                 is_assessment_request(previous)
-                and previous["status"] in {"fixed", "auto_resolved"}
+                and previous["status"] in {Status.FIXED, Status.AUTO_RESOLVED}
                 and (coerce_mapping(previous.get("resolution_attestation"))).get("kind") == "agent_import"
             ):
                 continue
@@ -787,7 +789,7 @@ def upsert_issues(
             # primary, an ignore suppresses it), so the decision is
             # deferred to the post-batch pass below instead of being read
             # mid-pass; rows without a merge link keep the inline reopen.
-            if previous["status"] == "auto_resolved":
+            if previous["status"] == Status.AUTO_RESOLVED:
                 primary_id = _merged_duplicate_primary_id(previous, legacy_primary_by_duplicate)
                 if primary_id and primary_id != issue_id:
                     deferred_merges.append((issue_id, detector))
@@ -796,7 +798,7 @@ def upsert_issues(
             previous["reopen_count"] = previous.get("reopen_count", 0) + 1
             previous.pop("resolution_attestation", None)
             previous.update(
-                status="open",
+                status=Status.OPEN,
                 resolved_at=None,
                 resolution_kind=None,
                 note=(
@@ -806,7 +808,7 @@ def upsert_issues(
             )
             reopened_count += 1
             if (
-                previous_status != "false_positive"
+                previous_status != Status.FALSE_POSITIVE
                 or issue_id not in canonical_false_positive_ids
             ):
                 changed_detectors.add(detector)
@@ -886,18 +888,18 @@ def _suppression_metadata_from_state(
     for key, issue in existing.items():
         if not isinstance(issue, Mapping) or not issue.get("suppressed"):
             continue
-        pattern = issue.get("suppression_pattern")
-        if not pattern or "*" in str(pattern) or "::" not in str(pattern):
+        suppression_pattern = issue.get("suppression_pattern")
+        if not suppression_pattern or "*" in str(suppression_pattern) or "::" not in str(suppression_pattern):
             continue
-        entry = metadata.setdefault(str(pattern), {})
+        entry = metadata.setdefault(str(suppression_pattern), {})
         recorded = entry.setdefault("fingerprints", [])
         if not isinstance(recorded, list):
             recorded = []
             entry["fingerprints"] = recorded
-        known = seen.get(str(pattern))
+        known = seen.get(str(suppression_pattern))
         if known is None:
             known = {str(value) for value in recorded if value}
-            seen[str(pattern)] = known
+            seen[str(suppression_pattern)] = known
         fingerprint = issue_suppression_fingerprint(issue)
         fingerprint_id = str(issue.get("id") or key)
         fingerprints[fingerprint_id] = fingerprint

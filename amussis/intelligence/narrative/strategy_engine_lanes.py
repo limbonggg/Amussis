@@ -6,20 +6,23 @@ from collections.abc import Iterable
 from typing import Any
 
 from amussis.intelligence.narrative._constants import _DETECTOR_CASCADE
+from amussis.intelligence.narrative.action_models import ActionItem
+from amussis.intelligence.narrative.types import LaneInfo
 
 
-def _cleanup_lane_actions(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _cleanup_lane_actions(actions: list[ActionItem]) -> list[ActionItem]:
     cascade_rank = {detector: idx for idx, detector in enumerate(_DETECTOR_CASCADE)}
 
-    def sort_key(action: dict[str, Any]) -> tuple[int, float]:
-        detector = action.get("detector", "")
-        return (cascade_rank.get(detector, 99), -action.get("impact", 0))
+    def sort_key(action: ActionItem) -> tuple[int, float]:
+        detector = action.get("detector")
+        rank = cascade_rank.get(detector, 99) if detector else 99
+        return (rank, -action.get("impact", 0))
 
     return sorted(actions, key=sort_key)
 
 
 def _files_for_actions(
-    actions: Iterable[dict[str, Any]], files_by_detector: dict[str, set[str]]
+    actions: Iterable[ActionItem], files_by_detector: dict[str, set[str]]
 ) -> set[str]:
     files: set[str] = set()
     for action in actions:
@@ -29,9 +32,16 @@ def _files_for_actions(
     return files
 
 
+def _files_for_detector(
+    action: ActionItem, files_by_detector: dict[str, set[str]]
+) -> set[str]:
+    detector = action.get("detector")
+    return files_by_detector.get(detector, set()) if detector else set()
+
+
 def _group_by_file_overlap(
-    action_files: list[tuple[dict[str, Any], set[str]]],
-) -> list[list[tuple[dict[str, Any], set[str]]]]:
+    action_files: list[tuple[ActionItem, set[str]]],
+) -> list[list[tuple[ActionItem, set[str]]]]:
     """Group actions whose file sets overlap using union-find."""
     item_count = len(action_files)
     if item_count == 0:
@@ -66,13 +76,13 @@ def _group_by_file_overlap(
 
 
 def _refactor_lanes(
-    refactor_actions: list[dict[str, Any]],
+    refactor_actions: list[ActionItem],
     files_by_detector: dict[str, set[str]],
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, LaneInfo]:
     """Split refactor work into independent lanes by file overlap."""
-    lanes: dict[str, dict] = {}
+    lanes: dict[str, LaneInfo] = {}
     action_files = [
-        (action, files_by_detector.get(action.get("detector"), set()))
+        (action, _files_for_detector(action, files_by_detector))
         for action in refactor_actions
     ]
 
@@ -121,11 +131,11 @@ def _refactor_lanes(
 
 
 def compute_lanes(
-    actions: list[dict[str, Any]],
+    actions: list[ActionItem],
     files_by_detector: dict[str, set[str]],
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, LaneInfo]:
     """Partition actions into parallelizable work lanes."""
-    lanes: dict[str, dict] = {}
+    lanes: dict[str, LaneInfo] = {}
 
     cleanup_actions = _cleanup_lane_actions(
         [action for action in actions if action.get("type") == "auto_fix"]
@@ -192,7 +202,7 @@ def compute_lanes(
     return lanes
 
 
-def significant_lane(lane_name: str, lane: dict[str, Any]) -> bool:
+def significant_lane(lane_name: str, lane: LaneInfo) -> bool:
     """Return True when lane contributes to real parallelization opportunities."""
     if lane_name == "debt_review" or lane.get("run_first"):
         return False

@@ -16,7 +16,7 @@ import amussis.app.commands.plan.cluster.ops_reorder as cluster_reorder_mod
 import amussis.app.commands.plan.cluster.steps as cluster_steps_mod
 import amussis.app.commands.plan.cluster.update as cluster_update_mod
 import amussis.app.commands.plan.cluster.update_flow as cluster_update_flow_mod
-import amussis.app.commands.plan.override.misc as override_misc_mod
+import amussis.app.commands.plan.override.plan_verbs as override_misc_mod
 from amussis.base.exception_sets import CommandError, EXIT_USAGE, UsageError
 
 

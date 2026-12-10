@@ -7,7 +7,7 @@ from pathlib import Path
 from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.file_paths import count_lines
 from amussis.base.discovery.paths import get_project_root
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.state_io import Issue
 
 

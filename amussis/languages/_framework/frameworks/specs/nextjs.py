@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.languages._framework.base.types import LangRuntimeContract
 from amussis.languages._framework.node.frameworks.nextjs.info import (
     NextjsFrameworkInfo,

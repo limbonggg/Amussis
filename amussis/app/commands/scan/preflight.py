@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 
 from amussis import state as state_mod
@@ -15,19 +16,21 @@ from amussis.app.commands.helpers.queue_progress import (
 from amussis.app.commands.helpers.state import state_path
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.exception_sets import ScanQueueBlockedError, UsageError
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import WORKFLOW_RUN_SCAN_ID
 from amussis.engine.plan_ops import current_lifecycle_phase
 from amussis.engine.plan_ops import live_planned_queue_empty
-from amussis.state_compat import (
+from amussis.state_ops import (
     append_progression_event,
     build_scan_preflight_event,
 )
-from amussis.engine._work_queue.context import resolve_plan_load_status
-from amussis.engine._work_queue.context import queue_context
-from amussis.engine._work_queue.core import QueueBuildOptions
-from amussis.engine.planning.queue_policy import build_execution_queue
+from amussis.engine.work_queue import (
+    QueueBuildOptions,
+    build_execution_queue,
+    queue_context,
+    resolve_plan_load_status,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -62,7 +65,7 @@ def _log_preflight(plan: dict | None, result: str, reason: str, queue_count: int
         _logger.warning("Failed to append scan_preflight progression event", exc_info=True)
 
 
-def scan_queue_preflight(args: object) -> None:
+def scan_queue_preflight(args: argparse.Namespace) -> None:
     """Warn and gate scan when queue has unfinished items."""
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
@@ -105,7 +108,9 @@ def scan_queue_preflight(args: object) -> None:
 
     try:
         state = state_mod.load_state(state_path(args))
-        ctx = queue_context(state, config=load_config(), plan=plan)
+        ctx = queue_context(
+            state, config=ConfigView.from_mapping(load_config()), plan=plan
+        )
         breakdown = plan_aware_queue_breakdown(state, plan, context=ctx)
         plan_start_strict = get_plan_start_strict(plan)
         mode = score_display_mode(breakdown, plan_start_strict)

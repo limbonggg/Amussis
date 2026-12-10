@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from typing import cast
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
+from amussis.base.enums import Status
+from amussis.base.exception_sets import UsageError
 from amussis.base.output.issues import issue_weight
 from amussis.base.output.terminal import colorize
 from amussis.state_io import mutate_state
@@ -28,7 +31,10 @@ def _apply_merge_groups(
     for group in merge_groups:
         ranked = sorted(
             group,
-            key=lambda issue: (issue_weight(issue)[0], issue.get("id", "")),
+            key=lambda issue: (
+                issue_weight(cast(dict, issue))[0],
+                issue.get("id", ""),
+            ),
             reverse=True,
         )
         primary = ranked[0]
@@ -38,7 +44,7 @@ def _apply_merge_groups(
             continue
         for duplicate in duplicates:
             merge_decision.merge_issue_details(primary, duplicate)
-            duplicate["status"] = "auto_resolved"
+            duplicate["status"] = Status.AUTO_RESOLVED
             duplicate["resolved_at"] = timestamp
             duplicate["note"] = f"merged into {primary.get('id', '')}"
             duplicate["resolution_attestation"] = {
@@ -85,8 +91,8 @@ def _merge_in_place(
     """
     open_holistic = merge_decision.open_holistic_review_issues(
         [
-            issue
-            for issue in list_open_review_issues(state)
+            cast(ReviewIssueStatePayload, issue)
+            for issue in list_open_review_issues(cast(dict, state))
             if isinstance(issue, dict)
         ]
     )
@@ -98,15 +104,28 @@ def _merge_in_place(
     )
     return merge_groups, merged_pairs, state
 
+def similarity_threshold(args: argparse.Namespace) -> float:
+    """Parse and validate the ``--similarity`` CLI threshold."""
+    try:
+        similarity = float(getattr(args, "similarity", 0.8))
+    except (TypeError, ValueError):
+        similarity = 0.8
+    if not 0.0 <= similarity <= 1.0:
+        raise UsageError(f"--similarity must be between 0 and 1, got: {similarity}")
+    return similarity
+
+
 def do_merge(args: argparse.Namespace) -> None:
     """Merge conceptually duplicate open review issues."""
-    similarity = merge_decision.similarity_threshold(args)
+    similarity = similarity_threshold(args)
     runtime = command_runtime(args)
     state = runtime.state
     state_file = runtime.state_path
     narrative = compute_narrative(state, context=NarrativeContext(command="review"))
     items: list[ReviewIssueStatePayload] = [
-        issue for issue in list_open_review_issues(state) if isinstance(issue, dict)
+        cast(ReviewIssueStatePayload, issue)
+        for issue in list_open_review_issues(cast(dict, state))
+        if isinstance(issue, dict)
     ]
 
     if not items:

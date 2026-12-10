@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from pathlib import Path
 from typing import NamedTuple
 
 from amussis.languages._framework.base.types import FixResult
@@ -95,7 +96,7 @@ def _apply_inline_removals(
 
 
 def fix_unused_vars(
-    entries: list[dict], *, dry_run: bool = False
+    entries: list[dict], *, dry_run: bool = False, path: Path | None = None
 ) -> FixResult:
     """Remove unused names from destructuring patterns.
 

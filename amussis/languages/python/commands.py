@@ -95,7 +95,7 @@ cmd_orphaned = make_cmd_orphaned(
 
 
 def cmd_unused(args: argparse.Namespace) -> None:
-    entries, _, reason = unused_detector_mod.detect_unused_checked(
+    entries, _, reason = unused_detector_mod.detect_unused_result(
         Path(args.path), getattr(args, "category", None) or "all"
     )
     if reason is not None:

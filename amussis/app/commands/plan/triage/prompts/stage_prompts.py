@@ -21,11 +21,11 @@ from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_block
 from amussis.base.prompt_text import (
     fence_lines,
-    render_untrusted_data_notice,
+    format_untrusted_data_notice,
     single_line,
 )
 from amussis.engine.plan_triage import collect_strategist_input
-from amussis.state_compat import load_progression
+from amussis.state_ops import load_progression
 from amussis.engine.plan_triage import (
     TriageInput,
     build_triage_prompt,
@@ -41,7 +41,7 @@ from .stage_prompts_instruction_blocks import _STAGE_INSTRUCTIONS
 from .stage_prompts_instruction_shared import (
     _STAGES,
     PromptMode,
-    render_cli_reference,
+    format_cli_reference,
     triage_prompt_preamble,
 )
 from .stage_prompts_observe import (
@@ -60,13 +60,13 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 def _required_issue_tokens(triage_input: TriageInput) -> list[str]:
     """Return the exact ledger token required for each open review issue."""
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     return required_reflect_issue_tokens(set(review_issues))
 
 
 def _compact_issue_summary(triage_input: TriageInput) -> str:
     """Return a compact issue summary for later triage stages."""
-    review_issues = getattr(triage_input, "review_issues", getattr(triage_input, "open_issues", {}))
+    review_issues = triage_input.review_issues
     by_dim: Counter[str] = Counter()
     for issue in review_issues.values():
         detail = coerce_mapping(issue.get("detail")) if isinstance(issue.get("detail"), dict) else {}
@@ -531,7 +531,7 @@ def build_stage_prompt(
         validation = _validation_requirements(stage)
         return f"{prompt}\n\n{validation}" if validation else prompt
 
-    parts: list[str] = [render_untrusted_data_notice()]
+    parts: list[str] = [format_untrusted_data_notice()]
 
     parts.append(
         triage_prompt_preamble(mode).format(
@@ -574,7 +574,7 @@ def build_stage_prompt(
         parts.append(instruction_fn(mode))
 
     if mode == "self_record":
-        parts.append(render_cli_reference(cli_command))
+        parts.append(format_cli_reference(cli_command))
 
     parts.append(_validation_requirements(stage))
 
@@ -589,6 +589,7 @@ def cmd_stage_prompt(
     """Print a raw agent prompt or a terminal-safe human preview."""
     preview = getattr(args, "stage_prompt_preview", None) is not None
     stage = getattr(args, "stage_prompt_preview" if preview else "stage_prompt", None)
+    assert isinstance(stage, str)
     resolved_services = services or default_triage_services()
     plan = resolved_services.load_plan()
     runtime = resolved_services.command_runtime(args)

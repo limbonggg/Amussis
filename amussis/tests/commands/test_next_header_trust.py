@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 
 import amussis.app.commands.next.queue_flow as queue_flow_mod
+from amussis.base.config import ConfigView
 from amussis.engine._plan.schema import empty_plan
 
 
@@ -67,7 +68,7 @@ def _run(plan: dict, state: dict, **overrides) -> list[dict]:
     queue_flow_mod.build_and_render_execution_queue(
         _args(**overrides),
         state,
-        {},
+        ConfigView.from_mapping({}),
         deps=queue_flow_mod.QueueRenderDeps(
             load_plan_fn=lambda: plan,
             write_query_fn=lambda payload: written.append(payload),

@@ -12,7 +12,7 @@ from amussis.app.commands.helpers.state import ScanRequiredError, state_path
 from amussis.base.config.zone_scope import canonical_project_key
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import colorize
-from amussis.engine.contracts.zones import FileZoneMap
+from amussis.engine.contracts.zones import FileZoneMap, Zone
 
 from .common import (
     _global_zone_value,
@@ -34,7 +34,7 @@ def zone_show(args: argparse.Namespace):
         raise ScanRequiredError("No language detected — run a scan first.")
 
     path = Path(args.path)
-    config = command_runtime(args).config
+    config = command_runtime(args).settings
     effective = _zone_overrides(config)
     overrides = effective
     view = _operator_zone_view()
@@ -116,11 +116,11 @@ def zone_show(args: argparse.Namespace):
     print(colorize(f"\nZone classifications ({total} files)\n", "bold"))
     print(colorize(f"  Project: {canonical_project_key()}", "dim"))
 
-    for zone_val in ["production", "test", "config", "generated", "script", "vendor"]:
-        zone_files = by_zone.get(zone_val, [])
+    for zone in Zone:
+        zone_files = by_zone.get(zone.value, [])
         if not zone_files:
             continue
-        print(colorize(f"  {zone_val} ({len(zone_files)} files)", "bold"))
+        print(colorize(f"  {zone.value} ({len(zone_files)} files)", "bold"))
         for f in zone_files:
             rp = rel_to_project(f)
             if rp in overrides and rp in view.project:

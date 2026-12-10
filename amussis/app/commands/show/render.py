@@ -13,9 +13,7 @@ from amussis.app.commands.helpers.rendering import (
     print_ranked_actions,
 )
 from amussis.app.commands.helpers.subjective import print_subjective_followup
-from amussis.app.commands.scan.reporting import (
-    dimensions as reporting_dimensions_mod,
-)
+from amussis.app.output import dimensions as reporting_dimensions_mod
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import read_contained_code_snippet
@@ -23,6 +21,7 @@ from amussis.base.enums import canonical_issue_status
 from amussis.base.exception_sets import CommandError
 from amussis.base.output.terminal import colorize, safe_block, safe_display
 from amussis.engine.planning import CONFIDENCE_ORDER
+from amussis.engine.contracts.zones import Zone
 
 from .formatting import format_detail
 
@@ -73,10 +72,10 @@ def _print_single_issue(issue: dict, *, show_code: bool) -> None:
         "deferred": "⏸",
         "triaged_out": "△",
     }.get(normalized_status, "?")
-    zone = issue.get("zone", "production")
+    zone = issue.get("zone", Zone.PRODUCTION.value)
     zone_tag = (
         colorize(f" [{safe_display(zone, limit=0)}]", "dim")
-        if zone != "production"
+        if zone != Zone.PRODUCTION.value
         else ""
     )
     print(

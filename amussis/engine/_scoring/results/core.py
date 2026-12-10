@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
+from typing import TypedDict
 
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._scoring.detection import detector_stats_by_mode
@@ -39,6 +40,15 @@ class ScoreBundle:
     verified_strict_score: float
 
 
+class _ModeTotals(TypedDict):
+    """Per-mode totals accumulated while scoring one dimension."""
+
+    checks: int
+    failing: int
+    weighted_failures: float
+    detectors: dict[str, dict]
+
+
 def compute_dimension_scores_by_mode(
     issues: dict,
     potentials: dict[str, int],
@@ -50,7 +60,7 @@ def compute_dimension_scores_by_mode(
     results: dict[ScoreMode, dict[str, dict]] = {mode: {} for mode in SCORING_MODES}
 
     for dim in DIMENSIONS:
-        totals = {
+        totals: dict[ScoreMode, _ModeTotals] = {
             mode: {
                 "checks": 0,
                 "failing": 0,

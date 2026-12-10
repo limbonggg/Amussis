@@ -1,17 +1,18 @@
 """Consistency and duplication evidence clusters."""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
 from amussis.base.coercions import coerce_mapping
 
 
-def _build_duplicate_clusters(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_duplicate_clusters(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From dupes and boilerplate_duplication detectors."""
     results: list[dict] = []
     for det_name in ("dupes", "boilerplate_duplication"):
         for issue in by_detector.get(det_name, []):
             detail = coerce_mapping(issue.get("detail"))
-            if not isinstance(detail, dict):
-                detail = {}
             detail.setdefault("kind", det_name)
             detail.setdefault("name", "")
             detail.setdefault("function", "")
@@ -35,14 +36,12 @@ def _build_duplicate_clusters(by_detector: dict[str, list[dict]]) -> list[dict]:
     return results[:20]
 
 
-def _build_naming_drift(by_detector: dict[str, list[dict]]) -> list[dict]:
+def _build_naming_drift(by_detector: dict[str, list[Mapping[str, Any]]]) -> list[dict]:
     """From naming detector."""
     dir_data: dict[str, dict] = {}
     for issue in by_detector.get("naming", []):
         filepath = issue.get("file", "")
         detail = coerce_mapping(issue.get("detail"))
-        if not isinstance(detail, dict):
-            detail = {}
         detail.setdefault("expected_convention", "")
         parts = filepath.rsplit("/", 1)
         directory = parts[0] + "/" if len(parts) > 1 else "./"

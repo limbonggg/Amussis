@@ -5,13 +5,15 @@ import json
 from copy import deepcopy
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 import pytest
 
 from amussis.app.commands.scan import workflow
 from amussis.app.commands.scan import workflow_reporting
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.merge import MergeScanOptions, merge_scan
 from amussis.engine._state.schema import empty_state
 
@@ -60,6 +62,7 @@ def run_app_merge(monkeypatch, tmp_path):
         state=state,
         path=tmp_path,
         config={},
+        settings=ConfigView.from_mapping(),
         lang=SimpleNamespace(name="python", zone_map=None),
         lang_label="Python",
         profile="full",

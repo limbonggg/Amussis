@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
+from amussis.base.config import ConfigView
+from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.reminders_rules_followup import (
     _apply_decay,
     _decorate_reminder_metadata,
@@ -24,21 +26,27 @@ from amussis.intelligence.narrative.reminders_rules_primary import (
     _wontfix_debt_reminders,
     _zone_classification_reminder,
 )
-from amussis.state_compat import path_scoped_issues
+from amussis.state_ops import path_scoped_issues
 from amussis.state_io import StateModel, work_items_of
 from amussis.state_scoring import score_snapshot
+from amussis.intelligence.narrative.types import (
+    BadgeStatus,
+    DebtAnalysis,
+    DimensionAnalysis,
+    ReminderItem,
+)
 
 
 def compute_reminders(
     state: StateModel,
     phase: str,
-    debt: dict,
-    actions: list[dict],
-    dimensions: dict,
-    badge: dict,
+    debt: DebtAnalysis,
+    actions: list[ActionItem],
+    dimensions: DimensionAnalysis,
+    badge: BadgeStatus,
     command: str | None,
-    config: dict | None = None,
-) -> tuple[list[dict], dict]:
+    config: ConfigView | None = None,
+) -> tuple[list[ReminderItem], dict]:
     """Compute context-specific reminders, suppressing those shown too many times."""
 
     strict_score = score_snapshot(state).strict
@@ -46,9 +54,9 @@ def compute_reminders(
     scoped_issues = path_scoped_issues(
         (work_items_of(state) or coerce_mapping(state.get("issues"))), state.get("scan_path")
     )
+    reminders: list[ReminderItem] = []
     fp_rates = _compute_fp_rates(scoped_issues)
 
-    reminders: list[dict] = []
     reminders.extend(_report_scores_reminder(command))
     reminders.extend(_auto_fixer_reminder(actions))
     reminders.extend(_rescan_needed_reminder(command))

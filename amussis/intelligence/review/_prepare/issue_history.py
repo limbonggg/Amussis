@@ -24,6 +24,8 @@ class ReviewHistoryOptions:
 
 
 def _normalize_int(raw: object, *, default: int, minimum: int = 1) -> int:
+    if not isinstance(raw, (str, bytes, bytearray, int, float)):
+        return default
     try:
         value = int(raw)
     except (TypeError, ValueError):
@@ -77,7 +79,7 @@ def _related_files(issue: dict[str, Any], *, limit: int = 6) -> list[str]:
 
 
 def _iter_review_issues(state: StateModel) -> list[dict[str, Any]]:
-    issues = state.get("work_items")
+    issues: object = state.get("work_items")
     if not isinstance(issues, dict):
         return []
     out: list[dict[str, Any]] = []

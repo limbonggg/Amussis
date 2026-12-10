@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
+from amussis.base.enums import Status
 from amussis.engine._plan.schema import PlanModel
 from amussis.engine._plan.triage.strategist_trajectories import _dimension_name_for_issue
 from amussis.engine._state.schema import StateModel, work_items_of
@@ -91,7 +93,7 @@ def completed_cluster_summary_from_plan(
     meta: dict[str, Any],
 ) -> list[CompletedClusterSummary]:
     last_completed_at = str(meta.get("last_completed_at", ""))
-    completed = plan.get("completed_clusters", [])
+    completed: object = plan.get("completed_clusters", [])
     summaries: list[CompletedClusterSummary] = []
     if not isinstance(completed, list):
         return summaries
@@ -114,7 +116,7 @@ def completed_cluster_summary_from_plan(
 
 
 def execution_pattern_analysis(
-    execution_log: list[dict[str, Any]],
+    execution_log: Iterable[object],
     window_days: int = 30,
 ) -> ExecutionPatterns:
     cutoff = datetime.now(UTC) - timedelta(days=window_days)
@@ -215,7 +217,7 @@ def lifecycle_inventory(
         queued = set(prioritized_ids)
         skipped_ids = set(skipped.keys()) if isinstance(skipped, dict) else set()
         for issue_id, issue in work_items.items():
-            if not isinstance(issue, dict) or str(issue.get("status", "")) != "open":
+            if not isinstance(issue, dict) or str(issue.get("status", "")) != Status.OPEN:
                 continue
             if issue_id in queued or issue_id in skipped_ids:
                 continue

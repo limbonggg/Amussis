@@ -113,7 +113,7 @@ def _render_rule_text(rule: object) -> str:
     text = coerce_mapping(rule).get("text", "")
     return single_line("" if text is None else text)
 
-def render_policy_block(policy: dict[str, Any]) -> str:
+def format_policy_block(policy: dict[str, Any]) -> str:
     """Render rules as a prompt section. Returns empty string if no rules.
 
     Every rule reaches a model prompt (review batches, the external launch
@@ -145,6 +145,6 @@ __all__ = [
     "load_policy_result",
     "PolicyLoadResult",
     "remove_rule",
-    "render_policy_block",
+    "format_policy_block",
     "save_policy",
 ]

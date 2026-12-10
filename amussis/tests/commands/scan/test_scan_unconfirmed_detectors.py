@@ -11,6 +11,8 @@ import argparse
 from pathlib import Path
 from types import SimpleNamespace
 
+from amussis.base.config import ConfigView
+
 from amussis.app.commands.scan import workflow_reporting
 from amussis.app.commands.scan.coverage import reduced_detector_ids
 from amussis.app.commands.scan.workflow import ScanRuntime, merge_scan_results
@@ -40,6 +42,7 @@ def _runtime(*, detector_coverage=None, lang=_UNSET):
         state=empty_state(),
         path=Path("."),
         config={},
+        settings=ConfigView.from_mapping(),
         lang=lang_obj,
         lang_label="python",
         profile="full",

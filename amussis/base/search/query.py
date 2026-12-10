@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from amussis.base.config import config_for_query, load_config
 from amussis.base.discovery.file_paths import safe_write_text
@@ -242,7 +244,7 @@ def _public_config(config: dict) -> dict:
     return {k: v for k, v in config.items() if k not in OPERATOR_SCOPE_KEYS}
 
 
-def write_query(data: dict, *, query_file: Path) -> OutputResult:
+def write_query(data: Mapping[str, Any], *, query_file: Path) -> OutputResult:
     """Write structured query payloads with config context and graceful fallback."""
     payload = dict(data)
     if isinstance(payload.get("config"), dict):

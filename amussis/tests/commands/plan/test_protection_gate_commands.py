@@ -18,7 +18,7 @@ import pytest
 
 from amussis import state as state_mod
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
-from amussis.app.commands.plan.override import misc as override_misc_mod
+from amussis.app.commands.plan.override import plan_verbs as override_misc_mod
 from amussis.app.commands.plan.override import resolve_cmd as override_resolve
 from amussis.app.commands.plan.override import resolve_helpers as override_resolve_helpers
 from amussis.app.commands.plan.override import skip as override_skip

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from amussis.app.commands.scan.reporting.presentation import dimension_bar
+from amussis.app.output.presentation import dimension_bar
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
+from amussis.base.enums import Status
 from amussis.base.output.terminal import (
     colorize,
     format_count_cell,
@@ -14,7 +15,7 @@ from amussis.base.output.terminal import (
 from amussis.base.registry import dimension_action_type
 from amussis.state_scoring import DIMENSIONS
 from amussis.state_io import work_items_of
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
 )
 
@@ -61,7 +62,7 @@ def find_lowest_dimension(
 
 def open_review_issue_counts(state: dict) -> dict[str, int]:
     """Count open review issues grouped by subjective dimension key."""
-    issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    issues: object = (work_items_of(state) or coerce_mapping(state.get("issues")))
     if not isinstance(issues, dict):
         return {}
 
@@ -69,7 +70,7 @@ def open_review_issue_counts(state: dict) -> dict[str, int]:
     for issue in issues.values():
         if not isinstance(issue, dict):
             continue
-        if issue.get("status") != "open" or issue.get("detector") != "review":
+        if issue.get("status") != Status.OPEN or issue.get("detector") != "review":
             continue
         detail = coerce_mapping(issue.get("detail"))
         dimension = ""

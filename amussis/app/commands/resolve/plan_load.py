@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 
 from amussis.base.output.terminal import colorize
-from amussis.engine._work_queue.context import resolve_plan_load_status
+from amussis.engine.work_queue import resolve_plan_load_status
 
 
 @dataclass(frozen=True)

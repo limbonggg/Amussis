@@ -37,7 +37,7 @@ def cmd_confirm_stage(
         "enrich": confirm_enrich,
         "sense-check": confirm_sense_check,
     }
-    handler = handlers.get(confirm_stage)
+    handler = handlers.get(confirm_stage) if isinstance(confirm_stage, str) else None
     if handler is None:
         return
 

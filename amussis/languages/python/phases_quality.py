@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from amussis.base.output.terminal import log
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.issue_factories import make_smell_issues
 from amussis.languages._framework.base.shared_phases_helpers import (
@@ -25,7 +25,7 @@ from amussis.languages.python.detectors import (
 )
 from amussis.languages.python.detectors import smells as smells_detector_mod
 from amussis.languages.python.detectors.ruff_smells import (
-    detect_with_ruff_smells_status,
+    detect_with_ruff_smells_result,
 )
 from amussis.state_io import Issue
 
@@ -39,7 +39,7 @@ def phase_smells(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], di
     run. Only a report that exists contributes ruff entries.
     """
     entries, total_files = smells_detector_mod.detect_smells(path)
-    ruff_run = detect_with_ruff_smells_status(path)
+    ruff_run = detect_with_ruff_smells_result(path)
     _record_detector_coverage(lang, ruff_run.coverage())
     if ruff_run.report.diagnostics is not None:
         entries = entries + (ruff_run.entries or [])

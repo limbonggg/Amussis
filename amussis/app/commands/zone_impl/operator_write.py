@@ -24,6 +24,7 @@ from amussis.app.commands.helpers.operator_config import (
 )
 from amussis.app.commands.helpers.state_persistence import save_config_or_exit
 from amussis.base import config as config_mod
+from amussis.base.config import ConfigView
 from amussis.base.config.zone_scope import (
     ZoneOverrideFormatError,
     ZoneOverrideNotFoundError,
@@ -178,7 +179,7 @@ def _clear_global_override(
             "dim",
         )
     )
-    _warn_scores_may_be_stale(config)
+    _warn_scores_may_be_stale(ConfigView.from_mapping(config))
 
 
 def _remove_zone_override(

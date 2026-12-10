@@ -279,7 +279,7 @@ class TestToolBackedFixers:
         return applied
 
     def _fixer(self, calls):
-        def fix(entries, dry_run=False, path=None):
+        def fix(entries, *, dry_run=False, path=None):
             calls.append(path)
             return FixResult(
                 entries=[{"file": "a.kt", "fixed": True, "fixed_count": 2, "summary": "2 fixed"}]
@@ -293,7 +293,6 @@ class TestToolBackedFixers:
             ],
             fix=fix,
             detector="lint",
-            takes_scan_path=True,
         )
 
     def test_passes_scan_path_and_counts_items(self, monkeypatch, capsys, tmp_path):
@@ -312,7 +311,7 @@ class TestToolBackedFixers:
         monkeypatch.chdir(tmp_path)
         received = {}
 
-        def fix(entries, *, dry_run=False):
+        def fix(entries, *, dry_run=False, path=None):
             received["called"] = True
             return FixResult(entries=[{"file": "a.ts", "removed": ["foo"]}])
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 
+from amussis.state_io import StateModel
 from amussis.app.commands.helpers.by_language import (
     aggregate_language_scores,
     detect_present_languages,
@@ -25,13 +26,14 @@ from amussis.base.coercions import (
 )
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.tooling import check_config_staleness
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
-from amussis.state_compat import open_scope_breakdown
+from amussis.state_ops import open_scope_breakdown
 from amussis.state_scoring import compute_health_breakdown
 from amussis.state_io import work_items_of
-from amussis.engine.planning.scorecard_projection import (
+from amussis.engine.scorecard.projection import (
     scorecard_dimensions_payload,
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
@@ -92,12 +94,12 @@ def cmd_status(args: argparse.Namespace) -> None:
         return
     runtime = command_runtime(args)
     state = runtime.state
-    config = runtime.config
+    settings = runtime.settings
 
     json_mode = bool(getattr(args, "json", False))
     _require_scan_inventory(state, json_mode=json_mode)
 
-    stats = coerce_mapping(state.get("stats"))
+    stats = coerce_mapping(state["stats"])
     dim_scores = coerce_mapping(state.get("dimension_scores")) or {}
     scorecard_dims = scorecard_dimensions_payload(state, dim_scores=dim_scores)
     subjective_measures = [row for row in scorecard_dims if row.get("subjective")]
@@ -116,10 +118,12 @@ def cmd_status(args: argparse.Namespace) -> None:
         )
         return
 
+    config_warning = check_config_staleness(runtime.config)
     render_terminal_status(
         args,
         state=state,
-        config=config,
+        config=settings,
+        config_warning=config_warning,
         stats=stats,
         dim_scores=dim_scores,
         scorecard_dims=scorecard_dims,
@@ -128,7 +132,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     )
 
 
-def _require_scan_inventory(state: dict, *, json_mode: bool) -> None:
+def _require_scan_inventory(state: StateModel, *, json_mode: bool) -> None:
     """Refuse a status request when no scan has produced an issue inventory.
 
     Both output forms share this one gate, so ``status --json`` cannot answer
@@ -274,7 +278,7 @@ def _status_envelope(**values: object) -> dict[str, object]:
 
 
 def _status_json_payload(
-    state: dict,
+    state: StateModel,
     stats: dict,
     dim_scores: dict,
     scorecard_dims: list[dict],
@@ -302,9 +306,9 @@ def _status_json_payload(
         stats=stats,
         open_scope=open_scope,
         suppression=suppression,
-        scan_count=state.get("scan_count", 0),
-        last_scan=state.get("last_scan"),
-        scan_metadata=coerce_mapping(state.get("scan_metadata")),
+        scan_count=state["scan_count"],
+        last_scan=state["last_scan"],
+        scan_metadata=coerce_mapping(state["scan_metadata"]),
         scan_coverage=coerce_optional_mapping(state.get("scan_coverage")),
         score_confidence=coerce_optional_mapping(state.get("score_confidence")),
         languages=[],

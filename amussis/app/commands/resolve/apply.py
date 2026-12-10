@@ -11,7 +11,8 @@ from amussis.app.commands.helpers.query import (
     write_query_best_effort as _write_query_best_effort,
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.state_compat import match_issues
+from amussis.base.enums import Status
+from amussis.state_ops import match_issues
 from amussis.state_io import work_items_of
 from amussis.engine.plan_triage import (
     ProtectedIdsCorrupt,
@@ -98,12 +99,12 @@ def _pattern_has_eligible_target(
             issue = issues.get(issue_id)
             if not isinstance(issue, dict) or issue.get("suppressed"):
                 continue
-            if issue.get("status") in {"open", "auto_resolved"}:
+            if issue.get("status") in {Status.OPEN, Status.AUTO_RESOLVED}:
                 return True
         return False
     matched = match_issues(state, pattern, status_filter="all")
     return any(
-        issue.get("status") in {"open", "auto_resolved"} for issue in matched
+        issue.get("status") in {Status.OPEN, Status.AUTO_RESOLVED} for issue in matched
     )
 
 
@@ -158,9 +159,9 @@ def _resolve_all_patterns(
         ) from exc
     status_filter = (
         "all"
-        if args.status == "open"
-        or (args.status == "fixed" and bool(attestation))
-        else "open"
+        if args.status == Status.OPEN
+        or (args.status == Status.FIXED and bool(attestation))
+        else Status.OPEN
     )
     zero_match: list[str] = []
     for pattern in args.patterns:
@@ -184,7 +185,7 @@ def _resolve_all_patterns(
                     args.note,
                     attestation=attestation,
                     reattribute_auto_resolved=(
-                        args.status == "fixed" and bool(attestation)
+                        args.status == Status.FIXED and bool(attestation)
                     ),
                 )
                 all_resolved.extend(resolved)
@@ -198,12 +199,12 @@ def _resolve_all_patterns(
             args.status,
             args.note,
             attestation=attestation,
-            reattribute_auto_resolved=args.status == "fixed" and bool(attestation),
+            reattribute_auto_resolved=args.status == Status.FIXED and bool(attestation),
         )
         all_resolved.extend(resolved)
 
     if zero_match and all_resolved:
-        status_label = "resolved" if args.status == "open" else "open"
+        status_label = "resolved" if args.status == Status.OPEN else "open"
         print(
             f"Warning: no {status_label} issues matching: "
             f"{' '.join(zero_match)}",

@@ -34,6 +34,7 @@ from amussis.base.repair import RepairReport
 from amussis.engine._plan.refresh_lifecycle import migrate_legacy_phase
 from amussis.engine._plan.schema import (
     PLAN_VERSION,
+    EpicTriageMeta,
     PlanModel,
     empty_plan,
     ensure_plan_defaults,
@@ -92,7 +93,7 @@ def _default_plan_file() -> Path:
     If tests monkeypatch ``PLAN_FILE`` in this module, use the patched value.
     """
     if PLAN_FILE != _INITIAL_PLAN_FILE:
-        return Path(PLAN_FILE)
+        return Path(cast(str | Path, PLAN_FILE))
     return get_plan_file()
 
 
@@ -214,14 +215,14 @@ def _load_validated_plan(plan_path: Path, data: dict[str, Any]) -> PlanModel:
 
     report = ensure_container_types(data)
     normalize_cluster_defaults(data, report=report)
-    ensure_plan_defaults(data)
+    ensure_plan_defaults(cast(PlanModel, data))
     migrate_legacy_phase(data)
     validate_plan(data)
     if report.changed():
         quarantine = _quarantine_copy(plan_path)
         _report_plan_repair(report, plan_path, quarantine)
     if forward_incompatible:
-        cast(PlanModel, data)[_FORWARD_INCOMPATIBLE_KEY] = version
+        data[_FORWARD_INCOMPATIBLE_KEY] = version
     return cast(PlanModel, data)
 
 
@@ -290,7 +291,9 @@ def _plan_with_salvaged_protection(payload: object) -> tuple[PlanModel, list[str
     plan = empty_plan()
     ids = _salvaged_protected_ids(payload)
     if ids:
-        plan["epic_triage_meta"] = {PROTECTED_REVIEW_ISSUE_IDS_KEY: ids}
+        meta: EpicTriageMeta = {}
+        cast(dict[str, Any], meta)[PROTECTED_REVIEW_ISSUE_IDS_KEY] = ids
+        plan["epic_triage_meta"] = meta
         return plan, ids
     _carry_unreadable_protection(plan, payload)
     return plan, ids
@@ -432,7 +435,7 @@ def _parses_as_plan_document(data: bytes) -> bool:
         candidate = copy.deepcopy(payload)
         report = ensure_container_types(candidate)
         normalize_cluster_defaults(candidate, report=report)
-        ensure_plan_defaults(candidate)
+        ensure_plan_defaults(cast(PlanModel, candidate))
         migrate_legacy_phase(candidate)
         validate_plan(candidate)
     except (
@@ -504,9 +507,9 @@ def _refuse_forward_incompatible_plan(
     writes, and a ``CommandError`` so the CLI funnel exits 3 instead of
     tracebacking.
     """
-    if not plan.get(_FORWARD_INCOMPATIBLE_KEY):
+    declared = plan.get(_FORWARD_INCOMPATIBLE_KEY)
+    if not declared:
         return
-    declared = plan[_FORWARD_INCOMPATIBLE_KEY]
     raise ForwardIncompatibleWriteRefused(
         f"Refusing to save plan written by a newer amussis version "
         f"(file declared version {declared}, supported {PLAN_VERSION}). "
@@ -535,7 +538,7 @@ def save_plan(
     """
     plan_path = path or _default_plan_file()
     _refuse_forward_incompatible_plan(plan, plan_path)
-    ensure_plan_defaults(plan)
+    ensure_plan_defaults(cast(PlanModel, plan))
     plan["updated"] = utc_now()
     validate_plan(plan)
 

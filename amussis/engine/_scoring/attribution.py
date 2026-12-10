@@ -354,8 +354,10 @@ def _top_movers(
         potential_after = (
             denominator.after if denominator else after_potentials.get(detector, 0)
         )
-        weighted_before = before_rows.get(detector).weighted if detector in before_rows else 0.0
-        weighted_after = after_rows.get(detector).weighted if detector in after_rows else 0.0
+        before_row = before_rows.get(detector)
+        after_row = after_rows.get(detector)
+        weighted_before = before_row.weighted if before_row is not None else 0.0
+        weighted_after = after_row.weighted if after_row is not None else 0.0
         effect = effects.get(detector, 0.0)
         moved = (
             failing_before != failing_after

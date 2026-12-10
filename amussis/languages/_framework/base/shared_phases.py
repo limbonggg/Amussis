@@ -7,9 +7,6 @@ from pathlib import Path
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import log
-from amussis.engine.detectors.security.detector import (
-    detect_security_issues as _detect_security_issues_default,
-)
 from amussis.languages._framework.base.types import DetectorEntry, LangRuntimeContract
 from amussis.state_io import Issue
 
@@ -18,6 +15,7 @@ from .shared_phases_helpers import (
     _log_phase_summary as _log_phase_summary_impl,
 )
 from .shared_phases_review import (
+    _detect_security_issues_default,
     phase_boilerplate_duplication,
     phase_dupes,
     phase_security as _phase_security_review,

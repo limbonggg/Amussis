@@ -6,7 +6,9 @@ import logging
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_count, coerce_mapping
+from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
+from amussis.base.text_utils import slugify
 from amussis.engine._plan.constants import TRIAGE_STAGE_ORDER
 from amussis.engine._scoring.results.health import compute_health_breakdown
 from amussis.engine._scoring.results.impact import get_dimension_for_detector
@@ -21,7 +23,6 @@ from amussis.engine._work_queue.helpers import (
     primary_command_for_issue,
     review_issue_weight,
     scope_matches,
-    slugify,
     status_matches,
     supported_fixers_for_item,
     workflow_stage_name,
@@ -134,12 +135,12 @@ def build_issue_items(
     for issue_id, issue in scoped.items():
         if issue.get("suppressed"):
             continue
-        if not status_matches(issue.get("status", "open"), status_filter):
+        if not status_matches(issue.get("status", Status.OPEN), status_filter):
             continue
         if should_skip_detector_in_zone(issue.get("zone"), issue.get("detector")):
             continue
         if chronic and not (
-            issue.get("status") == "open" and issue.get("reopen_count", 0) >= 2
+            issue.get("status") == Status.OPEN and issue.get("reopen_count", 0) >= 2
         ):
             continue
 
@@ -209,7 +210,7 @@ def _natural_sort_key(item: WorkQueueItem) -> tuple:
         return (
             _RANK_CLUSTER,
             action_pri,
-            -int(item.get("member_count", 0)),
+            -int(cast(int, item.get("member_count", 0))),
             item.get("id", ""),
         )
 

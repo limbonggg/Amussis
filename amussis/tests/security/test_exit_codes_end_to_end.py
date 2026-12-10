@@ -27,7 +27,7 @@ import pytest
 
 from amussis.engine._plan.persistence import plan_path_for_state, save_plan
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._state.filtering import make_issue
+from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.schema import empty_state
 REPO_ROOT = Path(__file__).resolve().parents[3]
 

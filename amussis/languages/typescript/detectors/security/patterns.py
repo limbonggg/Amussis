@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from amussis.base.signal_patterns import AUTH_GUARD_TOKEN_RE
+from amussis.languages._framework.base.signal_patterns import AUTH_GUARD_TOKEN_RE
 
 _CREATE_CLIENT_RE = re.compile(r"\bcreateClient\s*\(", re.IGNORECASE)
 _EVAL_PATTERNS = re.compile(r"\b(?:eval|new\s+Function)\s*\(")

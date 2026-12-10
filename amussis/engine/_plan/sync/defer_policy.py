@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from amussis.engine._state.schema import StateModel, utc_now
 
@@ -31,7 +32,7 @@ class DeferEscalationOptions:
 
 def _coerce_non_negative_int(value: object, *, default: int = 0) -> int:
     try:
-        parsed = int(value)
+        parsed = int(cast(Any, value))
     except (TypeError, ValueError):
         return default
     return parsed if parsed >= 0 else default

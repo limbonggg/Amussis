@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
+from amussis.base.enums import Status
 from amussis.engine._state.issue_semantics import is_defect_work_item
 from amussis.engine._state.schema import Issue
 
@@ -37,7 +41,7 @@ def issue_in_scan_scope(file_path: str, scan_path: str | None) -> bool:
     )
 
 
-def scan_path_of(state: dict) -> str | None:
+def scan_path_of(state: Mapping[str, Any]) -> str | None:
     """Read a persisted scan scope as a string.
 
     ``scan_path`` is persisted input, so it can be any JSON value, and scope
@@ -72,7 +76,7 @@ def objective_backlog_count(
     for issue_id, issue in issues.items():
         if issue.get("suppressed"):
             continue
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if issue_id in skipped_ids:
             continue
@@ -96,7 +100,7 @@ def open_scope_breakdown(
     for issue in issues.values():
         if issue.get("suppressed"):
             continue
-        if issue.get("status") != "open":
+        if issue.get("status") != Status.OPEN:
             continue
         if detector is not None and issue.get("detector") != detector:
             continue
