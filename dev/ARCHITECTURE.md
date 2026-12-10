@@ -173,7 +173,7 @@ not real.
 | `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
-| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 273 bypass pairs |
+| `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 272 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;

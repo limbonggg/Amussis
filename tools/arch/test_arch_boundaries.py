@@ -376,7 +376,7 @@ def test_facade_bypass_ratchet() -> None:
 MAX_BASELINE_PAIRS = {
     "work_queue": 0,
     "plan": 64,
-    "state": 273,
+    "state": 272,
     "scoring": 46,
     "concerns": 0,
 }
@@ -570,7 +570,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
         "work_queue": 0,
         "concerns": 0,
         "plan": 64,
-        "state": 273,
+        "state": 272,
         "scoring": 46,
     }, (
         "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
