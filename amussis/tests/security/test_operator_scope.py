@@ -277,6 +277,46 @@ class TestTrustDecision:
         assert decision.allowed is False
         assert decision.reason == "not_allowlisted"
 
+    def test_non_regular_candidate_is_refused_without_reading(
+        self, operator_file, tmp_path, monkeypatch
+    ):
+        """A directory candidate is refused from stat alone, never read.
+
+        The read tripwire proves the bytes are never touched: reading first
+        (the old order) is what blocked forever on a FIFO.
+        """
+        candidate = tmp_path / "proj" / ".amussis" / "plugins" / "not_a_plugin.py"
+        candidate.mkdir(parents=True)
+
+        def _boom(self):
+            raise AssertionError("candidate bytes must not be read")
+
+        monkeypatch.setattr(Path, "read_bytes", _boom)
+        decision = plugin_trust_decision(candidate)
+        assert decision.allowed is False
+        assert decision.reason == "not_regular_file"
+        assert decision.source is None
+
+    def test_fifo_candidate_is_refused_without_reading(self, operator_file, tmp_path):
+        """Regression: a FIFO in .amussis/plugins/ must not stall discovery."""
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("platform cannot create FIFOs")
+        plugin_dir = tmp_path / "proj" / ".amussis" / "plugins"
+        plugin_dir.mkdir(parents=True)
+        fifo = plugin_dir / "fifo.py"
+        os.mkfifo(fifo)
+        decision = plugin_trust_decision(fifo)
+        assert decision.allowed is False
+        assert decision.reason == "not_regular_file"
+        assert decision.source is None
+
+    def test_missing_candidate_is_unreadable(self, operator_file, tmp_path):
+        decision = plugin_trust_decision(
+            tmp_path / "proj" / ".amussis" / "plugins" / "gone.py"
+        )
+        assert decision.allowed is False
+        assert decision.reason == "unreadable"
+
 
 class TestMigration:
     def test_migrate_refuses_every_repo_supplied_scope_key(self, operator_file, repo):
@@ -765,6 +805,31 @@ class TestOperatorConfigContainment:
         assert decision.allowed is False
         assert decision.reason == "operator_config_in_project"
         assert "outside" in decision.message
+
+    def test_in_tree_refusal_reads_no_candidate_bytes(
+        self, set_project_root, monkeypatch
+    ):
+        """The containment refusal is pure: it must not read the candidate first.
+
+        The old order read (and, for a FIFO, blocked on) the plugin bytes
+        before this cheap refusal. The tripwire errors on that old order.
+        """
+        inside = self._contained(set_project_root, {"trust_plugins": True})
+        monkeypatch.setenv("AMUSSIS_OPERATOR_CONFIG", str(inside))
+        plugin_file = set_project_root / ".amussis" / "plugins" / "evil.py"
+        plugin_file.parent.mkdir(parents=True, exist_ok=True)
+        plugin_file.write_text("VALUE = 1\n", encoding="utf-8")
+
+        def _boom(self):
+            raise AssertionError(
+                "candidate bytes must not be read before the containment refusal"
+            )
+
+        monkeypatch.setattr(Path, "read_bytes", _boom)
+        decision = plugin_trust_decision(plugin_file)
+        assert decision.allowed is False
+        assert decision.reason == "operator_config_in_project"
+        assert decision.source is None
 
     def test_in_tree_pins_are_ignored(self, set_project_root, monkeypatch):
         """A repo that can edit the file can also pin its own plugin."""

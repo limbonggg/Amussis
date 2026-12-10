@@ -223,9 +223,15 @@ def untrust_plugin_path(path: str | Path) -> int:
 def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
     """Decide whether *plugin_file* may be executed.
 
-    Order: process opt-in, then the operator config flag, then the pinned digest.
-    A pin whose digest no longer matches is a refusal, not a miss -- a changed
-    file is exactly the case the pin exists to catch.
+    Cheap refusals come before any read: a missing or non-regular candidate
+    (a directory, a FIFO a checkout drops in ``.amussis/plugins/``) is refused
+    from ``stat`` alone -- reading a FIFO would block discovery forever -- and
+    the operator-config containment refusal needs no bytes at all. Only the
+    process opt-in and the operator-config / pinned-digest approvals read the
+    file, exactly once, and carry those bytes in the decision so the loader
+    executes the approved buffer instead of reopening the path. A pin whose
+    digest no longer matches is a refusal, not a miss -- a changed file is
+    exactly the case the pin exists to catch.
     """
     try:
         resolved = Path(plugin_file).expanduser().resolve()
@@ -237,9 +243,19 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             resolved=None,
         )
 
-    try:
-        source = resolved.read_bytes()
-    except OSError:
+    if not resolved.is_file():
+        if resolved.exists():
+            return TrustDecision(
+                allowed=False,
+                reason="not_regular_file",
+                message=(
+                    f"Skipping plugin {resolved} — it is not a regular file, "
+                    f"so it is refused without being read. A non-regular plugin "
+                    f"file (a directory, FIFO, device, or socket) can never be "
+                    f"an approved plugin: replace it with a regular .py file."
+                ),
+                resolved=str(resolved),
+            )
         return TrustDecision(
             allowed=False,
             reason="unreadable",
@@ -247,7 +263,21 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             resolved=str(resolved),
         )
 
+    def _read_source() -> bytes | TrustDecision:
+        try:
+            return resolved.read_bytes()
+        except OSError:
+            return TrustDecision(
+                allowed=False,
+                reason="unreadable",
+                message=f"Skipping {resolved} — its bytes could not be read.",
+                resolved=str(resolved),
+            )
+
     if trust_all_enabled():
+        source = _read_source()
+        if isinstance(source, TrustDecision):
+            return source
         return TrustDecision(
             allowed=True,
             reason="operator_opt_in",
@@ -270,6 +300,10 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
                 f"run with {TRUST_ALL_ENV}=1."
             ),
         )
+
+    source = _read_source()
+    if isinstance(source, TrustDecision):
+        return source
 
     if load_operator_config().get("trust_plugins") is True:
         return TrustDecision(
