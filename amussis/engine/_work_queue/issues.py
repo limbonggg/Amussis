@@ -13,7 +13,7 @@ import logging
 from datetime import UTC, datetime
 
 from amussis.base.output.issues import issue_weight
-from amussis.engine._state.issue_semantics import is_review_finding
+import amussis.engine._state.issue_semantics as issue_semantics_mod
 from amussis.engine._work_queue.helpers import detail_dict
 
 logger = logging.getLogger(__name__)
@@ -57,10 +57,19 @@ def impact_label(weight: float) -> str:
 def list_open_review_issues(state: dict) -> list[dict]:
     """Return open review work items sorted by impact (highest first)."""
     issues = _state_work_items(state)
+    # Suppressed rows stay ``open`` but are permanently silenced; admitting
+    # one here lets merge ranking keep the hidden row as primary and close
+    # the active duplicate. Both dry-run and persisted merge list through
+    # this helper (its sole production caller is ``review --merge``).
     review = [
         issue
         for issue in issues.values()
-        if issue.get("status") == "open" and is_review_finding(issue)
+        if issue.get("status") == "open"
+        and not issue.get("suppressed")
+        and (
+            issue_semantics_mod.is_review_finding(issue)
+            or issue_semantics_mod.is_imported_confirmed_concern(issue)
+        )
     ]
 
     def _sort_key(issue: dict) -> tuple[float, str]:
@@ -109,7 +118,10 @@ def mark_stale_holistic(state: dict, max_age_days: int = 30) -> list[str]:
     expired: list[str] = []
 
     for issue_id, issue in _state_work_items(state).items():
-        if not is_review_finding(issue):
+        if not (
+            issue_semantics_mod.is_review_finding(issue)
+            or issue_semantics_mod.is_imported_confirmed_concern(issue)
+        ):
             continue
         if issue.get("status") != "open":
             continue

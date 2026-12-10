@@ -115,6 +115,8 @@ def validate_review_issue_payload(
         "related_files": related_files or [],
         "evidence": evidence or [],
     }
+    if issue.get("concern_verdict") == "confirmed":
+        normalized_payload["concern_verdict"] = "confirmed"
     reasoning = _normalized_non_empty_text(issue.get("reasoning"))
     if reasoning is not None:
         normalized_payload["reasoning"] = reasoning

@@ -135,6 +135,29 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Merge-link semantics for review imports now hold across payload order
+  and repeated identical imports. A merged duplicate re-reported by a
+  payload is decided against the post-batch state, so a primary returning
+  later in the same payload no longer reopens its duplicate beside it;
+  merge chains are followed through intermediates that were themselves
+  merged, so successive merges keep the oldest duplicate merged into the
+  surviving terminal primary; group membership now resolves through the
+  whole connected merge group in both directions (duplicates' own
+  attestations plus member lists), and state-owned merge metadata
+  survives wholesale detail refreshes, so a refreshed primary's
+  replaced detail and multi-branch merges still keep one open row per
+  concept; and the stale-cleanup reconciliation
+  reopens exactly one reported duplicate per closed merge group — its
+  sibling resolves through the group's member list instead of
+  reopening, and no merge attestation is ever rewritten, so identical
+  re-imports and returning primaries keep one open row per merged
+  concept.
+- Holistic review imports now retain an exact `concern_verdict: "confirmed"`
+  and create open `concerns::...` work items with the intended concern file,
+  type, verdict, and stable identity instead of misrouting them to ordinary
+  `review::...` items. Ordinary reviews, dismissed or positive observations,
+  and per-file imports are unchanged; existing stored work items are not
+  rewritten by this fix.
 - Next.js directive parsing handles a UTF-8 BOM at the start of a source
   file, before client or server directives, including before leading comments.
   Sources are read as explicit UTF-8 rather than through the host locale, so

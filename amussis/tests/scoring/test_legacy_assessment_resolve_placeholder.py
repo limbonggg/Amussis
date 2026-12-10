@@ -52,6 +52,53 @@ def _resolve_with_assessment(payload: object, *, status: str = "fixed") -> dict:
     return state
 
 
+def _resolve_concern_with_assessment(*, verdict: str | None) -> dict:
+    """Resolve one holistic concern issue against a scored assessment."""
+    state = empty_state()
+    detail: dict = {"holistic": True, "dimension": "naming_quality"}
+    if verdict is not None:
+        detail["concern_verdict"] = verdict
+    issue = make_issue(
+        "concerns",
+        "pkg/a.py",
+        "concern::naming_quality::naming",
+        tier=1,
+        confidence="high",
+        summary="naming concern",
+        detail=detail,
+    )
+    state["subjective_assessments"] = {"naming_quality": {"score": 80.0}}
+    state["work_items"] = {issue["id"]: issue}
+    resolved = resolve_issues(
+        state,
+        issue["id"],
+        "fixed",
+        note="resolved",
+        attestation="I have actually resolved this and I am not gaming the score.",
+    )
+    assert resolved == [issue["id"]]
+    return state
+
+
+def test_resolving_confirmed_import_concern_marks_assessment_stale():
+    """An imported confirmed concern carries a dimension score like a review
+    defect, so fixing it must stale that assessment for re-review."""
+    state = _resolve_concern_with_assessment(verdict="confirmed")
+    assessment = state["subjective_assessments"]["naming_quality"]
+    assert assessment["score"] == 80.0
+    assert assessment["needs_review_refresh"] is True
+    assert assessment["refresh_reason"] == "review_issue_fixed"
+
+
+def test_resolving_scan_origin_concern_does_not_mark_assessment_stale():
+    """Scan-origin concern signals are not import work; resolving one must
+    not stale a subjective assessment."""
+    state = _resolve_concern_with_assessment(verdict=None)
+    assessment = state["subjective_assessments"]["naming_quality"]
+    assert "needs_review_refresh" not in assessment
+    assert "refresh_reason" not in assessment
+
+
 def _dimension_meta(state: dict) -> dict:
     """The subjective-assessment detector meta the scorers see downstream."""
     results: dict = {}
