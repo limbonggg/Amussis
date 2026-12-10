@@ -195,6 +195,29 @@ class TestTrustDecision:
         assert decision.reason == "not_allowlisted"
         assert "plugins trust" in decision.message
 
+    def test_unapproved_regular_file_is_refused_without_reading(
+        self, operator_file, tmp_path, monkeypatch
+    ):
+        """A candidate with no pin and no operator approval is refused unread.
+
+        Loading the bytes is pointless on this path — nothing in the refusal
+        depends on them — and a repo-dropped huge or slow regular file would
+        otherwise cost memory and I/O on every discovery pass. The tripwire
+        errors if the decision ever reads the candidate first.
+        """
+        plugin_file = self._plugin_file(tmp_path / "proj")
+
+        def _boom(self):
+            raise AssertionError(
+                "unapproved candidate bytes must not be read on the refusal path"
+            )
+
+        monkeypatch.setattr(Path, "read_bytes", _boom)
+        decision = plugin_trust_decision(plugin_file)
+        assert decision.allowed is False
+        assert decision.reason == "not_allowlisted"
+        assert decision.source is None
+
     def test_env_opt_in_allows(self, operator_file, tmp_path, monkeypatch):
         monkeypatch.setenv("AMUSSIS_TRUST_PLUGINS", "1")
         decision = plugin_trust_decision(self._plugin_file(tmp_path / "proj"))

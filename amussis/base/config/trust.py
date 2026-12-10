@@ -301,11 +301,27 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             ),
         )
 
+    trust_all_config = load_operator_config().get("trust_plugins") is True
+    pinned = trusted_plugin_pins().get(str(resolved))
+    if not trust_all_config and pinned is None:
+        return TrustDecision(
+            allowed=False,
+            reason="not_allowlisted",
+            resolved=str(resolved),
+            message=(
+                f"Skipping plugin {resolved} — it is not approved. Plugins execute "
+                f"arbitrary code from the scanned repository, so approval has to come "
+                f"from you, not from the repo's config file. To approve: "
+                f"`amussis plugins trust {resolved}` "
+                f"(or set {TRUST_ALL_ENV}=1 for this run only)."
+            ),
+        )
+
     source = _read_source()
     if isinstance(source, TrustDecision):
         return source
 
-    if load_operator_config().get("trust_plugins") is True:
+    if trust_all_config:
         return TrustDecision(
             allowed=True,
             reason="operator_config",
@@ -314,39 +330,26 @@ def plugin_trust_decision(plugin_file: str | Path) -> TrustDecision:
             source=source,
         )
 
-    pinned = trusted_plugin_pins().get(str(resolved))
-    if pinned is not None:
-        actual = hashlib.sha256(source).hexdigest()
-        if actual == pinned:
-            return TrustDecision(
-                allowed=True,
-                reason="allowlisted",
-                message=f"Loading plugin {resolved} sha256={actual}.",
-                resolved=str(resolved),
-                source=source,
-            )
+    # ``pinned`` is present here: the early refusal above covered the
+    # no-pin, no-operator-approval case.
+    actual = hashlib.sha256(source).hexdigest()
+    if actual == pinned:
         return TrustDecision(
-            allowed=False,
-            reason="hash_mismatch",
+            allowed=True,
+            reason="allowlisted",
+            message=f"Loading plugin {resolved} sha256={actual}.",
             resolved=str(resolved),
-            message=(
-                f"Skipping plugin {resolved} — its contents changed since you "
-                f"approved it (approved sha256={pinned}, "
-                f"now {actual or 'unreadable'}). Review the change, then "
-                f"re-approve with `amussis plugins trust {resolved}`."
-            ),
+            source=source,
         )
-
     return TrustDecision(
         allowed=False,
-        reason="not_allowlisted",
+        reason="hash_mismatch",
         resolved=str(resolved),
         message=(
-            f"Skipping plugin {resolved} — it is not approved. Plugins execute "
-            f"arbitrary code from the scanned repository, so approval has to come "
-            f"from you, not from the repo's config file. To approve: "
-            f"`amussis plugins trust {resolved}` "
-            f"(or set {TRUST_ALL_ENV}=1 for this run only)."
+            f"Skipping plugin {resolved} — its contents changed since you "
+            f"approved it (approved sha256={pinned}, "
+            f"now {actual or 'unreadable'}). Review the change, then "
+            f"re-approve with `amussis plugins trust {resolved}`."
         ),
     )
 
