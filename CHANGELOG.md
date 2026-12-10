@@ -10,6 +10,10 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- README quickstart now carries grep-able machine checks (`amussis --version`
+  install proof, scan exit-code semantics) and the canned agent prompt names
+  the numeric target, the mid-queue review/rescan prohibitions, the exit-3
+  gate-vs-blocker distinction, the blind-packet rule, and branch-first work.
 - `amussis review --import --operator-attested --attest "..."` is the durable
   recovery path for a blind review prepared without
   `AMUSSIS_REVIEW_ANCHOR_KEY`, whose packet provenance can never verify
