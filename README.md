@@ -117,6 +117,18 @@ amussis status   # dashboard: scores, dimensions, queue
 amussis next     # the one item to do now
 ```
 
+Everything a script or agent needs to verify is grep-able:
+
+```bash
+amussis --version   # prints the version and exits 0 — install proof
+amussis scan --path . >/dev/null 2>&1; echo $?   # 0 even with findings
+```
+
+A scan exits 0 on success regardless of what it finds — exit codes carry
+workflow states, not issue counts: 1 failure, 2 usage, 3 workflow gate
+(for example a mid-queue rescan, which the tool refuses unless forced).
+The full taxonomy: [reference/cli.md](reference/cli.md).
+
 <details>
 <summary>Work from a checkout</summary>
 
@@ -148,14 +160,24 @@ Install Amussis (Python 3.11+) and use it to improve this codebase.
 
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 printf '\n.amussis/\n' >> .gitignore
+git checkout -b amussis/code-health   # health work never lands directly on main
 AMUSSIS_AGENT=1 amussis scan --path .
 
-Goal: the highest honest strict score. Follow the scan's instructions for agents.
+Goal: the highest honest strict score (`amussis status` shows it; the default
+target is 85). Follow the scan's instructions for agents — they are the
+operating manual.
 Loop: run `amussis next`, do the item it prints, run the resolve command it
-prints, then run `amussis next` again. Do not skip or batch items.
+prints, then run `amussis next` again. Do not skip or batch items, do not
+rescan mid-queue, and never run a review while fix work remains — the queue
+only offers review after execution drains. A resolve exiting 3 is a workflow
+gate to clear (scan step, triage stage), not a blocker. When a review item
+surfaces, follow its instructions exactly: reviewer subagents read only the
+blind packet, never query.json. If this directory holds several independent
+programs, scan each coherent project path separately instead.
 Stop when `amussis next` reports no matching items and `amussis status` shows
-the strict score at or above the target. If a step is blocked, report the
-blocker instead of working around it.
+the strict score at or above the target. If a step is genuinely blocked —
+something outside the workflow — report the blocker instead of working
+around it.
 ```
 
 The full workflow and its gates live in the operating skill: [docs/SKILL.md](docs/SKILL.md), also bundled in the package. Any harness that loads skills can load that file directly — copy it into the harness's skills directory. Amussis installs nothing.
