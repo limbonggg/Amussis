@@ -128,18 +128,19 @@ def merge_chain_representative(
     duplicate_id: str,
     work_items: Mapping[str, Any],
     legacy_primary_of: Callable[[str], str | None] | None = None,
-) -> tuple[str, str]:
-    """Follow a merged duplicate's chain to the item representing it.
+) -> str:
+    """Return the open work item that still represents a merged duplicate.
 
     A duplicate merged by ``review --merge`` stays closed only while some
-    item along its ``resolution_attestation.merged_into`` chain (legacy
-    rows: the primary's ``detail.merged_from`` claim, resolved through
-    ``legacy_primary_of``) is still an open, unsuppressed work item.
-    Return ``(representative_id, terminal_id)``: the first open,
-    unsuppressed item on the chain — ``""`` when nothing represents the
-    concept anymore — and the id where the walk stopped. The terminal
-    identifies one merged concept, so a caller can reopen at most one
-    duplicate per terminal instead of one per link. Targets missing from
+    member of its merge group is still an open, unsuppressed work item.
+    Walk the ``resolution_attestation.merged_into`` chain (legacy rows:
+    the primary's ``detail.merged_from`` claim, resolved through
+    ``legacy_primary_of``); at each link, an open sibling in that link's
+    ``detail.merged_from`` member list represents the concept just as well
+    as an open chain target, because the merge wrote the whole group
+    there. Return the first open, unsuppressed item found — ``""`` when
+    nothing represents the concept anymore, in which case the duplicate
+    itself should reopen as the group's stand-in. Targets missing from
     state, links that lead nowhere, and cycles are dead ends; the walk is
     deterministic for any state shape.
     """
@@ -149,19 +150,32 @@ def merge_chain_representative(
         visited.add(current)
         node = work_items.get(current)
         if not isinstance(node, Mapping):
-            return "", current
+            return ""
         if node.get("status") == "open" and not node.get("suppressed"):
-            return current, current
+            return current
+        detail = coerce_mapping(node.get("detail"))
+        merged_from = detail.get("merged_from")
+        if isinstance(merged_from, list):
+            for member_id in merged_from:
+                if not isinstance(member_id, str):
+                    continue
+                if member_id in (duplicate_id, current):
+                    continue
+                member = work_items.get(member_id)
+                if not isinstance(member, Mapping):
+                    continue
+                if member.get("status") == "open" and not member.get("suppressed"):
+                    return member_id
         attestation = coerce_mapping(node.get("resolution_attestation"))
         if attestation.get("kind") != "issue_merge":
-            return "", current
+            return ""
         next_id = str(attestation.get("merged_into") or "").strip()
         if not next_id and legacy_primary_of is not None:
             next_id = str(legacy_primary_of(current) or "").strip()
         if not next_id or next_id == current:
-            return "", current
+            return ""
         current = next_id
-    return "", current
+    return ""
 
 def _metadata_fingerprints(
     pattern: str,

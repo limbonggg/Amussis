@@ -717,15 +717,15 @@ def test_holistic_reimport_restores_merged_concern_when_primary_omitted(
     assert [row["id"] for row in open_rows] == [duplicate_id]
 
 
-def test_upsert_reopens_one_duplicate_per_dead_chain_and_redirects_sibling() -> None:
+def test_upsert_reopens_one_duplicate_per_dead_chain_and_keeps_sibling_merged() -> None:
     """A payload reporting two merged duplicates reopens one representative.
 
     The upsert decided each merged duplicate against mid-pass state: with
     the primary already closed, every reported duplicate fell through to
     the inline reopen, opening the same merged concept twice. The batch
-    must reopen exactly one representative per dead chain and point the
-    chain's other reported duplicates at it, so the next identical payload
-    keeps them merged.
+    must reopen exactly one representative per closed merge group and
+    keep the group's other reported duplicates merged, so the next
+    identical payload stays a no-op.
     """
     summary = "Command runner drops nonzero exit codes from batch helpers"
     shared = "amussis/app/commands/helpers/runtime.py"
@@ -768,12 +768,11 @@ def test_upsert_reopens_one_duplicate_per_dead_chain_and_redirects_sibling() -> 
     assert existing[duplicate_ids[1]]["status"] == "auto_resolved"
     assert (
         existing[duplicate_ids[1]]["resolution_attestation"]["merged_into"]
-        == duplicate_ids[0]
+        == primary_id
     )
-    assert existing[duplicate_ids[1]]["note"] == f"merged into {duplicate_ids[0]}"
 
     # An identical payload must be a no-op: the representative stays open
-    # and the redirected sibling stays merged into it.
+    # and the sibling stays merged into the primary.
     result = upsert_issues(
         existing,
         [
@@ -785,7 +784,7 @@ def test_upsert_reopens_one_duplicate_per_dead_chain_and_redirects_sibling() -> 
         lang="python",
     )
 
-    assert result[2] == 0, "the redirected sibling reopened against its representative"
+    assert result[2] == 0, "the merged sibling reopened against its representative"
     assert existing[duplicate_ids[0]]["status"] == "open"
     assert existing[duplicate_ids[1]]["status"] == "auto_resolved"
 
@@ -893,8 +892,9 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
     reopened one duplicate in the stale-cleanup reconciliation and left the
     sibling pointing at the fixed primary; the next identical import then
     reopened the sibling too, so one merged concept stood open as two rows
-    and grew with every identical re-import. Redirecting the sibling at the
-    reopened representative keeps the pair stable across identical imports.
+    and grew with every identical re-import. Keeping every sibling merged
+    into the primary and resolving the group through its member list keeps
+    the pair stable across identical imports.
     """
     from amussis.base.runtime_state import RuntimeContext, runtime_scope
     from amussis.intelligence.review.importing.holistic import import_holistic_issues
@@ -959,15 +959,11 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
     ]
     assert len(open_duplicates) == 1
     representative_id = open_duplicates[0]
-    redirected_id = next(d for d in duplicate_ids if d != representative_id)
-    assert state["work_items"][redirected_id]["status"] == "auto_resolved"
+    sibling_id = next(d for d in duplicate_ids if d != representative_id)
+    assert state["work_items"][sibling_id]["status"] == "auto_resolved"
     assert (
-        state["work_items"][redirected_id]["resolution_attestation"]["merged_into"]
-        == representative_id
-    )
-    assert (
-        state["work_items"][redirected_id]["note"]
-        == f"merged into {representative_id}"
+        state["work_items"][sibling_id]["resolution_attestation"]["merged_into"]
+        == primary_id
     )
 
     # The next identical import must leave the pair untouched.
@@ -981,10 +977,10 @@ def test_holistic_reimport_keeps_one_representative_across_identical_imports(
 
     assert repeat_diff.get("reopened") == 0
     assert state["work_items"][representative_id]["status"] == "open"
-    assert state["work_items"][redirected_id]["status"] == "auto_resolved"
+    assert state["work_items"][sibling_id]["status"] == "auto_resolved"
     assert (
-        state["work_items"][redirected_id]["resolution_attestation"]["merged_into"]
-        == representative_id
+        state["work_items"][sibling_id]["resolution_attestation"]["merged_into"]
+        == primary_id
     )
     open_rows = [
         row["id"] for row in state["work_items"].values() if row["status"] == "open"
@@ -1036,6 +1032,145 @@ def test_upsert_legacy_merge_link_resolution_is_batch_stable() -> None:
             existing[duplicate_id]["resolution_attestation"]["kind"]
             == "issue_merge"
         )
+
+
+
+def test_holistic_reimport_of_returning_primary_keeps_one_open_row(
+    tmp_path: Path,
+) -> None:
+    """A returning primary retires the stand-in; the sibling stays merged.
+
+    After an import promoted one duplicate as the stand-in for a fixed
+    primary, a later import that reports the primary and the other sibling
+    must leave exactly the primary open: the sibling resolves through the
+    merge group against the returned primary instead of reopening beside
+    it, and the stale cleanup fixes the omitted stand-in.
+    """
+    from amussis.base.runtime_state import RuntimeContext, runtime_scope
+    from amussis.intelligence.review.importing.holistic import import_holistic_issues
+
+    orders = tmp_path / "src" / "api" / "orders.ts"
+    orders.parent.mkdir(parents=True)
+    orders.write_text("export const updateOrder = () => undefined;\n")
+
+    def payload(identifier: str) -> dict:
+        return {
+            "dimension": "cross_module_architecture",
+            "identifier": identifier,
+            "summary": "Request handlers mutate persistence records directly",
+            "confidence": "high",
+            "suggestion": "Introduce an application service boundary",
+            "related_files": ["src/api/orders.ts", "src/storage/orders.ts"],
+            "evidence": ["src/api/orders.ts writes order records from the request handler"],
+            "reasoning": "The API and storage modules share one persistence operation",
+            "concern_verdict": "confirmed",
+            "concern_type": "design_concern",
+            "concern_file": "src/api/orders.ts",
+        }
+
+    state = state_mod.empty_state()
+    identifiers = (
+        "ordering_data_coupling",
+        "presentation_data_coupling",
+        "persistence_data_coupling",
+    )
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        import_holistic_issues(
+            {"assessments": {}, "issues": [payload(i) for i in identifiers]},
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+    rows = list(state["work_items"].values())
+    assert len(rows) == 3
+    merged_pairs = merge_mod._apply_merge_groups(
+        [rows], dry_run=False, timestamp=_MERGE_TIMESTAMP
+    )
+    primary_id, duplicate_ids = merged_pairs[0]
+    assert len(duplicate_ids) == 2
+    primary_identifier = primary_id.rsplit("::", 1)[-1]
+    # The reconciliation reopens the first reported duplicate in sorted
+    # order, so that one is the stand-in; the primary returns beside the
+    # other sibling.
+    standin_id = min(duplicate_ids)
+    returning_id = next(d for d in duplicate_ids if d != standin_id)
+    returning_identifier = returning_id.rsplit("::", 1)[-1]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        standin_diff = import_holistic_issues(
+            {
+                "assessments": {},
+                "issues": [payload(d.rsplit("::", 1)[-1]) for d in duplicate_ids],
+            },
+            state,
+            "typescript",
+            project_root=tmp_path,
+        )
+    assert standin_diff.get("reopened") == 1
+    assert state["work_items"][primary_id]["status"] == "fixed"
+    assert state["work_items"][standin_id]["status"] == "open"
+
+    # The primary returns beside the sibling: only the primary stays open.
+    for round_name in ("return", "repeat"):
+        with runtime_scope(RuntimeContext(project_root=tmp_path)):
+            diff = import_holistic_issues(
+                {
+                    "assessments": {},
+                    "issues": [
+                        payload(primary_identifier),
+                        payload(returning_identifier),
+                    ],
+                },
+                state,
+                "typescript",
+                project_root=tmp_path,
+            )
+        # The returning round reopens exactly the primary itself; the
+        # repeat is a no-op. The sibling must never join it.
+        expected_reopens = 1 if round_name == "return" else 0
+        assert diff.get("reopened") == expected_reopens, (
+            f"{round_name}: reopened {diff.get('reopened')}, "
+            f"expected only the returning primary"
+        )
+        assert state["work_items"][primary_id]["status"] == "open"
+        assert state["work_items"][standin_id]["status"] == "fixed"
+        assert state["work_items"][returning_id]["status"] == "auto_resolved"
+        assert (
+            state["work_items"][returning_id]["resolution_attestation"]["merged_into"]
+            == primary_id
+        )
+        open_rows = [
+            row["id"] for row in state["work_items"].values() if row["status"] == "open"
+        ]
+        assert open_rows == [primary_id], f"{round_name}: more than the primary is open"
+
+
+def test_upsert_repeated_merged_row_in_payload_reopens_once_without_self_merge() -> None:
+    """A payload repeating a merged row reopens it once, attestation intact.
+
+    The deferred pass decided each payload entry on its own, so a row
+    listed twice was deferred twice and the second, dead-end decision
+    wrote a self-merge attestation onto the row the first one had just
+    reopened. Entries are decided sequentially against live state, so the
+    repeat sees its own reopened row and leaves it alone.
+    """
+    existing, primary_id, duplicate_id, duplicate_re_report = (
+        _merged_duplicate_fixture()
+    )
+    existing[primary_id]["status"] = "fixed"
+
+    result = upsert_issues(
+        existing,
+        [duplicate_re_report, copy.deepcopy(duplicate_re_report)],
+        [],
+        _RESCAN_TIMESTAMP,
+        lang="python",
+    )
+
+    assert result[2] == 1
+    assert existing[duplicate_id]["status"] == "open"
+    assert "resolution_attestation" not in existing[duplicate_id]
+    assert existing[primary_id]["status"] == "fixed"
 
 
 

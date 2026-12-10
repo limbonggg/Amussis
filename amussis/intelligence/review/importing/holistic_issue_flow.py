@@ -204,23 +204,22 @@ def _restore_reported_merged_duplicates(
     new_ids: set[str],
     diff: dict[str, Any],
 ) -> None:
-    """Reopen one reported duplicate per dead merge chain, redirecting its
-    siblings.
+    """Reopen one reported duplicate per closed merge group.
 
     ``review --merge`` closes a duplicate as ``auto_resolved`` pointing at
     its primary. A later holistic import can re-report the duplicate while
     omitting the primary: the upsert keeps the duplicate closed because the
     primary still exists, then the stale cleanup fixes the omitted primary
     -- leaving no open representative for a finding the import still
-    reports. Reconcile against the post-cleanup state: for each merged
-    chain that no longer has an open, unsuppressed representative, reopen
-    exactly one duplicate that this import reported (``new_ids``), using
-    the same reopen shape ``upsert_issues`` uses when a primary disappears,
-    and point the chain's other reported duplicates at that reopened
-    representative so a later identical import keeps them merged instead
-    of reopening each sibling against the dead primary. Unreported
-    duplicates stay closed, so the import never resurrects work it did
-    not report, and a still-represented chain keeps its duplicates merged.
+    reports. Reconcile against the post-cleanup state: for each reported
+    duplicate whose whole merge group is closed, reopen that duplicate as
+    the group's stand-in, using the same reopen shape ``upsert_issues``
+    uses when a primary disappears. Siblings are resolved in sequence
+    against the live state, so an earlier reopened sibling represents the
+    group for the later ones, and no merge attestation is ever rewritten:
+    unreported duplicates stay closed, a still-represented group keeps its
+    duplicates merged, and a primary that returns later finds them merged
+    into itself again.
     """
     if not new_ids:
         return
@@ -248,7 +247,6 @@ def _restore_reported_merged_duplicates(
             ):
                 legacy_primary_by_duplicate[duplicate_id] = str(primary_id)
 
-    dead_chains: dict[str, list[str]] = {}
     for duplicate_id in sorted(new_ids):
         duplicate = work_items.get(duplicate_id)
         if not isinstance(duplicate, dict):
@@ -258,39 +256,25 @@ def _restore_reported_merged_duplicates(
         attestation = duplicate.get("resolution_attestation")
         if not isinstance(attestation, dict) or attestation.get("kind") != "issue_merge":
             continue
-        representative_id, terminal_id = _state_filtering.merge_chain_representative(
+        if _state_filtering.merge_chain_representative(
             duplicate_id,
             work_items,
             legacy_primary_of=legacy_primary_by_duplicate.get,
-        )
-        if representative_id:
+        ):
             continue
-        if terminal_id == duplicate_id:
-            continue
-        dead_chains.setdefault(terminal_id, []).append(duplicate_id)
-
-    for duplicate_ids in dead_chains.values():
-        representative_id = duplicate_ids[0]
-        representative = work_items[representative_id]
-        representative["reopen_count"] = representative.get("reopen_count", 0) + 1
-        representative.pop("resolution_attestation", None)
-        representative.update(
+        duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
+        duplicate.pop("resolution_attestation", None)
+        duplicate.update(
             status="open",
             resolved_at=None,
             resolution_kind=None,
             note=(
-                f"Reopened (×{representative['reopen_count']}) "
+                f"Reopened (×{duplicate['reopen_count']}) "
                 "— reappeared in import (was auto_resolved)"
             ),
         )
         diff.setdefault("reopened", 0)
         diff["reopened"] += 1
-        for duplicate_id in duplicate_ids[1:]:
-            duplicate = work_items[duplicate_id]
-            attestation = dict(duplicate["resolution_attestation"])
-            attestation["merged_into"] = representative_id
-            duplicate["resolution_attestation"] = attestation
-            duplicate["note"] = f"merged into {representative_id}"
 
 def auto_resolve_stale_holistic(
     state: StateModel,

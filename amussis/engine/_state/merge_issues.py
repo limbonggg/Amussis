@@ -785,46 +785,32 @@ def upsert_issues(
     if deferred_merges:
         # Every payload entry has landed, so each deferred duplicate's
         # chain now reflects this batch's status and suppression changes.
-        # Walk each chain to its representative and reopen at most one
-        # duplicate per dead terminal, pointing the terminal's other
-        # reported duplicates at that reopened representative so one
-        # merged concept can never come back as two open rows.
-        dead_chains: dict[str, list[tuple[str, str]]] = {}
+        # Reopen only the ones whose whole merge group is closed: an
+        # earlier reopened sibling already represents the group for the
+        # later entries, and a payload that repeats a row re-decides it
+        # against its own reopened state, so one merged concept can never
+        # come back as two open rows.
         for issue_id, detector in deferred_merges:
-            representative_id, terminal_id = merge_chain_representative(
+            if merge_chain_representative(
                 issue_id,
                 existing,
                 legacy_primary_of=legacy_primary_by_duplicate.get,
-            )
-            if representative_id:
+            ):
                 continue
-            dead_chains.setdefault(terminal_id, []).append((issue_id, detector))
-        for deferred_entries in dead_chains.values():
-            representative_id, detector = deferred_entries[0]
-            representative = existing[representative_id]
-            representative.pop("resolution_attestation", None)
-            representative["reopen_count"] = (
-                representative.get("reopen_count", 0) + 1
-            )
-            representative.update(
+            duplicate = existing[issue_id]
+            duplicate.pop("resolution_attestation", None)
+            duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
+            duplicate.update(
                 status="open",
                 resolved_at=None,
                 resolution_kind=None,
                 note=(
-                    f"Reopened (×{representative['reopen_count']}) "
+                    f"Reopened (×{duplicate['reopen_count']}) "
                     "— reappeared in scan (was auto_resolved)"
                 ),
             )
             reopened_count += 1
             changed_detectors.add(detector)
-            for issue_id, _detector in deferred_entries[1:]:
-                duplicate = existing[issue_id]
-                attestation = dict(
-                    coerce_mapping(duplicate.get("resolution_attestation"))
-                )
-                attestation["merged_into"] = representative_id
-                duplicate["resolution_attestation"] = attestation
-                duplicate["note"] = f"merged into {representative_id}"
 
     return current_ids, new_count, reopened_count, by_detector, ignored_count, changed_detectors
 

@@ -129,12 +129,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
   and repeated identical imports. A merged duplicate re-reported by a
   payload is decided against the post-batch state, so a primary returning
   later in the same payload no longer reopens its duplicate beside it;
-  chains are followed through intermediates that were themselves merged,
-  so successive merges keep the oldest duplicate merged into the
+  merge chains are followed through intermediates that were themselves
+  merged, so successive merges keep the oldest duplicate merged into the
   surviving terminal primary; and the stale-cleanup reconciliation
-  reopens exactly one representative per dead merge chain, pointing the
-  chain's other reported duplicates at it so identical re-imports cannot
-  reopen one merged concept as two open rows.
+  reopens exactly one reported duplicate per closed merge group — its
+  sibling resolves through the group's member list instead of
+  reopening, and no merge attestation is ever rewritten, so identical
+  re-imports and returning primaries keep one open row per merged
+  concept.
 - Holistic review imports now retain an exact `concern_verdict: "confirmed"`
   and create open `concerns::...` work items with the intended concern file,
   type, verdict, and stable identity instead of misrouting them to ordinary
