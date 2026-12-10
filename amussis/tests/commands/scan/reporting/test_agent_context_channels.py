@@ -135,6 +135,37 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
     _assert_neutralised(captured.out)
 
 
+def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch, capsys):
+    """Outside a recognised agent harness the instructions gate off, but the
+    scan must not stay silent about it: a one-line stderr pointer tells the
+    operator how to enable them, and stdout carries nothing."""
+    for var in (
+        "AGENT",
+        "CLAUDECODE",
+        "AMUSSIS_AGENT",
+        "GEMINI_CLI",
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+        "CODEX_SANDBOX",
+        "CURSOR_TRACE_ID",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
+    agent_context.print_llm_summary(state, badge_path=None, narrative=None)
+    captured = capsys.readouterr()
+    assert "AMUSSIS_AGENT=1" in captured.err
+    assert captured.out == ""
+
+
+def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, capsys):
+    """Inside an agent harness the full block prints instead of the pointer."""
+    monkeypatch.setenv("AMUSSIS_AGENT", "1")
+    state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
+    agent_context.print_llm_summary(state, badge_path=None, narrative=None)
+    captured = capsys.readouterr()
+    assert "INSTRUCTIONS FOR LLM" in captured.out
+    assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
+
+
 def _directive_args(action: str, config: dict, **kwargs) -> argparse.Namespace:
     return argparse.Namespace(
         directives_action=action,
