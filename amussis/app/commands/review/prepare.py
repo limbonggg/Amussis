@@ -302,6 +302,32 @@ def _print_prepare_summary(
                 "dim",
             )
         )
+    if hmac_digest and isinstance(packet_sha, str) and packet_sha:
+        print(
+            colorize(
+                "  Trusted import (--attested-external) needs this exact "
+                "provenance block in issues.json — every field required:",
+                "dim",
+            )
+        )
+        for prov_line in (
+            '    "provenance": {',
+            '      "kind": "blind_review_batch_import",',
+            '      "blind": true,',
+            '      "runner": "claude",',
+            f'      "packet_sha256": "{packet_sha}",',
+            f'      "packet_hmac": "{hmac_digest}",',
+            f'      "packet_path": "{blind_path}"',
+            "    }",
+        ):
+            print(colorize(prov_line, "dim"))
+        print(
+            colorize(
+                "  The same anchor key must be set at import time; without "
+                "packet_path the importer cannot locate the retained packet.",
+                "dim",
+            )
+        )
     print(colorize("\n  Workflow:", "bold"))
     for step_i, step in enumerate(blind_workflow(data.get("workflow", [])), 1):
         print(colorize(f"    {step_i}. {step}", "dim"))
