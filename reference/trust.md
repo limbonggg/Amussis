@@ -156,6 +156,27 @@ assessment trust never consume coverage, and none of that behavior changes:
 the key exists for harnesses that need to know the reviewed packet is one
 prepare actually produced.
 
+## Operator-attested recovery for unsigned batches
+
+`amussis review --import issues.json --operator-attested --attest "..."` is
+the durable recovery path for a blind review that was prepared without
+`AMUSSIS_REVIEW_ANCHOR_KEY`. That packet carries no HMAC, so its provenance
+can never verify and `--attested-external` can never accept it; the queue's
+`workflow::import-scores` item would otherwise stay unresolvable. The
+operator-attested import instead applies the scores durably on the
+operator's explicit attestation alone — `--attest` must still contain
+`without awareness` and `unbiased`, but no provenance or runner check is
+enforced; the self-reported runner is recorded, not trusted. The import
+audit keeps the mode `operator_attested` distinct from every HMAC-verified
+mode and records the unverified provenance reason verbatim, so the basis
+stays visible: zero evidence beyond the operator's own vouching. These
+scores are durable, not provisional like `--manual-override` — a later scan
+does not reset them — and `--operator-attested` conflicts with both
+`--manual-override` and `--attested-external`. It is a recovery path, not
+the default: set `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) before
+prepare whenever you can, so the anchored path can verify the packet
+cryptographically instead of taking the operator's word for it.
+
 ## Related
 
 - [CLI reference](cli.md) — streams, exit codes, JSON output.

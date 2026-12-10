@@ -10,6 +10,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis review --import --operator-attested --attest "..."` is the durable
+  recovery path for a blind review prepared without
+  `AMUSSIS_REVIEW_ANCHOR_KEY`, whose packet provenance can never verify
+  under `--attested-external`: with an attestation containing `without
+  awareness` and `unbiased`, the scores apply durably (never provisional,
+  unlike `--manual-override`) on the operator's explicit vouching alone,
+  the `workflow::import-scores` queue item clears, and the audit records
+  mode `operator_attested` with the unverified provenance reason verbatim.
+  It conflicts with `--manual-override` and `--attested-external`; the
+  HMAC-anchored path remains the stronger default.
 - Review packets now carry a measurable evidence manifest: each batch for a
   mapped scored dimension lists the canonical project-root-relative files
   that dimension is expected to read (`evidence_files`, with

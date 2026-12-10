@@ -81,6 +81,8 @@ class ImportParseOptions:
 
     ``attested_external`` is typed by the operator (``--attested-external``)
     and pairs with ``--attest`` and valid blind packet provenance.
+    ``operator_attested`` is the retroactive recovery path: it pairs with
+    ``--attest`` alone, with no provenance requirement.
     """
 
     lang_name: str | None = None
@@ -88,6 +90,7 @@ class ImportParseOptions:
     trusted_assessment_source: bool = False
     trusted_assessment_label: str | None = None
     attested_external: bool = False
+    operator_attested: bool = False
     manual_override: bool = False
     manual_attest: str | None = None
     project_root: str | Path | None = None
@@ -114,6 +117,7 @@ def _coerce_import_parse_options(
         trusted_assessment_label=coerce_optional_str(base.trusted_assessment_label),
         attested_external=bool(base.attested_external),
         manual_override=bool(base.manual_override),
+        operator_attested=bool(base.operator_attested),
         manual_attest=coerce_optional_str(base.manual_attest),
         project_root=_coerce_optional_path(base.project_root),
     )
@@ -501,6 +505,15 @@ def _validate_override_option_conflicts(
     """
     if options.attested_external and override_enabled:
         return ["--attested-external cannot be combined with --manual-override"]
+    if options.operator_attested and options.attested_external:
+        return ["--operator-attested cannot be combined with --attested-external"]
+    if options.operator_attested and override_enabled:
+        return ["--operator-attested cannot be combined with --manual-override"]
+    if options.operator_attested and options.allow_partial:
+        return [
+            "--operator-attested cannot be combined with --allow-partial; "
+            "operator-attested score imports require fully valid issues payloads"
+        ]
     if options.attested_external and options.allow_partial:
         return [
             "--attested-external cannot be combined with --allow-partial; "
@@ -673,6 +686,8 @@ def _parse_and_validate_import(
         manual_attest=override_attest,
         trusted_assessment_source=resolved_options.trusted_assessment_source,
         trusted_assessment_label=resolved_options.trusted_assessment_label,
+        operator_attested=resolved_options.operator_attested,
+        operator_attest=override_attest,
     )
     if policy_errors:
         return None, policy_errors

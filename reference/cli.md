@@ -153,6 +153,17 @@ pre-dispatch usage refusal), and exits `0` with an honest empty table
 (`No coverage imports recorded yet.`) when scans exist but no review has
 imported coverage — absence of imports is data, not a gate.
 
+Review import trust flags: a bare `--import` applies issues only.
+`--manual-override --attest "..."` applies provisional scores that reset on
+the next scan. `--attested-external --attest "..."` applies durable scores
+when the payload carries valid HMAC-anchored blind-packet provenance.
+`--operator-attested --attest "..."` (attestation must contain `without
+awareness` and `unbiased`) applies durable scores on the operator's
+explicit attestation alone, without verified provenance — the recovery
+path for reviews prepared without `AMUSSIS_REVIEW_ANCHOR_KEY`; it conflicts
+with `--manual-override` and `--attested-external`, and the audit records
+the unverified provenance reason. See [trust](trust.md).
+
 ## Related
 
 - [Trust model](trust.md) — operator-scoped settings, zones, plugins.

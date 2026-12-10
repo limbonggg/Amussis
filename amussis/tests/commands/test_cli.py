@@ -383,6 +383,7 @@ class TestCreateParser:
         assert args.allow_partial is False
         assert args.manual_override is False
         assert args.attested_external is False
+        assert args.operator_attested is False
         assert args.attest is None
         assert args.retrospective is True
         assert args.retrospective_max_issues == 30
@@ -427,6 +428,20 @@ class TestCreateParser:
             ]
         )
         assert args.attested_external is True
+        assert isinstance(args.attest, str)
+
+    def test_review_operator_attested_flag(self, parser):
+        args = parser.parse_args(
+            [
+                "review",
+                "--import",
+                "issues.json",
+                "--operator-attested",
+                "--attest",
+                "I validated this review was completed without awareness of overall score and is unbiased.",
+            ]
+        )
+        assert args.operator_attested is True
         assert isinstance(args.attest, str)
 
     def test_config_command_defaults(self, parser):

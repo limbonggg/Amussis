@@ -40,6 +40,7 @@ ASSESSMENT_MODE_LABELS = {
     "none": "issues-only (no assessments in payload)",
     "trusted_internal": "trusted internal (durable scores)",
     "attested_external": "attested external (durable scores)",
+    "operator_attested": "operator-attested (durable scores, unverified provenance)",
     "manual_override": "manual override (provisional scores)",
     "issues_only": "issues-only (assessments skipped)",
 }
@@ -240,6 +241,8 @@ def apply_assessment_import_policy(
     manual_attest: str | None,
     trusted_assessment_source: bool,
     trusted_assessment_label: str | None,
+    operator_attested: bool = False,
+    operator_attest: str | None = None,
 ) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
     """Apply trust gating for assessment imports (issues import always allowed)."""
     assessments = issues_data["assessments"]
@@ -256,6 +259,23 @@ def apply_assessment_import_policy(
         reason="",
         provenance=provenance_status,
     )
+
+    # Validate an explicitly chosen score-import mode before anything can
+    # short-circuit: on an assessment-free payload the no-assessments return
+    # below would otherwise let a missing or junk --attest sail through as
+    # issues-only, degrading the flag the operator set into decoration.
+    if attested_external and validate_attested_external_attestation(attested_attest) is None:
+        return None, [
+            "--attested-external requires --attest containing both "
+            "'without awareness' and 'unbiased'"
+        ]
+    if operator_attested and validate_attested_external_attestation(operator_attest) is None:
+        return None, [
+            "--operator-attested requires --attest containing both "
+            "'without awareness' and 'unbiased'"
+        ]
+    if manual_override and not (isinstance(manual_attest, str) and manual_attest.strip()):
+        return None, ["--manual-override requires --attest"]
 
     if not has_assessments:
         return _attach_assessment_policy(issues_data, policy), []
@@ -275,6 +295,14 @@ def apply_assessment_import_policy(
             policy=policy,
             provenance_status=provenance_status,
             attested_attest=attested_attest,
+        )
+
+    if operator_attested:
+        return _apply_operator_attested_policy(
+            issues_data,
+            policy=policy,
+            provenance_status=provenance_status,
+            operator_attest=operator_attest,
         )
 
     if manual_override:
@@ -331,6 +359,33 @@ def _apply_attested_external_policy(
         attest=normalized_attest,
     )
     return _attach_assessment_policy(issues_data, attested_policy), []
+
+
+def _apply_operator_attested_policy(
+    issues_data: NormalizedReviewImportPayload,
+    *,
+    policy: AssessmentImportPolicyModel,
+    provenance_status: AssessmentProvenanceModel,
+    operator_attest: str | None,
+) -> tuple[NormalizedReviewImportPayload | None, list[str]]:
+    normalized_attest = validate_attested_external_attestation(operator_attest)
+    if normalized_attest is None:
+        return None, [
+            "--operator-attested requires --attest containing both "
+            "'without awareness' and 'unbiased'"
+        ]
+    provenance_reason = provenance_status.reason.strip() or "untrusted provenance"
+    operator_policy = replace(
+        policy,
+        mode="operator_attested",
+        trusted=True,
+        reason=(
+            "operator-attested import without verified provenance "
+            f"(durable scores); provenance: {provenance_reason}"
+        ),
+        attest=normalized_attest,
+    )
+    return _attach_assessment_policy(issues_data, operator_policy), []
 
 
 def _apply_manual_override_policy(

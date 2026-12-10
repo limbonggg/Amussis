@@ -8,11 +8,13 @@ new facade bypass.
 
 from __future__ import annotations
 
-TRUSTED_ASSESSMENT_MODES = frozenset({"trusted_internal", "attested_external"})
+TRUSTED_ASSESSMENT_MODES = frozenset(
+    {"trusted_internal", "attested_external", "operator_attested"}
+)
 """Import modes whose assessment updates durable state."""
 
 REAL_REVIEW_MODES = frozenset(
-    {"holistic", "per_file", "trusted_internal", "attested_external"}
+    {"holistic", "per_file", "trusted_internal", "attested_external", "operator_attested"}
 )
 """Audit modes that count as a genuine review completing."""
 

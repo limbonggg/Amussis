@@ -25,12 +25,23 @@ def _add_trust_options(p_review: argparse.ArgumentParser) -> None:
         ),
     )
     g_trust.add_argument(
+        "--operator-attested",
+        action="store_true",
+        help=(
+            "Apply assessments as durable scores on the operator's explicit "
+            "attestation alone, without verified blind-packet provenance — "
+            "the recovery path for reviews prepared without "
+            "AMUSSIS_REVIEW_ANCHOR_KEY. Requires --attest."
+        ),
+    )
+    g_trust.add_argument(
         "--attest",
         type=str,
         default=None,
         help=(
-            "Required with --manual-override or --attested-external. "
-            "For attested external imports include both phrases "
+            "Required with --manual-override, --attested-external or "
+            "--operator-attested. "
+            "For attested and operator-attested imports include both phrases "
             "'without awareness' and 'unbiased'."
         ),
     )
