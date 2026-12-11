@@ -163,6 +163,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Cluster drill-in truthfulness: `amussis next --cluster <name>` / `plan queue --cluster` for a cluster with no members in the execution queue (e.g. planned-only) previously rendered the cluster header over unrelated queue items with exit 0; it now renders a truthful empty state naming why. Printed resolve guidance states the 50-character note minimum, and the rescan tip no longer recommends a scan command that is gated while the queue is non-empty.
 - Review evidence collection repaired for `test_strategy` and
   `api_surface_coherence`: rust's relative-keyed dep graph is now
   resolved through the tolerant lookup (critical-untested and structure

@@ -26,7 +26,7 @@ def test_smell_issue_only_suggests_its_matching_fixer() -> None:
     ) == "amussis autofix dead-useeffect --dry-run"
     assert primary_command_for_issue(
         hardcoded_url, supported_fixers=_SUPPORTED_SMELL_FIXERS
-    ) == 'amussis plan resolve "smells::src/assets.ts::hardcoded_url" --note "<what you did>" --confirm'
+    ) == 'amussis plan resolve "smells::src/assets.ts::hardcoded_url" --note "<what you did (min 50 chars)>" --confirm'
     assert not render_mod.fixer_matches_issue(
         {"detector": "unregistered_detector"}, "dead-useeffect"
     )

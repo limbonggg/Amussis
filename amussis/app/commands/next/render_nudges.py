@@ -98,7 +98,8 @@ def render_single_item_resolution_hint(items: list[dict]) -> None:
 
     item_id = safe_display(item["id"], limit=0)
     print(
-        f'    amussis plan resolve "{item_id}" --note "<what you did>" --confirm'
+        f'    amussis plan resolve "{item_id}"'
+        ' --note "<what you did (min 50 chars)>" --confirm'
     )
     print(
         f'    amussis plan skip --permanent "{item_id}" --note "<why>" '
@@ -278,7 +279,8 @@ def render_followup_nudges(
     if queue_total > 10:
         print(colorize(
             "\n  Tip: after structural fixes (splitting files, moving code), rescan to "
-            "let cascade effects settle: `amussis scan --path .`",
+            "let cascade effects settle: `amussis scan --path .` — gated while your "
+            "queue is non-empty (exit 3), so run it once the queue clears.",
             "dim",
         ))
 

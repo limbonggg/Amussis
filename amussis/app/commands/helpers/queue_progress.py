@@ -77,6 +77,40 @@ def plan_ordered_in_queue(items, plan: Mapping[str, Any]) -> int:
     return count
 
 
+def cluster_absent_from_execution_reason(
+    plan: Mapping[str, Any] | None,
+    cluster: str | None,
+) -> str | None:
+    """Why a named cluster renders empty, for the empty-state line.
+
+    Callers invoke this only when the focused view is already empty.  A
+    planned-only cluster (or one still in ``review``/``deferred``) explains
+    the absence: its recorded members have not entered the execution
+    queue, so the drill-in is truthfully empty rather than serving the
+    items that happen to be queued instead.
+    """
+    if not plan or not cluster or not cluster_exists(plan, cluster):
+        return None
+    cluster_data = coerce_mapping(coerce_mapping(plan.get("clusters")).get(cluster))
+    member_ids = set(coerce_sequence(cluster_data.get("issue_ids")))
+    if not member_ids:
+        return f"Cluster '{cluster}' has no member issues recorded in the plan."
+    policy = str(cluster_data.get("execution_policy") or "")
+    status = str(cluster_data.get("execution_status") or "")
+    member_word = "member" if len(member_ids) == 1 else "members"
+    if status != "active" and (
+        policy == "planned_only" or status in {"review", "deferred"}
+    ):
+        return (
+            f"Cluster '{cluster}' is planned-only with {len(member_ids)} "
+            f"recorded {member_word}, but none are in the execution queue."
+        )
+    return (
+        f"Cluster '{cluster}' has {len(member_ids)} recorded {member_word}, "
+        "but none are in the execution queue for this view."
+    )
+
+
 @dataclass(frozen=True)
 class QueueBreakdown:
     """All numbers needed to render the standardized queue display."""
@@ -476,6 +510,7 @@ def show_score_with_plan_context(state: StateModel, prev) -> None:
 __all__ = [
     "QueueBreakdown",
     "ScoreDisplayMode",
+    "cluster_absent_from_execution_reason",
     "format_plan_delta",
     "format_queue_block",
     "format_queue_headline",
