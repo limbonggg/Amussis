@@ -138,7 +138,9 @@ def _build_type_discipline_context(
             for strategy, items in type_strategy_census.items()
         }
     if type_shape_clusters:
-        context["type_shape_clusters"] = type_shape_clusters
+        # The producer sorts largest-first (type_count descending); trim
+        # like every other evidence list in this packet.
+        context["type_shape_clusters"] = type_shape_clusters[:20]
     return context
 
 

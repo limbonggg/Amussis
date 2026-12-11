@@ -57,7 +57,8 @@ _PUB_FN_RE = re.compile(
     r"(?m)^\s*pub\s+(?:(?:const|async|unsafe|extern)(?:\s+|$))*fn\s+([A-Za-z_]\w*)\s*\("
 )
 _PUB_CONST_RE = re.compile(
-    r"(?m)^\s*pub\s+(?:const|static)\s+(?!fn\b)([A-Za-z_]\w*)"
+    r"(?m)^\s*pub\s+(?:const|static)\s+"
+    r"(?:(?:mut|unsafe|extern)\s+)*(?!fn\b|mut\b|unsafe\b|extern\b)([A-Za-z_]\w*)"
 )
 _PUB_SURFACE_RE = re.compile(r"(?m)^\s*pub\s+(?:mod|use)\b")
 _IMPL_RE = re.compile(r"(?m)^\s*impl(?:<[^>]+>)?\s+([A-Za-z_]\w*)\s+for\s+([A-Za-z_]\w*)")
@@ -79,10 +80,7 @@ _STRUCT_DECL_RE = re.compile(
     r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)*struct[ \t]+([A-Za-z_]\w*)"
 )
 _FIELD_RE = re.compile(r"(?:pub(?:\([^)]*\))?[ \t]+)?([A-Za-z_]\w*)[ \t]*:")
-_CALL_RE = re.compile(
-    r"^(?P<target>self\.\w+\.\w+|self\.\w+|(?:::)?[A-Za-z_]\w*(?:::<[^>{}]*>)?(?:::[A-Za-z_]\w*(?:::<[^>{}]*>)?)*)\s*\(",
-    re.DOTALL,
-)
+_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
 # Result/Option construction is how Rust functions terminate, not forwarding:
 # counting `Ok(x)` bodies as passthroughs would punish idiomatic style and
@@ -109,19 +107,60 @@ def _matching_brace(text: str, open_pos: int) -> int | None:
     return None
 
 
-def _fn_body(text: str, start: int) -> str | None:
-    """Body text (without braces) for the fn whose params end before *start*."""
+def _matching_angle_close(text: str, open_pos: int) -> int | None:
+    """Index of the `>` matching the `<` at *open_pos*, nesting-aware.
+
+    Regexes cannot balance nested generics (``Vec<u64>`` inside
+    ``HashMap<String, Vec<u64>>``), so turbofish skipping scans angle
+    depth instead. `->`/`=>` arrows are skipped as a unit so a
+    fn-pointer return arrow inside generic args never closes a bracket.
+    """
     depth = 0
+    index = open_pos
+    while index < len(text):
+        if text.startswith(("->", "=>"), index):
+            index += 2
+            continue
+        char = text[index]
+        if char == "<":
+            depth += 1
+        elif char == ">":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _fn_body(text: str, start: int) -> str | None:
+    """Body text (without braces) for the fn whose params end before *start*.
+
+    The signature scan is bracket-aware across `()`, `[]`, and `<>`: a
+    `;` inside a type like `[u8; 3]` (in a param or a return type) does
+    not end the search, and only a `{` at zero depth opens the body.
+    """
+    paren_depth = bracket_depth = angle_depth = 0
     index = start
     while index < len(text):
+        if text.startswith(("->", "=>"), index):
+            index += 2
+            continue
         char = text[index]
         if char == "(":
-            depth += 1
+            paren_depth += 1
         elif char == ")":
-            depth = max(0, depth - 1)
-        elif depth == 0 and char == ";":
+            paren_depth = max(0, paren_depth - 1)
+        elif char == "[":
+            bracket_depth += 1
+        elif char == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif char == "<":
+            angle_depth += 1
+        elif char == ">":
+            angle_depth = max(0, angle_depth - 1)
+        elif paren_depth == bracket_depth == angle_depth == 0 and char == ";":
             return None
-        elif depth == 0 and char == "{":
+        elif paren_depth == bracket_depth == angle_depth == 0 and char == "{":
             close = _matching_brace(text, index)
             return None if close is None else text[index + 1 : close]
         index += 1
@@ -149,14 +188,50 @@ def _body_statements(body: str) -> list[str]:
 
 
 def _passthrough_target(statement: str) -> str | None:
-    """Call target when *statement* is exactly one call expression."""
+    """Call target when *statement* is exactly one call expression.
+
+    The target path is scanned segment by segment, skipping each
+    turbofish ``::<...>`` by angle depth, so nested generics such as
+    ``inner::<HashMap<String, Vec<u64>>>(id)`` parse as one call. The
+    returned target is the `self.…` chain (identifier or tuple-field
+    segments, method turbofish dropped), or the final path segment for
+    a free/path call.
+    """
     text = statement
     if text.startswith("return "):
         text = text[len("return ") :].lstrip()
-    match = _CALL_RE.match(text)
-    if match is None:
+    self_match = re.match(r"self(?:\.(?:[A-Za-z_]\w*|\d+))+", text)
+    if self_match is not None:
+        target: str | None = self_match.group(0)
+        pos = self_match.end()
+        while text.startswith("::<", pos):
+            close = _matching_angle_close(text, pos + 2)
+            if close is None:
+                return None
+            pos = close + 1
+    else:
+        pos = 2 if text.startswith("::") else 0
+        target = None
+        while True:
+            ident = _IDENT_RE.match(text, pos)
+            if ident is None:
+                return None
+            target = ident.group(0)
+            pos = ident.end()
+            if text.startswith("::<", pos):
+                close = _matching_angle_close(text, pos + 2)
+                if close is None:
+                    return None
+                pos = close + 1
+            if text.startswith("::", pos) and not text.startswith("::<", pos):
+                pos += 2
+                continue
+            break
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    if pos >= len(text) or text[pos] != "(":
         return None
-    open_pos = match.end() - 1
+    open_pos = pos
     depth = 0
     close_pos: int | None = None
     for index in range(open_pos, len(text)):
@@ -175,10 +250,7 @@ def _passthrough_target(statement: str) -> str | None:
         tail = tail.rstrip()
     if tail:
         return None
-    target = match.group("target")
-    if target.startswith("self."):
-        return target
-    return target.split("::<", 1)[0].rsplit("::", 1)[-1]
+    return target
 
 
 def _impl_blocks(text: str):
@@ -191,6 +263,55 @@ def _impl_blocks(text: str):
         if close is None:
             continue
         yield match.start(), close, match.group(1), text[match.end() : open_pos]
+
+
+def _is_trait_impl_header(header: str) -> bool:
+    """True when *header* carries a top-level ``Trait for Type`` separator.
+
+    The header is the text after an impl's first path. Only a `for` at
+    zero angle/bracket/paren depth, before any `where`, separates trait
+    from type — except an `for<'a>` HRTB binder (`for` + `<` + lifetime),
+    which never does. A `for` opening a qualified path
+    (``for <T as Trait>::Item``) is a separator. Bounds after `where` —
+    e.g. `T: for<'a> Bar<'a>` on an inherent impl — are never separators,
+    so such impls stay inherent.
+    """
+    depth = 0
+    index = 0
+    while index < len(header):
+        if header.startswith(("->", "=>"), index):
+            index += 2
+            continue
+        char = header[index]
+        if char in "<([":
+            depth += 1
+        elif char in ">)]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and (char.isalpha() or char == "_"):
+            ident = _IDENT_RE.match(header, index)
+            if ident is not None:
+                word = ident.group(0)
+                if word == "where":
+                    return False
+                if word == "for":
+                    pos = ident.end()
+                    while pos < len(header) and header[pos].isspace():
+                        pos += 1
+                    if pos >= len(header) or header[pos] != "<":
+                        return True
+                    # `for<` opens either an HRTB binder (`for<'a>`, a
+                    # lifetime first) or a qualified self-type
+                    # (`for <T as Trait>::Item`); only the binder is not
+                    # a separator.
+                    angle_pos = pos + 1
+                    while angle_pos < len(header) and header[angle_pos].isspace():
+                        angle_pos += 1
+                    if angle_pos >= len(header) or header[angle_pos] != "'":
+                        return True
+                index = ident.end()
+                continue
+        index += 1
+    return False
 
 
 def _split_top_level(body: str) -> list[str]:
@@ -334,7 +455,7 @@ def review_abstraction_signals(file_contents: dict[str, str]) -> dict:
         inherent_blocks: list[tuple[str, int, int]] = []
         block_start_by_type: dict[str, int] = {}
         for start, close, first_path, header in _impl_blocks(text):
-            if re.search(r"\bfor\b", header):
+            if _is_trait_impl_header(header):
                 trait_implementations.append(
                     {"name": first_path.rsplit("::", 1)[-1], "file": rpath}
                 )

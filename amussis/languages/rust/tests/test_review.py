@@ -413,3 +413,188 @@ def test_holistic_context_populates_rust_hooks_via_config(tmp_path, set_project_
     assert ctx["abstractions"]["summary"]["total_wrappers"] >= 4
     assert ctx["abstractions"]["summary"]["delegation_heavy_class_count"] == 1
     assert "src/" in ctx["conventions"]["sibling_behavior"]
+
+
+def test_abstraction_signals_array_types_do_not_hide_fn_bodies():
+    """A `;` inside `[u8; 3]` (param or return type) is not a body terminator."""
+    from amussis.languages.rust.review import review_abstraction_signals
+
+    signals = review_abstraction_signals(
+        {
+            "src/client.rs": (
+                "pub struct Inner;\n"
+                "impl Inner {\n"
+                "    pub fn fetch(&self, buf: [u8; 3]) {}\n"
+                "}\n"
+                "pub struct Client { pub inner: Inner }\n"
+                "impl Client {\n"
+                "    pub fn load(&self, buf: [u8; 3]) { self.inner.fetch(buf) }\n"
+                "    pub fn load_ret(&self, buf: [u8; 3]) -> [u8; 3] {\n"
+                "        self.inner.fetch(buf)\n"
+                "    }\n"
+                "    pub fn load_res(&self, buf: [u8; 3]) -> Result<[u8; 3], String> {\n"
+                "        self.inner.fetch(buf)\n"
+                "    }\n"
+                "}\n"
+            )
+        }
+    )
+
+    assert signals["wrappers_by_file"] == [
+        {
+            "file": "src/client.rs",
+            "count": 3,
+            "samples": [
+                "load->self.inner.fetch",
+                "load_ret->self.inner.fetch",
+                "load_res->self.inner.fetch",
+            ],
+        }
+    ]
+
+
+def test_abstraction_signals_nested_turbofish_calls_are_passthroughs():
+    """Nested generic args in a turbofish must not truncate the call target."""
+    from amussis.languages.rust.review import review_abstraction_signals
+
+    signals = review_abstraction_signals(
+        {
+            "src/fwd.rs": (
+                "fn a(id: u64) { inner::<Vec<u64>>(id) }\n"
+                "fn b(id: u64) { inner::<HashMap<String, u64>>(id) }\n"
+                "fn c(id: u64) { inner::<HashMap<String, Vec<u64>>>(id) }\n"
+            )
+        }
+    )
+
+    assert signals["wrappers_by_file"] == [
+        {
+            "file": "src/fwd.rs",
+            "count": 3,
+            "samples": ["a->inner", "b->inner", "c->inner"],
+        }
+    ]
+
+
+def test_abstraction_signals_pub_const_skips_mut_and_unsafe_modifiers():
+    """`static mut` / `const unsafe fn` modifiers are not symbol names.
+
+    Collapsing two `static mut` items into one `mut` symbol (or counting
+    `unsafe` from a `const unsafe fn`) undercounts defined symbols and
+    skews the facade ratio.
+    """
+    from amussis.languages.rust.review import review_abstraction_signals
+
+    statics = review_abstraction_signals(
+        {
+            "src/lib.rs": (
+                "pub static mut FOO: u64 = 0;\n"
+                "pub static mut BAR: u64 = 0;\n"
+                "pub use crate::a::A;\n"
+                "pub use crate::b::B;\n"
+                "pub use crate::c::C;\n"
+                "pub use crate::d::D;\n"
+            )
+        }
+    )
+    # Two distinct definitions + 4 re-exports: ratio 4/6 < 0.7, no facade.
+    # Collapsed to a single `mut` symbol it would look like 1 defined, 0.8.
+    assert statics["facade_modules"] == []
+
+    unsafe_fn = review_abstraction_signals(
+        {
+            "src/lib.rs": (
+                "pub const unsafe fn raw() {}\n"
+                "pub use crate::a::A;\n"
+                "pub use crate::b::B;\n"
+                "pub use crate::c::C;\n"
+                "pub use crate::d::D;\n"
+            )
+        }
+    )
+    # Only `raw` is defined; `unsafe` must not register as a symbol.
+    assert unsafe_fn["facade_modules"] == [
+        {
+            "file": "src/lib.rs",
+            "re_export_ratio": 0.8,
+            "defined_symbols": 1,
+            "re_exported_symbols": 4,
+            "samples": ["A", "B", "C", "D"],
+            "loc": 5,
+        }
+    ]
+
+
+def test_abstraction_signals_hrtb_where_clause_stays_inherent_impl():
+    """A `for<'a>` bound in a where clause is not a trait-impl separator.
+
+    Only a top-level `for` before the type position (``Trait for Type``)
+    makes an impl a trait impl; an HRTB binder in the where clause keeps
+    the block inherent so its methods stay in delegation analysis.
+    """
+    from amussis.languages.rust.review import review_abstraction_signals
+
+    signals = review_abstraction_signals(
+        {
+            "src/client.rs": (
+                "pub trait Bar<'a> {}\n"
+                "pub struct Inner;\n"
+                "pub struct Client<T> { pub inner: Inner }\n"
+                "impl<T> Client<T> where T: for<'a> Bar<'a> {\n"
+                "    pub fn a(&self) { self.inner.fetch() }\n"
+                "    pub fn b(&self) { self.inner.fetch() }\n"
+                "    pub fn c(&self) { self.inner.fetch() }\n"
+                "    pub fn d(&self) { self.inner.fetch() }\n"
+                "    pub fn real_work(&self) { let value = compute(); }\n"
+                "}\n"
+                "impl<'a, T> Bar<'a> for Client<T> {}\n"
+                "impl<T> Target for <Vec<T> as IntoIterator>::Item {}\n"
+                "fn compute() {}\n"
+            )
+        }
+    )
+
+    assert signals["trait_implementations"] == [
+        {"name": "Bar", "file": "src/client.rs"},
+        {"name": "Target", "file": "src/client.rs"},
+    ]
+    delegation = signals["delegation_classes"]
+    assert len(delegation) == 1
+    entry = delegation[0]
+    assert entry["class_name"] == "Client"
+    assert entry["delegate_target"] == "inner"
+    assert entry["delegation_ratio"] == 0.8
+    assert entry["method_count"] == 5
+    assert entry["delegate_count"] == 4
+
+
+def test_abstraction_signals_self_chain_turbofish_and_tuple_field():
+    """Method turbofish and tuple-field (`self.0`) forwards are passthroughs."""
+    from amussis.languages.rust.review import review_abstraction_signals
+
+    signals = review_abstraction_signals(
+        {
+            "src/client.rs": (
+                "pub struct Inner;\n"
+                "impl Inner { pub fn fetch(&self, id: u64) {} }\n"
+                "pub struct Client { pub inner: Inner }\n"
+                "pub struct TupleClient(Inner);\n"
+                "impl Client {\n"
+                "    pub fn load(&self, id: u64) {\n"
+                "        self.inner.fetch::<Vec<u64>>(id)\n"
+                "    }\n"
+                "}\n"
+                "impl TupleClient {\n"
+                "    pub fn load(&self, id: u64) { self.0.fetch(id) }\n"
+                "}\n"
+            )
+        }
+    )
+
+    assert signals["wrappers_by_file"] == [
+        {
+            "file": "src/client.rs",
+            "count": 2,
+            "samples": ["load->self.inner.fetch", "load->self.0.fetch"],
+        }
+    ]
