@@ -242,8 +242,10 @@ def test_jscpd_ignore_arg_threads_absolute_gitignore_globs(git_repo: Path) -> No
 def _capture_jscpd_cmd(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     captured: dict[str, list[str]] = {}
 
-    def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
-        del timeout
+    def _run(
+        cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        del timeout, env
         captured["cmd"] = list(cmd)
         output = Path(cmd[cmd.index("--output") + 1])
         (output / "jscpd-report.json").write_text(
@@ -263,8 +265,10 @@ def _jscpd_diagnostics(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict]:
     diag: dict = {}
     real_run = jscpd_adapter._run_jscpd_command
 
-    def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
-        result = real_run(cmd, timeout=timeout)
+    def _run(
+        cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        result = real_run(cmd, timeout=timeout, env=env)
         output = Path(cmd[cmd.index("--output") + 1])
         report = output / "jscpd-report.json"
         diag["cmd"] = list(cmd)
