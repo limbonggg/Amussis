@@ -149,6 +149,52 @@ def test_grouping_key_unknown_detector():
     key = grouping_key(f, None)
     assert key == "detector::totally_unknown"
 
+def test_grouping_key_clippy_splits_by_lint_kind():
+    from amussis.base.registry import DETECTORS
+
+    meta = DETECTORS["clippy_warning"]
+    bare = _issue("c1", "clippy_warning", detail={"kind": "expect_used"})
+    namespaced = _issue(
+        "c2", "clippy_warning", detail={"kind": "clippy::expect_used"}
+    )
+    panic = _issue("c3", "clippy_warning", detail={"kind": "panic"})
+    no_kind = _issue("c4", "clippy_warning")
+
+    assert grouping_key(bare, meta) == "detector::clippy_warning::expect_used"
+    assert grouping_key(namespaced, meta) == "detector::clippy_warning::expect_used"
+    assert grouping_key(panic, meta) == "detector::clippy_warning::panic"
+    assert grouping_key(no_kind, meta) == "detector::clippy_warning"
+    assert (
+        cluster_name_from_key(grouping_key(bare, meta))
+        == "auto/clippy_warning-expect_used"
+    )
+
+
+def test_auto_cluster_clippy_per_lint_clusters_stay_planned_only():
+    issues = [
+        *(
+            _issue(f"e{i}", "clippy_warning", detail={"kind": "expect_used"})
+            for i in range(3)
+        ),
+        *(
+            _issue(f"p{i}", "clippy_warning", detail={"kind": "panic"})
+            for i in range(2)
+        ),
+    ]
+    plan = empty_plan()
+    auto_cluster_issues(plan, _state_with(*issues))
+
+    assert "auto/clippy_warning" not in plan["clusters"]
+    expect_cluster = plan["clusters"]["auto/clippy_warning-expect_used"]
+    assert set(expect_cluster["issue_ids"]) == {"e0", "e1", "e2"}
+    assert "expect_used" in expect_cluster["description"]
+    assert (
+        expect_cluster["execution_policy"]
+        == EXECUTION_POLICY_PLANNED_ONLY
+    )
+    panic_cluster = plan["clusters"]["auto/clippy_warning-panic"]
+    assert set(panic_cluster["issue_ids"]) == {"p0", "p1"}
+
 
 def test_cluster_name_auto():
     assert cluster_name_from_key("auto::unused") == "auto/unused"

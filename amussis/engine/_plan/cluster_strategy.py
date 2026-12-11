@@ -11,6 +11,21 @@ from amussis.engine._state.issue_semantics import (
 )
 
 
+def _detail_kind(detail) -> str:
+    """Clustering subtype from ``detail.kind``, namespace-free.
+
+    Clippy findings carry the bare lint name as ``kind`` (and the full
+    ``clippy::<lint>`` code as ``code``); strip a ``clippy::`` prefix
+    here too so a full code pasted into ``kind`` still clusters per
+    lint instead of yielding a four-part grouping key whose subtype
+    slot reads ``clippy``.
+    """
+    kind = str(detail.get("kind") or "").strip()
+    if kind.startswith("clippy::"):
+        kind = kind[len("clippy::"):]
+    return kind
+
+
 def grouping_key(issue: dict, meta: DetectorMeta | None) -> str | None:
     """Compute a deterministic grouping key for a issue.
 
@@ -33,14 +48,12 @@ def grouping_key(issue: dict, meta: DetectorMeta | None) -> str | None:
         return None
 
     if meta.action_type == "auto_fix":
-        detail = coerce_mapping(issue.get("detail"))
-        kind = detail.get("kind", "")
+        kind = _detail_kind(coerce_mapping(issue.get("detail")))
         if kind:
             return f"auto::{detector}::{kind}"
         return f"auto::{detector}"
 
-    detail = coerce_mapping(issue.get("detail"))
-    kind = detail.get("kind", "")
+    kind = _detail_kind(coerce_mapping(issue.get("detail")))
     if kind:
         return f"detector::{detector}::{kind}"
     return f"detector::{detector}"
@@ -73,11 +86,15 @@ def generate_description(
         return f"Address {count} {dimension} review issues"
 
     display = meta.display if meta else detector
+    kind = (
+        _detail_kind(coerce_mapping(members[0].get("detail"))) if members else ""
+    )
+    subject = f"{display} ({kind})" if kind else display
 
     if meta and meta.action_type == "auto_fix":
-        return f"Remove {count} {display} issues"
+        return f"Remove {count} {subject} issues"
 
-    return f"Fix {count} {display} issues"
+    return f"Fix {count} {subject} issues"
 
 
 def subtype_has_fixer(meta: DetectorMeta, subtype: str | None) -> str | None:
