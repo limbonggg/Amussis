@@ -287,6 +287,7 @@ def test_abstraction_signals_count_free_function_forwarding():
                 "fn b(id: u64) { crate::inner::go(id) }\n"
                 "fn c(id: u64) { inner::<u64>(id) }\n"
                 "fn d(id: u64) { let x = compute(id); }\n"
+                "fn e(id: u64) -> Result<u64, String> { Ok(id) }\n"
             )
         }
     )

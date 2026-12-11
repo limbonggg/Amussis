@@ -84,6 +84,11 @@ _CALL_RE = re.compile(
     re.DOTALL,
 )
 
+# Result/Option construction is how Rust functions terminate, not forwarding:
+# counting `Ok(x)` bodies as passthroughs would punish idiomatic style and
+# distort the wrapper-rate sub-axis.
+_CONSTRUCTOR_TARGETS = frozenset({"Ok", "Err", "Some"})
+
 
 def _prepared(content: str) -> str:
     """Comment-stripped, string-masked source for structural regex scans."""
@@ -323,6 +328,8 @@ def review_abstraction_signals(file_contents: dict[str, str]) -> dict:
             )
             shape["types"].add(type_name)
             shape["files"].add(rpath)
+        for type_name, field_names in fields_by_type.items():
+            global_fields.setdefault(type_name, set()).update(field_names)
 
         inherent_blocks: list[tuple[str, int, int]] = []
         block_start_by_type: dict[str, int] = {}
@@ -353,7 +360,11 @@ def review_abstraction_signals(file_contents: dict[str, str]) -> dict:
                 statements = _body_statements(body)
                 if len(statements) == 1:
                     target = _passthrough_target(statements[0])
-            if target is not None and target != match.group(1):
+            if (
+                target is not None
+                and target != match.group(1)
+                and target not in _CONSTRUCTOR_TARGETS
+            ):
                 wrappers.append(f"{match.group(1)}->{target}")
             if owner is not None:
                 methods_by_type.setdefault(owner, []).append((match.group(1), target))
@@ -363,40 +374,22 @@ def review_abstraction_signals(file_contents: dict[str, str]) -> dict:
                 {"file": rpath, "count": len(wrappers), "samples": wrappers[:5]}
             )
 
-        for type_name in sorted(methods_by_type):
-            methods = methods_by_type[type_name]
-            if len(methods) <= 3:
-                continue
-            known_fields = fields_by_type.get(type_name)
-            delegating: dict[str, list[str]] = {}
-            for method_name, target in methods:
-                if target is None or not target.startswith("self."):
-                    continue
-                field = target[len("self.") :].split(".")[0]
-                if known_fields is not None and field not in known_fields:
-                    continue
-                delegating.setdefault(field, []).append(method_name)
-            if not delegating:
-                continue
-            top_field = max(sorted(delegating), key=lambda f: len(delegating[f]))
-            ratio = len(delegating[top_field]) / len(methods)
-            if ratio > 0.5:
-                delegation_classes.append(
-                    {
-                        "file": rpath,
-                        "class_name": type_name,
-                        "line": text.count("\n", 0, block_start_by_type[type_name]) + 1,
-                        "delegation_ratio": round(ratio, 2),
-                        "method_count": len(methods),
-                        "delegate_count": len(delegating[top_field]),
-                        "delegate_target": top_field,
-                        "sample_methods": delegating[top_field][:5],
-                    }
-                )
+        for type_name, methods in methods_by_type.items():
+            global_methods.setdefault(type_name, []).extend(
+                (method_name, target, rpath) for method_name, target in methods
+            )
+            counts = file_method_counts.setdefault(type_name, {})
+            counts[rpath] = counts.get(rpath, 0) + len(methods)
+            block_line_by_type_file.setdefault(
+                (type_name, rpath),
+                text.count("\n", 0, block_start_by_type[type_name]) + 1,
+            )
 
-        defined_names = {m.group(1) for m in _PUB_TYPE_RE.finditer(text)} | {
-            m.group(1) for m in _PUB_FN_RE.finditer(text)
-        }
+        defined_names = (
+            {m.group(1) for m in _PUB_TYPE_RE.finditer(text)}
+            | {m.group(1) for m in _PUB_FN_RE.finditer(text)}
+            | {m.group(1) for m in _PUB_CONST_RE.finditer(text)}
+        )
         public_defined = {n for n in defined_names if not n.startswith("_")}
         re_exported_names: set[str] = set()
         for spec in iter_pub_use_specs(content):
@@ -418,6 +411,46 @@ def review_abstraction_signals(file_contents: dict[str, str]) -> dict:
                         "loc": len(content.splitlines()),
                     }
                 )
+
+    # Delegation aggregates methods by type across files against the global
+    # field set: a struct defined in one file gates self.<field> forwards in
+    # another (self.<own-method> calls are not field delegation), and split
+    # inherent impls share one method_count. Entries attribute to the file
+    # holding the most methods of the type (name tiebreak).
+    for type_name in sorted(global_methods):
+        methods = global_methods[type_name]
+        if len(methods) <= 3:
+            continue
+        known_fields = global_fields.get(type_name)
+        delegating: dict[str, list[str]] = {}
+        for method_name, target, _rpath in methods:
+            if target is None or not target.startswith("self."):
+                continue
+            field = target[len("self.") :].split(".")[0]
+            if known_fields is not None and field not in known_fields:
+                continue
+            delegating.setdefault(field, []).append(method_name)
+        if not delegating:
+            continue
+        top_field = max(sorted(delegating), key=lambda f: len(delegating[f]))
+        ratio = len(delegating[top_field]) / len(methods)
+        if ratio > 0.5:
+            dominant_file = sorted(
+                file_method_counts[type_name].items(),
+                key=lambda item: (-item[1], item[0]),
+            )[0][0]
+            delegation_classes.append(
+                {
+                    "file": dominant_file,
+                    "class_name": type_name,
+                    "line": block_line_by_type_file[(type_name, dominant_file)],
+                    "delegation_ratio": round(ratio, 2),
+                    "method_count": len(methods),
+                    "delegate_count": len(delegating[top_field]),
+                    "delegate_target": top_field,
+                    "sample_methods": delegating[top_field][:5],
+                }
+            )
 
     type_shapes = [
         {
