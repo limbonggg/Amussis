@@ -412,7 +412,7 @@ def test_cache_never_hashes_paths_outside_the_project(tmp_path: Path):
     assert set(files) == {"src/a.py"}
     assert files["src/a.py"]["content_hash"] == "0123456789abcdef"
     assert len(calls) == 1
-    assert calls[0].endswith("src/a.py")
+    assert calls[0].replace("\\", "/").endswith("src/a.py")
 
 
 def test_cache_never_hashes_symlink_escape(tmp_path: Path):
