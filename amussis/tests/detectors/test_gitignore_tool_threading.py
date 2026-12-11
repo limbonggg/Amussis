@@ -225,7 +225,7 @@ def test_jscpd_ignore_arg_threads_absolute_gitignore_globs(git_repo: Path) -> No
     _build_js_project(git_repo)
 
     patterns = set(_jscpd_ignore_arg(git_repo).split(","))
-    root = str(git_repo.resolve())
+    root = git_repo.resolve().as_posix()
 
     assert f"{root}/ignored_dir" in patterns
     assert f"{root}/ignored_dir/**" in patterns
@@ -267,7 +267,7 @@ def test_jscpd_command_threads_no_gitignore_in_git_tree(
     cmd = captured["cmd"]
     assert "--no-gitignore" in cmd
     ignore_arg = cmd[cmd.index("--ignore") + 1]
-    root = str(git_repo.resolve())
+    root = git_repo.resolve().as_posix()
     assert f"{root}/ignored_dir/**" in ignore_arg.split(",")
     assert f"{root}/ignored_file.js" in ignore_arg.split(",")
 

@@ -140,12 +140,15 @@ def _jscpd_ignore_arg(
         else gitignore_relpaths
     )
     if ignored:
-        resolved_root = scan_path.resolve()
+        root_posix = scan_path.resolve().as_posix()
         for relpath in ignored:
             trimmed = relpath.strip("/")
             if not trimmed:
                 continue
-            absolute = str(resolved_root / trimmed)
+            # Posix form on every platform: minimatch treats backslashes as
+            # escape characters, so the native Windows path form would be a
+            # malformed glob that never matches — or worse.
+            absolute = f"{root_posix}/{trimmed}"
             patterns.add(absolute)
             if relpath.endswith("/"):
                 patterns.add(f"{absolute}/**")
