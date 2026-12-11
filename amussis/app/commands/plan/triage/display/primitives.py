@@ -16,10 +16,16 @@ from amussis.engine.plan_triage import (
 
 from amussis.engine.plan_triage import manual_clusters_with_issues
 from amussis.engine.plan_triage import unenriched_clusters
+from ..validation.organize_rendering import _cluster_ops_since_reflect
 from amussis.engine.plan_triage import STAGE_ORDER
 
 
-def print_stage_progress(stages: dict, plan: dict | None = None) -> None:
+def print_stage_progress(
+    stages: dict,
+    plan: dict | None = None,
+    *,
+    manual_cluster_count: int | None = None,
+) -> None:
     """Print the triage-stage progress indicator."""
     print(colorize("  Stages:", "dim"))
     progress = compute_triage_progress(stages)
@@ -43,6 +49,29 @@ def print_stage_progress(stages: dict, plan: dict | None = None) -> None:
     if plan and "reflect" in stages and "organize" not in stages:
         gaps = unenriched_clusters(plan)
         manual = manual_clusters_with_issues(plan)
+        # Gate parity: when the caller plumbed the scoped/open-filtered count
+        # (the same count the organize gate enforces), use it instead of the
+        # unscoped manual list. A plumbed 0 means the gate does not enforce
+        # op counts (no open/scoped manuals), so no ops line is shown.
+        ops_count = len(manual) if manual_cluster_count is None else manual_cluster_count
+        ops = _cluster_ops_since_reflect(plan, stages, ops_count) if ops_count else None
+        if ops is not None:
+            logged, needed = ops
+            if logged < needed:
+                print(
+                    colorize(
+                        f"\n    Organize needs {needed - logged} more cluster op(s) since reflect "
+                        f"(have {logged}, need {needed}+): plan cluster create/add/update/remove",
+                        "yellow",
+                    )
+                )
+            else:
+                print(
+                    colorize(
+                        f"\n    Cluster ops since reflect: {logged} (need {needed}+).",
+                        "green",
+                    )
+                )
         if not manual:
             print(colorize("\n    No manual clusters yet. Next step:", "yellow"))
             print(

@@ -21,6 +21,54 @@ def test_print_stage_progress_shows_enrichment_gap(monkeypatch, capsys) -> None:
     assert "cluster(s) need enrichment" in out
     assert "cluster-a" in out
 
+def test_print_stage_progress_surfaces_cluster_ops_since_reflect(monkeypatch, capsys) -> None:
+    """Dashboard names the organize ops requirement before the gate hits it:
+    1 op logged since reflect of a needed 3+ -> '2 more ... since reflect'."""
+    monkeypatch.setattr(primitives_mod, "colorize", lambda text, _style: text)
+    monkeypatch.setattr(primitives_mod, "unenriched_clusters", lambda _plan: [])
+    monkeypatch.setattr(
+        primitives_mod, "manual_clusters_with_issues", lambda _plan: ["cluster-a"]
+    )
+    plan = {
+        "clusters": {},
+        "execution_log": [
+            {"timestamp": "2026-01-01T01:00:00Z", "action": "cluster_create"}
+        ],
+    }
+    stages = {"reflect": {"timestamp": "2026-01-01T00:00:00Z"}}
+
+    display_mod.print_stage_progress(stages, plan=plan)
+
+    out = capsys.readouterr().out
+    assert "2 more cluster op(s) since reflect" in out
+    assert "need 3+" in out
+
+def test_print_stage_progress_uses_plumbed_gate_manual_count(monkeypatch, capsys) -> None:
+    """Gate parity: the dashboard must use the scoped/open-filtered manual
+    count the organize gate enforces, not every manual cluster in the plan.
+    Five unscoped manuals but a plumbed gate count of 1 -> need 3+, not 5+."""
+    monkeypatch.setattr(primitives_mod, "colorize", lambda text, _style: text)
+    monkeypatch.setattr(primitives_mod, "unenriched_clusters", lambda _plan: [])
+    monkeypatch.setattr(
+        primitives_mod,
+        "manual_clusters_with_issues",
+        lambda _plan: [f"historical-{i}" for i in range(5)],
+    )
+    plan = {
+        "clusters": {},
+        "execution_log": [
+            {"timestamp": "2026-01-01T01:00:00Z", "action": "cluster_create"}
+        ],
+    }
+    stages = {"reflect": {"timestamp": "2026-01-01T00:00:00Z"}}
+
+    display_mod.print_stage_progress(stages, plan=plan, manual_cluster_count=1)
+
+    out = capsys.readouterr().out
+    assert "2 more cluster op(s) since reflect" in out
+    assert "need 3+" in out
+    assert "need 5+" not in out
+
 
 def test_print_progress_reports_unclustered_issues(monkeypatch, capsys) -> None:
     monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)

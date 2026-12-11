@@ -23,6 +23,7 @@ from amussis.engine.plan_triage import (
     validate_organize_against_reflect_ledger,
 )
 from amussis.engine.plan_state import cluster_issue_ids
+from amussis.app.commands.helpers.execution_log import count_log_activity_since
 
 from .refusals import refuse_blocked, refuse_usage
 
@@ -32,19 +33,34 @@ _CLUSTER_REMEDIATION = (
 )
 
 
+def _manual_cluster_names(
+    plan: dict,
+    *,
+    open_review_ids: set[str] | None = None,
+) -> list[str]:
+    """Manual clusters with issues, optionally narrowed to open review IDs.
+
+    Non-raising core of :func:`_manual_clusters_or_error`; the dashboard
+    uses it on the same scoped plan + open IDs the organize gate uses, so
+    both derive their cluster counts from identical filtering.
+    """
+    manual_clusters = manual_clusters_with_issues(plan)
+    if open_review_ids is None:
+        return manual_clusters
+    clusters = coerce_mapping(plan.get("clusters"))
+    return [
+        name for name in manual_clusters
+        if open_review_ids.intersection(cluster_issue_ids(clusters[name]))
+    ]
+
+
 def _manual_clusters_or_error(
     plan: dict,
     *,
     open_review_ids: set[str] | None = None,
 ) -> list[str]:
     """Return the manual clusters organize may work with, or refuse."""
-    manual_clusters = manual_clusters_with_issues(plan)
-    if open_review_ids is not None:
-        clusters = coerce_mapping(plan.get("clusters"))
-        manual_clusters = [
-            name for name in manual_clusters
-            if open_review_ids.intersection(cluster_issue_ids(clusters[name]))
-        ]
+    manual_clusters = _manual_cluster_names(plan, open_review_ids=open_review_ids)
     if manual_clusters:
         return manual_clusters
     if open_review_ids is not None and not open_review_ids:
@@ -156,9 +172,32 @@ def _validate_organize_against_ledger_or_error(
         "  Fix the plan to match the reflect ledger, or re-run reflect to update dispositions."
     )
 
+_CLUSTER_OP_KEYS = ("cluster_create", "cluster_add", "cluster_update", "cluster_remove")
+
+
+def _cluster_ops_since_reflect(
+    plan: dict,
+    stages: dict,
+    manual_count: int,
+) -> tuple[int, int] | None:
+    """Return ``(logged, needed)`` cluster operations since reflect.
+
+    Needed is at least 3 and at least one per manual cluster. Returns None
+    when reflect carries no timestamp to count from. Single source for the
+    organize gate and the dashboard so the two can never disagree.
+    """
+    reflect_ts = coerce_mapping(stages.get("reflect")).get("timestamp", "")
+    if not reflect_ts:
+        return None
+    activity = count_log_activity_since(plan, reflect_ts)
+    logged = sum(activity.get(key, 0) for key in _CLUSTER_OP_KEYS)
+    return logged, max(3, manual_count)
+
 
 __all__ = [
+    "_cluster_ops_since_reflect",
     "_clusters_enriched_or_error",
+    "_manual_cluster_names",
     "_manual_clusters_or_error",
     "_organize_report_or_error",
     "_unclustered_review_issues_or_error",

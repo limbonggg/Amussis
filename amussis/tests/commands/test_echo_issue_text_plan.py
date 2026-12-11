@@ -252,7 +252,7 @@ def _header_si(*, issue: dict, fid: str, new: set[str]) -> SimpleNamespace:
 
 def test_dashboard_header_sanitizes_new_issue_line(monkeypatch, capsys) -> None:
     monkeypatch.setattr(layout_mod, "colorize", _identity)
-    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan: None)
+    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan, **_kw: None)
     issue = _hostile_issue()
     stored = _stored(issue)
     si = _header_si(issue=issue, fid=_HOSTILE_FID, new={_HOSTILE_FID})
@@ -271,7 +271,7 @@ def test_dashboard_header_sanitizes_new_issue_line(monkeypatch, capsys) -> None:
 
 def test_dashboard_header_canonical_line_byte_identical(monkeypatch, capsys) -> None:
     monkeypatch.setattr(layout_mod, "colorize", _identity)
-    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan: None)
+    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan, **_kw: None)
     si = _header_si(issue=_canonical_issue(), fid=_CANONICAL_FID, new={_CANONICAL_FID})
 
     layout_mod.print_dashboard_header(si, {}, {}, {})
@@ -284,7 +284,7 @@ def test_dashboard_header_canonical_line_byte_identical(monkeypatch, capsys) -> 
 
 def test_dashboard_header_no_new_issues_gate_unchanged(monkeypatch, capsys) -> None:
     monkeypatch.setattr(layout_mod, "colorize", _identity)
-    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan: None)
+    monkeypatch.setattr(layout_mod, "print_stage_progress", lambda _stages, _plan, **_kw: None)
     si = SimpleNamespace(
         review_issues={},
         existing_clusters=[],

@@ -58,6 +58,7 @@ def print_dashboard_header(
     plan: dict,
     *,
     snapshot: TriageSnapshot | None = None,
+    manual_cluster_count: int | None = None,
 ) -> None:
     """Print the header section: title, open issues count, stage progress, overall status."""
     review_issues = si.review_issues
@@ -90,7 +91,7 @@ def print_dashboard_header(
         print(f"  Resolved since last triage: {len(si.resolved_since_last)}")
 
     print()
-    print_stage_progress(stages, plan)
+    print_stage_progress(stages, plan, manual_cluster_count=manual_cluster_count)
     if meta.get("stage_refresh_required"):
         print(
             colorize(

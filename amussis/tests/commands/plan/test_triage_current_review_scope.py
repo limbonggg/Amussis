@@ -268,6 +268,7 @@ def test_current_cluster_still_requires_minimum_three_operations(
     assert excinfo.value.exit_code == 3
     assert f"only {operation_count} cluster operation(s) logged" in str(excinfo.value)
     assert "need 3+" in str(excinfo.value)
+    assert f"{3 - operation_count} more cluster operation(s) needed since reflect" in str(excinfo.value)
     assert "need 3+" not in capsys.readouterr().out
 
 
@@ -383,6 +384,7 @@ def test_activity_floor_grows_with_all_current_clusters(operation_count, capsys)
         assert excinfo.value.exit_code == 3
         assert "only 3 cluster operation(s) logged" in str(excinfo.value)
         assert "need 4+" in str(excinfo.value)
+        assert "1 more cluster operation(s) needed since reflect" in str(excinfo.value)
         assert "need 4+" not in capsys.readouterr().out
     else:
         result = _submit_all()

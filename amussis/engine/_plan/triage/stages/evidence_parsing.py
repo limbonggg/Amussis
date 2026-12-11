@@ -19,7 +19,16 @@ VERDICT_KEYWORDS = frozenset({
     "not worth it",
 })
 
-_EVIDENCE_PATH_RE = re.compile(r"[\w.@-]+/[\w./@-]+\.\w+")
+# A slashed path (`src/app.py`, `./src/app.py`), a bare root-level filename
+# (`app.py`, `a.py`), or a bare filename with a one-character extension and a
+# multi-character stem (`main.c`). The bare alternatives require a letter in
+# the stem, so decimals (`0.95`) and prose abbreviations (`e.g.`, `i.e.` —
+# one-character stem and extension both) never count as paths.
+_EVIDENCE_PATH_RE = re.compile(
+    r"(?:[\w.@-]+/[\w./@-]+\.\w+"
+    r"|(?=[\w.@-]*[A-Za-z])[\w.@-]+\.\w{2,}"
+    r"|(?=[\w-]*[A-Za-z])[\w-]{2,}\.[A-Za-z]\b)"
+)
 
 
 @dataclass
@@ -149,6 +158,7 @@ _YAML_VERDICT_RE = re.compile(r"^\s*verdict\s*:\s*(.+)", re.IGNORECASE)
 _YAML_REASONING_RE = re.compile(r"^\s*verdict_reasoning\s*:\s*(.+)", re.IGNORECASE)
 _YAML_FILES_RE = re.compile(r"^\s*files_read\s*:\s*(.+)", re.IGNORECASE)
 _YAML_RECOMMENDATION_RE = re.compile(r"^\s*recommendation\s*:\s*(.+)", re.IGNORECASE)
+_YAML_CLUSTER_RE = re.compile(r"^\s*-?\s*cluster\s*:\s*(\S+)", re.IGNORECASE)
 
 def _parse_yaml_files_field(raw: str) -> list[str]:
     """Parse the files_read field — supports [a, b] list or single path."""
@@ -203,6 +213,19 @@ def _parse_yaml_template(
                 if entry:
                     entries.append(entry)
             current = {"hash": m_hash.group(1).strip()}
+            continue
+
+        if _YAML_CLUSTER_RE.match(line):
+            # A `- cluster:` block (the prompt-order trailer after the issue
+            # entries, or a block between entries) ends the pending entry.
+            # Without this boundary the trailer's verdict/recommendation lines
+            # overwrote the last entry's, and flush then dropped it silently
+            # (`genuine` -> `actionable` is not a recognised issue verdict).
+            if current is not None:
+                entry = _flush_yaml_entry(current, short_map, valid_ids, full_id_map)
+                if entry:
+                    entries.append(entry)
+                current = None
             continue
 
         if current is None:
@@ -474,6 +497,7 @@ def validate_report_has_file_paths(report: str) -> list[EvidenceFailure]:
             "\n"
             "  The sense-check report must prove code was read. Include specific\n"
             "  file paths and line numbers for verified steps.\n"
+            "  A bare root-level filename (e.g. `app.py`) counts as a path.\n"
             "\n"
             "  Example:\n"
             "    Verified src/services/funds.ts lines 45-67: function signature\n"
@@ -487,7 +511,6 @@ _CLUSTER_VERDICT_KEYWORDS = frozenset({
     "mixed", "low-value", "low value",
 })
 
-_YAML_CLUSTER_RE = re.compile(r"^\s*-?\s*cluster\s*:\s*(\S+)", re.IGNORECASE)
 _YAML_SAMPLE_COUNT_RE = re.compile(r"^\s*sample_count\s*:\s*(\d+)", re.IGNORECASE)
 _YAML_FP_RATE_RE = re.compile(r"^\s*false_positive_rate\s*:\s*([\d.]+)", re.IGNORECASE)
 
@@ -513,6 +536,16 @@ def parse_cluster_verdicts(report: str) -> list[ClusterVerdict]:
                 if v:
                     verdicts.append(v)
             current = {"cluster": m_cluster.group(1).strip()}
+            continue
+
+        if _YAML_HASH_RE.match(line):
+            # Mirror boundary: an issue entry after a cluster block ends the
+            # pending cluster verdict instead of overwriting its fields.
+            if current is not None:
+                v = _flush_cluster_verdict(current)
+                if v:
+                    verdicts.append(v)
+                current = None
             continue
 
         if current is None:

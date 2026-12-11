@@ -7,6 +7,7 @@ from amussis.engine._plan.triage.stages.evidence_parsing import (
     ObserveAssessment,
     ObserveEvidence,
     _full_id_ci_index,
+    parse_cluster_verdicts,
     parse_observe_evidence,
     resolve_short_hash_to_full_id,
     validate_observe_evidence,
@@ -46,6 +47,64 @@ class TestParseObserveEvidence:
         assert evidence.entries[0].recommendation == "Fix the SQL injection"
         assert evidence.entries[1].verdict == "false positive"
         assert evidence.entries[1].issue_hash == "def67890"
+
+    def test_trailing_cluster_block_does_not_drop_last_entry(self):
+        """Prompt-order trailer: `- cluster:` after the last entry must not
+        overwrite its verdict/recommendation (entry was silently dropped:
+        verdict `genuine` -> `actionable`, which flush rejects)."""
+        report = (
+            "- hash: abc12345\n"
+            "  verdict: false-positive\n"
+            "  verdict_reasoning: Already handled in src/a.ts.\n"
+            "  files_read: [src/a.ts]\n"
+            "  recommendation: No action needed\n"
+            "\n"
+            "- hash: def67890\n"
+            "  verdict: genuine\n"
+            "  verdict_reasoning: src/b.ts line 9 interpolates SQL.\n"
+            "  files_read: [src/b.ts]\n"
+            "  recommendation: Fix the injection\n"
+            "\n"
+            "- cluster: auto/security\n"
+            "  verdict: actionable\n"
+            "  sample_count: 5\n"
+            "  false_positive_rate: 0.1\n"
+            "  recommendation: keep\n"
+        )
+        valid_ids = self._ids("abc12345", "def67890")
+        evidence = parse_observe_evidence(report, valid_ids)
+        assert [e.issue_hash for e in evidence.entries] == ["abc12345", "def67890"]
+        assert evidence.entries[1].verdict == "genuine"
+        assert evidence.entries[1].recommendation == "Fix the injection"
+        verdicts = parse_cluster_verdicts(report)
+        assert [(v.cluster_name, v.verdict) for v in verdicts] == [
+            ("auto/security", "actionable")
+        ]
+
+    def test_issue_entry_after_cluster_block_keeps_cluster_verdict(self):
+        """Mirror boundary: a `- hash:` entry after a cluster block must not
+        overwrite the cluster verdict either."""
+        report = (
+            "- cluster: auto/security\n"
+            "  verdict: actionable\n"
+            "  sample_count: 5\n"
+            "  false_positive_rate: 0.1\n"
+            "  recommendation: keep\n"
+            "\n"
+            "- hash: abc12345\n"
+            "  verdict: genuine\n"
+            "  verdict_reasoning: src/a.ts line 3 is vulnerable.\n"
+            "  files_read: [src/a.ts]\n"
+            "  recommendation: Fix it\n"
+        )
+        valid_ids = self._ids("abc12345")
+        evidence = parse_observe_evidence(report, valid_ids)
+        assert [e.issue_hash for e in evidence.entries] == ["abc12345"]
+        assert evidence.entries[0].verdict == "genuine"
+        verdicts = parse_cluster_verdicts(report)
+        assert [(v.cluster_name, v.verdict, v.recommendation) for v in verdicts] == [
+            ("auto/security", "actionable", "keep")
+        ]
 
     def test_yaml_template_multiple_files(self):
         report = (
@@ -470,3 +529,34 @@ class TestValidateReportHasFilePaths:
             "Checked utils/helpers/format.ts and confirmed correctness."
         )
         assert not failures
+
+    def test_decimal_number_is_not_a_path(self):
+        """A bare decimal (`0.95`) has no letter in its stem — not a file."""
+        failures = validate_report_has_file_paths(
+            "Confidence 0.95 overall; everything looks good and the plan is solid."
+        )
+        blocking = [f for f in failures if f.blocking]
+        assert len(blocking) == 1
+        assert blocking[0].code == "no_file_paths_in_report"
+
+    def test_bare_filename_passes(self):
+        """A root-level file named without a directory (`app.py`) is a path;
+        requiring a slash (`./app.py`) was pure friction."""
+        failures = validate_report_has_file_paths(
+            "Checked app.py lines 1-10 and confirmed correctness."
+        )
+        assert not failures
+
+    def test_bare_filename_single_char_extension_passes(self):
+        failures = validate_report_has_file_paths(
+            "Checked main.c lines 1-10 and confirmed correctness."
+        )
+        assert not failures
+
+    def test_prose_abbreviations_do_not_count_as_paths(self):
+        failures = validate_report_has_file_paths(
+            "Everything, e.g. the step text, looks good; i.e. solid."
+        )
+        blocking = [f for f in failures if f.blocking]
+        assert len(blocking) == 1
+        assert blocking[0].code == "no_file_paths_in_report"
