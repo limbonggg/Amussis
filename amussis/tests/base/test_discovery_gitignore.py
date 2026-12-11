@@ -8,6 +8,7 @@ a pattern stay, and a non-git tree is untouched.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -262,3 +263,171 @@ def test_repo_without_ignored_files_scans_everything(git_repo: Path) -> None:
     _write(git_repo, "dir/b.py")
 
     assert find_py_files(git_repo) == ["a.py", "dir/b.py"]
+
+
+def _commit_tracked(root: Path, *paths: str) -> None:
+    _git(root, "add", "-f", *paths)
+    _git(
+        root,
+        "-c",
+        "user.name=Amussis Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "fixture",
+    )
+
+
+def test_ignored_directories_are_pruned_not_descended(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(git_repo, ".gitignore", "target/\n.agents/\n")
+    _write(git_repo, "target/a.py")
+    _write(git_repo, "target/sub/b.py")
+    _write(git_repo, "target/sub/deep/c.py")
+    _write(git_repo, ".agents/corpus/x.py")
+    _write(git_repo, ".agents/corpus/deep/y.py")
+    _write(git_repo, "src/main.py")
+
+    real_scandir = os.scandir
+    visited: list[str] = []
+
+    def recording_scandir(path: str | os.PathLike[str] = "."):  # type: ignore[override]
+        visited.append(os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", recording_scandir)
+
+    assert find_py_files(git_repo) == ["src/main.py"]
+
+    # The recorder must be live (os.walk opened the scan root), otherwise
+    # the non-descent assertions below would pass vacuously.
+    assert str(git_repo) in visited
+    for ignored_dir in (git_repo / "target", git_repo / ".agents"):
+        prefix = str(ignored_dir) + os.sep
+        assert not any(
+            seen == str(ignored_dir) or seen.startswith(prefix) for seen in visited
+        ), f"walk descended into ignored tree {ignored_dir}"
+
+
+def test_git_failure_warns_visibly_and_scans_unfiltered(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "kept.py")
+    # A bogus GIT_DIR makes the real git subprocess fail (rc != 0), the
+    # same degradation class as dubious ownership in a sandbox.
+    monkeypatch.setenv("GIT_DIR", str(git_repo / "missing-gitdir"))
+
+    with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
+        found = find_py_files(git_repo)
+
+    assert found == ["ignored.py", "kept.py"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.name == "amussis.base.discovery.source"
+    ]
+    assert warnings, "git failure degraded silently (no WARNING record)"
+    assert "gitignore" in warnings[0].getMessage().lower()
+
+
+def test_git_timeout_warns_visibly_and_scans_unfiltered(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(git_repo, ".gitignore", "ignored.py\n")
+    _write(git_repo, "ignored.py")
+    _write(git_repo, "kept.py")
+
+    import amussis.base.discovery.source as source_mod
+
+    real_run = source_mod.subprocess.run
+
+    def timing_out_run(argv, **kwargs):  # type: ignore[no-untyped-def]
+        if isinstance(argv, (list, tuple)) and "ls-files" in argv:
+            raise subprocess.TimeoutExpired(cmd=list(argv), timeout=15)
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(source_mod.subprocess, "run", timing_out_run)
+
+    with caplog.at_level(logging.WARNING, logger="amussis.base.discovery.source"):
+        found = find_py_files(git_repo)
+
+    assert found == ["ignored.py", "kept.py"]
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and record.name == "amussis.base.discovery.source"
+    ]
+    assert warnings, "git timeout degraded silently (no WARNING record)"
+    assert "gitignore" in warnings[0].getMessage().lower()
+
+
+def test_force_tracked_inside_ignored_dir_still_scanned(git_repo: Path) -> None:
+    _write(git_repo, ".gitignore", "target/\n")
+    _write(git_repo, "target/forced.py")
+    _write(git_repo, "target/drop.py")
+    _write(git_repo, "target/sub/nested.py")
+    _write(git_repo, "target/sub/deep/x.py")
+    _write(git_repo, "keep.py")
+    _commit_tracked(git_repo, "target/forced.py", ".gitignore")
+
+    # Pruning must never swallow a tracked file: git only collapses a
+    # directory (``target/sub/``) when its whole subtree is untracked and
+    # ignored, and never reports the tracked ``target/forced.py``.
+    from amussis.base.discovery.source import _git_ignored_relpaths
+
+    ignored = _git_ignored_relpaths(git_repo)
+    assert ignored is not None
+    assert "target/" not in ignored
+    assert "target/forced.py" not in ignored
+
+    assert find_py_files(git_repo) == ["keep.py", "target/forced.py"]
+
+
+def test_staged_tracked_inside_ignored_dir_still_scanned(git_repo: Path) -> None:
+    _write(git_repo, ".gitignore", "target/\n")
+    _write(git_repo, "target/forced_staged.py")
+    _write(git_repo, "target/untracked.py")
+    _write(git_repo, "keep.py")
+    _git(git_repo, "add", "-f", "target/forced_staged.py", ".gitignore")
+
+    assert find_py_files(git_repo) == ["keep.py", "target/forced_staged.py"]
+
+
+def test_tracked_deep_inside_ignored_dir_still_scanned(git_repo: Path) -> None:
+    _write(git_repo, ".gitignore", "target/\n")
+    _write(git_repo, "target/sub/deep/forced.py")
+    _write(git_repo, "target/a.py")
+    _write(git_repo, "target/sub/b.py")
+    _write(git_repo, "target/other/c.py")
+    _write(git_repo, "keep.py")
+    _commit_tracked(git_repo, "target/sub/deep/forced.py", ".gitignore")
+
+    assert find_py_files(git_repo) == ["keep.py", "target/sub/deep/forced.py"]
+
+
+def test_tracked_inside_ignored_dir_under_subdirectory_root(git_repo: Path) -> None:
+    _write(git_repo, ".gitignore", "target/\n")
+    _write(git_repo, "sub/target/forced.py")
+    _write(git_repo, "sub/target/drop.py")
+    _write(git_repo, "sub/target/deep/x.py")
+    _write(git_repo, "sub/ok.py")
+    _commit_tracked(git_repo, "sub/target/forced.py", ".gitignore", "sub/ok.py")
+
+    assert find_py_files(git_repo / "sub") == ["sub/ok.py", "sub/target/forced.py"]
+
+
+def test_reincluded_file_under_dir_star_pattern_still_scanned(git_repo: Path) -> None:
+    _write(git_repo, ".gitignore", "target/*\n!target/keep.py\n")
+    _write(git_repo, "target/drop.py")
+    _write(git_repo, "target/keep.py")
+    _write(git_repo, "target/sub/nested.py")
+    _write(git_repo, "top.py")
+
+    assert find_py_files(git_repo) == ["target/keep.py", "top.py"]

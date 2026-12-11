@@ -6,6 +6,23 @@ untracked-and-ignored for that root. Tracked files are never reported
 that way, so committed code matching a pattern is always scanned, and
 untracked non-ignored files are scanned as well. Outside a worktree
 there is no filtering. See :func:`_git_ignored_relpaths`.
+
+Scope boundary: this filtering covers amussis's own enumeration only --
+the ``os.walk`` in :func:`_find_source_files_cached` behind
+``find_source_files`` / ``find_py_files`` / ``find_ts_files`` and the
+language finders that delegate to them, plus external tools handed
+that discovered file list (e.g. bandit's discovered-targets mode). It
+does NOT cover tools that re-enumerate a directory themselves: ruff
+is invoked on the scan path with ``--no-respect-gitignore`` (by
+isolation design, plus ``collect_exclude_dirs`` exclusions), and jscpd
+is handed the scan directory with only its default/runtime ignore
+globs. A gitignored file can therefore still be analysed by those
+tools until per-tool exclusion threading exists; ``respect_gitignore``
+does not claim otherwise.
+
+If git cannot classify the tree (dubious ownership, timeout, missing
+binary), filtering degrades to an unfiltered scan and logs a WARNING
+so the reduced coverage is visible instead of silent.
 """
 
 from __future__ import annotations
@@ -299,26 +316,57 @@ def _has_git_ancestor(path: Path) -> bool:
         candidate = candidate.parent
 
 
+def _warn_gitignore_unavailable(root: Path, reason: str) -> None:
+    """Make a degraded (unfiltered) gitignore classification visible.
+
+    ``logger.warning`` is the package's degradation channel: the
+    configured handler writes WARNING and above to stderr at the
+    default level (see ``amussis.base.output.logging_setup``), so a
+    dubious-ownership or timeout failure reaches the user instead of
+    silently scanning a tree git could not classify.
+    """
+    logger.warning(
+        "gitignore filtering unavailable for %s (%s); scanning unfiltered",
+        root,
+        reason,
+    )
+
+
 def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
     """Ignored paths under *root* relative to *root*, per git itself.
 
-    Runs one ``git ls-files --others --ignored --exclude-standard -z``
-    with *root* as cwd. That listing is exactly the untracked-but-ignored
-    set under *root*: nested/per-directory ``.gitignore`` files,
-    negations, ``.git/info/exclude`` and the global excludes file are all
-    applied by git, and tracked files are excluded by construction
-    (``--others``), so a force-tracked file matching a pattern is never
-    reported. ``check-ignore`` is deliberately not used: it would need
-    every candidate path fed to it, and the ``--others`` listing is
-    untracked-only by construction, independent of how a given git
-    version classifies tracked pathnames there.
+    Runs one ``git ls-files --others --ignored --exclude-standard
+    --directory -z`` with *root* as cwd. That listing is exactly the
+    untracked-but-ignored set under *root*: nested/per-directory
+    ``.gitignore`` files, negations, ``.git/info/exclude`` and the global
+    excludes file are all applied by git, and tracked files are excluded
+    by construction (``--others``), so a force-tracked file matching a
+    pattern is never reported. ``check-ignore`` is deliberately not used:
+    it would need every candidate path fed to it, and the ``--others``
+    listing is untracked-only by construction, independent of how a
+    given git version classifies tracked pathnames there.
+
+    ``--directory`` collapses a directory git classifies as wholly
+    untracked-and-ignored into a single ``dir/`` entry; the walk prunes
+    exactly those prefixes so it never descends a ``target/``-style tree
+    just to filter its files one by one. Empirically (git 2.56, verified
+    against nested, negated and partially tracked fixtures) git never
+    collapses a directory containing any tracked or non-ignored
+    untracked file -- it recurses and lists the ignored entries
+    individually -- so a collapsed prefix can never cover a tracked
+    file. Prefixes must only ever come from this listing: deriving one
+    from an ignored file's ancestors (``target/a.py`` -> ``target/``)
+    would swallow tracked siblings under the same directory.
 
     Returns None -- meaning no filtering -- when *root* is not a
-    directory, is not inside a git worktree, git is unavailable/fails
-    (dubious ownership, bare repository spelling, timeout), so a tree
-    git cannot classify is scanned exactly as before. Callers must not
-    distinguish None from an empty set semantically; None only records
-    that git did not classify the tree.
+    directory or is not inside a git worktree (the normal unfiltered
+    case, deliberately silent), and likewise when git is unavailable or
+    fails (dubious ownership, bare repository spelling, timeout): a
+    tree git cannot classify is scanned exactly as before, but that
+    degradation logs a WARNING via :func:`_warn_gitignore_unavailable`
+    instead of passing silently. Callers must not distinguish None from
+    an empty set semantically; None only records that git did not
+    classify the tree.
 
     Interaction notes:
 
@@ -342,6 +390,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
         return None
     git_path = shutil.which("git")
     if not git_path:
+        _warn_gitignore_unavailable(root, "git executable not found")
         return None
     try:
         result = subprocess.run(  # nosec B603
@@ -352,21 +401,29 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
                 "ls-files",
                 "--others",
                 "--ignored",
+                "--directory",
                 "--exclude-standard",
                 "-z",
             ],
             capture_output=True,
             timeout=_GITIGNORE_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.debug("gitignore discovery unavailable for %s: %s", root, exc)
+    except subprocess.TimeoutExpired:
+        _warn_gitignore_unavailable(
+            root,
+            f"git ls-files timed out after {_GITIGNORE_TIMEOUT_SECONDS} seconds",
+        )
+        return None
+    except OSError as exc:
+        _warn_gitignore_unavailable(root, str(exc))
         return None
     if result.returncode != 0:
-        logger.debug(
-            "git ls-files failed for %s (rc=%s); scanning unfiltered",
-            root,
-            result.returncode,
-        )
+        detail = result.stderr.decode("utf-8", errors="surrogateescape").strip()
+        first_line = detail.splitlines()[0].strip() if detail else ""
+        reason = f"git ls-files exited {result.returncode}"
+        if first_line:
+            reason += f": {first_line[:200]}"
+        _warn_gitignore_unavailable(root, reason)
         return None
     entries = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
     return frozenset(
@@ -464,17 +521,37 @@ def _find_source_files_cached(
         if ignored_relpaths
         else ()
     )
+    # Collapsed ``dir/`` entries, without the trailing slash, for O(1)
+    # pruning of ``dirnames`` below: a wholly ignored tree is never
+    # descended just to filter its files one by one. Only prefixes git
+    # itself emitted belong here (see ``_git_ignored_relpaths``).
+    ignored_dirs = frozenset(
+        prefix.removesuffix("/") for prefix in ignored_dir_prefixes
+    )
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = _normalize_path_separators(
             _safe_relpath(dirpath, resolved_project_root)
         )
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not _is_excluded_dir(d, rel_dir + "/" + d, all_exclusions)
-            and not os.path.exists(os.path.join(dirpath, d, ".git"))
+        rel_scan_dir = (
+            _normalize_path_separators(os.path.relpath(dirpath, str(root)))
+            if ignored_dirs
+            else ""
         )
+        kept_dirs: list[str] = []
+        for dirname in dirnames:
+            if _is_excluded_dir(dirname, rel_dir + "/" + dirname, all_exclusions):
+                continue
+            if ignored_dirs:
+                rel_child = (
+                    dirname if rel_scan_dir == "." else f"{rel_scan_dir}/{dirname}"
+                )
+                if rel_child in ignored_dirs:
+                    continue
+            if os.path.exists(os.path.join(dirpath, dirname, ".git")):
+                continue
+            kept_dirs.append(dirname)
+        dirnames[:] = sorted(kept_dirs)
         for fname in filenames:
             if any(fname.endswith(ext) for ext in ext_set):
                 full = os.path.join(dirpath, fname)
