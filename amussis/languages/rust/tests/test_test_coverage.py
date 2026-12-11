@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import amussis.languages.rust.support_manifest as support_manifest
+import amussis.languages.rust.support_modules as support_modules
 import amussis.languages.rust.test_coverage as rust_cov
 
 
@@ -265,3 +267,59 @@ def test_import_and_barrel_resolution_share_one_production_index(
     assert str(source.resolve()) in reexports
     assert calls == 1
     rust_cov._production_index_for.cache_clear()
+
+
+def test_resolve_import_spec_identical_cold_and_cache_warm(tmp_path):
+    """Manifest memoization must not change resolution outcomes.
+
+    The same workspace dependency-alias spec resolves to the same source
+    file cold, after every manifest-derived cache is cleared and rebuilt,
+    and on immediate cache-warm repeats.
+    """
+    _write(tmp_path, "Cargo.toml", '[workspace]\nmembers = ["app", "support"]\n')
+    _write(
+        tmp_path,
+        "app/Cargo.toml",
+        """
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+support = { package = "support-utils", path = "../support" }
+""",
+    )
+    _write(
+        tmp_path,
+        "support/Cargo.toml",
+        '[package]\nname = "support-utils"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(tmp_path, "support/src/helpers.rs", "pub struct Thing;\n")
+    _write(tmp_path, "support/src/lib.rs", "pub mod helpers;\n")
+    test_file = _write(
+        tmp_path,
+        "app/tests/helpers.rs",
+        "use support::helpers::Thing;\n",
+    )
+    production_files = {str(source.resolve())}
+
+    def resolve():
+        return rust_cov.resolve_import_spec(
+            "support::helpers::Thing",
+            str(test_file.resolve()),
+            production_files,
+        )
+
+    cold = resolve()
+    assert cold == str(source.resolve())
+
+    support_manifest._load_toml_dict.cache_clear()
+    support_manifest._find_workspace_root_cached.cache_clear()
+    rust_cov._workspace_package_index_for.cache_clear()
+    support_modules._build_workspace_package_index_cached.cache_clear()
+    support_modules._build_local_dependency_alias_index_cached.cache_clear()
+    support_modules._describe_rust_file_cached.cache_clear()
+    assert resolve() == cold
+    assert resolve() == cold
+    assert resolve() == cold
