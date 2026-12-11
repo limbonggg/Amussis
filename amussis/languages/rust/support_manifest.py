@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import copy
+import functools
+import stat
+import threading
 import tomllib
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -95,15 +100,66 @@ def _read_manifest_data(manifest_dir: Path) -> dict[str, Any]:
     return data or {}
 
 
+def _manifest_context(
+    candidate: Path,
+) -> tuple[Path, tuple[tuple[int, int] | None, ...]]:
+    """Nearest manifest dir plus a stat fingerprint of the ancestor walk.
+
+    One ``stat`` per ancestor ``Cargo.toml`` (``None`` when absent):
+    creating, editing, or deleting any of them changes the fingerprint,
+    so a cached workspace root can never serve a stale tree shape. The
+    ancestor order is fixed by the manifest dir already in the cache
+    key, so entries carry only ``(st_mtime_ns, st_size)``.
+    """
+    start = candidate.parent if candidate.is_file() else candidate
+    manifest_dir: Path | None = None
+    fingerprint: list[tuple[int, int] | None] = []
+    for current in (start, *start.parents):
+        try:
+            manifest_stat = (current / "Cargo.toml").stat()
+        except OSError:
+            fingerprint.append(None)
+            continue
+        fingerprint.append((manifest_stat.st_mtime_ns, manifest_stat.st_size))
+        if manifest_dir is None and stat.S_ISREG(manifest_stat.st_mode):
+            manifest_dir = current
+    return manifest_dir or start, tuple(fingerprint)
+
+
 def find_workspace_root(path: Path | str | None) -> Path:
     """Return the nearest Cargo workspace root without escaping nested worktrees."""
     if path is None:
         return get_project_root()
+    candidate = Path(resolve_path(str(path)))
+    manifest_dir, fingerprint = _manifest_context(candidate)
+    return _find_workspace_root_cached(
+        str(candidate),
+        str(manifest_dir),
+        fingerprint,
+    )
 
-    candidate = Path(resolve_path(str(path))).resolve()
+
+@functools.lru_cache(maxsize=512)
+def _find_workspace_root_cached(
+    candidate_path: str,
+    manifest_dir_path: str,
+    fingerprint: tuple[tuple[int, int] | None, ...],
+) -> Path:
+    """Cached ancestor walk for one candidate and manifest fingerprint.
+
+    Resolution asks for the workspace root once per ``use`` specification.
+    The cache is process-global like ``test_coverage``'s
+    ``_workspace_package_index_for`` (nothing clears that cache in
+    production either), but keying on the ancestor-manifest fingerprint
+    makes it self-invalidating: an edited, created, or deleted
+    ``Cargo.toml`` anywhere on the walk changes the key. ``None`` never
+    reaches here — it resolves through ``get_project_root()``, which
+    memoizes per (env, cwd) input.
+    """
+    candidate = Path(candidate_path).resolve()
     if candidate.is_file():
         candidate = candidate.parent
-    manifest_dir = find_manifest_dir(candidate) or candidate
+    manifest_dir = Path(manifest_dir_path)
     workspace_root = manifest_dir
     for current in (manifest_dir, *manifest_dir.parents):
         manifest = current / "Cargo.toml"
@@ -118,13 +174,63 @@ def find_workspace_root(path: Path | str | None) -> Path:
     return workspace_root.resolve()
 
 
+_TOML_DICT_CACHE_MAXSIZE = 512
+_toml_dict_cache: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_toml_dict_cache_lock = threading.Lock()
+
+
 def _load_toml_dict(path: Path) -> dict[str, Any] | None:
-    """Parse a TOML file into a dictionary when possible."""
-    text = read_text_or_none(path)
+    """Parse a TOML file into a dictionary when possible.
+
+    Memoized by (resolved path, ``st_mtime_ns``, ``st_size``) in a bounded
+    process-global cache — the same lifecycle as the workspace package
+    index, which nothing clears in production — but self-invalidating: a
+    manifest edited between calls in one process re-parses instead of
+    serving a stale dict. Missing or unparseable files are never cached,
+    so creating or fixing the file is seen on the next call. Cache hits
+    return a deep copy, so no two callers share (or can mutate) the
+    cached object; the stat plus copy still costs far less than a
+    re-parse of the same manifest thousands of times per scan.
+    """
+    resolved = Path(resolve_path(str(path)))
+    try:
+        manifest_stat = resolved.stat()
+    except OSError:
+        return None
+    key = (str(resolved), manifest_stat.st_mtime_ns, manifest_stat.st_size)
+    with _toml_dict_cache_lock:
+        cached = _toml_dict_cache.get(key)
+        if cached is not None:
+            _toml_dict_cache.move_to_end(key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+    text = read_text_or_none(resolved)
     if text is None:
         return None
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    try:
+        current_stat = resolved.stat()
+    except OSError:
+        return data
+    if (current_stat.st_mtime_ns, current_stat.st_size) == (
+        manifest_stat.st_mtime_ns,
+        manifest_stat.st_size,
+    ):
+        with _toml_dict_cache_lock:
+            _toml_dict_cache[key] = copy.deepcopy(data)
+            while len(_toml_dict_cache) > _TOML_DICT_CACHE_MAXSIZE:
+                _toml_dict_cache.popitem(last=False)
+    return data
+
+
+def _clear_toml_dict_cache() -> None:
+    with _toml_dict_cache_lock:
+        _toml_dict_cache.clear()
+
+
+setattr(_load_toml_dict, "cache_clear", _clear_toml_dict_cache)

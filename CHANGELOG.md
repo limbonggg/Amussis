@@ -163,6 +163,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Rust scan warm cost: `find_workspace_root`/`_load_toml_dict` were
+  re-walking ancestors and re-parsing TOML on every use-spec resolution
+  (~19.5k TOML parses for an 84-file workspace; test_coverage was 68% of
+  scan time). Both are now memoized with stat-fingerprinted keys
+  (self-invalidating on edit/create/delete; missing/unparseable never
+  cached; callers get isolated copies) — resolution path measured
+  6.2s → 2.1s with `tomllib.loads` calls 23,340 → 7 on the probe harness.
 - Cluster drill-in truthfulness: `amussis next --cluster <name>` / `plan queue --cluster` for a cluster with no members in the execution queue (e.g. planned-only) previously rendered the cluster header over unrelated queue items with exit 0; it now renders a truthful empty state naming why. Printed resolve guidance states the 50-character note minimum, and the rescan tip no longer recommends a scan command that is gated while the queue is non-empty.
 - Review evidence collection repaired for `test_strategy` and
   `api_surface_coherence`: rust's relative-keyed dep graph is now
