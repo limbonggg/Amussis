@@ -6,7 +6,7 @@ import argparse
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ from amussis.base.discovery.paths import get_default_scan_path, get_project_root
 from amussis.base.discovery.source import set_exclusions, set_respect_gitignore
 from amussis.base.exception_sets import (
     EXIT_INTERRUPTED,
+    EXIT_USAGE,
     CommandError,
 )
 from amussis.base.output.emit import emit_document, emit_error, emit_interrupted
@@ -45,7 +46,7 @@ from amussis.base.registry import detector_names, on_detector_registered
 from amussis.base.runtime_state import runtime_scope
 from amussis.base.tooling import tool_hash_memo_scope
 from amussis.engine.plan_state import plan_path_for_state
-from amussis.state_io import resolve_state_path, state_dir_anchor
+from amussis.state_io import get_state_dir, resolve_state_path, state_dir_anchor
 from amussis.state_io import load_state
 
 logger = logging.getLogger(__name__)
@@ -383,6 +384,150 @@ def _resolve_handler(command: str) -> CommandHandler:
     return get_command_handlers()[command]
 
 
+_ATTEMPT_SUBCOMMAND_DESTS = (
+    "plan_action",
+    "cluster_action",
+    "commit_log_action",
+    "policy_action",
+    "zone_action",
+    "config_action",
+    "plugins_action",
+    "directives_action",
+    "dev_action",
+)
+
+_TRIAGE_STAGE_DESTS = ("stage", "confirm", "stage_prompt", "stage_prompt_preview")
+
+
+def _attempt_outcome(exit_code: int) -> str:
+    """Map a process exit code to its friction-outcome class."""
+    return {
+        0: "success",
+        2: "usage_error",
+        3: "blocked_gate",
+        EXIT_INTERRUPTED: "interrupted",
+    }.get(exit_code, "failure")
+
+
+def _attempt_subcommand(args: argparse.Namespace) -> str | None:
+    """Derive the subcommand path from argparse dests — never raw argv.
+
+    Only dest *values* are read, so free-form arguments (patterns,
+    attestations, notes) cannot reach the envelope. The triage stage
+    dests are ``choices``-constrained enums, so appending the stage name
+    keeps attempts attributable per stage without recording argument
+    content.
+    """
+    segments: list[str] = []
+    for dest in _ATTEMPT_SUBCOMMAND_DESTS:
+        value = getattr(args, dest, None)
+        if isinstance(value, str) and value:
+            segments.append(value)
+    if segments == ["triage"]:
+        for dest in _TRIAGE_STAGE_DESTS:
+            value = getattr(args, dest, None)
+            if isinstance(value, str) and value:
+                segments.append(value)
+                break
+    return "/".join(segments) if segments else None
+
+
+def _record_attempt(
+    args: argparse.Namespace,
+    *,
+    exit_code: int,
+    error_code: str | None = None,
+    state_dir: Path | None = None,
+) -> None:
+    """Best-effort ``command_attempt`` append; never raises, never exits.
+
+    ``state_dir`` is captured by ``main`` only after the state-trust gates
+    pass, so a refusal raised *by* those gates records nothing — writing
+    through an untrusted state tree for observability would reopen the
+    hole the gates exist to close. The recorder behind
+    ``amussis.state_ops`` re-checks existence and symlinks and swallows
+    its own failures; this wrapper additionally absorbs import and
+    extraction failures so the funnel's exit code and output cannot move.
+    """
+    try:
+        if state_dir is None:
+            return
+        command = getattr(args, "command", None)
+        if not isinstance(command, str) or not command:
+            return
+        from amussis.state_ops import record_command_attempt
+
+        record_command_attempt(
+            command=command,
+            subcommand=_attempt_subcommand(args),
+            outcome=_attempt_outcome(exit_code),
+            exit_code=exit_code,
+            error_code=error_code,
+            state_dir=state_dir,
+        )
+    except Exception as exc:  # observability never breaks the product
+        logger.debug("command_attempt funnel capture failed: %s", exc)
+
+
+_GLOBAL_VALUE_OPTIONS = frozenset({"--lang", "--exclude", "--log-level"})
+
+
+def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object]) -> str | None:
+    """Return the command name at the positional slot, or ``None``.
+
+    argparse's grammar is ``amussis [global options] command ...``: the
+    first non-option token that is not an option's value is the command
+    slot. Any other token matching a command name (an option value, a
+    pattern, a neighbouring word) is not the invoked command — recording
+    it would fabricate a phantom attempt. When the slot is occupied by
+    something that is not a known command, nothing is recorded: honest
+    under-recording beats a fabricated event.
+    """
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("-"):
+            skip_next = token in _GLOBAL_VALUE_OPTIONS
+            continue
+        return token if token in handlers else None
+    return None
+
+
+def _record_parse_usage_attempt() -> None:
+    """Record an argparse usage error (exit 2) when identifiable.
+
+    ``parse_args`` fails before any dest exists, so the command is
+    recovered read-only from the positional slot (see
+    :func:`_first_positional_command`). Argv itself is never stored or
+    logged — the token only selects the command name. The same read-only
+    trust refusals every other write path runs are applied before the
+    state directory is resolved, so an untrusted state tree is never
+    written through; the recorder's own guards still apply on top.
+    Silent on every failure; the caller re-raises the original
+    ``SystemExit`` so stderr and exit code stay byte-identical.
+    """
+    try:
+        command = _first_positional_command(sys.argv[1:], get_command_handlers())
+        if command is None:
+            return
+        refuse_untrusted_state_top_level()
+        refuse_nested_state_entries()
+        from amussis.state_ops import record_command_attempt
+
+        record_command_attempt(
+            command=command,
+            subcommand=None,
+            outcome="usage_error",
+            exit_code=EXIT_USAGE,
+            error_code="usage",
+            state_dir=get_state_dir(),
+        )
+    except Exception as exc:  # observability never breaks the product
+        logger.debug("command_attempt parse capture failed: %s", exc)
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -399,7 +544,12 @@ def main() -> None:
         return
 
     parser = create_parser()
-    args = parser.parse_args()
+    try:
+        args = parser.parse_args()
+    except SystemExit as exc:
+        if exc.code == EXIT_USAGE:
+            _record_parse_usage_attempt()
+        raise
     normalize_output_options(args)
     configure_logging(level=getattr(args, "log_level", None))
     if bool(getattr(args, "trust_plugins", False)):
@@ -409,6 +559,9 @@ def main() -> None:
         return
 
     handler_started = False
+    # Captured only after the state-trust gates pass (below); ``None``
+    # therefore means "untrusted or not yet checked — record nothing".
+    attempt_state_dir: Path | None = None
     try:
         refuse_empty_target_args(args)
         refuse_empty_output_arg(args)
@@ -453,6 +606,7 @@ def main() -> None:
 
             if inferred is not None and inferred != pre_anchor_root:
                 _refuse_untrusted_state_dir(inferred)
+            attempt_state_dir = get_state_dir()
             _resolve_default_path(args)
             _load_shared_runtime(args)
             handler = _resolve_handler(args.command)
@@ -462,7 +616,14 @@ def main() -> None:
                     handler(args)
             else:
                 handler(args)
+            _record_attempt(args, exit_code=0, state_dir=attempt_state_dir)
     except CommandError as exc:
+        _record_attempt(
+            args,
+            exit_code=exc.exit_code,
+            error_code=exc.code,
+            state_dir=attempt_state_dir,
+        )
         if _wants_error_document(
             args, handler_started=handler_started, document_emitted=exc.document_emitted
         ):
@@ -470,8 +631,20 @@ def main() -> None:
         emit_error(exc.message)
         sys.exit(exc.exit_code)
     except KeyboardInterrupt:
+        _record_attempt(
+            args, exit_code=EXIT_INTERRUPTED, state_dir=attempt_state_dir
+        )
         emit_interrupted()
         sys.exit(EXIT_INTERRUPTED)
+    except SystemExit as exc:
+        if isinstance(exc.code, int):
+            _record_attempt(
+                args, exit_code=exc.code, error_code=None, state_dir=attempt_state_dir
+            )
+        raise
+    except Exception:
+        _record_attempt(args, exit_code=1, state_dir=attempt_state_dir)
+        raise
 
 
 if __name__ == "__main__":

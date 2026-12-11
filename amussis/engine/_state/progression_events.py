@@ -152,6 +152,39 @@ def _make_envelope(
     return envelope
 
 
+def build_command_attempt_event(
+    *,
+    command: str,
+    subcommand: str | None,
+    outcome: str,
+    exit_code: int,
+    error_code: str | None = None,
+    timestamp: str | None = None,
+) -> dict[str, Any]:
+    """Build the flat ``command_attempt`` friction-signal envelope.
+
+    Deliberately carries no arguments, patterns, or attestation content:
+    only the top-level command, the argparse-dest subcommand path, the
+    outcome class, the exit code, and the machine error code when the
+    funnel had one. ``subcommand``/``error_code`` are omitted rather than
+    nulled when absent so a reader can tell "no subcommand" apart from a
+    recorded one by key presence alone.
+    """
+    event: dict[str, Any] = {
+        "schema_version": PROGRESSION_VERSION,
+        "event_type": "command_attempt",
+        "timestamp": timestamp if timestamp is not None else utc_now(),
+        "command": command,
+        "outcome": outcome,
+        "exit_code": int(exit_code),
+    }
+    if subcommand:
+        event["subcommand"] = subcommand
+    if error_code:
+        event["error_code"] = error_code
+    return event
+
+
 def build_scan_preflight_event(
     *,
     result: str,
@@ -443,6 +476,7 @@ def build_plan_checkpoint_event(
 
 __all__ = [
     "PROGRESSION_VERSION",
+    "build_command_attempt_event",
     "build_entered_planning_event",
     "build_execution_drain_event",
     "build_plan_checkpoint_event",

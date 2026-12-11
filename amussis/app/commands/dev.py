@@ -8,6 +8,7 @@ import keyword
 import re
 
 from amussis.app.commands.dev_scaffold_templates import build_scaffold_files
+from amussis.app.commands.dev_workflow import cmd_dev_workflow
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
@@ -26,7 +27,12 @@ def cmd_dev(args: argparse.Namespace) -> None:
     if action == "test-hermes":
         _cmd_test_hermes()
         return
-    raise UsageError("Unknown dev action. Use `amussis dev scaffold-lang`.")
+    if action == "workflow":
+        cmd_dev_workflow(args)
+        return
+    raise UsageError(
+        "Unknown dev action. Use `amussis dev scaffold-lang` or `amussis dev workflow`."
+    )
 
 
 def _normalize_lang_name(raw: str) -> str:

@@ -18,6 +18,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_sequence
 from amussis.base.discovery.file_paths import safe_write_text
+from amussis.engine._state.progression_events import build_command_attempt_event
 from amussis.engine._state.schema import get_state_dir
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ def append_progression_event(
     event: dict[str, Any],
     *,
     path: Path | None = None,
+    quiet_lock_warning: bool = False,
 ) -> None:
     """Append a single event to the progression log with advisory file lock.
 
@@ -104,7 +106,8 @@ def append_progression_event(
         if lock_fd is not None:
             _safe_close(lock_fd)
             lock_fd = None
-        logger.warning(
+        log_lock = logger.debug if quiet_lock_warning else logger.warning
+        log_lock(
             "Could not acquire progression lock for %s — appending without lock",
             event.get("event_type", "unknown"),
         )
@@ -214,6 +217,60 @@ def _safe_close(fd: int) -> None:
         pass
 
 
+def record_command_attempt(
+    *,
+    command: str,
+    subcommand: str | None,
+    outcome: str,
+    exit_code: int,
+    error_code: str | None = None,
+    state_dir: Path | None = None,
+    timestamp: str | None = None,
+) -> None:
+    """Best-effort append of one ``command_attempt`` friction signal.
+
+    Observability must never break the product: every failure here —
+    including a malformed envelope — is swallowed at debug level, so the
+    caller's exit code and output are untouched. Three guards run before
+    the append itself:
+
+    * no state directory, no record: ``.amussis`` is never created for
+      observability alone (scan's own preflight owns creation semantics);
+    * a symlinked state directory, progression file, or lock sidecar is
+      never followed — a bare ``is_symlink()`` also catches dangling
+      links, which ``exists()`` misses — so a repository-shipped link
+      cannot turn friction logging into a write outside the project;
+    * the append runs through :func:`append_progression_event`, i.e. the
+      same single-line O_APPEND path and advisory lock as every other
+      progression event, outside any state lock.
+    """
+    try:
+        if not isinstance(command, str) or not command:
+            return
+        target_dir = Path(state_dir) if state_dir is not None else progression_path().parent
+        if not target_dir.is_dir() or target_dir.is_symlink():
+            return
+        target = target_dir / "progression.jsonl"
+        if target.is_symlink():
+            return
+        if target.with_suffix(".jsonl.lock").is_symlink():
+            return
+        append_progression_event(
+            build_command_attempt_event(
+                command=command,
+                subcommand=subcommand,
+                outcome=outcome,
+                exit_code=exit_code,
+                error_code=error_code,
+                timestamp=timestamp,
+            ),
+            path=target,
+            quiet_lock_warning=True,
+        )
+    except Exception as exc:  # observability never breaks the product
+        logger.debug("command_attempt observability write failed: %s", exc)
+
+
 def execution_log_ids_since(
     plan: dict[str, Any],
     since: str | None,
@@ -242,4 +299,5 @@ __all__ = [
     "last_plan_checkpoint_timestamp",
     "load_progression",
     "progression_path",
+    "record_command_attempt",
 ]

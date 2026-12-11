@@ -429,6 +429,12 @@ def _add_dev_parser(sub) -> None:
 
     dev_sub.add_parser("test-hermes", help="Test Hermes model switching (switch and switch back)")
 
+    d_workflow = dev_sub.add_parser(
+        "workflow",
+        help="Workflow friction metrics from the progression log (attempts, refusals, cadence)",
+    )
+    add_output_options(d_workflow, formats=("terminal", "json"))
+
 
 def _add_langs_parser(sub) -> None:
     sub.add_parser("langs", help="List all available language plugins with depth and tools")

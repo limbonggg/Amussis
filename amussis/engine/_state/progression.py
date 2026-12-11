@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 from amussis.engine._state.progression_events import (
     PROGRESSION_VERSION,
     _queue_summary,
+    build_command_attempt_event,
     build_entered_planning_event,
     build_execution_drain_event,
     build_plan_checkpoint_event,
@@ -29,6 +30,7 @@ from amussis.engine._state.progression_io import (
     last_plan_checkpoint_timestamp,
     load_progression,
     progression_path,
+    record_command_attempt,
 )
 
 if TYPE_CHECKING:
@@ -108,6 +110,7 @@ def maybe_append_execution_drain(
 __all__ = [
     "PROGRESSION_VERSION",
     "append_progression_event",
+    "build_command_attempt_event",
     "build_entered_planning_event",
     "build_execution_drain_event",
     "build_plan_checkpoint_event",
@@ -121,6 +124,7 @@ __all__ = [
     "maybe_append_entered_planning",
     "maybe_append_execution_drain",
     "progression_path",
+    "record_command_attempt",
     "_queue_summary",
     "execution_log_ids_since",
     "extract_review_payload_detail",
