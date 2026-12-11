@@ -55,4 +55,18 @@ impl Iterator for Client {
         "public_types": ["Client", "State"],
         "public_functions": ["render"],
         "trait_impls": ["Client::Iterator"],
+        "definition_files": ["src/lib.rs"],
     }
+
+
+def test_api_surface_definition_files_only_for_public_items(tmp_path, set_project_root):
+    public = tmp_path / "crates" / "x" / "src" / "lib.rs"
+    private = tmp_path / "crates" / "x" / "src" / "private.rs"
+    public.parent.mkdir(parents=True, exist_ok=True)
+    public.write_text("pub fn serve() {}\n")
+    private.write_text("fn helper() {}\n")
+
+    surface = api_surface({str(public): public.read_text(), str(private): private.read_text()})
+
+    assert surface["definition_files"] == ["crates/x/src/lib.rs"]
+    assert surface["public_functions"] == ["serve"]

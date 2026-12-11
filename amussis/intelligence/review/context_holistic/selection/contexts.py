@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
@@ -19,7 +19,7 @@ from amussis.intelligence.review._context.patterns import (
 from amussis.intelligence.review._context.patterns import (
     extract_imported_names as _extract_imported_names,
 )
-from amussis.intelligence.review.context import file_excerpt, importer_count
+from amussis.intelligence.review.context import dep_graph_lookup, file_excerpt, importer_count
 
 if TYPE_CHECKING:
     from amussis.languages._framework.base.types import LangRuntimeContract
@@ -191,6 +191,53 @@ def dependencies_context(
     }
 
 
+_TEST_FILES_LIMIT = 20
+
+
+def _representative_test_files(lang: LangRuntimeContract) -> list[str]:
+    """Rank TEST-zone files from the lang zone map by size, then path.
+
+    ``file_contents`` at review-prepare time is production-scoped (test-zone
+    files are filtered out by ``select_holistic_files``), so the only route
+    to representative test files here is ``lang.zone_map`` -- rebuilt by
+    ``setup_lang`` from the same discovery pass at prepare time. Sizes come
+    from a cheap ``stat``; a missing file ranks as size 0 and the path
+    tiebreak keeps the selection deterministic either way. Larger test
+    files carry more coupling/fragility/snapshot signal for the rubric.
+    """
+    zone_map = getattr(lang, "zone_map", None)
+    if zone_map is None:
+        return []
+    items_fn = getattr(zone_map, "items", None)
+    if callable(items_fn):
+        pairs = list(items_fn())
+    else:
+        all_files_fn = getattr(zone_map, "all_files", None)
+        get_fn = getattr(zone_map, "get", None)
+        if not callable(all_files_fn) or not callable(get_fn):
+            return []
+        pairs = [(filepath, get_fn(filepath)) for filepath in all_files_fn()]
+
+    ranked: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for filepath, zone in pairs:
+        if getattr(zone, "value", zone) != "test":
+            continue
+        rel_path = rel_to_project(filepath)
+        if not rel_path or rel_path == "." or rel_path.startswith(".."):
+            continue
+        if rel_path in seen:
+            continue
+        seen.add(rel_path)
+        try:
+            size = Path(resolve_path(rel_path)).stat().st_size
+        except OSError:
+            size = 0
+        ranked.append((-size, rel_path))
+    ranked.sort()
+    return [rel_path for _, rel_path in ranked[:_TEST_FILES_LIMIT]]
+
+
 def testing_context(
     lang: LangRuntimeContract,
     state: StateModel,
@@ -199,6 +246,9 @@ def testing_context(
     allowed_files: set[str] | None = None,
 ) -> dict[str, Any]:
     testing: dict[str, Any] = {"total_files": len(file_contents)}
+    test_files = _representative_test_files(lang)
+    if test_files:
+        testing["test_files"] = test_files
     if not lang.dep_graph:
         return testing
 
@@ -214,7 +264,7 @@ def testing_context(
 
     critical_untested: list[dict[str, Any]] = []
     for filepath in tc_issues:
-        entry = lang.dep_graph.get(resolve_path(filepath), {})
+        entry = dep_graph_lookup(lang.dep_graph, filepath)
         entry_importer_count = importer_count(entry)
         if entry_importer_count >= 3:
             critical_untested.append(

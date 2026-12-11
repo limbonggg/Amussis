@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import re
+
+from amussis.base.discovery.file_paths import rel_to_project
+from amussis.languages.python._ast_cache import parse_python_ast
 
 REVIEW_GUIDANCE = {
     "patterns": [
@@ -64,6 +68,41 @@ def module_patterns(content: str) -> list[str]:
     return out
 
 
-def api_surface(_file_contents: dict[str, str]) -> dict[str, list[str]]:
-    """Python-specific API surface summary for holistic review."""
-    return {}
+def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
+    """Summarize public top-level Python API across scanned files."""
+    public_functions: set[str] = set()
+    public_classes: set[str] = set()
+    definition_files: list[str] = []
+
+    for filepath, content in file_contents.items():
+        try:
+            tree = parse_python_ast(content, filename=filepath)
+        except SyntaxError:
+            continue
+        defines_public = False
+        for node in tree.body:
+            if isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef)
+            ) and not node.name.startswith("_"):
+                public_functions.add(node.name)
+                defines_public = True
+            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                public_classes.add(node.name)
+                defines_public = True
+            elif isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "__all__"
+                for target in node.targets
+            ):
+                if isinstance(node.value, (ast.List, ast.Tuple)) and node.value.elts:
+                    defines_public = True
+        if defines_public:
+            definition_files.append(rel_to_project(filepath))
+
+    surface: dict[str, list[str]] = {}
+    if public_functions:
+        surface["public_functions"] = sorted(public_functions)
+    if public_classes:
+        surface["public_classes"] = sorted(public_classes)
+    if definition_files:
+        surface["definition_files"] = sorted(definition_files)
+    return surface

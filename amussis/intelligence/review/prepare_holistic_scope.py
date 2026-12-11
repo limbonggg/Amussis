@@ -181,6 +181,41 @@ def filter_issue_focus_to_scope(
     return scoped
 
 
+_TEST_PATH_SEGMENTS = frozenset({"tests", "test", "__tests__", "fixtures", "spec", "specs"})
+_NON_TEST_PATH_SEGMENTS = frozenset({"vendor", "generated", "__generated__", "third_party", "vendored"})
+
+
+def _looks_like_test_path(canonical: str) -> bool:
+    """Approximate TEST-zone membership from a canonical project-relative path.
+
+    The scope filter has no ``lang.zone_map``, so it cannot ask the zone
+    rules directly; this predicate mirrors the common test markers
+    (``tests``/``test``/``__tests__``/``fixtures`` directory segments,
+    ``test_*``/``*_test.*``/``*_tests.*`` basenames, rust ``test.rs`` /
+    ``tests.rs``) and refuses vendor/generated trees outright. It only
+    ever *narrows* the ``test_strategy`` fallback below -- the collector
+    remains the source of truth for which files are TEST-zone.
+    """
+    parts = canonical.split("/")
+    dir_parts = parts[:-1]
+    if any(part in _NON_TEST_PATH_SEGMENTS for part in dir_parts):
+        return False
+    if any(part in _TEST_PATH_SEGMENTS for part in dir_parts):
+        return True
+    name = parts[-1] if parts else ""
+    return (
+        name.startswith("test_")
+        or "_test." in name
+        or "_tests." in name
+        or name in {"test.rs", "tests.rs", "conftest.py"}
+    )
+
+
+def _is_test_strategy_batch(batch: dict) -> bool:
+    dimensions = batch.get("dimensions")
+    return isinstance(dimensions, list) and dimensions == ["test_strategy"]
+
+
 def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
     """Return a copy of *batch* with out-of-scope ``evidence_files`` stripped.
 
@@ -190,16 +225,30 @@ def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
     priority order already disclosed, not what survives scope filtering. A list
     emptied by stripping stays ``[]`` (the dimension truthfully has no in-scope
     evidence), and the collector attribution is preserved.
+
+    Narrow exception: a ``test_strategy`` batch may also name canonical
+    in-project paths that look like TEST-zone files (see
+    ``_looks_like_test_path``) emitted by the testing_api collector from
+    ``lang.zone_map`` -- the rubric is unreviewable without reading tests.
+    Containment still holds (``canonical_project_path`` refuses parent,
+    absolute-outside, and symlink escapes), vendor/generated trees are
+    refused by the predicate, and every other dimension keeps the
+    production-only allowlist.
     """
     scoped = dict(batch)
     evidence = scoped.get("evidence_files")
     if isinstance(evidence, list):
-        scoped["evidence_files"] = [
-            canonical
-            for filepath in evidence
-            if (canonical := _canonical_in_scope(filepath, allowed_files))
-            is not None
-        ]
+        allow_test_zone = _is_test_strategy_batch(scoped)
+        scoped_evidence: list[str] = []
+        for filepath in evidence:
+            canonical = _canonical_in_scope(filepath, allowed_files)
+            if canonical is None and allow_test_zone:
+                candidate = canonical_project_path(filepath)
+                if candidate is not None and _looks_like_test_path(candidate):
+                    canonical = candidate
+            if canonical is not None:
+                scoped_evidence.append(canonical)
+        scoped["evidence_files"] = scoped_evidence
     return scoped
 
 

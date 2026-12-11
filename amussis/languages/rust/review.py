@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from amussis.base.discovery.file_paths import rel_to_project
 from amussis.languages.rust.support import USE_STATEMENT_RE
 
 HOLISTIC_REVIEW_DIMENSIONS: list[str] = [
@@ -70,19 +71,27 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
     public_types: set[str] = set()
     public_functions: set[str] = set()
     trait_impls: set[str] = set()
+    definition_files: set[str] = set()
 
-    for content in file_contents.values():
+    for filepath, content in file_contents.items():
+        defines_public = False
         for match in _PUB_TYPE_RE.finditer(content):
             public_types.add(match.group(1))
+            defines_public = True
         for match in _PUB_FN_RE.finditer(content):
             public_functions.add(match.group(1))
+            defines_public = True
         for match in _IMPL_RE.finditer(content):
             trait_impls.add(f"{match.group(2)}::{match.group(1)}")
+            defines_public = True
+        if defines_public:
+            definition_files.add(rel_to_project(filepath))
 
     return {
         "public_types": sorted(public_types),
         "public_functions": sorted(public_functions),
         "trait_impls": sorted(trait_impls),
+        "definition_files": sorted(definition_files),
     }
 
 

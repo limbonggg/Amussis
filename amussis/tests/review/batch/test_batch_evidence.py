@@ -18,6 +18,7 @@ import pytest
 
 import amussis.intelligence.review.prepare_batches_builders as builders
 from amussis.intelligence.review._prepare.helpers import append_full_sweep_batch
+from amussis.intelligence.review._context.models import HolisticContext
 from amussis.intelligence.review.prepare_holistic_batches import (
     HolisticBatchAssemblyDependencies,
     assemble_holistic_batches,
@@ -448,3 +449,98 @@ def test_allowlist_is_canonical_and_sweep_count_matches_census(
         if batch["dimensions"] == ["cross_module_architecture"]
     )
     assert dimension_batch["evidence_files"] == ["project/src/alpha.py"]
+
+def test_testing_api_collector_merges_test_and_definition_files_in_order() -> None:
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _testing_api_files,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "testing": {
+                "critical_untested": [{"file": "src/core.rs"}],
+                "test_files": ["tests/big.rs", "tests/small.rs"],
+            },
+            "api_surface": {
+                "sync_async_mix": ["src/mixed.rs"],
+                "definition_files": ["src/lib.rs", "tests/big.rs"],
+            },
+        }
+    )
+
+    assert _testing_api_files(ctx) == [
+        "src/core.rs",
+        "tests/big.rs",
+        "tests/small.rs",
+        "src/mixed.rs",
+        "src/lib.rs",
+    ]
+
+    many_tests = HolisticContext.from_raw(
+        {
+            "testing": {
+                "test_files": [f"tests/t{i:02d}.rs" for i in range(20)],
+            }
+        }
+    )
+    capped = _testing_api_files(many_tests, max_files=10)
+    assert capped == [f"tests/t{i:02d}.rs" for i in range(5)]
+
+
+def test_scope_filter_allows_test_files_only_for_test_strategy() -> None:
+    batches = [
+        {
+            "name": "test_strategy",
+            "dimensions": ["test_strategy"],
+            "evidence_files": ["src/a.py", "tests/big.rs", "src/widget_test.py", "vendor/big.rs", "src/generated/big.rs", "src/secret.py", "../outside.rs"],
+            "evidence_collector": "testing_api",
+        },
+        {
+            "name": "api_surface_coherence",
+            "dimensions": ["api_surface_coherence"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "testing_api",
+        },
+        {
+            "name": "type_safety",
+            "dimensions": ["type_safety"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "abstractions",
+        },
+    ]
+
+    scoped = filter_batches_to_file_scope(batches, allowed_files={"src/a.py"})
+
+    by_dimension = {batch["dimensions"][0]: batch for batch in scoped}
+    assert by_dimension["test_strategy"]["evidence_files"] == ["src/a.py", "tests/big.rs", "src/widget_test.py"]
+    assert by_dimension["api_surface_coherence"]["evidence_files"] == ["src/a.py"]
+    assert by_dimension["type_safety"]["evidence_files"] == ["src/a.py"]
+
+def test_testing_api_collector_curates_definition_files_directory_diverse() -> None:
+    """Definition-file evidence is capped and breadth-first across directories.
+
+    API-heavy projects yield hundreds of definition files; an unbounded or
+    alphabetically-truncated list either floods the reviewer or concentrates
+    the sample in one crate. The collector must cap at the documented limit
+    and spread the first round one-per-directory so cross-module consistency
+    is judged on a representative slice.
+    """
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _DEFINITION_FILES_LIMIT,
+        _testing_api_files,
+    )
+
+    definition_files = []
+    for crate in ("crate_a", "crate_b", "crate_c"):
+        for index in range(15):
+            definition_files.append(f"{crate}/src/f{index:02d}.rs")
+    ctx = HolisticContext.from_raw({"api_surface": {"definition_files": definition_files}})
+
+    result = _testing_api_files(ctx)
+
+    assert len(result) == _DEFINITION_FILES_LIMIT
+    first_round = result[:3]
+    assert {path.split("/")[0] for path in first_round} == {"crate_a", "crate_b", "crate_c"}
+    # deterministic: identical input reproduces the identical list
+    assert _testing_api_files(ctx) == result
+

@@ -101,6 +101,127 @@ def test_testing_context_includes_high_importer_untested_file(tmp_path, set_proj
     assert context["total_files"] == 1
     assert context["critical_untested"] == [{"file": "pkg/module.py", "importers": 3}]
 
+def test_testing_context_resolves_relative_dep_graph_keys(tmp_path, set_project_root):
+    """Rust keys its dep graph by project-relative path; lookups must resolve."""
+    target = tmp_path / "crates" / "foo" / "src" / "lib.rs"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("pub fn run() {}\n")
+
+    lang = SimpleNamespace(
+        dep_graph={
+            "crates/foo/src/lib.rs": {
+                "importers": {"crates/foo/src/a.rs", "crates/bar/src/b.rs", "crates/bar/src/c.rs"}
+            }
+        }
+    )
+    state = {
+        "issues": {
+            "tc-1": {
+                "detector": "test_coverage",
+                "status": "open",
+                "file": str(target),
+            }
+        }
+    }
+
+    context = selection_mod._testing_context(lang, state, {str(target): "pub fn run() {}\n"})
+
+    assert context["critical_untested"] == [
+        {"file": "crates/foo/src/lib.rs", "importers": 3}
+    ]
+
+
+def test_compute_structure_context_resolves_relative_dep_graph_keys(tmp_path, set_project_root):
+    """Structure fan-in/coupling must resolve relative (Rust-shaped) graph keys."""
+    from amussis.intelligence.review._context.structure import compute_structure_context
+
+    def _write(rel: str) -> str:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("pub fn f() {}\n")
+        return str(path)
+
+    a = _write("x/a.rs")
+    b = _write("x/b.rs")
+    c = _write("y/c.rs")
+    lang = SimpleNamespace(
+        dep_graph={
+            "x/a.rs": {"imports": {"y/c.rs"}, "importers": {"y/c.rs"}},
+            "x/b.rs": {"imports": set(), "importers": set()},
+            "y/c.rs": {"imports": set(), "importers": set()},
+        },
+        zone_map=None,
+    )
+    file_contents = {a: "pub fn f() {}\n", b: "pub fn f() {}\n", c: "pub fn f() {}\n"}
+
+    structure = compute_structure_context(file_contents, lang)
+
+    profile = structure["directory_profiles"]["x/"]
+    assert profile["avg_fan_in"] == 0.5
+    assert profile["imports_from_dirs"] == {"y/": 1}
+
+
+def test_testing_context_includes_representative_test_files_ranked_by_size(
+    tmp_path, set_project_root
+):
+    """TEST-zone files surface ranked by size descending, path ascending on ties."""
+    prod = tmp_path / "src" / "lib.rs"
+    prod.parent.mkdir(parents=True, exist_ok=True)
+    prod.write_text("pub fn run() {}\n")
+
+    def _test_file(rel: str, size: int) -> str:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x" * size)
+        return str(path)
+
+    big = _test_file("tests/big.rs", 100)
+    mid = _test_file("tests/mid.rs", 50)
+    small = _test_file("tests/small.rs", 10)
+    aaa = _test_file("tests/aaa.rs", 10)
+
+    class _ZoneMap:
+        def __init__(self, zones):
+            self._zones = zones
+
+        def get(self, filepath):
+            return SimpleNamespace(value=self._zones.get(filepath, "production"))
+
+        def items(self):
+            return [(f, self.get(f)) for f in self._zones]
+
+    zone_map = _ZoneMap(
+        {
+            str(prod): "production",
+            big: "test",
+            mid: "test",
+            small: "test",
+            aaa: "test",
+        }
+    )
+    lang = SimpleNamespace(
+        dep_graph={str(prod): {"importers": {"a.rs", "b.rs", "c.rs"}}},
+        zone_map=zone_map,
+    )
+    state = {
+        "issues": {
+            "tc-1": {
+                "detector": "test_coverage",
+                "status": "open",
+                "file": str(prod),
+            }
+        }
+    }
+
+    context = selection_mod._testing_context(lang, state, {str(prod): "pub fn run() {}\n"})
+
+    assert context["test_files"] == [
+        "tests/big.rs",
+        "tests/mid.rs",
+        "tests/aaa.rs",
+        "tests/small.rs",
+    ]
+
 
 def test_coupling_context_detects_module_level_io(tmp_path):
     """Module-level IO calls outside def/class blocks are detected."""

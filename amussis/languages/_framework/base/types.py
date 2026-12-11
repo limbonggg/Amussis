@@ -157,6 +157,11 @@ class LangConfig:
     test_file_extensions: list[str] = field(default_factory=list)
 
     review_module_patterns_fn: Callable[[str], list[str]] | None = None
+    # review_api_surface_fn(file_contents) returns a dict of API summary
+    # lists. Implementations may include a ``definition_files`` key:
+    # project-relative paths of files defining the public API surface,
+    # consumed as evidence by the testing_api collector. Existing keys
+    # are unchanged (additive contract).
     review_api_surface_fn: Callable[[dict[str, str]], dict] | None = None
     review_guidance: dict = field(default_factory=dict)
     holistic_review_dimensions: list[str] = field(default_factory=list)
