@@ -219,8 +219,13 @@ def test_csharp_scan_uses_roslyn_cmd_override_from_lang_config(monkeypatch):
     captured: dict[str, object] = {}
 
     def _fake_run(*args, **kwargs):
-        captured["args"] = args
-        captured["kwargs"] = kwargs
+        # subprocess.run is one globally shared function object, so this patch
+        # sees every subprocess in the scan (including discovery's git
+        # enumeration). Keep only the roslyn invocation this test is about.
+        cmd = args[0] if args else []
+        if isinstance(cmd, list) and cmd and "roslyn" in str(cmd[0]):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
         return _Proc()
 
     monkeypatch.setattr(
