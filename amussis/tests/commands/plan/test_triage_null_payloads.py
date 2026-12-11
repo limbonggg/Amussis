@@ -582,3 +582,121 @@ def test_router_normalizes_non_dict_meta_before_handing_to_handler(capsys):
     assert plan["epic_triage_meta"]["triage_stages"] == {}
     assert saved == []
     assert "stage not recorded" not in capsys.readouterr().out
+
+
+def _enrich_gate_plan(detail: dict) -> dict:
+    return {
+        "execution_log": [
+            {
+                "timestamp": "2026-03-09T01:00:00+00:00",
+                "action": "cluster_update",
+                "detail": detail,
+            }
+        ]
+    }
+
+
+_ENRICH_GATE_STATE = {
+    "issues": {
+        "review::alpha": {"status": "open", "work_item_kind": "review_defect"}
+    }
+}
+_ENRICH_GATE_STAGES = {"organize": {"timestamp": "2026-03-09T00:00:00+00:00"}}
+
+
+def test_enrich_gate_ignores_noop_cluster_updates(capsys):
+    """Forensics-F2: entries whose detail proves no mutation must not satisfy
+    the anti-shallow activity gate."""
+    from amussis.app.commands.plan.triage.stages.enrich import (
+        _require_cluster_update_activity,
+    )
+
+    plan = _enrich_gate_plan(
+        {
+            "description": None,
+            "changed": False,
+            "actions": ["update_step"],
+            "ops": [{"kind": "update_step", "step": 1, "changed": False}],
+            "content_hash": "abc",
+        }
+    )
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        _require_cluster_update_activity(
+            plan=plan,
+            state=_ENRICH_GATE_STATE,
+            stages=_ENRICH_GATE_STAGES,
+            attestation=None,
+            deps=EnrichStageDeps(),
+        )
+    assert excinfo.value.exit_code == 3
+    assert "no mutating cluster_update" in str(excinfo.value)
+    assert "no mutating cluster_update" not in capsys.readouterr().out
+
+
+def test_enrich_gate_counts_mutating_add_step(capsys):
+    from amussis.app.commands.plan.triage.stages.enrich import (
+        _require_cluster_update_activity,
+    )
+
+    plan = _enrich_gate_plan(
+        {
+            "description": None,
+            "changed": True,
+            "actions": ["add_step"],
+            "ops": [{"kind": "add_step", "step": 2, "changed": True, "hash": "abc"}],
+            "content_hash": "def",
+        }
+    )
+    assert (
+        _require_cluster_update_activity(
+            plan=plan,
+            state=_ENRICH_GATE_STATE,
+            stages=_ENRICH_GATE_STAGES,
+            attestation=None,
+            deps=EnrichStageDeps(),
+        )
+        is True
+    )
+    capsys.readouterr()
+
+
+def test_enrich_gate_counts_legacy_detail_without_mutation_marker(capsys):
+    """Pre-F2 entries carry only ``description``; they predate mutation
+    evidence and still count, so in-flight plans are not stranded."""
+    from amussis.app.commands.plan.triage.stages.enrich import (
+        _require_cluster_update_activity,
+    )
+
+    plan = _enrich_gate_plan({"description": None})
+    assert (
+        _require_cluster_update_activity(
+            plan=plan,
+            state=_ENRICH_GATE_STATE,
+            stages=_ENRICH_GATE_STAGES,
+            attestation=None,
+            deps=EnrichStageDeps(),
+        )
+        is True
+    )
+    capsys.readouterr()
+
+
+def test_enrich_gate_attestation_override_names_mutating_count(capsys):
+    from amussis.app.commands.plan.triage.stages.enrich import (
+        _require_cluster_update_activity,
+    )
+
+    plan = _enrich_gate_plan(
+        {"changed": False, "actions": ["update_step"], "ops": [{"kind": "update_step", "step": 1, "changed": False}]}
+    )
+    assert (
+        _require_cluster_update_activity(
+            plan=plan,
+            state=_ENRICH_GATE_STATE,
+            stages=_ENRICH_GATE_STAGES,
+            attestation="x" * 50,
+            deps=EnrichStageDeps(),
+        )
+        is True
+    )
+    assert "0 mutating cluster_update ops" in capsys.readouterr().out

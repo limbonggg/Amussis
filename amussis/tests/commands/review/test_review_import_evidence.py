@@ -584,3 +584,96 @@ def test_runner_usage_never_enters_scoring_state(set_project_root, tmp_path):
     assert with_state["strict_score"] == without_state["strict_score"]
     assert "runner_usage" in with_state
     assert "runner_usage" not in without_state
+
+
+def test_validate_import_fails_loud_on_bogus_packet_sha(set_project_root, tmp_path, capsys):
+    """E2E-D2: pre-flight must not bless a SHA naming no retained packet."""
+    _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py"]}],
+    )
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+        packet_sha256="0" * 64,
+    )
+
+    with pytest.raises(PacketValidationError):
+        do_validate_import(str(payload), _LANG)
+
+    out = capsys.readouterr().out
+    assert "validation passed" not in out
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_validate_import_without_packet_identity_still_passes(set_project_root, tmp_path):
+    """Genuinely absent identity stays silent honest-unknown, not a failure."""
+    payload = _write_payload(
+        tmp_path,
+        dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
+    )
+
+    do_validate_import(str(payload), _LANG)
+
+
+def test_bogus_sha_import_preserves_known_coverage_expectations(
+    set_project_root, tmp_path
+):
+    """E2E-D2 repro: good import, then a stray bogus-SHA import must not
+    clobber the measured expectations to unknown."""
+    packet_sha = _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py", "b.py"]}],
+    )
+    state_file = tmp_path / "state.json"
+    good = _write_payload(
+        tmp_path,
+        name="good.json",
+        dimension_coverage={"naming_quality": {"files_read": ["a.py"]}},
+        packet_sha256=packet_sha,
+    )
+    _import_file(tmp_path, good, state_file=state_file)
+
+    bogus = _write_payload(
+        tmp_path,
+        name="bogus.json",
+        dimension_coverage={"naming_quality": {"files_read": ["src/other.py"]}},
+        packet_sha256="0" * 64,
+    )
+    persisted = _import_file(tmp_path, bogus, state_file=state_file)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["files_read"] == ["src/other.py"]
+    assert naming["expected_evidence_files"] == ["a.py", "b.py"]
+    assert naming["files_expected"] == 2
+
+
+def test_absent_sha_import_preserves_known_coverage_expectations(
+    set_project_root, tmp_path
+):
+    """The absent-identity path is the remaining clobber route: unknown over
+    known-good preserves the expectation while updating files_read."""
+    packet_sha = _write_retained_packet(
+        tmp_path,
+        [{"dimensions": ["naming_quality"], "evidence_files": ["a.py", "b.py"]}],
+    )
+    state_file = tmp_path / "state.json"
+    good = _write_payload(
+        tmp_path,
+        name="good.json",
+        dimension_coverage={"naming_quality": {"files_read": ["a.py"]}},
+        packet_sha256=packet_sha,
+    )
+    _import_file(tmp_path, good, state_file=state_file)
+
+    anonymous = _write_payload(
+        tmp_path,
+        name="anonymous.json",
+        dimension_coverage={"naming_quality": {"files_read": ["src/other.py"]}},
+    )
+    persisted = _import_file(tmp_path, anonymous, state_file=state_file)
+
+    naming = persisted["dimension_coverage"]["naming_quality"]
+    assert naming["files_read"] == ["src/other.py"]
+    assert naming["expected_evidence_files"] == ["a.py", "b.py"]
+    assert naming["files_expected"] == 2

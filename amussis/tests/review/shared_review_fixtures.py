@@ -35,7 +35,7 @@ def anchored_blind_packet(
     """
     packet_dir = tmp_path / ".amussis" / "review_packets"
     packet_dir.mkdir(parents=True, exist_ok=True)
-    blind_packet = packet_dir / "review_packet_blind.json"
+    blind_packet = packet_dir / "review_packet_blind_20261209_000000_abcd1234.json"
     blind_packet.write_text(
         json.dumps({"command": "review", "dimensions": ["naming_quality"]}),
         encoding="utf-8",

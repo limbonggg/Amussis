@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeAlias, cast
+from typing import Any, TypeAlias, cast
 
 from amussis.base.exception_sets import UsageError
 from amussis.engine.plan_state import (
@@ -167,21 +170,37 @@ def run_cluster_update_locked(
         request=request,
         services=services,
     )
-    _apply_cluster_metadata(cluster=cluster, request=request, services=services)
-    _apply_step_source(
+    # Snapshot before any mutation (and before _save_cluster_update stamps
+    # user_modified/updated_at) so the log detail can prove what changed.
+    before = _mutation_snapshot(cluster)
+    ops: list[dict[str, Any]] = []
+    ops.extend(
+        _apply_cluster_metadata(cluster=cluster, request=request, services=services, before=before)
+    )
+    source_op = _apply_step_source(
         cluster=cluster,
         request=request,
         services=services,
         staged_steps=staged_steps,
+        before=before,
     )
+    if source_op is not None:
+        ops.append(source_op)
 
     current_steps = cluster.get("action_steps") or []
     current_steps = _as_step_list(current_steps)
-    _apply_step_mutations(current_steps=current_steps, request=request, services=services)
+    ops.extend(_apply_step_mutations(current_steps=current_steps, request=request, services=services))
     cluster["action_steps"] = current_steps
 
     _print_current_steps(cluster=cluster, request=request, colorize_fn=services.colorize_fn)
-    _save_cluster_update(plan=plan, cluster_name=request.cluster_name, request=request, services=services)
+    _save_cluster_update(
+        plan=plan,
+        cluster_name=request.cluster_name,
+        request=request,
+        services=services,
+        before=before,
+        ops=ops,
+    )
 
 
 def _validate_update_request(
@@ -244,21 +263,30 @@ def _apply_cluster_metadata(
     cluster: Cluster,
     request: ClusterUpdateRequest,
     services: ClusterUpdateServices,
-) -> None:
+    before: dict[str, Any],
+) -> list[dict[str, Any]]:
+    ops: list[dict[str, Any]] = []
     if request.description is not None:
+        changed = before.get("description") != request.description
         cluster["description"] = request.description
+        ops.append({"kind": "set_description", "changed": changed})
 
     if request.priority is not None:
+        changed = before.get("priority") != request.priority
         cluster["priority"] = request.priority
         print(services.colorize_fn(f"  Priority set to {request.priority}.", "dim"))
+        ops.append({"kind": "set_priority", "changed": changed})
 
     if request.depends_on is None:
-        return
+        return ops
 
     if not request.depends_on:
         cluster["depends_on_clusters"] = []
         print(services.colorize_fn("  Dependencies cleared.", "dim"))
-        return
+        ops.append(
+            {"kind": "set_depends_on", "changed": bool(before.get("depends_on_clusters"))}
+        )
+        return ops
     existing = cluster.get("depends_on_clusters") or []
     merged = list(existing)
     for name in request.depends_on:
@@ -266,6 +294,13 @@ def _apply_cluster_metadata(
             merged.append(name)
     cluster["depends_on_clusters"] = merged
     print(services.colorize_fn(f"  Dependencies set: {', '.join(merged)}", "dim"))
+    ops.append(
+        {
+            "kind": "set_depends_on",
+            "changed": merged != list(before.get("depends_on_clusters") or []),
+        }
+    )
+    return ops
 
 
 def _apply_step_source(
@@ -274,10 +309,14 @@ def _apply_step_source(
     request: ClusterUpdateRequest,
     services: ClusterUpdateServices,
     staged_steps: list[ActionStep] | None,
-) -> None:
+    before: dict[str, Any],
+) -> dict[str, Any] | None:
     """Assign the steps already validated/parsed by _validate_update_request."""
     if staged_steps is None:
-        return
+        return None
+    changed = _steps_hash(staged_steps) != _steps_hash(
+        _as_step_list(before.get("action_steps") or [])
+    )
     cluster["action_steps"] = staged_steps
     if request.steps_file is not None:
         print(
@@ -292,6 +331,7 @@ def _apply_step_source(
                 f"  Stored {len(staged_steps)} action step(s).", "dim"
             )
         )
+    return {"kind": "set_steps", "changed": changed, "hash": _steps_hash(staged_steps)}
 
 
 def _apply_step_mutations(
@@ -299,36 +339,48 @@ def _apply_step_mutations(
     current_steps: list[ActionStep],
     request: ClusterUpdateRequest,
     services: ClusterUpdateServices,
-) -> None:
+) -> list[dict[str, Any]]:
+    ops: list[dict[str, Any]] = []
     if request.add_step is not None:
-        _apply_add_step(current_steps=current_steps, request=request, colorize_fn=services.colorize_fn)
+        ops.append(
+            _apply_add_step(current_steps=current_steps, request=request, colorize_fn=services.colorize_fn)
+        )
     if request.update_step is not None:
-        _apply_update_step(
-            current_steps=current_steps,
-            request=request,
-            colorize_fn=services.colorize_fn,
+        ops.append(
+            _apply_update_step(
+                current_steps=current_steps,
+                request=request,
+                colorize_fn=services.colorize_fn,
+            )
         )
     if request.remove_step is not None:
-        _apply_remove_step(
-            current_steps=current_steps,
-            step_summary_fn=services.step_summary_fn,
-            step_number=request.remove_step or 0,
-            colorize_fn=services.colorize_fn,
+        ops.append(
+            _apply_remove_step(
+                current_steps=current_steps,
+                step_summary_fn=services.step_summary_fn,
+                step_number=request.remove_step or 0,
+                colorize_fn=services.colorize_fn,
+            )
         )
     if request.done_step is not None:
-        _apply_done_toggle(
-            current_steps=current_steps,
-            step_number=request.done_step or 0,
-            done=True,
-            colorize_fn=services.colorize_fn,
+        ops.append(
+            _apply_done_toggle(
+                current_steps=current_steps,
+                step_number=request.done_step or 0,
+                done=True,
+                colorize_fn=services.colorize_fn,
+            )
         )
     if request.undone_step is not None:
-        _apply_done_toggle(
-            current_steps=current_steps,
-            step_number=request.undone_step or 0,
-            done=False,
-            colorize_fn=services.colorize_fn,
+        ops.append(
+            _apply_done_toggle(
+                current_steps=current_steps,
+                step_number=request.undone_step or 0,
+                done=False,
+                colorize_fn=services.colorize_fn,
+            )
         )
+    return ops
 
 
 def _apply_add_step(
@@ -336,7 +388,7 @@ def _apply_add_step(
     current_steps: list[ActionStep],
     request: ClusterUpdateRequest,
     colorize_fn: ColorizeFn,
-) -> None:
+) -> dict[str, Any]:
     title = str(request.add_step or "")
     new_step: ActionStep = {"title": title}
     if request.detail is not None:
@@ -349,6 +401,12 @@ def _apply_add_step(
     _show_long_title_warning(title=title, colorize_fn=colorize_fn)
     current_steps.append(new_step)
     print(colorize_fn(f"  Added step {len(current_steps)}: {title}", "dim"))
+    return {
+        "kind": "add_step",
+        "step": len(current_steps),
+        "changed": True,
+        "hash": _step_hash(new_step),
+    }
 
 
 def _apply_update_step(
@@ -356,13 +414,14 @@ def _apply_update_step(
     current_steps: list[ActionStep],
     request: ClusterUpdateRequest,
     colorize_fn: ColorizeFn,
-) -> None:
+) -> dict[str, Any]:
     step_number = int(request.update_step or 0)
     idx = _resolve_step_index(
         current_steps=current_steps,
         step_number=step_number,
     )
 
+    before_hash = _step_hash(current_steps[idx])
     updated = dict(current_steps[idx])
     if request.update_title is not None:
         title = request.update_title
@@ -376,6 +435,14 @@ def _apply_update_step(
         updated["issue_refs"] = request.issue_refs
     current_steps[idx] = updated
     print(colorize_fn(f"  Updated step {step_number}.", "dim"))
+    after_hash = _step_hash(updated)
+    return {
+        "kind": "update_step",
+        "step": step_number,
+        "changed": before_hash != after_hash,
+        "before_hash": before_hash,
+        "after_hash": after_hash,
+    }
 
 
 def _apply_remove_step(
@@ -384,7 +451,7 @@ def _apply_remove_step(
     step_summary_fn: StepSummaryFn,
     step_number: int,
     colorize_fn: ColorizeFn,
-) -> None:
+) -> dict[str, Any]:
     idx = _resolve_step_index(
         current_steps=current_steps,
         step_number=step_number,
@@ -392,6 +459,12 @@ def _apply_remove_step(
     removed = current_steps.pop(idx)
     title = step_summary_fn(removed)
     print(colorize_fn(f"  Removed step {step_number}: {title}", "dim"))
+    return {
+        "kind": "remove_step",
+        "step": step_number,
+        "changed": True,
+        "before_hash": _step_hash(removed),
+    }
 
 
 def _apply_done_toggle(
@@ -400,16 +473,25 @@ def _apply_done_toggle(
     step_number: int,
     done: bool,
     colorize_fn: ColorizeFn,
-) -> None:
+) -> dict[str, Any]:
     idx = _resolve_step_index(
         current_steps=current_steps,
         step_number=step_number,
     )
+    before_hash = _step_hash(current_steps[idx])
     step = dict(current_steps[idx])
     step["done"] = done
     current_steps[idx] = step
     state = "done" if done else "not done"
     print(colorize_fn(f"  Marked step {step_number} as {state}.", "dim"))
+    after_hash = _step_hash(step)
+    return {
+        "kind": "step_done" if done else "step_undone",
+        "step": step_number,
+        "changed": before_hash != after_hash,
+        "before_hash": before_hash,
+        "after_hash": after_hash,
+    }
 
 
 def _resolve_step_index(
@@ -444,6 +526,8 @@ def _save_cluster_update(
     cluster_name: str,
     request: ClusterUpdateRequest,
     services: ClusterUpdateServices,
+    before: dict[str, Any],
+    ops: list[dict[str, Any]],
 ) -> None:
     cluster = coerce_mapping(plan.get("clusters")).get(cluster_name, {})
     cluster["user_modified"] = True
@@ -453,10 +537,90 @@ def _save_cluster_update(
         "cluster_update",
         cluster_name=cluster_name,
         actor="user",
-        detail={"description": request.description},
+        detail=_mutation_detail(request=request, before=before, cluster=cluster, ops=ops),
     )
     services.save_plan_fn(plan)
     print(services.colorize_fn(f"  Updated cluster: {cluster_name}", "green"))
+
+
+def _mutation_snapshot(cluster: Cluster) -> dict[str, Any]:
+    """The mutation-relevant cluster fields, taken before anything applies.
+
+    Deliberately excludes ``user_modified``/``updated_at`` bookkeeping that
+    ``_save_cluster_update`` stamps on every call: hashing those in would
+    make every no-op look changed.
+    """
+    return {
+        "description": cluster.get("description"),
+        "priority": cluster.get("priority"),
+        "depends_on_clusters": list(cluster.get("depends_on_clusters") or []),
+        "action_steps": copy.deepcopy(_as_step_list(cluster.get("action_steps") or [])),
+    }
+
+
+def _canonical_step(step: ActionStep) -> dict[str, Any]:
+    """Step dict in hash-stable form: None-valued keys dropped, ``done``
+    defaulted the way readers treat an absent flag (False)."""
+    canonical = {key: value for key, value in dict(step).items() if value is not None}
+    canonical["done"] = bool(canonical.get("done", False))
+    return canonical
+
+
+def _digest(payload: object) -> str:
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _step_hash(step: ActionStep) -> str:
+    return _digest(_canonical_step(step))
+
+
+def _steps_hash(steps: list[ActionStep]) -> str:
+    return _digest([_canonical_step(step) for step in steps])
+
+
+def _content_hash(fields: dict[str, Any]) -> str:
+    return _digest(
+        {
+            "description": fields.get("description"),
+            "priority": fields.get("priority"),
+            "depends_on_clusters": list(fields.get("depends_on_clusters") or []),
+            "action_steps": [
+                _canonical_step(step)
+                for step in _as_step_list(fields.get("action_steps") or [])
+            ],
+        }
+    )
+
+
+def _mutation_detail(
+    *,
+    request: ClusterUpdateRequest,
+    before: dict[str, Any],
+    cluster: Cluster,
+    ops: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Log detail proving what this invocation actually mutated.
+
+    Hashes only -- never raw titles/details -- so hundreds of enrich calls
+    stay lean in plan.json while identical no-op repeats produce identical
+    hashes and ``changed=False``.
+    """
+    after_steps = _as_step_list(cluster.get("action_steps") or [])
+    detail: dict[str, Any] = {
+        "description": request.description,
+        "ops": ops,
+        "actions": [str(op.get("kind")) for op in ops],
+        "changed": _content_hash(before) != _content_hash(cluster),
+        "step_numbers": [op["step"] for op in ops if "step" in op],
+        "step_count": len(after_steps),
+        "content_hash": _content_hash(cluster),
+    }
+    if request.effort is not None:
+        detail["effort"] = request.effort
+    return detail
 
 
 def _show_long_title_warning(*, title: str, colorize_fn: ColorizeFn) -> None:
