@@ -171,6 +171,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Triage now surfaces at the moments the lifecycle requires it: the
+  import footer prints triage guidance after every review import in
+  correct queue order (previously suppressed whenever workflow items
+  were injected — the documented normal path); first-cycle staleness
+  detection no longer chicken-and-eggs the TRIAGE RECOMMENDED banner
+  (with no baseline, open review issues ARE the untriaged delta);
+  create-plan injection is no longer starved by the just-imported
+  review items themselves; `review --prepare` step 9 teaches
+  import → workflow → triage → execute instead of skip-to-fix; scan
+  output names the lifecycle chain instead of framing `next` as the
+  whole workflow.
 - Review import hardening: `related_files`, `concern_file`, `reviewed_files`,
   and the per-file `file` field now get the same project-containment
   validation coverage paths already had (outside paths refused strict,

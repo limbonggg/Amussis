@@ -358,7 +358,8 @@ def _print_llm_header() -> None:
     print("IMPORTANT: ALWAYS present ALL scores to the user after a scan.")
     print("Show overall health (lenient + strict), ALL dimension scores,")
     print("AND all subjective dimension scores in a markdown table.")
-    print("The goal is to maximize strict scores. Never skip the scores.\n")
+    print("The goal is to maximize strict scores. Never skip the scores.")
+    print("Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`.\n")
 
 
 def _load_living_plan_snapshot() -> tuple[

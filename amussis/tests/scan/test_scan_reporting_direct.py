@@ -618,6 +618,7 @@ def test_print_llm_summary_respects_env_and_includes_dimension_table(
     )
     out = capsys.readouterr().out
     assert "INSTRUCTIONS FOR LLM" in out
+    assert "Lifecycle: scan → review → workflow → triage (`amussis plan triage`) → execute via `amussis next`" in out
     assert "Overall score:   91.0/100" in out
     assert "| Dimension | Health | Strict | Issues | Tier | Action |" in out
     assert "| **Subjective Dimensions** |" in out

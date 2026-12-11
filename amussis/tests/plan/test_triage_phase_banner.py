@@ -64,3 +64,33 @@ def test_banner_progress_when_stages_in_progress_and_no_objective_backlog():
 
     banner = triage_phase_banner(plan, state)
     assert "TRIAGE MODE (2/7 stages recorded)" in banner
+
+
+def test_banner_recommended_on_first_cycle_without_baseline():
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {}
+    state = {
+        "issues": {
+            "review::new": {"status": "open", "detector": "review"},
+        }
+    }
+
+    banner = triage_phase_banner(plan, state)
+
+    assert banner.startswith("TRIAGE RECOMMENDED")
+
+
+def test_banner_recovery_when_triage_has_run_and_items_undispositioned():
+    plan = empty_plan()
+    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
+    state = {
+        "issues": {
+            "review::old": {"status": "open", "detector": "review"},
+            "review::new": {"status": "open", "detector": "review"},
+        }
+    }
+
+    banner = triage_phase_banner(plan, state)
+
+    assert banner.startswith("TRIAGE RECOVERY NEEDED")
+    assert "2 review work item(s)" in banner

@@ -14,6 +14,20 @@ def test_holistic_workflow_has_expected_steps():
     assert not any("read the listed files" in step for step in HOLISTIC_WORKFLOW)
 
 
+def test_holistic_workflow_post_import_step_teaches_triage_before_execute():
+    post_import = HOLISTIC_WORKFLOW[-1]
+    assert "AFTER importing" in post_import
+    assert "workflow" in post_import
+    assert "amussis plan triage" in post_import
+    assert "amussis plan triage --stage-prompt strategize" in post_import
+    assert "amussis next" in post_import
+    assert not any("fix each issue in code" in step for step in HOLISTIC_WORKFLOW)
+    assert not any(
+        "show review --status open` to see the work queue, then fix" in step
+        for step in HOLISTIC_WORKFLOW
+    )
+
+
 def test_append_full_sweep_batch_creates_batch_without_file_list():
     batches: list[dict] = []
     append_full_sweep_batch(

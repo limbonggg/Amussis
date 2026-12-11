@@ -184,7 +184,9 @@ def build_triage_snapshot(plan: PlanModel, state: StateModel) -> TriageSnapshot:
     frozen_ids = _explicit_active_triage_issue_ids(plan) & triage_open_review_ids(plan, state)
     live_open = triage_open_review_ids(plan, state)
     known_ids = triaged_ids | frozen_ids
-    new_since = live_open - known_ids if known_ids else set()
+    # No baseline on record (first cycle) means nothing is known yet, so the
+    # subtraction yields every live open review issue as the untriaged delta.
+    new_since = live_open - known_ids
     in_scope_ids = coverage_open_ids(plan, state)
     organized_count, total_in_scope, _clusters = triage_coverage(
         plan,

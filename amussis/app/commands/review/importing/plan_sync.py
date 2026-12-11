@@ -188,9 +188,14 @@ def _print_review_import_footer(
     print()
     print(colorize("  NEXT STEP:", "yellow"))
     print(colorize("    Run:    amussis next", "yellow"))
-    if triage_injected and not workflow_injected:
-        print(colorize(f"    Stage prompt: {triage_stage_prompt_command('strategize')}", "dim"))
-        print(colorize("    Manual dashboard: amussis plan triage", "dim"))
+    # Triage guidance is owed after every review import, in queue order:
+    # workflow items (when injected) surface first via ``amussis next``
+    # above, triage follows.  The injection flags passed in only describe
+    # what this reconcile pass injected -- they must never gate whether
+    # the triage lines exist, or the documented normal path (workflow
+    # items injected first) would suppress triage at the import moment.
+    print(colorize(f"    Stage prompt: {triage_stage_prompt_command('strategize')}", "dim"))
+    print(colorize("    Manual dashboard: amussis plan triage", "dim"))
     print(
         colorize(
             "  (Follow the queue in order.)",
@@ -304,7 +309,20 @@ def _apply_import_plan_transitions(
         or import_scores_result.changes
         or (trusted and bool(sync_inputs.covered_ids))
     ):
-        reconcile_result = reconcile_plan(plan, state, target_strict=target_strict)
+        reconcile_result = reconcile_plan(
+            plan,
+            state,
+            target_strict=target_strict,
+            # ``was_boundary_ready`` was sampled before the import appended
+            # its review ids above; name them so those very ids cannot
+            # starve this reconcile's boundary gate (or its objective-
+            # backlog policy) -- workflow/triage must inject ahead of
+            # them at the import moment, not after they drain as
+            # execution work.
+            imported_review_ids=(
+                tuple(import_result.added_to_queue) if import_result is not None else ()
+            ),
+        )
 
     if import_result is not None and covered_pruned:
         import_result = ReviewImportSyncResult(

@@ -51,6 +51,58 @@ def test_build_triage_snapshot_excludes_frozen_active_ids_from_new_since_triage(
     assert snapshot.is_triage_stale is True
 
 
+def test_build_triage_snapshot_first_cycle_open_review_is_stale() -> None:
+    """No triage baseline + open review issues: those issues are the untriaged delta."""
+    plan = {"queue_order": [], "epic_triage_meta": {}}
+    state = {
+        **_review_state("review::a", "review::b"),
+        "last_scan": "2026-03-12T10:00:00Z",
+    }
+
+    snapshot = build_triage_snapshot(plan, state)
+
+    assert snapshot.triage_has_run is False
+    assert snapshot.live_open_ids == frozenset({"review::a", "review::b"})
+    assert snapshot.new_since_triage_ids == frozenset({"review::a", "review::b"})
+    assert snapshot.is_triage_stale is True
+
+
+def test_build_triage_snapshot_first_cycle_without_review_issues_is_not_stale() -> None:
+    """No baseline but no open review issues: triage does not apply, never stale."""
+    plan = {"queue_order": [], "epic_triage_meta": {}}
+    state = {
+        "issues": {
+            "obj::1": {
+                "status": "open",
+                "detector": "complexity",
+                "summary": "Objective only",
+            }
+        },
+        "last_scan": "2026-03-12T10:00:00Z",
+    }
+
+    snapshot = build_triage_snapshot(plan, state)
+
+    assert snapshot.live_open_ids == frozenset()
+    assert snapshot.new_since_triage_ids == frozenset()
+    assert snapshot.is_triage_stale is False
+
+
+def test_build_triage_snapshot_not_stale_after_triage_completed_for_open_ids() -> None:
+    """Baseline covers every live open review ID: not stale."""
+    plan = {
+        "queue_order": [],
+        "epic_triage_meta": {"triaged_ids": ["review::a", "review::b"]},
+    }
+    state = _review_state("review::a", "review::b")
+
+    snapshot = build_triage_snapshot(plan, state)
+
+    assert snapshot.triage_has_run is True
+    assert snapshot.new_since_triage_ids == frozenset()
+    assert snapshot.is_triage_stale is False
+
+
 def test_build_triage_snapshot_tracks_undispositioned_and_coverage_consistently() -> None:
     plan = {
         "queue_order": ["triage::organize"],

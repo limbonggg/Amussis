@@ -422,15 +422,17 @@ class TestTriageSnapshotStaleness:
         }
         assert build_triage_snapshot(plan, state).is_triage_stale
 
-    def test_not_stale_before_a_triage_baseline_exists(self):
-        """Staleness compares against a baseline; without one there is nothing new."""
+    def test_stale_before_a_triage_baseline_exists(self):
+        """First cycle: with no baseline, every open review issue is untriaged."""
         state = _state_with_review_issues("r1")
         plan = empty_plan()
         plan["epic_triage_meta"] = {
             "issue_snapshot_hash": "prev_hash",
             "triaged_ids": [],
         }
-        assert not build_triage_snapshot(plan, state).is_triage_stale
+        snapshot = build_triage_snapshot(plan, state)
+        assert snapshot.is_triage_stale
+        assert snapshot.new_since_triage_ids == frozenset({"r1"})
 
     def test_not_stale_when_stages_present_but_no_new_issues(self):
         """Stages in queue alone should NOT make triage stale if all
