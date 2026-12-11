@@ -175,6 +175,52 @@ def test_reconcile_plan_noops_when_live_queue_not_empty() -> None:
     assert result.lifecycle_phase == LIFECYCLE_PHASE_EXECUTE
     assert result.lifecycle_phase_changed is True
 
+def test_reconcile_plan_imported_review_ids_unlock_boundary_injection() -> None:
+    """Just-imported review ids must not starve the boundary block.
+
+    Import appends the review id to a boundary-ready queue *before*
+    reconcile runs.  Naming it via ``imported_review_ids`` keeps that
+    append from (a) closing the ``live_planned_queue_empty`` gate and
+    (b) collapsing the plan-aware objective-backlog policy to zero, so
+    ``workflow::create-plan`` front-loads and triage stages inject here
+    instead of after the review id drains as execution work.  The same
+    queue shape without the import marker keeps the legacy mid-cycle
+    behavior (covered by ``test_reconcile_plan_noops_...`` above).
+    """
+    issues = {
+        "review::probe-1": _issue("review::probe-1", detector="review"),
+        "unused::obj-1": _issue("unused::obj-1"),
+    }
+    state = {
+        "issues": issues,
+        "work_items": dict(issues),
+        "scan_count": 5,
+        "scan_path": "src",
+        "dimension_scores": {},
+        "subjective_assessments": {},
+    }
+    plan = empty_plan()
+    plan["queue_order"] = ["review::probe-1"]
+
+    result = reconcile_plan(
+        plan,
+        state,
+        target_strict=95.0,
+        imported_review_ids=("review::probe-1",),
+    )
+
+    assert result.workflow_injected_ids == [WORKFLOW_CREATE_PLAN_ID]
+    assert result.triage is not None
+    assert result.triage.injected
+    assert plan["queue_order"].index(WORKFLOW_CREATE_PLAN_ID) < plan["queue_order"].index(
+        "review::probe-1"
+    )
+    assert result.lifecycle_phase == LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert [item["id"] for item in snapshot.execution_items] == [
+        WORKFLOW_CREATE_PLAN_ID
+    ]
+
 
 def test_phase_resolves_to_assessment_when_stale_injected_mid_cycle() -> None:
     state = {

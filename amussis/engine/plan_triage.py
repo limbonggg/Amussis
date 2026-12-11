@@ -301,7 +301,12 @@ def triage_phase_banner(
                 "activate after objective work is complete."
             )
         undispositioned = len(resolved_snapshot.undispositioned_ids)
-        if undispositioned:
+        # RECOVERY means a started triage left items undispositioned. On a first
+        # cycle the coverage fallback makes every open item look undispositioned,
+        # but nothing has started — that is the stale/RECOMMENDED case below.
+        if undispositioned and (
+            resolved_snapshot.triage_has_run or resolved_snapshot.cycle_active
+        ):
             return (
                 "TRIAGE RECOVERY NEEDED — "
                 f"{undispositioned} review work item(s) still need cluster/skip dispositions. "

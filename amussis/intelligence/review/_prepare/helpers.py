@@ -13,7 +13,7 @@ HOLISTIC_WORKFLOW = [
     "Write ALL issues to issues.json — do NOT fix code before importing. Import creates tracked state entries that let amussis correlate fixes to issues.",
     "Batches are agent-ready prompts: run them outside amussis with your LLM/agent of choice",
     "Import your findings: `amussis review --import issues.json --scan-after-import` (issues only; scores require trusted provenance or `--manual-override --attest` for provisional imports)",
-    "AFTER importing: run `amussis show review --status open` to see the work queue, then fix each issue in code and `amussis plan resolve <id>`",
+    "AFTER importing: run `amussis next` for workflow items, then `amussis plan triage` (strategize first: `amussis plan triage --stage-prompt strategize`, through `--complete`), then execute via `amussis next` — do not fix/resolve review items before triage",
 ]
 
 

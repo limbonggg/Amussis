@@ -72,7 +72,7 @@ def _patch_basic_plan_sync_runtime(
     monkeypatch.setattr(
         plan_sync_mod,
         "reconcile_plan",
-        lambda _plan, _state, target_strict: plan_sync_mod.ReconcileResult(),
+        lambda _plan, _state, target_strict, **_kwargs: plan_sync_mod.ReconcileResult(),
     )
     monkeypatch.setattr(
         plan_sync_mod,
@@ -223,6 +223,38 @@ def test_print_review_import_sync_reports_new_ids_and_triage_commands(capsys) ->
     assert "Stage prompt: amussis plan triage --stage-prompt strategize" in out
     assert "Manual dashboard: amussis plan triage" in out
 
+@pytest.mark.parametrize(
+    ("workflow_injected", "triage_injected"),
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_print_review_import_sync_always_prints_triage_guidance_after_next(
+    capsys, workflow_injected, triage_injected
+) -> None:
+    """Triage lines follow ``amussis next`` for every injection-flag combo.
+
+    Regression pin for the footer suppression: the lines used to require
+    ``triage_injected and not workflow_injected``, so the documented
+    normal path (workflow items injected first) -- and the first-cycle
+    path (nothing injected) -- both suppressed triage at import time.
+    """
+    result = SimpleNamespace(
+        new_ids={"review::alpha"},
+        stale_pruned_from_queue=[],
+    )
+
+    plan_sync_mod._print_review_import_sync(
+        {"issues": {"review::alpha": {"summary": "Alpha summary"}}},
+        result,
+        workflow_injected=workflow_injected,
+        triage_injected=triage_injected,
+        outcome=plan_sync_mod.PlanImportSyncOutcome(status="synced"),
+    )
+
+    out = capsys.readouterr().out
+    assert "Stage prompt: amussis plan triage --stage-prompt strategize" in out
+    assert "Manual dashboard: amussis plan triage" in out
+    assert out.index("Run:    amussis next") < out.index("Stage prompt:")
+
 
 def test_print_open_review_summary_avoids_duplicate_count_phrase(capsys) -> None:
     next_command = import_output_mod.print_open_review_summary(
@@ -348,7 +380,7 @@ def test_sync_plan_after_import_emits_plan_checkpoint_when_subjective_review_cle
         lambda *_a, **_k: None,
     )
 
-    def fake_reconcile(_plan, _state, target_strict):
+    def fake_reconcile(_plan, _state, target_strict, **_kwargs):
         _plan["queue_order"] = []
         _plan["previous_plan_start_scores"] = {
             "strict": 70.0,
@@ -676,7 +708,7 @@ def test_sync_plan_after_import_keeps_workflow_before_triage(monkeypatch) -> Non
         lambda _plan, _state, assessment_mode, **_kwargs: SimpleNamespace(changes=False),
     )
     monkeypatch.setattr(plan_sync_mod, "sync_plan_after_review_import", fake_review_import)
-    def fake_reconcile(_plan, _state, target_strict):
+    def fake_reconcile(_plan, _state, target_strict, **_kwargs):
         _plan["queue_order"].extend(
             ["workflow::create-plan", "triage::observe"]
         )
@@ -722,7 +754,7 @@ def test_sync_plan_after_import_reuses_plan_aware_policy(monkeypatch) -> None:
 
     _patch_basic_plan_sync_runtime(monkeypatch, plan=plan)
 
-    def fake_reconcile(_plan, _state, target_strict):
+    def fake_reconcile(_plan, _state, target_strict, **_kwargs):
         seen["target_strict"] = target_strict
         seen["plan"] = _plan
         return plan_sync_mod.ReconcileResult()
@@ -772,7 +804,7 @@ def test_sync_plan_after_import_preserves_scan_phase_for_temporary_skips(
     monkeypatch.setattr(
         plan_sync_mod,
         "reconcile_plan",
-        lambda _plan, _state, target_strict: _plan["refresh_state"].__setitem__("lifecycle_phase", "plan")
+        lambda _plan, _state, target_strict, **_kwargs: _plan["refresh_state"].__setitem__("lifecycle_phase", "plan")
         or plan_sync_mod.ReconcileResult(lifecycle_phase="scan", lifecycle_phase_changed=True),
     )
 
@@ -936,6 +968,87 @@ def test_sync_plan_after_import_uses_pre_import_boundary_for_reconcile(monkeypat
 
     assert seen["reconcile_called"] is True
 
+def test_sync_plan_after_import_imported_ids_do_not_starve_workflow_triage(
+    monkeypatch, capsys
+) -> None:
+    """Import-shaped pin: workflow/triage inject ahead of imported ids.
+
+    The real review-import sync appends the probe review id to an empty
+    (boundary-ready) queue, then the real reconcile runs.  Before the fix
+    that very append starved the boundary block -- and collapsed the
+    plan-aware objective-backlog policy to zero -- so neither
+    ``workflow::create-plan`` nor the triage stages injected until the
+    review id had already been resolved as execution work.
+    """
+    from amussis.engine._plan.schema import empty_plan
+    from amussis.engine._work_queue.snapshot import build_queue_snapshot
+
+    plan = empty_plan()
+    issues = {
+        "review::probe-1": {
+            "id": "review::probe-1",
+            "detector": "review",
+            "status": "open",
+            "file": "src/a.py",
+            "summary": "Probe finding",
+            "tier": 1,
+            "confidence": "low",
+        },
+        "unused::obj-1": {
+            "id": "unused::obj-1",
+            "detector": "unused",
+            "status": "open",
+            "file": "src/b.py",
+            "summary": "Objective finding",
+            "tier": 3,
+            "confidence": "high",
+        },
+    }
+    state = {
+        "issues": issues,
+        "work_items": dict(issues),
+        "scan_count": 5,
+        "scan_path": "src",
+        "dimension_scores": {},
+        "subjective_assessments": {},
+    }
+    monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: True)
+    monkeypatch.setattr(plan_sync_mod, "load_plan", lambda _path=None: plan)
+    monkeypatch.setattr(plan_sync_mod, "save_plan", lambda _plan, _path=None: None)
+    monkeypatch.setattr(
+        plan_sync_mod,
+        "sync_import_scores_needed",
+        lambda *_args, **_kwargs: _no_changes(),
+    )
+    monkeypatch.setattr(
+        plan_sync_mod, "maybe_append_entered_planning", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        plan_sync_mod, "append_progression_event", lambda *_a, **_k: None
+    )
+    # Deliberately NOT mocked: live_planned_queue_empty,
+    # sync_plan_after_review_import, and reconcile_plan all run for real.
+
+    outcome = plan_sync_mod.sync_plan_after_import(
+        state=state,
+        diff={"new": 1, "reopened": 0},
+        assessment_mode="issues_only",
+    )
+
+    assert outcome.status == "synced"
+    queue = plan["queue_order"]
+    assert "review::probe-1" in queue
+    assert "workflow::create-plan" in queue
+    assert queue.index("workflow::create-plan") < queue.index("review::probe-1")
+    assert any(item_id.startswith("triage::") for item_id in queue)
+    snapshot = build_queue_snapshot(state, plan=plan)
+    assert [item["id"] for item in snapshot.execution_items] == [
+        "workflow::create-plan"
+    ]
+    out = capsys.readouterr().out
+    assert "Stage prompt: amussis plan triage --stage-prompt strategize" in out
+    assert "Manual dashboard: amussis plan triage" in out
+
 
 def test_sync_plan_after_import_skips_mid_cycle_reconcile_for_assessment_only_import(
     monkeypatch,
@@ -1018,7 +1131,7 @@ def test_sync_plan_after_import_skips_mid_cycle_reconcile_for_assessment_only_im
     monkeypatch.setattr(
         plan_sync_mod,
         "reconcile_plan",
-        lambda _plan, _state, target_strict: reconcile_calls.append((_plan, _state, target_strict))
+        lambda _plan, _state, target_strict, **_kwargs: reconcile_calls.append((_plan, _state, target_strict))
         or plan_sync_mod.ReconcileResult(),
     )
     monkeypatch.setattr(plan_sync_mod, "live_planned_queue_empty", lambda _plan: False)

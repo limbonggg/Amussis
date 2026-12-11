@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -395,6 +396,27 @@ def live_planned_queue_empty(plan: PlanModel) -> bool:
     )
 
 
+def _plan_view_without_queue_ids(
+    plan: PlanModel,
+    excluded_ids: frozenset[str],
+) -> PlanModel:
+    """Return a shallow plan view with *excluded_ids* out of the queue.
+
+    Only the visibility-policy snapshot reads this view.  The real plan
+    keeps its ``queue_order`` untouched: the excluded ids are live work
+    that must stay queued, they simply must not make the queue look
+    mid-cycle (or hide the objective backlog) at the boundary moment
+    that queued them.
+    """
+    view = cast(dict[str, Any], dict(plan))
+    view["queue_order"] = [
+        issue_id
+        for issue_id in coerce_sequence(plan["queue_order"])
+        if issue_id not in excluded_ids
+    ]
+    return cast(PlanModel, view)
+
+
 def reconcile_plan(
     plan: PlanModel,
     state: StateModel,
@@ -404,6 +426,7 @@ def reconcile_plan(
     defer_if_subjective_queued: bool = False,
     known_ids: set[str] | None = None,
     has_unreadable_sibling: bool = False,
+    imported_review_ids: Collection[str] | None = None,
 ) -> ReconcileResult:
     """Run the shared boundary reconciliation pipeline.
 
@@ -411,6 +434,17 @@ def reconcile_plan(
     (and the fail-closed unreadable-sibling flag) collected by scan callers so
     the review queue prune cannot drop ids owned by sibling language states.
     Omit them for single-state callers (legacy behavior).
+
+    ``imported_review_ids`` names review ids a review import has *just*
+    appended to the queue, supplied only when the queue was boundary-ready
+    immediately before that append.  Those ids must not starve the
+    boundary block they arrived at: they are excluded from the queue the
+    boundary gate and the visibility policy read (a queue holding only the
+    just-imported review ids otherwise looks mid-cycle, and the
+    plan-aware objective-backlog count collapses to zero, so neither
+    ``workflow::create-plan`` nor the triage stages would inject until
+    those ids drain as execution work).  Omit them for every non-import
+    caller (legacy behavior).
     """
     result = ReconcileResult()
 
@@ -448,10 +482,14 @@ def reconcile_plan(
         )
     )
 
+    imported_ids = frozenset(imported_review_ids or ())
+    policy_plan = (
+        _plan_view_without_queue_ids(plan, imported_ids) if imported_ids else plan
+    )
     policy = compute_subjective_visibility(
         state,
         target_strict=target_strict,
-        plan=plan,
+        plan=policy_plan,
     )
 
     if not preserve_triaged_execution:
@@ -463,7 +501,7 @@ def reconcile_plan(
         if result.subjective.changes:
             _log_gate_changes(plan, "sync_subjective", {"changes": True})
 
-    at_queue_boundary = live_planned_queue_empty(plan) or force_rescan
+    at_queue_boundary = live_planned_queue_empty(policy_plan) or force_rescan
     if at_queue_boundary:
         result.auto_cluster_changes = int(
             auto_cluster_issues(
