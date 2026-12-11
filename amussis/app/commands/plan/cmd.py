@@ -17,6 +17,7 @@ from amussis.app.commands.helpers.queue_progress import (
 from amussis.app.commands.helpers.rendering import print_agent_plan
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
+from amussis.app.commands.helpers.guardrails import print_triage_state_line
 from amussis.app.commands.plan.cluster import cmd_cluster_dispatch
 from amussis.app.commands.plan.commit_log import cmd_commit_log_dispatch
 from amussis.app.commands.plan.override import (
@@ -134,6 +135,7 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
                 ["Inspect and execute the generated plan."],
                 next_command=next_command,
             )
+            print_triage_state_line(state=state)
     else:
         print(plan_md)
         print()
@@ -141,6 +143,7 @@ def cmd_plan_output(args: argparse.Namespace) -> None:
             ["Start from the top-ranked action in this plan."],
             next_command=next_command,
         )
+        print_triage_state_line(state=state)
 
 
 def _cmd_plan_generate(args: argparse.Namespace) -> None:

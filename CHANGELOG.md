@@ -10,6 +10,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Plain `amussis next` now carries the phase context line (Mode/Why)
+  that was previously hidden behind the undiscoverable `--explain`
+  flag; the after-review sentence names the true successor chain
+  (workflow, then triage, then execution) instead of teaching
+  review-to-execute directly; `status`/`plan`/`backlog`/`resolve`
+  tails surface triage state where they printed bare next-commands;
+  `--validate-import` prints its own next step.
 - Source discovery now respects `.gitignore` in git worktrees: untracked
   files matching ignore patterns (build output, vendored trees,
   fixture corpora like `.agents/`) are excluded from scans. Tracked

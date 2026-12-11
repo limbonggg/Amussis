@@ -119,6 +119,70 @@ def print_triage_guardrail_info(
         print(colorize(f"  {msg}", "yellow", stream=stream), file=stream)
     return bool(messages)
 
+def triage_state_line(
+    *,
+    plan: dict | None = None,
+    state: dict | None = None,
+) -> str:
+    """One-line lifecycle/triage state for command tails; ``""`` when triage is current.
+
+    Reuses the guardrail snapshot -- the same staleness the top banners read --
+    so a tail says where the cycle stands instead of a bare
+    ``Next command: amussis next`` while triage is still pending, e.g.
+    ``Phase: execute · triage: not run this cycle (1 review item) — amussis plan triage``.
+    Returns ``""`` when no review work is untriaged and no triage step is
+    queued, so current-cycle tails stay unchanged.
+    """
+    result = triage_guardrail_status(plan=plan, state=state)
+    snapshot = result._snapshot
+    if snapshot is None:
+        return ""
+    refresh = coerce_mapping(coerce_mapping(result._plan).get("refresh_state"))
+    phase = refresh.get("lifecycle_phase")
+    if phase not in ("plan", "execute"):
+        phase = (
+            "plan"
+            if (snapshot.has_triage_in_queue or snapshot.cycle_active)
+            else "execute"
+        )
+    if result.is_stale and result.new_ids:
+        count = len(result.new_ids)
+        noun = "review item" if count == 1 else "review items"
+        if result.pending_behind_objective_backlog:
+            detail = f"pending behind objective backlog ({count} new {noun})"
+        elif (
+            not snapshot.triage_has_run
+            and not snapshot.cycle_active
+            and not snapshot.has_triage_in_queue
+        ):
+            detail = f"not run this cycle ({count} {noun})"
+        else:
+            detail = f"{count} new {noun} since last triage"
+        return f"Phase: {phase} \u00b7 triage: {detail} \u2014 amussis plan triage"
+    if snapshot.has_triage_in_queue or snapshot.cycle_active:
+        remaining = len(snapshot.undispositioned_ids)
+        detail = (
+            f"in progress ({remaining} item(s) to disposition)"
+            if remaining
+            else "current step"
+        )
+        return f"Phase: {phase} \u00b7 triage: {detail} \u2014 amussis plan triage"
+    return ""
+
+
+def print_triage_state_line(
+    *,
+    plan: dict | None = None,
+    state: dict | None = None,
+    stream: TextIO | None = None,
+) -> bool:
+    """Print :func:`triage_state_line` when non-empty. Returns True if printed."""
+    line = triage_state_line(plan=plan, state=state)
+    if not line:
+        return False
+    print(colorize(f"  {line}", "cyan", stream=stream), file=stream)
+    return True
+
 
 def require_triage_current_or_exit(
     *,
@@ -201,7 +265,9 @@ def _targets_include_review_work(matched_targets: list[dict]) -> bool:
 __all__ = [
     "TriageGuardrailResult",
     "print_triage_guardrail_info",
+    "print_triage_state_line",
     "require_triage_current_or_exit",
     "triage_guardrail_messages",
     "triage_guardrail_status",
+    "triage_state_line",
 ]

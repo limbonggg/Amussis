@@ -304,7 +304,7 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
             "    Why: Reviewing code quality dimensions before execution work appears."
         )
         lines.append(
-            f"    After review: {snapshot.objective_in_scope_count} objective items will become available."
+            f"    After review: workflow, then triage, then {snapshot.objective_in_scope_count} objective items become available."
         )
     elif phase == LIFECYCLE_PHASE_EXECUTE:
         auto_count, auto_names, triage_count = _count_auto_and_triage(plan)

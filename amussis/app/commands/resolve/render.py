@@ -13,6 +13,7 @@ from amussis.base.git_context import detect_git_context
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import get_uncommitted_issues, suggest_commit_message
+from amussis.app.commands.helpers.guardrails import print_triage_state_line
 
 
 def _print_resolve_summary(
@@ -164,7 +165,7 @@ def render_commit_guidance(
         )
 
 
-def _print_next_command(state: dict) -> str:
+def _print_next_command(state: dict, plan: dict | None = None) -> str:
     work_items = work_items_of(state) or coerce_mapping(state.get("issues"))
     remaining = sum(
         1
@@ -182,6 +183,7 @@ def _print_next_command(state: dict) -> str:
             )
         )
         next_command = "amussis next"
+    print_triage_state_line(plan=plan, state=state)
     print(colorize(f"  Next command: `{next_command}`", "dim"))
     print()
     return next_command

@@ -228,6 +228,40 @@ def render_queue_explanation(
     print(colorize(text, "dim"))
     print()
 
+def render_phase_context_line(
+    snapshot: QueueSnapshot,
+    plan: dict | None,
+) -> None:
+    """Print the one-line Mode/Why context plain ``next`` used to hide behind --explain.
+
+    Reuses the exact ``explain_queue`` text the --explain block renders --
+    the snapshot is already built by the queue context, so nothing is
+    recomputed; only the Mode (and Why, when the phase carries one) lines
+    surface, as a single ``Phase:`` line.
+    """
+    from amussis.engine.work_queue import explain_queue
+
+    lines = [
+        stripped
+        for stripped in (
+            line.strip() for line in explain_queue(snapshot, plan).splitlines()
+        )
+        if stripped
+    ]
+    if not lines:
+        return
+    mode = lines[0].removeprefix("Mode:").strip() or lines[0]
+    why = next(
+        (
+            line.removeprefix("Why:").strip()
+            for line in lines[1:]
+            if line.startswith("Why:")
+        ),
+        "",
+    )
+    suffix = f" \u2014 {why}" if why else ""
+    print(colorize(f"  Phase: {mode}{suffix}", "cyan"))
+
 
 def render_queue_header(
     queue: dict,
@@ -398,6 +432,7 @@ __all__ = [
     "render_compact_item",
     "render_grouped",
     "render_queue_explanation",
+    "render_phase_context_line",
     "render_queue_header",
     "scorecard_subjective",
     "show_empty_queue",

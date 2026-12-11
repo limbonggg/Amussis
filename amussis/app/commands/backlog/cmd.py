@@ -5,6 +5,10 @@ from __future__ import annotations
 import argparse
 
 from amussis.app.commands.helpers.lang import resolve_lang
+from amussis.app.commands.helpers.guardrails import (
+    print_triage_guardrail_info,
+    print_triage_state_line,
+)
 from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
@@ -31,6 +35,14 @@ def cmd_backlog(args: argparse.Namespace) -> None:
     if config_warning:
         emit_warning(config_warning)
 
+    plan = load_plan()
+    if getattr(args, "format", "terminal") == "terminal":
+        # Backlog hands out direct resolve commands outside the queue; while
+        # triage is pending that bypasses the review gate ``next`` enforces,
+        # so the guardrail banner + terse state line belong on this surface.
+        print_triage_guardrail_info(plan=plan, state=state)
+        print_triage_state_line(plan=plan, state=state)
+
     build_and_render_queue(
         args,
         state,
@@ -38,7 +50,7 @@ def cmd_backlog(args: argparse.Namespace) -> None:
         view=BACKLOG_QUEUE_VIEW,
         deps=QueueRenderDeps(
             resolve_lang_fn=resolve_lang,
-            load_plan_fn=load_plan,
+            load_plan_fn=lambda: plan,
             build_work_queue_fn=build_backlog_queue,
             write_query_fn=write_query,
         ),

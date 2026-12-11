@@ -681,6 +681,7 @@ def do_validate_import(
         count = int(assessment_policy.assessment_count)
         print(colorize(f"  Assessment entries in payload: {count}", "dim"))
     print(colorize("  No state changes were made (--validate-import).", "dim"))
+    print(colorize(f"  Next: amussis review --import {import_file}", "cyan"))
 
 
 __all__ = [

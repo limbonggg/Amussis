@@ -181,6 +181,40 @@ def test_plan_queue_focus_line_names_the_applied_filter(monkeypatch, capsys) -> 
     assert "Focus: c1" not in out
 
 
+def test_plan_queue_tail_carries_triage_state_line_while_pending(
+    monkeypatch, capsys
+) -> None:
+    """``plan queue`` tail must name pending triage, not end on a bare blank."""
+    issues = [
+        _issue("complexity::src/a.py::x", detector="complexity"),
+        _issue("review::new", detector="review"),
+    ]
+    plan = _plan(*issues)
+    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
+    all_issues = [*issues, _issue("review::old", detector="review")]
+    monkeypatch.setattr(
+        queue_render_mod,
+        "command_runtime",
+        lambda _a: SimpleNamespace(
+            state=_state(*all_issues),
+            config={},
+            settings=ConfigView.from_mapping({}),
+        ),
+    )
+    monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
+    monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
+
+    queue_render_mod.cmd_plan_queue(
+        argparse.Namespace(top=30, cluster=None, include_skipped=False, sort="priority")
+    )
+
+    out = capsys.readouterr().out
+    assert (
+        "Phase: execute \u00b7 triage: pending behind objective backlog "
+        "(1 new review item) \u2014 amussis plan triage" in out
+    )
+    assert out.rstrip().endswith("amussis plan triage")
+
 def test_next_existing_empty_cluster_keeps_empty_message(capsys) -> None:
     issues = [_issue(f"smells::src/{name}.py::x") for name in "abc"]
     plan = _plan(*issues, clusters={"empty": {"issue_ids": []}})

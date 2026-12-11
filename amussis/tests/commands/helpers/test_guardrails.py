@@ -8,9 +8,11 @@ import pytest
 
 from amussis.app.commands.helpers.guardrails import (
     print_triage_guardrail_info,
+    print_triage_state_line,
     require_triage_current_or_exit,
     triage_guardrail_messages,
     triage_guardrail_status,
+    triage_state_line,
 )
 from amussis.base.exception_sets import CommandError
 from amussis.engine._plan.schema import empty_plan
@@ -186,3 +188,62 @@ def test_require_triage_current_blocks_first_cycle_review_resolve() -> None:
 
     assert "have not been triaged" in str(exc_info.value)
     assert exc_info.value.exit_code == 3
+
+def test_triage_state_line_pending_behind_objective_backlog() -> None:
+    line = triage_state_line(
+        plan=_pending_triage_plan(), state=_pending_triage_state()
+    )
+
+    assert line == (
+        "Phase: execute \u00b7 triage: pending behind objective backlog "
+        "(1 new review item) \u2014 amussis plan triage"
+    )
+
+
+def test_triage_state_line_first_cycle_not_run_this_cycle() -> None:
+    line = triage_state_line(plan=_first_cycle_plan(), state=_first_cycle_state())
+
+    assert line == (
+        "Phase: execute \u00b7 triage: not run this cycle (1 review item) "
+        "\u2014 amussis plan triage"
+    )
+
+
+def test_triage_state_line_empty_when_triage_current() -> None:
+    objective_only = {
+        "issues": {
+            "obj::1": {
+                "id": "obj::1",
+                "status": "open",
+                "detector": "complexity",
+                "summary": "Objective only",
+            },
+        }
+    }
+    assert triage_state_line(plan=_first_cycle_plan(), state=objective_only) == ""
+
+    plan = _first_cycle_plan()
+    plan["epic_triage_meta"] = {"triaged_ids": ["review::new"]}
+    assert triage_state_line(plan=plan, state=_first_cycle_state()) == ""
+
+
+def test_print_triage_state_line_prints_only_when_pending() -> None:
+    stream = io.StringIO()
+    assert (
+        print_triage_state_line(
+            plan=_pending_triage_plan(),
+            state=_pending_triage_state(),
+            stream=stream,
+        )
+        is True
+    )
+    assert "triage: pending behind objective backlog (1 new review item)" in (
+        stream.getvalue()
+    )
+
+    stream = io.StringIO()
+    assert (
+        print_triage_state_line(plan=_first_cycle_plan(), state={"issues": {}}, stream=stream)
+        is False
+    )
+    assert stream.getvalue() == ""

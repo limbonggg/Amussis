@@ -131,7 +131,7 @@ def test_resolve_commit_preserves_a_concurrent_scan_write(
     monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
     monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a, **_k: None)
     monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_k: None)
-    monkeypatch.setattr(resolve_mod, "_print_next_command", lambda _state: "")
+    monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
     monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
     monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_k: None)
     monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)

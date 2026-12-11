@@ -43,6 +43,7 @@ from .flow_helpers import plan_queue_context as _plan_queue_context
 from .flow_helpers import resolve_cluster_focus as _resolve_cluster_focus
 from .options import NextOptions
 from .render_support import render_queue_header as _render_queue_header
+from .render_support import render_phase_context_line as _render_phase_context_line
 from .render_support import show_empty_queue as _show_empty_queue
 
 
@@ -80,6 +81,7 @@ class QueueViewInvocation:
     explain_snapshot: object | None
     view: QueueViewConfig
     deps: QueueRenderDeps
+    phase_snapshot: object | None = None
 
 
 EXECUTION_QUEUE_VIEW = QueueViewConfig(
@@ -269,6 +271,8 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
         return
 
     _render_queue_header(queue, opts.explain, snapshot=explain_snapshot, plan=plan_for_queue)
+    if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
+        _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
     _show_empty_queue(
         queue,
         strict_score,
@@ -322,6 +326,8 @@ def _render_terminal_queue_view(*, inv: QueueViewInvocation) -> None:
         snapshot=explain_snapshot,
         plan=plan_for_queue,
     )
+    if show_plan_context and not opts.explain and inv.phase_snapshot is not None:
+        _render_phase_context_line(inv.phase_snapshot, plan_for_queue)
     strict_score = measured_score_snapshot(state).strict
     if _show_empty_queue(
         queue,
@@ -511,9 +517,13 @@ def _build_and_render_queue_view(
         collapse_plan_clusters=view.collapse_plan_clusters,
     )
 
-    explain_snapshot = None
-    if opts.explain:
-        explain_snapshot = (
+    # One context snapshot serves both surfaces: --explain's Mode block and
+    # plain next's Phase line must never disagree under --scope/--status, so
+    # the scoped rebuild the explain path performs is shared here rather
+    # than the plain line reading the unscoped ctx.snapshot.
+    context_snapshot = None
+    if opts.explain or view.show_plan_context:
+        context_snapshot = (
             ctx.snapshot
             if opts.scope is None
             else build_queue_snapshot(
@@ -527,6 +537,7 @@ def _build_and_render_queue_view(
                 target_strict=target_strict,
             )
         )
+    explain_snapshot = context_snapshot if opts.explain else None
     if (
         explain_snapshot is not None
         and view.collapse_plan_clusters
@@ -541,6 +552,8 @@ def _build_and_render_queue_view(
             explain_snapshot, execution_items=tuple(focused_items)
         )
 
+    phase_snapshot = context_snapshot if view.show_plan_context else None
+
     inv = QueueViewInvocation(
         args=args,
         state=state,
@@ -554,6 +567,7 @@ def _build_and_render_queue_view(
         target_strict=target_strict,
         guardrail_warnings=guardrail_warnings,
         explain_snapshot=explain_snapshot,
+        phase_snapshot=phase_snapshot,
         view=view,
         deps=deps,
     )

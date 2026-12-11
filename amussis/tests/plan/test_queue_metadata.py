@@ -320,6 +320,8 @@ def test_explain_queue_review_initial_phase() -> None:
     assert "Mode: plan" in text
     assert "Reviewing code quality dimensions" in text
     assert "10 objective items" in text
+    assert "After review: workflow, then triage, then 10 objective items become available." in text
+    assert "will become available" not in text
 
 
 def test_explain_queue_workflow_postflight() -> None:
@@ -349,6 +351,21 @@ def test_explain_queue_scan_phase() -> None:
     text = explain_queue(snapshot, None)
     assert "Mode: plan" in text
     assert "amussis scan" in text
+
+def test_plain_next_phase_line_carries_mode_and_why(capsys) -> None:
+    """Plain ``next`` surfaces the Mode/Why line --explain used to hide."""
+    from amussis.app.commands.next.render_support import render_phase_context_line
+
+    snapshot = _make_snapshot(
+        phase=LIFECYCLE_PHASE_REVIEW_INITIAL, objective_in_scope_count=10
+    )
+    render_phase_context_line(snapshot, None)
+
+    out = capsys.readouterr().out
+    assert (
+        "Phase: plan \u2014 Reviewing code quality dimensions before execution "
+        "work appears." in out
+    )
 
 
 def test_markdown_output_includes_explanation() -> None:
