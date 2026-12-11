@@ -19,7 +19,10 @@ from amussis.engine._scoring.attribution import (
     scoring_item_snapshot,
 )
 from amussis.engine._state import recompute_stats
-from amussis.engine._state.issue_semantics import ensure_work_item_semantics
+from amussis.engine._state.issue_semantics import (
+    ensure_work_item_semantics,
+    is_scoring_excluded_detector,
+)
 from amussis.engine._state.merge_history import (
     _append_scan_history,
     _build_merge_diff,
@@ -215,9 +218,9 @@ def merge_scan(
         if resolved_options.record_scan
         else {}
     )
-    previous_potentials = (
-        _snapshot_potentials(state) if resolved_options.record_scan else {}
-    )
+    # Snapshot unconditionally: the suspect guard also needs the previous
+    # scan's detector inventory (see the ran-detector derivation below).
+    previous_potentials = _snapshot_potentials(state)
     previous_dimension_scores = (
         copy.deepcopy(state.get("dimension_scores"))
         if resolved_options.record_scan
@@ -269,6 +272,26 @@ def merge_scan(
     )
     confirmed_detectors = set(current_by_detector) - unconfirmed_detectors
     if ran_detectors is not None:
+        confirmed_detectors.update(ran_detectors)
+    if (
+        ran_detectors is not None
+        and resolved_options.include_slow
+        and not resolved_options.import_merge
+        and resolved_options.lang
+    ):
+        # Clean-zero runs: some phases publish no potentials entry when they
+        # find nothing, so a successful zero is indistinguishable from
+        # "never ran" in this scan's inventory alone. The previous scan's
+        # inventory for this language is the phase-set evidence: with slow
+        # phases included, a detector that ran last scan and has no reduced
+        # coverage this scan ran clean. Genuine failures record reduced
+        # coverage (``unconfirmed_detectors``) and stay suspect.
+        for detector in previous_potentials.get(resolved_options.lang, {}):
+            if detector in unconfirmed_detectors:
+                continue
+            if is_scoring_excluded_detector(detector):
+                continue
+            ran_detectors.add(detector)
         confirmed_detectors.update(ran_detectors)
     transient_suspect_detectors = find_suspect_detectors(
         existing,

@@ -131,7 +131,7 @@ def test_two_scan_fixture_renders_exactly_the_three_movements(capsys):
 
     assert "  Why objective moved:" in out
     assert (
-        "    unused +3 — 2 fewer failing finding(s) (2 vanished without verification)"
+        "    unused +3 — 2 fewer failing finding(s) (2 verified resolution(s))"
         in out
     )
     assert "    dupes -1 — 1 more failing finding(s)" in out

@@ -99,6 +99,8 @@ def test_show_diff_summary_prints_changes_and_suspects(capsys):
     assert "-1 resolved" in out
     assert "3 reopened" in out
     assert "Skipped auto-resolve for: unused, smells" in out
+    assert "scan --force-resolve" in out
+    assert "plan resolve" in out
 
 
 def test_show_score_delta_handles_unavailable_scores(monkeypatch, capsys):

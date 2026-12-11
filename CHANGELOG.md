@@ -187,6 +187,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Clean-zero auto-resolve: a detector reaching zero findings on a clean
+  run now auto-resolves its open items with evidence-backed
+  `resolution_kind` instead of leaving them open forever under a
+  perpetual transient warning — strict stops charging for fixed code
+  and verified credits the scan-established resolution; the suspect
+  guard still protects against genuine tool failures. Genuine fixes no
+  longer render as scope-shrink in scan attribution.
 - Tool-level exclusion threading: ruff and jscpd no longer re-scan
   gitignored trees that discovery already excludes — the computed
   ignored set is threaded through the runtime seam into ruff's

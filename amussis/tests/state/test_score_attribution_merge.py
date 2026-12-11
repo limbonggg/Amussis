@@ -114,10 +114,12 @@ def test_second_scan_names_exactly_the_three_movements():
     assert movers["cycles"]["kind"] == "scope"
 
     assert payload["new_findings"] == 1
+    # The two unused findings vanished from a confirmed detector's output, so
+    # the merge stamps scan_absent: a verified resolution counted in
+    # resolved_findings, not a scope departure.
     assert payload["resolved_findings"] == 2
     assert payload["transitions"] == {
-        "open->auto_resolved_unverified": 2,
-        "open->auto_resolved_verified": 3,
+        "open->auto_resolved_verified": 5,
     }
     assert payload["denominator_movement"] == {
         "cycles": {"before": 20, "after": 12, "delta": -8}
@@ -128,7 +130,8 @@ def test_second_scan_names_exactly_the_three_movements():
         "delta": -3,
     }
     assert all("fixed" not in key for key in payload["transitions"])
-    assert "vanished without verification" in movers["unused"]["reason"]
+    assert movers["unused"]["kind"] == "computed"
+    assert "2 verified resolution(s)" in movers["unused"]["reason"]
 
 
 def test_payload_scores_are_the_persisted_scores():

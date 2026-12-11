@@ -36,8 +36,13 @@ from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 
 MAX_DETECTOR_ROWS = 16
 
+# ``scan_absent`` is a verified kind but not a scope departure: the file stayed
+# in scope and a confirmed detector simply stopped reporting it, so it counts
+# as a resolved finding below, never in the scope bucket.
+_SCAN_ABSENT_KIND = "scan_absent"
 SCOPE_RESOLUTION_KINDS: frozenset[str] = frozenset(
-    VERIFIED_RESOLUTION_KINDS | {"scan_excluded", "scan_out_of_scope"}
+    (VERIFIED_RESOLUTION_KINDS - {_SCAN_ABSENT_KIND})
+    | {"scan_excluded", "scan_out_of_scope"}
 )
 _UNVERIFIED_SCOPE_KINDS: frozenset[str] = SCOPE_RESOLUTION_KINDS - VERIFIED_RESOLUTION_KINDS
 

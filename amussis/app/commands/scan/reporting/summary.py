@@ -104,6 +104,14 @@ def show_diff_summary(diff: dict[str, Any]) -> None:
                 "yellow",
             )
         )
+        print(
+            colorize(
+                "    ↳ Rerun a full scan with the tool available; if the code is "
+                "already fixed, `scan --force-resolve` or `plan resolve` retires "
+                "the finding.",
+                "dim",
+            )
+        )
 
 
 def _has_complete_scores(new: state_mod.ScoreSnapshot) -> bool:

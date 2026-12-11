@@ -200,8 +200,9 @@ class TestVerifiedStrictScore:
         assert corroborated.verified_strict_score > unverified.verified_strict_score
         assert corroborated.strict_score == unverified.strict_score
 
-    def test_a_scan_that_fixes_nothing_does_not_raise_the_verified_score(self) -> None:
-        """Two real scans: three findings merely vanish, nobody fixes anything."""
+    def test_confirmed_detector_absence_stops_charging_scores(self) -> None:
+        """A confirmed detector that ran and no longer reports the finding
+        stamps ``scan_absent``; strict and verified both stop charging it."""
         state = empty_state()
         state["potentials"] = {"python": {"unused": 10}}
         for index in range(3):
@@ -229,8 +230,8 @@ class TestVerifiedStrictScore:
         assert diff["auto_resolved"] == 3
         for issue in state["work_items"].values():
             assert issue["status"] == "auto_resolved"
-            assert issue["resolution_kind"] is None
-        assert state["strict_score"] == 70.0
+            assert issue["resolution_kind"] == "scan_absent"
+        assert state["strict_score"] == 100.0
         assert state["verified_strict_score"] == state["strict_score"]
 
 

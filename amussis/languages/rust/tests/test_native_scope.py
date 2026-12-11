@@ -130,6 +130,31 @@ def test_phase_keeps_partial_findings_but_direct_command_refuses(
     assert "1 finding" in excinfo.value.message
 
 
+def test_clean_tool_run_publishes_zero_potential(workspace, monkeypatch):
+    """A successful cargo run with no diagnostics is authoritative zero."""
+    def runner(args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
+    assert issues == []
+    assert potentials == {"clippy_warning": 0}
+    assert "clippy_warning" not in lang.detector_coverage
+
+
+def test_failed_tool_run_publishes_no_potential(workspace, monkeypatch):
+    """Guard pin: a failed cargo run must not read as clean zero."""
+    def runner(args, **kwargs):
+        return subprocess.CompletedProcess(args, 101, "", "")
+
+    monkeypatch.setattr("amussis.languages.rust.tools.subprocess.run", runner)
+    lang = SimpleNamespace(detector_coverage={}, coverage_warnings=[])
+    issues, potentials = tool_phase_clippy().run(workspace / "a", lang)
+    assert issues == []
+    assert potentials == {}
+    assert lang.detector_coverage["clippy_warning"]["status"] == "reduced"
+
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "invalid"])
 def test_invalid_scoped_timeout_is_reported(workspace, monkeypatch, value):
     monkeypatch.setenv("AMUSSIS_RUST_TOOL_TIMEOUT", value)
