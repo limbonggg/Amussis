@@ -32,6 +32,7 @@ def _normalized_non_empty_text_list(value: object) -> list[str] | None:
     cleaned = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
     return cleaned if cleaned else None
 
+
 # Length caps at the import boundary. Legitimate reviewer output is a
 # one-line summary, a slug identifier, and short evidence/suggestion text;
 # these caps keep multiples of headroom over that while refusing the
@@ -40,6 +41,12 @@ _MAX_IDENTIFIER_CHARS = 256
 _MAX_SUMMARY_CHARS = 2000
 _MAX_SUGGESTION_CHARS = 4000
 _MAX_EVIDENCE_ENTRY_CHARS = 4000
+_MAX_REASONING_CHARS = 4000
+_MAX_CONCERN_TYPE_CHARS = 256
+_MAX_CONCERN_FINGERPRINT_CHARS = 256
+_MAX_EVIDENCE_ENTRIES = 100
+_MAX_RELATED_FILES = 100
+_MAX_EVIDENCE_LINES = 100
 
 
 def _length_problem(label: str, field: str, text: str, cap: int) -> str | None:
@@ -112,6 +119,7 @@ def validate_review_issue_payload(
         return None, [f"{label}.concern_verdict='dismissed' is not allowed here"]
 
     if dismissed:
+        dismissed_errors: list[str] = []
         fingerprint = _normalized_non_empty_text(issue.get("concern_fingerprint"))
         if fingerprint is None:
             return (
@@ -120,13 +128,23 @@ def validate_review_issue_payload(
                     f"{label}.concern_fingerprint is required when concern_verdict='dismissed'"
                 ],
             )
-        dismissed_errors: list[str] = []
+        if problem := _length_problem(
+            label,
+            "concern_fingerprint",
+            fingerprint,
+            _MAX_CONCERN_FINGERPRINT_CHARS,
+        ):
+            dismissed_errors.append(problem)
         normalized: ReviewIssuePayload = {
             "concern_verdict": "dismissed",
             "concern_fingerprint": fingerprint,
         }
         concern_type = _normalized_non_empty_text(issue.get("concern_type"))
         if concern_type is not None:
+            if problem := _length_problem(
+                label, "concern_type", concern_type, _MAX_CONCERN_TYPE_CHARS
+            ):
+                dismissed_errors.append(problem)
             normalized["concern_type"] = concern_type
         raw_concern_file = issue.get("concern_file")
         if root is not None:
@@ -141,6 +159,10 @@ def validate_review_issue_payload(
             normalized["concern_file"] = concern_file
         reasoning = _normalized_non_empty_text(issue.get("reasoning"))
         if reasoning is not None:
+            if problem := _length_problem(
+                label, "reasoning", reasoning, _MAX_REASONING_CHARS
+            ):
+                dismissed_errors.append(problem)
             normalized["reasoning"] = reasoning
         if dismissed_errors:
             return None, dismissed_errors
@@ -211,11 +233,21 @@ def validate_review_issue_payload(
         related_files = _normalized_non_empty_text_list(issue.get("related_files"))
     if related_files is None:
         errors.append(f"{label}.related_files must contain at least one file path string")
+    elif len(related_files) > _MAX_RELATED_FILES:
+        errors.append(
+            f"{label}.related_files exceeds {_MAX_RELATED_FILES} entries "
+            f"(got {len(related_files)})"
+        )
 
     evidence = _normalized_non_empty_text_list(issue.get("evidence"))
     if evidence is None:
         errors.append(f"{label}.evidence must contain at least one concrete evidence string")
     else:
+        if len(evidence) > _MAX_EVIDENCE_ENTRIES:
+            errors.append(
+                f"{label}.evidence exceeds {_MAX_EVIDENCE_ENTRIES} entries "
+                f"(got {len(evidence)})"
+            )
         for index, evidence_text in enumerate(evidence):
             if len(evidence_text) > _MAX_EVIDENCE_ENTRY_CHARS:
                 errors.append(
@@ -243,6 +275,42 @@ def validate_review_issue_payload(
     else:
         contained_file_field = _normalized_non_empty_text(raw_file_field)
 
+    reasoning = _normalized_non_empty_text(issue.get("reasoning"))
+    if reasoning is not None and (
+        problem := _length_problem(label, "reasoning", reasoning, _MAX_REASONING_CHARS)
+    ):
+        errors.append(problem)
+    concern_type = _normalized_non_empty_text(issue.get("concern_type"))
+    if concern_type is not None and (
+        problem := _length_problem(
+            label, "concern_type", concern_type, _MAX_CONCERN_TYPE_CHARS
+        )
+    ):
+        errors.append(problem)
+    concern_fingerprint = _normalized_non_empty_text(issue.get("concern_fingerprint"))
+    if concern_fingerprint is not None and (
+        problem := _length_problem(
+            label,
+            "concern_fingerprint",
+            concern_fingerprint,
+            _MAX_CONCERN_FINGERPRINT_CHARS,
+        )
+    ):
+        errors.append(problem)
+    evidence_lines = issue.get("evidence_lines")
+    normalized_lines: list[int] = []
+    if isinstance(evidence_lines, list):
+        normalized_lines = [
+            line
+            for line in evidence_lines
+            if isinstance(line, int) and not isinstance(line, bool)
+        ]
+        if len(normalized_lines) > _MAX_EVIDENCE_LINES:
+            errors.append(
+                f"{label}.evidence_lines exceeds {_MAX_EVIDENCE_LINES} entries "
+                f"(got {len(normalized_lines)})"
+            )
+
     if errors:
         return None, errors
 
@@ -257,21 +325,16 @@ def validate_review_issue_payload(
     }
     if issue.get("concern_verdict") == "confirmed":
         normalized_payload["concern_verdict"] = "confirmed"
-    reasoning = _normalized_non_empty_text(issue.get("reasoning"))
     if reasoning is not None:
         normalized_payload["reasoning"] = reasoning
-    concern_type = _normalized_non_empty_text(issue.get("concern_type"))
     if concern_type is not None:
         normalized_payload["concern_type"] = concern_type
     if contained_concern_file is not None:
         normalized_payload["concern_file"] = contained_concern_file
     if contained_file_field is not None:
         normalized_payload["file"] = contained_file_field
-    evidence_lines = issue.get("evidence_lines")
-    if isinstance(evidence_lines, list):
-        normalized_lines = [line for line in evidence_lines if isinstance(line, int)]
-        if normalized_lines:
-            normalized_payload["evidence_lines"] = normalized_lines
+    if normalized_lines:
+        normalized_payload["evidence_lines"] = normalized_lines
     return normalized_payload, []
 
 
@@ -306,6 +369,9 @@ def sanitize_review_issue_payloads(
             ("identifier", _MAX_IDENTIFIER_CHARS),
             ("summary", _MAX_SUMMARY_CHARS),
             ("suggestion", _MAX_SUGGESTION_CHARS),
+            ("reasoning", _MAX_REASONING_CHARS),
+            ("concern_type", _MAX_CONCERN_TYPE_CHARS),
+            ("concern_fingerprint", _MAX_CONCERN_FINGERPRINT_CHARS),
         ):
             value = item.get(field)
             if not isinstance(value, str):
@@ -317,6 +383,10 @@ def sanitize_review_issue_payloads(
                     f"(got {len(text)}); truncated to {cap}"
                 )
                 item[field] = text[:cap]
+        for field in ("reasoning", "concern_type", "concern_fingerprint"):
+            if field in item and not isinstance(item[field], str):
+                problems.append(f"{label}.{field} must be a string; dropped")
+                del item[field]
         evidence = item.get("evidence")
         if isinstance(evidence, list):
             cleaned_evidence: list[Any] = []
@@ -335,7 +405,29 @@ def sanitize_review_issue_payloads(
                     cleaned_evidence.append(text[:_MAX_EVIDENCE_ENTRY_CHARS])
                 else:
                     cleaned_evidence.append(evidence_value)
+            if len(cleaned_evidence) > _MAX_EVIDENCE_ENTRIES:
+                problems.append(
+                    f"{label}.evidence exceeds {_MAX_EVIDENCE_ENTRIES} entries "
+                    f"(got {len(cleaned_evidence)}); "
+                    f"truncated to {_MAX_EVIDENCE_ENTRIES} entries"
+                )
+                cleaned_evidence = cleaned_evidence[:_MAX_EVIDENCE_ENTRIES]
             item["evidence"] = cleaned_evidence
+        evidence_lines = item.get("evidence_lines")
+        if isinstance(evidence_lines, list):
+            cleaned_lines = [
+                line
+                for line in evidence_lines
+                if isinstance(line, int) and not isinstance(line, bool)
+            ]
+            if len(cleaned_lines) > _MAX_EVIDENCE_LINES:
+                problems.append(
+                    f"{label}.evidence_lines exceeds {_MAX_EVIDENCE_LINES} entries "
+                    f"(got {len(cleaned_lines)}); "
+                    f"truncated to {_MAX_EVIDENCE_LINES} entries"
+                )
+                cleaned_lines = cleaned_lines[:_MAX_EVIDENCE_LINES]
+            item["evidence_lines"] = cleaned_lines
         related_files = item.get("related_files")
         if isinstance(related_files, list):
             contained_files: list[str] = []
@@ -353,6 +445,13 @@ def sanitize_review_issue_payloads(
                     continue
                 seen_files.add(normalized_file)
                 contained_files.append(normalized_file)
+            if len(contained_files) > _MAX_RELATED_FILES:
+                problems.append(
+                    f"{label}.related_files exceeds {_MAX_RELATED_FILES} entries "
+                    f"(got {len(contained_files)}); "
+                    f"truncated to {_MAX_RELATED_FILES} entries"
+                )
+                contained_files = contained_files[:_MAX_RELATED_FILES]
             item["related_files"] = contained_files
         if "concern_file" in item:
             raw_concern_file = item.get("concern_file")
@@ -374,9 +473,7 @@ def sanitize_review_issue_payloads(
                 raw_file_field, root
             )
             if file_reason is not None:
-                problems.append(
-                    f"{label}.file {file_reason}: {raw_file_field!r}"
-                )
+                problems.append(f"{label}.file {file_reason}: {raw_file_field!r}")
                 del item["file"]
             elif contained_file_field is not None:
                 item["file"] = contained_file_field

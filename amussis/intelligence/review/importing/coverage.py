@@ -117,6 +117,8 @@ def _normalize_file_entry(
         return None, "could not be resolved"
     if not resolved.is_relative_to(project_root):
         return None, "resolves outside the project root"
+    if resolved == project_root:
+        return None, "resolves to the project root itself"
     if resolve_aliases:
         return resolved.relative_to(project_root).as_posix(), None
     # Dot segments are already refused and absolutes never reach here, so the
@@ -159,7 +161,7 @@ def _contained_file_identity(
         normalized, _reason = _normalize_file_entry(relative, project_root=root)
     else:
         normalized, _reason = _normalize_file_entry(file_path, project_root=root)
-    if normalized is None:
+    if normalized is None or normalized in {"", "."}:
         return None
     return root, normalized
 

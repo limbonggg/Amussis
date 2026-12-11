@@ -274,6 +274,9 @@ def _sanitize_reviewed_files(
     return cleaned, problems
 
 
+_CONTEXT_TEXT_DROPPED = object()
+
+
 def _truncate_context_text(
     value: object,
     *,
@@ -281,9 +284,19 @@ def _truncate_context_text(
     cap: int,
     problems: list[str],
 ) -> object:
-    """Return ``value`` truncated to ``cap`` chars, recording any truncation."""
+    """Return ``value`` truncated to ``cap`` chars, recording any truncation.
+
+    A non-string where text is expected is dropped (the sentinel): it
+    must never pass through to downstream ``str()`` calls, which would
+    turn a JSON array/object into an unbounded repr. Recording the
+    problem makes strict mode refuse the whole payload; partial mode
+    keeps the cleaned payload with the drop warned.
+    """
     if not isinstance(value, str):
-        return value
+        problems.append(
+            f"{label} must be a string (got {type(value).__name__}); dropped"
+        )
+        return _CONTEXT_TEXT_DROPPED
     text = value.strip()
     if len(text) <= cap:
         return value
@@ -298,8 +311,10 @@ def _sanitize_context_updates(
 ) -> tuple[dict[str, Any], list[str]]:
     """Truncate overlong context headers/descriptions, preserving shape.
 
-    Only string values under the known keys are touched; every other
-    shape passes through for the downstream store to handle as before.
+    Text under the known keys must be a string: a non-string value is
+    dropped with a problem (strict mode refuses the payload; partial
+    mode drops it with a warning). Every other shape passes through
+    for the downstream store to handle as before.
     """
     problems: list[str] = []
     cleaned: dict[str, Any] = {}
@@ -318,34 +333,44 @@ def _sanitize_context_updates(
                 new_item = dict(item)
                 label = f"context_updates[{dim_name!r}].add[{index}]"
                 if "header" in item:
-                    new_item["header"] = _truncate_context_text(
+                    truncated_header = _truncate_context_text(
                         item.get("header"),
                         label=f"{label}.header",
                         cap=_MAX_CONTEXT_HEADER_CHARS,
                         problems=problems,
                     )
+                    if truncated_header is _CONTEXT_TEXT_DROPPED:
+                        del new_item["header"]
+                    else:
+                        new_item["header"] = truncated_header
                 if "description" in item:
-                    new_item["description"] = _truncate_context_text(
+                    truncated_description = _truncate_context_text(
                         item.get("description"),
                         label=f"{label}.description",
                         cap=_MAX_CONTEXT_DESCRIPTION_CHARS,
                         problems=problems,
                     )
+                    if truncated_description is _CONTEXT_TEXT_DROPPED:
+                        del new_item["description"]
+                    else:
+                        new_item["description"] = truncated_description
                 new_add.append(new_item)
             new_updates["add"] = new_add
         for key in ("remove", "settle", "unsettle"):
             headers = updates.get(key)
             if not isinstance(headers, list):
                 continue
-            new_updates[key] = [
-                _truncate_context_text(
+            new_headers: list[Any] = []
+            for index, header in enumerate(headers):
+                truncated = _truncate_context_text(
                     header,
                     label=f"context_updates[{dim_name!r}].{key}[{index}]",
                     cap=_MAX_CONTEXT_HEADER_CHARS,
                     problems=problems,
                 )
-                for index, header in enumerate(headers)
-            ]
+                if truncated is not _CONTEXT_TEXT_DROPPED:
+                    new_headers.append(truncated)
+            new_updates[key] = new_headers
         cleaned[dim_name] = new_updates
     return cleaned, problems
 

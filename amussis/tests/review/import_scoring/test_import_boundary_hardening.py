@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import stat
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +27,7 @@ from amussis.intelligence.review.importing import cache as cache_mod
 from amussis.intelligence.review.importing.contracts_validation import (
     validate_review_issue_payload,
 )
+from amussis.intelligence.review.importing.coverage import _contained_file_identity
 from amussis.intelligence.review.importing.holistic import import_holistic_issues
 from amussis.intelligence.review.importing.per_file import import_review_issues
 from amussis.intelligence.review.importing.parse import (
@@ -572,6 +575,243 @@ def test_parse_file_field_outside_project_refused_and_dropped(tmp_path: Path):
 
     parsed = _load(tmp_path, payload, allow_partial=True)
     assert "file" not in parsed["issues"][0]
+    assert any("issues[0].file" in warning for warning in parsed["_coverage_warnings"])
+
+
+def test_roast_side_door_fields_capped_in_validator(tmp_path: Path):
+    _payload, errors = validate_review_issue_payload(
+        _issue(
+            reasoning="r" * 5000,
+            concern_type="c" * 1000,
+            concern_fingerprint="f" * 1000,
+        ),
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+        project_root=tmp_path,
+    )
+    assert any("reasoning exceeds 4000" in error for error in errors)
+    assert any("concern_type exceeds 256" in error for error in errors)
+    assert any("concern_fingerprint exceeds 256" in error for error in errors)
+
+    _payload, errors = validate_review_issue_payload(
+        {
+            "concern_verdict": "dismissed",
+            "concern_fingerprint": "f" * 1000,
+            "concern_type": "c" * 1000,
+            "reasoning": "r" * 5000,
+        },
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+        project_root=tmp_path,
+    )
+    assert any("concern_fingerprint exceeds 256" in error for error in errors)
+    assert any("concern_type exceeds 256" in error for error in errors)
+    assert any("reasoning exceeds 4000" in error for error in errors)
+
+
+def test_roast_side_door_fields_truncated_in_partial(tmp_path: Path):
+    payload = {
+        "issues": [
+            _issue(
+                reasoning="r" * 5000,
+                concern_type="c" * 1000,
+                concern_fingerprint="f" * 1000,
+            )
+        ]
+    }
+    with pytest.raises(ImportPayloadLoadError):
+        _load(tmp_path, payload)
+
+    parsed = _load(tmp_path, payload, allow_partial=True)
+    issue = parsed["issues"][0]
+    assert issue["reasoning"] == "r" * 4000
+    assert issue["concern_type"] == "c" * 256
+    warnings = parsed["_coverage_warnings"]
     assert any(
-        "issues[0].file" in warning for warning in parsed["_coverage_warnings"]
+        "reasoning" in warning and "truncated" in warning for warning in warnings
+    )
+    assert any(
+        "concern_type" in warning and "truncated" in warning for warning in warnings
+    )
+    assert any(
+        "concern_fingerprint" in warning and "truncated" in warning
+        for warning in warnings
+    )
+
+
+def test_roast_evidence_and_related_files_list_caps(tmp_path: Path):
+    issue = _issue(
+        evidence=[f"evidence line {index}" for index in range(101)],
+        related_files=[f"src/file{index}.py" for index in range(101)],
+    )
+    _payload, errors = validate_review_issue_payload(
+        issue,
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+        project_root=tmp_path,
+    )
+    assert any("evidence exceeds 100 entries" in error for error in errors)
+    assert any("related_files exceeds 100 entries" in error for error in errors)
+
+    payload = {"issues": [issue]}
+    with pytest.raises(ImportPayloadLoadError):
+        _load(tmp_path, payload)
+
+    parsed = _load(tmp_path, payload, allow_partial=True)
+    assert len(parsed["issues"][0]["evidence"]) == 100
+    assert len(parsed["issues"][0]["related_files"]) == 100
+    warnings = parsed["_coverage_warnings"]
+    assert any("evidence exceeds 100 entries" in warning for warning in warnings)
+    assert any("related_files exceeds 100 entries" in warning for warning in warnings)
+
+
+def test_roast_context_non_string_text_refused_and_dropped(tmp_path: Path):
+    payload = {
+        "issues": [],
+        "context_updates": {
+            "naming_quality": {
+                "add": [
+                    {
+                        "header": ["h" * 10000],
+                        "description": {"d": "x" * 10000},
+                        "positive": True,
+                    }
+                ],
+                "remove": [["stale" * 3000], "Aliases drift"],
+            }
+        },
+    }
+    with pytest.raises(ImportPayloadLoadError) as exc_info:
+        _load(tmp_path, payload)
+    message = str(exc_info.value)
+    assert "header must be a string" in message
+    assert "description must be a string" in message
+    assert "remove[0] must be a string" in message
+
+    parsed = _load(tmp_path, payload, allow_partial=True)
+    updates = parsed["context_updates"]["naming_quality"]
+    assert "header" not in updates["add"][0]
+    assert "description" not in updates["add"][0]
+    assert updates["add"][0]["positive"] is True
+    assert updates["remove"] == ["Aliases drift"]
+    assert "hhhh" not in json.dumps(parsed["context_updates"])
+    assert any(
+        "must be a string" in warning and "dropped" in warning
+        for warning in parsed["_coverage_warnings"]
+    )
+
+
+def test_roast_symlink_to_project_root_identity_rejected(tmp_path: Path):
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "ok.py").write_text("VALUE = 1\n")
+    os.symlink(project, project / "rootlink", target_is_directory=True)
+
+    assert _contained_file_identity("rootlink", project_root=project) is None
+    assert (
+        _contained_file_identity(str(project / "rootlink"), project_root=project)
+        is None
+    )
+
+    payload = {"issues": [_issue(related_files=["rootlink", "src/ok.py"])]}
+    with pytest.raises(ImportPayloadLoadError) as exc_info:
+        _load(tmp_path, payload, project_root=project)
+    assert "related_files[0]" in str(exc_info.value)
+
+    parsed = _load(tmp_path, payload, allow_partial=True, project_root=project)
+    assert parsed["issues"][0]["related_files"] == ["src/ok.py"]
+
+
+def test_roast_hash_file_fifo_substituted_after_stat_does_not_hang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    if not hasattr(os, "mkfifo") or not hasattr(signal, "setitimer"):
+        pytest.skip("requires POSIX fifo + setitimer")
+    target = tmp_path / "a.txt"
+    target.write_text("hello world")
+    swapped = False
+
+    def swap_once() -> None:
+        nonlocal swapped
+        if swapped:
+            return
+        swapped = True
+        target.unlink()
+        os.mkfifo(target)
+
+    original_stat = Path.stat
+
+    def stat_then_swap(self: Path, *args: object, **kwargs: object) -> object:
+        result = original_stat(self, *args, **kwargs)  # type: ignore[arg-type]
+        if str(self) == str(target):
+            swap_once()
+        return result
+
+    monkeypatch.setattr(Path, "stat", stat_then_swap)
+
+    original_open = os.open
+
+    def open_then_swap(
+        path: object, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        if str(path) == str(target):
+            swap_once()
+        if dir_fd is None:
+            return original_open(path, flags, mode)  # type: ignore[arg-type]
+        return original_open(path, flags, mode, dir_fd=dir_fd)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", open_then_swap)
+
+    class HashTimeout(Exception):
+        pass
+
+    def handler(signum: int, frame: object) -> None:
+        raise HashTimeout("hash_file hung on a substituted FIFO")
+
+    previous_handler = signal.signal(signal.SIGALRM, handler)
+    signal.setitimer(signal.ITIMER_REAL, 5)
+    try:
+        result = hash_file(str(target))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+
+    assert swapped
+    assert stat.S_ISFIFO(os.lstat(target).st_mode)
+    assert result == ""
+
+
+def test_roast_evidence_lines_list_cap_and_bool_excluded(tmp_path: Path):
+    issue = _issue(evidence_lines=list(range(200)) + [True, "12"])
+    _payload, errors = validate_review_issue_payload(
+        issue,
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+        project_root=tmp_path,
+    )
+    assert any(
+        "evidence_lines exceeds 100 entries (got 200)" in error for error in errors
+    )
+
+    payload, errors = validate_review_issue_payload(
+        _issue(evidence_lines=[15, True, 32]),
+        label="issues[0]",
+        allowed_dimensions={"naming_quality"},
+        project_root=tmp_path,
+    )
+    assert errors == []
+    assert payload is not None
+    assert payload["evidence_lines"] == [15, 32]
+
+    payload_dict = {"issues": [issue]}
+    with pytest.raises(ImportPayloadLoadError):
+        _load(tmp_path, payload_dict)
+
+    parsed = _load(tmp_path, payload_dict, allow_partial=True)
+    lines = parsed["issues"][0]["evidence_lines"]
+    assert lines == list(range(100))
+    assert all(isinstance(line, int) and not isinstance(line, bool) for line in lines)
+    assert any(
+        "evidence_lines exceeds 100 entries" in warning
+        for warning in parsed["_coverage_warnings"]
     )
