@@ -22,6 +22,7 @@ from amussis.intelligence.review.importing.assessments import (
     store_assessments,
     store_context_updates,
 )
+from amussis.intelligence.review.importing.cache import resolve_import_project_root
 from amussis.intelligence.review.importing.contracts_types import (
     ReviewImportPayload,
     ReviewIssuePayload,
@@ -121,6 +122,7 @@ def import_holistic_issues(
         issues_list,
         holistic_prompts,
         lang_name,
+        project_root=resolve_import_project_root(project_root),
     )
     imported_dimensions = _collect_imported_dimensions(
         issues_list=issues_list,

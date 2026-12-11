@@ -8,6 +8,7 @@ from typing import Any
 
 from amussis.base.discovery.paths import get_project_root
 from amussis.engine._state.schema import StateModel, utc_now
+from amussis.intelligence.review.importing.coverage import _contained_file_identity
 from amussis.intelligence.review.importing.state_helpers import ensure_review_file_cache
 
 
@@ -16,6 +17,7 @@ def resolve_import_project_root(project_root: Path | str | None) -> Path:
     if project_root is None:
         return get_project_root()
     return Path(project_root).resolve()
+
 
 
 def upsert_review_cache_entry(
@@ -27,9 +29,18 @@ def upsert_review_cache_entry(
     utc_now_fn=utc_now,
     issue_count: int | None = None,
 ) -> None:
-    """Write one normalized review-cache entry for a reviewed file."""
-    absolute = project_root / file_path
-    content_hash = hash_file_fn(str(absolute)) if absolute.exists() else ""
+    """Write one normalized review-cache entry for a reviewed file.
+
+    A path that is not contained in the project root is skipped entirely:
+    it is never hashed and never cached. Contained spellings keep their
+    verbatim cache key; only regular files are hashed.
+    """
+    contained = _contained_file_identity(file_path, project_root=project_root)
+    if contained is None:
+        return
+    root, normalized = contained
+    target = root / normalized
+    content_hash = hash_file_fn(str(target)) if target.is_file() else ""
     if issue_count is None:
         previous = file_cache.get(file_path, {})
         count = previous.get("issue_count", 0) if isinstance(previous, dict) else 0

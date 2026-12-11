@@ -48,6 +48,8 @@ _RUNNER_USAGE_SHAPE_ERROR = "runner_usage must be an object when provided"
 
 _SHA256_HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 
+_MAX_RUNNER_MODEL_CHARS = 256
+
 
 class ExpectedEvidenceExtraction(NamedTuple):
     """Expected evidence joined from a packet, plus honest degradation warnings."""
@@ -121,6 +123,45 @@ def _normalize_file_entry(
     # pure-path collapse is exactly the duplicate-separator normalization --
     # no component is resolved through the filesystem.
     return PurePosixPath(text).as_posix(), None
+
+
+def _contained_file_identity(
+    file_path: object,
+    *,
+    project_root: Path,
+) -> tuple[Path, str] | None:
+    """Return ``(resolved_root, normalized_identity)`` for a contained path.
+
+    Relative spellings go through ``_normalize_file_entry`` (relative, no
+    dot segments, resolved inside the root). An absolute spelling is
+    accepted only when it resolves inside the root -- the per-file import
+    legitimately keys issues/cache entries by absolute in-project paths --
+    and is then checked by the same helper in relative form. Anything else
+    (including a non-string) returns ``None``: callers must never hash or
+    store outside-project paths.
+    """
+    if not isinstance(file_path, str):
+        return None
+    root = _resolved_project_root(project_root)
+    if root is None:
+        return None
+    candidate = Path(file_path)
+    if candidate.is_absolute():
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None
+        if not resolved.is_relative_to(root):
+            return None
+        relative = resolved.relative_to(root).as_posix()
+        if not relative or relative == ".":
+            return None
+        normalized, _reason = _normalize_file_entry(relative, project_root=root)
+    else:
+        normalized, _reason = _normalize_file_entry(file_path, project_root=root)
+    if normalized is None:
+        return None
+    return root, normalized
 
 
 def validate_dimension_coverage(
@@ -248,7 +289,15 @@ def validate_runner_usage(
         invalid: list[str] = []
         if "model" in entry:
             if isinstance(entry["model"], str):
-                clean["model"] = entry["model"]
+                model = entry["model"]
+                if len(model) > _MAX_RUNNER_MODEL_CHARS:
+                    problems.append(
+                        f"{label}.model exceeds {_MAX_RUNNER_MODEL_CHARS} "
+                        f"characters (got {len(model)}); "
+                        f"truncated to {_MAX_RUNNER_MODEL_CHARS}"
+                    )
+                    model = model[:_MAX_RUNNER_MODEL_CHARS]
+                clean["model"] = model
             else:
                 invalid.append("'model' must be a string")
         for field_name in ("tokens_in", "tokens_out"):

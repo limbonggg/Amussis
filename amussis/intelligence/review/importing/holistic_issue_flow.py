@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from amussis.engine.contracts.issues import make_issue
@@ -63,6 +64,8 @@ def validate_and_build_issues(
     issues_list: list[ReviewIssuePayload],
     holistic_prompts: dict[str, Any],
     lang_name: str,
+    *,
+    project_root: Path | str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Validate raw holistic issues and build state-ready issue dicts.
 
@@ -81,6 +84,7 @@ def validate_and_build_issues(
             label=f"issues[{idx}]",
             allowed_dimensions=allowed_dimensions,
             allow_dismissed=True,
+            project_root=project_root,
         )
         if issue_errors:
             skipped.append(

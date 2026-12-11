@@ -171,6 +171,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review import hardening: `related_files`, `concern_file`, `reviewed_files`,
+  and the per-file `file` field now get the same project-containment
+  validation coverage paths already had (outside paths refused strict,
+  dropped with warning under `--allow-partial`); out-of-project files are
+  never hashed into the review cache, hashing reads only regular files
+  up to a size cap streamed in chunks (a hostile or buggy payload can no
+  longer hang or exhaust memory via device files or huge paths); text
+  fields are length-capped at the import boundary.
 - Clippy/rustdoc pipeline mechanics repaired: repeated diagnostics no
   longer collapse distinct facts into one item (per-fact IDs for
   workspace lints, dedup by code+message-text instead of rendered text),
