@@ -400,3 +400,29 @@ def parse_cargo_errors(output: str, scan_path: Path) -> list[dict[str, Any]]:
 def parse_rustdoc_messages(output: str, scan_path: Path) -> list[dict[str, Any]]:
     """Parse rustdoc diagnostics, including denied warnings."""
     return _parse_cargo_messages(output, scan_path, allowed_levels={"warning", "error"})
+
+
+def parse_rustdoc_messages_with_failures(
+    output: str, scan_path: Path
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Parse rustdoc diagnostics plus the package ids that failed.
+
+    Consolidated `cargo doc --workspace` runs attribute every
+    compiler-message to its emitting package via `package_id`; collecting
+    the error-level ids preserves per-package failure attribution (the
+    first failing package prefixes the failure message) without a
+    per-package invocation fan-out.
+    """
+    entries = parse_rustdoc_messages(output, scan_path)
+    failed: list[str] = []
+    for raw_line in output.splitlines():
+        data = _parse_json_object_line(raw_line.strip())
+        if data is None or data.get("reason") != "compiler-message":
+            continue
+        level = str((data.get("message") or {}).get("level") or "").lower()
+        if level != "error":
+            continue
+        package_id = data.get("package_id")
+        if isinstance(package_id, str) and package_id and package_id not in failed:
+            failed.append(package_id)
+    return entries, {"failed_package_ids": failed}

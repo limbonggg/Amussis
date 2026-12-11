@@ -136,7 +136,7 @@ def fake_jscpd(monkeypatch):
         }
         calls = {"count": 0}
 
-        def _run(cmd, *, timeout):
+        def _run(cmd, *, timeout, env=None):
             del timeout
             calls["count"] += 1
             output = Path(cmd[cmd.index("--output") + 1])

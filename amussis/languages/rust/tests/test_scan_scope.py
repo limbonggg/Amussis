@@ -3,6 +3,7 @@
 import json
 import shlex
 import subprocess
+import time
 
 import pytest
 
@@ -11,6 +12,7 @@ from amussis.languages.rust.tests._runner_argv import argv_text
 from amussis.languages.rust.tools import (
     CARGO_ERROR_CMD,
     CLIPPY_WARNING_CMD,
+    RUSTDOC_CONSOLIDATED_CMD,
     run_rustdoc_result,
     scope_cargo_command,
 )
@@ -86,8 +88,214 @@ def test_rustdoc_scopes_members_and_accepts_metadata_stderr(tmp_path, member_sca
     result = run_rustdoc_result(scan_path, run_subprocess=runner)
 
     assert result.status == "empty"
-    assert any("--package a " in command for command in commands)
-    assert any("--package b " in command for command in commands) is not member_scan
+    if member_scan:
+        # Subset scope keeps the per-package loop for the selected member only.
+        assert any("--package a " in command for command in commands)
+        assert not any("--package b " in command for command in commands)
+        assert not any(command.startswith("cargo doc") for command in commands)
+    else:
+        # Whole-workspace scope consolidates into one `cargo doc` invocation
+        # (cargo rustdoc rejects --workspace / repeated --package); the
+        # entry set is identical, fan-out cost is not.
+        doc_commands = [c for c in commands if c.startswith("cargo doc")]
+        assert len(doc_commands) == 1
+        assert "--workspace" in doc_commands[0]
+        assert "--no-deps" in doc_commands[0]
+        assert "--keep-going" in doc_commands[0]
+        assert not any("--package" in command for command in commands)
+
+
+def _rustdoc_diagnostic(file, *, package_id, level="warning", line=1):
+    return json.dumps({
+        "reason": "compiler-message",
+        "package_id": package_id,
+        "message": {
+            "level": level,
+            "message": "unresolved link",
+            "code": {"code": "rustdoc::broken_intra_doc_links"},
+            "rendered": f"warning: unresolved link\n --> {file}:{line}\n",
+            "spans": [{
+                "file_name": file, "line_start": line, "column_start": 1,
+                "is_primary": True,
+            }],
+        },
+    })
+
+
+def _two_member_metadata(workspace):
+    return {
+        "workspace_members": ["a-id", "b-id"],
+        "packages": [
+            {
+                "id": f"{name}-id",
+                "name": name,
+                "manifest_path": str(workspace / name / "Cargo.toml"),
+                "targets": [{"kind": ["lib"], "crate_types": ["lib"]}],
+            }
+            for name in ("a", "b")
+        ],
+    }
+
+
+def test_rustdoc_consolidated_failure_attribution_and_entries(tmp_path):
+    """One cargo doc run: b's error prefixes the failure, a's finding survives."""
+    workspace = workspace_with_members(tmp_path / "workspace")
+    metadata = _two_member_metadata(workspace)
+    output = "\n".join([
+        _rustdoc_diagnostic("a/src/lib.rs", package_id="a-id"),
+        _rustdoc_diagnostic("b/src/lib.rs", package_id="b-id", level="error"),
+    ])
+    commands = []
+
+    def runner(args, **kwargs):
+        command = argv_text(args)
+        commands.append(command)
+        if command.startswith("cargo metadata"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        assert command.startswith("cargo doc")
+        return subprocess.CompletedProcess(args, 101, output, "")
+
+    result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert result.status == "error"
+    assert result.message.startswith("b: ")
+    assert {entry["file"] for entry in result.entries} == {
+        "a/src/lib.rs", "b/src/lib.rs",
+    }
+    assert sum(c.startswith("cargo doc") for c in commands) == 1
+    assert not any("cargo rustdoc" in c for c in commands)
+
+
+def test_rustdoc_consolidated_unparsed_failure_keeps_attribution(tmp_path):
+    """Spanless error: no entries parse, but package_id attribution survives
+    (parser meta flows through the unparsed-output branch)."""
+    workspace = workspace_with_members(tmp_path / "workspace")
+    metadata = _two_member_metadata(workspace)
+    output = json.dumps({
+        "reason": "compiler-message",
+        "package_id": "b-id",
+        "message": {"level": "error", "message": "boom", "spans": []},
+    })
+
+    def runner(args, **kwargs):
+        command = argv_text(args)
+        if command.startswith("cargo metadata"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        return subprocess.CompletedProcess(args, 101, output, "")
+
+    result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_failed_unparsed_output"
+    assert result.entries == []
+    assert result.message.startswith("b: ")
+
+
+def test_rustdoc_consolidated_appends_to_user_rustdocflags(tmp_path, monkeypatch):
+    workspace = workspace_with_members(tmp_path / "workspace")
+    metadata = _two_member_metadata(workspace)
+    monkeypatch.setenv("RUSTDOCFLAGS", "--cfg foo")
+    seen_env = {}
+
+    def runner(args, **kwargs):
+        command = argv_text(args)
+        if command.startswith("cargo metadata"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        seen_env.update(kwargs.get("env") or {})
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert result.status == "empty"
+    assert seen_env["RUSTDOCFLAGS"].startswith("--cfg foo ")
+    assert "-W rustdoc::broken_intra_doc_links" in seen_env["RUSTDOCFLAGS"]
+
+
+def test_rustdoc_invalid_phase_budget_is_tool_configuration(tmp_path, monkeypatch):
+    workspace = workspace_with_members(tmp_path / "workspace")
+    metadata = _two_member_metadata(workspace)
+    monkeypatch.setenv("AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS", "nope")
+    commands = []
+
+    def runner(args, **kwargs):
+        commands.append(argv_text(args))
+        return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+
+    result = run_rustdoc_result(workspace, run_subprocess=runner)
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_configuration"
+    assert "AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS" in result.message
+    assert not any(c.startswith("cargo doc") for c in commands)
+
+
+def test_rustdoc_subset_budget_exhaustion_keeps_entries(tmp_path, monkeypatch):
+    """Fallback loop stops at the phase deadline with entries-so-far kept."""
+    root = tmp_path / "ws"
+    root.mkdir(parents=True)
+    (root / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["pkgs/a", "pkgs/b", "c"]\n'
+    )
+    member_dirs = {"a": "pkgs/a", "b": "pkgs/b", "c": "c"}
+    for name, rel in member_dirs.items():
+        package = root / rel
+        (package / "src").mkdir(parents=True)
+        (package / "Cargo.toml").write_text(
+            f'[package]\nname = "{name}"\nversion = "0.1.0"\n'
+        )
+        (package / "src" / "lib.rs").write_text("pub fn value() {}\n")
+    metadata = {
+        "workspace_members": [f"{name}-id" for name in member_dirs],
+        "packages": [
+            {
+                "id": f"{name}-id",
+                "name": name,
+                "manifest_path": str(root / rel / "Cargo.toml"),
+                "targets": [{"kind": ["lib"], "crate_types": ["lib"]}],
+            }
+            for name, rel in member_dirs.items()
+        ],
+    }
+    commands = []
+
+    def runner(args, **kwargs):
+        command = argv_text(args)
+        commands.append(command)
+        if command.startswith("cargo metadata"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        time.sleep(0.1)
+        package = args[args.index("--package") + 1]
+        return subprocess.CompletedProcess(
+            args, 0,
+            _rustdoc_diagnostic(
+                f"pkgs/{package}/src/lib.rs", package_id=f"{package}-id"
+            ),
+            "",
+        )
+
+    monkeypatch.setenv("AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS", "0.05")
+    result = run_rustdoc_result(root / "pkgs", run_subprocess=runner)
+
+    assert result.status == "error"
+    assert result.error_kind == "tool_timeout"
+    assert [entry["file"] for entry in result.entries] == ["a/src/lib.rs"]
+    assert sum("cargo rustdoc" in c for c in commands) == 1
+
+
+def test_consolidated_rustdoc_command_scopes_to_member(tmp_path):
+    workspace = workspace_with_members(tmp_path / "workspace")
+    scoped = scope_cargo_command(RUSTDOC_CONSOLIDATED_CMD, workspace / "a" / "src")
+    args = shlex.split(scoped)
+
+    assert "--workspace" not in args
+    assert args[args.index("--manifest-path") + 1] == str(
+        workspace / "a" / "Cargo.toml"
+    )
+    assert "--no-deps" in args
+    assert "--keep-going" in args
+    assert scope_cargo_command(RUSTDOC_CONSOLIDATED_CMD, workspace) == (
+        RUSTDOC_CONSOLIDATED_CMD
+    )
 
 
 def test_rustdoc_metadata_failure_is_not_hidden(tmp_path):

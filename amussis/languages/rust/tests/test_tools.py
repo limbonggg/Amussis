@@ -1096,6 +1096,8 @@ def test_build_rustdoc_warning_cmd_never_denies_lints():
 
 
 def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
+    """Whole-workspace scope: one consolidated cargo doc run covers every
+    library package (bin-only members excluded by the metadata filter)."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "pkg-a" / "src").mkdir(parents=True)
@@ -1147,18 +1149,14 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
         commands.append(command)
         if command == "cargo metadata --format-version=1 --no-deps":
             return subprocess.CompletedProcess(args=args, returncode=0, stdout=json.dumps(metadata), stderr="")
-        if "--package pkg-a" in command:
+        if command.startswith("cargo doc"):
             return subprocess.CompletedProcess(
                 args=args,
                 returncode=1,
-                stdout=rustdoc_message("pkg-a/src/lib.rs", 3),
-                stderr="",
-            )
-        if "--package pkg-c" in command:
-            return subprocess.CompletedProcess(
-                args=args,
-                returncode=1,
-                stdout=rustdoc_message("pkg-c/src/lib.rs", 8),
+                stdout="\n".join([
+                    rustdoc_message("pkg-a/src/lib.rs", 3),
+                    rustdoc_message("pkg-c/src/lib.rs", 8),
+                ]),
                 stderr="",
             )
         raise AssertionError(f"unexpected command: {command}")
@@ -1182,9 +1180,11 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
         },
     ]
     assert commands[0] == "cargo metadata --format-version=1 --no-deps"
-    assert any("--package pkg-a" in command for command in commands)
-    assert not any("--package pkg-b" in command for command in commands)
-    assert any("--package pkg-c" in command for command in commands)
+    doc_commands = [c for c in commands if c.startswith("cargo doc")]
+    assert len(doc_commands) == 1
+    assert "--workspace" in doc_commands[0]
+    assert "--no-deps" in doc_commands[0]
+    assert not any("--package" in command for command in commands)
 
 
 def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
@@ -1227,7 +1227,7 @@ def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
         command = argv_text(args)
         if command == "cargo metadata --format-version=1 --no-deps":
             return subprocess.CompletedProcess(args=args, returncode=0, stdout=json.dumps(metadata), stderr="")
-        if "--package pkg-a" in command:
+        if command.startswith("cargo doc"):
             return subprocess.CompletedProcess(args=args, returncode=1, stdout=rustdoc_messages(), stderr="")
         raise AssertionError(f"unexpected command: {command}")
 
@@ -1291,7 +1291,7 @@ def test_run_rustdoc_result_returns_error_for_unparsed_package_failure(tmp_path)
         command = argv_text(args)
         if command == "cargo metadata --format-version=1 --no-deps":
             return subprocess.CompletedProcess(args=args, returncode=0, stdout=json.dumps(metadata), stderr="")
-        if "--package pkg-a" in command:
+        if command.startswith("cargo doc"):
             return subprocess.CompletedProcess(args=args, returncode=2, stdout="not json", stderr="")
         raise AssertionError(f"unexpected command: {command}")
 
@@ -1300,7 +1300,8 @@ def test_run_rustdoc_result_returns_error_for_unparsed_package_failure(tmp_path)
     assert result.status == "error"
     assert result.error_kind == "tool_failed_unparsed_output"
     assert result.message is not None
-    assert result.message.startswith("pkg-a:")
+    # No error-level package_id in unparsed output -> no attribution prefix.
+    assert not result.message.startswith("pkg-a:")
 
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="requires the Rust toolchain")
