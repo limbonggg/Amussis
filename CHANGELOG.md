@@ -163,6 +163,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review evidence collection repaired for `test_strategy` and
+  `api_surface_coherence`: rust's relative-keyed dep graph is now
+  resolved through the tolerant lookup (critical-untested and structure
+  contexts were silently always-empty for rust), test-zone files are
+  surfaced as evidence for `test_strategy` only (its rubric is
+  unreviewable without reading tests; the production-only bar stands
+  for every other dimension), and the `review_api_surface` hook gained
+  an additive `definition_files` key — implemented for rust and python —
+  feeding API-surface evidence capped at 30 files selected breadth-first
+  across directories for a representative consistency sample.
 - `review --prepare` never told the orchestrating agent how to build
   the `provenance` block trusted imports require: `kind`/`blind`/`runner`
   were undocumented anywhere, and `packet_path` was never mentioned —

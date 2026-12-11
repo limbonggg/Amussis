@@ -18,6 +18,7 @@ import pytest
 
 import amussis.intelligence.review.prepare_batches_builders as builders
 from amussis.intelligence.review._prepare.helpers import append_full_sweep_batch
+from amussis.intelligence.review._context.models import HolisticContext
 from amussis.intelligence.review.prepare_holistic_batches import (
     HolisticBatchAssemblyDependencies,
     assemble_holistic_batches,
@@ -448,3 +449,154 @@ def test_allowlist_is_canonical_and_sweep_count_matches_census(
         if batch["dimensions"] == ["cross_module_architecture"]
     )
     assert dimension_batch["evidence_files"] == ["project/src/alpha.py"]
+
+def test_testing_api_collector_merges_test_and_definition_files_in_order() -> None:
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _testing_api_files,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "testing": {
+                "critical_untested": [{"file": "src/core.rs"}],
+                "test_files": ["tests/big.rs", "tests/small.rs"],
+            },
+            "api_surface": {
+                "sync_async_mix": ["src/mixed.rs"],
+                "definition_files": ["src/lib.rs", "tests/big.rs"],
+            },
+        }
+    )
+
+    assert _testing_api_files(ctx) == [
+        "src/core.rs",
+        "tests/big.rs",
+        "tests/small.rs",
+        "src/mixed.rs",
+        "src/lib.rs",
+    ]
+
+    many_tests = HolisticContext.from_raw(
+        {
+            "testing": {
+                "test_files": [f"tests/t{i:02d}.rs" for i in range(20)],
+            }
+        }
+    )
+    capped = _testing_api_files(many_tests, max_files=10)
+    assert capped == [f"tests/t{i:02d}.rs" for i in range(5)]
+
+
+def test_scope_filter_allows_test_files_only_for_test_strategy() -> None:
+    """The test_strategy pierce admits exact TEST-zone members only.
+
+    Membership comes from the zone classification threaded as
+    ``test_zone_files`` -- never from path-shape guessing -- so colocated
+    conventions like ``.spec.ts`` survive exactly when the zone rules
+    classified them TEST, and vendor/generated/secret paths, which the
+    zone rules never classify TEST, cannot enter regardless of shape.
+    """
+    test_zone = frozenset({"tests/big.rs", "src/widget_test.py", "src/widget.spec.ts"})
+    batches = [
+        {
+            "name": "test_strategy",
+            "dimensions": ["test_strategy"],
+            "evidence_files": ["src/a.py", "tests/big.rs", "src/widget_test.py", "src/widget.spec.ts", "vendor/big.rs", "src/generated/big.rs", "src/secret.py", "../outside.rs"],
+            "evidence_collector": "testing_api",
+        },
+        {
+            "name": "api_surface_coherence",
+            "dimensions": ["api_surface_coherence"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "testing_api",
+        },
+        {
+            "name": "type_safety",
+            "dimensions": ["type_safety"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "abstractions",
+        },
+    ]
+
+    scoped = filter_batches_to_file_scope(
+        batches, allowed_files={"src/a.py"}, test_zone_files=test_zone
+    )
+
+    by_dimension = {batch["dimensions"][0]: batch for batch in scoped}
+    assert by_dimension["test_strategy"]["evidence_files"] == [
+        "src/a.py", "tests/big.rs", "src/widget_test.py", "src/widget.spec.ts",
+    ]
+    assert by_dimension["api_surface_coherence"]["evidence_files"] == ["src/a.py"]
+    assert by_dimension["type_safety"]["evidence_files"] == ["src/a.py"]
+
+
+def test_scope_filter_without_zone_set_strips_test_files_everywhere() -> None:
+    """No threaded zone set, no pierce: the bar falls back to production-only.
+
+    The second filtering pass in the prepare flow must receive the same
+    zone set or it strips what the first admitted; this pin locks the
+    fail-closed direction when the set is absent.
+    """
+    batches = [
+        {
+            "name": "test_strategy",
+            "dimensions": ["test_strategy"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "testing_api",
+        },
+    ]
+
+    scoped = filter_batches_to_file_scope(batches, allowed_files={"src/a.py"})
+
+    assert scoped[0]["evidence_files"] == ["src/a.py"]
+
+
+def test_testing_api_collector_curates_definition_files_directory_diverse() -> None:
+    """Definition-file evidence is capped and breadth-first across directories.
+
+    API-heavy projects yield hundreds of definition files; an unbounded or
+    alphabetically-truncated list either floods the reviewer or concentrates
+    the sample in one crate. The collector must cap at the documented limit
+    and spread the first round one-per-directory so cross-module consistency
+    is judged on a representative slice.
+    """
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _DEFINITION_FILES_LIMIT,
+        _testing_api_files,
+    )
+
+    definition_files = []
+    for crate in ("crate_a", "crate_b", "crate_c"):
+        for index in range(15):
+            definition_files.append(f"{crate}/src/f{index:02d}.rs")
+    ctx = HolisticContext.from_raw({"api_surface": {"definition_files": definition_files}})
+
+    result = _testing_api_files(ctx)
+
+    assert len(result) == _DEFINITION_FILES_LIMIT
+    first_round = result[:3]
+    assert {path.split("/")[0] for path in first_round} == {"crate_a", "crate_b", "crate_c"}
+    # deterministic: identical input reproduces the identical list
+    assert _testing_api_files(ctx) == result
+
+def test_directory_diverse_curation_strides_when_dirs_exceed_limit() -> None:
+    """More directories than slots must not starve alphabetically later ones.
+
+    A plain round-robin first round fills the cap in sorted directory order,
+    so with 40 single-file directories and a cap of 30 the last ten crates
+    would never be represented; the strided selection spans the whole tree.
+    """
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _directory_diverse_files,
+    )
+
+    paths = [f"crate{index:02d}/src/lib.rs" for index in range(40)]
+
+    result = _directory_diverse_files(paths, 30)
+
+    assert len(result) == 30
+    represented = {path.split("/")[0] for path in result}
+    assert "crate39/src/lib.rs" in result or max(represented) > "crate29"
+    assert len(represented) == 30  # one per directory when dirs outnumber slots
+    assert _directory_diverse_files(paths, 30) == result  # deterministic
+

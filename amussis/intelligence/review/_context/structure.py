@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import PurePosixPath
 from typing import Any
 
-from amussis.base.discovery.file_paths import rel_to_project, resolve_path
-from amussis.intelligence.review.context import importer_count
+from amussis.base.discovery.file_paths import rel_to_project
+from amussis.intelligence.review.context import dep_graph_lookup, importer_count
 
 
 def _ranked_counts(counter: Counter, limit: int) -> dict[str, int]:
@@ -35,7 +35,7 @@ def compute_structure_context(
     for filepath, content in file_contents.items():
         rel_path = rel_to_project(filepath)
         loc = len(content.splitlines())
-        entry = graph.get(resolve_path(filepath), {})
+        entry = dep_graph_lookup(graph, filepath)
         fan_in = importer_count(entry)
         imports_raw = entry.get("imports", set())
         fan_out = (
@@ -67,7 +67,7 @@ def compute_structure_context(
         imports_from: Counter = Counter()
         imported_by: Counter = Counter()
         for file in files_in_dir:
-            entry = graph.get(resolve_path(file), {})
+            entry = dep_graph_lookup(graph, file)
             for imp in entry.get("imports", set()):
                 imp_rel = rel_to_project(imp)
                 imp_parts = PurePosixPath(imp_rel).parts

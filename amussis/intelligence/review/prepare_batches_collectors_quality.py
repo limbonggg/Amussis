@@ -146,6 +146,51 @@ def _abstractions_files(
         max_files=max_files,
     )
 
+_DEFINITION_FILES_LIMIT = 30
+
+
+def _directory_diverse_files(paths: list[str], limit: int) -> list[str]:
+    """Breadth-first deterministic selection across parent directories.
+
+    API-consistency judgment needs a cross-module sample, not the first N
+    paths of one large crate: round-robin one file per directory per round
+    (directories sorted, files sorted within), so a 30-file slice of an
+    846-file surface still represents every directory before any directory
+    repeats. Deterministic for identical input.
+    """
+    if len(paths) <= limit:
+        return list(paths)
+    by_dir: dict[str, list[str]] = {}
+    for path in sorted(paths):
+        parent = path.rsplit("/", 1)[0] if "/" in path else "."
+        by_dir.setdefault(parent, []).append(path)
+    ordered_dirs = sorted(by_dir)
+    if len(ordered_dirs) >= limit:
+        # More directories than slots: a plain round-robin first round would
+        # fill the cap in sorted order and starve every later directory.
+        # Stride across the sorted directory list instead, keeping one file
+        # (the first) per strided directory so the slice still spans the
+        # whole tree deterministically.
+        stride = len(ordered_dirs) / limit
+        return [
+            by_dir[ordered_dirs[int(index * stride)]][0] for index in range(limit)
+        ]
+    out: list[str] = []
+    depth = 0
+    while len(out) < limit:
+        progressed = False
+        for directory in ordered_dirs:
+            files = by_dir[directory]
+            if depth < len(files):
+                out.append(files[depth])
+                progressed = True
+                if len(out) >= limit:
+                    return out
+        if not progressed:
+            break
+        depth += 1
+    return out
+
 
 def _testing_api_files(
     ctx: HolisticContext,
@@ -154,8 +199,30 @@ def _testing_api_files(
 ) -> list[str]:
     """Files relevant to testing/API dimensions."""
     critical = ctx.testing.get("critical_untested", [])
+    test_files = [
+        {"file": filepath}
+        for filepath in ctx.testing.get("test_files", [])
+        if isinstance(filepath, str)
+    ]
+    if max_files is not None:
+        # Test files never take more than half of a finite evidence cap.
+        test_files = test_files[: max(0, max_files // 2)]
     sync_async = [{"file": filepath} for filepath in ctx.api_surface.get("sync_async_mix", [])]
-    return _collect_unique_files([critical, sync_async], max_files=max_files)
+    definition_files = [
+        {"file": filepath}
+        for filepath in _directory_diverse_files(
+            [
+                filepath
+                for filepath in ctx.api_surface.get("definition_files", [])
+                if isinstance(filepath, str)
+            ],
+            _DEFINITION_FILES_LIMIT,
+        )
+    ]
+    return _collect_unique_files(
+        [critical, test_files, sync_async, definition_files],
+        max_files=max_files,
+    )
 
 
 def _workflow_seam_files(
