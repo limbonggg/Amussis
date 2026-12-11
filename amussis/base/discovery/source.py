@@ -515,8 +515,13 @@ def collect_gitignore_exclude_paths(
         return []
     resolved_runtime = resolve_runtime_context(runtime)
     resolved_root = _resolve_scan_root(scan_root, runtime=resolved_runtime).resolve()
+    # Posix-normalised on every platform: consumers pass these as glob/CLI
+    # arguments (ruff --exclude), where backslashes are escape characters,
+    # not separators — the native Windows form would never match. rstrip so
+    # a filesystem-root scan root does not double the join slash.
+    root_posix = resolved_root.as_posix().rstrip("/")
     return sorted(
-        str(resolved_root / relpath.removesuffix("/")) for relpath in relpaths
+        f"{root_posix}/{relpath.removesuffix('/')}" for relpath in relpaths
     )
 
 

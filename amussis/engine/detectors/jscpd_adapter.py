@@ -140,7 +140,8 @@ def _jscpd_ignore_arg(
         else gitignore_relpaths
     )
     if ignored:
-        root_posix = scan_path.resolve().as_posix()
+        # rstrip: a filesystem-root scan root already ends in one slash.
+        root_posix = scan_path.resolve().as_posix().rstrip("/")
         for relpath in ignored:
             trimmed = relpath.strip("/")
             if not trimmed:
