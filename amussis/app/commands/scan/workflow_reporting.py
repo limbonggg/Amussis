@@ -36,7 +36,7 @@ from amussis.base.output.emit import emit_warning
 from amussis.engine.contracts.review_dimensions.metadata import (
     resettable_default_dimensions,
 )
-from amussis.state_ops import path_scoped_issues
+from amussis.state_ops import open_scope_breakdown, path_scoped_issues
 from amussis.state_ops import MergeScanOptions, merge_scan
 from amussis.state_ops import (
     apply_issue_noise_budget,
@@ -56,7 +56,47 @@ from amussis.state_io import (
 )
 
 logger = logging.getLogger(__name__)
+from amussis.base.output.terminal import colorize
 from amussis.state_scoring import ScoreSnapshot, score_snapshot
+
+
+def scope_narrowing_disclosure(
+    prev_scan_path: object,
+    new_scan_path: str,
+    *,
+    carried_open: int,
+) -> str | None:
+    """Describe a scan-scope narrowing, or ``None`` when the scope did not narrow.
+
+    Narrowing is a prefix change toward a proper subdirectory of the
+    previously persisted scope (``.`` -> ``src/sub``, ``src`` -> ``src/sub``).
+    A same-scope re-scan, a widening, and a disjoint repoint are not
+    narrowings and disclose nothing here; disjoint repoints are already
+    surfaced through the non-comparable score snapshot in
+    :func:`merge_scan_results`. The message states the carried count so the
+    operator sees that the headline still counts those findings.
+    """
+    if not isinstance(prev_scan_path, str) or not prev_scan_path:
+        return None
+    prev = prev_scan_path.rstrip("/")
+    new = new_scan_path.rstrip("/")
+    if prev == new:
+        return None
+    if prev not in (".", "") and not new.startswith(prev + "/"):
+        return None
+    noun = "finding" if carried_open == 1 else "findings"
+    return (
+        f"Scan scope narrowed: {prev_scan_path} -> {new_scan_path}. "
+        f"{carried_open} open {noun} outside the new scope are carried and "
+        "still counted in the headline scores; exclude them explicitly "
+        "(zone/exclude) to stop counting them."
+    )
+
+
+def print_scope_narrowing_disclosure(message: str | None) -> None:
+    """Print the narrowing disclosure loudly in the scan output itself."""
+    if message:
+        print(colorize(f"  ! {message}", "yellow"))
 
 _ISSUE_STATE_KEYS = frozenset({"work_items", "issues"})
 
@@ -288,6 +328,7 @@ class ScanMergeResult:
     prev_strict: float | None
     prev_verified: float | None
     prev_dim_scores: dict[str, object]
+    scope_disclosure: str | None = None
 
 @dataclass
 class ScanNoiseSnapshot:
@@ -488,6 +529,9 @@ def merge_scan_results(
         _reconcile_plan_post_scan(runtime)
         _clear_needs_rescan_flag(runtime.config)
 
+        carried_open = open_scope_breakdown(
+            _state_issues(runtime.state), scan_path_rel
+        )["out_of_scope"]
         return ScanMergeResult(
             diff=diff,
             prev_overall=prev.overall,
@@ -495,6 +539,11 @@ def merge_scan_results(
             prev_strict=prev.strict,
             prev_verified=prev.verified,
             prev_dim_scores=prev_dim_scores,
+            scope_disclosure=scope_narrowing_disclosure(
+                prev_scan_path,
+                scan_path_rel,
+                carried_open=carried_open,
+            ),
         )
 
     return mutate_state(
@@ -567,6 +616,8 @@ __all__ = [
     "ScanMergeResult",
     "ScanNoiseSnapshot",
     "merge_scan_results",
+    "print_scope_narrowing_disclosure",
     "resolve_noise_snapshot",
     "persist_reminder_history",
+    "scope_narrowing_disclosure",
 ]

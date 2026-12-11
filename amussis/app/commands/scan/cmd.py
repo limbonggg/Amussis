@@ -52,6 +52,7 @@ from amussis.app.commands.scan.workflow import (
     ScanTargetUnscannableError,
     merge_scan_results,
     persist_reminder_history,
+    print_scope_narrowing_disclosure,
     prepare_scan_runtime,
     resolve_noise_snapshot,
     run_scan_generation,
@@ -434,6 +435,10 @@ def cmd_scan(args: argparse.Namespace) -> None:
         work_items_of(runtime.state) or coerce_mapping(runtime.state.get("issues"))
     )
     merge = orchestrator.merge(issues, potentials, codebase_metrics)
+    # A narrowed re-scan repoints the persisted scope; say so in the scan
+    # output itself, with the carried count still in the headline -- not
+    # only later in `status`.
+    print_scope_narrowing_disclosure(merge.scope_disclosure)
     new_assessment_requests = count_new_assessment_requests(
         issues, pre_scan_work_ids
     )

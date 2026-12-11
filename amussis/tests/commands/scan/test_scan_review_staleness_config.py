@@ -79,6 +79,7 @@ def test_cmd_scan_forwards_runtime_config_to_the_narrative(
                 prev_strict=0.0,
                 prev_verified=0.0,
                 prev_dim_scores=None,
+                scope_disclosure=None,
             )
 
         def noise_snapshot(self):

@@ -275,6 +275,26 @@ present = "tree-sitter-language-pack"
 reason = "rust only falls back to regex extraction when the pack is absent."
 
 [[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[rust-expected0]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so no detector degrades to regex fallback and there is nothing for the scan seeder to record."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[typescript-expected1]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so no detector degrades to regex fallback and there is nothing for the scan seeder to record."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[javascript-expected2]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so no detector degrades to regex fallback and there is nothing for the scan seeder to record."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[python-expected3]"
+present = "tree-sitter-language-pack"
+reason = "the pack is installed, so no detector degrades to regex fallback and there is nothing for the scan seeder to record."
+
+[[skip]]
 module = "amussis.tests.lang.common.test_treesitter_graph_paths"
 # 4 test(s) in this module skip as a unit.
 missing = "tree-sitter-language-pack"

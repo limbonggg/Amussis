@@ -59,6 +59,7 @@ class TestCmdScanExecution:
             prev_strict=None,
             prev_verified=None,
             prev_dim_scores={},
+            scope_disclosure=None,
         )
         noise = SimpleNamespace(
             budget_warning=None,
@@ -187,6 +188,7 @@ class TestCmdScanExecution:
             prev_strict=None,
             prev_verified=None,
             prev_dim_scores={},
+            scope_disclosure=None,
         )
         noise = SimpleNamespace(
             budget_warning=None,

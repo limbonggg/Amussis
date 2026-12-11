@@ -43,6 +43,7 @@ from amussis.app.commands.scan.workflow_reporting import (
     _state_subjective_assessments,
     merge_scan_results,
     persist_reminder_history,
+    print_scope_narrowing_disclosure,
     resolve_noise_snapshot,
 )
 from amussis.base.config import ConfigView
@@ -324,6 +325,7 @@ __all__ = [
     "ScanNoiseSnapshot",
     "ScanRuntime",
     "merge_scan_results",
+    "print_scope_narrowing_disclosure",
     "persist_reminder_history",
     "prepare_scan_runtime",
     "resolve_noise_snapshot",

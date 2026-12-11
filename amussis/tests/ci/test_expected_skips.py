@@ -38,6 +38,10 @@ DEGRADATION_POSITIVE_GUARDS = (
     "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_no_plugin_loses_tree_sitter_support_silently",
     "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_generic_plugin_reports_the_signals_it_lost",
     "amussis.tests.lang.common.test_treesitter_degradation.TestEveryLanguageIsCovered.test_rust_reports_its_regex_extraction_fallback",
+    "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[rust-expected0]",
+    "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[typescript-expected1]",
+    "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[javascript-expected2]",
+    "amussis.tests.lang.common.test_treesitter_extras_coverage.test_seeded_scan_coverage_is_reduced_when_extras_absent[python-expected3]",
 )
 
 
