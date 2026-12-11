@@ -755,3 +755,12 @@ module = "amussis.tests.detectors.test_gitignore_tool_threading"
 # exclusion threading, so without git there is nothing meaningful to run.
 tool = "git"
 reason = "git is not installed, so gitignore tool-threading behavior cannot be exercised."
+[[skip]]
+nodeid = "amussis.tests.review.import_scoring.test_import_boundary_hardening.test_hash_file_never_opens_non_regular_files"
+platform = "win32"
+reason = "os.mkfifo is POSIX-only: the test pins that hashing never opens non-regular files, a POSIX-specific filesystem shape."
+
+[[skip]]
+nodeid = "amussis.tests.review.import_scoring.test_import_boundary_hardening.test_roast_hash_file_fifo_substituted_after_stat_does_not_hang"
+platform = "win32"
+reason = "requires POSIX fifo + setitimer: the test pins the stat-then-open substitution attack, a POSIX-specific filesystem primitive."
