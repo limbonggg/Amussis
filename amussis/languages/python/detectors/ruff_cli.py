@@ -10,7 +10,7 @@ finding was removed. The invocation is defined once here so the two call sites
 cannot drift apart again (they already had: one checked the exit code, the
 other did not).
 
-Four repository-authored inputs are closed, each by an explicit flag:
+Repository-authored inputs are closed, each by an explicit flag or exclusion:
 
 * ``--isolated`` — ruff reads no ``pyproject.toml`` / ``ruff.toml`` /
   ``.ruff.toml``. The ``--select`` and ``--exclude`` built here are then the
@@ -19,6 +19,14 @@ Four repository-authored inputs are closed, each by an explicit flag:
   ``.git/info/exclude``. ``--isolated`` alone is NOT enough: inside a git
   checkout a ``.gitignore`` holding ``src/`` makes ruff report "No Python
   files found" and exit 0, which is exactly the clean-looking silence this
+  module exists to prevent; the gitignored set is threaded explicitly below.
+* amussis's own gitignore classification, threaded as ``--exclude`` entries
+  resolved by :func:`run_check` from the discovery seam
+  (:func:`amussis.base.discovery.source.collect_gitignore_exclude_paths`).
+  ``--no-respect-gitignore`` makes ruff ignore the repository's
+  ``.gitignore`` files, so untracked-and-ignored paths are excluded here
+  instead, under amussis semantics: a tracked file matching a pattern is
+  never in the set and is still linted.
   module exists to prevent.
 * ``--no-cache`` — ruff neither reads a cached verdict nor writes
   ``.ruff_cache``. The default cache directory is derived from the project
@@ -50,6 +58,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from amussis.base.discovery.source import collect_gitignore_exclude_paths
 
 logger = logging.getLogger(__name__)
 
@@ -100,11 +110,17 @@ def build_command(
     select: str,
     exclude_dirs: Iterable[str] = (),
     path: Path,
+    gitignore_exclude_paths: Iterable[str] = (),
 ) -> list[str]:
     """argv for one isolated ``ruff check`` run over *path*.
 
     *prefix* is the launcher (a ``ruff`` binary, or ``python -P -m ruff``);
     everything that decides what ruff reads lives here and nowhere else.
+    Pure argv construction: ``--exclude`` merges the caller's
+    *exclude_dirs* with the *gitignore_exclude_paths* the caller threaded
+    in (resolved by :func:`run_check` from the discovery seam). No
+    classified set (non-git root, ``respect_gitignore`` off) contributes
+    no entries.
     """
     cmd = [
         *prefix,
@@ -117,8 +133,10 @@ def build_command(
         "--no-fix",
     ]
     dirs = [str(directory) for directory in exclude_dirs if directory]
-    if dirs:
-        cmd.extend(["--exclude", ",".join(dirs)])
+    dirs.extend(str(entry) for entry in gitignore_exclude_paths if entry)
+    unique_dirs = sorted(set(dirs))
+    if unique_dirs:
+        cmd.extend(["--exclude", ",".join(unique_dirs)])
     cmd.append(str(path))
     return cmd
 
@@ -131,9 +149,24 @@ def run_check(
     path: Path,
     cwd: Path,
     timeout: float = RUFF_TIMEOUT_SECONDS,
+    gitignore_exclude_paths: Iterable[str] | None = None,
 ) -> RuffReport:
-    """Run one isolated ``ruff check`` and decode its report."""
-    cmd = build_command(prefix, select=select, exclude_dirs=exclude_dirs, path=path)
+    """Run one isolated ``ruff check`` and decode its report.
+
+    Resolves the scan root's gitignored paths from the discovery seam
+    (keyed off *path* itself, memoised over the scan pass) unless the
+    caller threaded them explicitly, and merges them into ``--exclude``
+    via :func:`build_command`.
+    """
+    if gitignore_exclude_paths is None:
+        gitignore_exclude_paths = collect_gitignore_exclude_paths(path)
+    cmd = build_command(
+        prefix,
+        select=select,
+        exclude_dirs=exclude_dirs,
+        path=path,
+        gitignore_exclude_paths=gitignore_exclude_paths,
+    )
     try:
         result = subprocess.run(  # nosec B603
             cmd,

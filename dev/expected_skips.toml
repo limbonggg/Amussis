@@ -749,3 +749,9 @@ module = "amussis.tests.base.test_discovery_gitignore"
 # discovery semantics, so without git there is nothing meaningful to run.
 tool = "git"
 reason = "git is not installed, so gitignore-discovery behavior cannot be exercised."
+[[skip]]
+module = "amussis.tests.detectors.test_gitignore_tool_threading"
+# 11 test(s) in this module skip as a unit; every case exercises git-aware
+# exclusion threading, so without git there is nothing meaningful to run.
+tool = "git"
+reason = "git is not installed, so gitignore tool-threading behavior cannot be exercised."

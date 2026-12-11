@@ -185,6 +185,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Tool-level exclusion threading: ruff and jscpd no longer re-scan
+  gitignored trees that discovery already excludes — the computed
+  ignored set is threaded through the runtime seam into ruff's
+  `--exclude` and jscpd's `--ignore` (absolute scan-root-anchored
+  globs, since jscpd suffix-matches relative patterns and would
+  over-exclude tracked same-suffix files — collision-pinned).
+  Measured effect on an 84-file workspace with a large ignored tree:
+  jscpd phase >180s (timeout) → 0.3s.
 - Triage-chain friction traps repaired: a trailing `- cluster:` block in
   observe/reflect reports no longer overwrites and silently drops the
   final verdict entry (data loss); confirm citation errors name the exact
