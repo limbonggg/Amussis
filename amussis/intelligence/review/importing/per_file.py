@@ -21,6 +21,7 @@ from amussis.intelligence.review.importing.contracts_types import (
     ReviewImportPayload,
     ReviewIssuePayload,
 )
+from amussis.intelligence.review.importing.coverage import _contained_file_identity
 from amussis.intelligence.review.importing.payload import (
     ReviewImportEnvelope,
     normalize_review_confidence,
@@ -118,11 +119,24 @@ def import_review_issues(
             )
             continue
 
-        content_hash = hashlib.sha256(issue["summary"].encode()).hexdigest()[:8]
-        imported_file = _absolutize_review_path(
-            str(issue["file"]),
-            project_root=resolved_project_root,
+        contained_file = _contained_file_identity(
+            str(issue["file"]), project_root=resolved_project_root
         )
+        if contained_file is None:
+            skipped.append(
+                {
+                    "index": idx,
+                    "missing": [
+                        "file outside project root: "
+                        f"{safe_display(str(issue.get('file', '')))}"
+                    ],
+                    "identifier": issue.get("identifier", "<none>"),
+                }
+            )
+            continue
+
+        content_hash = hashlib.sha256(issue["summary"].encode()).hexdigest()[:8]
+        imported_file = str(contained_file[0] / contained_file[1])
         imported: dict[str, Any] = dict(
             make_issue(
                 detector="review",

@@ -30,9 +30,12 @@ from amussis.intelligence.review.importing.contracts_types import (
     ReviewIssuePayload,
 )
 from amussis.intelligence.review.importing.contracts_validation import (
+    sanitize_review_issue_payloads,
     validate_review_issue_payload,
 )
 from amussis.intelligence.review.importing.coverage import (
+    _normalize_file_entry,
+    _resolved_project_root,
     validate_dimension_coverage,
     validate_runner_usage,
 )
@@ -234,6 +237,143 @@ def _coerce_reviewed_files(
     errors.append("reviewed_files must be an array when provided")
     return []
 
+# Context-update text caps at the import boundary: a header is a short
+# title and a description one paragraph; both leave multiples of headroom
+# over legitimate reviewer output while refusing unbounded dumps.
+_MAX_CONTEXT_HEADER_CHARS = 500
+_MAX_CONTEXT_DESCRIPTION_CHARS = 4000
+
+
+def _sanitize_reviewed_files(
+    reviewed_files: list[str],
+    *,
+    project_root: Path,
+) -> tuple[list[str], list[str]]:
+    """Drop reviewed-file entries that are not contained in the project.
+
+    Same containment contract as ``dimension_coverage.files_read`` (via
+    ``_normalize_file_entry``); survivors keep their normalized identity.
+    """
+    root = _resolved_project_root(project_root)
+    if root is None:
+        return [], [
+            "reviewed_files could not be validated: project root is unresolvable"
+        ]
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    problems: list[str] = []
+    for index, raw_file in enumerate(reviewed_files):
+        normalized, reason = _normalize_file_entry(raw_file, project_root=root)
+        if normalized is None:
+            problems.append(f"reviewed_files[{index}]: {reason}: {raw_file!r}")
+            continue
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        cleaned.append(normalized)
+    return cleaned, problems
+
+
+_CONTEXT_TEXT_DROPPED = object()
+
+
+def _truncate_context_text(
+    value: object,
+    *,
+    label: str,
+    cap: int,
+    problems: list[str],
+) -> object:
+    """Return ``value`` truncated to ``cap`` chars, recording any truncation.
+
+    A non-string where text is expected is dropped (the sentinel): it
+    must never pass through to downstream ``str()`` calls, which would
+    turn a JSON array/object into an unbounded repr. Recording the
+    problem makes strict mode refuse the whole payload; partial mode
+    keeps the cleaned payload with the drop warned.
+    """
+    if not isinstance(value, str):
+        problems.append(
+            f"{label} must be a string (got {type(value).__name__}); dropped"
+        )
+        return _CONTEXT_TEXT_DROPPED
+    text = value.strip()
+    if len(text) <= cap:
+        return value
+    problems.append(
+        f"{label} exceeds {cap} characters (got {len(text)}); truncated to {cap}"
+    )
+    return text[:cap]
+
+
+def _sanitize_context_updates(
+    raw: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Truncate overlong context headers/descriptions, preserving shape.
+
+    Text under the known keys must be a string: a non-string value is
+    dropped with a problem (strict mode refuses the payload; partial
+    mode drops it with a warning). Every other shape passes through
+    for the downstream store to handle as before.
+    """
+    problems: list[str] = []
+    cleaned: dict[str, Any] = {}
+    for dim_name, updates in raw.items():
+        if not isinstance(updates, dict):
+            cleaned[dim_name] = updates
+            continue
+        new_updates = dict(updates)
+        add = updates.get("add")
+        if isinstance(add, list):
+            new_add: list[Any] = []
+            for index, item in enumerate(add):
+                if not isinstance(item, dict):
+                    new_add.append(item)
+                    continue
+                new_item = dict(item)
+                label = f"context_updates[{dim_name!r}].add[{index}]"
+                if "header" in item:
+                    truncated_header = _truncate_context_text(
+                        item.get("header"),
+                        label=f"{label}.header",
+                        cap=_MAX_CONTEXT_HEADER_CHARS,
+                        problems=problems,
+                    )
+                    if truncated_header is _CONTEXT_TEXT_DROPPED:
+                        del new_item["header"]
+                    else:
+                        new_item["header"] = truncated_header
+                if "description" in item:
+                    truncated_description = _truncate_context_text(
+                        item.get("description"),
+                        label=f"{label}.description",
+                        cap=_MAX_CONTEXT_DESCRIPTION_CHARS,
+                        problems=problems,
+                    )
+                    if truncated_description is _CONTEXT_TEXT_DROPPED:
+                        del new_item["description"]
+                    else:
+                        new_item["description"] = truncated_description
+                new_add.append(new_item)
+            new_updates["add"] = new_add
+        for key in ("remove", "settle", "unsettle"):
+            headers = updates.get(key)
+            if not isinstance(headers, list):
+                continue
+            new_headers: list[Any] = []
+            for index, header in enumerate(headers):
+                truncated = _truncate_context_text(
+                    header,
+                    label=f"context_updates[{dim_name!r}].{key}[{index}]",
+                    cap=_MAX_CONTEXT_HEADER_CHARS,
+                    problems=problems,
+                )
+                if truncated is not _CONTEXT_TEXT_DROPPED:
+                    new_headers.append(truncated)
+            new_updates[key] = new_headers
+        cleaned[dim_name] = new_updates
+    return cleaned, problems
+
 
 def resolve_override_context(
     *,
@@ -259,6 +399,7 @@ def _validate_holistic_issues_schema(
     issues_data: NormalizedReviewImportPayload,
     *,
     lang_name: str | None = None,
+    project_root: Path | None = None,
 ) -> list[str]:
     """Validate strict holistic issue schema expected by issue import."""
     issues = issues_data["issues"]
@@ -280,6 +421,7 @@ def _validate_holistic_issues_schema(
             label=f"issues[{idx}]",
             allowed_dimensions=allowed_dimensions or None,
             allow_dismissed=True,
+            project_root=project_root,
         )
         for message in entry_errors:
             if (
@@ -564,9 +706,12 @@ def _validate_schema_requirements(
     *,
     lang_name: str | None,
     allow_partial: bool,
+    project_root: Path | None = None,
 ) -> list[str]:
     """Validate holistic issue schema unless partial imports are enabled."""
-    schema_errors = _validate_holistic_issues_schema(issues_data, lang_name=lang_name)
+    schema_errors = _validate_holistic_issues_schema(
+        issues_data, lang_name=lang_name, project_root=project_root
+    )
     if not schema_errors or allow_partial:
         return []
     visible_errors = schema_errors[:10]
@@ -662,6 +807,40 @@ def _parse_and_validate_import(
         evidence_problems if resolved_options.allow_partial else []
     )
 
+    sanitized_issues, issue_problems = sanitize_review_issue_payloads(
+        normalized_issues_data["issues"], project_root=project_root
+    )
+    sanitized_reviewed, reviewed_problems = _sanitize_reviewed_files(
+        normalized_issues_data["reviewed_files"], project_root=project_root
+    )
+    sanitized_context, context_problems = _sanitize_context_updates(
+        normalized_issues_data["context_updates"]
+    )
+    boundary_problems = [*issue_problems, *reviewed_problems, *context_problems]
+    if boundary_problems and not resolved_options.allow_partial:
+        visible_problems = boundary_problems[:10]
+        remaining = len(boundary_problems) - len(visible_problems)
+        boundary_errors = [
+            "imported path/text validation failed. "
+            "Fix payload or rerun with --allow-partial to continue.",
+            *visible_problems,
+        ]
+        if remaining > 0:
+            boundary_errors.append(
+                f"... {remaining} additional error(s) omitted"
+            )
+        return None, boundary_errors
+    normalized_issues_data["issues"] = cast(
+        list[ReviewIssuePayload], sanitized_issues
+    )
+    normalized_issues_data["reviewed_files"] = sanitized_reviewed
+    normalized_issues_data["context_updates"] = sanitized_context
+    if boundary_problems:
+        normalized_issues_data["_coverage_warnings"] = [
+            *normalized_issues_data["_coverage_warnings"],
+            *boundary_problems,
+        ]
+
     assessment_score_errors = _validate_assessment_scores(normalized_issues_data)
     if assessment_score_errors:
         return None, assessment_score_errors
@@ -713,6 +892,7 @@ def _parse_and_validate_import(
         issues_data,
         lang_name=resolved_options.lang_name,
         allow_partial=resolved_options.allow_partial,
+        project_root=project_root,
     )
     if schema_errors:
         return None, schema_errors
