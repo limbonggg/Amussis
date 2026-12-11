@@ -14,6 +14,8 @@ from amussis.engine.plan_triage import (
     triage_coverage,
 )
 from ..services import TriageServices, default_triage_services
+from amussis.engine.plan_triage import triage_open_review_ids_from_state, triage_scoped_plan
+from ..validation.organize_rendering import _manual_cluster_names
 from .layout import (
     print_action_guidance,
     print_dashboard_header,
@@ -302,7 +304,17 @@ def cmd_triage_dashboard(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
 
-    print_dashboard_header(si, stages, meta, plan, snapshot=snapshot)
+    # Gate-parity cluster count: same scoped plan + open-ID filtering the
+    # organize gate enforces, so the dashboard's ops requirement matches it.
+    gate_manual_count = len(
+        _manual_cluster_names(
+            triage_scoped_plan(plan, state),
+            open_review_ids=triage_open_review_ids_from_state(plan, state),
+        )
+    )
+    print_dashboard_header(
+        si, stages, meta, plan, snapshot=snapshot, manual_cluster_count=gate_manual_count
+    )
     _print_strategist_briefing(meta)
     print_action_guidance(stages, meta, si, plan, snapshot=snapshot)
     print_prior_stage_reports(stages)

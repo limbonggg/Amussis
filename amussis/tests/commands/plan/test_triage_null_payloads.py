@@ -437,6 +437,9 @@ def test_confirm_observe_tolerates_null_inner_fields(payload, capsys):
         message = str(excinfo.value)
         assert "Cannot confirm: only 0 issue ID(s) cited in report (need 1+)." in message
         assert "Re-record observe with more issue citations, then re-confirm." in message
+        assert "full issue ID literally" in message
+        assert "bracketed first 8 chars of the suffix, lowercased (when unambiguous)" in message
+        assert "bare non-hex suffix on a `- hash:` line does NOT count" in message
         out = capsys.readouterr().out
         assert "issue ID(s) cited" not in out
         assert saved == []

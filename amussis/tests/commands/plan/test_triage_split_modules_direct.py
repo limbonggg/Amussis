@@ -787,7 +787,7 @@ def test_display_layout_renderers(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         display_layout_mod,
         "print_stage_progress",
-        lambda _stages, _plan: print("stage-progress"),
+        lambda _stages, _plan, **_kw: print("stage-progress"),
     )
 
     si = SimpleNamespace(

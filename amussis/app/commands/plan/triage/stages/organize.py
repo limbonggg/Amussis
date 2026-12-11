@@ -6,7 +6,6 @@ import argparse
 
 from amussis.base.output.terminal import colorize, safe_display
 
-from amussis.app.commands.helpers.execution_log import count_log_activity_since
 from ..display.dashboard import print_organize_result
 from amussis.engine.plan_triage import triage_open_review_ids_from_state
 from ..services import (
@@ -18,6 +17,7 @@ from ..services import (
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..validation.refusals import refuse_blocked, refuse_usage
 from ..validation.organize_rendering import (
+    _cluster_ops_since_reflect,
     _clusters_enriched_or_error,
     _manual_clusters_or_error,
     _organize_report_or_error,
@@ -64,17 +64,12 @@ def _enforce_cluster_activity_for_organize(
     attestation: str | None,
 ) -> None:
     """Require enough cluster operations after reflect unless explicitly attested."""
-    if not open_review_ids:
+    if not open_review_ids or is_reuse:
         return
-    reflect_ts = coerce_mapping(stages.get("reflect")).get("timestamp", "")
-    if not reflect_ts or is_reuse:
+    ops = _cluster_ops_since_reflect(plan, stages, len(manual_clusters))
+    if ops is None:
         return
-    activity = count_log_activity_since(plan, reflect_ts)
-    cluster_ops = sum(
-        activity.get(key, 0)
-        for key in ("cluster_create", "cluster_add", "cluster_update", "cluster_remove")
-    )
-    min_ops = max(3, len(manual_clusters))
+    cluster_ops, min_ops = ops
     if cluster_ops >= min_ops:
         return
     if attestation and len(attestation.strip()) >= 40:
@@ -89,6 +84,7 @@ def _enforce_cluster_activity_for_organize(
     raise refuse_blocked(
         f"Cannot organize: only {cluster_ops} cluster operation(s) logged "
         f"since reflect (need {min_ops}+).\n"
+        f"  {min_ops - cluster_ops} more cluster operation(s) needed since reflect.\n"
         "  Cluster operations (create/add/update/remove) are logged automatically\n"
         "  when you use the CLI. Did you create clusters, add issues, and enrich them?\n"
         '  Override: pass --attestation "reason why fewer ops are expected" (40+ chars).'

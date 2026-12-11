@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 
 from amussis.base.coercions import coerce_count, coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import colorize, safe_block, safe_display
@@ -300,9 +301,21 @@ def confirm_observe(
 
     min_citations = min(5, max(1, issue_count // 10)) if issue_count > 0 else 0
     if len(cited) < min_citations:
+        bracket_example = "[fixture_]"
+        report_text = obs.get("report")
+        if isinstance(report_text, str):
+            hash_match = re.search(r"hash\s*:\s*(\S+)", report_text, re.IGNORECASE)
+            if hash_match:
+                suffix = hash_match.group(1).strip().strip("`\"'").rsplit("::", 1)[-1]
+                if suffix:
+                    bracket_example = f"[{suffix[:8].lower()}]"
         raise refuse_blocked(
             f"Cannot confirm: only {len(cited)} issue ID(s) cited in report (need {min_citations}+).\n"
-            "  Your observe report should reference specific issues by their hash IDs to prove\n"
+            "  Accepted citation forms — a bare non-hex suffix on a `- hash:` line does NOT count:\n"
+            "    - the full issue ID literally, e.g. `review::<path>::<suffix>`\n"
+            f"    - the bracketed first 8 chars of the suffix, lowercased (when unambiguous), e.g. `{bracket_example}`\n"
+            "    - a bare hex suffix (8+ hex chars) for hex-suffixed issue IDs, including on a `- hash:` line\n"
+            "  Your observe report should reference specific issues to prove\n"
             "  you actually read them. Cite at least 10% of issues or 5, whichever is smaller.\n"
             "  Re-record observe with more issue citations, then re-confirm."
         )

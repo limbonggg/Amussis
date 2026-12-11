@@ -171,6 +171,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Triage-chain friction traps repaired: a trailing `- cluster:` block in
+  observe/reflect reports no longer overwrites and silently drops the
+  final verdict entry (data loss); confirm citation errors name the exact
+  accepted forms (full ID, unambiguous bracketed prefix, bare hex); the
+  organize stage's dashboard shows the gate-identical cluster-op count
+  instead of over-demanding with historical clusters; bare decimal-like
+  tokens (0.95) no longer parse as evidence file paths.
 - Triage now surfaces at the moments the lifecycle requires it: the
   import footer prints triage guidance after every review import in
   correct queue order (previously suppressed whenever workflow items
