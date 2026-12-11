@@ -102,25 +102,33 @@ def _read_manifest_data(manifest_dir: Path) -> dict[str, Any]:
 
 def _manifest_context(
     candidate: Path,
-) -> tuple[Path, tuple[tuple[int, int] | None, ...]]:
+) -> tuple[Path, tuple[tuple[int, int, int] | None, ...]]:
     """Nearest manifest dir plus a stat fingerprint of the ancestor walk.
 
     One ``stat`` per ancestor ``Cargo.toml`` (``None`` when absent):
-    creating, editing, or deleting any of them changes the fingerprint,
-    so a cached workspace root can never serve a stale tree shape. The
-    ancestor order is fixed by the manifest dir already in the cache
-    key, so entries carry only ``(st_mtime_ns, st_size)``.
+    creating, editing, or deleting any of them in normal operation
+    changes the fingerprint, so a cached workspace root is
+    self-invalidating rather than sticky-stale. The residual case is
+    deliberately forged metadata — a rewrite that preserves inode, size,
+    and nanosecond mtime (``cp -p``, ``touch -r``, archive restore onto
+    the same file) — which no stat-based key can detect; the cache is a
+    scan-time performance structure, not a security boundary, and the
+    process lifetime bounds the exposure. The ancestor order is fixed by
+    the manifest dir already in the cache key, so entries carry only
+    ``(st_mtime_ns, st_size, st_ino)``.
     """
     start = candidate.parent if candidate.is_file() else candidate
     manifest_dir: Path | None = None
-    fingerprint: list[tuple[int, int] | None] = []
+    fingerprint: list[tuple[int, int, int] | None] = []
     for current in (start, *start.parents):
         try:
             manifest_stat = (current / "Cargo.toml").stat()
         except OSError:
             fingerprint.append(None)
             continue
-        fingerprint.append((manifest_stat.st_mtime_ns, manifest_stat.st_size))
+        fingerprint.append(
+            (manifest_stat.st_mtime_ns, manifest_stat.st_size, manifest_stat.st_ino)
+        )
         if manifest_dir is None and stat.S_ISREG(manifest_stat.st_mode):
             manifest_dir = current
     return manifest_dir or start, tuple(fingerprint)
@@ -143,7 +151,7 @@ def find_workspace_root(path: Path | str | None) -> Path:
 def _find_workspace_root_cached(
     candidate_path: str,
     manifest_dir_path: str,
-    fingerprint: tuple[tuple[int, int] | None, ...],
+    fingerprint: tuple[tuple[int, int, int] | None, ...],
 ) -> Path:
     """Cached ancestor walk for one candidate and manifest fingerprint.
 
@@ -151,14 +159,14 @@ def _find_workspace_root_cached(
     The cache is process-global like ``test_coverage``'s
     ``_workspace_package_index_for`` (nothing clears that cache in
     production either), but keying on the ancestor-manifest fingerprint
-    makes it self-invalidating: an edited, created, or deleted
-    ``Cargo.toml`` anywhere on the walk changes the key. ``None`` never
+    makes it self-invalidating for normal edits, creations, and deletions
+    of any ``Cargo.toml`` on the walk (the forged-metadata residual is
+    documented on ``_manifest_context``). ``candidate_path`` participates
+    only in the cache key — the walk itself starts from ``manifest_dir``,
+    which ``_manifest_context`` already file-adjusted. ``None`` never
     reaches here — it resolves through ``get_project_root()``, which
     memoizes per (env, cwd) input.
     """
-    candidate = Path(candidate_path).resolve()
-    if candidate.is_file():
-        candidate = candidate.parent
     manifest_dir = Path(manifest_dir_path)
     workspace_root = manifest_dir
     for current in (manifest_dir, *manifest_dir.parents):
@@ -175,14 +183,14 @@ def _find_workspace_root_cached(
 
 
 _TOML_DICT_CACHE_MAXSIZE = 512
-_toml_dict_cache: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
+_toml_dict_cache: OrderedDict[tuple[str, int, int, int], dict[str, Any]] = OrderedDict()
 _toml_dict_cache_lock = threading.Lock()
 
 
 def _load_toml_dict(path: Path) -> dict[str, Any] | None:
     """Parse a TOML file into a dictionary when possible.
 
-    Memoized by (resolved path, ``st_mtime_ns``, ``st_size``) in a bounded
+    Memoized by (resolved path, ``st_mtime_ns``, ``st_size``, ``st_ino``) in a bounded
     process-global cache — the same lifecycle as the workspace package
     index, which nothing clears in production — but self-invalidating: a
     manifest edited between calls in one process re-parses instead of
@@ -197,7 +205,12 @@ def _load_toml_dict(path: Path) -> dict[str, Any] | None:
         manifest_stat = resolved.stat()
     except OSError:
         return None
-    key = (str(resolved), manifest_stat.st_mtime_ns, manifest_stat.st_size)
+    key = (
+        str(resolved),
+        manifest_stat.st_mtime_ns,
+        manifest_stat.st_size,
+        manifest_stat.st_ino,
+    )
     with _toml_dict_cache_lock:
         cached = _toml_dict_cache.get(key)
         if cached is not None:
@@ -217,9 +230,10 @@ def _load_toml_dict(path: Path) -> dict[str, Any] | None:
         current_stat = resolved.stat()
     except OSError:
         return data
-    if (current_stat.st_mtime_ns, current_stat.st_size) == (
+    if (current_stat.st_mtime_ns, current_stat.st_size, current_stat.st_ino) == (
         manifest_stat.st_mtime_ns,
         manifest_stat.st_size,
+        manifest_stat.st_ino,
     ):
         with _toml_dict_cache_lock:
             _toml_dict_cache[key] = copy.deepcopy(data)
