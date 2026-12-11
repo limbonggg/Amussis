@@ -6,7 +6,7 @@ import argparse
 import logging
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -469,25 +469,51 @@ def _record_attempt(
         logger.debug("command_attempt funnel capture failed: %s", exc)
 
 
+_GLOBAL_VALUE_OPTIONS = frozenset({"--lang", "--exclude", "--log-level"})
+
+
+def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object]) -> str | None:
+    """Return the command name at the positional slot, or ``None``.
+
+    argparse's grammar is ``amussis [global options] command ...``: the
+    first non-option token that is not an option's value is the command
+    slot. Any other token matching a command name (an option value, a
+    pattern, a neighbouring word) is not the invoked command — recording
+    it would fabricate a phantom attempt. When the slot is occupied by
+    something that is not a known command, nothing is recorded: honest
+    under-recording beats a fabricated event.
+    """
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token.startswith("-"):
+            skip_next = token in _GLOBAL_VALUE_OPTIONS
+            continue
+        return token if token in handlers else None
+    return None
+
+
 def _record_parse_usage_attempt() -> None:
     """Record an argparse usage error (exit 2) when identifiable.
 
     ``parse_args`` fails before any dest exists, so the command is
-    recovered read-only: the first argv token that exactly matches a
-    known command name. Argv itself is never stored or logged — the
-    token only selects the command name. The recorder's own guards
-    apply unchanged: nothing is written when the cwd project's
-    ``.amussis`` does not already exist, and symlinked state paths are
-    never followed. Silent on every failure; the caller re-raises the
-    original ``SystemExit`` so stderr and exit code stay byte-identical.
+    recovered read-only from the positional slot (see
+    :func:`_first_positional_command`). Argv itself is never stored or
+    logged — the token only selects the command name. The same read-only
+    trust refusals every other write path runs are applied before the
+    state directory is resolved, so an untrusted state tree is never
+    written through; the recorder's own guards still apply on top.
+    Silent on every failure; the caller re-raises the original
+    ``SystemExit`` so stderr and exit code stay byte-identical.
     """
     try:
-        command = next(
-            (token for token in sys.argv[1:] if token in get_command_handlers()),
-            None,
-        )
+        command = _first_positional_command(sys.argv[1:], get_command_handlers())
         if command is None:
             return
+        refuse_untrusted_state_top_level()
+        refuse_nested_state_entries()
         from amussis.state_ops import record_command_attempt
 
         record_command_attempt(

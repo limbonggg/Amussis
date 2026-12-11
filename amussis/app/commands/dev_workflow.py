@@ -151,7 +151,11 @@ def compute_workflow_metrics(
     Execution-log entries with unparseable timestamps are excluded from
     cycle windows but included in totals, so cycle bookkeeping sums can
     be lower than the totals when such entries exist — by design, since
-    a window cannot claim an entry it cannot place.
+    a window cannot claim an entry it cannot place. A cycle whose own
+    boundary event carries an unparseable timestamp likewise claims no
+    execution entries: without an upper bound it would swallow every
+    later entry, and the next window (starting from the previous
+    boundary, unchanged) picks those entries up exactly once.
     """
     attempts_all: list[dict[str, Any]] = []
     cycle_specs: list[tuple[list[dict[str, Any]], dict[str, Any] | None]] = []
@@ -175,16 +179,18 @@ def compute_workflow_metrics(
     previous_boundary: datetime | None = None
     for index, (attempts, boundary_event) in enumerate(cycle_specs, 1):
         boundary_ts = _event_ts(boundary_event) if boundary_event else None
+        boundary_unplaceable = boundary_event is not None and boundary_ts is None
         window_entries: list[dict[str, Any]] = []
-        for entry in entries_all:
-            entry_ts = _parse_ts(entry.get("timestamp"))
-            if entry_ts is None:
-                continue
-            if previous_boundary is not None and entry_ts <= previous_boundary:
-                continue
-            if boundary_ts is not None and entry_ts > boundary_ts:
-                continue
-            window_entries.append(entry)
+        if not boundary_unplaceable:
+            for entry in entries_all:
+                entry_ts = _parse_ts(entry.get("timestamp"))
+                if entry_ts is None:
+                    continue
+                if previous_boundary is not None and entry_ts <= previous_boundary:
+                    continue
+                if boundary_ts is not None and entry_ts > boundary_ts:
+                    continue
+                window_entries.append(entry)
         cycle: dict[str, Any] = {
             "index": index,
             "complete": boundary_event is not None,

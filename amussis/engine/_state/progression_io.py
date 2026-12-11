@@ -81,6 +81,7 @@ def append_progression_event(
     event: dict[str, Any],
     *,
     path: Path | None = None,
+    quiet_lock_warning: bool = False,
 ) -> None:
     """Append a single event to the progression log with advisory file lock.
 
@@ -105,7 +106,8 @@ def append_progression_event(
         if lock_fd is not None:
             _safe_close(lock_fd)
             lock_fd = None
-        logger.warning(
+        log_lock = logger.debug if quiet_lock_warning else logger.warning
+        log_lock(
             "Could not acquire progression lock for %s — appending without lock",
             event.get("event_type", "unknown"),
         )
@@ -234,9 +236,10 @@ def record_command_attempt(
 
     * no state directory, no record: ``.amussis`` is never created for
       observability alone (scan's own preflight owns creation semantics);
-    * a symlinked state directory or progression file is never followed,
-      so a repository-shipped link cannot turn friction logging into a
-      write outside the project;
+    * a symlinked state directory, progression file, or lock sidecar is
+      never followed — a bare ``is_symlink()`` also catches dangling
+      links, which ``exists()`` misses — so a repository-shipped link
+      cannot turn friction logging into a write outside the project;
     * the append runs through :func:`append_progression_event`, i.e. the
       same single-line O_APPEND path and advisory lock as every other
       progression event, outside any state lock.
@@ -248,7 +251,9 @@ def record_command_attempt(
         if not target_dir.is_dir() or target_dir.is_symlink():
             return
         target = target_dir / "progression.jsonl"
-        if target.exists() and target.is_symlink():
+        if target.is_symlink():
+            return
+        if target.with_suffix(".jsonl.lock").is_symlink():
             return
         append_progression_event(
             build_command_attempt_event(
@@ -260,6 +265,7 @@ def record_command_attempt(
                 timestamp=timestamp,
             ),
             path=target,
+            quiet_lock_warning=True,
         )
     except Exception as exc:  # observability never breaks the product
         logger.debug("command_attempt observability write failed: %s", exc)

@@ -530,3 +530,150 @@ def test_dev_workflow_parser_and_registry() -> None:
 
     args = parser.parse_args(["dev", "workflow", "--json"])
     assert args.json is True
+
+
+# --------------------------------------------------------------------------
+# review-pinned hardening: dangling links, lock sidecar, quiet contention,
+# positional command slot, untrusted tree on the parse path, boundary
+# --------------------------------------------------------------------------
+
+
+def test_recorder_never_follows_dangling_progression_symlink(tmp_path: Path) -> None:
+    """A dangling link makes ``exists()`` False but ``is_symlink()`` True —
+    following it would create the outside target file on first append."""
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    outside = tmp_path / "never-created.jsonl"
+    (state_dir / "progression.jsonl").symlink_to(outside)
+    record_command_attempt(
+        command="status",
+        subcommand=None,
+        outcome="success",
+        exit_code=0,
+        state_dir=state_dir,
+    )
+    assert not outside.exists()
+
+
+def test_recorder_never_follows_symlinked_lock_sidecar(tmp_path: Path) -> None:
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+    outside = tmp_path / "outside.lock"
+    outside.write_text("", encoding="utf-8")
+    (state_dir / "progression.jsonl.lock").symlink_to(outside)
+    record_command_attempt(
+        command="status",
+        subcommand=None,
+        outcome="success",
+        exit_code=0,
+        state_dir=state_dir,
+    )
+    assert outside.read_text(encoding="utf-8") == ""
+    assert not (state_dir / "progression.jsonl").exists()
+
+
+def test_recorder_quiet_on_lock_contention(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Lock acquisition failure still appends, but must not spray a WARNING
+    onto stderr for a command whose contract is byte-identical output."""
+    import logging
+
+    state_dir = tmp_path / ".amussis"
+    state_dir.mkdir()
+
+    def _timeout(_fd):
+        raise TimeoutError("lock contention")
+
+    monkeypatch.setattr(progression_io, "_acquire_lock", _timeout)
+    with caplog.at_level(logging.WARNING):
+        record_command_attempt(
+            command="status",
+            subcommand=None,
+            outcome="success",
+            exit_code=0,
+            state_dir=state_dir,
+        )
+    assert not [
+        rec for rec in caplog.records
+        if rec.levelno >= logging.WARNING and "progression lock" in rec.getMessage()
+    ]
+    events = [
+        json.loads(line)
+        for line in (state_dir / "progression.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert events and events[-1]["event_type"] == "command_attempt"
+
+
+def test_parse_usage_error_ignores_phantom_command_tokens(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A stray command-name token elsewhere in argv is not the invoked
+    command; only the positional slot counts."""
+    project = _project(tmp_path)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["amussis", "boguscmd", "status"])
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+    assert excinfo.value.code == EXIT_USAGE
+    assert _attempts(project) == []
+
+
+def test_parse_usage_error_skips_global_option_values(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A global option's value must not shadow the real positional slot."""
+    project = _project(tmp_path)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(
+        sys, "argv", ["amussis", "--log-level", "debug", "scan", "--bogus"]
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+    assert excinfo.value.code == EXIT_USAGE
+    attempts = [e for e in _attempts(project) if e["event_type"] == "command_attempt"]
+    assert [a["command"] for a in attempts] == ["scan"]
+
+
+def test_parse_usage_error_refuses_untrusted_state_tree(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The parse path runs the same trust refusals as every write path: an
+    escaping nested state entry refuses the whole tree, so no attempt is
+    recorded (the recorder alone would append here — it only inspects the
+    progression file and its lock sidecar)."""
+    project = _project(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    (project / ".amussis" / "state-rust.json").symlink_to(outside)
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(sys, "argv", ["amussis", "status", "--bogus-flag"])
+    with pytest.raises(SystemExit) as excinfo:
+        cli_mod.main()
+    assert excinfo.value.code == EXIT_USAGE
+    assert _attempts(project) == []
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+
+def test_metrics_unplaceable_boundary_claims_no_entries() -> None:
+    """A triage_complete with an unparseable timestamp has no upper bound:
+    claiming entries would swallow the future and double-count them once
+    the next window re-scans from the unchanged previous boundary."""
+    events = [
+        {"event_type": "command_attempt", "timestamp": "2026-01-01T00:00:10+00:00",
+         "command": "plan", "subcommand": "resolve",
+         "outcome": "success", "exit_code": 0},
+        {"event_type": "triage_complete", "timestamp": "not-a-timestamp"},
+        {"event_type": "command_attempt", "timestamp": "2026-01-01T00:01:00+00:00",
+         "command": "scan", "outcome": "success", "exit_code": 0},
+    ]
+    execution = [
+        {"timestamp": "2026-01-01T00:00:20+00:00", "action": "resolve"},
+        {"timestamp": "2026-01-01T00:01:30+00:00", "action": "resolve"},
+    ]
+    metrics = dev_workflow_mod.compute_workflow_metrics(events, execution)
+    cycle1, cycle2 = metrics["cycles"]
+    assert cycle1["bookkeeping"]["productive"] == 0
+    assert cycle2["bookkeeping"]["productive"] == 2
+    assert metrics["totals"]["bookkeeping"]["productive"] == 2
