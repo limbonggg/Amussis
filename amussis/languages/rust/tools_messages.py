@@ -14,11 +14,6 @@ from amussis.languages.rust.support_manifest import (
     normalize_crate_name,
 )
 from amussis.languages.rust.support_modules import build_workspace_package_index
-from amussis.languages.rust.support_manifest import (
-    find_workspace_root,
-    normalize_crate_name,
-)
-from amussis.languages.rust.support_modules import build_workspace_package_index
 from amussis.languages.rust.tools_cfg_parser import (
     _inline_cfg_test_module_line_ranges,
 )
@@ -53,14 +48,14 @@ _DEPENDENCY_RE = re.compile(r"dependency `([^`]+)`")
 _DEPENDENCY_VERSIONS_RE = re.compile(r"dependency `([^`]+)`: ([0-9][^\n`]*)")
 
 
-def _workspace_fact_slug(code: str, message: dict[str, Any], rendered: str) -> str:
+def _workspace_fact_slug(code: str, message: dict[str, Any]) -> str:
     """Stable per-fact discriminator for a workspace-level cargo lint.
 
     Reattributed entries share one manifest file and line, so without a
     discriminator distinct facts (missing ``categories`` vs
     ``description``; ``syn`` vs ``windows-sys``) would collapse onto one
     work-item id. The missing field / dependency name is the fact; fall
-    back to a short digest of the rendered text.
+    back to a short digest of the message text (never the rendered form — it varies per emitting target for the same fact).
     """
     text = str(message.get("message") or "")
     if code == "clippy::cargo_common_metadata":
@@ -75,7 +70,11 @@ def _workspace_fact_slug(code: str, message: dict[str, Any], rendered: str) -> s
         match = _DEPENDENCY_RE.search(text)
         if match:
             return match.group(1)
-    digest = hashlib.sha1(rendered.encode("utf-8")).hexdigest()[:10]
+    # Fallback digests the message text, not the rendered form: the same
+    # fact renders with different boilerplate tails per emitting target, so
+    # a rendered digest would give one fact several slugs — reintroducing
+    # the duplication the (code, message-text) dedup key just removed.
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
     return f"{code}@{digest}"
 
 _SNIPPET_LIMIT = 500
@@ -85,8 +84,9 @@ _rust_zone_rules: list | None = None
 
 
 def _is_test_zone_file(filename: str) -> bool:
-    """Classify ``filename`` with the Rust zone rules (lazy: the package
-    ``__init__`` defines them, and it loads before this submodule)."""
+    """Classify ``filename`` with the Rust zone rules (lazy import of the
+    leaf module: importing the rules from the package ``__init__`` would
+    edge back into the package and close a runtime import cycle)."""
     global _rust_zone_rules
     if _rust_zone_rules is None:
         # Leaf module, not the package: importing from
@@ -285,7 +285,7 @@ def _parse_cargo_messages(
             if workspace_key in seen_workspace:
                 continue
             seen_workspace.add(workspace_key)
-            fact_slug = _workspace_fact_slug(code, message, rendered)
+            fact_slug = _workspace_fact_slug(code, message)
             if package_index is None and code == "clippy::cargo_common_metadata":
                 package_index = build_workspace_package_index(workspace_root)
             attributed = _workspace_lint_file(
