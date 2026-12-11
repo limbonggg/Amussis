@@ -46,7 +46,6 @@ from amussis.engine._state.schema import (
     scan_source,
     work_items_of,
 )
-from amussis.engine._state.scope import path_scoped_issues, scan_path_of
 
 _EMPTY_COUNTERS = tuple(sorted(issue_status_tokens()))
 
@@ -150,7 +149,10 @@ def rebuild_strict_dimension_payload(
     if isinstance(stored_strict, bool) or not isinstance(stored_strict, (int, float)):
         return None
 
-    issues = path_scoped_issues(work_items_of(state), scan_path_of(state))
+    # The stored strict score is computed over the full known-open inventory
+    # (see ``recompute_stats``), so the rebuild must read the same population
+    # or the trust check below refuses every narrowed-scope state.
+    issues = work_items_of(state)
     if not issues:
         return None
 
@@ -309,12 +311,22 @@ def recompute_stats(
     *,
     subjective_integrity_target: float | None = None,
 ) -> None:
-    """Recompute stats and canonical health scores from issues."""
+    """Recompute stats and canonical health scores from issues.
+
+    The headline scores the full known-open inventory -- in-scope refreshed
+    findings plus out-of-scope carried findings -- never the last scan's
+    scope alone. Scope decides which findings a scan *refreshes*, not which
+    findings *exist*: filtering the numerator to ``scan_path`` let a narrowed
+    re-scan raise the headline artifactually by washing carried debt out of
+    the division (measured: strict 86.3 -> 88.8 after scanning four files,
+    with 785+ carried findings excluded). ``scan_path`` is kept in the
+    signature for call-site compatibility; it no longer filters scoring. The
+    in-scope/out-of-scope split remains available to status/scan reporting
+    via ``open_scope_breakdown``.
+    """
+    del scan_path
     ensure_state_defaults(state)
-    issues = path_scoped_issues(
-        work_items_of(state),
-        scan_path if isinstance(scan_path, str) else None,
-    )
+    issues = work_items_of(state)
     counters, tier_stats = _count_issues(issues)
     mutable_stats = cast(dict[str, Any], state)
     mutable_stats["stats"] = {

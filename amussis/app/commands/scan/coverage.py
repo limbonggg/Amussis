@@ -8,6 +8,7 @@ from amussis.languages.framework import (
     LangRun,
     normalize_coverage_record,
     record_detector_coverage,
+    treesitter_extras_coverage_records,
 )
 
 
@@ -119,6 +120,15 @@ def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverag
         record_detector_coverage(lang, normalized)
 
     for raw in lang.scan_coverage_prerequisites():
+        record_detector_coverage(lang, raw)
+
+    # Tree-sitter losses no phase can report: when the extras are absent the
+    # tree-sitter phases were never registered, so nothing runs to record
+    # their absence (the grammar-unavailable path only fires under an
+    # installed pack). Synthesize the records from the same declared surface
+    # the "Not available" capability report reads, so the persisted coverage
+    # and the stderr line cannot disagree about a detector that never ran.
+    for raw in treesitter_extras_coverage_records(lang):
         record_detector_coverage(lang, raw)
 
     projected: list[DetectorCoverageRecord] = [

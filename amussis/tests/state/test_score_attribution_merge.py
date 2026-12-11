@@ -284,7 +284,7 @@ def test_history_trim_keeps_the_payload():
     ]
 
 
-def test_narrowed_scan_scope_is_reported_as_scope_not_work():
+def test_narrowed_scan_scope_keeps_carried_findings_in_attribution():
     state = empty_state()
     out_of_scope = _issue("unused", "a.py", "n0")
     merge_mod.merge_scan(
@@ -300,15 +300,16 @@ def test_narrowed_scan_scope_is_reported_as_scope_not_work():
 
     payload = state["scan_history"][-1]["score_attribution"]
 
+    # The narrowed re-scan refreshed only ``sub/``, but the headline (and its
+    # attribution) score the full known-open inventory: the carried ``a.py``
+    # finding neither resolves nor leaves the scored population, so the
+    # failing count is unchanged instead of dropping by one as scope washing.
     assert payload["score_after"] == state["objective_score"]
+    assert payload["score_before"] == payload["score_after"]
+    assert payload["net_delta"] == 0.0
     assert payload["resolved_findings"] == 0
-    assert payload["failing_delta_by_detector"]["unused"] == {
-        "before": 2,
-        "after": 1,
-        "delta": -1,
-    }
-    assert payload["top_movers"][0]["kind"] == "scope"
-    assert "left the scored population" in payload["top_movers"][0]["reason"]
+    assert payload["failing_delta_by_detector"].get("unused", {"delta": 0})["delta"] == 0
+    assert all(mover["kind"] != "scope" for mover in payload["top_movers"])
     assert state["work_items"][out_of_scope["id"]]["status"] == "open"
 
 

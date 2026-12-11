@@ -45,7 +45,6 @@ from amussis.engine._state.schema import (
     utc_now,
     validate_state_invariants,
 )
-from amussis.engine._state.scope import path_scoped_issues, scan_path_of
 
 
 def _latest_trusted_assessment_import_timestamp(state: StateModel) -> str:
@@ -211,10 +210,12 @@ def merge_scan(
     resolved_options = options or MergeScanOptions()
 
     previous_last_scan = str(state.get("last_scan", "") or "")
+    # Attribution explains the headline delta, and the headline scores the
+    # full known-open inventory -- so both snapshots read the full inventory,
+    # not each scan's scope. Scoped snapshots would attribute a narrowed
+    # re-scan's scope change as if carried debt had been fixed.
     previous_items = (
-        scoring_item_snapshot(
-            path_scoped_issues(state["work_items"], scan_path_of(state))
-        )
+        scoring_item_snapshot(state["work_items"])
         if resolved_options.record_scan
         else {}
     )
@@ -238,12 +239,15 @@ def merge_scan(
             include_slow=resolved_options.include_slow,
             scan_path=resolved_options.scan_path,
         )
+    _new_scope = resolved_options.scan_path
     _merge_scan_inputs(
         state,
         lang=resolved_options.lang,
         potentials=resolved_options.potentials,
         merge_potentials=resolved_options.merge_potentials,
         codebase_metrics=resolved_options.codebase_metrics,
+        partial_scan=isinstance(_new_scope, str)
+        and _new_scope not in ("", "."),
     )
 
     existing = state["work_items"]
@@ -347,11 +351,7 @@ def merge_scan(
         score_attribution = (
             compute_score_attribution(
                 previous_items,
-                scoring_item_snapshot(
-                    path_scoped_issues(
-                        state["work_items"], resolved_options.scan_path
-                    )
-                ),
+                scoring_item_snapshot(state["work_items"]),
                 previous_potentials,
                 _snapshot_potentials(state),
                 mode="lenient",

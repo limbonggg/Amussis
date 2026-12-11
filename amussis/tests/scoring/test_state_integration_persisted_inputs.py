@@ -88,8 +88,14 @@ def test_recompute_stats_tolerates_a_non_string_scan_path(scan_path):
     assert "Code quality" in state["dimension_scores"]
 
 
-def test_recompute_stats_scope_filter_still_applies_a_real_string():
-    """The coercion must not disable the scope filter for a readable string."""
+def test_recompute_stats_counts_full_inventory_regardless_of_scan_path():
+    """A real string scope must not filter the headline population.
+
+    The headline scores the full known-open inventory -- in-scope refreshed
+    plus out-of-scope carried. Filtering to the persisted scope let a
+    narrowed re-scan raise the score by washing carried findings out of the
+    division, so ``scan_path`` no longer scopes recompute at all.
+    """
     state = {
         "work_items": {
             "in_scope": {**_OPEN_ISSUE["unused_1"], "id": "in_scope", "file": "src/a.py"},
@@ -103,7 +109,7 @@ def test_recompute_stats_scope_filter_still_applies_a_real_string():
 
     recompute_stats(state, scan_path=state["scan_path"])
 
-    assert state["stats"]["total"] == 1
+    assert state["stats"]["total"] == 2
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])

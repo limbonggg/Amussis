@@ -73,6 +73,31 @@ def capability_report(cfg: LangRun) -> tuple[list[str], list[str]] | None:
     return _capability_report(cfg)
 
 
+def treesitter_extras_coverage_records(
+    cfg: LangRun,
+) -> list[DetectorCoverageStatus]:
+    """Reduced-coverage records for tree-sitter losses, via the facade.
+
+    Same publish-first discipline as :func:`capability_report`: the spec
+    registry must be populated before the declared surface is read, or a
+    degraded host reports nothing missing.
+    """
+    from amussis.languages._framework.generic_support.capabilities import (
+        treesitter_extras_coverage_records as _treesitter_extras_coverage_records,
+    )
+
+    try:
+        from amussis.languages._framework.treesitter import (
+            _ensure_phases_published,
+        )
+
+        _ensure_phases_published()
+    except ImportError:  # pragma: no cover - tree-sitter layer unavailable
+        pass
+
+    return _treesitter_extras_coverage_records(cfg)
+
+
 def enable_parse_cache(*, root: Path | str | None = None) -> None:
     """Enable the scan-scoped parse cache, optionally binding the scanned tree."""
     from amussis.languages._framework.treesitter import enable_parse_cache as _enable_parse_cache
@@ -206,4 +231,5 @@ __all__ = [
     "reset_script_import_caches",
     "registry_state",
     "shared_phase_labels",
+    "treesitter_extras_coverage_records",
 ]

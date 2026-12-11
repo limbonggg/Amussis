@@ -187,6 +187,21 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Score honesty: degraded tree-sitter coverage is now recorded, and
+  narrowed rescans can no longer inflate the headline. When the
+  `amussis[treesitter]` extras are absent, the AST-smells,
+  responsibility-cohesion and unused-imports detectors (and, in degraded
+  form, tree-sitter complexity signals and function extraction) now
+  persist `reduced` scan coverage with distinct
+  `treesitter_extras_unavailable`/`treesitter_extras_regex_fallback`
+  reasons and install remediation, instead of reporting full/1.0 for
+  detectors that never ran. Headline strict/overall scores are computed
+  over the full known-open inventory — carried out-of-scope findings
+  stay counted until explicitly excluded — so rescanning a subdirectory
+  no longer raises the score by washing debt out of the calculation;
+  denominators from a narrowed scan are preserved until a full-scope
+  rescan, and a scope narrowing prints a loud disclosure with the
+  carried count in the scan output itself.
 - Scan cost governance: whole-workspace rustdoc now runs as one
   consolidated `cargo doc --workspace` invocation with per-package failure
   attribution preserved (measured -29% cold / -92% warm at 12-crate scale,

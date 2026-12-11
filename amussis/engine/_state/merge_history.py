@@ -48,11 +48,29 @@ def _merge_scan_inputs(
     potentials: dict[str, int] | None,
     merge_potentials: bool,
     codebase_metrics: dict | None,
+    partial_scan: bool = False,
 ) -> None:
     if potentials is not None and lang:
         all_potentials = state.setdefault("potentials", {})
-        if merge_potentials and isinstance(all_potentials.get(lang), dict):
-            merged = dict(all_potentials[lang])
+        previous = all_potentials.get(lang)
+        if partial_scan and isinstance(previous, dict):
+            # A partial scan refreshed only its scope, but the headline now
+            # scores the full known-open inventory (carried findings still
+            # count). Replacing the denominators with this scope's counts
+            # would divide full-inventory debt by sub-scope checks and clamp
+            # every carried detector to 0% -- the mirror image of the
+            # scope-washing inflation this prevents. Keep the widest known
+            # denominator per detector until a full-scope scan re-measures
+            # it; detectors the partial scan did not report keep theirs.
+            preserved: dict[str, int] = {}
+            for detector in set(previous) | set(potentials):
+                preserved[detector] = max(
+                    coerce_non_negative_int(previous.get(detector), default=0),
+                    coerce_non_negative_int(potentials.get(detector), default=0),
+                )
+            all_potentials[lang] = preserved
+        elif merge_potentials and isinstance(previous, dict):
+            merged = dict(previous)
             merged.update(potentials)
             all_potentials[lang] = merged
         else:
