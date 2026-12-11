@@ -25,6 +25,7 @@ from amussis.engine.contracts.zones import should_skip_issue
 
 _SCAN_CORROBORATED_KIND = "scan_corroborated"
 _SCAN_OUT_OF_SCOPE_KIND = "scan_out_of_scope"
+_SCAN_ABSENT_KIND = "scan_absent"
 _ATTESTED_STATUSES = (Status.FIXED, Status.FALSE_POSITIVE)
 _LEGACY_OUT_OF_SCOPE_TEXT = "Still absent in current scan scope"
 
@@ -270,6 +271,7 @@ def apply_semantic_corrections(
 _RESOLUTION_KIND_BY_NOTE = (
     ("source file no longer exists", "file_deleted"),
     ("zone policy now skips", "zone_policy"),
+    ("absent from latest detector output", _SCAN_ABSENT_KIND),
 )
 
 
@@ -574,7 +576,7 @@ def verify_disappeared(
             if detector and confirmed_detectors is not None and detector in confirmed_detectors:
                 previous["status"] = Status.AUTO_RESOLVED
                 previous["resolved_at"] = now
-                previous["resolution_kind"] = None
+                previous["resolution_kind"] = _SCAN_ABSENT_KIND
                 previous["note"] = "Auto-resolved: absent from latest detector output"
                 resolved_detectors.add(detector)
                 resolved += 1

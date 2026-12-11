@@ -170,7 +170,7 @@ def test_suspect_record_on_excluded_file_is_never_touched():
     assert existing == before
 
 
-def test_in_scope_absence_stays_an_inference():
+def test_in_scope_absence_from_confirmed_detector_is_scan_absent_evidence():
     existing = {"i1": _make_raw_issue("i1", detector="smells", file="src/app.py")}
 
     resolved, _, _, _ = _verify_scope_change(existing)
@@ -178,9 +178,9 @@ def test_in_scope_absence_stays_an_inference():
     assert resolved == 1
     rec = existing["i1"]
     assert rec["status"] == "auto_resolved"
-    assert rec["resolution_kind"] is None
-    assert is_failure(rec, "strict")
-    assert is_failure(rec, "verified_strict")
+    assert rec["resolution_kind"] == "scan_absent"
+    assert not is_failure(rec, "strict")
+    assert not is_failure(rec, "verified_strict")
 
 
 def test_attested_excluded_records_stop_being_charged_against_the_shrunk_denominator():

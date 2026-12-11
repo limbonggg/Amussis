@@ -228,7 +228,16 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
                 result=result,
             )
         if not result.entries:
-            return [], {}
+            # A completed run — clean or with findings — keeps the detector's
+            # denominator. Only a failed run publishes no potential. Rustdoc's
+            # no-library-packages skip also publishes none here; the merge may
+            # still retire stale items from its previous-inventory evidence,
+            # which is sound because a bin-only scope cannot emit rustdoc
+            # findings at all.
+            meta = result.meta if isinstance(result.meta, dict) else {}
+            if result.status == "error" or meta.get("skipped"):
+                return [], {}
+            return [], {detector: 0}
         issues = [
             make_issue(
                 detector,

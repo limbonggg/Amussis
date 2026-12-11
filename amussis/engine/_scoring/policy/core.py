@@ -184,7 +184,7 @@ ATTESTED_RESOLUTION_STATUSES = frozenset({Status.FIXED, Status.FALSE_POSITIVE})
 
 SCAN_OUT_OF_SCOPE_RESOLUTION_KINDS = frozenset({"scan_out_of_scope"})
 
-VERIFIED_RESOLUTION_KINDS = frozenset({"file_deleted", "zone_policy", "excluded"})
+VERIFIED_RESOLUTION_KINDS = frozenset({"file_deleted", "zone_policy", "excluded", "scan_absent"})
 
 
 def is_failure(issue: Mapping[str, Any], mode: ScoreMode) -> bool:
@@ -195,8 +195,9 @@ def is_failure(issue: Mapping[str, Any], mode: ScoreMode) -> bool:
     carries. Two exemptions are evidence-based:
 
     * ``auto_resolved`` passes only for a `resolution_kind` the merge
-      established directly (file gone, zone policy, attested exclusion); a
-      finding that merely stopped appearing is charged.
+      established directly (file gone, zone policy, attested exclusion, or a
+      confirmed detector ran over the file and no longer reports the
+      finding); an unconfirmed disappearance is charged.
     * ``fixed``/``false_positive`` pass `verified_strict` only when
       ``resolution_attestation.scan_verified`` says a scan that covered the
       file confirmed the disposition. Unverified manual resolutions are what
