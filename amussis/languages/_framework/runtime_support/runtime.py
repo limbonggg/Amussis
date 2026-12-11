@@ -110,6 +110,8 @@ _FORWARDED_CONFIG_ATTRS = frozenset(
         "test_file_extensions",
         "review_module_patterns_fn",
         "review_api_surface_fn",
+        "review_abstraction_signals_fn",
+        "review_sibling_imports_fn",
         "review_guidance",
         "holistic_review_dimensions",
         "migration_pattern_pairs",

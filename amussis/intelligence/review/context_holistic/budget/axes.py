@@ -123,6 +123,7 @@ def _build_type_discipline_context(
     dict_any_annotations: list[dict] | None = None,
     enum_bypass_patterns: list[dict] | None = None,
     type_strategy_census: dict[str, list[dict]] | None = None,
+    type_shape_clusters: list[dict] | None = None,
 ) -> dict[str, object]:
     context: dict[str, object] = {}
     if typed_dict_violations:
@@ -136,6 +137,8 @@ def _build_type_discipline_context(
             strategy: len(items)
             for strategy, items in type_strategy_census.items()
         }
+    if type_shape_clusters:
+        context["type_shape_clusters"] = type_shape_clusters
     return context
 
 
@@ -157,6 +160,7 @@ def _assemble_context(
     dict_any_annotations: list | None = None,
     enum_bypass_patterns: list | None = None,
     type_strategy_census: dict | None = None,
+    type_shape_clusters: list[dict] | None = None,
 ) -> dict:
     """Build the final context dict from collected data and sub-axis scores."""
     util_list = sorted(util_files, key=lambda item: -item["loc"])[:20]
@@ -174,6 +178,7 @@ def _assemble_context(
             "typed_dict_violation_count": total_typed_dict_violations,
             "dict_any_annotation_count": len(dict_any_annotations or []),
             "enum_bypass_count": len(enum_bypass_patterns or []),
+            "type_shape_cluster_count": len(type_shape_clusters or []),
         },
         "sub_axes": sub_axes,
     }
@@ -205,6 +210,7 @@ def _assemble_context(
             dict_any_annotations=dict_any_annotations,
             enum_bypass_patterns=enum_bypass_patterns,
             type_strategy_census=type_strategy_census,
+            type_shape_clusters=type_shape_clusters,
         )
     )
 

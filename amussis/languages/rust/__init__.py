@@ -78,6 +78,8 @@ class RustConfig(LangConfig):
             REVIEW_GUIDANCE,
             api_surface,
             module_patterns,
+            review_abstraction_signals,
+            review_sibling_imports,
         )
 
         tree_sitter_phases = [
@@ -143,6 +145,8 @@ class RustConfig(LangConfig):
             test_file_extensions=[".rs"],
             review_module_patterns_fn=module_patterns,
             review_api_surface_fn=api_surface,
+            review_abstraction_signals_fn=review_abstraction_signals,
+            review_sibling_imports_fn=review_sibling_imports,
             review_guidance=REVIEW_GUIDANCE,
             holistic_review_dimensions=HOLISTIC_REVIEW_DIMENSIONS,
             migration_pattern_pairs=MIGRATION_PATTERN_PAIRS,

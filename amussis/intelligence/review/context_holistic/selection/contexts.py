@@ -100,7 +100,20 @@ def naming_conventions_context(file_contents: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def sibling_behavior_context(file_contents: dict[str, str]) -> dict[str, Any]:
+def sibling_behavior_context(file_contents: dict[str, str], hook=None) -> dict[str, Any]:
+    """Sibling import-pattern outliers per directory.
+
+    *hook*, when provided, maps file paths to imported names contributed by
+    the language (e.g. Rust ``crate::``/``super::`` uses); its names union
+    with the generic python-shaped extraction per file.
+    """
+    hook_imports: dict[str, set[str]] = {}
+    if callable(hook):
+        computed = hook(file_contents)
+        if isinstance(computed, dict):
+            for path, names in computed.items():
+                if isinstance(names, (list, tuple, set, frozenset)):
+                    hook_imports[str(path)] = {str(name) for name in names}
     boilerplate_names = frozenset({"__init__.py", "conftest.py", "setup.py", "__main__.py"})
     dir_imports: dict[str, dict[str, set[str]]] = {}
     for filepath, content in file_contents.items():
@@ -112,6 +125,10 @@ def sibling_behavior_context(file_contents: dict[str, str]) -> dict[str, Any]:
             continue
         dir_name = f"{canonical.parent.as_posix()}/"
         dir_imports.setdefault(dir_name, {})[file_rel] = _extract_imported_names(content)
+        if hook_imports:
+            dir_imports[dir_name][file_rel] |= hook_imports.get(
+                filepath, set()
+            ) | hook_imports.get(file_rel, set())
 
     sibling_behavior: dict[str, Any] = {}
     for dir_name, file_names_map in dir_imports.items():

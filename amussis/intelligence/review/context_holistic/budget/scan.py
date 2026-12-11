@@ -82,6 +82,7 @@ class _AbstractionsCollector:
     delegation_classes: list[dict] = dataclasses.field(default_factory=list)
     facade_modules: list[dict] = dataclasses.field(default_factory=list)
     typed_dict_defs: dict[str, set[str]] = dataclasses.field(default_factory=dict)
+    type_shape_clusters: list[dict] = dataclasses.field(default_factory=list)
     parsed_trees: dict[str, ast.Module] = dataclasses.field(default_factory=dict)
     total_function_signatures: int = 0
     total_wrappers: int = 0
@@ -236,12 +237,68 @@ def _sort_and_trim(col: _AbstractionsCollector, derived: dict) -> None:
     col.facade_modules = col.facade_modules[:20]
 
 
-def _abstractions_context(file_contents: dict[str, str]) -> dict:
+def _merge_hook_signals(col: _AbstractionsCollector, signals: dict) -> None:
+    """Merge additive language-hook signals into the scan collector.
+
+    Entries are validated against exactly the keys the derive/sort/sub-axis
+    stages dereference; anything else is ignored, keeping the generic
+    collectors authoritative for languages without a hook.
+    """
+    for entry in signals.get("wrappers_by_file") or []:
+        if not isinstance(entry, dict):
+            continue
+        count = entry.get("count")
+        if (
+            not isinstance(entry.get("file"), str)
+            or not isinstance(count, int)
+            or isinstance(count, bool)
+        ):
+            continue
+        col.wrappers_by_file.append(entry)
+        col.total_wrappers += count
+    fn_total = signals.get("function_signatures")
+    if isinstance(fn_total, int) and not isinstance(fn_total, bool) and fn_total > 0:
+        col.total_function_signatures += fn_total
+    for entry in signals.get("delegation_classes") or []:
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("file"), str)
+            and isinstance(entry.get("delegation_ratio"), (int, float))
+        ):
+            col.delegation_classes.append(entry)
+    for entry in signals.get("facade_modules") or []:
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("file"), str)
+            and isinstance(entry.get("re_export_ratio"), (int, float))
+        ):
+            col.facade_modules.append(entry)
+    for entry in signals.get("trait_declarations") or []:
+        if isinstance(entry, dict):
+            name, file = entry.get("name"), entry.get("file")
+            if isinstance(name, str) and isinstance(file, str) and name and file:
+                col.interface_declarations[name].add(file)
+    for entry in signals.get("trait_implementations") or []:
+        if isinstance(entry, dict):
+            name, file = entry.get("name"), entry.get("file")
+            if isinstance(name, str) and isinstance(file, str) and name and file:
+                col.implementations[name].add(file)
+    shapes = signals.get("type_shapes")
+    if isinstance(shapes, list):
+        col.type_shape_clusters = [entry for entry in shapes if isinstance(entry, dict)]
+
+
+def _abstractions_context(file_contents: dict[str, str], hook=None) -> dict:
     """Produce abstraction-economy context from codebase file contents."""
     col = _AbstractionsCollector()
 
     for filepath, content in file_contents.items():
         _scan_file(col, filepath, content)
+
+    if callable(hook):
+        signals = hook(file_contents)
+        if isinstance(signals, dict):
+            _merge_hook_signals(col, signals)
 
     derived = _derive_post_scan_results(col)
     _sort_and_trim(col, derived)
@@ -278,6 +335,7 @@ def _abstractions_context(file_contents: dict[str, str]) -> dict:
         dict_any_annotations=derived["dict_any_annotations"],
         enum_bypass_patterns=derived["enum_bypass_patterns"],
         type_strategy_census=derived["type_strategy_census"],
+        type_shape_clusters=col.type_shape_clusters,
     )
 
 

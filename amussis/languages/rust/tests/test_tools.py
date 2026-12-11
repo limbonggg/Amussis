@@ -981,6 +981,10 @@ def test_parse_clippy_messages_dedups_cargo_metadata_onto_owning_manifest(tmp_pa
     assert all(
         entry["detail"]["kind"] == "cargo_common_metadata" for entry in entries
     )
+    assert all(
+        entry["detail"].get("code") == "clippy::cargo_common_metadata"
+        for entry in entries
+    )
     assert "categories" in entries[0]["message"]
     assert "description" in entries[1]["message"]
     # Distinct facts on the same manifest:line must not collapse onto
