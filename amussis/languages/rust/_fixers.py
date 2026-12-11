@@ -16,6 +16,14 @@ from amussis.languages.rust.detectors.cargo_policy import (
     detect_doctest_hygiene,
     detect_feature_hygiene,
     ensure_readme_doctest_harness,
+    manifest_ownership_skip_reason,
+    undeclared_features,
+)
+from amussis.languages.rust.support import read_text_or_none
+
+_README_DOCTEST_WARNING = (
+    "Run `cargo test --doc` to verify the README examples compile; "
+    "broken examples will fail the doctest run"
 )
 
 
@@ -67,29 +75,62 @@ def fix_missing_features(
 ) -> FixResult:
     """Add missing `[features]` declarations to Cargo.toml."""
     grouped: dict[str, set[str]] = {}
+    sources: dict[str, set[str]] = {}
     for entry in entries:
         detail = coerce_mapping(entry.get("detail"))
         manifest = detail.get("manifest", entry["file"])
         feature = detail.get("feature")
         if feature:
             grouped.setdefault(manifest, set()).add(feature)
+            source_file = detail.get("source_file")
+            if source_file:
+                sources.setdefault(manifest, set()).add(str(source_file))
 
     results: list[dict] = []
+    skip_reasons: dict[str, int] = {}
     for manifest, features in grouped.items():
         absolute = Path(resolve_path(manifest))
-        updated = add_missing_features_to_manifest(manifest, sorted(features))
+        refusal: str | None = None
+        for source_file in sorted(sources.get(manifest, set())):
+            refusal = manifest_ownership_skip_reason(manifest, source_file)
+            if refusal is not None:
+                break
+        if refusal is None and manifest not in sources:
+            refusal = manifest_ownership_skip_reason(manifest)
+        if refusal is not None:
+            skip_reasons[refusal] = skip_reasons.get(refusal, 0) + len(features)
+            continue
+        added = undeclared_features(manifest, features)
+        if added is None:
+            skip_reasons["manifest_unmutable"] = skip_reasons.get(
+                "manifest_unmutable", 0
+            ) + len(features)
+            continue
+        updated = add_missing_features_to_manifest(manifest, sorted(added))
+        if updated is None:
+            skip_reasons["manifest_unmutable"] = skip_reasons.get(
+                "manifest_unmutable", 0
+            ) + len(features)
+            continue
+        current = read_text_or_none(absolute)
+        if updated == current:
+            # Nothing needed adding (stale entries): claim nothing.
+            continue
         if not dry_run:
             safe_write_text(absolute, updated)
         results.append(
             {
                 "file": rel(absolute),
                 "removed": [
-                    entry["name"] for entry in entries if coerce_mapping(entry.get("detail")).get("manifest") == manifest
+                    entry["name"]
+                    for entry in entries
+                    if coerce_mapping(entry.get("detail")).get("manifest") == manifest
+                    and coerce_mapping(entry.get("detail")).get("feature") in added
                 ],
-                "lines_removed": len(features),
+                "lines_removed": len(added),
             }
         )
-    return FixResult(entries=results)
+    return FixResult(entries=results, skip_reasons=skip_reasons)
 
 
 def fix_readme_doctests(
@@ -119,6 +160,7 @@ def fix_readme_doctests(
                     if candidate["file"] == filepath
                 ],
                 "lines_removed": 3,
+                "warning": _README_DOCTEST_WARNING,
             }
         )
     return FixResult(entries=results)

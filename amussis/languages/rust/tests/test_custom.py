@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
@@ -19,6 +20,7 @@ from amussis.languages.rust.detectors.api import (
     detect_thread_safety_contracts,
 )
 from amussis.languages.rust.detectors.cargo_policy import (
+    add_missing_features_to_manifest,
     detect_doctest_hygiene,
     detect_feature_hygiene,
 )
@@ -224,6 +226,520 @@ def test_detect_doctest_hygiene_treats_plain_doc_fences_as_rust_examples(tmp_pat
         entries, _ = detect_doctest_hygiene(tmp_path)
 
     assert entries == []
+
+
+def test_crate_import_fix_preserves_sibling_segments_with_crate_name(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "mod mixed;\n"
+        "use demo_app::support::Thing;\n"
+        "use other::demo_app::Other;\n"
+        "use other::{demo_app::Grouped};\n"
+        "use crate::mixed::inner::demo_app::Y;\n"
+        "use demo_app::{support::Thing as A};\n"
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_import_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == [
+            "crate_import::2",
+            "crate_import::6",
+        ]
+        result = fix_crate_imports(entries, dry_run=False)
+
+    assert result.entries[0]["lines_removed"] == 2
+    assert source.read_text() == (
+        "mod mixed;\n"
+        "use crate::support::Thing;\n"
+        "use other::demo_app::Other;\n"
+        "use other::{demo_app::Grouped};\n"
+        "use crate::mixed::inner::demo_app::Y;\n"
+        "use crate::{support::Thing as A};\n"
+        "pub fn run() {}\n"
+    )
+
+
+def test_crate_import_fix_preserves_use_lines_inside_raw_strings(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "use demo_app::support::Thing;\n"
+        "pub const S: &str = r#\"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\"#;\n"
+        "pub const T: &str = \"prefix\n"
+        "use demo_app::support::Other;\n"
+        "suffix\";\n"
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_import_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["crate_import::1"]
+        result = fix_crate_imports(entries, dry_run=False)
+
+    assert result.entries[0]["lines_removed"] == 1
+    assert source.read_text() == (
+        "use crate::support::Thing;\n"
+        "pub const S: &str = r#\"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\"#;\n"
+        "pub const T: &str = \"prefix\n"
+        "use demo_app::support::Other;\n"
+        "suffix\";\n"
+        "pub fn run() {}\n"
+    )
+
+
+def test_crate_import_fix_preserves_use_lines_inside_comments(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "/*\n"
+        "use demo_app::support::Thing;\n"
+        "*/\n"
+        "// use demo_app::support::Other;\n"
+        "use demo_app::support::Real;\n"
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_import_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["crate_import::5"]
+        result = fix_crate_imports(entries, dry_run=False)
+
+    assert source.read_text() == (
+        "/*\n"
+        "use demo_app::support::Thing;\n"
+        "*/\n"
+        "// use demo_app::support::Other;\n"
+        "use crate::support::Real;\n"
+        "pub fn run() {}\n"
+    )
+
+
+def test_crate_import_fix_ignores_quote_char_literals_before_strings(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "pub const Q: char = '\"';\n"
+        "pub const S: &str = \"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\";\n"
+        "use demo_app::support::Real;\n"
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_import_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["crate_import::5"]
+        fix_crate_imports(entries, dry_run=False)
+
+    assert source.read_text() == (
+        "pub const Q: char = '\"';\n"
+        "pub const S: &str = \"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\";\n"
+        "use crate::support::Real;\n"
+        "pub fn run() {}\n"
+    )
+
+
+def test_crate_import_fix_ignores_byte_and_escaped_quote_char_literals(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "pub const B: u8 = b'\"';\n"
+        "pub const E: char = '\\'';\n"
+        "pub const S: &str = \"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\";\n"
+        "use demo_app::support::Real;\n"
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_import_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["crate_import::6"]
+        fix_crate_imports(entries, dry_run=False)
+
+    assert source.read_text() == (
+        "pub const B: u8 = b'\"';\n"
+        "pub const E: char = '\\'';\n"
+        "pub const S: &str = \"prefix\n"
+        "use demo_app::support::Thing;\n"
+        "suffix\";\n"
+        "use crate::support::Real;\n"
+        "pub fn run() {}\n"
+    )
+
+
+def test_crate_import_and_feature_fix_zero_entries_mutate_nothing(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    source = _write(
+        tmp_path,
+        "src/lib.rs",
+        "pub fn run() {}\n",
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        assert fix_crate_imports([], dry_run=False).entries == []
+        assert fix_missing_features([], dry_run=False).entries == []
+        assert fix_readme_doctests([], dry_run=False).entries == []
+
+    assert source.read_text() == "pub fn run() {}\n"
+
+
+def test_feature_fix_inserts_into_commented_features_heading(tmp_path):
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[features] # experimental stuff\n"
+        "default = []\n",
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+
+    text = manifest.read_text()
+    assert text.count("[features]") == 1
+    assert set(tomllib.loads(text)["features"]) == {"default", "experimental"}
+
+
+def test_feature_fix_inserts_into_spaced_features_heading(tmp_path):
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[ features ]\n"
+        "default = []\n\n"
+        "[dependencies] # deps\n",
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+        # Idempotent through the fixer API: a stale entry list must not
+        # declare the same feature twice.
+        second = fix_missing_features(entries, dry_run=False)
+
+    text = manifest.read_text()
+    assert text.count("experimental = []") == 1
+    assert set(tomllib.loads(text)["features"]) == {"default", "experimental"}
+    assert second.entries == []
+
+def test_feature_fix_ignores_features_heading_inside_multiline_string(tmp_path):
+    # A quoted "[features]" line inside a multiline string is not a table:
+    # the parse says the table is absent, so the fixer must append a real
+    # [features] block instead of trusting the textual heading.
+    description = "\nExample manifest:\n\n[features]\nexperimental = []\n"
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n'
+        'description = """' + description + '"""\n',
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+
+    data = tomllib.loads(manifest.read_text())
+    assert data["features"] == {"experimental": []}
+    # TOML trims the newline right after the opening delimiter.
+    assert data["package"]["description"] == description[1:]
+
+
+def test_feature_fix_uses_real_features_heading_after_multiline_string(tmp_path):
+    # The parse says [features] exists (after the quoted snippet); the
+    # insertion must land in that real section, not after the quoted line.
+    description = "\nExample manifest:\n\n[features]\nexperimental = []\n"
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n'
+        'description = """' + description + '"""\n'
+        "\n[features]\ndefault = []\n",
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+
+    data = tomllib.loads(manifest.read_text())
+    assert data["features"] == {"default": [], "experimental": []}
+    assert data["package"]["description"] == description[1:]
+
+
+def test_feature_fix_reports_only_actually_added_features(tmp_path):
+    # Stale entry list: "default" is already declared, so only
+    # "experimental" is added and the result must say exactly that.
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[features]\n"
+        "default = []\n",
+    )
+    fabricated = [
+        {
+            "file": "Cargo.toml",
+            "name": "default",
+            "detail": {"manifest": "Cargo.toml", "feature": "default"},
+        },
+        {
+            "file": "Cargo.toml",
+            "name": "experimental",
+            "detail": {"manifest": "Cargo.toml", "feature": "experimental"},
+        },
+    ]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries[0]["lines_removed"] == 1
+    assert result.entries[0]["removed"] == ["experimental"]
+    text = manifest.read_text()
+    assert text.count("default = []") == 1
+    assert tomllib.loads(text)["features"] == {
+        "default": [],
+        "experimental": [],
+    }
+
+
+def test_feature_fix_reports_nothing_when_all_features_already_declared(tmp_path):
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[features]\n"
+        "default = []\n",
+    )
+    before = manifest.read_text()
+    fabricated = [
+        {
+            "file": "Cargo.toml",
+            "name": "default",
+            "detail": {"manifest": "Cargo.toml", "feature": "default"},
+        }
+    ]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries == []
+    assert manifest.read_text() == before
+
+
+def test_feature_detector_and_fix_skip_unparseable_manifest(tmp_path):
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "unterminated\n',
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+    before = manifest.read_text()
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert entries == []
+        fabricated = [
+            {
+                "file": "Cargo.toml",
+                "name": "experimental",
+                "detail": {"manifest": "Cargo.toml", "feature": "experimental"},
+            }
+        ]
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries == []
+    assert result.skip_reasons.get("manifest_unparseable", 0) == 1
+    assert manifest.read_text() == before
+
+
+def test_feature_detector_and_fix_skip_virtual_workspace_root(tmp_path):
+    root = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/foo"]\n',
+    )
+    _write(
+        tmp_path,
+        "crates/foo/Cargo.toml",
+        '[package]\nname = "foo"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    _write(
+        tmp_path,
+        "probes/orphan.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+    before = root.read_text()
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert entries == []
+        fabricated = [
+            {
+                "file": "Cargo.toml",
+                "name": "experimental",
+                "detail": {
+                    "manifest": "Cargo.toml",
+                    "feature": "experimental",
+                    "source_file": "probes/orphan.rs",
+                },
+            }
+        ]
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries == []
+    assert result.skip_reasons.get("manifest_not_package", 0) == 1
+    assert root.read_text() == before
+
+
+def test_feature_detector_and_fix_skip_when_no_manifest_owns_file(tmp_path):
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert entries == []
+        fabricated = [
+            {
+                "file": "Cargo.toml",
+                "name": "experimental",
+                "detail": {
+                    "manifest": "Cargo.toml",
+                    "feature": "experimental",
+                    "source_file": "src/lib.rs",
+                },
+            }
+        ]
+        result = fix_missing_features(fabricated, dry_run=False)
+        direct = add_missing_features_to_manifest(
+            str(tmp_path / "Cargo.toml"), ["experimental"]
+        )
+
+    assert result.entries == []
+    assert result.skip_reasons.get("manifest_missing", 0) == 1
+    assert direct is None
+    assert not (tmp_path / "Cargo.toml").exists()
+
+
+def test_feature_fix_skips_manifest_that_does_not_own_source_file(tmp_path):
+    outer = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "outer"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    _write(
+        tmp_path,
+        "crates/inner/Cargo.toml",
+        '[package]\nname = "inner"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    _write(
+        tmp_path,
+        "crates/inner/src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+    before = outer.read_text()
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        fabricated = [
+            {
+                "file": "Cargo.toml",
+                "name": "experimental",
+                "detail": {
+                    "manifest": "Cargo.toml",
+                    "feature": "experimental",
+                    "source_file": "crates/inner/src/lib.rs",
+                },
+            }
+        ]
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries == []
+    assert result.skip_reasons.get("manifest_not_owner", 0) == 1
+    assert outer.read_text() == before
+
+
+def test_readme_doctest_fix_emits_verification_warning(tmp_path):
+    _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n',
+    )
+    _write(tmp_path, "src/lib.rs", "//! Demo crate.\npub fn run() {}\n")
+    _write(tmp_path, "README.md", "```rust\nuse demo_app::run;\n```\n")
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_doctest_hygiene(tmp_path)
+        result = fix_readme_doctests(entries, dry_run=False)
+
+    assert "cargo test --doc" in result.entries[0]["warning"]
 
 
 def test_detect_public_api_convention_flags_getter_and_into_borrow(tmp_path):

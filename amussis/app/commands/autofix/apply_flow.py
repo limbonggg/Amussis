@@ -68,6 +68,9 @@ def _print_fix_summary(
             symbols = result.get("summary", "fixed")
         extra = f"  ({result['lines_removed']} lines)" if result.get("lines_removed") else ""
         print(f"  {rel(result['file'])}{extra}  →  {symbols}")
+        warning = result.get("warning")
+        if warning:
+            print(colorize(f"    warning: {warning}", "yellow"))
     if len(results) > 30:
         print(f"  ... and {len(results) - 30} more")
 

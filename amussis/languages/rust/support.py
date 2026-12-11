@@ -37,6 +37,7 @@ from amussis.languages.rust.support_text import (
     iter_mod_targets,
     iter_pub_use_specs,
     iter_use_specs,
+    mask_rust_string_literals_preserve_lines,
     normalize_rust_body,
     strip_rust_comments,
 )
@@ -64,6 +65,7 @@ __all__ = [
     "match_production_candidate",
     "normalize_crate_name",
     "normalize_rust_body",
+    "mask_rust_string_literals_preserve_lines",
     "read_text_or_none",
     "read_library_crate_name",
     "read_package_name",
