@@ -14,6 +14,11 @@ from amussis.languages.rust.support_manifest import (
     normalize_crate_name,
 )
 from amussis.languages.rust.support_modules import build_workspace_package_index
+from amussis.languages.rust.support_manifest import (
+    find_workspace_root,
+    normalize_crate_name,
+)
+from amussis.languages.rust.support_modules import build_workspace_package_index
 from amussis.languages.rust.tools_cfg_parser import (
     _inline_cfg_test_module_line_ranges,
 )
@@ -84,7 +89,10 @@ def _is_test_zone_file(filename: str) -> bool:
     ``__init__`` defines them, and it loads before this submodule)."""
     global _rust_zone_rules
     if _rust_zone_rules is None:
-        from amussis.languages.rust import RUST_ZONE_RULES
+        # Leaf module, not the package: importing from
+        # ``amussis.languages.rust`` here edges back into the package
+        # __init__, which imports phases -> tools -> this module.
+        from amussis.languages.rust.support_zones import RUST_ZONE_RULES
 
         _rust_zone_rules = RUST_ZONE_RULES
     return classify_file(filename, _rust_zone_rules) is Zone.TEST

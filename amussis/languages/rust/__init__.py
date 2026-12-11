@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 
 from amussis.base.discovery.paths import get_area
-from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
+from amussis.engine.contracts.zones import Zone
 from amussis.languages._framework.base.phase_builders import (
     detector_phase_security,
     detector_phase_test_coverage,
@@ -35,15 +35,7 @@ RUST_ENTRY_PATTERNS = [
     "build.rs",
 ]
 
-RUST_ZONE_RULES = [
-    ZoneRule(Zone.PRODUCTION, ["/src/bin/"]),
-    ZoneRule(
-        Zone.TEST,
-        ["/tests/", "*_tests/*", "tests.rs", "test.rs", "_tests.rs", "test_"],
-    ),
-    ZoneRule(Zone.SCRIPT, ["/examples/", "/benches/", "/fuzz/", "build.rs"]),
-    ZoneRule(Zone.CONFIG, ["Cargo.toml", "Cargo.lock", "/.cargo/"]),
-] + COMMON_ZONE_RULES
+from amussis.languages.rust.support_zones import RUST_ZONE_RULES
 
 
 declare_treesitter(
