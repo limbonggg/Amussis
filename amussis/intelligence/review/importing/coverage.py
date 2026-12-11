@@ -52,14 +52,33 @@ _MAX_RUNNER_MODEL_CHARS = 256
 
 
 class ExpectedEvidenceExtraction(NamedTuple):
-    """Expected evidence joined from a packet, plus honest degradation warnings."""
+    """Expected evidence joined from a packet, plus honest degradation warnings.
+
+    ``identity_failed`` is set only when the payload *supplied* a packet
+    identity that is malformed/ambiguous or names no retained packet: the
+    declared binding is broken, so ``--validate-import`` refuses instead of
+    blessing the payload. Other supplied-but-unverifiable cases (matched
+    bytes unreadable as packet JSON, HMAC unverifiable or mismatching, an
+    unresolvable project root) degrade to unknown with a warning, and a
+    genuinely absent identity stays silent unknown.
+    """
 
     evidence: dict[str, tuple[list[str], int]]
     warnings: list[str]
+    identity_failed: bool = False
 
     @classmethod
-    def empty(cls, warnings: list[str] | None = None) -> "ExpectedEvidenceExtraction":
-        return cls(evidence={}, warnings=list(warnings or []))
+    def empty(
+        cls,
+        warnings: list[str] | None = None,
+        *,
+        identity_failed: bool = False,
+    ) -> "ExpectedEvidenceExtraction":
+        return cls(
+            evidence={},
+            warnings=list(warnings or []),
+            identity_failed=identity_failed,
+        )
 
 
 def _resolved_project_root(project_root: Path | str) -> Path | None:
@@ -519,13 +538,16 @@ def bind_expected_evidence_to_reviewed_packet(
     packet under ``.amussis/review_packets`` whose bytes hash to exactly that
     value. A packet a later prepare has superseded in ``query.json`` still
     joins -- correctly, because the measurement then describes the exact
-    packet the reviewer read instead of silently switching to a newer one --
-    while a never-prepared, deleted, or unreadable match degrades to an empty
-    join (``files_expected: null`` downstream). Identity that was supplied
-    but is malformed or conflicting degrades the same way *before* any join
-    is attempted, with an explicit warning; two conflicting valid values
-    never cancel each other into a silent pass. Absent identity stays silent
-    unknown: coverage is optional and its absence is not a defect.
+    packet the reviewer read instead of silently switching to a newer one.
+    Identity that was supplied but is malformed or conflicting, or that
+    names no retained packet, is a binding failure (``identity_failed``):
+    two conflicting valid values never cancel each other into a silent pass,
+    and ``--validate-import`` refuses rather than blessing the payload.
+    Other failures to join -- matched bytes that are not readable packet
+    JSON, an unresolvable project root -- degrade to an empty join
+    (``files_expected: null`` downstream) with an explicit warning. Absent
+    identity stays silent unknown: coverage is optional and its absence is
+    not a defect.
 
     When an HMAC is supplied it is *recomputed* over the matched packet
     bytes with the operator anchor key -- no mutable artifact's recorded
@@ -541,7 +563,8 @@ def bind_expected_evidence_to_reviewed_packet(
             [
                 "reviewed packet identity is malformed or ambiguous; "
                 "recording coverage expectations as unknown"
-            ]
+            ],
+            identity_failed=True,
         )
     if supplied_sha is None:
         return ExpectedEvidenceExtraction.empty()
@@ -565,7 +588,8 @@ def bind_expected_evidence_to_reviewed_packet(
             [
                 "reviewed packet identity does not match any retained prepared "
                 "packet; recording coverage expectations as unknown"
-            ]
+            ],
+            identity_failed=True,
         )
     packet = _parse_retained_packet(packet_bytes)
     if packet is None:
@@ -613,6 +637,25 @@ def _coerce_expected_evidence(
     return [], None
 
 
+def _known_expected_evidence(entry: object) -> tuple[list[str], int] | None:
+    """Return a persisted entry's known expectation, or ``None`` if unknown.
+
+    Known means a non-negative integer ``files_expected`` -- zero included:
+    a joined empty packet is knowledge, distinct from the null unknown.
+    Legacy entries may carry the count without the persisted list; the count
+    still counts as known and is preserved with an empty list.
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    total = entry.get("files_expected")
+    if not _is_non_negative_int(total):
+        return None
+    files = entry.get("expected_evidence_files")
+    if isinstance(files, list) and all(isinstance(path, str) for path in files):
+        return list(files), total
+    return [], total
+
+
 def persist_coverage_and_usage(
     state: dict[str, Any],
     coverage: Mapping[str, Mapping[str, Any]],
@@ -632,7 +675,11 @@ def persist_coverage_and_usage(
     the persisted entry stays self-contained: ``expected_evidence_files`` is a
     copy of that list and ``files_expected`` its length plus the truncated
     tail. A dimension absent from the mapping records ``[]`` with a null
-    ``files_expected`` (unknown), never a fabricated zero.
+    ``files_expected`` (unknown), never a fabricated zero -- unless the
+    dimension already has a known expectation persisted, which an unknown
+    join never downgrades: the new ``files_read`` and timestamps still land,
+    but the measured expectation survives a stray bogus-SHA or
+    identity-free re-import.
     """
     if not coverage and not usage:
         return
@@ -659,6 +706,12 @@ def persist_coverage_and_usage(
             expected_files, files_expected = _coerce_expected_evidence(
                 expected_evidence.get(dimension)
             )
+            if files_expected is None:
+                preserved = _known_expected_evidence(
+                    coverage_store.get(dimension)
+                )
+                if preserved is not None:
+                    expected_files, files_expected = preserved
             coverage_store[dimension] = {
                 "files_read": list(files_read),
                 "expected_evidence_files": expected_files,

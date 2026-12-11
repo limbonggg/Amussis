@@ -1144,3 +1144,114 @@ def test_packet_evidence_double_slash_collapses_without_following_aliases(tmp_pa
     # ``src/link.py`` spelling persists verbatim -- a packet that names the
     # symlink means the symlink, and dedupe applies per lexical identity.
     assert files == ["src/real.py", "src/link.py"]
+
+
+def test_bind_bogus_sha_is_identity_failed_but_absent_sha_is_not(tmp_path):
+    """A supplied SHA naming no retained packet is a binding failure, while a
+    genuinely absent identity stays silent honest-unknown (E2E-D2)."""
+    _write_retained_packet(tmp_path, _naming_batch_packet("src/a.py"))
+
+    bogus = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": "0" * 64}},
+        project_root=tmp_path,
+    )
+    assert bogus.evidence == {}
+    assert bogus.identity_failed is True
+    assert "does not match any retained prepared packet" in bogus.warnings[0]
+
+    absent = bind_expected_evidence_to_reviewed_packet({}, project_root=tmp_path)
+    assert absent.evidence == {}
+    assert absent.warnings == []
+    assert absent.identity_failed is False
+
+
+def test_bind_malformed_sha_is_identity_failed(tmp_path):
+    malformed = bind_expected_evidence_to_reviewed_packet(
+        {"reviewed_packet": {"packet_sha256": "not-a-sha"}},
+        project_root=tmp_path,
+    )
+    assert malformed.evidence == {}
+    assert malformed.identity_failed is True
+    assert "malformed or ambiguous" in malformed.warnings[0]
+
+
+def test_persist_unknown_expected_preserves_known_expectation():
+    """Additive-unknown must not clobber known-good (E2E-D2): an import whose
+    join failed still updates files_read/timestamps, but the previously
+    measured expectation survives."""
+    state: dict = {
+        "scan_count": 3,
+        "dimension_coverage": {
+            "naming_quality": {
+                "files_read": ["src/old.py"],
+                "expected_evidence_files": ["a.py", "b.py"],
+                "files_expected": 5,
+                "self_reported": True,
+                "imported_at": "earlier",
+                "reviewed_scan_count": 3,
+            }
+        },
+    }
+
+    persist_coverage_and_usage(
+        state,
+        {"naming_quality": {"files_read": ["src/new.py"]}},
+        {},
+        {},
+        utc_now_fn=lambda: "now",
+    )
+
+    entry = state["dimension_coverage"]["naming_quality"]
+    assert entry["files_read"] == ["src/new.py"]
+    assert entry["imported_at"] == "now"
+    assert entry["expected_evidence_files"] == ["a.py", "b.py"]
+    assert entry["files_expected"] == 5
+
+
+def test_persist_unknown_expected_preserves_legacy_known_count_without_list():
+    """Legacy entries may carry a known count with no persisted list; an
+    unknown join must not downgrade that count to null either."""
+    state: dict = {
+        "scan_count": 0,
+        "dimension_coverage": {
+            "naming_quality": {"files_read": ["old.py"], "files_expected": 3}
+        },
+    }
+
+    persist_coverage_and_usage(
+        state,
+        {"naming_quality": {"files_read": ["new.py"]}},
+        {},
+        {},
+        utc_now_fn=lambda: "now",
+    )
+
+    entry = state["dimension_coverage"]["naming_quality"]
+    assert entry["files_expected"] == 3
+    assert entry["expected_evidence_files"] == []
+
+
+def test_persist_known_zero_expected_replaces_known_expectation():
+    """A joined zero is knowledge, not unknown: it replaces a prior count."""
+    state: dict = {
+        "scan_count": 0,
+        "dimension_coverage": {
+            "naming_quality": {
+                "files_read": ["old.py"],
+                "expected_evidence_files": ["a.py"],
+                "files_expected": 1,
+            }
+        },
+    }
+
+    persist_coverage_and_usage(
+        state,
+        {"naming_quality": {"files_read": ["new.py"]}},
+        {},
+        {"naming_quality": ([], 0)},
+        utc_now_fn=lambda: "now",
+    )
+
+    entry = state["dimension_coverage"]["naming_quality"]
+    assert entry["files_expected"] == 0
+    assert entry["expected_evidence_files"] == []

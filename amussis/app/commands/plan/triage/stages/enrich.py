@@ -26,7 +26,7 @@ from ..validation.enrich_rendering import (
     _require_organize_stage_for_enrich,
 )
 from ..validation.refusals import refuse_blocked
-from amussis.app.commands.helpers.execution_log import count_log_activity_since
+from amussis.engine.plan_triage import ensure_execution_log
 from amussis.engine.plan_triage import ensure_triage_meta
 from amussis.engine.plan_triage import has_triage_in_queue
 from ..display.primitives import print_cascade_clear_feedback
@@ -75,6 +75,44 @@ _ORGANIZE_UNCONFIRMED = (
     "  Or pass --attestation to auto-confirm organize inline."
 )
 
+_STEP_ENRICH_KINDS = frozenset({"add_step", "update_step", "set_steps"})
+
+
+def _count_mutating_cluster_updates_since(plan: dict, since: str | None) -> int:
+    """Count ``cluster_update`` entries that provably mutated step content.
+
+    Post-F2 entries carry per-op records; only a changed
+    add/update/set-steps op counts, so no-op churn (re-setting identical
+    detail, metadata-only updates) cannot satisfy the anti-shallow gate.
+    Legacy entries whose detail predates the mutation marker carry no ops
+    evidence either way and still count, so in-flight plans are not stranded.
+    """
+    count = 0
+    for raw_entry in ensure_execution_log(plan):
+        if "timestamp" not in raw_entry or "action" not in raw_entry:
+            continue
+        timestamp = raw_entry["timestamp"]
+        action = raw_entry["action"]
+        if not isinstance(timestamp, str) or not isinstance(action, str):
+            continue
+        if since is not None and timestamp < since:
+            continue
+        if action != "cluster_update":
+            continue
+        detail = raw_entry.get("detail")
+        if not isinstance(detail, dict) or ("ops" not in detail and "changed" not in detail):
+            count += 1
+            continue
+        ops = detail.get("ops")
+        if detail.get("changed") is True and isinstance(ops, list) and any(
+            isinstance(op, dict)
+            and op.get("kind") in _STEP_ENRICH_KINDS
+            and op.get("changed") is True
+            for op in ops
+        ):
+            count += 1
+    return count
+
 
 @dataclass(frozen=True)
 class EnrichStageDeps:
@@ -88,8 +126,8 @@ class EnrichStageDeps:
         resolve_reusable_report
     )
     record_enrich_stage: RecordEnrichStageFn = record_enrich_stage
-    count_log_activity_since: Callable[[dict, str | None], dict[str, int]] = (
-        count_log_activity_since
+    count_mutating_cluster_updates_since: Callable[[dict, str | None], int] = (
+        _count_mutating_cluster_updates_since
     )
     colorize: ColorizeFn = colorize
     print_user_message: Callable[[str], None] = print_user_message
@@ -167,22 +205,21 @@ def _require_cluster_update_activity(
     organize_ts = coerce_mapping(stages.get("organize")).get("timestamp", "")
     if not organize_ts:
         return True
-    activity = deps.count_log_activity_since(plan, organize_ts)
-    update_ops = activity.get("cluster_update", 0)
+    update_ops = deps.count_mutating_cluster_updates_since(plan, organize_ts)
     if update_ops != 0 or not triage_open_review_ids_from_state(plan, state):
         return True
     if attestation and len(attestation.strip()) >= 40:
         print(
             deps.colorize(
-                "  Note: 0 cluster_update ops logged since organize. "
+                "  Note: 0 mutating cluster_update ops logged since organize. "
                 "Proceeding with attestation override.",
                 "yellow",
             )
         )
         return True
     raise refuse_blocked(
-        "Cannot enrich: no cluster_update operations logged since organize.\n"
-        "  Enriching steps requires running cluster update commands.\n"
+        "Cannot enrich: no mutating cluster_update operations logged since organize.\n"
+        "  Enriching steps requires cluster updates that change step content.\n"
         '  e.g. amussis plan cluster update <name> --update-step N --detail "..."\n'
         '  Override: pass --attestation "reason why no update ops" (40+ chars).'
     )

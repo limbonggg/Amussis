@@ -869,3 +869,104 @@ def test_member_offset_without_resolved_offset_raises_command_error(monkeypatch)
     )
     with pytest.raises(CommandError, match="internal error"):
         cluster_reorder_mod._resolve_member_offset("up", "1", ["alpha"], set())
+
+
+def _capturing_update_services(plan: dict, logs: list) -> cluster_update_flow_mod.ClusterUpdateServices:
+    return cluster_update_flow_mod.ClusterUpdateServices(
+        load_plan_fn=lambda: plan,
+        save_plan_fn=lambda _payload: None,
+        append_log_entry_fn=lambda _plan, action, **kwargs: logs.append((action, kwargs)),
+        parse_steps_file_fn=lambda _text: [],
+        normalize_step_fn=lambda step: {"title": str(step)},
+        step_summary_fn=lambda step: str(step),
+        utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
+        colorize_fn=lambda text, _tone: text,
+    )
+
+
+def test_cluster_update_log_records_ops_for_add_step_and_step_done(capsys) -> None:
+    """Forensics-F2: the log detail must name the actual mutations, not just
+    the (usually null) description."""
+    plan = {"clusters": {"alpha": {"issue_ids": [], "action_steps": [{"title": "one"}]}}}
+    logs: list = []
+    args = _update_args(add_step="two", detail="detail-two", effort="small", done_step=1)
+
+    cluster_update_mod.cmd_cluster_update(
+        args,
+        services=_capturing_update_services(plan, logs),
+        plan_lock_fn=lambda: nullcontext(),
+    )
+
+    assert len(logs) == 1
+    action, kwargs = logs[0]
+    assert action == "cluster_update"
+    detail = kwargs["detail"]
+    assert detail["description"] is None
+    assert detail["changed"] is True
+    assert detail["actions"] == ["add_step", "step_done"]
+    assert detail["step_numbers"] == [2, 1]
+    assert detail["step_count"] == 2
+    assert detail["effort"] == "small"
+    assert detail["content_hash"]
+    ops = detail["ops"]
+    assert [op["kind"] for op in ops] == ["add_step", "step_done"]
+    assert ops[0]["step"] == 2 and ops[0]["changed"] is True and ops[0]["hash"]
+    assert ops[1]["step"] == 1 and ops[1]["changed"] is True
+    assert ops[1]["before_hash"] != ops[1]["after_hash"]
+    capsys.readouterr()
+
+
+def test_cluster_update_log_marks_identical_update_unchanged(capsys) -> None:
+    """Re-setting the same detail is logged as unchanged churn, and repeats
+    produce identical content hashes (Forensics-F2 anti-shallow evidence)."""
+    plan = {
+        "clusters": {
+            "alpha": {
+                "issue_ids": [],
+                "action_steps": [{"title": "one", "detail": "keep-me"}],
+            }
+        }
+    }
+    logs: list = []
+    args = _update_args(update_step=1, detail="keep-me")
+
+    for _ in range(2):
+        cluster_update_mod.cmd_cluster_update(
+            args,
+            services=_capturing_update_services(plan, logs),
+            plan_lock_fn=lambda: nullcontext(),
+        )
+
+    assert len(logs) == 2
+    first, second = logs[0][1]["detail"], logs[1][1]["detail"]
+    assert first["changed"] is False
+    assert first["ops"] == [
+        {
+            "kind": "update_step",
+            "step": 1,
+            "changed": False,
+            "before_hash": first["ops"][0]["before_hash"],
+            "after_hash": first["ops"][0]["after_hash"],
+        }
+    ]
+    assert first["ops"][0]["before_hash"] == first["ops"][0]["after_hash"]
+    assert first["content_hash"] == second["content_hash"]
+    assert second["changed"] is False
+    capsys.readouterr()
+
+
+def test_cluster_update_log_distinguishes_step_done_only(capsys) -> None:
+    plan = {"clusters": {"alpha": {"issue_ids": [], "action_steps": [{"title": "one"}]}}}
+    logs: list = []
+
+    cluster_update_mod.cmd_cluster_update(
+        _update_args(done_step=1),
+        services=_capturing_update_services(plan, logs),
+        plan_lock_fn=lambda: nullcontext(),
+    )
+
+    detail = logs[0][1]["detail"]
+    assert detail["actions"] == ["step_done"]
+    assert detail["changed"] is True
+    assert "add_step" not in detail["actions"]
+    capsys.readouterr()

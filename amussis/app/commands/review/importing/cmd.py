@@ -141,10 +141,15 @@ def _expected_evidence_for_import(
     the immutable blind packets prepare leaves under
     ``.amussis/review_packets`` -- never against ``query.json``, which every
     rendering command (status, scan, next, and this import's own outcome)
-    rewrites. Missing reviewer packet identity, a mismatching or ambiguous
-    one, and a deleted or never-prepared packet all read as "unknown": the
-    import proceeds with an empty join and null ``files_expected`` rather
-    than measuring against a packet the reviewer did not necessarily read.
+    rewrites. A genuinely absent identity, or one that cannot
+    be verified here (unreadable matched bytes, an unverifiable HMAC), reads
+    as "unknown": the import proceeds with an empty join and null
+    ``files_expected`` rather than measuring against a packet the reviewer
+    did not necessarily read -- and persisting that unknown never downgrades
+    an expectation an earlier import already measured. A supplied identity
+    that is malformed/ambiguous or names no retained packet is flagged
+    ``identity_failed``: ``--validate-import`` refuses on it instead of
+    reporting a pass, while ``--import`` degrades with the same warning.
     """
     return bind_expected_evidence_to_reviewed_packet(
         issues_data,
@@ -661,6 +666,16 @@ def do_validate_import(
         issues_data["_coverage_warnings"],
         colorize_fn=colorize,
     )
+    expected_extraction = _expected_evidence_for_import(issues_data)
+    print_coverage_warnings(expected_extraction.warnings, colorize_fn=colorize)
+    if expected_extraction.identity_failed:
+        reasons = "; ".join(expected_extraction.warnings)
+        raise PacketValidationError(
+            "reviewed packet identity does not bind to any retained prepared "
+            f"packet: {reasons} "
+            "Re-copy the packet_sha256 printed by `amussis review --prepare`, "
+            "or omit reviewed_packet to record coverage as unknown."
+        )
     assessment_policy = assessment_policy_model_from_payload(
         issues_data
     )

@@ -187,6 +187,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Review-import packet-sha binding integrity: `--validate-import` now
+  refuses a malformed/ambiguous or unretained packet identity instead of
+  printing success, and a degraded import join never downgrades already-
+  known coverage expectations to unknown. Triage observability: cluster
+  mutations now log the actual operations (kind/step/hashes/changed) —
+  identical no-op updates are distinguishable from real enrichment, and
+  the enrich gate counts only mutating updates (legacy markerless entries
+  still count so in-flight plans are not stranded).
 - Triage ledger consistency: the reflect validator and organize gate now
   share one disposition accounting (observe auto-skips no longer cause an
   exit-3 refusal on correct triage work — the first-cycle blocker found
