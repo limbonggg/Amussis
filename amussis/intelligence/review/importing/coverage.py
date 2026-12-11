@@ -35,6 +35,7 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
+from typing import TypeGuard
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 
@@ -266,7 +267,7 @@ def validate_dimension_coverage(
     return cleaned, problems
 
 
-def _is_non_negative_int(value: object) -> bool:
+def _is_non_negative_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
