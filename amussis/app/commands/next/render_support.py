@@ -106,7 +106,10 @@ def _render_cluster_sample(members: list[dict]) -> None:
 def cluster_action_commands(cluster_name: str) -> dict[str, str]:
     """Return semantic cluster action commands independent of terminal labels."""
     return {
-        "resolve_all": f'amussis plan resolve "{cluster_name}" --note "<what>" --confirm',
+        "resolve_all": (
+            f'amussis plan resolve "{cluster_name}" '
+            '--note "<what you did (min 50 chars)>" --confirm'
+        ),
         "drill_in": f"amussis next --cluster {cluster_name} --count 10",
         "skip": f"amussis plan skip {cluster_name}",
     }
@@ -272,6 +275,7 @@ def show_empty_queue(
     scope: str | None = None,
     cluster: str | None = None,
     cluster_from_arg: bool = False,
+    cluster_reason: str | None = None,
     status: str = "open",
     full_queue_total: int | None = None,
 ) -> bool:
@@ -294,6 +298,8 @@ def show_empty_queue(
                 f"\n  No items match {filter_label} with status '{status}'.",
                 "green",
             ))
+            if filter_name == "cluster" and cluster_reason:
+                print(colorize(f"  {cluster_reason}", "dim"))
         else:
             print(colorize(f"\n  No items match status '{status}'.", "green"))
         return True
@@ -301,6 +307,8 @@ def show_empty_queue(
     if filter_label:
         item_word = "item" if full_queue_total == 1 else "items"
         print(colorize(f"\n  No items match {filter_label}.", "green"))
+        if cluster_reason:
+            print(colorize(f"  {cluster_reason}", "dim"))
         if not full_queue_total:
             return True
         if filter_name == "cluster":

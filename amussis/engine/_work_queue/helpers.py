@@ -174,7 +174,10 @@ def primary_command_for_issue(
         if dim_key:
             return f"amussis review --prepare --dimensions {dim_key}"
         return "amussis review --prepare"
-    return f'amussis plan resolve "{item.get("id", "")}" --note "<what you did>" --confirm'
+    return (
+        f'amussis plan resolve "{item.get("id", "")}" '
+        f'--note "<what you did (min 50 chars)>" --confirm'
+    )
 
 
 def fixer_matches_issue(item: WorkQueueItem | dict[str, Any], fixer: str) -> bool:

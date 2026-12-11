@@ -9,6 +9,9 @@ from dataclasses import dataclass, replace
 from amussis.app.commands.helpers.guardrails import triage_guardrail_messages
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.query import write_query
+from amussis.app.commands.helpers.queue_progress import (
+    cluster_absent_from_execution_reason,
+)
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import ConfigView, target_strict_score_from_config
 from amussis.base.discovery.file_paths import safe_write_text
@@ -275,6 +278,9 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
         cluster=cluster_filter,
         cluster_from_arg=bool(opts.cluster)
         and opts.cluster != plan_for_queue.get("active_cluster"),
+        cluster_reason=cluster_absent_from_execution_reason(
+            plan_for_queue, cluster_filter
+        ),
         status=opts.status,
         full_queue_total=breakdown.queue_total if breakdown else None,
     )

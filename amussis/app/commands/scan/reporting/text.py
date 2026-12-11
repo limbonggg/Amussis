@@ -36,7 +36,7 @@ def build_workflow_guide(attest_example: str, *, score_split: str | None = None)
            and tells you exactly what to do.
            Use `amussis backlog` only to inspect broader open work outside execution.
         2. **Fix & resolve**: Fix the issue, then:
-           `amussis plan resolve "<id>" --note "<what you did>" --confirm`
+           `amussis plan resolve "<id>" --note "<what you did (min 50 chars)>" --confirm`
            Or with explicit attestation: `--attest "{attest_example}"`
         3. **Plan strategically**: `amussis plan` / `amussis plan queue` — reorder,
            cluster related issues, and inspect the execution queue.

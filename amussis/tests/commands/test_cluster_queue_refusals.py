@@ -22,7 +22,11 @@ import amussis.app.commands.plan.queue_render as queue_render_mod
 from amussis.base.config import ConfigView
 from amussis.base.exception_sets import UsageError
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._work_queue.plan_order import collapse_clusters, stamp_positions
+from amussis.engine._work_queue.plan_order import (
+    collapse_clusters,
+    filter_cluster_focus,
+    stamp_positions,
+)
 
 def _issue(issue_id: str, *, detector: str = "smells", status: str = "open") -> dict:
     file_name = issue_id.split("::")[1] if "::" in issue_id else f"{issue_id}.py"
@@ -226,6 +230,154 @@ def test_empty_cluster_remedy_matches_filter_source(
     out = capsys.readouterr().out
     assert "No items match cluster" in out
     assert expected in out
+
+
+def _subjective_item(item_id: str) -> dict:
+    return {
+        "id": item_id,
+        "kind": "subjective_dimension",
+        "detector": "subjective_assessment",
+        "file": ".",
+        "summary": "Subjective review needed",
+        "detail": {"dimension": item_id},
+    }
+
+
+def _clippy_cluster() -> dict:
+    return {
+        "issue_ids": ["clippy_warning::src/lib.rs::must_use"],
+        "auto": True,
+        "execution_policy": "planned_only",
+        "execution_status": "review",
+    }
+
+
+def test_filter_cluster_focus_never_substitutes_plan_items_for_absent_cluster() -> None:
+    """A planned-only cluster with no execution items filters to empty.
+
+    Regression: plan-kind items (subjective reviews) used to pass the
+    filter unconditionally, so ``next --cluster auto/clippy_warning``
+    rendered the clippy header over subjective items with exit 0.
+    """
+    plan = _plan(clusters={"auto/clippy_warning": _clippy_cluster()})
+    items = [
+        _subjective_item("subjective_review::.::abstraction_fitness"),
+        _subjective_item("subjective_review::.::ai_generated_debt"),
+    ]
+
+    assert filter_cluster_focus(items, plan, "auto/clippy_warning") == []
+
+
+def test_filter_cluster_focus_keeps_plan_items_beside_present_members() -> None:
+    member_id = "smells::src/a.py::x"
+    plan = _plan(clusters={"a": {"issue_ids": [member_id]}})
+    items = [
+        {"id": member_id, "kind": "issue"},
+        {"id": "triage::observe", "kind": "workflow_stage"},
+        {"id": "smells::src/b.py::y", "kind": "issue"},
+    ]
+
+    result = filter_cluster_focus(items, plan, "a")
+
+    assert [item["id"] for item in result] == [member_id, "triage::observe"]
+
+
+def test_next_planned_only_cluster_drill_renders_truthful_empty(capsys) -> None:
+    """``next --cluster <planned-only>`` must not serve other queue items."""
+    issues = [_issue(f"smells::src/{name}.py::x") for name in "ab"]
+    plan = _plan(*issues, clusters={"auto/clippy_warning": _clippy_cluster()})
+    written: list[dict] = []
+
+    def _stub_queue(_state, options=None) -> dict:
+        return {
+            "items": [_subjective_item("subjective_review::.::abstraction_fitness")],
+            "total": 1,
+        }
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(cluster="auto/clippy_warning", count=10),
+        _state(*issues),
+        ConfigView.from_mapping({}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            load_plan_fn=lambda: plan,
+            write_query_fn=lambda payload: written.append(payload),
+            build_work_queue_fn=_stub_queue,
+        ),
+    )
+    out = capsys.readouterr().out
+
+    assert "No items match cluster 'auto/clippy_warning'." in out
+    assert "planned-only" in out
+    assert "execution queue" in out
+    assert "Subjective review needed" not in out
+    assert written[0]["items"] == []
+
+
+def test_next_planned_only_cluster_drill_with_status_keeps_reason(capsys) -> None:
+    """Non-open ``--status`` empty view still names why the cluster is absent."""
+    issues = [_issue(f"smells::src/{name}.py::x") for name in "ab"]
+    plan = _plan(*issues, clusters={"auto/clippy_warning": _clippy_cluster()})
+    written: list[dict] = []
+
+    def _stub_queue(_state, options=None) -> dict:
+        return {
+            "items": [_subjective_item("subjective_review::.::abstraction_fitness")],
+            "total": 1,
+        }
+
+    queue_flow_mod.build_and_render_execution_queue(
+        _args(cluster="auto/clippy_warning", count=10, status="fixed"),
+        _state(*issues),
+        ConfigView.from_mapping({}),
+        deps=queue_flow_mod.QueueRenderDeps(
+            load_plan_fn=lambda: plan,
+            write_query_fn=lambda payload: written.append(payload),
+            build_work_queue_fn=_stub_queue,
+        ),
+    )
+    out = capsys.readouterr().out
+
+    assert "No items match cluster 'auto/clippy_warning' with status 'fixed'." in out
+    assert "planned-only" in out
+    assert "execution queue" in out
+    assert "Subjective review needed" not in out
+    assert written[0]["items"] == []
+
+
+def test_plan_queue_planned_only_cluster_renders_truthful_empty(
+    monkeypatch, capsys
+) -> None:
+    """``plan queue --cluster <planned-only>`` must not serve other items."""
+    issues = [_issue("smells::src/a.py::x")]
+    plan = _plan(*issues, clusters={"auto/clippy_warning": _clippy_cluster()})
+    monkeypatch.setattr(
+        queue_render_mod,
+        "command_runtime",
+        lambda _a: SimpleNamespace(state=_state(*issues), config={}, settings=ConfigView.from_mapping({})),
+    )
+    monkeypatch.setattr(queue_render_mod, "require_issue_inventory", lambda _s: None)
+    monkeypatch.setattr(queue_render_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(queue_render_mod, "print_triage_guardrail_info", lambda **_kw: None)
+    monkeypatch.setattr(
+        queue_render_mod,
+        "build_execution_queue",
+        lambda _state, options=None: {
+            "items": [_subjective_item("subjective_review::.::abstraction_fitness")],
+            "new_ids": set(),
+        },
+    )
+
+    queue_render_mod.cmd_plan_queue(
+        argparse.Namespace(
+            top=30, cluster="auto/clippy_warning", include_skipped=False, sort="priority"
+        )
+    )
+    out = capsys.readouterr().out
+
+    assert "No items match cluster 'auto/clippy_warning'." in out
+    assert "planned-only" in out
+    assert "execution queue" in out
+    assert "Subjective review needed" not in out
 
 
 def test_next_json_total_is_pre_truncation_size(capsys) -> None:

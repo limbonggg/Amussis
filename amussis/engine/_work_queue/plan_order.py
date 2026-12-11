@@ -170,6 +170,12 @@ def filter_cluster_focus(
     does not carry must never be read as "no filter".  A cluster that exists
     but has no members in the current queue is the same empty result — that is
     its correct "no items match" view.
+
+    Plan-level items (``subjective_dimension``, ``workflow_stage``, ...) are
+    context kept beside a cluster's members when at least one member is in
+    the queue.  They are never substitutes: a cluster with no members in the
+    queue (e.g. a planned-only cluster that has not entered execution)
+    filters to empty instead of serving those items under its header.
     """
     effective_cluster = cluster or plan.get("active_cluster")
     if not effective_cluster:
@@ -182,6 +188,8 @@ def filter_cluster_focus(
     if not cluster_member_ids:
         return []
     _PLAN_ITEM_KINDS = {"subjective_dimension", "workflow_stage", "workflow_action", "triage_stage"}
+    if not any(item["id"] in cluster_member_ids for item in items):
+        return []
     return [
         item for item in items
         if item["id"] in cluster_member_ids

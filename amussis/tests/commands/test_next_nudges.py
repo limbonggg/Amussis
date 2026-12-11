@@ -119,3 +119,34 @@ def test_render_subjective_bottleneck_stays_silent_when_mechanical_leads(
     nudges_mod._render_subjective_bottleneck({})
 
     assert "main bottleneck" not in capsys.readouterr().out
+
+
+def test_followup_scan_tip_notes_mid_queue_gate(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(nudges_mod, "colorize", lambda text, _style: text)
+    monkeypatch.setattr(nudges_mod, "scorecard_subjective", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        nudges_mod,
+        "build_subjective_followup",
+        lambda *_a, **_k: SimpleNamespace(low_assessed=[], integrity_lines=[]),
+    )
+    monkeypatch.setattr(
+        nudges_mod, "unassessed_subjective_dimensions", lambda *_a, **_k: []
+    )
+    monkeypatch.setattr(
+        nudges_mod, "subjective_coverage_breakdown", lambda *_a, **_k: (0, [], [])
+    )
+
+    nudges_mod.render_followup_nudges(
+        state={},
+        dim_scores={},
+        issues_scoped={},
+        strict_score=90.0,
+        target_strict_score=95.0,
+        queue_total=20,
+    )
+
+    out = capsys.readouterr().out
+    assert "cascade effects settle" in out
+    assert "gated" in out
+    assert "exit 3" in out
+    assert "--force-rescan" not in out

@@ -12,6 +12,7 @@ from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
 from amussis.app.commands.helpers.queue_progress import (
     QueueBreakdown,
+    cluster_absent_from_execution_reason,
     format_queue_headline,
     plan_ordered_in_queue,
 )
@@ -292,6 +293,9 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
     if not items:
         if effective_cluster:
             print(colorize(f"\n  No items match cluster '{effective_cluster}'.", "green"))
+            reason = cluster_absent_from_execution_reason(plan, effective_cluster)
+            if reason:
+                print(colorize(f"  {reason}", "dim"))
         else:
             print(colorize("\n  Queue is empty.", "green"))
         return

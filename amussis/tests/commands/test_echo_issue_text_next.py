@@ -121,7 +121,7 @@ def test_resolution_hint_sanitizes_id_in_commands(monkeypatch, capsys) -> None:
     lines = out.splitlines()
     assert (
         '    amussis plan resolve "smells::a [2J.py::f"'
-        ' --note "<what you did>" --confirm'
+        ' --note "<what you did (min 50 chars)>" --confirm'
     ) in lines
     assert item["id"] == HOSTILE_ID
 
@@ -139,7 +139,7 @@ def test_resolution_hint_canonical_commands_byte_identical(
 
     assert (
         f'    amussis plan resolve "{item_id}"'
-        ' --note "<what you did>" --confirm'
+        ' --note "<what you did (min 50 chars)>" --confirm'
     ) in lines
     assert (
         f'    amussis plan skip --permanent "{item_id}" --note "<why>"'

@@ -118,7 +118,7 @@ def _print_cluster_members(args: argparse.Namespace, issue_ids: list[str], *, ha
 def _print_cluster_commands(cluster_name: str) -> None:
     print()
     print(colorize("  Commands:", "dim"))
-    print(colorize(f'    Resolve all:  amussis plan resolve "{cluster_name}" --note "<what>" --attest "..."', "dim"))
+    print(colorize(f'    Resolve all:  amussis plan resolve "{cluster_name}" --note "<what you did (min 50 chars)>" --attest "..."', "dim"))
     print(colorize(f"    Drill in:     amussis next --cluster {cluster_name} --count 10", "dim"))
     print(colorize(f"    Skip:         amussis plan skip {cluster_name}", "dim"))
 
