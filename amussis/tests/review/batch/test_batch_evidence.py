@@ -488,11 +488,20 @@ def test_testing_api_collector_merges_test_and_definition_files_in_order() -> No
 
 
 def test_scope_filter_allows_test_files_only_for_test_strategy() -> None:
+    """The test_strategy pierce admits exact TEST-zone members only.
+
+    Membership comes from the zone classification threaded as
+    ``test_zone_files`` -- never from path-shape guessing -- so colocated
+    conventions like ``.spec.ts`` survive exactly when the zone rules
+    classified them TEST, and vendor/generated/secret paths, which the
+    zone rules never classify TEST, cannot enter regardless of shape.
+    """
+    test_zone = frozenset({"tests/big.rs", "src/widget_test.py", "src/widget.spec.ts"})
     batches = [
         {
             "name": "test_strategy",
             "dimensions": ["test_strategy"],
-            "evidence_files": ["src/a.py", "tests/big.rs", "src/widget_test.py", "vendor/big.rs", "src/generated/big.rs", "src/secret.py", "../outside.rs"],
+            "evidence_files": ["src/a.py", "tests/big.rs", "src/widget_test.py", "src/widget.spec.ts", "vendor/big.rs", "src/generated/big.rs", "src/secret.py", "../outside.rs"],
             "evidence_collector": "testing_api",
         },
         {
@@ -509,12 +518,38 @@ def test_scope_filter_allows_test_files_only_for_test_strategy() -> None:
         },
     ]
 
-    scoped = filter_batches_to_file_scope(batches, allowed_files={"src/a.py"})
+    scoped = filter_batches_to_file_scope(
+        batches, allowed_files={"src/a.py"}, test_zone_files=test_zone
+    )
 
     by_dimension = {batch["dimensions"][0]: batch for batch in scoped}
-    assert by_dimension["test_strategy"]["evidence_files"] == ["src/a.py", "tests/big.rs", "src/widget_test.py"]
+    assert by_dimension["test_strategy"]["evidence_files"] == [
+        "src/a.py", "tests/big.rs", "src/widget_test.py", "src/widget.spec.ts",
+    ]
     assert by_dimension["api_surface_coherence"]["evidence_files"] == ["src/a.py"]
     assert by_dimension["type_safety"]["evidence_files"] == ["src/a.py"]
+
+
+def test_scope_filter_without_zone_set_strips_test_files_everywhere() -> None:
+    """No threaded zone set, no pierce: the bar falls back to production-only.
+
+    The second filtering pass in the prepare flow must receive the same
+    zone set or it strips what the first admitted; this pin locks the
+    fail-closed direction when the set is absent.
+    """
+    batches = [
+        {
+            "name": "test_strategy",
+            "dimensions": ["test_strategy"],
+            "evidence_files": ["src/a.py", "tests/big.rs"],
+            "evidence_collector": "testing_api",
+        },
+    ]
+
+    scoped = filter_batches_to_file_scope(batches, allowed_files={"src/a.py"})
+
+    assert scoped[0]["evidence_files"] == ["src/a.py"]
+
 
 def test_testing_api_collector_curates_definition_files_directory_diverse() -> None:
     """Definition-file evidence is capped and breadth-first across directories.
@@ -543,4 +578,25 @@ def test_testing_api_collector_curates_definition_files_directory_diverse() -> N
     assert {path.split("/")[0] for path in first_round} == {"crate_a", "crate_b", "crate_c"}
     # deterministic: identical input reproduces the identical list
     assert _testing_api_files(ctx) == result
+
+def test_directory_diverse_curation_strides_when_dirs_exceed_limit() -> None:
+    """More directories than slots must not starve alphabetically later ones.
+
+    A plain round-robin first round fills the cap in sorted directory order,
+    so with 40 single-file directories and a cap of 30 the last ten crates
+    would never be represented; the strided selection spans the whole tree.
+    """
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _directory_diverse_files,
+    )
+
+    paths = [f"crate{index:02d}/src/lib.rs" for index in range(40)]
+
+    result = _directory_diverse_files(paths, 30)
+
+    assert len(result) == 30
+    represented = {path.split("/")[0] for path in result}
+    assert "crate39/src/lib.rs" in result or max(represented) > "crate29"
+    assert len(represented) == 30  # one per directory when dirs outnumber slots
+    assert _directory_diverse_files(paths, 30) == result  # deterministic
 

@@ -40,6 +40,8 @@ def _attach_issue_history_context(
     state: StateModel,
     options: HolisticReviewPrepareOptions,
     allowed_review_files: set[str],
+    *,
+    test_zone_files: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach issue history to payload and per-batch focus; re-scope batches."""
     if not options.include_issue_history:
@@ -61,6 +63,7 @@ def _attach_issue_history_context(
     return filter_batches_to_file_scope(
         batches,
         allowed_files=allowed_review_files,
+        test_zone_files=test_zone_files,
     )
 
 

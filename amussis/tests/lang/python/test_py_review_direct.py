@@ -42,3 +42,19 @@ def test_python_review_api_surface_reports_public_definitions(tmp_path, set_proj
 def test_python_auth_guidance_has_matching_dimension():
     assert py_review_mod.REVIEW_GUIDANCE["auth"]
     assert "authorization_consistency" in py_review_mod.HOLISTIC_REVIEW_DIMENSIONS
+
+def test_python_review_api_surface_recognizes_annotated_all(tmp_path, set_project_root):
+    """``__all__: list[str] = [...]`` re-export modules define public API too.
+
+    Reviewer finding: the annotated assignment spelling -- increasingly the
+    standard typed form -- was invisible to the surface extraction, erasing
+    re-export-only modules from definition_files.
+    """
+    target = tmp_path / "pkg" / "api.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('__all__: list[str] = ["run"]\n')
+
+    surface = py_review_mod.api_surface({str(target): target.read_text()})
+
+    assert surface.get("definition_files") == ["pkg/api.py"]
+

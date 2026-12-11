@@ -11,6 +11,7 @@ from .prepare_batches_builders import attach_evidence_manifest
 from .prepare_holistic_scope import (
     file_in_allowed_scope,
     filter_batches_to_file_scope,
+    test_zone_paths,
 )
 
 if TYPE_CHECKING:
@@ -195,6 +196,7 @@ def assemble_holistic_batches(
     return filter_batches_to_file_scope(
         batches,
         allowed_files=allowed_review_files,
+        test_zone_files=test_zone_paths(lang),
     )
 
 

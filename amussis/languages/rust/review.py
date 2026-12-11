@@ -47,7 +47,10 @@ MIGRATION_MIXED_EXTENSIONS: set[str] = set()
 _PUB_TYPE_RE = re.compile(
     r"(?m)^\s*pub\s+(?:struct|enum|trait|type)\s+([A-Za-z_]\w*)"
 )
-_PUB_FN_RE = re.compile(r"(?m)^\s*pub\s+(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*\(")
+_PUB_FN_RE = re.compile(
+    r"(?m)^\s*pub\s+(?:(?:const|async|unsafe|extern)(?:\s+|$))*fn\s+([A-Za-z_]\w*)\s*\("
+)
+_PUB_SURFACE_RE = re.compile(r"(?m)^\s*pub\s+(?:mod|use)\b")
 _IMPL_RE = re.compile(r"(?m)^\s*impl(?:<[^>]+>)?\s+([A-Za-z_]\w*)\s+for\s+([A-Za-z_]\w*)")
 
 
@@ -83,6 +86,10 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
             defines_public = True
         for match in _IMPL_RE.finditer(content):
             trait_impls.add(f"{match.group(2)}::{match.group(1)}")
+            defines_public = True
+        if _PUB_SURFACE_RE.search(content):
+            # pub mod / pub use re-export facades define the public surface
+            # without producing type or function names of their own.
             defines_public = True
         if defines_public:
             definition_files.add(rel_to_project(filepath))

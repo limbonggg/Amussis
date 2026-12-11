@@ -469,3 +469,27 @@ def test_testing_context_no_test_coverage_issues():
     state = {"issues": {"f1": {"detector": "smells", "status": "open"}}}
     result = selection_mod._testing_context(lang, state, {"a.py": "code"})
     assert result == {"total_files": 1}
+
+def test_testing_context_skips_phantom_test_zone_entries(tmp_path, set_project_root):
+    """Zone entries with no file on disk are phantom evidence and drop out.
+
+    Reviewer finding: a stat failure ranked the ghost path at size 0 yet
+    still emitted it, burning reviewer reading slots on guaranteed failures.
+    """
+    real = tmp_path / "tests" / "real.rs"
+    real.parent.mkdir(parents=True, exist_ok=True)
+    real.write_text("x" * 40)
+    ghost = str(tmp_path / "tests" / "ghost.rs")  # never written
+
+    class _ZoneMap:
+        def items(self):
+            return [
+                (str(real), "test"),
+                (ghost, "test"),
+            ]
+
+    lang = SimpleNamespace(dep_graph={}, zone_map=_ZoneMap())
+    result = selection_mod._testing_context(lang, {}, {})
+
+    assert result.get("test_files") == ["tests/real.rs"]
+

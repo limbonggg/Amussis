@@ -70,3 +70,27 @@ def test_api_surface_definition_files_only_for_public_items(tmp_path, set_projec
 
     assert surface["definition_files"] == ["crates/x/src/lib.rs"]
     assert surface["public_functions"] == ["serve"]
+
+def test_api_surface_definition_files_cover_fn_qualifiers_and_reexport_facades():
+    """pub const/unsafe fn and pub mod/pub use facades define API surface too.
+
+    Reviewer finding: a crate root of pure re-exports (the canonical lib.rs
+    facade) and functions carrying const/unsafe qualifiers produced no
+    definition_files entry at all, silently erasing exactly the files that
+    define the public surface.
+    """
+    surface = api_surface(
+        {
+            "src/lib.rs": "pub mod inner;\npub use inner::Type;\n",
+            "src/ops.rs": "pub const fn answer() -> u32 { 42 }\npub unsafe fn raw() {}\n",
+            "src/hidden.rs": "fn private_only() {}\n",
+        }
+    )
+
+    files = surface["definition_files"]
+    assert "src/lib.rs" in files
+    assert "src/ops.rs" in files
+    assert "src/hidden.rs" not in files
+    assert "answer" in surface["public_functions"]
+    assert "raw" in surface["public_functions"]
+

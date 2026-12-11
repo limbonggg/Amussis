@@ -95,6 +95,14 @@ def api_surface(file_contents: dict[str, str]) -> dict[str, list[str]]:
             ):
                 if isinstance(node.value, (ast.List, ast.Tuple)) and node.value.elts:
                     defines_public = True
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == "__all__"
+                and isinstance(node.value, (ast.List, ast.Tuple))
+                and node.value.elts
+            ):
+                defines_public = True
         if defines_public:
             definition_files.append(rel_to_project(filepath))
 

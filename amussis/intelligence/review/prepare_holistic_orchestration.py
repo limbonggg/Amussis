@@ -24,6 +24,7 @@ from .prepare_holistic_payload_parts import (
 from .prepare_holistic_scope import (
     canonical_project_path,
     collect_allowed_review_files,
+    test_zone_paths,
 )
 from amussis.base.coercions import coerce_mapping
 
@@ -297,6 +298,7 @@ def prepare_holistic_review_payload(
         state,
         options,
         allowed_review_files,
+        test_zone_files=test_zone_paths(lang),
     )
 
     dim_contexts = coerce_mapping(state.get("dimension_contexts"))

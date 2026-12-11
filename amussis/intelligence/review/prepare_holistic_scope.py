@@ -181,34 +181,35 @@ def filter_issue_focus_to_scope(
     return scoped
 
 
-_TEST_PATH_SEGMENTS = frozenset({"tests", "test", "__tests__", "fixtures", "spec", "specs"})
-_NON_TEST_PATH_SEGMENTS = frozenset({"vendor", "generated", "__generated__", "third_party", "vendored"})
+def test_zone_paths(lang: object) -> frozenset[str]:
+    """Canonical project-relative paths of every TEST-zone file in the zone map.
 
-
-def _looks_like_test_path(canonical: str) -> bool:
-    """Approximate TEST-zone membership from a canonical project-relative path.
-
-    The scope filter has no ``lang.zone_map``, so it cannot ask the zone
-    rules directly; this predicate mirrors the common test markers
-    (``tests``/``test``/``__tests__``/``fixtures`` directory segments,
-    ``test_*``/``*_test.*``/``*_tests.*`` basenames, rust ``test.rs`` /
-    ``tests.rs``) and refuses vendor/generated trees outright. It only
-    ever *narrows* the ``test_strategy`` fallback below -- the collector
-    remains the source of truth for which files are TEST-zone.
+    Exact membership source for the ``test_strategy`` evidence pierce: the
+    zone rules already encode every per-language test convention (colocated
+    ``.spec.ts``/``.test.ts``, C# ``Tests/``, Kotlin ``commonTest``, rust
+    ``tests.rs`` …), so membership never drifts from classification the way a
+    mirrored path-shape predicate does.
     """
-    parts = canonical.split("/")
-    dir_parts = parts[:-1]
-    if any(part in _NON_TEST_PATH_SEGMENTS for part in dir_parts):
-        return False
-    if any(part in _TEST_PATH_SEGMENTS for part in dir_parts):
-        return True
-    name = parts[-1] if parts else ""
-    return (
-        name.startswith("test_")
-        or "_test." in name
-        or "_tests." in name
-        or name in {"test.rs", "tests.rs", "conftest.py"}
-    )
+    zone_map = getattr(lang, "zone_map", None)
+    if zone_map is None:
+        return frozenset()
+    items_fn = getattr(zone_map, "items", None)
+    if callable(items_fn):
+        pairs = list(items_fn())
+    else:
+        all_files_fn = getattr(zone_map, "all_files", None)
+        get_fn = getattr(zone_map, "get", None)
+        if not callable(all_files_fn) or not callable(get_fn):
+            return frozenset()
+        pairs = [(filepath, get_fn(filepath)) for filepath in all_files_fn()]
+    out: set[str] = set()
+    for filepath, zone in pairs:
+        if getattr(zone, "value", zone) != "test":
+            continue
+        canonical = canonical_project_path(filepath)
+        if canonical is not None:
+            out.add(canonical)
+    return frozenset(out)
 
 
 def _is_test_strategy_batch(batch: dict) -> bool:
@@ -216,7 +217,12 @@ def _is_test_strategy_batch(batch: dict) -> bool:
     return isinstance(dimensions, list) and dimensions == ["test_strategy"]
 
 
-def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
+def filter_evidence_to_scope(
+    batch: dict,
+    allowed_files: set[str],
+    *,
+    test_zone_files: frozenset[str] | None = None,
+) -> dict:
     """Return a copy of *batch* with out-of-scope ``evidence_files`` stripped.
 
     Surviving entries are rewritten to their canonical project-root-relative
@@ -227,13 +233,13 @@ def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
     evidence), and the collector attribution is preserved.
 
     Narrow exception: a ``test_strategy`` batch may also name canonical
-    in-project paths that look like TEST-zone files (see
-    ``_looks_like_test_path``) emitted by the testing_api collector from
-    ``lang.zone_map`` -- the rubric is unreviewable without reading tests.
-    Containment still holds (``canonical_project_path`` refuses parent,
-    absolute-outside, and symlink escapes), vendor/generated trees are
-    refused by the predicate, and every other dimension keeps the
-    production-only allowlist.
+    in-project paths that are members of ``test_zone_files`` -- the exact
+    TEST-zone classification shared by the testing_api collector's own
+    source (``lang.zone_map``), so colocated per-language test conventions
+    never drift from what the collector emits. Containment still holds
+    (``canonical_project_path`` refuses parent, absolute-outside, and
+    symlink escapes) and every other dimension keeps the production-only
+    allowlist.
     """
     scoped = dict(batch)
     evidence = scoped.get("evidence_files")
@@ -242,9 +248,9 @@ def filter_evidence_to_scope(batch: dict, allowed_files: set[str]) -> dict:
         scoped_evidence: list[str] = []
         for filepath in evidence:
             canonical = _canonical_in_scope(filepath, allowed_files)
-            if canonical is None and allow_test_zone:
+            if canonical is None and allow_test_zone and test_zone_files:
                 candidate = canonical_project_path(filepath)
-                if candidate is not None and _looks_like_test_path(candidate):
+                if candidate is not None and candidate in test_zone_files:
                     canonical = candidate
             if canonical is not None:
                 scoped_evidence.append(canonical)
@@ -256,6 +262,7 @@ def filter_batches_to_file_scope(
     batches: list[dict[str, Any]],
     *,
     allowed_files: set[str],
+    test_zone_files: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Strip out-of-scope files/signals from review batches."""
     if not allowed_files:
@@ -266,7 +273,9 @@ def filter_batches_to_file_scope(
         raw_batch: object = raw_batch_obj
         if not isinstance(raw_batch, dict):
             continue
-        batch = filter_evidence_to_scope(raw_batch, allowed_files)
+        batch = filter_evidence_to_scope(
+            raw_batch, allowed_files, test_zone_files=test_zone_files
+        )
 
         concern_signals = batch.get("concern_signals", [])
         if isinstance(concern_signals, list):
@@ -298,6 +307,7 @@ def filter_batches_to_file_scope(
 
 __all__ = [
     "canonical_project_path",
+    "test_zone_paths",
     "collect_allowed_review_files",
     "file_in_allowed_scope",
     "filter_batches_to_file_scope",

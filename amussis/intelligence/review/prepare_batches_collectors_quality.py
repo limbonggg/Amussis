@@ -165,6 +165,16 @@ def _directory_diverse_files(paths: list[str], limit: int) -> list[str]:
         parent = path.rsplit("/", 1)[0] if "/" in path else "."
         by_dir.setdefault(parent, []).append(path)
     ordered_dirs = sorted(by_dir)
+    if len(ordered_dirs) >= limit:
+        # More directories than slots: a plain round-robin first round would
+        # fill the cap in sorted order and starve every later directory.
+        # Stride across the sorted directory list instead, keeping one file
+        # (the first) per strided directory so the slice still spans the
+        # whole tree deterministically.
+        stride = len(ordered_dirs) / limit
+        return [
+            by_dir[ordered_dirs[int(index * stride)]][0] for index in range(limit)
+        ]
     out: list[str] = []
     depth = 0
     while len(out) < limit:

@@ -232,7 +232,9 @@ def _representative_test_files(lang: LangRuntimeContract) -> list[str]:
         try:
             size = Path(resolve_path(rel_path)).stat().st_size
         except OSError:
-            size = 0
+            # A zone entry with no file on disk is phantom evidence: the
+            # reviewer would burn a reading slot on a guaranteed failure.
+            continue
         ranked.append((-size, rel_path))
     ranked.sort()
     return [rel_path for _, rel_path in ranked[:_TEST_FILES_LIMIT]]
