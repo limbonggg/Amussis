@@ -337,6 +337,34 @@ class TestGatherAuthContext:
         result = _gather_auth_context({"/src/store.rs": content})
         assert "rls_coverage" not in result
 
+    def test_rls_driver_spellings_real_world(self):
+        """Real driver spellings gate RLS on: psycopg2, asyncpg, PgPoolOptions.
+
+        Reviewer finding: psycopg2's trailing digit defeated the \\b boundary,
+        asyncpg was absent entirely, and sqlx's PgPoolOptions constructor --
+        the common Rust spelling -- never matched the bare PgPool token.
+        """
+        for marker in ("import psycopg2", "import asyncpg", "PgPoolOptions::new()"):
+            content = marker + "\nCREATE TABLE users (id int);\n"
+            result = _gather_auth_context({"/src/db.py": content})
+            assert "rls_coverage" in result, marker
+
+    def test_rls_affinity_counts_from_any_scanned_file(self):
+        """Affinity evidence is corpus-wide, not auth-source-files-only.
+
+        A driver import typically lives in a pool/db module that carries no
+        auth markers of its own; restricting affinity evidence to files that
+        pass the auth-source filter silently shuts the gate for exactly the
+        Postgres projects the signal exists for.
+        """
+        corpus = {
+            "/config/database.json": "{\"url\": \"postgres://localhost/db\"}",
+            "/src/schema.sql": "CREATE TABLE users (id int);\n",
+        }
+        result = _gather_auth_context(corpus)
+        assert "rls_coverage" in result
+        assert "users" in result["rls_coverage"]["without_rls"]
+
     def test_rls_present_with_postgres_driver_marker(self):
         """A Postgres driver reference anywhere in the corpus gates RLS on."""
         content = "use sqlx::PgPool;\nCREATE TABLE IF NOT EXISTS sessions (id TEXT);\n"
