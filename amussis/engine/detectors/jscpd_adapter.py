@@ -75,6 +75,20 @@ def _to_scan_relative(path_resolved: Path, name: str) -> str | None:
     """Return scan-relative path, or None when file is outside scan path."""
     if not name:
         return None
+    # The Windows jscpd binary canonicalises report names with Rust's
+    # fs::canonicalize, which yields extended-length UNC-prefixed paths
+    # (\\?\C:\...) — proven in CI: every location failed relative_to and
+    # real scans parsed to empty. Strip the prefix before comparison;
+    # \\?\UNC\server\share collapses to the plain share form.
+    for prefix, replacement in (
+        ("\\\\?\\UNC\\", "\\\\"),
+        ("\\\\?\\", ""),
+        ("//?/UNC/", "//"),
+        ("//?/", ""),
+    ):
+        if name.startswith(prefix):
+            name = replacement + name[len(prefix):]
+            break
     candidate = Path(name)
     if not candidate.is_absolute():
         # Relative report names are scan-root relative (jscpd's default
