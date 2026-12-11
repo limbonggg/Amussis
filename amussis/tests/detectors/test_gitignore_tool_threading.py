@@ -131,9 +131,9 @@ def test_seam_returns_exact_git_set_and_absolute_paths(git_repo: Path) -> None:
         {"ignored_dir/", "ignored_file.py", "src/req.gen.py"}
     )
     assert set(collect_gitignore_exclude_paths(git_repo)) == {
-        str(git_repo / "ignored_dir"),
-        str(git_repo / "ignored_file.py"),
-        str(git_repo / "src" / "req.gen.py"),
+        f"{git_repo.resolve().as_posix()}/ignored_dir",
+        f"{git_repo.resolve().as_posix()}/ignored_file.py",
+        f"{git_repo.resolve().as_posix()}/src/req.gen.py",
     }
 
 
@@ -225,7 +225,7 @@ def test_jscpd_ignore_arg_threads_absolute_gitignore_globs(git_repo: Path) -> No
     _build_js_project(git_repo)
 
     patterns = set(_jscpd_ignore_arg(git_repo).split(","))
-    root = str(git_repo.resolve())
+    root = git_repo.resolve().as_posix()
 
     assert f"{root}/ignored_dir" in patterns
     assert f"{root}/ignored_dir/**" in patterns
@@ -256,6 +256,26 @@ def _capture_jscpd_cmd(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     return captured
 
 
+
+@contextmanager
+def _jscpd_diagnostics(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict]:
+    """Call-through wrapper capturing the raw report + stderr for Windows CI diagnosis."""
+    diag: dict = {}
+    real_run = jscpd_adapter._run_jscpd_command
+
+    def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+        result = real_run(cmd, timeout=timeout)
+        output = Path(cmd[cmd.index("--output") + 1])
+        report = output / "jscpd-report.json"
+        diag["cmd"] = list(cmd)
+        diag["report"] = report.read_text(encoding="utf-8")[:4000] if report.exists() else "<missing>"
+        diag["stderr"] = (result.stderr or "")[:2000]
+        return result
+
+    monkeypatch.setattr(jscpd_adapter, "_run_jscpd_command", _run)
+    yield diag
+
+
 def test_jscpd_command_threads_no_gitignore_in_git_tree(
     git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -267,7 +287,7 @@ def test_jscpd_command_threads_no_gitignore_in_git_tree(
     cmd = captured["cmd"]
     assert "--no-gitignore" in cmd
     ignore_arg = cmd[cmd.index("--ignore") + 1]
-    root = str(git_repo.resolve())
+    root = git_repo.resolve().as_posix()
     assert f"{root}/ignored_dir/**" in ignore_arg.split(",")
     assert f"{root}/ignored_file.js" in ignore_arg.split(",")
 
@@ -290,14 +310,20 @@ def test_jscpd_command_unchanged_outside_git(
 
 @needs_jscpd
 def test_jscpd_real_run_excludes_ignored_keeps_tracked_matching(
-    git_repo: Path,
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _build_js_project(git_repo)
 
-    entries = detect_with_jscpd(git_repo)
+    with _jscpd_diagnostics(monkeypatch) as diag:
+        entries = detect_with_jscpd(git_repo)
+    print("DIAG report:", diag.get("report", "<none>")[:1500])
+    print("DIAG stderr:", diag.get("stderr", "")[:500])
 
     assert entries is not None
     files = {loc["file"] for entry in entries for loc in entry["locations"]}
+    if "forced.js" not in files:
+        print("DIAG files:", sorted(files))
+        print("DIAG entries count:", len(entries))
     assert files.isdisjoint({"ignored_dir/c.js", "ignored_dir/d.js", "ignored_file.js"})
     # Forced-tracked despite matching a .gitignore pattern: amussis scans it,
     # and jscpd must too -- its own gitignore reading is disabled in favour
@@ -306,7 +332,9 @@ def test_jscpd_real_run_excludes_ignored_keeps_tracked_matching(
 
 
 @needs_jscpd
-def test_jscpd_real_run_keeps_tracked_same_suffix_collisions(git_repo: Path) -> None:
+def test_jscpd_real_run_keeps_tracked_same_suffix_collisions(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Absolute threading is exact: tracked paths sharing a suffix with an
     ignored relpath survive, while the ignored entries themselves vanish."""
     _write(git_repo, ".gitignore", "src/req.gen.js\na/gen/\n")
@@ -332,7 +360,10 @@ def test_jscpd_real_run_keeps_tracked_same_suffix_collisions(git_repo: Path) -> 
     )
     _git(git_repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init")
 
-    entries = detect_with_jscpd(git_repo)
+    with _jscpd_diagnostics(monkeypatch) as diag:
+        entries = detect_with_jscpd(git_repo)
+    print("DIAG report:", diag.get("report", "<none>")[:1500])
+    print("DIAG stderr:", diag.get("stderr", "")[:500])
 
     assert entries is not None
     files = {loc["file"] for entry in entries for loc in entry["locations"]}

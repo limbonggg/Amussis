@@ -75,6 +75,20 @@ def _to_scan_relative(path_resolved: Path, name: str) -> str | None:
     """Return scan-relative path, or None when file is outside scan path."""
     if not name:
         return None
+    # The Windows jscpd binary canonicalises report names with Rust's
+    # fs::canonicalize, which yields extended-length UNC-prefixed paths
+    # (\\?\C:\...) — proven in CI: every location failed relative_to and
+    # real scans parsed to empty. Strip the prefix before comparison;
+    # \\?\UNC\server\share collapses to the plain share form.
+    for prefix, replacement in (
+        ("\\\\?\\UNC\\", "\\\\"),
+        ("\\\\?\\", ""),
+        ("//?/UNC/", "//"),
+        ("//?/", ""),
+    ):
+        if name.startswith(prefix):
+            name = replacement + name[len(prefix):]
+            break
     candidate = Path(name)
     if not candidate.is_absolute():
         # Relative report names are scan-root relative (jscpd's default
@@ -140,12 +154,16 @@ def _jscpd_ignore_arg(
         else gitignore_relpaths
     )
     if ignored:
-        resolved_root = scan_path.resolve()
+        # rstrip: a filesystem-root scan root already ends in one slash.
+        root_posix = scan_path.resolve().as_posix().rstrip("/")
         for relpath in ignored:
             trimmed = relpath.strip("/")
             if not trimmed:
                 continue
-            absolute = str(resolved_root / trimmed)
+            # Posix form on every platform: minimatch treats backslashes as
+            # escape characters, so the native Windows path form would be a
+            # malformed glob that never matches — or worse.
+            absolute = f"{root_posix}/{trimmed}"
             patterns.add(absolute)
             if relpath.endswith("/"):
                 patterns.add(f"{absolute}/**")
