@@ -7,7 +7,12 @@ import tomllib
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
-from amussis.languages.rust.support import find_rust_files, read_text_or_none, strip_rust_comments
+from amussis.languages.rust.support import (
+    find_manifest_dir,
+    find_rust_files,
+    read_text_or_none,
+    strip_rust_comments,
+)
 
 from ._shared import (
     _entry,
@@ -22,7 +27,11 @@ def detect_feature_hygiene(path: Path) -> tuple[list[dict], int]:
     by_manifest = _group_files_by_manifest(path)
     for manifest_dir, files in by_manifest.items():
         manifest_path = manifest_dir / "Cargo.toml"
+        if manifest_ownership_skip_reason(manifest_path) is not None:
+            continue
         declared = _declared_features(manifest_path)
+        if declared is None:
+            continue
         seen: set[str] = set()
         for filepath in files:
             absolute = Path(resolve_path(filepath))
@@ -108,31 +117,84 @@ def missing_readme_doctest_harnesses(path: Path) -> list[str]:
     return [entry["file"] for entry in entries]
 
 
-def add_missing_features_to_manifest(manifest_path: str, missing_features: list[str]) -> str:
-    """Insert missing feature declarations into a Cargo.toml manifest."""
+def manifest_ownership_skip_reason(
+    manifest_path: str | Path, source_file: str | Path | None = None
+) -> str | None:
+    """Return why ``manifest_path`` must not be mutated for ``source_file``.
+
+    A manifest owns a source file only when it exists, parses as TOML,
+    declares a ``[package]`` (so it is not a virtual workspace root), and
+    is the nearest manifest to the source file. Returns ``None`` when no
+    refusal applies. Manifests are never mutated when this returns a
+    reason, even if the manifest has no ``[features]`` table yet.
+    """
+    absolute = Path(resolve_path(str(manifest_path)))
+    if not absolute.is_file():
+        return "manifest_missing"
+    data = _parse_manifest(absolute)
+    if data is None:
+        return "manifest_unparseable"
+    if not isinstance(data.get("package"), dict):
+        return "manifest_not_package"
+    if source_file is None:
+        return None
+    manifest_dir = absolute.parent.resolve()
+    try:
+        Path(resolve_path(str(source_file))).resolve().relative_to(manifest_dir)
+    except ValueError:
+        return "manifest_not_owner"
+    owner_dir = find_manifest_dir(source_file)
+    if owner_dir is None or owner_dir.resolve() != manifest_dir:
+        return "manifest_not_owner"
+    return None
+
+
+def add_missing_features_to_manifest(
+    manifest_path: str, missing_features: list[str]
+) -> str | None:
+    """Insert missing feature declarations into a Cargo.toml manifest.
+
+    Returns ``None`` without mutating anything when the manifest is
+    missing, unparseable, or does not own a package (see
+    :func:`manifest_ownership_skip_reason`), or when its ``[features]``
+    table cannot be located textually despite being present in the
+    parsed TOML. Already-declared features are filtered out via the
+    parsed TOML, so re-applying a stale feature list is a no-op.
+    """
     absolute = Path(resolve_path(manifest_path))
-    raw = absolute.read_text(errors="replace")
-    missing = [feature for feature in missing_features if feature]
+    if manifest_ownership_skip_reason(absolute) is not None:
+        return None
+    raw = read_text_or_none(absolute)
+    data = _parse_manifest(absolute)
+    if raw is None or data is None:
+        return None
+    declared = _declared_features_from_data(data)
+    missing = [
+        feature
+        for feature in missing_features
+        if feature and feature not in declared
+    ]
     if not missing:
         return raw
 
     lines = raw.splitlines()
     feature_section_index = None
     for index, line in enumerate(lines):
-        if line.strip() == "[features]":
+        if _FEATURES_HEADING_RE.match(line):
             feature_section_index = index
             break
 
     additions = [f"{feature} = []" for feature in missing]
     if feature_section_index is None:
+        if isinstance(data.get("features"), dict):
+            return None
         suffix = "\n" if raw.endswith("\n") else "\n\n"
         block = "[features]\n" + "\n".join(additions) + "\n"
         return raw + suffix + block
 
     insert_at = len(lines)
     for index in range(feature_section_index + 1, len(lines)):
-        stripped = lines[index].strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
+        if _TABLE_HEADING_RE.match(lines[index]):
             insert_at = index
             break
     updated = lines[:insert_at] + additions + lines[insert_at:]
@@ -155,6 +217,10 @@ def ensure_readme_doctest_harness(lib_path: str) -> str:
 
 
 
+_FEATURES_HEADING_RE = re.compile(r"^\s*\[\s*features\s*\]\s*(?:#.*)?$")
+
+_TABLE_HEADING_RE = re.compile(r"^\s*(?:\[\[?[^\]\n]+\]\]?)\s*(?:#.*)?$")
+
 _FEATURE_REF_RE = re.compile(r'feature\s*=\s*"([^"\n]+)"')
 
 
@@ -166,14 +232,27 @@ _README_RUST_FENCE_RE = re.compile(
 _RUST_DOC_FENCE_ALLOWED_TAGS = {"", "rust", "no_run", "ignore", "compile_fail", "should_panic"}
 
 
-def _declared_features(manifest_path: Path) -> set[str]:
+def _parse_manifest(manifest_path: Path) -> dict | None:
+    """Parse a Cargo manifest, returning ``None`` when it cannot be read."""
     text = read_text_or_none(manifest_path)
     if text is None:
-        return set()
+        return None
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
-        return set()
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _declared_features(manifest_path: Path) -> set[str] | None:
+    """Declared feature names, or ``None`` when the manifest cannot be parsed."""
+    data = _parse_manifest(manifest_path)
+    if data is None:
+        return None
+    return _declared_features_from_data(data)
+
+
+def _declared_features_from_data(data: dict) -> set[str]:
     declared: set[str] = set()
     features = data.get("features")
     if isinstance(features, dict):
@@ -241,6 +320,7 @@ __all__ = [
     "add_missing_features_to_manifest",
     "detect_doctest_hygiene",
     "detect_feature_hygiene",
+    "manifest_ownership_skip_reason",
     "ensure_readme_doctest_harness",
     "iter_missing_features",
     "missing_readme_doctest_harnesses",

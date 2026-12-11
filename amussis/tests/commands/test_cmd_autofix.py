@@ -186,6 +186,34 @@ class TestPrintFixSummary:
         assert "Would remove" in out
 
 
+    def test_warning_is_printed(self, monkeypatch, capsys):
+        monkeypatch.setattr(fix_apply_mod, "rel", lambda p: p)
+
+        fixer = FixerConfig(
+            label="README doctest harnesses",
+            detect=lambda: None,
+            fix=lambda: None,
+            detector="rust_doctest",
+            verb="Added",
+            dry_verb="Would add",
+        )
+        results = [
+            {
+                "file": "src/lib.rs",
+                "removed": ["readme_doctests"],
+                "lines_removed": 3,
+                "warning": "Run `cargo test --doc` to verify the examples compile",
+            }
+        ]
+        _print_fix_summary(fixer, results, 1, 3, dry_run=False)
+        out = capsys.readouterr().out
+        assert "cargo test --doc" in out
+        _print_fix_summary(fixer, results, 1, 3, dry_run=True)
+        out = capsys.readouterr().out
+        assert "Would add" in out
+        assert "cargo test --doc" in out
+
+
 class TestPrintFixRetro:
     """_print_fix_retro prints post-fix reflection."""
 

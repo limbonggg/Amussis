@@ -163,6 +163,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Rust autofixers no longer corrupt code while reporting success: `crate-imports` now rewrites only detector-confirmed leading tokens on comment/string-masked text (sibling path segments sharing the crate name, `use`-shaped text in raw strings and comments are preserved — previously build-breaking); `cargo-features` detects the features table via parsed TOML (no duplicate `[features]` for variant headings), refuses unparseable manifests, and never mutates a manifest that does not own the file (previously broke virtual workspace roots); `readme-doctests` warns that `cargo test --doc` must be run after harness injection.
 - Rust scan warm cost: `find_workspace_root`/`_load_toml_dict` were
   re-walking ancestors and re-parsing TOML on every use-spec resolution
   (~19.5k TOML parses for an 84-file workspace; test_coverage was 68% of

@@ -126,6 +126,11 @@ _SKIP_REASON_LABELS = {
     "other": "other patterns (needs manual review)",
     "tool_unavailable": "fix tool not found or timed out",
     "recheck_failed": "could not re-run the check after fixing (see `amussis scan`)",
+    "manifest_missing": "referenced Cargo.toml does not exist",
+    "manifest_unparseable": "Cargo.toml does not parse (refusing to edit it)",
+    "manifest_not_package": "Cargo.toml has no [package] (virtual workspace root)",
+    "manifest_not_owner": "Cargo.toml does not own the referencing file",
+    "manifest_unmutable": "Cargo.toml features table could not be located safely",
 }
 
 

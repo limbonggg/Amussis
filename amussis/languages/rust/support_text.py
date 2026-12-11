@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 USE_STATEMENT_RE = re.compile(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);")
 
@@ -46,6 +47,13 @@ def _strip_rust_comments_impl(text: str, *, preserve_lines: bool) -> str:
             i += 1
             continue
 
+
+        if ch == "'":
+            char_end = _char_literal_end(text, i)
+            if char_end is not None:
+                result.append(text[i:char_end])
+                i = char_end
+                continue
         if ch == '"':
             in_str = ch
             result.append(ch)
@@ -159,7 +167,7 @@ def _iter_use_specs_with_pattern(content: str, pattern: re.Pattern[str]) -> list
     content before regex matching so import extraction only sees real code.
     """
     stripped = strip_rust_comments(content, preserve_lines=True)
-    masked = _mask_rust_string_literals_preserve_lines(stripped)
+    masked = mask_rust_string_literals_preserve_lines(stripped)
     specs: list[str] = []
     for match in pattern.finditer(masked):
         start, end = match.span(1)
@@ -167,8 +175,8 @@ def _iter_use_specs_with_pattern(content: str, pattern: re.Pattern[str]) -> list
     return specs
 
 
-def _mask_rust_string_literals_preserve_lines(content: str) -> str:
-    """Replace string literal contents with spaces while preserving newlines."""
+def mask_rust_string_literals_preserve_lines(content: str) -> str:
+    """Replace string/char literal contents with spaces, preserving newlines."""
     chars = list(content)
     result = chars[:]
     length = len(chars)
@@ -210,6 +218,22 @@ def _mask_rust_string_literals_preserve_lines(content: str) -> str:
             i += 1
             continue
 
+        if ch == "'":
+            char_end = _char_literal_end(chars, i)
+            if char_end is not None:
+                for j in range(i, char_end):
+                    result[j] = "\n" if chars[j] == "\n" else " "
+                i = char_end
+                continue
+
+        if ch == "b" and i + 1 < length and chars[i + 1] == "'":
+            char_end = _char_literal_end(chars, i + 1)
+            if char_end is not None:
+                for j in range(i, char_end):
+                    result[j] = "\n" if chars[j] == "\n" else " "
+                i = char_end
+                continue
+
         raw_prefix = _raw_string_prefix_length(chars, i)
         if raw_prefix is not None:
             prefix_len, hashes = raw_prefix
@@ -234,6 +258,46 @@ def _mask_rust_string_literals_preserve_lines(content: str) -> str:
 
         i += 1
     return "".join(result)
+
+
+def _char_literal_end(chars: Sequence[str], start: int) -> int | None:
+    """Return the index just past a char literal starting at ``start``.
+
+    ``start`` must point at the opening ``'``. Returns ``None`` when the
+    quote does not open a char literal (for example a lifetime such as
+    ``'a``), so callers can leave lifetimes untouched. Handles escapes
+    including ``\\'``, ``\\xNN``, and ``\\u{...}``.
+    """
+    hex_digits = "0123456789abcdefABCDEF"
+    length = len(chars)
+    i = start + 1
+    if i >= length:
+        return None
+    if chars[i] == "\\":
+        if i + 1 >= length:
+            return None
+        escape = chars[i + 1]
+        if escape == "u":
+            if i + 2 >= length or chars[i + 2] != "{":
+                return None
+            j = i + 3
+            while j < length and chars[j] != "}":
+                if chars[j] not in hex_digits:
+                    return None
+                j += 1
+            if j >= length or j == i + 3:
+                return None
+            return j + 2 if j + 1 < length and chars[j + 1] == "'" else None
+        if escape == "x":
+            if i + 3 >= length:
+                return None
+            if chars[i + 2] not in hex_digits or chars[i + 3] not in hex_digits:
+                return None
+            return i + 5 if i + 4 < length and chars[i + 4] == "'" else None
+        return i + 3 if i + 2 < length and chars[i + 2] == "'" else None
+    if chars[i] in ("'", "\n"):
+        return None
+    return i + 2 if i + 1 < length and chars[i + 1] == "'" else None
 
 
 def _raw_string_prefix_length(chars: list[str], index: int) -> tuple[int, int] | None:

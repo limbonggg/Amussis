@@ -11,6 +11,7 @@ from amussis.languages.rust.support import (
     find_rust_files,
     has_public_api_markers,
     is_publishable_package,
+    mask_rust_string_literals_preserve_lines,
     read_text_or_none,
     strip_rust_comments,
 )
@@ -42,12 +43,9 @@ def detect_import_hygiene(path: Path) -> tuple[list[dict], int]:
         if not crate_name or not _is_internal_module(context):
             continue
 
-        stripped = strip_rust_comments(content, preserve_lines=True)
-        for match in _USE_STATEMENT_RE.finditer(stripped):
-            statement = match.group(1).strip()
-            if not _starts_with_same_crate_import(statement, crate_name):
-                continue
-            line = _line_number(stripped, match.start())
+        stripped, confirmed = _confirmed_same_crate_imports(content, crate_name)
+        for token_start, _token_end, statement in confirmed:
+            line = _line_number(stripped, token_start)
             entries.append(
                 _entry(
                     absolute,
@@ -255,31 +253,57 @@ def detect_thread_safety_contracts(path: Path) -> tuple[list[dict], int]:
 
 
 def replace_same_crate_imports(filepath: str) -> tuple[str, int]:
-    """Rewrite `use my_crate::...` imports to `use crate::...` in one file."""
-    absolute = Path(resolve_path(filepath))
-    context = describe_rust_file(absolute)
-    crate_name = context.crate_name
-    if not crate_name or not _is_internal_module(context):
-        return read_text_or_none(absolute) or "", 0
+    """Rewrite detector-confirmed `use my_crate::...` spans to `crate::...`.
 
+    Only the leading crate-name token of each confirmed statement is
+    rewritten, at its original offset. Sibling path segments that happen
+    to equal the crate name, and `use`-shaped text inside comments or
+    string literals, are never touched.
+    """
+    absolute = Path(resolve_path(filepath))
     content = read_text_or_none(absolute)
     if content is None:
         return "", 0
 
-    replacements = 0
+    context = describe_rust_file(absolute)
+    crate_name = context.crate_name
+    if not crate_name or not _is_internal_module(context):
+        return content, 0
 
-    def repl(match: re.Match[str]) -> str:
-        nonlocal replacements
-        statement = match.group(1)
-        count = statement.count(f"{crate_name}::")
-        if count == 0:
-            return match.group(0)
-        replacements += count
-        return match.group(0).replace(f"{crate_name}::", "crate::")
-
-    return _USE_STATEMENT_RE.sub(repl, content), replacements
+    _stripped, confirmed = _confirmed_same_crate_imports(content, crate_name)
+    updated = content
+    for token_start, token_end, _statement in reversed(confirmed):
+        updated = updated[:token_start] + "crate" + updated[token_end:]
+    return updated, len(confirmed)
 
 
+def _confirmed_same_crate_imports(
+    content: str, crate_name: str
+) -> tuple[str, list[tuple[int, int, str]]]:
+    """Locate same-crate `use` statements on comment/string-masked text.
+
+    Returns the comment-stripped text (same length and line layout as the
+    original) plus ``(token_start, token_end, statement)`` spans for the
+    leading crate-name token of each confirmed statement. Offsets map
+    one-to-one onto the original content because both masking passes
+    preserve length.
+    """
+    stripped = strip_rust_comments(content, preserve_lines=True)
+    masked = mask_rust_string_literals_preserve_lines(stripped)
+    confirmed: list[tuple[int, int, str]] = []
+    for match in _USE_STATEMENT_RE.finditer(masked):
+        stmt_start, stmt_end = match.span(1)
+        masked_statement = masked[stmt_start:stmt_end]
+        leading = len(masked_statement) - len(masked_statement.lstrip())
+        if not _starts_with_same_crate_import(masked_statement.lstrip(), crate_name):
+            continue
+        token_start = stmt_start + leading
+        token_end = token_start + len(crate_name)
+        if stripped[token_start:token_end] != crate_name:
+            continue
+        statement = stripped[stmt_start:stmt_end].strip()
+        confirmed.append((token_start, token_end, statement))
+    return stripped, confirmed
 
 
 _USE_STATEMENT_RE = re.compile(
