@@ -29,10 +29,10 @@ from amussis.app.commands.helpers.state_tree_containment import (
     refuse_untrusted_state_top_level,
 )
 from amussis.app.commands.registry import CommandHandler, get_command_handlers
-from amussis.base.config import load_config
+from amussis.base.config import ConfigView, load_config
 from amussis.base.config.trust import set_runtime_trust_all
 from amussis.base.discovery.paths import get_default_scan_path, get_project_root
-from amussis.base.discovery.source import set_exclusions
+from amussis.base.discovery.source import set_exclusions, set_respect_gitignore
 from amussis.base.exception_sets import (
     EXIT_INTERRUPTED,
     CommandError,
@@ -108,6 +108,11 @@ def _apply_persisted_exclusions(
         ),
         file=sys.stderr,
     )
+
+
+def _apply_gitignore_preference(config: Mapping[str, Any]) -> None:
+    """Apply the project-scoped ``respect_gitignore`` key (default True)."""
+    set_respect_gitignore(ConfigView.from_mapping(config).respect_gitignore)
 
 
 def _project_root_from_state_path(state_path_value: str | Path | None) -> Path | None:
@@ -216,6 +221,7 @@ def _load_shared_runtime(args: argparse.Namespace) -> None:
     state_file = state_path(args)
     state = load_state(state_file)
     _apply_persisted_exclusions(args, config)
+    _apply_gitignore_preference(config)
 
     args.runtime = CommandRuntime(config=config, state=state, state_path=state_file)
 
