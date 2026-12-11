@@ -560,7 +560,6 @@ __all__ = [
     "TREESITTER_PHASE_LABELS",
     "UNUSED_IMPORTS_LABEL",
     "TREESITTER_EXTRAS_FALLBACK_REASON",
-    "TREESITTER_EXTRAS_HINT",
     "TREESITTER_EXTRAS_UNAVAILABLE_REASON",
     "TreesitterDeclaration",
     "capability_report",
