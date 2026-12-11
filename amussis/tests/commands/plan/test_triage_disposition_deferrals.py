@@ -94,3 +94,48 @@ def test_permanent_skip_only_satisfies_a_reflected_skip(
     else:
         assert len(mismatches) == 1
         assert mismatches[0].actual_state == "permanently skipped"
+
+
+def test_observe_auto_disposition_satisfied_by_observe_auto_skip() -> None:
+    """Unified-map truth: an observe-auto skip disposition matches the
+    observe-auto skip entry in plan state — the organize gate must agree
+    with reflect accounting that this issue is already dispositioned."""
+    plan = {
+        "clusters": {},
+        "skipped": {
+            ISSUE_ID: {"kind": "triage_observe_auto", "reason": "exaggerated"}
+        },
+        "epic_triage_meta": {
+            "issue_dispositions": {
+                ISSUE_ID: {
+                    "decision": "skip",
+                    "target": "exaggerated",
+                    "decision_source": "observe_auto",
+                }
+            }
+        },
+    }
+
+    assert validate_organize_against_dispositions(plan=plan) == []
+
+
+def test_observe_auto_disposition_without_skip_entry_still_mismatches() -> None:
+    """Anti-gaming: the disposition alone does not satisfy organize — the
+    skip must actually exist in plan state."""
+    plan = {
+        "clusters": {},
+        "skipped": {},
+        "epic_triage_meta": {
+            "issue_dispositions": {
+                ISSUE_ID: {
+                    "decision": "skip",
+                    "target": "exaggerated",
+                    "decision_source": "observe_auto",
+                }
+            }
+        },
+    }
+
+    mismatches = validate_organize_against_dispositions(plan=plan)
+    assert len(mismatches) == 1
+    assert mismatches[0].expected_decision == "permanent_skip"

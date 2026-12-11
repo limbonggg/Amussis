@@ -128,17 +128,47 @@ def undispositioned_triage_issue_ids(plan: PlanModel, state: StateModel | None =
     return sorted(issue_id for issue_id in target_ids if issue_id not in covered_ids)
 
 
+def dispositioned_skip_ids(plan: PlanModel) -> set[str]:
+    """Issue IDs with a final skip decision in the plan's ``skipped`` map.
+
+    Mirrors ``organize_policy._build_actual_disposition_index``: a
+    ``kind == "temporary"`` entry is a deferral, not a disposition, and
+    does not count as skipped. Every other entry (including non-dict
+    legacy values) is a final skip. Single source for completion
+    coverage and the display surfaces that list unclustered issues.
+    """
+    return {
+        issue_id
+        for issue_id, entry in coerce_mapping(plan.get("skipped")).items()
+        if isinstance(issue_id, str)
+        and not (isinstance(entry, dict) and entry.get("kind") == "temporary")
+    }
+
+
 def triage_coverage(
     plan: PlanModel,
     open_review_ids: set[str] | None = None,
 ) -> tuple[int, int, dict[str, Cluster]]:
-    """Return (organized, total, clusters) for review issues in triage."""
+    """Return (organized, total, clusters) for review issues in triage.
+
+    Organized means dispositioned: clustered or finally skipped
+    (non-temporary ``skipped`` entry; see ``dispositioned_skip_ids``).
+    An observe-auto-skipped or reflect-skipped issue has an explicit
+    decision and must not read as ``not yet in any cluster`` at
+    completion (E2E-D9), while a merely deferred issue still counts
+    as outstanding.
+    """
     clusters = coerce_mapping(plan.get("clusters"))
     all_cluster_ids: set[str] = set()
     for cluster in clusters.values():
         all_cluster_ids.update(_cluster_issue_ids(cluster))
+    skipped_ids = dispositioned_skip_ids(plan)
     review_ids = list(open_review_ids) if open_review_ids is not None else plan_review_ids(plan)
-    organized = sum(1 for issue_id in review_ids if issue_id in all_cluster_ids)
+    organized = sum(
+        1
+        for issue_id in review_ids
+        if issue_id in all_cluster_ids or issue_id in skipped_ids
+    )
     return organized, len(review_ids), clusters
 
 
@@ -212,6 +242,7 @@ __all__ = [
     "TriageSnapshot",
     "active_triage_issue_ids",
     "build_triage_snapshot",
+    "dispositioned_skip_ids",
     "coverage_open_ids",
     "find_cluster_for",
     "live_active_triage_issue_ids",

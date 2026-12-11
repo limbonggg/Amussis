@@ -5,6 +5,7 @@ from __future__ import annotations
 from amussis.app.commands.helpers.issue_id_display import short_issue_id
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
+    dispositioned_skip_ids,
     triage_coverage,
 )
 from amussis.base.output.terminal import colorize, safe_display
@@ -15,7 +16,9 @@ def _print_progress(plan: dict, open_issues: dict) -> None:
     """Show cluster state and unclustered issues."""
     clusters = coerce_mapping(plan.get("clusters"))
     _print_active_clusters(clusters)
-    unclustered = _collect_unclustered_issues(clusters, open_issues)
+    unclustered = _collect_unclustered_issues(
+        clusters, open_issues, dispositioned_skip_ids(plan)
+    )
     _print_unclustered_issues(plan, open_issues, unclustered)
 
 
@@ -49,12 +52,18 @@ def _cluster_tag_summary(cluster: dict) -> str:
     return f" [{', '.join(tags)}]"
 
 
-def _collect_unclustered_issues(clusters: dict[str, dict], open_issues: dict) -> list[str]:
-    """Return issue IDs that are not attached to any cluster."""
+def _collect_unclustered_issues(
+    clusters: dict[str, dict], open_issues: dict, skipped_ids: set[str]
+) -> list[str]:
+    """Return issue IDs neither attached to any cluster nor finally skipped."""
     all_clustered: set[str] = set()
     for cluster in clusters.values():
         all_clustered.update(cluster_issue_ids(cluster))
-    return [issue_id for issue_id in open_issues if issue_id not in all_clustered]
+    return [
+        issue_id
+        for issue_id in open_issues
+        if issue_id not in all_clustered and issue_id not in skipped_ids
+    ]
 
 
 def _print_unclustered_issues(
@@ -82,4 +91,4 @@ def _print_unclustered_issues(
         return
     if open_issues:
         organized, total, _ = triage_coverage(plan)
-        print(colorize(f"\n  All {organized}/{total} issues are in clusters.", "green"))
+        print(colorize(f"\n  All {organized}/{total} issues are dispositioned.", "green"))

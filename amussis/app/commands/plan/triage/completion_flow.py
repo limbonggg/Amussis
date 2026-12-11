@@ -158,7 +158,7 @@ def _print_completion_summary(
     )
     print(
         colorize(
-            f"  Triage complete: {organized}/{total} issues in {cluster_count} cluster(s).",
+            f"  Triage complete: {organized}/{total} issues dispositioned across {cluster_count} cluster(s).",
             "green",
         )
     )

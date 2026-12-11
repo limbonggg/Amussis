@@ -175,6 +175,23 @@ def _validate_organize_against_ledger_or_error(
 _CLUSTER_OP_KEYS = ("cluster_create", "cluster_add", "cluster_update", "cluster_remove")
 
 
+def _reflect_window_start(stages: dict) -> str:
+    """Earliest reflect-record timestamp for this triage cycle.
+
+    Re-recording reflect bumps ``timestamp`` on every attempt; the organize
+    ops window must start at the first record so cluster work logged after
+    the original blueprint is not erased by a re-record (E2E-D8). Falls back
+    to the stage timestamp for plans recorded before ``first_recorded_at``.
+    """
+    reflect_stage = coerce_mapping(stages.get("reflect"))
+    candidates = [
+        str(reflect_stage.get(key) or "")
+        for key in ("first_recorded_at", "timestamp")
+    ]
+    present = [candidate for candidate in candidates if candidate]
+    return min(present) if present else ""
+
+
 def _cluster_ops_since_reflect(
     plan: dict,
     stages: dict,
@@ -186,7 +203,7 @@ def _cluster_ops_since_reflect(
     when reflect carries no timestamp to count from. Single source for the
     organize gate and the dashboard so the two can never disagree.
     """
-    reflect_ts = coerce_mapping(stages.get("reflect")).get("timestamp", "")
+    reflect_ts = _reflect_window_start(stages)
     if not reflect_ts:
         return None
     activity = count_log_activity_since(plan, reflect_ts)
@@ -200,6 +217,7 @@ __all__ = [
     "_manual_cluster_names",
     "_manual_clusters_or_error",
     "_organize_report_or_error",
+    "_reflect_window_start",
     "_unclustered_review_issues_or_error",
     "_validate_organize_against_ledger_or_error",
 ]

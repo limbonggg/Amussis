@@ -350,3 +350,49 @@ def test_reflect_recurring_dimension_refuses_an_unaddressed_pattern() -> None:
     assert excinfo.value.exit_code == 2
     assert "Recurring patterns detected but not addressed in report" in str(excinfo.value)
     assert "high_level_elegance: 1 resolved, 1 still open" in str(excinfo.value)
+
+
+def test_reflect_rerecord_preserves_first_recorded_at(monkeypatch) -> None:
+    """E2E-D8: the organize ops window starts at the first reflect record of
+    the cycle; re-recording reflect must carry that origin forward instead
+    of resetting the window to the latest attempt."""
+    plan = {
+        "epic_triage_meta": {
+            "issue_dispositions": {},
+            "triage_stages": {
+                "observe": {
+                    "report": "x" * 120,
+                    "confirmed_at": "2026-03-09T00:00:00Z",
+                },
+                "reflect": {
+                    "stage": "reflect",
+                    "report": "earlier blueprint",
+                    "timestamp": "2026-03-10T00:00:00Z",
+                    "first_recorded_at": "2026-03-09T12:00:00Z",
+                },
+            },
+        }
+    }
+    open_issues = {"review::complexity::aaaa1111": {"status": "open"}}
+    services, saved, _logs = _services(plan, review_issues=open_issues)
+    monkeypatch.setattr(reflect_mod, "has_triage_in_queue", lambda _plan: True)
+    monkeypatch.setattr(reflect_mod, "auto_confirm_observe_if_attested", lambda **_kwargs: True)
+    monkeypatch.setattr(reflect_mod, "validate_stage_report_length", lambda **_kwargs: True)
+    monkeypatch.setattr(reflect_mod, "_validate_recurring_dimension_mentions", lambda **_kwargs: None)
+
+    accepted = reflect_mod._cmd_stage_reflect(
+        _args(
+            report=(
+                "## Coverage Ledger\n"
+                '- aaaa1111 -> cluster "cluster-alpha"\n'
+                "## Strategy\n"
+                "Cluster alpha handles the real complexity issue."
+            )
+        ),
+        services=services,
+    )
+
+    assert accepted is True
+    reflect_stage = plan["epic_triage_meta"]["triage_stages"]["reflect"]
+    assert reflect_stage["first_recorded_at"] == "2026-03-09T12:00:00Z"
+    assert saved

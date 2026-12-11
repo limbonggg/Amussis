@@ -161,7 +161,7 @@ def test_plan_summary_canonical_output_unchanged(capsys) -> None:
         "    cluster-alpha: 1 items, 1 steps — Fix parser\n"
         "\n  Queue order (first 1 of 1):\n"
         "    1. [smells] Review naming_quality in src/app.py (cluster-alpha)\n"
-        "\n  Coverage: 1/1 in clusters (100%)\n"
+        "\n  Coverage: 1/1 dispositioned (100%)\n"
     )
 
 
@@ -359,7 +359,7 @@ def test_completion_summary_canonical_output_unchanged(capsys) -> None:
     )
 
     assert capsys.readouterr().out == (
-        "  Triage complete: 1/2 issues in 1 cluster(s).\n"
+        "  Triage complete: 1/2 issues dispositioned across 1 cluster(s).\n"
         "  Strategy: Fix the parser first\n"
         "  Run `amussis next` to start implementation.\n"
     )

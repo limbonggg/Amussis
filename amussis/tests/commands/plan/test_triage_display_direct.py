@@ -269,3 +269,115 @@ def test_action_guidance_blocks_enrich_until_organize_confirmed(monkeypatch, cap
     out = capsys.readouterr().out
     assert "blocked until Defer contradictions, cluster, & prioritize is confirmed" in out
     assert "amussis plan triage --confirm organize" in out
+
+
+def test_cluster_ops_window_starts_at_first_reflect_record() -> None:
+    """E2E-D8: re-recording reflect must not reset the organize ops window.
+    Cluster ops logged after the first reflect record still count even when
+    a later reflect re-record bumped the stage timestamp."""
+    from amussis.app.commands.plan.triage.validation.organize_rendering import (
+        _cluster_ops_since_reflect,
+    )
+
+    plan = {
+        "execution_log": [
+            {"timestamp": "2026-01-01T01:00:00Z", "action": "cluster_create"},
+            {"timestamp": "2026-01-01T02:00:00Z", "action": "cluster_add"},
+            {"timestamp": "2026-01-01T03:00:00Z", "action": "cluster_update"},
+        ],
+    }
+    stages = {
+        "reflect": {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "first_recorded_at": "2026-01-01T00:00:00Z",
+        }
+    }
+
+    assert _cluster_ops_since_reflect(plan, stages, 1) == (3, 3)
+
+
+def _dispositioned_display_plan() -> dict:
+    return {
+        "queue_order": [
+            "review::test.py::abc12345",
+            "review::test.py::def45678",
+        ],
+        "clusters": {
+            "fix-naming": {
+                "auto": False,
+                "issue_ids": ["review::test.py::abc12345"],
+                "description": "Fix naming.",
+                "action_steps": [{"step": "fix"}],
+            }
+        },
+        "skipped": {
+            "review::test.py::def45678": {
+                "issue_id": "review::test.py::def45678",
+                "kind": "triage_observe_auto",
+                "reason": "exaggerated",
+            }
+        },
+    }
+
+
+def _dispositioned_open_issues() -> dict:
+    return {
+        "review::test.py::abc12345": {
+            "summary": "genuine naming issue",
+            "detail": {"dimension": "naming"},
+        },
+        "review::test.py::def45678": {
+            "summary": "exaggerated naming issue",
+            "detail": {"dimension": "naming"},
+        },
+    }
+
+
+def test_dashboard_progress_shows_dispositioned_not_unclustered_list(
+    monkeypatch, capsys
+) -> None:
+    """E2E-D9 display: 1 clustered + 1 observe-auto-skipped must read as
+    fully dispositioned, with no yellow 'not yet in a cluster' list."""
+    monkeypatch.setattr(display_mod, "colorize", lambda text, _style: text)
+
+    display_mod.print_progress(
+        _dispositioned_display_plan(), _dispositioned_open_issues()
+    )
+
+    out = capsys.readouterr().out
+    assert "All 2/2 issues are dispositioned." in out
+    assert "not yet in a cluster" not in out
+
+
+def test_progress_rendering_shows_dispositioned_not_unclustered_list(
+    monkeypatch, capsys
+) -> None:
+    """Progress twin of the dashboard surface above."""
+    import amussis.app.commands.plan.triage.display.progress as progress_mod
+
+    monkeypatch.setattr(progress_mod, "colorize", lambda text, _style: text)
+
+    progress_mod._print_progress(
+        _dispositioned_display_plan(), _dispositioned_open_issues()
+    )
+
+    out = capsys.readouterr().out
+    assert "All 2/2 issues are dispositioned." in out
+    assert "not yet in a cluster" not in out
+
+
+def test_layout_coverage_labels_skips_as_dispositioned(monkeypatch, capsys) -> None:
+    """Coverage line must not claim skipped issues are 'in clusters'."""
+    monkeypatch.setattr(layout_mod, "colorize", lambda text, _style: text)
+    state = {
+        "issues": {
+            "review::test.py::abc12345": {"status": "open", "detector": "review"},
+            "review::test.py::def45678": {"status": "open", "detector": "review"},
+        }
+    }
+
+    layout_mod.show_plan_summary(_dispositioned_display_plan(), state)
+
+    out = capsys.readouterr().out
+    assert "Coverage: 2/2 dispositioned (100%)" in out
+    assert "in clusters" not in out

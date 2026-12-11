@@ -344,7 +344,7 @@ def show_plan_summary(plan: dict, state: dict) -> None:
         open_review_ids=triage_open_review_ids_from_state(plan, state),
     )
     pct = int(organized / total * 100) if total else 0
-    print(colorize(f"\n  Coverage: {organized}/{total} in clusters ({pct}%)", "bold"))
+    print(colorize(f"\n  Coverage: {organized}/{total} dispositioned ({pct}%)", "bold"))
 
 
 __all__ = [

@@ -21,6 +21,7 @@ from amussis.state_io import utc_now
 
 from ..confirmations.basic import MIN_ATTESTATION_LEN, validate_attestation_diagnostic
 from amussis.engine.plan_triage import observe_dimension_breakdown
+from amussis.engine.plan_triage import reflect_accounting_ids
 from amussis.engine.plan_triage import (
     AutoConfirmStageRequest,
     require_prerequisite as _engine_require_prerequisite,
@@ -173,13 +174,17 @@ def auto_confirm_reflect_for_organize(
         runtime_factory = resolved_deps.command_runtime_fn or command_runtime
         runtime = runtime_factory(args)
         triage_input = resolved_deps.collect_triage_input_fn(plan, runtime.state)
-
     review_issues = triage_input.review_issues
-    valid_ids = set(review_issues.keys())
+    accounting_ids = reflect_accounting_ids(
+        set(review_issues.keys()),
+        coerce_mapping(
+            coerce_mapping(plan.get("epic_triage_meta")).get("issue_dispositions")
+        ),
+    )
     (accounting_ok, cited_ids, missing_ids, duplicate_ids), accounting_report = captured_stdout(
         validate_and_report_reflect_accounting,
         report=str(reflect_stage.get("report", "")),
-        valid_ids=valid_ids,
+        valid_ids=accounting_ids,
     )
     if not accounting_ok:
         raise refuse_blocked(

@@ -52,6 +52,7 @@ class ReflectRecord(TypedDict, total=False):
     timestamp: str
     issue_count: int
     missing_issue_ids: list[str]
+    first_recorded_at: str
     duplicate_issue_ids: list[str]
     recurring_dims: list[str]
     disposition_ledger: list[dict[str, str]]

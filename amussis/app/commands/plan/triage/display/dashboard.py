@@ -11,6 +11,7 @@ from amussis.engine.plan_triage import TriageInput, build_triage_snapshot
 
 from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine.plan_triage import (
+    dispositioned_skip_ids,
     triage_coverage,
 )
 from ..services import TriageServices, default_triage_services
@@ -58,12 +59,18 @@ def _print_active_clusters(active_clusters: dict[str, dict]) -> None:
         print(f"    {safe_display(name, limit=0)}: {count} items{_cluster_tags(cluster)}{desc_str}")
 
 
-def _unclustered_issue_ids(clusters: dict, open_issues: dict) -> list[str]:
-    """Return issue IDs not currently assigned to any cluster."""
+def _unclustered_issue_ids(
+    clusters: dict, open_issues: dict, skipped_ids: set[str]
+) -> list[str]:
+    """Return issue IDs neither clustered nor finally skipped."""
     all_clustered: set[str] = set()
     for cluster in clusters.values():
         all_clustered.update(cluster_issue_ids(cluster))
-    return [fid for fid in open_issues if fid not in all_clustered]
+    return [
+        fid
+        for fid in open_issues
+        if fid not in all_clustered and fid not in skipped_ids
+    ]
 
 
 def _print_unclustered_issues(unclustered: list[str], open_issues: dict) -> None:
@@ -89,13 +96,14 @@ def print_progress(plan: dict, open_issues: dict) -> None:
     clusters = coerce_mapping(plan.get("clusters"))
     active_clusters = {name: c for name, c in clusters.items() if cluster_issue_ids(c)}
     _print_active_clusters(active_clusters)
-
-    unclustered = _unclustered_issue_ids(clusters, open_issues)
+    unclustered = _unclustered_issue_ids(
+        clusters, open_issues, dispositioned_skip_ids(plan)
+    )
     if unclustered:
         _print_unclustered_issues(unclustered, open_issues)
     elif open_issues:
         organized, total, _ = triage_coverage(plan, open_review_ids=set(open_issues.keys()))
-        print(colorize(f"\n  All {organized}/{total} issues are in clusters.", "green"))
+        print(colorize(f"\n  All {organized}/{total} issues are dispositioned.", "green"))
 
 
 def print_reflect_result(

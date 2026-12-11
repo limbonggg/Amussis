@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -339,6 +340,42 @@ def _collect_legacy_short_hex_hits(
     return short_hits
 
 
+def observe_auto_skipped_ids(dispositions: Mapping[str, object]) -> set[str]:
+    """Issue IDs observe already dispositioned as permanent skips.
+
+    The unified ``issue_dispositions`` map is the accounting truth shared by
+    the reflect stage and the organize gate: an entry with
+    ``decision_source == "observe_auto"`` and a skip decision is an explicit
+    per-issue decision made by observe confirmation (false-positive /
+    exaggerated verdicts), so reflect does not ledger it again. A bare
+    ``observe_auto`` source without a skip decision does not exempt the
+    issue — it still needs a reflect ledger entry.
+    """
+    skipped: set[str] = set()
+    for issue_id, disposition in dispositions.items():
+        if not isinstance(disposition, Mapping):
+            continue
+        if disposition.get("decision_source") != "observe_auto":
+            continue
+        if disposition.get("decision") in {"skip", "permanent_skip"}:
+            skipped.add(issue_id)
+    return skipped
+
+
+def reflect_accounting_ids(
+    valid_ids: set[str],
+    dispositions: Mapping[str, object],
+) -> set[str]:
+    """Issue IDs the reflect ledger must account for exactly once.
+
+    Every open review issue except those observe already auto-skipped;
+    both the reflect recorder and the organize auto-confirm must derive
+    their accounting set through this helper so the two gates cannot
+    disagree about correct reflect work.
+    """
+    return set(valid_ids) - observe_auto_skipped_ids(dispositions)
+
+
 def validate_reflect_accounting(
     *,
     report: str,
@@ -358,6 +395,8 @@ def validate_reflect_accounting(
 __all__ = [
     "ReflectDisposition",
     "analyze_reflect_issue_accounting",
+    "observe_auto_skipped_ids",
     "parse_reflect_dispositions",
+    "reflect_accounting_ids",
     "validate_reflect_accounting",
 ]
