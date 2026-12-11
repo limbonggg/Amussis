@@ -10,6 +10,13 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Rust subjective-review evidence deepened: abstraction-fitness reviews
+  now receive measured structural signals — pass-through wrappers,
+  delegation-heavy types, facade modules, type-shape clusters (45
+  wrappers / 6 facades / 12 shape clusters measured on a real workspace
+  corpus that previously produced none) — and sibling-behavior context
+  is populated from rust `use crate::`/`super::` imports instead of
+  being empty for every non-python project.
 - Plain `amussis next` now carries the phase context line (Mode/Why)
   that was previously hidden behind the undiscoverable `--explain`
   flag; the after-review sentence names the true successor chain
@@ -178,6 +185,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Tool-level exclusion threading: ruff and jscpd no longer re-scan
+  gitignored trees that discovery already excludes — the computed
+  ignored set is threaded through the runtime seam into ruff's
+  `--exclude` and jscpd's `--ignore` (absolute scan-root-anchored
+  globs, since jscpd suffix-matches relative patterns and would
+  over-exclude tracked same-suffix files — collision-pinned).
+  Measured effect on an 84-file workspace with a large ignored tree:
+  jscpd phase >180s (timeout) → 0.3s.
 - Triage-chain friction traps repaired: a trailing `- cluster:` block in
   observe/reflect reports no longer overwrites and silently drops the
   final verdict entry (data loss); confirm citation errors name the exact

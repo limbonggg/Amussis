@@ -5,6 +5,14 @@ Replaces boilerplate_duplication.py with a thin adapter around jscpd
 tokenisation and supports type-2 clones (renamed identifiers).
 
 Falls back gracefully to None when jscpd/npx is not installed.
+
+The scan root's gitignored set (computed by the discovery layer) is
+threaded in as ``--ignore`` globs together with ``--no-gitignore``:
+jscpd's own gitignore reading would also drop tracked files matching a
+pattern, which amussis always scans, and re-enumerating large ignored
+trees is what made jscpd burn its timeout inside them. Without a
+classified set (non-git tree, ``respect_gitignore`` off) the invocation
+is exactly what it was before threading existed.
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from amussis.base.discovery.source import (
     collect_exclude_dirs,
 
     get_exclusions,
+    get_gitignore_exclude_relpaths,
 
 )
 from amussis.base.output.fallbacks import warn_best_effort
@@ -66,8 +75,13 @@ def _to_scan_relative(path_resolved: Path, name: str) -> str | None:
     """Return scan-relative path, or None when file is outside scan path."""
     if not name:
         return None
+    candidate = Path(name)
+    if not candidate.is_absolute():
+        # Relative report names are scan-root relative (jscpd's default
+        # without --absolute); anchor them at the scan root, never cwd.
+        candidate = path_resolved / candidate
     try:
-        rel = Path(name).resolve().relative_to(path_resolved)
+        rel = candidate.resolve().relative_to(path_resolved)
     except (ValueError, OSError):
         return None
     return str(rel).replace("\\", "/")
@@ -96,8 +110,23 @@ def _as_jscpd_globs(pattern: str) -> list[str]:
     return globs
 
 
-def _jscpd_ignore_arg(scan_path: Path) -> str:
-    """Build jscpd ignore globs from defaults + runtime excludes."""
+def _jscpd_ignore_arg(
+    scan_path: Path,
+    *,
+    gitignore_relpaths: frozenset[str] | None = None,
+) -> str:
+    """Build jscpd ignore globs from defaults + runtime excludes + gitignore.
+
+    *gitignore_relpaths* is the discovery layer's classified set for
+    *scan_path*; ``None`` (the default) queries the seam, and the caller
+    passes the set it already fetched when it also needs to know whether
+    threading is active. Gitignored entries are threaded as absolute
+    globs anchored at the resolved scan root: jscpd matches relative
+    patterns unanchored (suffix match), so ``src/req.gen.js`` or
+    ``**/src/req.gen.js`` would also exclude a tracked
+    ``other/src/req.gen.js`` -- verified against jscpd 5.4.3, where only
+    the absolute forms kept tracked same-suffix survivors scanned.
+    """
     patterns = set(_BASE_IGNORES)
     for dirname in collect_exclude_dirs(scan_path):
         base = Path(dirname).name
@@ -105,6 +134,21 @@ def _jscpd_ignore_arg(scan_path: Path) -> str:
     for pattern in get_exclusions():
         if "*" in pattern:
             patterns.update(_as_jscpd_globs(pattern))
+    ignored = (
+        get_gitignore_exclude_relpaths(scan_path)
+        if gitignore_relpaths is None
+        else gitignore_relpaths
+    )
+    if ignored:
+        resolved_root = scan_path.resolve()
+        for relpath in ignored:
+            trimmed = relpath.strip("/")
+            if not trimmed:
+                continue
+            absolute = str(resolved_root / trimmed)
+            patterns.add(absolute)
+            if relpath.endswith("/"):
+                patterns.add(f"{absolute}/**")
     return ",".join(sorted(patterns))
 
 
@@ -250,6 +294,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
         return None
 
     timeout_seconds = _jscpd_timeout_seconds()
+    gitignore_relpaths = get_gitignore_exclude_relpaths(path)
     with tempfile.TemporaryDirectory() as tmpdir:
         try:
             _run_jscpd_command(
@@ -267,7 +312,21 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                     "--threshold",
                     "100",
                     "--ignore",
-                    _jscpd_ignore_arg(path),
+                    _jscpd_ignore_arg(
+                        path,
+                        gitignore_relpaths=(
+                            gitignore_relpaths
+                            if gitignore_relpaths is not None
+                            else frozenset()
+                        ),
+                    ),
+                    # Threading active: amussis's classified set replaces
+                    # jscpd's own gitignore reading (tracked files matching
+                    # a pattern must still be scanned). No set: unchanged.
+                    *(["--no-gitignore"] if gitignore_relpaths is not None else []),
+                    # Absolute report names: _parse_jscpd_report resolves
+                    # names against the scan root, never the process cwd.
+                    "--absolute",
                     "--silent",
                 ],
                 timeout=timeout_seconds,

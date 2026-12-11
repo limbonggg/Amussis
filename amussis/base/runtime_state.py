@@ -209,6 +209,19 @@ class RuntimeContext:
             self.file_text_cache.bind_runtime(self)
 
 
+def gitignore_cache_key(root: Path) -> str:
+    """Cache key for *root*'s entry in ``RuntimeContext.gitignore_cache``.
+
+    The resolved spelling, so aliases of one scan root (symlinks, ``.``
+    segments) share a single classification; the lexical spelling when
+    resolution itself fails.
+    """
+    try:
+        return str(root.resolve())
+    except (OSError, RuntimeError):
+        return str(root)
+
+
 _PROCESS_RUNTIME_CONTEXT = RuntimeContext()
 _RUNTIME_CONTEXT: ContextVar[RuntimeContext | None] = ContextVar(
     "amussis_runtime_context",
@@ -255,6 +268,7 @@ __all__ = [
     "RuntimeContext",
     "SourceFileCache",
     "current_runtime_context",
+    "gitignore_cache_key",
     "make_runtime_context",
     "resolve_runtime_context",
     "runtime_scope",

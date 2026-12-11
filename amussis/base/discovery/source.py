@@ -7,18 +7,23 @@ that way, so committed code matching a pattern is always scanned, and
 untracked non-ignored files are scanned as well. Outside a worktree
 there is no filtering. See :func:`_git_ignored_relpaths`.
 
-Scope boundary: this filtering covers amussis's own enumeration only --
-the ``os.walk`` in :func:`_find_source_files_cached` behind
-``find_source_files`` / ``find_py_files`` / ``find_ts_files`` and the
-language finders that delegate to them, plus external tools handed
-that discovered file list (e.g. bandit's discovered-targets mode). It
-does NOT cover tools that re-enumerate a directory themselves: ruff
-is invoked on the scan path with ``--no-respect-gitignore`` (by
-isolation design, plus ``collect_exclude_dirs`` exclusions), and jscpd
-is handed the scan directory with only its default/runtime ignore
-globs. A gitignored file can therefore still be analysed by those
-tools until per-tool exclusion threading exists; ``respect_gitignore``
-does not claim otherwise.
+Scope boundary: this filtering covers amussis's own enumeration -- the
+``os.walk`` in :func:`_find_source_files_cached` behind ``find_source_files``
+/ ``find_py_files`` / ``find_ts_files`` and the language finders that
+delegate to them, plus external tools handed that discovered file list
+(e.g. bandit's discovered-targets mode) -- and tools that re-enumerate
+the tree themselves but are handed the computed set:
+:func:`get_gitignore_exclude_relpaths` /
+:func:`collect_gitignore_exclude_paths` expose the scan-root-keyed
+classification over ``gitignore_cache``, so adapters never re-run git
+per tool. Ruff receives the ignored paths as ``--exclude`` entries
+(its ``--no-respect-gitignore`` stays, so amussis's classification --
+tracked files never excluded -- is the only one in effect), and jscpd
+receives them as ``--ignore`` globs with ``--no-gitignore`` for the
+same reason. When no set is available (non-git tree,
+``respect_gitignore`` off, git failure) adapters receive nothing and
+tools behave exactly as they did before threading existed;
+``respect_gitignore`` claims no more than that.
 
 If git cannot classify the tree (dubious ownership, timeout, missing
 binary), filtering degrades to an unfiltered scan and logs a WARNING
@@ -51,6 +56,7 @@ from amussis.base.runtime_state import (
     FileTextReadResult,
     RuntimeContext,
     SourceFileCache,
+    gitignore_cache_key,
     resolve_runtime_context,
 )
 from amussis.base.text_utils import clear_text_caches
@@ -452,13 +458,66 @@ def _ignored_relpaths_for_root(
         return None
     if not runtime.cache_enabled:
         return _git_ignored_relpaths(root)
-    try:
-        key = str(root.resolve())
-    except (OSError, RuntimeError):
-        key = str(root)
+    key = gitignore_cache_key(root)
     if key not in runtime.gitignore_cache:
         runtime.gitignore_cache[key] = _git_ignored_relpaths(root)
     return runtime.gitignore_cache[key]
+
+
+def _resolve_scan_root(
+    scan_root: Path, *, runtime: RuntimeContext
+ ) -> Path:
+    return (
+        scan_root
+        if scan_root.is_absolute()
+        else get_project_root(runtime=runtime) / scan_root
+    )
+
+
+def get_gitignore_exclude_relpaths(
+    scan_root: Path,
+    *,
+    runtime: RuntimeContext | None = None,
+) -> frozenset[str] | None:
+    """Gitignored relpaths under *scan_root* for external-tool excludes.
+
+    The exposure seam for tools that re-enumerate the tree themselves
+    (ruff, jscpd): the same scan-root-keyed, memoised classification
+    discovery uses (see :func:`_ignored_relpaths_for_root`), so adapters
+    never re-run git per tool. Returns ``None`` -- thread nothing --
+    when ``respect_gitignore`` is off or git did not classify the tree
+    (non-git root, git failure): adapters then behave exactly as they
+    did before threading existed. Entries are relative to *scan_root*;
+    a wholly ignored directory appears once, with a trailing ``/``.
+    """
+    resolved_runtime = resolve_runtime_context(runtime)
+    return _ignored_relpaths_for_root(
+        _resolve_scan_root(scan_root, runtime=resolved_runtime),
+        runtime=resolved_runtime,
+        respect_gitignore=resolved_runtime.respect_gitignore,
+    )
+
+
+def collect_gitignore_exclude_paths(
+    scan_root: Path,
+    *,
+    runtime: RuntimeContext | None = None,
+) -> list[str]:
+    """Absolute paths of gitignored entries under *scan_root*, for tool excludes.
+
+    Companion to :func:`get_gitignore_exclude_relpaths` for adapters whose
+    exclude flags take filesystem paths (ruff ``--exclude``): each relative
+    entry anchored at the resolved scan root, sorted. Empty when no
+    classified set is available.
+    """
+    relpaths = get_gitignore_exclude_relpaths(scan_root, runtime=runtime)
+    if not relpaths:
+        return []
+    resolved_runtime = resolve_runtime_context(runtime)
+    resolved_root = _resolve_scan_root(scan_root, runtime=resolved_runtime).resolve()
+    return sorted(
+        str(resolved_root / relpath.removesuffix("/")) for relpath in relpaths
+    )
 
 
 def _find_source_files_cached(
@@ -684,6 +743,8 @@ __all__ = [
     "DEFAULT_EXCLUSIONS",
     "SourceDiscoveryOptions",
     "collect_exclude_dirs",
+    "collect_gitignore_exclude_paths",
+    "get_gitignore_exclude_relpaths",
     "set_exclusions",
     "get_exclusions",
     "set_respect_gitignore",
