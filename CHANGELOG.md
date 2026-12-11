@@ -10,6 +10,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Workflow observability: every command attempt — success, gate refusal,
+  usage error (including argparse-level bad flags), failure, interrupt —
+  now appends a privacy-safe `command_attempt` event to progression.jsonl
+  (command/outcome/exit code/machine error code only, never arguments or
+  content; observability writes never change command behavior and never
+  create `.amussis/`). New `amussis dev workflow` surfaces per-cycle
+  friction metrics: attempts vs completions per stage, retry ratios,
+  blocked-gate breakdown by error code, bookkeeping-vs-productive ratio,
+  and cadence medians, as table or `--format json`.
+
 - Rust subjective-review evidence deepened: abstraction-fitness reviews
   now receive measured structural signals — pass-through wrappers,
   delegation-heavy types, facade modules, type-shape clusters (51

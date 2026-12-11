@@ -46,6 +46,7 @@ from amussis.engine._state.noise import (
 )
 from amussis.engine._state.progression import (
     append_progression_event,
+    build_command_attempt_event,
     build_plan_checkpoint_event,
     build_postflight_scan_event,
     build_review_complete_event,
@@ -59,6 +60,7 @@ from amussis.engine._state.progression import (
     maybe_append_entered_planning,
     maybe_append_execution_drain,
     progression_path,
+    record_command_attempt,
 )
 from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
@@ -79,6 +81,7 @@ __all__ = [
     "MergeScanOptions",
     "append_progression_event",
     "apply_issue_noise_budget",
+    "build_command_attempt_event",
     "build_plan_checkpoint_event",
     "build_postflight_scan_event",
     "build_review_complete_event",
@@ -112,6 +115,7 @@ __all__ = [
     "open_scope_breakdown",
     "path_scoped_issues",
     "progression_path",
+    "record_command_attempt",
     "reconcile_saved_plan_skips",
     "reconstruct_state_from_saved_plan",
     "refresh_scan_history_scores",
