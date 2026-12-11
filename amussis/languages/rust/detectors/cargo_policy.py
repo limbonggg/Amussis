@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 
 from amussis.base.discovery.file_paths import rel, resolve_path
@@ -160,6 +161,10 @@ def add_missing_features_to_manifest(
     table cannot be located textually despite being present in the
     parsed TOML. Already-declared features are filtered out via the
     parsed TOML, so re-applying a stale feature list is a no-op.
+
+    The parsed TOML is authoritative for whether a ``[features]`` table
+    exists: heading-shaped lines inside multiline strings are quoted
+    snippets, never table headings, in either direction.
     """
     absolute = Path(resolve_path(manifest_path))
     if manifest_ownership_skip_reason(absolute) is not None:
@@ -178,15 +183,23 @@ def add_missing_features_to_manifest(
         return raw
 
     lines = raw.splitlines()
+    lines_in_multiline_strings = _lines_inside_multiline_strings(lines)
+    # The parse decides whether a [features] table exists; the textual
+    # scan only locates it. A heading-shaped line inside a multiline
+    # string is a quoted snippet and must never count in either direction.
+    parsed_has_features = isinstance(data.get("features"), dict)
     feature_section_index = None
-    for index, line in enumerate(lines):
-        if _FEATURES_HEADING_RE.match(line):
-            feature_section_index = index
-            break
+    if parsed_has_features:
+        for index, line in enumerate(lines):
+            if index not in lines_in_multiline_strings and _FEATURES_HEADING_RE.match(
+                line
+            ):
+                feature_section_index = index
+                break
 
     additions = [f"{feature} = []" for feature in missing]
     if feature_section_index is None:
-        if isinstance(data.get("features"), dict):
+        if parsed_has_features:
             return None
         suffix = "\n" if raw.endswith("\n") else "\n\n"
         block = "[features]\n" + "\n".join(additions) + "\n"
@@ -194,7 +207,9 @@ def add_missing_features_to_manifest(
 
     insert_at = len(lines)
     for index in range(feature_section_index + 1, len(lines)):
-        if _TABLE_HEADING_RE.match(lines[index]):
+        if index not in lines_in_multiline_strings and _TABLE_HEADING_RE.match(
+            lines[index]
+        ):
             insert_at = index
             break
     updated = lines[:insert_at] + additions + lines[insert_at:]
@@ -250,6 +265,75 @@ def _declared_features(manifest_path: Path) -> set[str] | None:
     if data is None:
         return None
     return _declared_features_from_data(data)
+
+
+def undeclared_features(manifest_path: str | Path, features: Iterable[str]) -> set[str] | None:
+    """Subset of ``features`` not already declared in the manifest.
+
+    Returns ``None`` when the manifest cannot be parsed.
+    """
+    declared = _declared_features(Path(resolve_path(str(manifest_path))))
+    if declared is None:
+        return None
+    return {feature for feature in features if feature and feature not in declared}
+
+
+def _lines_inside_multiline_strings(lines: list[str]) -> set[int]:
+    """Line indexes whose first character lies inside a multiline string.
+
+    Heading-shaped lines inside TOML multiline strings (``\"\"\"``/``'''``)
+    quote manifest snippets; they are not table headings. Single-line
+    strings and comments never span lines in valid TOML, so only
+    multiline state carries across lines. Callers only pass manifests
+    that already parsed successfully.
+    """
+    inside: set[int] = set()
+    multiline_quote: str | None = None
+    for index, line in enumerate(lines):
+        if multiline_quote is not None:
+            inside.add(index)
+        position = 0
+        while position < len(line):
+            if multiline_quote is not None:
+                if multiline_quote == '"""' and line[position] == "\\":
+                    position += 2
+                    continue
+                if line.startswith(multiline_quote, position) and not line.startswith(
+                    multiline_quote[0], position + 3
+                ):
+                    multiline_quote = None
+                    position += 3
+                    continue
+                position += 1
+                continue
+            char = line[position]
+            if char == "#":
+                break
+            if char == '"':
+                if line.startswith('"""', position):
+                    multiline_quote = '"""'
+                    position += 3
+                else:
+                    position += 1
+                    while position < len(line):
+                        if line[position] == "\\":
+                            position += 2
+                            continue
+                        if line[position] == '"':
+                            position += 1
+                            break
+                        position += 1
+                continue
+            if char == "'":
+                if line.startswith("'''", position):
+                    multiline_quote = "'''"
+                    position += 3
+                else:
+                    closing = line.find("'", position + 1)
+                    position = len(line) if closing == -1 else closing + 1
+                continue
+            position += 1
+    return inside
 
 
 def _declared_features_from_data(data: dict) -> set[str]:
@@ -321,6 +405,7 @@ __all__ = [
     "detect_doctest_hygiene",
     "detect_feature_hygiene",
     "manifest_ownership_skip_reason",
+    "undeclared_features",
     "ensure_readme_doctest_harness",
     "iter_missing_features",
     "missing_readme_doctest_harnesses",

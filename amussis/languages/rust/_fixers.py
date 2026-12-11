@@ -17,6 +17,7 @@ from amussis.languages.rust.detectors.cargo_policy import (
     detect_feature_hygiene,
     ensure_readme_doctest_harness,
     manifest_ownership_skip_reason,
+    undeclared_features,
 )
 from amussis.languages.rust.support import read_text_or_none
 
@@ -99,7 +100,13 @@ def fix_missing_features(
         if refusal is not None:
             skip_reasons[refusal] = skip_reasons.get(refusal, 0) + len(features)
             continue
-        updated = add_missing_features_to_manifest(manifest, sorted(features))
+        added = undeclared_features(manifest, features)
+        if added is None:
+            skip_reasons["manifest_unmutable"] = skip_reasons.get(
+                "manifest_unmutable", 0
+            ) + len(features)
+            continue
+        updated = add_missing_features_to_manifest(manifest, sorted(added))
         if updated is None:
             skip_reasons["manifest_unmutable"] = skip_reasons.get(
                 "manifest_unmutable", 0
@@ -107,6 +114,7 @@ def fix_missing_features(
             continue
         current = read_text_or_none(absolute)
         if updated == current:
+            # Nothing needed adding (stale entries): claim nothing.
             continue
         if not dry_run:
             safe_write_text(absolute, updated)
@@ -114,9 +122,12 @@ def fix_missing_features(
             {
                 "file": rel(absolute),
                 "removed": [
-                    entry["name"] for entry in entries if coerce_mapping(entry.get("detail")).get("manifest") == manifest
+                    entry["name"]
+                    for entry in entries
+                    if coerce_mapping(entry.get("detail")).get("manifest") == manifest
+                    and coerce_mapping(entry.get("detail")).get("feature") in added
                 ],
-                "lines_removed": len(features),
+                "lines_removed": len(added),
             }
         )
     return FixResult(entries=results, skip_reasons=skip_reasons)

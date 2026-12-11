@@ -473,6 +473,120 @@ def test_feature_fix_inserts_into_spaced_features_heading(tmp_path):
     assert set(tomllib.loads(text)["features"]) == {"default", "experimental"}
     assert second.entries == []
 
+def test_feature_fix_ignores_features_heading_inside_multiline_string(tmp_path):
+    # A quoted "[features]" line inside a multiline string is not a table:
+    # the parse says the table is absent, so the fixer must append a real
+    # [features] block instead of trusting the textual heading.
+    description = "\nExample manifest:\n\n[features]\nexperimental = []\n"
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n'
+        'description = """' + description + '"""\n',
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+
+    data = tomllib.loads(manifest.read_text())
+    assert data["features"] == {"experimental": []}
+    # TOML trims the newline right after the opening delimiter.
+    assert data["package"]["description"] == description[1:]
+
+
+def test_feature_fix_uses_real_features_heading_after_multiline_string(tmp_path):
+    # The parse says [features] exists (after the quoted snippet); the
+    # insertion must land in that real section, not after the quoted line.
+    description = "\nExample manifest:\n\n[features]\nexperimental = []\n"
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n'
+        'description = """' + description + '"""\n'
+        "\n[features]\ndefault = []\n",
+    )
+    _write(
+        tmp_path,
+        "src/lib.rs",
+        '#[cfg(feature = "experimental")]\npub fn experiment() {}\n',
+    )
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        entries, _ = detect_feature_hygiene(tmp_path)
+        assert [entry["name"] for entry in entries] == ["experimental"]
+        fix_missing_features(entries, dry_run=False)
+
+    data = tomllib.loads(manifest.read_text())
+    assert data["features"] == {"default": [], "experimental": []}
+    assert data["package"]["description"] == description[1:]
+
+
+def test_feature_fix_reports_only_actually_added_features(tmp_path):
+    # Stale entry list: "default" is already declared, so only
+    # "experimental" is added and the result must say exactly that.
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[features]\n"
+        "default = []\n",
+    )
+    fabricated = [
+        {
+            "file": "Cargo.toml",
+            "name": "default",
+            "detail": {"manifest": "Cargo.toml", "feature": "default"},
+        },
+        {
+            "file": "Cargo.toml",
+            "name": "experimental",
+            "detail": {"manifest": "Cargo.toml", "feature": "experimental"},
+        },
+    ]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries[0]["lines_removed"] == 1
+    assert result.entries[0]["removed"] == ["experimental"]
+    text = manifest.read_text()
+    assert text.count("default = []") == 1
+    assert tomllib.loads(text)["features"] == {
+        "default": [],
+        "experimental": [],
+    }
+
+
+def test_feature_fix_reports_nothing_when_all_features_already_declared(tmp_path):
+    manifest = _write(
+        tmp_path,
+        "Cargo.toml",
+        '[package]\nname = "demo-app"\nversion = "0.1.0"\nedition = "2021"\n\n'
+        "[features]\n"
+        "default = []\n",
+    )
+    before = manifest.read_text()
+    fabricated = [
+        {
+            "file": "Cargo.toml",
+            "name": "default",
+            "detail": {"manifest": "Cargo.toml", "feature": "default"},
+        }
+    ]
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        result = fix_missing_features(fabricated, dry_run=False)
+
+    assert result.entries == []
+    assert manifest.read_text() == before
+
 
 def test_feature_detector_and_fix_skip_unparseable_manifest(tmp_path):
     manifest = _write(
