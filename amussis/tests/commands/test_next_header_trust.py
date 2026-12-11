@@ -127,3 +127,43 @@ def test_scope_header_denominator_is_scoped_before_count_slicing(capsys) -> None
     out = capsys.readouterr().out
     assert "Queue: 2 of 3 items" in out
     assert "2 of 4" not in out
+
+def test_plain_next_prints_phase_line_without_explain_block(capsys) -> None:
+    """Plain ``next`` must carry the Mode context --explain used to hide.
+
+    The phase line is a stdout courtesy only: the JSON payload keeps its
+    ``queue_explanation`` exclusively for explicit ``--explain``.
+    """
+    issues = [
+        _issue("smells::src/a.py::one", file="src/a.py"),
+        _issue("smells::src/b.py::one", file="src/b.py"),
+    ]
+
+    written = _run(_plan(*issues), _state(*issues))
+
+    out = capsys.readouterr().out
+    assert "Phase: execute" in out
+    assert "Queue context:" not in out
+    assert "queue_explanation" not in written[0]
+
+def test_scoped_plain_next_phase_line_matches_scoped_explain_mode(capsys) -> None:
+    """``next --scope`` Phase line must equal ``next --scope --explain`` Mode.
+
+    The plain line used to read the unscoped ctx.snapshot while --explain
+    rebuilt a scoped snapshot: a scope matching nothing printed
+    "Phase: execute" over the empty view while --explain said "Mode: plan".
+    """
+    issues = [
+        _issue("smells::src/a.py::one", file="src/a.py"),
+        _issue("smells::src/b.py::one", file="src/b.py"),
+    ]
+
+    _run(_plan(*issues), _state(*issues), scope="src/zzz")
+    plain_out = capsys.readouterr().out
+
+    _run(_plan(*issues), _state(*issues), scope="src/zzz", explain=True)
+    explain_out = capsys.readouterr().out
+
+    assert "Phase: plan" in plain_out
+    assert "Phase: execute" not in plain_out
+    assert "Mode: plan" in explain_out

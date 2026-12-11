@@ -168,3 +168,71 @@ def test_tier_progress_table_renders_na_for_unmeasured_tiers(capsys) -> None:
     assert "█" not in unmeasured
     assert "75.0%" in measured
     assert "3" in measured.split("75.0%")[1]
+
+def test_render_terminal_status_tail_carries_triage_state_line(
+    monkeypatch, capsys
+) -> None:
+    """Status tail must name pending triage instead of a bare Next command."""
+    from amussis.engine._plan.schema import empty_plan
+
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 72.0}
+    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
+    issues = {
+        "obj::1": {
+            "id": "obj::1",
+            "status": "open",
+            "detector": "complexity",
+            "summary": "Objective work still open",
+            "tier": 1,
+            "file": "src/a.py",
+        },
+        "review::old": {
+            "id": "review::old",
+            "status": "open",
+            "detector": "review",
+            "summary": "Previously triaged review issue",
+            "tier": 1,
+            "file": "src/b.py",
+            "detail": {"dimension": "naming"},
+        },
+        "review::new": {
+            "id": "review::new",
+            "status": "open",
+            "detector": "review",
+            "summary": "New review issue",
+            "tier": 1,
+            "file": "src/c.py",
+            "detail": {"dimension": "naming"},
+        },
+    }
+    monkeypatch.setattr(flow_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(flow_mod, "write_status_query", lambda request: None)
+
+    flow_mod.render_terminal_status(
+        argparse.Namespace(path=".", lang=None),
+        state={
+            "issues": issues,
+            "work_items": dict(issues),
+            "potentials": {},
+            "scan_path": ".",
+            "scan_root": ".",
+            "dimension_scores": {},
+            "suppression": {},
+            "files_scanned": 0,
+            "scan_count": 5,
+            "last_scan": "2026-01-01T00:00:00Z",
+        },
+        config=ConfigView.from_mapping({}),
+        stats={"by_tier": {}},
+        dim_scores={},
+        scorecard_dims={},
+        subjective_measures=[],
+        suppression={},
+    )
+
+    out = capsys.readouterr().out
+    assert (
+        "Phase: execute \u00b7 triage: pending behind objective backlog "
+        "(1 new review item) \u2014 amussis plan triage" in out
+    )

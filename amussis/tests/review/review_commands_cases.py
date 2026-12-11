@@ -551,6 +551,7 @@ class TestCmdReviewPrepare:
         out = capsys.readouterr().out
         assert "Assessment import mode: attested external (durable scores)" in out
         assert "Import payload validation passed." in out
+        assert "Next: amussis review --import " in out
         assert "No state changes were made (--validate-import)." in out
         assert empty_state.get("subjective_assessments", {}) == {}
 

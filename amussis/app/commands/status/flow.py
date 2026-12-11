@@ -7,7 +7,10 @@ import logging
 from datetime import UTC
 from datetime import datetime as _dt
 
-from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
+from amussis.app.commands.helpers.guardrails import (
+    print_triage_guardrail_info,
+    print_triage_state_line,
+)
 from amussis.app.commands.helpers.lang import resolve_lang
 from amussis.app.commands.helpers.queue_progress import (
     ScoreDisplayMode,
@@ -255,6 +258,7 @@ def render_terminal_status(
         _logger.debug("commit tracking reminder skipped", exc_info=True)
 
     show_agent_plan(narrative, plan=active_plan)
+    print_triage_state_line(plan=plan, state=state)
 
     if narrative.get("headline"):
         print(colorize(f"  -> {narrative['headline']}", "cyan"))

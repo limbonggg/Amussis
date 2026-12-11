@@ -523,6 +523,21 @@ def test_plan_queue_output_file_carries_no_triage_banner(
     assert "TRIAGE PENDING" not in content
     assert "TRIAGE RECOVERY" not in content
 
+def test_bare_plan_tail_names_pending_triage(monkeypatch, tmp_path, capsys):
+    """Bare ``plan`` must name pending triage in its tail, after Next command."""
+    _write_scanned_project(tmp_path)
+    _plant_stale_triage(tmp_path)
+
+    exit_code = _run_cli(monkeypatch, tmp_path, ["plan"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "Next command:" in captured.out
+    assert "\u00b7 triage:" in captured.out
+    assert "since last triage" in captured.out
+    assert "amussis plan triage" in captured.out
+    assert captured.out.index("Next command:") < captured.out.index("\u00b7 triage:")
+
 
 def test_plan_cluster_export_with_no_steps_writes_no_output_file(
     monkeypatch, tmp_path, capsys

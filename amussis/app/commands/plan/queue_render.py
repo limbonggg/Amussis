@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from amussis.state_io import StateModel
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.app.commands.helpers.guardrails import print_triage_guardrail_info
+from amussis.app.commands.helpers.guardrails import (
+    print_triage_guardrail_info,
+    print_triage_state_line,
+)
 from amussis.app.commands.helpers.queue_progress import (
     QueueBreakdown,
     cluster_absent_from_execution_reason,
@@ -298,6 +301,11 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
                 print(colorize(f"  {reason}", "dim"))
         else:
             print(colorize("\n  Queue is empty.", "green"))
+        print_triage_state_line(
+            plan=plan,
+            state=state,
+            stream=sys.stderr if getattr(args, "output", None) else None,
+        )
         return
 
     display_items = _queue_display_items(items, top=top)
@@ -318,6 +326,11 @@ def cmd_plan_queue(args: argparse.Namespace) -> None:
         print(colorize(
             f"\n  ... and {remaining} more (use --top 0 to show all)", "dim"
         ))
+    print_triage_state_line(
+        plan=plan,
+        state=state,
+        stream=sys.stderr if getattr(args, "output", None) else None,
+    )
     print()
 
 

@@ -266,7 +266,7 @@ def cmd_resolve(args: argparse.Namespace) -> None:
     if narrative.get("milestone"):
         print(colorize(f"  → {narrative['milestone']}", "green"))
 
-    next_command = _print_next_command(state)
+    next_command = _print_next_command(state, plan)
     _write_resolve_query_entry(
         ResolveQueryContext(
             patterns=args.patterns,

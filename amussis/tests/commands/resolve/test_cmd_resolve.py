@@ -250,7 +250,7 @@ class TestCmdResolve:
         monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda _state: "")
+        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
         monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
         monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
         monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
@@ -504,7 +504,7 @@ class TestCmdResolve:
         monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda _state: "")
+        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
         monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
         monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
         monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
@@ -580,7 +580,7 @@ class TestCmdResolve:
         monkeypatch.setattr(resolve_mod, "show_score_with_plan_context", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "render_commit_guidance", lambda *_a: None)
         monkeypatch.setattr(resolve_mod, "_print_subjective_reset_hint", lambda **_kw: None)
-        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda _state: "")
+        monkeypatch.setattr(resolve_mod, "_print_next_command", lambda *_args, **_kwargs: "")
         monkeypatch.setattr(resolve_mod, "_write_resolve_query_entry", lambda _ctx: None)
         monkeypatch.setattr(resolve_mod, "print_fixed_next_user_message", lambda **_kw: None)
         monkeypatch.setattr(resolve_mod, "resolve_lang", lambda _args: None)
@@ -906,3 +906,44 @@ class TestResolveHelperModules:
             state_persistence_mod.mutate_state_or_exit(lambda _state: None, state_file)
         with pytest.raises(CommandError, match="could not save config: disk full"):
             state_persistence_mod.save_config_or_exit(config)
+
+def test_print_next_command_tail_names_pending_triage(capsys) -> None:
+    """Resolve tail must name pending triage instead of a bare Next command."""
+    from amussis.app.commands.resolve.render import _print_next_command
+    from amussis.engine._plan.schema import empty_plan
+
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 72.0}
+    plan["epic_triage_meta"] = {"triaged_ids": ["review::old"]}
+    state = {
+        "issues": {
+            "obj::1": {
+                "id": "obj::1",
+                "status": "open",
+                "detector": "complexity",
+                "summary": "Objective work still open",
+            },
+            "review::old": {
+                "id": "review::old",
+                "status": "open",
+                "detector": "review",
+                "summary": "Previously triaged review issue",
+            },
+            "review::new": {
+                "id": "review::new",
+                "status": "open",
+                "detector": "review",
+                "summary": "New review issue",
+            },
+        }
+    }
+
+    next_command = _print_next_command(state, plan)
+
+    out = capsys.readouterr().out
+    assert next_command == "amussis next"
+    assert (
+        "Phase: execute \u00b7 triage: pending behind objective backlog "
+        "(1 new review item) \u2014 amussis plan triage" in out
+    )
+    assert out.index("triage: pending") < out.index("Next command:")
