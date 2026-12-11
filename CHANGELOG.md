@@ -12,9 +12,11 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 - Rust subjective-review evidence deepened: abstraction-fitness reviews
   now receive measured structural signals — pass-through wrappers,
-  delegation-heavy types, facade modules, type-shape clusters (45
-  wrappers / 6 facades / 12 shape clusters measured on a real workspace
-  corpus that previously produced none) — and sibling-behavior context
+  delegation-heavy types, facade modules, type-shape clusters (51
+  wrappers / 5 facades / 6 shape clusters as re-measured on the merged
+  build — pre-repair counts shifted once constructor exclusion and
+  depth-aware scanning landed — on a real workspace corpus that
+  previously produced none) — and sibling-behavior context
   is populated from rust `use crate::`/`super::` imports instead of
   being empty for every non-python project.
 - Plain `amussis next` now carries the phase context line (Mode/Why)
