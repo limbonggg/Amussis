@@ -173,6 +173,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
   an additive `definition_files` key — implemented for rust and python —
   feeding API-surface evidence capped at 30 files selected breadth-first
   across directories for a representative consistency sample.
+- Review auth context no longer fabricates Postgres Row-Level-Security
+  findings for non-Postgres projects: `CREATE TABLE` detection (e.g. in
+  rusqlite/SQLite code) only feeds `rls_coverage` when the scanned corpus
+  shows Postgres-family affinity (driver/client markers or existing
+  Postgres RLS syntax); previously every table was reported as missing
+  RLS even where the concept does not exist.
 - `review --prepare` never told the orchestrating agent how to build
   the `provenance` block trusted imports require: `kind`/`blind`/`runner`
   were undocumented anywhere, and `packet_path` was never mentioned —

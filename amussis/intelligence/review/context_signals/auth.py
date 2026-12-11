@@ -101,6 +101,17 @@ _RLS_POLICY_RE = re.compile(
     re.IGNORECASE,
 )
 _SUPABASE_CLIENT_RE = re.compile(r"\bcreateClient\b")
+# Row-Level Security is Postgres-family technology (the enable/policy syntax
+# above is literally Postgres). Tables in a corpus with no Postgres affinity
+# -- SQLite, flat files, anything else -- cannot carry RLS, so flagging them
+# as "without RLS" fabricates a violation class the project does not have.
+# Affinity self-evidences when existing Postgres RLS syntax or any
+# Postgres-family driver/client marker appears in the scanned corpus.
+_POSTGRES_AFFINITY_RE = re.compile(
+    r"(?:\bpostgres(?:ql)?\b|\bpsycopg2?\b|\basyncpg\b|\bpg8000\b|\bPgPool(?:Options)?\b|\bPgConnection\b|\bcreateClient\b"
+    r"|ENABLE\s+ROW\s+LEVEL\s+SECURITY|CREATE\s+POLICY)",
+    re.IGNORECASE,
+)
 
 
 def _normalize_sql_ident(raw: str) -> str:
@@ -191,6 +202,12 @@ def gather_auth_context(
     auth_guard_patterns: dict[str, int] = {}
     auth_usage_patterns: dict[str, int] = {}
 
+    # Affinity evidence counts from ANY scanned file, not only auth-source
+    # files: a driver import typically lives in a db/pool module that has no
+    # auth markers of its own.
+    postgres_affinity = any(
+        _POSTGRES_AFFINITY_RE.search(content) for content in file_contents.values()
+    )
     for filepath, content in file_contents.items():
         if not _is_auth_source_file(filepath):
             continue
@@ -245,6 +262,11 @@ def gather_auth_context(
         if total_auth_signals > 0:
             auth_patterns[rpath] = total_auth_signals
 
+    if not postgres_affinity:
+        # No Postgres-family evidence anywhere in the scanned corpus: RLS is
+        # not a concept the project's storage can express, so absence of it
+        # is not a finding. Honest silence beats fabricated violations.
+        rls_tables = set()
     tables_without_rls = rls_tables - rls_enabled
     rls_files: dict[str, list[str]] = {
         table: sorted(
