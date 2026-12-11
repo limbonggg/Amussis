@@ -743,3 +743,9 @@ format = "{collected} collected / {executed} executed / {skipped} skipped @ {ins
 # exists to expose: do not regenerate over an unexplained drop.
 min_collected_core = 12052
 min_collected_full = 12061
+[[skip]]
+module = "amussis.tests.base.test_discovery_gitignore"
+# 13 test(s) in this module skip as a unit; every case exercises git-aware
+# discovery semantics, so without git there is nothing meaningful to run.
+tool = "git"
+reason = "git is not installed, so gitignore-discovery behavior cannot be exercised."

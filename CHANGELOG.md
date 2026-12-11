@@ -10,6 +10,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Source discovery now respects `.gitignore` in git worktrees: untracked
+  files matching ignore patterns (build output, vendored trees,
+  fixture corpora like `.agents/`) are excluded from scans. Tracked
+  files are never filtered — gitignore semantics do not apply to them —
+  and non-git trees (tarball extracts, plain directories) discover
+  everything as before. Symlinked scan roots are handled via resolved
+  git detection. Default on; disable per project with `amussis config set respect_gitignore false`.
+
 - README quickstart now carries grep-able machine checks (`amussis --version`
   install proof, scan exit-code semantics) and the canned agent prompt names
   the numeric target, the mid-queue review/rescan prohibitions, the exit-3

@@ -201,6 +201,8 @@ class RuntimeContext:
     source_file_cache: SourceFileCache = field(
         default_factory=lambda: SourceFileCache(max_entries=16)
     )
+    respect_gitignore: bool = True
+    gitignore_cache: dict[str, frozenset[str] | None] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if isinstance(self.file_text_cache, FileTextCache):

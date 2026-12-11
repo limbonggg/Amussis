@@ -45,6 +45,12 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
         str, "scorecard.png", "Output path for scorecard image (operator scope)"
     ),
     "exclude": ConfigKey(list, [], "Path patterns to exclude from scanning (operator scope)"),
+    "respect_gitignore": ConfigKey(
+        bool,
+        True,
+        "Exclude gitignored files from discovery when the scan root is inside "
+        "a git worktree (project scope; tracked files are never excluded)",
+    ),
     "ignore": ConfigKey(list, [], "Issue patterns to suppress (operator scope)"),
     "ignore_metadata": ConfigKey(
         dict, {}, "Ignore metadata {pattern: {note, added_at}} (operator scope)"
@@ -247,6 +253,10 @@ class ConfigView(Mapping[str, Any]):
     @property
     def exclude(self) -> list[str]:
         return cast(list[str], self._typed("exclude", _is_str_list))
+
+    @property
+    def respect_gitignore(self) -> bool:
+        return cast(bool, self._typed("respect_gitignore", _is_bool))
 
     @property
     def ignore(self) -> list[str]:
