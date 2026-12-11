@@ -187,6 +187,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Scan cost governance: whole-workspace rustdoc now runs as one
+  consolidated `cargo doc --workspace` invocation with per-package failure
+  attribution preserved (measured -29% cold / -92% warm at 12-crate scale,
+  identical finding sets) instead of one cargo invocation per package; the
+  rustdoc phase gains a hard time budget
+  (`AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS`, default 600s) enforced across
+  metadata + all invocations, degrading to honest reduced coverage on
+  exhaustion instead of burning N x 120s; jscpd warm invocations skip the
+  npm registry re-check (~34% less npx overhead) unless the operator sets
+  their own offline preference.
 - Review-import packet-sha binding integrity: `--validate-import` now
   refuses a malformed/ambiguous or unretained packet identity instead of
   printing success, and a degraded import join never downgrades already-

@@ -275,13 +275,39 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
         return
 
 
-def _run_jscpd_command(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
+    """Child env for the npx path: skip npm's per-invocation registry re-check.
+
+    Warm-cache npx overhead measured ~0.27s of a ~0.30s invocation (the
+    direct binary runs in ~0.03s); `prefer-offline` cuts that by a third
+    and still downloads on a cold cache (`prefer`, never `offline`). A
+    user-set value in any spelling wins; the installed-binary path and
+    non-jscpd commands are untouched (inherit parent env exactly).
+    """
+    if not cmd_prefix or "jscpd" not in Path(cmd_prefix[-1]).name:
+        return None
+    if not any(Path(part).name == "npx" for part in cmd_prefix):
+        return None
+    for key in os.environ:
+        if key.upper().replace("-", "_") == "NPM_CONFIG_PREFER_OFFLINE":
+            return None
+    return {
+        **os.environ,
+        "NPM_CONFIG_PREFER_OFFLINE": "true",
+        "npm_config_prefer_offline": "true",
+    }
+
+
+def _run_jscpd_command(
+    cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.Popen(  # nosec B603
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env=env,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
@@ -348,6 +374,7 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                     "--silent",
                 ],
                 timeout=timeout_seconds,
+                env=_jscpd_env(cmd_prefix),
             )
         except FileNotFoundError:
             warn_best_effort(

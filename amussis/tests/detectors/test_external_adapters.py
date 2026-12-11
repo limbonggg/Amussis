@@ -689,6 +689,51 @@ class TestJscpdAdapter:
         killpg.assert_called_once()
         assert killpg.call_args.args[0] == 9876
 
+    def _detect_capturing_env(self, tmp_path, prefix, monkeypatch):
+        """Run detect_with_jscpd with a fake runner; return captured kwargs."""
+        report_file = tmp_path / "jscpd-report.json"
+        report_file.write_text(json.dumps({"duplicates": []}))
+        captured = {}
+
+        def _fake_run(_cmd, **kwargs):
+            captured.update(kwargs)
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch(
+            "amussis.engine.detectors.jscpd_adapter._resolve_jscpd_command",
+            return_value=prefix,
+        ), patch(
+            "amussis.engine.detectors.jscpd_adapter._run_jscpd_command",
+            side_effect=_fake_run,
+        ), patch("tempfile.TemporaryDirectory") as mock_td:
+            mock_td.return_value.__enter__.return_value = str(tmp_path)
+            mock_td.return_value.__exit__.return_value = None
+            assert detect_with_jscpd(tmp_path) == []
+        return captured
+
+    def test_npx_path_gets_prefer_offline_env(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("NPM_CONFIG_PREFER_OFFLINE", raising=False)
+        monkeypatch.delenv("npm_config_prefer_offline", raising=False)
+        captured = self._detect_capturing_env(
+            tmp_path, ["/usr/bin/npx", "--yes", "jscpd"], monkeypatch
+        )
+        assert captured["env"]["NPM_CONFIG_PREFER_OFFLINE"] == "true"
+
+    def test_user_prefer_offline_choice_is_respected(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("NPM_CONFIG_PREFER_OFFLINE", "false")
+        captured = self._detect_capturing_env(
+            tmp_path, ["/usr/bin/npx", "--yes", "jscpd"], monkeypatch
+        )
+        assert captured["env"] is None
+
+    def test_direct_bin_path_gets_no_env_overlay(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("NPM_CONFIG_PREFER_OFFLINE", raising=False)
+        monkeypatch.delenv("npm_config_prefer_offline", raising=False)
+        captured = self._detect_capturing_env(
+            tmp_path, ["/usr/local/bin/jscpd"], monkeypatch
+        )
+        assert captured["env"] is None
+
     def test_returns_empty_on_no_duplicates(self, tmp_path):
         result = _parse_jscpd_report({"duplicates": []}, tmp_path)
         assert result == []

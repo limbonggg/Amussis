@@ -207,6 +207,9 @@ def run_tool_result(
                     f"tool exited with code {result.returncode} and produced no parseable entries"
                     + (f": {preview}" if preview else "")
                 ),
+                # Parser meta must survive here too: tuple parsers use it
+                # for failure attribution even when no entries parsed.
+                meta=meta,
                 returncode=result.returncode,
             )
         return ToolRunResult(
