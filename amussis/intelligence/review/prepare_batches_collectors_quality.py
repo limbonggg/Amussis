@@ -119,6 +119,13 @@ def _abstractions_files(
         for item in ctx.abstractions.get("typed_dict_violations", [])
         if isinstance(item, dict)
     ]
+    type_shape_files = [
+        {"file": filepath}
+        for item in ctx.abstractions.get("type_shape_clusters", [])
+        if isinstance(item, dict)
+        for filepath in item.get("files", [])
+        if isinstance(filepath, str)
+    ]
     complexity_files = [
         {"file": item.get("file", "")}
         for item in ctx.abstractions.get("complexity_hotspots", [])
@@ -140,6 +147,7 @@ def _abstractions_files(
             delegation_files,
             facade_files,
             type_violation_files,
+            type_shape_files,
             complexity_files,
             cycle_files,
         ],
@@ -158,6 +166,8 @@ def _directory_diverse_files(paths: list[str], limit: int) -> list[str]:
     846-file surface still represents every directory before any directory
     repeats. Deterministic for identical input.
     """
+    if limit <= 0:
+        return []
     if len(paths) <= limit:
         return list(paths)
     by_dir: dict[str, list[str]] = {}

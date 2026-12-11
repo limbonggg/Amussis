@@ -600,3 +600,44 @@ def test_directory_diverse_curation_strides_when_dirs_exceed_limit() -> None:
     assert len(represented) == 30  # one per directory when dirs outnumber slots
     assert _directory_diverse_files(paths, 30) == result  # deterministic
 
+
+def test_directory_diverse_files_zero_limit_is_empty_not_division_error() -> None:
+    """A zero cap is a valid 'select nothing' request, not a crash."""
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _directory_diverse_files,
+    )
+
+    paths = [f"crate{index:02d}/src/lib.rs" for index in range(40)]
+
+    assert _directory_diverse_files(paths, 0) == []
+    assert _directory_diverse_files(paths, -1) == []
+    assert _directory_diverse_files([], 0) == []
+
+
+def test_abstractions_collector_selects_type_shape_cluster_files() -> None:
+    """Type-shape clusters must contribute evidence files, not just context.
+
+    The abstractions selector reads exact context keys; a cluster key it
+    never reads would populate context while selecting zero files.
+    """
+    from amussis.intelligence.review.prepare_batches_collectors_quality import (
+        _abstractions_files,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "type_shape_clusters": [
+                    {
+                        "fields": ["id", "name"],
+                        "types": ["Alpha", "Beta"],
+                        "files": ["src/a.rs", "src/b.rs"],
+                        "type_count": 2,
+                    }
+                ]
+            }
+        }
+    )
+
+    assert _abstractions_files(ctx) == ["src/a.rs", "src/b.rs"]
+

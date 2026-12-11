@@ -93,12 +93,18 @@ def _build_holistic_context_inner(
         coupling=_coupling_context(file_contents),
         conventions={
             "naming_by_directory": _naming_conventions_context(file_contents),
-            "sibling_behavior": _sibling_behavior_context(file_contents),
+            "sibling_behavior": _sibling_behavior_context(
+                file_contents,
+                hook=getattr(lang, "review_sibling_imports_fn", None),
+            ),
         },
         errors={
             "strategy_by_directory": _error_strategy_context(file_contents),
         },
-        abstractions=_abstractions_context(file_contents),
+        abstractions=_abstractions_context(
+            file_contents,
+            hook=getattr(lang, "review_abstraction_signals_fn", None),
+        ),
         dependencies=_dependencies_context(state, allowed_files=allowed_rel_files),
         testing=_testing_context(
             lang,

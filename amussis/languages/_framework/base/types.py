@@ -163,6 +163,19 @@ class LangConfig:
     # consumed as evidence by the testing_api collector. Existing keys
     # are unchanged (additive contract).
     review_api_surface_fn: Callable[[dict[str, str]], dict] | None = None
+    # review_abstraction_signals_fn(file_contents) returns additive
+    # collector-shaped abstraction signals (``wrappers_by_file``,
+    # ``delegation_classes``, ``facade_modules``, ``trait_declarations``,
+    # ``trait_implementations``, ``type_shapes``,
+    # ``function_signatures``) merged into _abstractions_context before
+    # derived counts/sub-axes. Rust fills the parts the python-AST
+    # collectors cannot see; absent hook keeps the generic behavior.
+    review_abstraction_signals_fn: Callable[[dict[str, str]], dict] | None = None
+    # review_sibling_imports_fn(file_contents) returns
+    # {filepath: [imported names]} unioned into sibling_behavior_context's
+    # python-shaped extraction. Rust contributes crate::/super::/self::
+    # use leaves.
+    review_sibling_imports_fn: Callable[[dict[str, str]], dict] | None = None
     review_guidance: dict = field(default_factory=dict)
     holistic_review_dimensions: list[str] = field(default_factory=list)
     migration_pattern_pairs: list[tuple[str, object, object]] = field(

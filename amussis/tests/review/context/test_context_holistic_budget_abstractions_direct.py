@@ -58,3 +58,27 @@ def test_budget_abstractions_compute_sub_axes_callable() -> None:
         "definition_directness",
         "type_discipline",
     }
+
+
+def test_budget_abstractions_type_shape_clusters_trimmed_largest_first() -> None:
+    # Producer order is largest-first (type_count descending, as the rust
+    # hook sorts its type_shapes); the packet keeps the first 20 as-is.
+    clusters = [
+        {"fields": [f"field_{index}"], "type_count": index}
+        for index in range(24, -1, -1)
+    ]
+
+    context = axes_mod._build_type_discipline_context(
+        typed_dict_violations=[], type_shape_clusters=clusters
+    )
+
+    trimmed = context["type_shape_clusters"]
+    assert [item["type_count"] for item in trimmed] == list(range(24, 4, -1))
+
+    # No key is dereferenced here, so bare cluster dicts from direct
+    # callers trim in producer order too.
+    bare = [{"fields": [f"field_{index}"]} for index in range(25)]
+    bare_context = axes_mod._build_type_discipline_context(
+        typed_dict_violations=[], type_shape_clusters=bare
+    )
+    assert bare_context["type_shape_clusters"] == bare[:20]
