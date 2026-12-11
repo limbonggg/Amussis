@@ -90,5 +90,5 @@ def _print_unclustered_issues(
             print(colorize(f"    ... and {len(unclustered) - 10} more", "dim"))
         return
     if open_issues:
-        organized, total, _ = triage_coverage(plan)
+        organized, total, _ = triage_coverage(plan, open_review_ids=set(open_issues.keys()))
         print(colorize(f"\n  All {organized}/{total} issues are dispositioned.", "green"))

@@ -381,3 +381,66 @@ def test_layout_coverage_labels_skips_as_dispositioned(monkeypatch, capsys) -> N
     out = capsys.readouterr().out
     assert "Coverage: 2/2 dispositioned (100%)" in out
     assert "in clusters" not in out
+
+def test_progress_dispositioned_counts_finally_skipped_in_denominator(monkeypatch, capsys) -> None:
+    """Roast-pinned: the progress twin surface must pass open_review_ids —
+    skipped issues leave queue_order, so a queue-derived denominator
+    contradicts the skipped-inclusive numerator."""
+    from amussis.app.commands.plan.triage.display import progress as progress_mod
+
+    review_a = "review::src/a.py::dim_a"
+    review_b = "review::src/b.py::dim_b"
+    plan = {
+        "queue_order": [review_a],  # review_b left the queue when skipped
+        "skipped": {review_b: {"note": "x" * 90, "kind": "permanent"}},
+        "clusters": {"c1": {"issue_ids": [review_a], "action_steps": []}},
+    }
+    open_issues = {
+        review_a: {"summary": "a", "detail": {"dimension": "d"}},
+        review_b: {"summary": "b", "detail": {"dimension": "d"}},
+    }
+    progress_mod._print_unclustered_or_complete = getattr(
+        progress_mod, "_print_unclustered_or_complete", None
+    )
+    # drive the actual branch: no unclustered, open issues present
+    progress_mod.print_organize_result = getattr(progress_mod, "print_organize_result", None)
+    # call the internal helper directly through the public surface:
+    # the dispositioned line prints when unclustered is empty
+    printed = []
+    monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(str(x) for x in a)))
+    # locate the exact function containing the triage_coverage call
+    import inspect
+    source_fns = [
+        obj for name, obj in inspect.getmembers(progress_mod, inspect.isfunction)
+        if obj.__module__ == progress_mod.__name__
+    ]
+    target = None
+    for fn in source_fns:
+        try:
+            if "triage_coverage(plan" in inspect.getsource(fn):
+                target = fn
+                break
+        except OSError:
+            continue
+    assert target is not None, "no progress fn calls triage_coverage"
+    sig = inspect.signature(target)
+    kwargs = {}
+    for name in sig.parameters:
+        if name == "plan":
+            kwargs[name] = plan
+        elif name in ("open_issues", "issues"):
+            kwargs[name] = open_issues
+        elif name in ("unclustered", "unclustered_ids"):
+            kwargs[name] = []
+        elif name == "colorize":
+            kwargs[name] = lambda text, *_a, **_k: text
+        elif name == "clusters":
+            kwargs[name] = plan["clusters"]
+    try:
+        target(**kwargs)
+    except TypeError:
+        # signature mismatch — the pin cannot drive the surface this way
+        raise AssertionError(f"pin cannot drive {target.__name__}{sig}")
+    text = "\n".join(printed)
+    assert "2/2" in text, f"expected 2/2 dispositioned in output, got: {text[:200]}"
+
