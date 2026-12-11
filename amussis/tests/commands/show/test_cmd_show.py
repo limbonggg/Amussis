@@ -43,6 +43,24 @@ class TestFormatDetail:
         parts = format_detail({"line": 42})
         assert "line: 42" in parts
 
+    def test_clippy_detail_renders_line_lint_column_snippet(self):
+        parts = format_detail(
+            {
+                "line": 3,
+                "column": 43,
+                "code": "clippy::doc_markdown",
+                "kind": "doc_markdown",
+                "snippet": "//! are UUIDv7 (time-ordered).",
+                "suggestion": "try: `UUIDv7`",
+            }
+        )
+        assert "line: 3" in parts
+        assert "lint: clippy::doc_markdown" in parts
+        assert "column: 43" in parts
+        assert "kind: doc_markdown" in parts
+        assert "snippet: //! are UUIDv7 (time-ordered)." in parts
+        assert "suggestion: try: `UUIDv7`" in parts
+
     def test_lines_list_truncated(self):
         parts = format_detail({"lines": [1, 2, 3, 4, 5, 6, 7]})
         lines_part = [p for p in parts if p.startswith("lines:")]

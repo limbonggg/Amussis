@@ -98,3 +98,88 @@ def test_phase_coupling_does_not_emit_generic_cycles_for_rust_sibling_uses(tmp_p
 
     assert [issue for issue in issues if issue["detector"] == "cycles"] == []
     assert potentials["cycles"] == 0
+
+def test_clippy_phase_preserves_entry_detail(tmp_path, monkeypatch):
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    detail = {
+        "line": 3,
+        "column": 43,
+        "code": "clippy::doc_markdown",
+        "kind": "doc_markdown",
+        "snippet": "//! are UUIDv7 (time-ordered).",
+        "suggestion": "try: `UUIDv7`",
+    }
+    entry = {
+        "file": "src/lib.rs",
+        "line": 3,
+        "message": "[clippy::doc_markdown] warning: missing backticks",
+        "detail": detail,
+    }
+
+    def fake_run_cargo_result(command, path, parser):
+        return ToolRunResult(entries=[entry], status="ok", returncode=0)
+
+    monkeypatch.setattr(rust_phases, "run_cargo_result", fake_run_cargo_result)
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        issues, counts = rust_phases.tool_phase_clippy().run(
+            tmp_path, SimpleNamespace()
+        )
+
+    assert counts == {"clippy_warning": 1}
+    assert issues[0]["detail"] == detail
+
+def test_clippy_phase_keeps_workspace_facts_as_distinct_items(tmp_path, monkeypatch):
+    """Reattributed workspace lints share file:line; the parser's per-fact
+    entry id must keep them as separate work items (not one collapsed id)."""
+    from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
+    from amussis.languages.rust import phases as rust_phases
+
+    def workspace_entry(file: str, code: str, fact: str) -> dict:
+        return {
+            "file": file,
+            "line": 1,
+            "message": f"[{code}] warning: fact {fact}",
+            "id": f"{code}::{fact}",
+            "detail": {
+                "line": 1,
+                "column": 1,
+                "code": code,
+                "kind": code.removeprefix("clippy::"),
+                "fact": fact,
+            },
+        }
+
+    entries = [
+        workspace_entry(
+            "crates/config/Cargo.toml", "clippy::cargo_common_metadata", "categories"
+        ),
+        workspace_entry(
+            "crates/config/Cargo.toml", "clippy::cargo_common_metadata", "description"
+        ),
+        workspace_entry("Cargo.toml", "clippy::multiple_crate_versions", "syn"),
+        workspace_entry(
+            "Cargo.toml", "clippy::multiple_crate_versions", "windows-sys"
+        ),
+    ]
+
+    def fake_run_cargo_result(command, path, parser):
+        return ToolRunResult(entries=entries, status="ok", returncode=0)
+
+    monkeypatch.setattr(rust_phases, "run_cargo_result", fake_run_cargo_result)
+
+    with runtime_scope(RuntimeContext(project_root=tmp_path)):
+        issues, counts = rust_phases.tool_phase_clippy().run(
+            tmp_path, SimpleNamespace()
+        )
+
+    assert counts == {"clippy_warning": 4}
+    assert [issue["detail"]["fact"] for issue in issues] == [
+        "categories",
+        "description",
+        "syn",
+        "windows-sys",
+    ]
+    assert len({issue["id"] for issue in issues}) == 4

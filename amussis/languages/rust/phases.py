@@ -233,10 +233,11 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
             make_issue(
                 detector,
                 entry["file"],
-                f"{detector}::{entry['line']}",
+                str(entry.get("id") or f"{detector}::{entry['line']}"),
                 tier=tier,
                 confidence="medium",
                 summary=entry["message"],
+                detail=entry.get("detail") if isinstance(entry.get("detail"), dict) else None,
             )
             for entry in result.entries
         ]

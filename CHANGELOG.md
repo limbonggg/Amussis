@@ -171,6 +171,15 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Clippy/rustdoc pipeline mechanics repaired: repeated diagnostics no
+  longer collapse distinct facts into one item (per-fact IDs for
+  workspace lints, dedup by code+message-text instead of rendered text),
+  findings now carry their structured detail (lint code, column, snippet,
+  suggestion) into stored state and `show`, auto-clustering keys on the
+  true lint code producing per-lint clusters instead of one mega-cluster,
+  and test-zone files are exempt from restriction lints whose strictness
+  targets production code. Measured on a real cold-cache workspace: clippy
+  findings 453 → 280 with every item actionable.
 - Rust autofixers no longer corrupt code while reporting success: `crate-imports` now rewrites only detector-confirmed leading tokens on comment/string-masked text (sibling path segments sharing the crate name, `use`-shaped text in raw strings and comments are preserved — previously build-breaking); `cargo-features` detects the features table via parsed TOML (no duplicate `[features]` for variant headings), refuses unparseable manifests, and never mutates a manifest that does not own the file (previously broke virtual workspace roots); `readme-doctests` warns that `cargo test --doc` must be run after harness injection.
 - Rust scan warm cost: `find_workspace_root`/`_load_toml_dict` were
   re-walking ancestors and re-parsing TOML on every use-spec resolution
