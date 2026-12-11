@@ -33,6 +33,7 @@ from amussis.engine.plan_triage import (
 from amussis.engine.plan_triage import (
     ReflectDisposition,
     parse_reflect_dispositions,
+    reflect_accounting_ids,
 )
 from ..validation.refusals import captured_stdout, refuse_blocked, refuse_usage
 from ..validation.stage_policy import auto_confirm_observe_if_attested
@@ -159,14 +160,10 @@ def _validate_reflect_submission(
                 )
             )
 
-    valid_ids = set(review_issues.keys())
-
-    dispositions = coerce_mapping(epic_meta.get("issue_dispositions"))
-    auto_skipped_ids = {
-        issue_id for issue_id, disp in dispositions.items()
-        if coerce_mapping(disp).get("decision_source") == "observe_auto"
-    }
-    accounting_ids = valid_ids - auto_skipped_ids
+    accounting_ids = reflect_accounting_ids(
+        set(review_issues.keys()),
+        coerce_mapping(epic_meta.get("issue_dispositions")),
+    )
 
     (accounting_ok, cited_ids, missing_ids, duplicate_ids), accounting_report = captured_stdout(
         validate_and_report_reflect_accounting,
@@ -242,15 +239,22 @@ def _persist_reflect_stage(
     meta["triage_stages"] = stages
     clear_protected_triage_artifacts(plan)
     protected_ids = protected_review_issue_ids(plan)
-
     if not is_reuse:
         cascade_clear_dispositions(meta, "reflect")
 
+    now = utc_now()
+    existing = coerce_mapping(existing_stage)
+    first_recorded_at = (
+        str(existing.get("first_recorded_at") or "")
+        or str(existing.get("timestamp") or "")
+        or now
+    )
     reflect_stage: dict = {
         "stage": "reflect",
         "report": report,
         "cited_ids": sorted(cited_ids),
-        "timestamp": utc_now(),
+        "timestamp": now,
+        "first_recorded_at": first_recorded_at,
         "issue_count": issue_count,
         "missing_issue_ids": missing_ids,
         "duplicate_issue_ids": duplicate_ids,

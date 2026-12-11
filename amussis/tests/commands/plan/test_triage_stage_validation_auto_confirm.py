@@ -147,3 +147,101 @@ def test_auto_confirm_reflect_for_organize_blocks_incomplete_accounting(capsys) 
     assert "def45678" in str(excinfo.value)
     assert "account for every open review issue exactly once" not in capsys.readouterr().out
     assert "confirmed_at" not in stages["reflect"]
+
+
+def _observe_auto_plan() -> dict:
+    return {
+        "clusters": {
+            "fix-naming": {
+                "auto": False,
+                "issue_ids": ["review::test.py::abc12345"],
+            }
+        },
+        "epic_triage_meta": {
+            "issue_dispositions": {
+                "review::test.py::def45678": {
+                    "decision": "skip",
+                    "target": "exaggerated",
+                    "decision_source": "observe_auto",
+                }
+            }
+        },
+    }
+
+
+def _two_issue_input() -> SimpleNamespace:
+    return SimpleNamespace(
+        review_issues={
+            "review::test.py::abc12345": {"detail": {"dimension": "naming"}},
+            "review::test.py::def45678": {"detail": {"dimension": "naming"}},
+        },
+        resolved_issues={},
+    )
+
+
+_ATTESTATION = (
+    "I have thoroughly reviewed the naming dimension and the fix-naming "
+    "cluster strategy is consistent with current code evidence and priorities."
+)
+
+
+def test_auto_confirm_reflect_for_organize_treats_observe_auto_as_accounted() -> None:
+    """E2E-D1: reflect ledgers the genuine issue only; the observe-auto
+    disposition in the unified map accounts for the exaggerated one, so the
+    organize gate must not refuse correct reflect work (exit 3)."""
+    plan = _observe_auto_plan()
+    stages = {
+        "reflect": {
+            "stage": "reflect",
+            "report": "Cluster fix-naming handles review::test.py::abc12345 after code review.",
+        }
+    }
+    saved: list[dict] = []
+
+    ok = auto_confirm_reflect_for_organize(
+        args=argparse.Namespace(),
+        plan=plan,
+        stages=stages,
+        attestation=_ATTESTATION,
+        deps=ReflectAutoConfirmDeps(
+            triage_input=_two_issue_input(),
+            detect_recurring_patterns_fn=lambda _open, _resolved: {},
+            save_plan_fn=lambda p: saved.append(p),
+        ),
+        utc_now_fn=lambda: "2026-03-08T00:00:00Z",
+    )
+
+    assert ok is True
+    assert stages["reflect"]["missing_issue_ids"] == []
+    assert stages["reflect"]["confirmed_at"] == "2026-03-08T00:00:00Z"
+    assert saved == [plan]
+
+
+def test_auto_confirm_reflect_still_blocks_missing_genuine_issue(capsys) -> None:
+    """Anti-gaming: exempting observe-auto ids must not exempt genuine ones.
+    The refusal must name the genuine missing issue and must not demand the
+    observe-auto token the reflect prompt told the author to omit."""
+    plan = _observe_auto_plan()
+    stages = {
+        "reflect": {
+            "stage": "reflect",
+            "report": "Cluster alpha strategy paragraph without any issue citations.",
+        }
+    }
+
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        auto_confirm_reflect_for_organize(
+            args=argparse.Namespace(),
+            plan=plan,
+            stages=stages,
+            attestation=_ATTESTATION,
+            deps=ReflectAutoConfirmDeps(
+                triage_input=_two_issue_input(),
+                detect_recurring_patterns_fn=lambda _open, _resolved: {},
+            ),
+        )
+
+    assert excinfo.value.exit_code == 3
+    assert "abc12345" in str(excinfo.value)
+    assert "def45678" not in str(excinfo.value)
+    assert "confirmed_at" not in stages["reflect"]

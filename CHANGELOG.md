@@ -187,6 +187,12 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Triage ledger consistency: the reflect validator and organize gate now
+  share one disposition accounting (observe auto-skips no longer cause an
+  exit-3 refusal on correct triage work — the first-cycle blocker found
+  in end-to-end validation); temporary deferrals no longer inflate
+  coverage (they are deferrals, not dispositions), and the coverage
+  display label reads dispositioned rather than in clusters.
 - Clean-zero auto-resolve: a detector reaching zero findings on a clean
   run now auto-resolves its open items with evidence-backed
   `resolution_kind` instead of leaving them open forever under a

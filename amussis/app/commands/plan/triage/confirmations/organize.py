@@ -27,6 +27,7 @@ from .shared import (
     finalize_stage_confirmation,
 )
 from ..validation.refusals import refuse_blocked
+from ..validation.organize_rendering import _reflect_window_start
 from amussis.base.coercions import coerce_mapping
 
 
@@ -73,7 +74,7 @@ def _require_clustered_review_issues(plan: dict, state: dict) -> bool:
 
 
 def _print_reflect_activity_summary(plan: dict, stages: dict) -> None:
-    reflect_ts = coerce_mapping(stages.get("reflect")).get("timestamp", "")
+    reflect_ts = _reflect_window_start(stages)
     if not reflect_ts:
         return
     activity = count_log_activity_since(plan, reflect_ts)

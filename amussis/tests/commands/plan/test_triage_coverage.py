@@ -162,3 +162,55 @@ class TestTriageCoverage:
 
         assert total == 2
         assert organized == 0
+
+    def test_coverage_counts_skipped_issue_as_dispositioned(self):
+        """E2E-D9: an observe-auto-skipped issue is dispositioned, not
+        'not yet in any cluster' — coverage must count plan skips."""
+        plan = _plan_with_queue(
+            "review::test.py::naming_issue",
+            "review::test.py::exaggerated_issue",
+            clustered=["review::test.py::naming_issue"],
+        )
+        plan["skipped"]["review::test.py::exaggerated_issue"] = {
+            "issue_id": "review::test.py::exaggerated_issue",
+            "kind": "triage_observe_auto",
+            "reason": "exaggerated",
+        }
+        organized, total, _ = triage_coverage(
+            plan,
+            open_review_ids=_review_ids(
+                "review::test.py::naming_issue",
+                "review::test.py::exaggerated_issue",
+            ),
+        )
+        assert total == 2
+        assert organized == 2
+
+    def test_coverage_does_not_count_temporary_deferral_as_dispositioned(self):
+        """A merely deferred issue (skip kind "temporary") is not an explicit
+        final decision — mirroring organize_policy, it must not inflate
+        completion coverage."""
+        plan = _plan_with_queue(
+            "review::test.py::deferred_issue",
+            "review::test.py::skipped_issue",
+            clustered=["review::test.py::skipped_issue"],
+        )
+        plan["skipped"]["review::test.py::deferred_issue"] = {
+            "issue_id": "review::test.py::deferred_issue",
+            "kind": "temporary",
+            "note": "later",
+        }
+        plan["skipped"]["review::test.py::skipped_issue"] = {
+            "issue_id": "review::test.py::skipped_issue",
+            "kind": "permanent",
+            "note": "wontfix",
+        }
+        organized, total, _ = triage_coverage(
+            plan,
+            open_review_ids=_review_ids(
+                "review::test.py::deferred_issue",
+                "review::test.py::skipped_issue",
+            ),
+        )
+        assert total == 2
+        assert organized == 1
