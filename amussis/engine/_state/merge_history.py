@@ -47,12 +47,13 @@ def _record_scan_metadata(
     scan's timestamp stays in ``last_scan``, and the measurement's own
     freshness is recorded under ``scan_metadata.last_measurement_scan``
     instead, so consumers can tell mechanical truth was refreshed without
-    a lifecycle scan. The ``scan_gate_status`` predicate additionally
-    folds the count back by the number of measurement scans since the
-    cycle started (``scan_metadata.measure_only_scans_since_baseline``),
-    so a measurement can never read as the cycle's post-plan scan. The
-    next full scan clears the measurement markers: its ``last_scan`` then
-    covers both.
+    a lifecycle scan. The folding itself lives in
+    ``lifecycle_scan_count`` (it subtracts
+    ``scan_metadata.measure_only_scans_since_baseline`` from the raw
+    counter) — lifecycle predicates consume that folded count and never
+    fold again, so a measurement can never read as the cycle's post-plan
+    scan. The next full scan clears the measurement markers: its
+    ``last_scan`` then covers both.
     """
     if not measure_only:
         state["last_scan"] = now
