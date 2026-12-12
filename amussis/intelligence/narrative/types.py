@@ -17,6 +17,7 @@ __all__ = [
     "PrimaryAction",
     "ReminderItem",
     "RiskFlag",
+    "ScoreTemporality",
     "StrictTarget",
     "StrategyResult",
     "VerificationStep",
@@ -116,6 +117,25 @@ class RiskFlag(TypedDict):
     message: str
 
 
+class ScoreTemporality(TypedDict):
+    """What the live estimate covers, and what still awaits verification.
+
+    Resolves recompute the persisted aggregates immediately, so the
+    live estimate already reflects fixes recorded after the last scan.
+    What only a rescan verifies is that those fixes stay fixed under
+    re-measurement (denominators, coverage, reopen detection). This
+    block states that plainly: ``measured_at`` is the last completed
+    scan, ``resolved_since_scan`` counts fixed items resolved after
+    it, and ``rescan_recommended`` flags fixes awaiting verification.
+    """
+
+    measured_at: str | None
+    scan_count: int | None
+    resolved_since_scan: int
+    rescan_recommended: bool
+    message: str | None
+
+
 class StrictTarget(TypedDict):
     """Strict-score target context."""
 
@@ -152,6 +172,7 @@ class NarrativeResult(TypedDict):
     why_now: str | None
     verification_step: VerificationStep
     risk_flags: list[RiskFlag]
+    score_temporality: ScoreTemporality
     strict_target: StrictTarget
     reminders: list[ReminderItem]
     reminder_history: dict[str, int]

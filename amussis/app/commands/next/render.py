@@ -26,6 +26,8 @@ from amussis.state_ops import (
 from amussis.engine.work_queue import (
     fixer_matches_issue,
     is_auto_fix_item,
+    item_temporal,
+    temporal_label,
     workflow_stage_name,
 )
 
@@ -147,6 +149,8 @@ def _render_issue_metadata(item: dict, detail: dict) -> None:
     if file_val and file_val != ".":
         print(f"  File: {safe_display(file_val, limit=0)}")
     print(colorize(f"  ID:   {safe_display(item.get('id', ''), limit=0)}", "dim"))
+    temporal = item_temporal(item)
+    print(colorize(f"  Temporal: {temporal_label(temporal)}", "dim"))
 
     lines = coerce_line_numbers(detail.get("lines"))
     if lines:

@@ -10,6 +10,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- Temporal provenance is now visible where work is picked up: every
+  concrete queue item in `next`/backlog JSON carries a `temporal` block
+  (never-resolved vs reopened, first/last seen, last reopened moment,
+  reopen count), the terminal item card, compact drill-in lines, and
+  `plan queue` rows print the same label in words, and every reopen
+  door (scan merge, manual reopen, holistic import) stamps
+  `last_reopened_at` beside the existing reopen count. The narrative
+  and `status --json` carry `score_temporality`: the live estimate
+  already reflects fixes recorded since the last scan (resolves
+  recompute the aggregates immediately), so the block counts those
+  fixes and recommends a rescan to verify they stay fixed under
+  re-measurement — it never claims the number is frozen at scan time.
+
 - Workflow observability: every command attempt — success, gate refusal,
   usage error (including argparse-level bad flags), failure, interrupt —
   now appends a privacy-safe `command_attempt` event to progression.jsonl

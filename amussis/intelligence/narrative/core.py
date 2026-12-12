@@ -27,6 +27,9 @@ from amussis.intelligence.narrative.signals import (
     compute_risk_flags as _compute_risk_flags,
 )
 from amussis.intelligence.narrative.signals import (
+    compute_score_temporality as _compute_score_temporality,
+)
+from amussis.intelligence.narrative.signals import (
     compute_strict_target as _compute_strict_target,
 )
 from amussis.intelligence.narrative.signals import (
@@ -115,6 +118,7 @@ def compute_narrative(
     why_now = _compute_why_now(phase, strategy, primary_action)
     verification_step = _compute_verification_step(command)
     risk_flags = _compute_risk_flags(state, debt)
+    score_temporality = _compute_score_temporality(state, issues, plan)
     strict_target = _compute_strict_target(strict_score, config)
     headline = compute_headline(
         phase,
@@ -129,6 +133,7 @@ def compute_narrative(
         open_by_detector=by_detector,
         scan_source=scan_source(state) or None,
         open_dimension_count=open_dimension_count,
+        score_temporality_message=score_temporality.get("message"),
     )
     reminders, updated_reminder_history = compute_reminders(
         state, phase, debt, actions, dimensions, badge, command, config=config
@@ -147,6 +152,7 @@ def compute_narrative(
         "why_now": why_now,
         "verification_step": verification_step,
         "risk_flags": risk_flags,
+        "score_temporality": score_temporality,
         "strict_target": strict_target,
         "reminders": reminders,
         "reminder_history": updated_reminder_history,

@@ -265,6 +265,7 @@ def _resolve_matches(
             }
         if status == Status.OPEN:
             issue["reopen_count"] = int(issue.get("reopen_count", 0) or 0) + 1
+            issue["last_reopened_at"] = now
             issue.pop("wontfix_scan_count", None)
             issue.pop("wontfix_snapshot", None)
             previous_note = issue.get("note")

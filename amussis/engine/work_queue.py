@@ -53,7 +53,9 @@ from amussis.engine._work_queue.synthetic import build_subjective_items
 from amussis.engine._work_queue.synthetic_workflow import (
     build_deferred_disposition_item,
 )
+from amussis.engine._work_queue.temporal import item_temporal, temporal_label
 from amussis.engine._work_queue.types import (
+    ItemTemporal,
     SerializedClusterMember,
     SerializedQueueItem,
     WorkQueueItem,
@@ -68,6 +70,7 @@ __all__ = [
     "QueueContext",
     "QueueSnapshot",
     "QueueVisibility",
+    "ItemTemporal",
     "SerializedClusterMember",
     "SerializedQueueItem",
     "WorkQueueItem",
@@ -87,6 +90,7 @@ __all__ = [
     "group_queue_items",
     "is_auto_fix_item",
     "is_subjective_queue_item",
+    "item_temporal",
     "list_open_review_issues",
     "mark_stale_holistic",
     "normalize_dimension_key",
@@ -95,6 +99,7 @@ __all__ = [
     "review_blockers",
     "scored_dimensions",
     "scope_matches",
+    "temporal_label",
     "update_investigation",
     "workflow_stage_name",
 ]
