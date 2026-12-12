@@ -584,12 +584,11 @@ class TestBanditExcludeIntegration:
         assert captured_kwargs["files"] == files
 
 
+from amussis.base.exec_resolution import shim_argv, shim_command_line  # noqa: E402
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
     _reason_text,
     _run_jscpd_command,
-    _windows_shim_argv,
-    _windows_shim_command_line,
     _jscpd_timeout_seconds,
     detect_with_jscpd,
 )
@@ -659,7 +658,7 @@ class TestJscpdAdapter:
         use the ``list2cmdline`` dialect: double-quoted first token.
         Callable on any platform; the wrapper itself is pure.
         """
-        wrapped = _windows_shim_argv(
+        wrapped = shim_argv(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
         assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
@@ -668,7 +667,7 @@ class TestJscpdAdapter:
 
     def test_windows_shim_passes_pe_executable_through(self):
         cmd = [r"C:\tools\jscpd.exe", "--reporters", "json"]
-        assert _windows_shim_argv(cmd) == cmd
+        assert shim_argv(cmd) == cmd
 
     def test_windows_shim_raw_line_is_the_string_cmd_receives(self):
         """The spawn passes ONE raw string so no second escaping layer exists.
@@ -678,12 +677,51 @@ class TestJscpdAdapter:
         sequences ``cmd.exe`` does not parse back. The raw line must
         carry the spaced shim path double-quoted exactly once.
         """
-        line = _windows_shim_command_line(
+        line = shim_command_line(
             [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
         )
         assert line.startswith('cmd.exe /d /s /c "')
         assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
         assert "\\\"" not in line
+
+    def test_windows_shim_applied_at_spawn_seam(self):
+        """A ``.CMD`` shim reaches Popen as the one raw cmd.exe string.
+
+        Fail-pre: before the shared helper this spawn passed the bare
+        shim path (WinError 193 on Windows). The base platform probe
+        is forced to ``nt`` via a patch-context (restored before
+        teardown — a leaked ``os.name`` flips pathlib's flavour);
+        the Popen double captures the exact spawn object.
+        """
+        captured: dict[str, object] = {}
+
+        class FakeProc:
+            pid = 4321
+            returncode = 0
+
+            def communicate(self, timeout=None):
+                return "", ""
+
+        def _fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return FakeProc()
+
+        with (
+            patch("amussis.base.exec_resolution.os.name", "nt"),
+            patch(
+                "amussis.engine.detectors.jscpd_adapter.subprocess.Popen",
+                side_effect=_fake_popen,
+            ),
+        ):
+            _run_jscpd_command(
+                [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"],
+                timeout=5,
+            )
+        spawn = captured["cmd"]
+        assert isinstance(spawn, str)
+        assert spawn.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in spawn  # type: ignore[operator]
 
     def test_reason_text_never_embeds_the_command_line(self):
         """``CalledProcessError`` reasons carry no cmdline (paths/globs)."""

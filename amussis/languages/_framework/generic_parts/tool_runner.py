@@ -19,7 +19,7 @@ from amussis.base.discovery.file_paths import (
     resolve_scan_file,
 )
 from amussis.base.discovery.source import get_exclusions
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.languages._framework.generic_parts.parsers import ToolParserError
 
 SubprocessRun = Callable[..., subprocess.CompletedProcess[str]]
@@ -185,7 +185,7 @@ def run_tool_result(
         )
     try:
         result = runner(
-            argv,
+            prepare_spawn_command(argv),
             shell=False,
             cwd=str(path),
             capture_output=True,

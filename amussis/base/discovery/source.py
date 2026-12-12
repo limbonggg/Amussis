@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.discovery.file_paths import matches_exclusion
 from amussis.base.discovery.file_paths import (
     _normalize_exclusion,
@@ -400,7 +400,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
         return None
     try:
         result = subprocess.run(  # nosec B603
-            [
+            prepare_spawn_command([
                 git_path,
                 "-C",
                 str(root),
@@ -410,7 +410,7 @@ def _git_ignored_relpaths(root: Path) -> frozenset[str] | None:
                 "--directory",
                 "--exclude-standard",
                 "-z",
-            ],
+            ]),
             capture_output=True,
             timeout=_GITIGNORE_TIMEOUT_SECONDS,
         )

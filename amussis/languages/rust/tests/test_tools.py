@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from amussis.base.exec_resolution import shim_command_line
 from amussis.languages.rust.tests._runner_argv import argv_text
 from amussis.languages.rust.tools import (
     CLIPPY_WARNING_CMD,
@@ -1572,3 +1573,35 @@ def test_cfg_test_fn_helper_inline_skip(tmp_path):
         "spans": [{"is_primary": True, "file_name": "src/lib.rs",
                    "line_start": 2, "column_start": 20}]}})
     assert parse_clippy_messages(line, tmp_path) == []
+
+
+def test_cargo_metadata_spawn_wraps_cmd_shim(tmp_path, monkeypatch):
+    """cargo.CMD reaches the runner as one raw cmd.exe string.
+
+    Fail-pre: the metadata spawn passed the resolved shim bare.
+    The consumer seam is pinned via the base ``shim_command_line``
+    swap (never patch ``os.name`` — see base exec-resolution tests).
+    """
+    import amussis.languages.rust.tools as rust_tools
+    from amussis.languages.rust.tools import _run_cargo_metadata
+
+    captured: dict[str, object] = {}
+
+    def _fake_runner(argv, **kwargs):
+        captured["argv"] = argv
+        return subprocess.CompletedProcess(argv, 1, "", "boom")
+
+    monkeypatch.setattr(
+        rust_tools,
+        "resolve_command_argv",
+        lambda *_a, **_k: [r"C:\Program Files\cargo\cargo.CMD", "metadata"],
+    )
+    monkeypatch.setattr(rust_tools, "prepare_spawn_command", shim_command_line)
+    result, _pkgs, _members, _meta = _run_cargo_metadata(
+        tmp_path, run_subprocess=_fake_runner
+    )
+    assert result is not None and result.status == "error"
+    spawn = captured["argv"]
+    assert isinstance(spawn, str)
+    assert spawn.startswith('cmd.exe /d /s /c "')
+    assert '"C:\\Program Files\\cargo\\cargo.CMD"' in spawn

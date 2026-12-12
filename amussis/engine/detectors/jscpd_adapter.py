@@ -34,7 +34,7 @@ from amussis.base.discovery.source import (
     get_gitignore_exclude_relpaths,
 
 )
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
 from amussis.base.output.fallbacks import warn_best_effort
 
 # Pinned fallback (SEC-S3): ``npx --yes jscpd`` would fetch whatever the
@@ -347,43 +347,6 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     }
 
 
-def _windows_shim_command_line(cmd: list[str]) -> str:
-    """One raw command line for a ``.cmd``/``.bat`` shim under ``cmd.exe``.
-
-    ``CreateProcess`` runs PE images only; a batch shim (``npx.CMD``)
-    fails with ``ERROR_BAD_EXE_FORMAT`` when passed as ``argv[0]``.
-    ``cmd.exe /d /s /c`` interprets it instead. The line is passed to
-    ``Popen`` as a *single string* so ``CreateProcess`` receives it
-    verbatim: a list-form argv would be re-escaped by
-    ``list2cmdline``, turning the inner double quotes into ``\\"``
-    sequences ``cmd.exe`` does not unescape the same way. The whole
-    ``/c`` payload is wrapped in one pair of quotes (the shape
-    ``cmd.exe /s`` preserves), and each argument inside is
-    ``list2cmdline``-quoted (double quotes) — POSIX ``shlex.quote``
-    would single-quote, which ``cmd.exe`` treats literally. The
-    resolved shim path stays first — resolution judged that exact
-    path outside the scan root; no PATH re-lookup, no ``shell=True``.
-    """
-    inner = subprocess.list2cmdline(cmd)
-    return f'cmd.exe /d /s /c "{inner}"'
-
-
-def _windows_shim_argv(cmd: list[str]) -> list[str]:
-    """List-form wrapper kept for callers/tests that inspect argv shape.
-
-    Kept distinct from :func:`_windows_shim_command_line` (the raw
-    string the spawn actually uses) so tests can pin both the argv
-    shape and the exact string ``cmd.exe`` receives.
-    """
-    if not cmd:
-        return cmd
-    suffix = Path(cmd[0]).suffix.lower()
-    if suffix not in {".cmd", ".bat"}:
-        return cmd
-    command_line = subprocess.list2cmdline(cmd)
-    return ["cmd.exe", "/d", "/s", "/c", command_line]
-
-
 def _run_jscpd_command(
     cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -399,10 +362,7 @@ def _run_jscpd_command(
         if os.name == "nt"
         else {"start_new_session": True}
     )
-    if os.name == "nt" and cmd and Path(cmd[0]).suffix.lower() in {".cmd", ".bat"}:
-        spawn_cmd: list[str] | str = _windows_shim_command_line(cmd)
-    else:
-        spawn_cmd = cmd
+    spawn_cmd = prepare_spawn_command(cmd)
     proc = subprocess.Popen(  # nosec B603
         spawn_cmd,
         stdout=subprocess.PIPE,

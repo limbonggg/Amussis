@@ -17,13 +17,29 @@ nor the directory it is found in. Anything the function cannot reason about
 Callers that have a ``sys.executable -m`` launcher should still prefer it:
 the launcher never consults ``PATH`` at all. Use this helper only for tools
 with no module arm (``git``), or as the second choice behind the launcher.
+
+``resolve_tool_path`` may legitimately answer a batch shim (``npx.CMD``)
+on Windows. ``CreateProcess`` runs PE images only, so such a shim fails
+with ``ERROR_BAD_EXE_FORMAT`` (WinError 193) when passed bare as
+``argv[0]``. :func:`prepare_spawn_command` is the spawn-side half of the
+contract: every caller that executes a resolved tool passes its argv
+through it immediately before spawning. Detected batch shims are
+rewritten for ``cmd.exe``; everything else passes through unchanged, so
+POSIX behaviour is identical. Timeout/kill semantics stay with callers.
 """
 
 from __future__ import annotations
 
+import ntpath
 import os
+import subprocess
 
-__all__ = ["resolve_tool_path"]
+__all__ = [
+    "prepare_spawn_command",
+    "resolve_tool_path",
+    "shim_argv",
+    "shim_command_line",
+]
 
 
 def resolve_tool_path(
@@ -140,3 +156,69 @@ def _candidate_spellings(tool: str) -> list[str]:
     if os.name == "nt":
         return [*spellings, tool]
     return [tool, *spellings]
+
+
+def _is_batch_shim(argv0: str) -> bool:
+    """True when *argv0* names a ``.cmd``/``.bat`` batch shim.
+
+    Windows path semantics (``ntpath``) so the probe is correct for
+    resolved Windows spellings even when the tests — or this code —
+    run on a POSIX host.
+    """
+    return ntpath.splitext(argv0)[1].lower() in {".cmd", ".bat"}
+
+
+def shim_command_line(cmd: list[str]) -> str:
+    """One raw command line for a ``.cmd``/``.bat`` shim under ``cmd.exe``.
+
+    ``CreateProcess`` runs PE images only; a batch shim (``npx.CMD``)
+    fails with ``ERROR_BAD_EXE_FORMAT`` when passed as ``argv[0]``.
+    ``cmd.exe /d /s /c`` interprets it instead. The line is passed to
+    ``Popen``/``run`` as a *single string* so ``CreateProcess``
+    receives it verbatim: a list-form argv would be re-escaped by
+    ``list2cmdline``, turning the inner double quotes into ``\\"``
+    sequences ``cmd.exe`` does not unescape the same way. The whole
+    ``/c`` payload is wrapped in one pair of quotes (the shape
+    ``cmd.exe /s`` preserves), and each argument inside is
+    ``list2cmdline``-quoted (double quotes) — POSIX ``shlex.quote``
+    would single-quote, which ``cmd.exe`` treats literally. The
+    resolved shim path stays first — resolution judged that exact
+    path outside the scan root; no PATH re-lookup, no ``shell=True``.
+    """
+    inner = subprocess.list2cmdline(cmd)
+    return f'cmd.exe /d /s /c "{inner}"'
+
+
+def shim_argv(cmd: list[str]) -> list[str]:
+    """List-form ``cmd.exe`` wrapper for a batch-shim argv.
+
+    Kept distinct from :func:`shim_command_line` (the raw string the
+    real spawn uses) so tests can pin both the argv shape and the
+    exact string ``cmd.exe`` receives. Non-shim argv passes through
+    unchanged.
+    """
+    if not cmd:
+        return cmd
+    if not _is_batch_shim(cmd[0]):
+        return cmd
+    return ["cmd.exe", "/d", "/s", "/c", subprocess.list2cmdline(cmd)]
+
+
+def prepare_spawn_command(cmd: list[str]) -> list[str] | str:
+    """Return the spawnable form of a resolved-tool argv.
+
+    On Windows, a ``.cmd``/``.bat`` shim (``npx.CMD``, ``tsc.CMD``) is
+    rewritten as the single raw ``cmd.exe /d /s /c "..."`` string
+    :func:`shim_command_line` builds, because ``CreateProcess``
+    cannot execute a batch file directly (WinError 193). Every other
+    argv — PE executables, extensionless scripts, module launchers,
+    and everything on POSIX — passes through unchanged: the returned
+    list is the caller's own object, so POSIX behaviour is invisible
+    to the shim. Timeout and process-group/kill semantics stay with
+    the caller; this helper only rewrites the command line.
+    """
+    if os.name != "nt" or not cmd:
+        return cmd
+    if not _is_batch_shim(cmd[0]):
+        return cmd
+    return shim_command_line(cmd)

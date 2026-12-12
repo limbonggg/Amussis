@@ -12,15 +12,22 @@ the Windows loader step is proved by the properties the helper guarantees
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
 from amussis.base.discovery.source import set_exclusions
-from amussis.base.exec_resolution import resolve_tool_path
+from amussis.base.exec_resolution import (
+    prepare_spawn_command,
+    resolve_tool_path,
+    shim_argv,
+    shim_command_line,
+)
 from amussis.base.runtime_state import RuntimeContext, runtime_scope
 from amussis.languages.python.detectors import ruff_cli
 from amussis.languages.python.detectors import unused as unused_mod
@@ -361,3 +368,76 @@ class TestWindowsSpellingOrder:
         monkeypatch.setattr("amussis.base.exec_resolution.os.name", "posix")
 
         assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(bare)
+
+
+class TestPrepareSpawnCommand:
+    """Exact-string contract for the shared Windows batch-shim spawn.
+
+    Ported from the adapter-local jscpd pins: the raw line is the
+    string ``cmd.exe`` receives, so no second escaping layer may sit
+    between the helper and ``CreateProcess``.
+    """
+
+    def test_shim_argv_wraps_spaced_cmd_double_quoted(self) -> None:
+        wrapped = shim_argv([r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"])
+        assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
+        assert wrapped[4].startswith('"C:\\Program Files\\nodejs\\npx.CMD"')
+        assert "'" not in wrapped[4].split('"')[0]
+
+    def test_shim_argv_passes_pe_through(self) -> None:
+        cmd = [r"C:\tools\jscpd.exe", "--reporters", "json"]
+        assert shim_argv(cmd) == cmd
+
+    def test_shim_command_line_is_the_string_cmd_receives(self) -> None:
+        line = shim_command_line(
+            [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
+        )
+        assert line.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
+        assert '\\"' not in line
+
+    def test_prepare_wraps_batch_shim_on_windows(self) -> None:
+        # patch-context (not monkeypatch): os.name must be restored
+        # before fixture teardown, or pathlib turns Windows-flavoured.
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            out = prepare_spawn_command([r"C:\Program Files\nodejs\npx.CMD", "tsc"])
+        assert isinstance(out, str)
+        assert out.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in out
+
+    def test_prepare_passes_pe_and_empty_on_windows(self) -> None:
+        with patch("amussis.base.exec_resolution.os.name", "nt"):
+            exe = [r"C:\tools\cargo.exe", "metadata"]
+            assert prepare_spawn_command(exe) is exe
+            assert prepare_spawn_command([]) == []
+
+    def test_ruff_cli_spawn_wraps_cmd_shim(self, tmp_path: Path, monkeypatch) -> None:
+        """ruff_cli passes its argv through the shared shim at the seam.
+
+        The consumer swap forces the Windows form without patching
+        ``os.name``; fail-pre the bare list reached ``subprocess.run``.
+        """
+        captured: dict[str, object] = {}
+
+        def _fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+        monkeypatch.setattr(ruff_cli, "prepare_spawn_command", shim_command_line)
+        with patch.object(ruff_cli.subprocess, "run", _fake_run):
+            report = ruff_cli.run_check(
+                [r"C:\Program Files\ruff\ruff.CMD"],
+                select="F401",
+                path=tmp_path,
+                cwd=tmp_path,
+                gitignore_exclude_paths=[],
+            )
+        assert report.diagnostics == []
+        spawn = captured["cmd"]
+        assert isinstance(spawn, str)
+        assert spawn.startswith('cmd.exe /d /s /c "')  # type: ignore[attr-defined]
+
+    def test_prepare_is_identity_off_windows(self) -> None:
+        with patch("amussis.base.exec_resolution.os.name", "posix"):
+            cmd = [r"C:\Program Files\nodejs\npx.CMD", "tsc"]
+            assert prepare_spawn_command(cmd) is cmd
