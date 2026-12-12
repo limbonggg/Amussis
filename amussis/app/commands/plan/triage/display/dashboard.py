@@ -106,6 +106,19 @@ def print_progress(plan: dict, open_issues: dict) -> None:
         print(colorize(f"\n  All {organized}/{total} issues are dispositioned.", "green"))
 
 
+_BRIEFING_BOX_INNER = 57
+
+
+def _print_briefing_box(title: str, report: str) -> None:
+    """Print the cyan briefing box (header, report body, footer) around a report."""
+    prefix = f"─ {title} "
+    header = "  ┌" + prefix + "─" * max(1, _BRIEFING_BOX_INNER - len(prefix)) + "┐"
+    print(colorize(header, "cyan"))
+    for line in safe_block(report).strip().splitlines():
+        print(colorize(f"  │ {line}", "cyan"))
+    print(colorize("  └" + "─" * _BRIEFING_BOX_INNER + "┘", "cyan"))
+
+
 def print_reflect_result(
     *,
     issue_count: int,
@@ -131,10 +144,7 @@ def print_reflect_result(
             print(colorize(f"    {dim}: {len(info['resolved'])} resolved, {len(info['open'])} still open", "dim"))
 
     print()
-    print(colorize("  ┌─ Strategic briefing (share with user before organizing) ─┐", "cyan"))
-    for line in safe_block(report).strip().splitlines():
-        print(colorize(f"  │ {line}", "cyan"))
-    print(colorize("  └" + "─" * 57 + "┘", "cyan"))
+    _print_briefing_box("Strategic briefing (share with user before organizing)", report)
     print_user_message(
         "Reflect recorded. Before confirming — check the"
         " subagent's report. Is it a strategy or just observe"
@@ -171,10 +181,7 @@ def print_organize_result(
         print(colorize(f"    {safe_display(name, limit=0)}: {len(cluster_issue_ids(cluster))} issues, {len(steps)} steps{desc_str}", "dim"))
 
     print()
-    print(colorize("  ┌─ Prioritized organization (share with user) ────────────┐", "cyan"))
-    for line in safe_block(report).strip().splitlines():
-        print(colorize(f"  │ {line}", "cyan"))
-    print(colorize("  └" + "─" * 57 + "┘", "cyan"))
+    _print_briefing_box("Prioritized organization (share with user)", report)
     print_user_message(
         "Organize recorded. Before confirming — does the"
         " organize output match the reflect blueprint? Clusters"
