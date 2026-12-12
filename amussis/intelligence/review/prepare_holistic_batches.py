@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from .prepare_batches_builders import attach_evidence_manifest
+from .prepare_batches_builders import (
+    attach_evidence_manifest,
+    protected_files_by_dimension,
+)
 from .prepare_holistic_scope import (
     file_in_allowed_scope,
     filter_batches_to_file_scope,
@@ -186,7 +189,11 @@ def assemble_holistic_batches(
         dims,
         fallback_max_files=max_files_per_batch,
     )
-    attach_evidence_manifest(batches, holistic_ctx)
+    attach_evidence_manifest(
+        batches,
+        holistic_ctx,
+        protected_by_dimension=protected_files_by_dimension(state),
+    )
     if include_full_sweep:
         deps.append_full_sweep_batch_fn(
             batches=batches,

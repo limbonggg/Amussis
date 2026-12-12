@@ -743,6 +743,236 @@ def test_quota_binds_below_cap_on_typical_pool() -> None:
     assert batch["evidence_files_truncated"] == 20
 
 
+def _protected_pool_context() -> dict:
+    """40 typed-violator files: a large pool whose quota (20) binds."""
+    return {
+        "abstractions": {
+            "typed_dict_violations": [
+                {"file": f"src/typed{i}.py", "count": 2} for i in range(40)
+            ],
+        }
+    }
+
+
+def test_protected_low_rank_file_survives_quota_cut() -> None:
+    """A protected pool file below the quota cut is still emitted.
+
+    ``src/typed39.py`` ranks last (equal scores keep collector order,
+    last in the fixture), so without protection the half-pool quota of
+    20 drops it. Protecting it must promote it into the emitted prefix
+    while the disclosure stays pool-minus-emitted.
+    """
+    ctx = _protected_pool_context()
+    protected_batch = _batch("type_safety")
+    builders.attach_evidence_manifest(
+        [protected_batch],
+        ctx,
+        protected_by_dimension={"type_safety": {"src/typed39.py"}},
+    )
+
+    assert "src/typed39.py" in protected_batch["evidence_files"]
+    assert len(protected_batch["evidence_files"]) == 20
+    assert protected_batch["evidence_files_truncated"] == 20
+
+    plain_batch = _batch("type_safety")
+    builders.attach_evidence_manifest([plain_batch], ctx)
+    assert "src/typed39.py" not in plain_batch["evidence_files"]
+
+
+def test_protected_file_outside_pool_is_not_injected() -> None:
+    """Protection reorders the pool; it never invents evidence files."""
+    ctx = _protected_pool_context()
+    batch = _batch("type_safety")
+    builders.attach_evidence_manifest(
+        [batch],
+        ctx,
+        protected_by_dimension={"type_safety": {"src/ghost.py", "src/typed0.py"}},
+    )
+
+    assert "src/ghost.py" not in batch["evidence_files"]
+    assert set(batch["evidence_files"]) <= {
+        f"src/typed{i}.py" for i in range(40)
+    }
+    assert len(batch["evidence_files"]) == 20
+
+
+def test_no_protected_mapping_is_byte_identical_to_today() -> None:
+    """Default (no mapping) and empty mapping emit today's exact output."""
+    ctx = _context()
+    plain = builders.build_investigation_batches(ctx, object())
+    builders.attach_evidence_manifest(plain, ctx)
+
+    empty = builders.build_investigation_batches(ctx, object())
+    builders.attach_evidence_manifest(
+        empty, ctx, protected_by_dimension={}
+    )
+
+    assert json.dumps(plain, sort_keys=True) == json.dumps(empty, sort_keys=True)
+
+
+def test_protected_overflow_truncates_in_rank_order_with_disclosure() -> None:
+    """More protected files than the quota: rank order decides, truthfully."""
+    ctx = _protected_pool_context()
+    protected = {f"src/typed{i}.py" for i in range(30)}
+    batch = _batch("type_safety")
+    builders.attach_evidence_manifest(
+        [batch], ctx, protected_by_dimension={"type_safety": protected}
+    )
+
+    emitted = batch["evidence_files"]
+    assert len(emitted) == 20
+    # All scores tie, so rank order is collector order: the first 20
+    # protected files survive, the remaining 10 protected files are
+    # disclosed as dropped (40 pool - 20 emitted), never silent.
+    assert set(emitted) == {f"src/typed{i}.py" for i in range(20)}
+    assert batch["evidence_files_truncated"] == 20
+
+
+def test_protected_files_by_dimension_uses_subjective_keyspace() -> None:
+    """Open items protect their subjective dimensions' files, keyed by
+    batch dimension (``type_safety``), never mechanical display names."""
+    state = {
+        "work_items": {
+            "dict_keys::src/a.py::k": {
+                "detector": "dict_keys",
+                "status": "open",
+                "file": "src/a.py",
+            },
+            "dict_keys::src/b.py::k": {
+                "detector": "dict_keys",
+                "status": "fixed",
+                "file": "src/b.py",
+            },
+            "smells::src/c.py::s": {
+                "detector": "smells",
+                # A reopened item persists as canonical 'open' (the
+                # schema normalizer repairs legacy tokens on load).
+                "status": "open",
+                "file": "src\\win\\c.py",
+            },
+            "dict_keys::src/e.py::k": {
+                "detector": "dict_keys",
+                # Suppressed rows stay 'open' but are silenced; the queue
+                # ignores them, so they earn no protection either.
+                "status": "open",
+                "suppressed": True,
+                "file": "src/e.py",
+            },
+            "unknown::src/d.py::x": {
+                "detector": "no_such_detector",
+                "status": "open",
+                "file": "src/d.py",
+            },
+        }
+    }
+
+    protected = builders.protected_files_by_dimension(state)  # type: ignore[arg-type]
+
+    assert protected["type_safety"] == {"src/a.py"}
+    # smells feeds several subjective dimensions; the (persisted-open)
+    # reopened item and the backslash spelling normalize into every one.
+    assert protected["logic_clarity"] == {"src/win/c.py"}
+    assert protected["design_coherence"] == {"src/win/c.py"}
+    assert "Code quality" not in protected
+    assert builders.protected_files_by_dimension(None) == {}
+
+
+def test_contract_coherence_ranks_contract_signal_first() -> None:
+    """Contract evidence outranks abstraction evidence for this dimension.
+
+    Fail-pre: ``type_safety + 0.5*abstraction`` ranked the wrapper file
+    first and the exception-hotspot file last.
+    """
+    from amussis.intelligence.review.prepare_batches_ranking import (
+        rank_evidence_for_dimension,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "pass_through_wrappers": [
+                    {"file": "src/abstract_only.py", "count": 4}
+                ],
+            },
+            "errors": {
+                "exception_hotspots": [
+                    # Real hotspot shape: 'total' folds the per-smell counts.
+                    {"file": "src/contract_file.py", "total": 3}
+                ],
+            },
+            "api_surface": {
+                "definition_files": [
+                    "src/abstract_only.py",
+                    "src/contract_file.py",
+                ]
+            },
+        }
+    )
+    pool = ["src/abstract_only.py", "src/contract_file.py", "src/quiet.py"]
+
+    assert rank_evidence_for_dimension("contract_coherence", pool, ctx)[0] == (
+        "src/contract_file.py"
+    )
+
+
+def test_contract_coherence_evidence_differs_from_both_siblings() -> None:
+    """Emitted contract evidence is not identical to either sibling's.
+
+    The old blended scorer collapsed onto abstraction_fitness (J=1.000
+    on django); the differentiated scorer must differ from both
+    abstraction_fitness and type_safety at quota on a mixed pool.
+    """
+    from amussis.intelligence.review.prepare_batches_ranking import (
+        rank_evidence_for_dimension,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "pass_through_wrappers": [
+                    {"file": f"src/wrap{i}.py", "count": 3} for i in range(20)
+                ],
+                "typed_dict_violations": [
+                    {"file": f"src/typed{i}.py", "count": 2} for i in range(20)
+                ],
+                # Facade files put a third group in the abstractions
+                # pool so contract's own error+api signals can pick a
+                # distinct mix within the half-pool quota.
+                "facade_modules": [
+                    {"file": f"src/fac{i}.py", "re_export_ratio": 0.5}
+                    for i in range(20)
+                ],
+            },
+            "errors": {
+                "exception_hotspots": [
+                    {"file": f"src/fac{i}.py", "total": 4} for i in range(20)
+                ],
+            },
+            "api_surface": {
+                "definition_files": [f"src/fac{i}.py" for i in range(20)]
+            },
+        }
+    )
+    batches = [
+        _batch("contract_coherence"),
+        _batch("abstraction_fitness"),
+        _batch("type_safety"),
+    ]
+    builders.attach_evidence_manifest(batches, ctx)
+    emitted = {b["dimensions"][0]: set(b["evidence_files"]) for b in batches}
+
+    def _jaccard(a: str, b: str) -> float:
+        left, right = emitted[a], emitted[b]
+        union = left | right
+        return len(left & right) / len(union) if union else 0.0
+
+    assert _jaccard("contract_coherence", "abstraction_fitness") < 1.0
+    assert _jaccard("contract_coherence", "type_safety") < 1.0
+    # Contract evidence leads with its own error-contract files, which
+    # neither sibling prioritizes.
+    assert any(p.startswith("src/fac") for p in emitted["contract_coherence"])
+
+
 def test_dimension_quota_scales_with_pool_and_floors() -> None:
     """Quota = min(25, ceil(pool/2)), floored at 3, bounded by the cap."""
     q = builders._dimension_quota
