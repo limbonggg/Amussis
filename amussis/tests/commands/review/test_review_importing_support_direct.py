@@ -12,7 +12,7 @@ import amussis.app.commands.review.importing.flags as flags_mod
 import amussis.app.commands.review.importing.output as import_output_mod
 import amussis.app.commands.review.importing.plan_sync as plan_sync_mod
 import amussis.app.commands.review.importing.results as results_mod
-import amussis.engine._plan.constants as plan_constants_mod
+import amussis.engine._plan.schema.constants as plan_constants_mod
 import amussis.intelligence.review.importing.holistic as holistic_import_mod
 from amussis.base.config import ConfigView
 from amussis.engine._state.progression import (

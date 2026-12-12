@@ -79,7 +79,7 @@ def _fixture(
         plan["epic_triage_meta"]["triaged_ids"].append(fid)
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(plan))
-    monkeypatch.setattr(plan_persistence, "PLAN_FILE", path)
+    monkeypatch.setattr(plan_persistence.locking, "PLAN_FILE", path)
     config = {} if target is None else {"target_strict_score": target}
     runtime = SimpleNamespace(
         state=state,

@@ -475,7 +475,7 @@ class TestVersionLadder:
         payload["future_field"] = {"kept": True}
         _write(path, payload)
 
-        plan = plan_persistence.empty_plan()
+        plan = plan_persistence.document.empty_plan()
         plan["queue_order"] = ["i1"]
         plan_persistence.save_plan(plan, tmp_path / "plan.json")
         assert json.loads((tmp_path / "plan.json").read_text())["queue_order"] == ["i1"]
@@ -734,7 +734,7 @@ class TestBackupRotation:
 
     def test_plan_backup_is_atomic(self, tmp_path):
         path = tmp_path / "plan.json"
-        plan = plan_persistence.empty_plan()
+        plan = plan_persistence.document.empty_plan()
         plan_persistence.save_plan(plan, path)
         plan_persistence.save_plan(plan, path)
         assert (tmp_path / "plan.json.bak").exists()
@@ -768,7 +768,7 @@ class TestMutateState:
 
     def test_plan_mutate_round_trips(self, tmp_path):
         path = tmp_path / "plan.json"
-        plan_persistence.save_plan(plan_persistence.empty_plan(), path)
+        plan_persistence.save_plan(plan_persistence.document.empty_plan(), path)
 
         def touch(plan):
             plan["objective"] = "ship it"
@@ -799,12 +799,12 @@ class TestWriteFailureIsVisible:
             raise OSError("disk full")
 
         monkey = pytest.MonkeyPatch()
-        monkey.setattr(plan_persistence, "safe_write_text", boom)
+        monkey.setattr(plan_persistence.write, "safe_write_text", boom)
         try:
             with caplog.at_level(logging.ERROR, logger="amussis"):
                 with pytest.raises(OSError, match="disk full"):
                     plan_persistence.save_plan(
-                        plan_persistence.empty_plan(), tmp_path / "plan.json"
+                        plan_persistence.document.empty_plan(), tmp_path / "plan.json"
                     )
         finally:
             monkey.undo()

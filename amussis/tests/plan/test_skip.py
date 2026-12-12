@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.operations.cluster import (
+from amussis.engine._plan.operations.cluster_ops import (
     add_to_cluster,
     create_cluster,
     remove_from_cluster,
@@ -15,7 +15,7 @@ from amussis.engine._plan.operations.skip import (
     skip_items,
     unskip_items,
 )
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,

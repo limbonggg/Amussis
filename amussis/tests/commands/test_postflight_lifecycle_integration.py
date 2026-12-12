@@ -8,7 +8,7 @@ from amussis.app.commands.scan.plan_reconcile import reconcile_plan_post_scan
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
 from amussis.engine._plan.operations.lifecycle import purge_ids
 from amussis.engine._plan.persistence import load_plan, save_plan
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_REVIEW_INITIAL,
     LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
     current_lifecycle_phase,

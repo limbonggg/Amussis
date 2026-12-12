@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._plan.promoted_ids import add_promoted_ids, prune_promoted_ids
+from amussis.engine._plan.operations.promoted_ids import add_promoted_ids, prune_promoted_ids
 from amussis.engine.contracts.plan_types import (
     PlanModel,
     SkipEntry,
 )
 from amussis.engine._plan.schema import ensure_plan_defaults
-from amussis.engine._plan.skip_policy import skip_kind_state_status
+from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
 
 
-def _remove_id_from_lists(plan: PlanModel, issue_id: str) -> None:
+def remove_id_from_lists(plan: PlanModel, issue_id: str) -> None:
     """Remove an issue ID from queue_order and skipped."""
     order: list[str] = plan["queue_order"]
     skipped: dict[str, SkipEntry] = coerce_mapping(plan["skipped"])
@@ -127,7 +127,7 @@ def move_items(
     """
     ensure_plan_defaults(plan)
 
-    from amussis.engine._plan.constants import TRIAGE_IDS
+    from amussis.engine._plan.schema.constants import TRIAGE_IDS
 
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     skipped: dict[str, SkipEntry] = coerce_mapping(plan["skipped"])
@@ -307,4 +307,4 @@ def remove_queue_entries(plan: PlanModel, issue_ids: list[str]) -> list[str]:
     return removed
 
 
-__all__ = ["move_items", "remove_queue_entries", "_remove_id_from_lists"]
+__all__ = ["move_items", "remove_id_from_lists", "remove_queue_entries"]

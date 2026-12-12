@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.engine._plan.auto_cluster_sync as sync_mod
+import amussis.engine._plan.operations.cluster.sync as sync_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 
 

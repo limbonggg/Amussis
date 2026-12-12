@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 logger = logging.getLogger(__name__)
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
     TRIAGE_STAGE_NAMES,

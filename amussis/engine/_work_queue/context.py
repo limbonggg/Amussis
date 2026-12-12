@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from typing import cast
 
 from amussis.base.config import ConfigView, target_strict_for_state
-from amussis.engine._plan.persistence import (
+from amussis.engine.plan_state import (
+    PlanLoadStatus,
     resolve_plan_load_status as resolve_persisted_plan_load_status,
 )
-from amussis.engine.plan_state import PlanLoadStatus
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
     ScanPathOption,

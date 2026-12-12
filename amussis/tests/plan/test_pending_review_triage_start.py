@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from amussis.app.commands.plan.triage.lifecycle import ensure_triage_started
-from amussis.engine._plan.constants import TRIAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_IDS
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.triage_start_policy import decide_triage_start

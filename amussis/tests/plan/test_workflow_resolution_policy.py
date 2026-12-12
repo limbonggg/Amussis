@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from amussis.base.exception_sets import UsageError
-from amussis.engine._plan import workflow_resolution
+from amussis.engine._plan.operations import workflow_resolution
 from amussis.engine._plan.schema import empty_plan
 
 

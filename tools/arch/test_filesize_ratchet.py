@@ -69,8 +69,6 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/base/discovery/source.py": 772,
     "amussis/base/registry/catalog_entries.py": 518,
     "amussis/cli.py": 751,
-    "amussis/engine/_plan/persistence.py": 657,
-    "amussis/engine/_plan/scan_issue_reconcile.py": 740,
     "amussis/engine/_plan/schema/normalize.py": 738,
     "amussis/engine/_plan/sync/pipeline.py": 618,
     "amussis/engine/_plan/sync/workflow.py": 524,

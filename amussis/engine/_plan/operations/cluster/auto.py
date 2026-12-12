@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
-from amussis.engine._plan.auto_cluster_sync import (
+from amussis.engine._plan.operations.cluster.sync import (
     prune_stale_clusters as _prune_stale_clusters,
 )
-from amussis.engine._plan.auto_cluster_sync import (
+from amussis.engine._plan.operations.cluster.sync import (
     sync_issue_clusters as _sync_issue_clusters,
 )
-from amussis.engine._plan.auto_cluster_sync import (
+from amussis.engine._plan.operations.cluster.sync import (
     sync_subjective_clusters as _sync_subjective_clusters,
 )
-from amussis.engine._plan.cluster_semantics import cluster_is_active
-from amussis.engine._plan.constants import AUTO_PREFIX
+from amussis.engine._plan.operations.cluster.semantics import cluster_is_active
+from amussis.engine._plan.schema.constants import AUTO_PREFIX
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import ensure_plan_defaults
@@ -189,7 +189,7 @@ def _evictable_auto_cluster_issue_ids(plan: PlanModel) -> set[str]:
     Synthetic IDs (subjective::*, triage::*, workflow::*) are never evicted
     here — their lifecycle is managed by sync_subjective_dimensions.
     """
-    from amussis.engine._plan.constants import is_synthetic_id
+    from amussis.engine._plan.schema.constants import is_synthetic_id
 
     clusters = [
         cluster

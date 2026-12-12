@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     SUBJECTIVE_PREFIX,
     TRIAGE_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,
@@ -20,7 +20,7 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     subjective_review_completed_for_scan,
 )
 from amussis.engine.contracts.plan_types import (

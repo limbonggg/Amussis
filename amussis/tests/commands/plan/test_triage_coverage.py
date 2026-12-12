@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.triage.review_coverage import (
-    has_open_review_issues,
-    triage_coverage,
-)
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.triage.coverage import has_open_review_issues
+from amussis.engine._plan.triage.snapshot import triage_coverage
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.schema import empty_plan
 
 

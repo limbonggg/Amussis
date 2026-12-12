@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
@@ -85,7 +85,7 @@ class TestReconcileWithEpics:
 
 class TestOperationsCompat:
     def test_create_cluster_rejects_epic_prefix(self):
-        from amussis.engine._plan.operations.cluster import create_cluster
+        from amussis.engine._plan.operations.cluster_ops import create_cluster
         plan = empty_plan()
         try:
             create_cluster(plan, "epic/test")

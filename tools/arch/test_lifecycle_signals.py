@@ -14,7 +14,7 @@ import itertools
 import pytest
 
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     derive_display_phase as legacy_derive_display_phase,
 )
 

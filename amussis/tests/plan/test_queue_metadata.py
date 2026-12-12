@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from amussis.base.registry import DETECTORS
-from amussis.engine._plan.cluster_semantics import (
+from amussis.engine._plan.operations.cluster.semantics import (
     EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE,
     EXECUTION_POLICY_PLANNED_ONLY,
     EXECUTION_STATUS_ACTIVE,
@@ -15,10 +15,10 @@ from amussis.engine._plan.cluster_semantics import (
     infer_cluster_execution_policy,
     infer_cluster_execution_status,
 )
-from amussis.engine._plan.auto_cluster_sync_issue import (
+from amussis.engine._plan.operations.cluster.issue_sync import (
     _auto_cluster_execution_status,
 )
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_REVIEW_INITIAL,
     LIFECYCLE_PHASE_SCAN,
     LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
@@ -52,7 +52,7 @@ def test_rust_detectors_not_auto_queued() -> None:
 def test_auto_queue_flows_through_execution_policy() -> None:
     """The auto_queue registry field should flow through infer_cluster_execution_policy,
     not through a separate predicate."""
-    from amussis.engine._plan.cluster_semantics import infer_cluster_execution_policy
+    from amussis.engine._plan.operations.cluster.semantics import infer_cluster_execution_policy
 
     auto_cluster = {"auto": True, "action": ""}
     assert infer_cluster_execution_policy(auto_cluster, detector="unused") == EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
@@ -123,7 +123,7 @@ def test_infer_deferred_status() -> None:
 def test_demoted_cluster_evicted_from_queue_order() -> None:
     """Issue IDs from a demoted auto-cluster should be evicted even after
     sync rewrites the cluster to planned_only/review (the realistic case)."""
-    from amussis.engine._plan.auto_cluster import (
+    from amussis.engine._plan.operations.cluster.auto import (
         _evictable_auto_cluster_issue_ids,
     )
 
@@ -143,7 +143,7 @@ def test_demoted_cluster_evicted_from_queue_order() -> None:
 
 
 def test_active_cluster_not_evicted() -> None:
-    from amussis.engine._plan.auto_cluster import (
+    from amussis.engine._plan.operations.cluster.auto import (
         _evictable_auto_cluster_issue_ids,
     )
 
@@ -164,7 +164,7 @@ def test_active_cluster_not_evicted() -> None:
 def test_subjective_cluster_not_evicted() -> None:
     """Subjective review clusters should not be evicted — their lifecycle
     is managed by sync_subjective_dimensions, not by auto-cluster eviction."""
-    from amussis.engine._plan.auto_cluster import (
+    from amussis.engine._plan.operations.cluster.auto import (
         _evictable_auto_cluster_issue_ids,
     )
 
@@ -184,7 +184,7 @@ def test_subjective_cluster_not_evicted() -> None:
 
 def test_cross_cluster_move_not_evicted() -> None:
     """An issue ID owned by both an active and inactive cluster stays."""
-    from amussis.engine._plan.auto_cluster import (
+    from amussis.engine._plan.operations.cluster.auto import (
         _evictable_auto_cluster_issue_ids,
     )
 
@@ -209,7 +209,7 @@ def test_cross_cluster_move_not_evicted() -> None:
 
 
 def test_manual_cluster_member_not_evicted_from_inactive_auto_cluster() -> None:
-    from amussis.engine._plan.auto_cluster import (
+    from amussis.engine._plan.operations.cluster.auto import (
         _evictable_auto_cluster_issue_ids,
     )
 

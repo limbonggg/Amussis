@@ -20,19 +20,6 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.output.terminal import safe_display
-from amussis.engine._plan.cluster_semantics import (
-    EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE,
-)
-from amussis.engine._plan.refresh_lifecycle import (
-    LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
-    LIFECYCLE_PHASE_EXECUTE,
-    LIFECYCLE_PHASE_REVIEW_INITIAL,
-    LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
-    LIFECYCLE_PHASE_SCAN,
-    LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
-    LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
-    user_facing_mode,
-)
 from amussis.engine._work_queue.snapshot import QueueSnapshot
 
 
@@ -264,6 +251,8 @@ def _count_auto_and_triage(
     Returns (auto_count, auto_cluster_names, triage_count).
     Names come from the actual persisted clusters, not the registry.
     """
+    from amussis.engine.plan_ops import EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE
+
     if not isinstance(plan, dict):
         return 0, [], 0
     auto_names: list[str] = []
@@ -288,6 +277,17 @@ def explain_queue(snapshot: QueueSnapshot, plan: dict | None) -> str:
     Reads snapshot.phase, snapshot.execution_items, snapshot.backlog_items,
     and count fields. Does NOT recompute anything — purely a view.
     """
+    from amussis.engine.plan_ops import (
+        LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
+        LIFECYCLE_PHASE_EXECUTE,
+        LIFECYCLE_PHASE_REVIEW_INITIAL,
+        LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
+        LIFECYCLE_PHASE_SCAN,
+        LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
+        LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
+        user_facing_mode,
+    )
+
     phase = snapshot.phase
     lines: list[str] = [f"    Mode: {user_facing_mode(phase)}"]
 

@@ -25,7 +25,7 @@ from amussis.base.exception_sets import (
     PlanGateBlockedError,
     UsageError,
 )
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_SCORE_CHECKPOINT_ID,
 )

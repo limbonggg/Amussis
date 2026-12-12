@@ -9,23 +9,23 @@ from amussis.base.enums import Status
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.registry import DETECTORS
-from amussis.engine._plan.cluster_semantics import (
+from amussis.engine._plan.operations.cluster.semantics import (
     EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE,
     EXECUTION_STATUS_ACTIVE,
     EXECUTION_STATUS_REVIEW,
     infer_cluster_execution_policy,
     normalize_cluster_semantics,
 )
-from amussis.engine._plan.cluster_strategy import (
+from amussis.engine._plan.operations.cluster.strategy import (
     cluster_name_from_key as _cluster_name_from_key,
 )
-from amussis.engine._plan.cluster_strategy import (
+from amussis.engine._plan.operations.cluster.strategy import (
     generate_action as _generate_action,
 )
-from amussis.engine._plan.cluster_strategy import (
+from amussis.engine._plan.operations.cluster.strategy import (
     generate_description as _generate_description,
 )
-from amussis.engine._plan.cluster_strategy import (
+from amussis.engine._plan.operations.cluster.strategy import (
     grouping_key as _grouping_key,
 )
 from amussis.engine._plan.triage.protection import guarded_protected_ids

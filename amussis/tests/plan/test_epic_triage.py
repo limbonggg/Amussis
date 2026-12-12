@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.policy.stale import review_issue_snapshot_hash
 from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,

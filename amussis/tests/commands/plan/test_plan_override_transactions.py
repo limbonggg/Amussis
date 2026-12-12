@@ -214,7 +214,7 @@ def test_cmd_plan_resolve_out_of_order_keeps_state_and_plan_unchanged(
     state_mod.save_state(state, state_file)
     save_plan(plan, plan_file)
     before_plan = load_plan(plan_file)
-    monkeypatch.setattr(plan_persistence, "PLAN_FILE", plan_file)
+    monkeypatch.setattr(plan_persistence.locking, "PLAN_FILE", plan_file)
 
     runtime = CommandRuntime(
         config={},

@@ -85,7 +85,7 @@ def migrate_epics_to_clusters(plan: dict[str, Any]) -> None:
 
 def migrate_v5_to_v6(plan: dict[str, Any]) -> None:
     """Migrate v5 -> v6 unified queue IDs and plan gate."""
-    from amussis.engine._plan.constants import (
+    from amussis.engine._plan.schema.constants import (
         TRIAGE_STAGE_IDS,
         TRIAGE_STAGE_NAMES,
         WORKFLOW_CREATE_PLAN_ID,

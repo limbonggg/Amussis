@@ -6,19 +6,19 @@ from copy import deepcopy
 
 import pytest
 
-from amussis.engine._plan.auto_cluster import (
+from amussis.engine._plan.operations.cluster.auto import (
     _repair_ghost_cluster_refs,
     auto_cluster_issues,
 )
-from amussis.engine._plan.cluster_semantics import (
+from amussis.engine._plan.operations.cluster.semantics import (
     EXECUTION_POLICY_EPHEMERAL_AUTOPROMOTE,
     EXECUTION_POLICY_PLANNED_ONLY,
 )
-from amussis.engine._plan.cluster_strategy import (
+from amussis.engine._plan.operations.cluster.strategy import (
     cluster_name_from_key,
     grouping_key,
 )
-from amussis.engine._plan.operations.cluster import (
+from amussis.engine._plan.operations.cluster_ops import (
     add_to_cluster,
     create_cluster,
     remove_from_cluster,
@@ -696,7 +696,7 @@ def test_build_work_queue_no_collapse_when_drilling():
 def test_generate_action_always_returns_something():
     """Every detector/subtype combination must produce a non-None action."""
     from amussis.base.registry import DETECTORS
-    from amussis.engine._plan.cluster_strategy import (
+    from amussis.engine._plan.operations.cluster.strategy import (
         generate_action as _generate_action,
     )
 
@@ -712,7 +712,7 @@ def test_generate_action_always_returns_something():
 
 def test_generate_action_strips_subtype_examples():
     """Guidance with ' — ' should be stripped to the core verb for subtypes."""
-    from amussis.engine._plan.cluster_strategy import (
+    from amussis.engine._plan.operations.cluster.strategy import (
         strip_guidance_examples as _strip_guidance_examples,
     )
 

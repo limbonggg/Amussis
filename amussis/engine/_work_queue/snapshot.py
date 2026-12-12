@@ -8,17 +8,6 @@ from typing import cast
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.lifecycle import LifecycleSignals, derive_display_phase
-from amussis.engine._plan.promoted_ids import has_promoted_execution_candidate
-from amussis.engine._plan.refresh_lifecycle import (
-    LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
-    LIFECYCLE_PHASE_EXECUTE,
-    LIFECYCLE_PHASE_REVIEW_INITIAL,
-    LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
-    LIFECYCLE_PHASE_SCAN,
-    LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
-    LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
-    current_lifecycle_phase,
-)
 from amussis.engine.contracts.issues import counts_toward_objective_backlog
 from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import _ScanPathFromState
@@ -78,6 +67,11 @@ def _phase_for_snapshot(
     triage_items: list[WorkQueueItem],
     reassessment_blockers: list[WorkQueueItem] | None = None,
 ) -> str:
+    from amussis.engine.plan_ops import (
+        current_lifecycle_phase,
+        has_promoted_execution_candidate,
+    )
+
     has_execution = bool(anchored_execution_items or explicit_queue_items)
     execution_ids = {
         str(item.get("id", ""))
@@ -179,6 +173,16 @@ def _execution_items_for_phase(
     scan transitions keep their plan-derived partitions — they are gates, not
     queue work.
     """
+    from amussis.engine.plan_ops import (
+        LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
+        LIFECYCLE_PHASE_EXECUTE,
+        LIFECYCLE_PHASE_REVIEW_INITIAL,
+        LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
+        LIFECYCLE_PHASE_SCAN,
+        LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
+        LIFECYCLE_PHASE_WORKFLOW_POSTFLIGHT,
+    )
+
     if phase == LIFECYCLE_PHASE_REVIEW_INITIAL:
         return queue_backed_items if queue_backed_items is not None else initial_review_items
     if phase == LIFECYCLE_PHASE_EXECUTE:

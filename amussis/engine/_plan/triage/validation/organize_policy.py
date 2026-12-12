@@ -7,11 +7,11 @@ from typing import Literal, cast
 
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._plan.cluster_semantics import cluster_is_active
+from amussis.engine._plan.operations.cluster.semantics import cluster_is_active
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.validation.backlog_decisions import BacklogDecision
 from amussis.engine._plan.triage.validation.reflect_accounting import DecisionKind, ReflectDisposition
-from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 
 
 @dataclass(frozen=True)

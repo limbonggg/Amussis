@@ -16,11 +16,11 @@ from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.sync.context import (
     has_objective_backlog as _has_objective_backlog,
 )
-from amussis.engine._plan.auto_cluster_sync_issue import (
+from amussis.engine._plan.operations.cluster.issue_sync import (
     _sync_auto_cluster,
     sync_issue_clusters,
 )
-from amussis.engine._plan.constants import SUBJECTIVE_PREFIX
+from amussis.engine._plan.schema.constants import SUBJECTIVE_PREFIX
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine._plan.sync.auto_prune import prune_stale_clusters
 from amussis.engine._plan.sync.dimensions import (

@@ -76,7 +76,7 @@ def _setup_plan(tmp_path, monkeypatch, queue_order: list[str], clusters: dict | 
     if clusters:
         plan["clusters"] = clusters
     save_plan(plan, plan_file)
-    monkeypatch.setattr(persist_mod, "PLAN_FILE", plan_file)
+    monkeypatch.setattr(persist_mod.locking, "PLAN_FILE", plan_file)
 
 
 def test_guard_blocks_out_of_order(tmp_path, monkeypatch, capsys):
@@ -164,7 +164,7 @@ def test_guard_no_plan(tmp_path, monkeypatch):
     import amussis.engine._plan.persistence as persist_mod
 
     plan_file = tmp_path / "nonexistent.json"
-    monkeypatch.setattr(persist_mod, "PLAN_FILE", plan_file)
+    monkeypatch.setattr(persist_mod.locking, "PLAN_FILE", plan_file)
 
     state = _state_with_issues("a")
     blocked = _check_queue_order_guard(state, ["a"], "fixed")
@@ -575,7 +575,7 @@ def test_dependency_explanation_does_not_relax_later_resolve_guard(
 
     import amussis.engine._plan.persistence as persist_mod
 
-    monkeypatch.setattr(persist_mod, "PLAN_FILE", tmp_path / "plan.json")
+    monkeypatch.setattr(persist_mod.locking, "PLAN_FILE", tmp_path / "plan.json")
     snapshot = queue_context(state, plan=plan, config={}).snapshot
     explanation = explain_queue(snapshot, plan)
     assert "dependent: depends on predecessor" in explanation

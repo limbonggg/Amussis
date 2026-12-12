@@ -31,7 +31,7 @@ def test_build_run_scan_item_only_while_postflight_scan_is_pending() -> None:
 
 
 def test_build_score_checkpoint_item_includes_strict_delta(monkeypatch) -> None:
-    from amussis.engine._plan.constants import WORKFLOW_SCORE_CHECKPOINT_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_SCORE_CHECKPOINT_ID
 
     monkeypatch.setattr(
         "amussis.engine._work_queue.synthetic_workflow.get_strict_score",
@@ -52,7 +52,7 @@ def test_build_score_checkpoint_item_includes_strict_delta(monkeypatch) -> None:
 
 
 def test_build_create_plan_and_import_scores_items() -> None:
-    from amussis.engine._plan.constants import (
+    from amussis.engine._plan.schema.constants import (
         WORKFLOW_CREATE_PLAN_ID,
         WORKFLOW_IMPORT_SCORES_ID,
     )
@@ -84,7 +84,7 @@ def test_build_create_plan_and_import_scores_items() -> None:
 
 
 def test_build_create_plan_item_uses_confirm_for_unconfirmed_recorded_stage() -> None:
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     create_item = workflow_mod.build_create_plan_item(
         {
@@ -107,7 +107,7 @@ def test_build_create_plan_item_uses_confirm_for_unconfirmed_recorded_stage() ->
 
 
 def test_build_create_plan_item_advances_to_next_pending_stage() -> None:
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     create_item = workflow_mod.build_create_plan_item(
         {
@@ -140,7 +140,7 @@ def test_build_create_plan_item_advances_to_next_pending_stage() -> None:
 
 
 def test_completed_triage_with_no_open_review_does_not_advertise_empty_triage() -> None:
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     plan = {
         "queue_order": [WORKFLOW_CREATE_PLAN_ID],
@@ -155,7 +155,7 @@ def test_completed_triage_with_no_open_review_does_not_advertise_empty_triage() 
 
 
 def test_triaged_ids_without_completion_timestamp_are_not_treated_as_completed() -> None:
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     plan = {
         "queue_order": [WORKFLOW_CREATE_PLAN_ID],
@@ -181,7 +181,7 @@ def test_triage_stage_order_contract_keeps_sense_check_before_commit() -> None:
 
 
 def test_build_communicate_score_item_formats_command_and_delta(monkeypatch) -> None:
-    from amussis.engine._plan.constants import WORKFLOW_COMMUNICATE_SCORE_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_COMMUNICATE_SCORE_ID
 
     monkeypatch.setattr(
         "amussis.engine._work_queue.synthetic_workflow.get_strict_score",
@@ -211,7 +211,7 @@ def test_build_deferred_disposition_item_returns_none_without_temporary_skips() 
 
 
 def test_build_deferred_disposition_item_with_temporary_skips() -> None:
-    from amussis.engine._plan.constants import WORKFLOW_DEFERRED_DISPOSITION_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_DEFERRED_DISPOSITION_ID
 
     item = workflow_mod.build_deferred_disposition_item(
         {

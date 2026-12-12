@@ -30,7 +30,7 @@ import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
 import amussis.app.commands.resolve.cmd as resolve_mod
 from amussis.app.commands.resolve.living_plan import ClusterContext
 from amussis import state as state_mod
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.persistence import load_plan, save_plan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._state.persistence import load_state, save_state

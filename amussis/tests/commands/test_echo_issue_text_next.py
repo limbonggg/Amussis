@@ -363,7 +363,7 @@ def test_workflow_action_sanitizes_summary(capsys) -> None:
 
 def test_workflow_action_canonical_lines_byte_identical(capsys) -> None:
     import amussis.app.commands.next.render_workflow as workflow_mod
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     item = {
         "id": WORKFLOW_CREATE_PLAN_ID,

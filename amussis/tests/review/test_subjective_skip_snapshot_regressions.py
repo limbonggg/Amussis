@@ -7,9 +7,9 @@ from copy import deepcopy
 import pytest
 
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
-from amussis.engine._plan.constants import WORKFLOW_DEFERRED_DISPOSITION_ID
+from amussis.engine._plan.schema.constants import WORKFLOW_DEFERRED_DISPOSITION_ID
 from amussis.engine._plan.operations.skip import skip_items, unskip_items
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
     LIFECYCLE_PHASE_REVIEW_INITIAL,
     LIFECYCLE_PHASE_SCAN,

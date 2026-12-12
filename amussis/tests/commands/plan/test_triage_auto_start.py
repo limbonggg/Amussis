@@ -11,7 +11,7 @@ from amussis.engine._plan.triage.stage_queue import inject_triage_stages
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import PlanGateBlockedError
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import TRIAGE_IDS, TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_IDS, TRIAGE_STAGE_IDS
 
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:

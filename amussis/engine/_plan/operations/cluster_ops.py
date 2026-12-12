@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status, resolved_statuses
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.cluster_semantics import (
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.semantics import (
     ACTION_TYPE_MANUAL_FIX,
     EXECUTION_POLICY_PLANNED_ONLY,
     EXECUTION_STATUS_ACTIVE,
@@ -22,9 +22,10 @@ from amussis.engine.contracts.plan_types import (
     PlanModel,
 )
 from amussis.engine._plan.schema import ensure_plan_defaults
-from amussis.engine._plan.skip_policy import skip_kind_state_status
+from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
-from amussis.state_io import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.contracts.issues import utc_now
 
 

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import QueueSyncResult
+from amussis.engine._plan.schema.constants import QueueSyncResult
 from amussis.engine._state.progression import append_progression_event, load_progression
 
 
@@ -199,7 +199,7 @@ class TestApplyPlanReconciliation:
         state = _make_state(issues={
             "issue-2": _make_issue(status="open"),
         })
-        from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+        from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
         result = reconcile_plan_after_scan(plan, state)
         assert "issue-1" in result.superseded
         assert "issue-1" in plan["superseded"]
@@ -212,7 +212,7 @@ class TestApplyPlanReconciliation:
         plan["queue_order"] = ["gone-id"]
         plan["overrides"] = {"gone-id": {"issue_id": "gone-id"}}
         state = _make_state(issues={})
-        from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+        from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
         result = reconcile_plan_after_scan(plan, state)
         assert "gone-id" in result.superseded
 

@@ -18,13 +18,13 @@ from amussis.base.config import target_strict_score_from_config
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, PLAN_LOAD_EXCEPTIONS
 from amussis.base.output.emit import emit_warning
-from amussis.engine._plan.constants import is_synthetic_id
+from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.persistence import load_plan, plan_lock, save_plan
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     carry_forward_subjective_review,
     current_lifecycle_phase,
 )
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
@@ -35,7 +35,7 @@ from amussis.engine._plan.sync.workflow import (
     clear_create_plan_sentinel,
     clear_score_communicated_sentinel,
 )
-from amussis.engine._plan.state_surface import (
+from amussis.engine._plan.operations.state_surface import (
     recompute_stats,
     refresh_scan_history_scores,
     work_items_of,

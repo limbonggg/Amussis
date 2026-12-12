@@ -7,7 +7,7 @@ import argparse
 import amussis.app.commands.plan.triage.cmd as triage_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine.plan_ops import append_log_entry
 
 

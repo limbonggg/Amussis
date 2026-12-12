@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import amussis.engine._plan.auto_cluster_sync_issue as auto_cluster_sync_mod
-import amussis.engine._plan.constants as plan_constants_mod
-import amussis.engine._plan.refresh_lifecycle as refresh_lifecycle_mod
-import amussis.engine._plan.scan_issue_reconcile as scan_reconcile_mod
+import amussis.engine._plan.operations.cluster.issue_sync as auto_cluster_sync_mod
+import amussis.engine._plan.schema.constants as plan_constants_mod
+import amussis.engine._plan.lifecycle.mode as refresh_lifecycle_mod
+import amussis.engine._plan.sync.reconcile as scan_reconcile_mod
 import amussis.engine._plan.schema as plan_schema_mod
 import amussis.engine._plan.schema.helpers as schema_helpers_mod
 import amussis.engine._plan.sync as sync_pkg_mod
@@ -572,7 +572,7 @@ def test_sync_auto_prune_removes_stale_auto_clusters_and_cleans_overrides() -> N
 
 def test_auto_cluster_issues_drops_non_object_cluster_values() -> None:
     """The in-memory normalizer drops non-object values before auto-cluster runs."""
-    import amussis.engine._plan.auto_cluster as auto_cluster_mod
+    import amussis.engine._plan.operations.cluster.auto as auto_cluster_mod
     from amussis.engine._plan.schema import empty_plan
 
     plan = empty_plan()

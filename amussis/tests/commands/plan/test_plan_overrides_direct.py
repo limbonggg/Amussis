@@ -14,7 +14,7 @@ import amussis.app.commands.plan.override.plan_verbs as override_misc_mod
 import amussis.app.commands.plan.override.resolve_cmd as override_resolve_cmd_mod
 import amussis.app.commands.plan.override.resolve_helpers as resolve_helpers_mod
 import amussis.app.commands.plan.override.resolve_workflow as resolve_workflow_mod
-import amussis.engine._plan.workflow_resolution as workflow_resolution_mod
+import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 from amussis.engine.plan_ops import blocked_triage_stages, split_synthetic_patterns
 from amussis.engine.plan_state import WORKFLOW_SCORE_CHECKPOINT_ID
 import amussis.app.commands.plan.override.skip as override_skip_mod

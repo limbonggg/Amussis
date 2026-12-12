@@ -7,7 +7,6 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine.contracts.issues import ensure_work_item_semantics
 from amussis.engine.contracts.issues import (
     WorkItem,
@@ -233,6 +232,8 @@ def reconcile_saved_plan_skips(state: Mapping[str, Any], plan: dict | None) -> t
     recovered_issues: dict[str, WorkItem] = dict(issues)
     changed = 0
     now = utc_now()
+
+    from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
 
     for issue_id, entry in skipped.items():
         kind = str(entry.get("kind") or "temporary")

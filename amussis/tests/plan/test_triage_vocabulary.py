@@ -25,7 +25,7 @@ TRIAGE_PRE_COMMIT_EXPECTED = tuple(
 
 
 def test_pre_commit_vocabulary_is_derived() -> None:
-    from amussis.engine._plan import constants
+    from amussis.engine._plan.schema import constants
     from amussis.engine import plan_triage
 
     assert constants.TRIAGE_PRE_COMMIT_STAGE_NAMES == TRIAGE_PRE_COMMIT_EXPECTED
@@ -33,7 +33,7 @@ def test_pre_commit_vocabulary_is_derived() -> None:
 
 
 def test_prompt_modules_share_the_pre_commit_object() -> None:
-    from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
+    from amussis.engine._plan.schema.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
     from amussis.app.commands.plan.triage.prompts import (
         stage_prompts_instruction_shared,
         stage_prompts_validation,
@@ -44,13 +44,13 @@ def test_prompt_modules_share_the_pre_commit_object() -> None:
 
 
 def test_completion_validation_uses_the_owner_constant() -> None:
-    from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
+    from amussis.engine._plan.schema.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
     from amussis.engine._plan.triage.validation import completion_decisions
 
     assert completion_decisions.TRIAGE_PRE_COMMIT_STAGE_NAMES is TRIAGE_PRE_COMMIT_STAGE_NAMES
 
 def test_constants_owns_the_ordered_vocabulary() -> None:
-    from amussis.engine._plan import constants
+    from amussis.engine._plan.schema import constants
 
     assert constants.TRIAGE_STAGE_NAMES == TRIAGE_STAGE_NAMES_EXPECTED
     assert constants.TRIAGE_STAGE_IDS == tuple(
@@ -60,7 +60,7 @@ def test_constants_owns_the_ordered_vocabulary() -> None:
 
 
 def test_playbook_labels_follow_the_owner_order() -> None:
-    from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+    from amussis.engine._plan.schema.constants import TRIAGE_STAGE_NAMES
     from amussis.engine._plan.triage import playbook
 
     assert tuple(name for name, _label in playbook.TRIAGE_STAGE_LABELS) == TRIAGE_STAGE_NAMES
@@ -68,7 +68,7 @@ def test_playbook_labels_follow_the_owner_order() -> None:
 
 
 def test_stage_queue_order_is_the_owner_minus_commit() -> None:
-    from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+    from amussis.engine._plan.schema.constants import TRIAGE_STAGE_NAMES
     from amussis.engine._plan.triage import stage_queue
 
     assert stage_queue.STAGE_ORDER == [
@@ -77,7 +77,7 @@ def test_stage_queue_order_is_the_owner_minus_commit() -> None:
 
 
 def test_resolve_workflow_vocabulary_is_derived() -> None:
-    from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+    from amussis.engine._plan.schema.constants import TRIAGE_STAGE_NAMES
     from amussis.engine.plan_ops import (
         required_triage_stages,
         triage_gate_stage_order,

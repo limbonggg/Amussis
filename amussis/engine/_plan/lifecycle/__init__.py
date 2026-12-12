@@ -6,7 +6,7 @@ that gates queue rendering is derived on every read from the signals in
 :class:`~amussis.engine._plan.lifecycle.signals.LifecycleSignals`.
 
 Persistence and migration of the coarse mode stay in
-``engine._plan.refresh_lifecycle``.
+:mod:`amussis.engine._plan.lifecycle.refresh_markers`.
 """
 
 from __future__ import annotations

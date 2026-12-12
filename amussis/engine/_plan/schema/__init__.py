@@ -38,7 +38,7 @@ from amussis.engine.contracts.plan_types import (
 from amussis.engine._plan.schema.version_upgrades import (
     upgrade_plan_to_v8 as _upgrade_plan_to_v8,
 )
-from amussis.engine._plan.skip_policy import VALID_SKIP_KINDS
+from amussis.engine._plan.schema.skip_policy import VALID_SKIP_KINDS
 
 def empty_plan() -> PlanModel:
     """Return a new empty plan payload."""

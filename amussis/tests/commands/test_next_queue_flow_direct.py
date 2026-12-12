@@ -10,7 +10,7 @@ import pytest
 
 import amussis.app.commands.next.queue_flow as queue_flow_mod
 from amussis.base.config import ConfigView
-from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
+from amussis.engine._plan.schema.constants import WORKFLOW_RUN_SCAN_ID
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.models import QueueBuildOptions
 from amussis.engine._work_queue.plan_policy import build_execution_queue

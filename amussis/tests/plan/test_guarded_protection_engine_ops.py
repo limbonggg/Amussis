@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.engine._plan.operations.cluster import (
+from amussis.engine._plan.operations.cluster_ops import (
     _upsert_cluster_override,
     add_to_cluster,
     create_cluster,
@@ -31,7 +31,7 @@ from amussis.engine._plan.operations.skip import (
     skip_items,
     unskip_items,
 )
-from amussis.engine._plan.promoted_ids import add_promoted_ids
+from amussis.engine._plan.operations.promoted_ids import add_promoted_ids
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 

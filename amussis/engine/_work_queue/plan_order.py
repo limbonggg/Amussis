@@ -6,12 +6,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from amussis.engine.plan_state import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence, coerce_text
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.cluster_semantics import (
-    cluster_autofix_hint,
-    infer_cluster_action_type,
-    infer_cluster_execution_policy,
-)
+from amussis.engine.plan_state import cluster_issue_ids
 from amussis.engine._work_queue.types import (
     ClusterQueueItem,
     PlanClusterRef,
@@ -219,6 +214,12 @@ def _build_cluster_meta(
 ) -> WorkQueueItem:
     """Build a cluster meta-item from its member items."""
     detector = members[0].get("detector", "") if members else ""
+    from amussis.engine.plan_ops import (
+        cluster_autofix_hint,
+        infer_cluster_action_type,
+        infer_cluster_execution_policy,
+    )
+
     action_type = infer_cluster_action_type(cluster_data, detector=detector)
 
     stored_desc = cluster_data.get("description") or ""

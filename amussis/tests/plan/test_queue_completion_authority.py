@@ -17,7 +17,7 @@ from amussis import state as state_mod
 from amussis.app.commands.autofix.apply_retro import _resolve_fixer_results
 from amussis.app.commands.resolve.living_plan import _step_ref_sets
 from amussis.app.commands.plan.triage.lifecycle import ensure_triage_started
-from amussis.engine._plan.operations.cluster import (
+from amussis.engine._plan.operations.cluster_ops import (
     add_to_cluster,
     create_cluster,
     merge_clusters,
@@ -26,12 +26,12 @@ from amussis.engine._plan.operations.cluster import (
 )
 from amussis.engine._plan.operations.queue import move_items
 from amussis.engine._plan.operations.skip import skip_items, unskip_items
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import (
     ensure_plan_defaults,
     validate_plan,
 )
-from amussis.engine._plan.step_completion import auto_complete_steps
+from amussis.engine._plan.operations.steps import auto_complete_steps
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.review_import import sync_plan_after_review_import
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
@@ -645,7 +645,7 @@ def test_add_merge_promote_user_modified() -> None:
 
 
 def test_user_modified_members_sync_prunes_and_promotes() -> None:
-    from amussis.engine._plan.auto_cluster_sync_issue import (
+    from amussis.engine._plan.operations.cluster.issue_sync import (
         _sync_user_modified_cluster_members,
     )
 
@@ -668,7 +668,7 @@ def test_user_modified_members_sync_prunes_and_promotes() -> None:
 
 
 def test_promoted_before_detector_loss_not_evicted() -> None:
-    from amussis.engine._plan.auto_cluster import _evictable_auto_cluster_issue_ids
+    from amussis.engine._plan.operations.cluster.auto import _evictable_auto_cluster_issue_ids
 
     plan = empty_plan()
     ensure_plan_defaults(plan)

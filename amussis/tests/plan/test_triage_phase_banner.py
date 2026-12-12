@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine.plan_triage import triage_phase_banner
 
 

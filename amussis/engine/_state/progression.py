@@ -53,7 +53,7 @@ def maybe_append_entered_planning(
     phase_before: str | None,
 ) -> None:
     """Append ``entered_planning_mode`` if the phase just changed to a planning phase."""
-    from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
+    from amussis.engine._plan.lifecycle.mode import current_lifecycle_phase
 
     if not isinstance(plan, dict):
         return
@@ -85,7 +85,7 @@ def maybe_append_execution_drain(
     source_command: str = "resolve",
 ) -> None:
     """Append ``execution_drain`` if the lifecycle phase changed."""
-    from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
+    from amussis.engine._plan.lifecycle.mode import current_lifecycle_phase
 
     if not isinstance(plan, dict):
         return

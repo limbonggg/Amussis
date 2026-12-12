@@ -18,7 +18,7 @@ from amussis.engine._plan.triage.validation.organize_policy import (
 )
 from amussis.engine.contracts.plan_types import IssueDisposition
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.skip_policy import (
+from amussis.engine._plan.schema.skip_policy import (
     VALID_SKIP_KINDS,
     skip_kind_requires_attestation,
     skip_kind_state_status,

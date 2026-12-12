@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from amussis.base.coercions import coerce_sequence
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_PREFIX,
     WORKFLOW_PREFIX,
 )

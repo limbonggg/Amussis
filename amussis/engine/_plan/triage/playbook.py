@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from amussis.engine._plan.constants import TRIAGE_STAGE_NAMES
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_NAMES
 
 _STAGE_LABEL_TEXT: tuple[str, ...] = (
     "Analyse cross-cycle trends & set strategic focus",

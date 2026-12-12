@@ -11,7 +11,7 @@ import amussis.app.commands.plan.override.resolve_workflow as override_workflow_
 from amussis.engine.plan_ops import blocked_triage_stages as _blocked_triage_stages
 from amussis.base.exception_sets import CommandError
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 
 
 def _plan_with_triage_stages(*confirmed_stages: str) -> dict:
