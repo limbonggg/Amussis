@@ -534,7 +534,7 @@ class TestCompleteEnforcesSixStages:
         """A missing strategize refuses through the raise channel and never finalizes.
 
         With strategize absent, the organize gate's
-        ``_first_missing_recorded_stage`` catches it before the readiness gate
+        ``first_missing_recorded_stage`` catches it before the readiness gate
         runs. That gate lives in ``completion.py``, which this slice owns, and
         PL-E converted it to ``refuse_blocked`` — so the channel is pinned
         strictly rather than accepted either way. The hedge that previously

@@ -42,7 +42,7 @@ def load_lang_config(lang_name: str):
     try:
         return lang_api.get_lang(lang_name)
     except ValueError as exc:
-        load_errors = lang_api.registry_state.get_load_errors()
+        load_errors = lang_api.get_load_errors()
         plugin_error = next(
             (
                 load_errors[key]

@@ -21,7 +21,7 @@ from amussis.engine._scoring.state_integration_dimensions import (
     _subjective_dimension_assessment_key,
 )
 from amussis.engine.contracts.review_dimensions.keys import normalize_dimension_name
-from amussis.engine._scoring.subjective.core import _placeholder_assessment
+from amussis.engine._scoring.subjective.core import placeholder_assessment
 from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine._state.schema import StateModel
 from amussis.engine.state_lang import resolve_state_lang
@@ -275,7 +275,7 @@ def _drop_unmeasured_subjective_dimensions(state: StateModel) -> bool:
         payload = assessments.get(
             _subjective_dimension_assessment_key(str(name), data)
         )
-        if not _placeholder_assessment(payload):
+        if not placeholder_assessment(payload):
             continue
         del dimensions[name]
         dropped = True

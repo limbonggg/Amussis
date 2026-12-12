@@ -94,7 +94,7 @@ _COMPLETE_AUTO_CONFIRM_STAGE_CONFIG = {
 }
 
 
-def _resolve_strategy_input(
+def resolve_strategy_input(
     strategy: str | None,
     *,
     meta: dict,
@@ -120,7 +120,7 @@ def _resolve_strategy_input(
     return None
 
 
-def _strategy_valid_or_error(
+def strategy_valid_or_error(
     strategy: str,
     *,
     include_guidance: bool,
@@ -144,7 +144,7 @@ def _strategy_valid_or_error(
     return False
 
 
-def _completion_clusters_valid(
+def completion_clusters_valid(
     plan: PlanModel,
     state: dict | None = None,
     *,
@@ -158,7 +158,7 @@ def _completion_clusters_valid(
     ).ok
 
 
-def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
+def required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
     """Validate that the triage completion stages are present and confirmed."""
     for required in TRIAGE_PRE_COMMIT_STAGE_NAMES:
         if required not in stages:
@@ -168,7 +168,7 @@ def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def _validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
+def validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
     """Reject self-referential cluster dependencies."""
     for name, cluster in clusters.items():
         deps = cluster.get("depends_on_clusters", [])
@@ -177,7 +177,7 @@ def _validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def _find_all_trivial_clusters(clusters: dict) -> list[str]:
+def find_all_trivial_clusters(clusters: dict) -> list[str]:
     """Return manual clusters whose action steps are all marked trivial."""
     trivial_clusters: list[str] = []
     for name, cluster in clusters.items():
@@ -203,7 +203,7 @@ def evaluate_completion_readiness(
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     stages = coerce_mapping(meta.get("triage_stages"))
     if require_confirmed_stages:
-        ok, message = _required_completion_stages_valid(stages)
+        ok, message = required_completion_stages_valid(stages)
         if not ok:
             return CompletionReadiness(ok=False, message=message, stage_gate_failed=True)
 
@@ -290,12 +290,12 @@ def evaluate_completion_readiness(
         )
 
     scoped_clusters = triage_scoped_plan(plan, state).get("clusters", {})
-    ok, message = _validate_cluster_dependency_cycles(scoped_clusters)
+    ok, message = validate_cluster_dependency_cycles(scoped_clusters)
     if not ok:
         return CompletionReadiness(ok=False, message=message)
 
     organized, total, _ = triage_coverage(plan, open_review_ids=in_scope_open_ids)
-    trivial_clusters = _find_all_trivial_clusters(scoped_clusters)
+    trivial_clusters = find_all_trivial_clusters(scoped_clusters)
     if trivial_clusters:
         names = ", ".join(safe_display(name, limit=0) for name in sorted(trivial_clusters))
         return CompletionReadiness(
@@ -316,24 +316,24 @@ def evaluate_completion_readiness(
     )
 
 
-def _resolve_completion_strategy(
+def resolve_completion_strategy(
     strategy: str | None,
     *,
     meta: dict,
     emit: Callable[[DecisionMessage], None],
 ) -> str | None:
-    return _resolve_strategy_input(strategy, meta=meta, emit=emit)
+    return resolve_strategy_input(strategy, meta=meta, emit=emit)
 
 
-def _completion_strategy_valid(
+def completion_strategy_valid(
     strategy: str,
     *,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    return _strategy_valid_or_error(strategy, include_guidance=True, emit=emit)
+    return strategy_valid_or_error(strategy, include_guidance=True, emit=emit)
 
 
-def _require_prior_strategy_for_confirm(
+def require_prior_strategy_for_confirm(
     meta: dict,
     *,
     emit: Callable[[DecisionMessage], None],
@@ -356,7 +356,7 @@ def _require_prior_strategy_for_confirm(
     return False
 
 
-def _confirm_existing_stages_valid(
+def confirm_existing_stages_valid(
     *,
     stages: dict,
     has_only_additions: bool,
@@ -405,7 +405,7 @@ def _confirm_existing_stages_valid(
     return True
 
 
-def _confirm_note_valid(
+def confirm_note_valid(
     note: str | None,
     *,
     emit: Callable[[DecisionMessage], None],
@@ -425,14 +425,14 @@ def _confirm_note_valid(
     return True
 
 
-def _resolve_confirm_existing_strategy(
+def resolve_confirm_existing_strategy(
     strategy: str | None,
     *,
     has_only_additions: bool,
     meta: dict,
     emit: Callable[[DecisionMessage], None],
 ) -> str | None:
-    return _resolve_strategy_input(
+    return resolve_strategy_input(
         strategy,
         meta=meta,
         has_only_additions=has_only_additions,
@@ -440,15 +440,15 @@ def _resolve_confirm_existing_strategy(
     )
 
 
-def _confirm_strategy_valid(
+def confirm_strategy_valid(
     strategy: str,
     *,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    return _strategy_valid_or_error(strategy, include_guidance=False, emit=emit)
+    return strategy_valid_or_error(strategy, include_guidance=False, emit=emit)
 
 
-def _confirmed_text_or_error(
+def confirmed_text_or_error(
     *,
     plan: PlanModel,
     state: dict,
@@ -472,7 +472,7 @@ def _confirmed_text_or_error(
     return None
 
 
-def _note_cites_new_issues_or_error(
+def note_cites_new_issues_or_error(
     note: str,
     si,
     *,
@@ -496,11 +496,11 @@ def _note_cites_new_issues_or_error(
     return False
 
 
-def _manual_cluster_names(plan: PlanModel) -> list[str]:
+def manual_cluster_names(plan: PlanModel) -> list[str]:
     return [name for name, cluster in coerce_mapping(plan["clusters"]).items() if not cluster.get("auto")]
 
 
-def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
+def first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
     progress = compute_triage_progress(stages)
     recorded = {stage.name: stage.recorded for stage in progress.stages}
     for stage_name, _label in TRIAGE_STAGE_LABELS:
@@ -511,7 +511,7 @@ def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | 
     return None
 
 
-def _auto_confirm_stage_for_complete(
+def auto_confirm_stage_for_complete(
     *,
     plan: PlanModel,
     stages: dict,
@@ -535,13 +535,13 @@ def _auto_confirm_stage_for_complete(
             blocked_heading=config["blocked_heading"],
             confirm_cmd=config["confirm_cmd"],
             inline_hint=config["inline_hint"],
-            cluster_names=_manual_cluster_names(plan),
+            cluster_names=manual_cluster_names(plan),
         ),
         save_plan_fn=save_plan_fn,
     )
 
 
-def _require_enrich_stage_for_complete(
+def require_enrich_stage_for_complete(
     *,
     plan: PlanModel,
     meta: dict,
@@ -549,11 +549,11 @@ def _require_enrich_stage_for_complete(
     underspec: list[tuple[str, int, int]] | None = None,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    missing = _first_missing_recorded_stage(stages, through_stage="enrich")
+    missing = first_missing_recorded_stage(stages, through_stage="enrich")
     if missing is None:
         return True
     if missing != "enrich":
-        return _require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
+        return require_organize_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
 
     if underspec is None:
         underspec = underspecified_steps(plan)
@@ -596,7 +596,7 @@ def _require_enrich_stage_for_complete(
     return False
 
 
-def _auto_confirm_enrich_for_complete(
+def auto_confirm_enrich_for_complete(
     *,
     plan: PlanModel,
     stages: dict,
@@ -629,7 +629,7 @@ def _auto_confirm_enrich_for_complete(
         )
         return False
 
-    return _auto_confirm_stage_for_complete(
+    return auto_confirm_stage_for_complete(
         plan=plan,
         stages=stages,
         stage="enrich",
@@ -639,18 +639,18 @@ def _auto_confirm_enrich_for_complete(
     )
 
 
-def _require_sense_check_stage_for_complete(
+def require_sense_check_stage_for_complete(
     *,
     plan: PlanModel,
     meta: dict,
     stages: dict,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    missing = _first_missing_recorded_stage(stages, through_stage="sense-check")
+    missing = first_missing_recorded_stage(stages, through_stage="sense-check")
     if missing is None:
         return True
     if missing != "sense-check":
-        return _require_enrich_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
+        return require_enrich_stage_for_complete(plan=plan, meta=meta, stages=stages, emit=emit)
 
     emit(DecisionMessage(text="  Cannot complete: sense-check stage not recorded.", color="red"))
     emit(
@@ -662,14 +662,14 @@ def _require_sense_check_stage_for_complete(
     return False
 
 
-def _require_organize_stage_for_complete(
+def require_organize_stage_for_complete(
     *,
     plan: PlanModel,
     meta: dict,
     stages: dict,
     emit: Callable[[DecisionMessage], None],
 ) -> bool:
-    missing = _first_missing_recorded_stage(stages, through_stage="organize")
+    missing = first_missing_recorded_stage(stages, through_stage="organize")
     if missing is None:
         return True
     if missing == "strategize":
@@ -730,27 +730,27 @@ def _require_organize_stage_for_complete(
 __all__ = [
     "AutoConfirmStageRequest",
     "CompletionReadiness",
-    "_auto_confirm_enrich_for_complete",
-    "_auto_confirm_stage_for_complete",
-    "_completion_clusters_valid",
-    "_completion_strategy_valid",
-    "_confirm_existing_stages_valid",
-    "_confirm_note_valid",
-    "_confirm_strategy_valid",
-    "_confirmed_text_or_error",
-    "_first_missing_recorded_stage",
-    "_find_all_trivial_clusters",
-    "_manual_cluster_names",
-    "_note_cites_new_issues_or_error",
-    "_require_enrich_stage_for_complete",
-    "_require_organize_stage_for_complete",
-    "_require_prior_strategy_for_confirm",
-    "_require_sense_check_stage_for_complete",
-    "_required_completion_stages_valid",
-    "_resolve_completion_strategy",
-    "_resolve_confirm_existing_strategy",
-    "_resolve_strategy_input",
-    "_strategy_valid_or_error",
-    "_validate_cluster_dependency_cycles",
+    "auto_confirm_enrich_for_complete",
+    "auto_confirm_stage_for_complete",
+    "completion_clusters_valid",
+    "completion_strategy_valid",
+    "confirm_existing_stages_valid",
+    "confirm_note_valid",
+    "confirm_strategy_valid",
+    "confirmed_text_or_error",
+    "first_missing_recorded_stage",
+    "find_all_trivial_clusters",
+    "manual_cluster_names",
+    "note_cites_new_issues_or_error",
+    "require_enrich_stage_for_complete",
+    "require_organize_stage_for_complete",
+    "require_prior_strategy_for_confirm",
+    "require_sense_check_stage_for_complete",
+    "required_completion_stages_valid",
+    "resolve_completion_strategy",
+    "resolve_confirm_existing_strategy",
+    "resolve_strategy_input",
+    "strategy_valid_or_error",
+    "validate_cluster_dependency_cycles",
     "evaluate_completion_readiness",
 ]

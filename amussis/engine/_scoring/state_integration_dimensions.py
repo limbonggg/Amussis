@@ -18,7 +18,7 @@ from amussis.engine._scoring.state_coverage import (
 )
 from amussis.engine._scoring.subjective.core import (
     DISPLAY_NAMES,
-    _placeholder_assessment,
+    placeholder_assessment,
 )
 from amussis.engine._state.schema import StateModel
 
@@ -358,7 +358,7 @@ def _measured_subjective_dimensions(state: StateModel) -> dict[str, dict]:
         payload = assessments.get(
             _subjective_dimension_assessment_key(str(name), data)
         )
-        if not isinstance(payload, dict) or _placeholder_assessment(payload):
+        if not isinstance(payload, dict) or placeholder_assessment(payload):
             continue
         measured[name] = _carried_forward_dimension(data)
     return measured

@@ -9,10 +9,10 @@ from typing import cast
 from amussis.base.output.terminal import colorize
 from amussis.languages.framework import (
     LangConfig,
+    all_items,
     capability_report,
     load_all,
     make_lang_config,
-    registry_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def cmd_langs(args: argparse.Namespace) -> None:
     load_all()
 
     configs: list[tuple[str, LangConfig]] = []
-    for name, registered in sorted(registry_state.all_items()):
+    for name, registered in sorted(all_items()):
         obj: object = registered
         if isinstance(obj, LangConfig):
             configs.append((name, obj))

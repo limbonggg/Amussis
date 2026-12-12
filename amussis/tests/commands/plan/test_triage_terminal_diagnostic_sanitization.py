@@ -364,7 +364,7 @@ def test_completion_readiness_returns_sanitized_advisory_names(monkeypatch, caps
     )
     monkeypatch.setattr(
         completion_decisions,
-        "_find_all_trivial_clusters",
+        "find_all_trivial_clusters",
         lambda _clusters: [HOSTILE],
     )
 
@@ -388,7 +388,7 @@ def test_completion_stage_rows_sanitize_cluster_names(monkeypatch, capsys, sink)
     if sink == "require-enrich":
         monkeypatch.setattr(
             completion_decisions,
-            "_first_missing_recorded_stage",
+            "first_missing_recorded_stage",
             lambda *_args, **_kwargs: "enrich",
         )
         ok = completion_stages._require_enrich_stage_for_complete(
@@ -407,7 +407,7 @@ def test_completion_stage_rows_sanitize_cluster_names(monkeypatch, capsys, sink)
     else:
         monkeypatch.setattr(
             completion_decisions,
-            "_first_missing_recorded_stage",
+            "first_missing_recorded_stage",
             lambda *_args, **_kwargs: "organize",
         )
         monkeypatch.setattr(
@@ -430,7 +430,7 @@ def test_completion_stage_rows_sanitize_cluster_names(monkeypatch, capsys, sink)
 def test_completion_stage_canonical_row_is_unchanged(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         completion_decisions,
-        "_first_missing_recorded_stage",
+        "first_missing_recorded_stage",
         lambda *_args, **_kwargs: "enrich",
     )
 
@@ -779,7 +779,7 @@ def test_completion_cycle_message_sanitizes_cluster_name_and_keeps_plan_raw(
     assert readiness.message.startswith("Cluster ")
     assert readiness.message.endswith(" depends on itself.")
     assert plan == original
-    assert completion_policy._validate_cluster_dependency_cycles(
+    assert completion_decisions.validate_cluster_dependency_cycles(
         {"canonical": {"depends_on_clusters": ["canonical"]}}
     ) == (False, "Cluster canonical depends on itself.")
 

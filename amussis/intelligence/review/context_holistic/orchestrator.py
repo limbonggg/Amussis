@@ -29,7 +29,7 @@ from amussis.intelligence.review.context_signals.migration import (
 )
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
     from amussis.state_io import StateModel
 
 from .budget import _abstractions_context, _codebase_stats

@@ -33,7 +33,7 @@ from amussis.intelligence.review.context_builder import (
 )
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
 
 
 def file_excerpt(filepath: str, max_lines: int = 30) -> str | None:
