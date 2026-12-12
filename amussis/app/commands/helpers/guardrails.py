@@ -14,6 +14,7 @@ from amussis.base.output.terminal import colorize
 from amussis.engine.plan_triage import has_objective_backlog, is_mid_cycle
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
+from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
 from amussis.engine.plan_triage import (
     TriageSnapshot,
     build_triage_snapshot,
@@ -49,7 +50,13 @@ def triage_guardrail_status(
 
     resolved_state = state or {}
 
-    snapshot = build_triage_snapshot(resolved_plan, resolved_state)
+    try:
+        snapshot = build_triage_snapshot(resolved_plan, resolved_state)
+    except TriageScopeCorrupt as exc:
+        # Display guardrail, not a gate: a corrupt frozen scope must not
+        # break unrelated commands. Triage itself refuses fail-closed.
+        logger.debug("Triage guardrail status skipped: %s", exc)
+        return TriageGuardrailResult()
     if not snapshot.is_triage_stale:
         return TriageGuardrailResult(_plan=resolved_plan, _snapshot=snapshot)
 

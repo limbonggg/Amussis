@@ -194,12 +194,24 @@ def clear_protected_triage_artifacts(
     protected IDs must not remain in execution containers that can make them
     visible to ``next``.  Manual cluster membership is retained, but automated
     cluster membership and all queue/override references are removed.
+
+    Queue/promoted placement is stripped for every protected id (Q13,
+    by design): placement carries no provenance record (reorder/promote
+    write none), so a protected id must not remain servable by ``next``
+    under any flag. What sanitation must not destroy is user prose:
+    override descriptions/notes survive with their cluster pointer
+    cleared — only automation's cluster reference is removed.
+    Dispositions themselves are always popped (automation bookkeeping
+    by construction).
     """
     plan = cast(MutableMapping[str, object], plan)
     protected_ids = protected_review_issue_ids(plan)
     if not protected_ids:
         return
 
+    # Provenance matters only for the state-reopen half below:
+    # automation-marked false_positives (observe_auto dispositions /
+    # system-kind skips) reopen; user judgments stay.
     automated_ids: set[str] = set()
     meta = plan.get("epic_triage_meta")
     if isinstance(meta, MutableMapping):
@@ -247,10 +259,15 @@ def clear_protected_triage_artifacts(
             issue_id for issue_id in promoted_ids if issue_id not in protected_ids
         ]
 
+    # Overrides carry cluster pointers (automation-owned) plus user
+    # descriptions/notes (user-owned). Clear only the cluster pointer;
+    # never pop user prose (Q13).
     overrides = plan.get("overrides")
     if isinstance(overrides, MutableMapping):
         for issue_id in protected_ids:
-            overrides.pop(issue_id, None)
+            override = overrides.get(issue_id)
+            if isinstance(override, MutableMapping):
+                override["cluster"] = None
 
     clusters = plan.get("clusters")
     if isinstance(clusters, Mapping):

@@ -66,7 +66,13 @@ def _step_ref_sets(
             refs.add(detail["summary_hash"])
         if issue_id in resolved_refs:
             resolved_refs.update(refs)
-        if issue.get("status") == Status.OPEN and issue_id not in resolved_ids:
+        # Q8: deferred/triaged-out members block step completion exactly
+        # like open ones — only resolved statuses count as done. The
+        # ``open_refs`` set is therefore really "blocking refs".
+        if (
+            issue.get("status") in (Status.OPEN, Status.DEFERRED, Status.TRIAGED_OUT)
+            and issue_id not in resolved_ids
+        ):
             open_refs.update(refs)
     return resolved_refs, open_refs
 
@@ -263,12 +269,22 @@ def _cluster_has_open_member(
     issues: object = work_items_of(state) or coerce_mapping(state.get("issues"))
     if not isinstance(issues, dict):
         return False
-    return any(
-        issues.get(issue_id, {}).get("status") == Status.OPEN
-        if isinstance(issues.get(issue_id), dict)
-        else True
-        for issue_id in coerce_sequence(cluster.get("issue_ids"))
-    )
+    # Focus retention follows incompletion, not openness (Q9): this
+    # runs mid-resolve-batch (``cluster_remaining > 0`` guard at the
+    # call site), so any member that is not resolved — open, deferred,
+    # or absent from state (absence blocks completion, matching the
+    # shared sync rule) — keeps the batch focused. A cluster whose
+    # members are all resolved returns False and focus clears.
+    from amussis.base.enums import resolved_statuses
+
+    resolved = resolved_statuses()
+    for issue_id in coerce_sequence(cluster.get("issue_ids")):
+        issue = issues.get(issue_id)
+        if not isinstance(issue, dict):
+            return True
+        if issue.get("status") not in resolved:
+            return True
+    return False
 
 
 def update_living_plan_after_resolve(

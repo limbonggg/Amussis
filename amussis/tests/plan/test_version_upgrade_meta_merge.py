@@ -24,6 +24,8 @@ import copy
 import json
 from typing import Any
 
+import pytest
+
 from amussis.engine._plan.policy.stale import compute_new_issue_ids
 from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.schema.version_upgrades import (
@@ -295,8 +297,10 @@ def test_a_corrupt_legacy_dismissed_ids_never_reaches_the_canonical_record(
 def test_a_corrupt_legacy_active_scope_never_breaks_the_set_readers(
     tmp_path,
 ) -> None:
-    """The readers hash these containers raw, so ``set(42)`` must never be
-    reachable from a legacy container."""
+    """Tolerant set readers survive a corrupt legacy freeze; the
+    validated frozen-scope reader refuses fail-closed (Q7). Raw
+    ``set(42)`` iteration sites were migrated to validated/coerced
+    reads, so corruption is no longer repaired away at load."""
     plan = _load_payload(
         tmp_path,
         {
@@ -307,11 +311,18 @@ def test_a_corrupt_legacy_active_scope_never_breaks_the_set_readers(
     )
 
     meta = plan["epic_triage_meta"]
-    assert meta["active_triage_issue_ids"] == []
-    assert set(meta.get("active_triage_issue_ids", [])) == set()
+    assert meta["active_triage_issue_ids"] == 42
     assert set(meta.get("triaged_ids", [])) == set()
     assert list(meta.get("dismissed_ids", [])) == []
     assert compute_new_issue_ids(plan, _state()) == set()
+
+    from amussis.engine._plan.triage.snapshot import (
+        TriageScopeCorrupt,
+        frozen_scope_or_raise,
+    )
+
+    with pytest.raises(TriageScopeCorrupt):
+        frozen_scope_or_raise(plan)
 
 
 def test_the_repair_authority_records_the_shape_it_replaces() -> None:

@@ -8,13 +8,19 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 
 
 def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
-    """Return IDs with a recorded fixed resolve, including legacy entries."""
+    """Return IDs with a recorded fixed resolve, including legacy entries.
+
+    Legacy unification (Q8): a resolve entry with no detail, an empty
+    detail dict, or detail without a ``status`` key is a legacy fixed
+    record. An explicit non-fixed status (wontfix/false_positive/…) is
+    never fixed evidence.
+    """
     fixed_ids: set[str] = set()
     for entry in plan.get("execution_log") or []:
         if not isinstance(entry, dict) or entry.get("action") != "resolve":
             continue
         detail = entry.get("detail")
-        if isinstance(detail, dict) and detail.get("status") != Status.FIXED:
+        if isinstance(detail, dict) and detail.get("status") not in (None, Status.FIXED):
             continue
         issue_ids = entry.get("issue_ids")
         if isinstance(issue_ids, list):
@@ -22,6 +28,24 @@ def _fixed_resolved_ids(plan: PlanModel) -> set[str]:
                 issue_id for issue_id in issue_ids if isinstance(issue_id, str)
             )
     return fixed_ids
+
+
+def _ref_matches_fixed(ref: str, fixed_ids: set[str]) -> bool:
+    """Exact-id match, plus boundary-suffix match for short refs (Q8).
+
+    A short ref (trailing id segment or summary hash) matches a fixed id
+    only at a ``::`` boundary: ``gone1`` matches ``review::done::gone1``
+    and ``legacy::fixed`` matches ``review::legacy::fixed``, but a bare
+    substring suffix (``123`` inside ``abc123``) never matches. Full refs
+    must match exactly.
+    """
+    if ref in fixed_ids:
+        return True
+    if "::" in ref:
+        return any(issue_id.endswith("::" + ref) for issue_id in fixed_ids)
+    return any(
+        issue_id.rsplit("::", 1)[-1] == ref for issue_id in fixed_ids
+    )
 
 
 def auto_complete_steps(
@@ -58,13 +82,7 @@ def auto_complete_steps(
             if open_refs is not None:
                 all_fixed = all(ref not in open_refs for ref in refs)
             else:
-                all_fixed = all(
-                    any(
-                        issue_id.endswith(ref) or issue_id == ref
-                        for issue_id in fixed_ids
-                    )
-                    for ref in refs
-                )
+                all_fixed = all(_ref_matches_fixed(ref, fixed_ids) for ref in refs)
             if all_fixed:
                 step["done"] = True
                 messages.append(

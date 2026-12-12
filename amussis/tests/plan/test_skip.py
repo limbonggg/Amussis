@@ -60,6 +60,8 @@ def test_skip_rejects_explicitly_protected_review_id():
 
     assert count == 0
     assert "held" not in plan["skipped"]
+    # Q13 contract: sanitation strips queue placement for protected ids
+    # (placement carries no provenance); user override prose survives.
     assert "held" not in plan["queue_order"]
 
 

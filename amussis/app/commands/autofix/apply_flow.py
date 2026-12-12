@@ -79,6 +79,71 @@ def _file_count(results: list[dict]) -> int:
     return len({result["file"] for result in results})
 
 
+def _apply_resolution_to_plan(
+    plan: dict,
+    resolved_ids: list[str],
+    *,
+    actor: str = "autofix",
+    state: dict | None = None,
+) -> None:
+    """Route autofix resolutions through living-plan authority (Q2).
+
+    Autofix already flipped state to ``fixed``; this mirrors the resolve
+    living-plan path so queue, clusters, steps, and the commit ledger
+    move in the same transaction: purge queue membership (history kept
+    in clusters), log the resolve under ``actor``, auto-complete steps
+    (with state-aware ref sets when state is available), sync manual
+    cluster statuses scoped to the holding clusters, and record the
+    fixed ids as uncommitted work. Pure plan mutation — the caller
+    owns the locks and the save.
+    """
+    if not resolved_ids:
+        return
+    from amussis.base.enums import Status as _Status
+    from amussis.engine.plan_ops import (
+        append_log_entry,
+        auto_complete_steps,
+        clusters_holding,
+        purge_ids,
+        sync_manual_cluster_statuses,
+    )
+    from amussis.engine.plan_state import add_uncommitted_issues
+
+    holding = clusters_holding(plan, resolved_ids)  # type: ignore[arg-type]
+    purge_ids(plan, resolved_ids)  # type: ignore[arg-type]
+    append_log_entry(
+        plan,
+        "resolve",
+        issue_ids=resolved_ids,
+        actor=actor,
+        detail={"status": _Status.FIXED},
+    )
+    if state is not None:
+        from amussis.app.commands.resolve.living_plan import (
+            _move_resolved_cluster_members_to_end,
+            _restore_resolved_cluster_members,
+            _step_ref_sets,
+        )
+
+        # Mirror the resolve living-plan: restore resolved members as
+        # cluster history so the status sync can complete the cluster
+        # (purge stripped them; an empty cluster never completes via
+        # the member-status rule).
+        _restore_resolved_cluster_members(plan, resolved_ids)
+        _move_resolved_cluster_members_to_end(plan, resolved_ids)
+        resolved_refs, open_refs = _step_ref_sets(state, resolved_ids)
+        auto_complete_steps(plan, resolved_refs=resolved_refs, open_refs=open_refs)  # type: ignore[arg-type]
+        sync_manual_cluster_statuses(  # type: ignore[arg-type]
+            plan,
+            state,
+            actor=actor,
+            only_names=holding,
+        )
+    else:
+        auto_complete_steps(plan)  # type: ignore[arg-type]
+    add_uncommitted_issues(plan, resolved_ids)  # type: ignore[arg-type]
+
+
 def _apply_and_report(
     args: argparse.Namespace,
     path: Path,
@@ -99,7 +164,31 @@ def _apply_and_report(
         )
         return state, prev_snapshot, resolved
 
-    state, prev, resolved_ids = state_mod.mutate_state(_resolve, state_file)
+    # Q2: when a living plan exists, flip state and plan in one
+    # transaction (state -> plan lock order) so the queue never keeps
+    # ids the fixer just resolved. Without a living plan, the plain
+    # state-only door keeps working.
+    from amussis.engine.plan_state import has_living_plan, plan_path_for_state
+
+    plan_file = plan_path_for_state(Path(state_file))
+    if has_living_plan(plan_file):
+        from amussis.state_io import mutate_state_and_plan
+
+        def _both(state: state_mod.StateModel, plan: dict):
+            prev_snapshot = state_mod.score_snapshot(state)
+            resolved = _resolve_fixer_results(
+                cast(dict, state), results, fixer.detector, fixer_name
+            )
+            _apply_resolution_to_plan(
+                plan, resolved, actor="autofix", state=cast(dict, state)
+            )
+            return state, prev_snapshot, resolved
+
+        state, prev, resolved_ids = mutate_state_and_plan(
+            _both, Path(state_file), plan_path=plan_file
+        )
+    else:
+        state, prev, resolved_ids = state_mod.mutate_state(_resolve, state_file)
 
     new = state_mod.score_snapshot(state)
     print(f"\n  Auto-resolved {len(resolved_ids)} issues in state")

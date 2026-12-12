@@ -552,7 +552,17 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     plan = load_plan(path)
 
     assert plan["epic_triage_meta"]["triaged_ids"] == ["review::a.py::1"]
-    assert plan["epic_triage_meta"]["active_triage_issue_ids"] == []
+    # Q7: the frozen scope is NOT repaired at load — corruption survives
+    # so the validated readers fail closed (TriageScopeCorrupt) instead
+    # of silently widening triage over the whole live set.
+    assert plan["epic_triage_meta"]["active_triage_issue_ids"] == [5]
+    from amussis.engine._plan.triage.snapshot import (
+        TriageScopeCorrupt,
+        coverage_open_ids,
+    )
+
+    with pytest.raises(TriageScopeCorrupt):
+        coverage_open_ids(plan, empty_state())
     assert plan["epic_triage_meta"]["dismissed_ids"] == []
     assert plan["epic_triage_meta"]["undispositioned_issue_ids"] == []
     assert isinstance(compute_new_issue_ids(plan, empty_state()), set)

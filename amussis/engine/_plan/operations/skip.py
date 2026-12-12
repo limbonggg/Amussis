@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
 from amussis.engine._plan.operations.queue import _remove_id_from_lists
+from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
 from amussis.engine._plan.schema import PlanModel, SkipEntry, ensure_plan_defaults
-from amussis.engine._plan.skip_policy import skip_kind_needs_state_reopen
+from amussis.engine._plan.skip_policy import (
+    skip_kind_needs_state_reopen,
+    skip_kind_state_status,
+)
 from amussis.engine._plan.triage.protection import (
     clear_protected_triage_artifacts,
     guarded_protected_ids,
@@ -24,8 +28,17 @@ def skip_items(
     attestation: str | None = None,
     review_after: int | None = None,
     scan_count: int = 0,
+    allow_downgrade: bool = False,
 ) -> int:
-    """Move issue IDs to the skipped dict. Returns count skipped."""
+    """Move issue IDs to the skipped dict. Returns count skipped.
+
+    Re-skipping an id that already carries a durable disposition
+    (permanent / false_positive) with a lesser kind is a downgrade of a
+    deliberate user judgment: refused with ``ValueError`` unless
+    ``allow_downgrade`` is set explicitly (Q5). Lateral durable re-skip
+    (wontfix ↔ false_positive) is allowed with the caller's own note /
+    attestation gates (enforced at the command layer).
+    """
     kind_value = "temporary" if kind is None else str(kind)
     reason_value = None if reason is None else str(reason)
     note_value = None if note is None else str(note)
@@ -36,6 +49,8 @@ def skip_items(
     clear_protected_triage_artifacts(plan)
     protected_ids = guarded_protected_ids(plan, candidates=issue_ids)
     issue_ids = [issue_id for issue_id in issue_ids if issue_id not in protected_ids]
+    if not allow_downgrade:
+        _refuse_durable_downgrade(plan, issue_ids, kind_value)
     now = utc_now()
     count = 0
     skipped: dict[str, SkipEntry] = plan["skipped"]
@@ -56,6 +71,35 @@ def skip_items(
         count += 1
     clear_focus_if_cluster_empty(plan)
     return count
+
+
+def _is_durable_skip_kind(kind: str) -> bool:
+    return skip_kind_state_status(kind) in ("wontfix", "false_positive")
+
+
+def _refuse_durable_downgrade(
+    plan: PlanModel, issue_ids: list[str], new_kind: str
+) -> None:
+    """Refuse silently downgrading a durable skip to a lesser kind (Q5)."""
+    if _is_durable_skip_kind(new_kind):
+        return
+    skipped = coerce_mapping(plan["skipped"])
+    downgrades = [
+        fid
+        for fid in issue_ids
+        if fid in skipped
+        and _is_durable_skip_kind(str(coerce_mapping(skipped.get(fid)).get("kind", "")))
+    ]
+    if downgrades:
+        raise ValueError(
+            "Cannot downgrade durable skip disposition(s) "
+            + ", ".join(sorted(downgrades))
+            + " to kind "
+            + repr(new_kind)
+            + " without allow_downgrade=True (durable dispositions are "
+            "deliberate user judgments; unskip with --force first if you "
+            "mean to reopen them)."
+        )
 
 
 def _is_protected_skip(entry: SkipEntry) -> bool:

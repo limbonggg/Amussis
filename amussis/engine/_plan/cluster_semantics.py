@@ -105,8 +105,13 @@ def infer_cluster_execution_policy(
 def infer_cluster_execution_status(
     cluster: MutableMapping[str, Any] | dict[str, Any],
 ) -> str:
-    """Return whether the cluster is active queue work or review backlog."""
-    explicit = str(cluster.get("execution_status") or "").strip()
+    """Return whether the cluster is active queue work or review backlog.
+
+    Case-insensitive (Q9): a persisted ``"Done"``/``"DONE"`` is done —
+    a case-sensitive miss would let focus and completion checks treat a
+    completed cluster as live backlog.
+    """
+    explicit = str(cluster.get("execution_status") or "").strip().lower()
     if explicit in VALID_EXECUTION_STATUSES:
         return explicit
     return EXECUTION_STATUS_REVIEW

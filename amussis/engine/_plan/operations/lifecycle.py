@@ -17,12 +17,24 @@ from amussis.engine._state.schema import utc_now
 
 
 def set_focus(plan: PlanModel, cluster_name: str) -> None:
-    """Set the active cluster focus."""
+    """Set the active cluster focus.
+
+    The done check goes through the canonical semantic reader (Q9):
+    ``"Done"``/``" DONE "`` are done, and a raw-string compare would
+    happily focus a completed cluster. Review/deferred clusters may
+    still be focused explicitly — serving backlog is the user's call
+    here; the hijack guard lives in ``clear_focus_if_cluster_empty``.
+    """
     ensure_plan_defaults(plan)
     if cluster_name not in plan["clusters"]:
         raise ValueError(f"Cluster {cluster_name!r} does not exist")
     cluster = plan["clusters"][cluster_name]
-    if cluster.get("execution_status") == "done":
+    from amussis.engine._plan.cluster_semantics import (
+        EXECUTION_STATUS_DONE,
+        infer_cluster_execution_status,
+    )
+
+    if infer_cluster_execution_status(cast(dict[str, Any], cluster)) == EXECUTION_STATUS_DONE:
         raise ValueError(f"Cluster {cluster_name!r} is already completed")
     plan["active_cluster"] = cluster_name
 
@@ -44,7 +56,16 @@ def clear_focus_if_cluster_empty(plan: PlanModel) -> None:
         plan["active_cluster"] = None
         return
     queue_order = set(coerce_sequence(plan["queue_order"]))
-    if not any(issue_id in queue_order for issue_id in issue_ids):
+    skipped_ids = set(coerce_mapping(plan["skipped"]))
+    # Q9: a focused cluster whose remaining members are all skipped has
+    # no servable work — clear focus instead of serving parked work.
+    # (Skipped members are never in queue_order, so the queue check
+    # alone already covers this; the explicit skip check keeps the
+    # intent readable and guards queue corruption.)
+    if not any(
+        issue_id in queue_order and issue_id not in skipped_ids
+        for issue_id in issue_ids
+    ):
         plan["active_cluster"] = None
 
 

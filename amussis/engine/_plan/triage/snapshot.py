@@ -21,6 +21,64 @@ from amussis.engine._state.schema import StateModel
 _cluster_issue_ids = cluster_issue_ids
 
 
+class TriageScopeCorrupt(RuntimeError):
+    """The persisted frozen triage scope exists but cannot be read (Q7).
+
+    Fail-closed sibling of ``ProtectedIdsCorrupt``: a present-but-corrupt
+    ``active_triage_issue_ids`` must never silently widen triage to the
+    whole live set. Callers at command boundaries convert this into a
+    refusal with recovery text.
+    """
+
+    def __init__(self, detail: str = "") -> None:
+        self.detail = detail
+        super().__init__(
+            f"Frozen triage scope is unreadable: {detail}"
+            if detail
+            else "Frozen triage scope is unreadable"
+        )
+
+
+def frozen_scope_or_raise(plan: PlanModel) -> list[str] | None:
+    """Return the persisted frozen scope, raising on corruption (Q7).
+
+    ``None`` means unfrozen (key absent). Sync/reconcile seams call this
+    so a corrupt freeze degrades loudly at their boundary instead of
+    being silently treated as unfrozen downstream.
+    """
+    meta = coerce_mapping(plan.get("epic_triage_meta"))
+    return _validated_frozen_issue_ids(meta)
+
+
+def _validated_frozen_issue_ids(meta: Mapping[str, Any]) -> list[str] | None:
+    """Return the frozen list, or raise ``TriageScopeCorrupt`` when corrupt.
+
+    ``None`` means the key is absent (unfrozen). A present list must
+    contain only non-empty strings; anything else is corruption.
+    """
+    if "active_triage_issue_ids" not in meta:
+        return None
+    raw = meta.get("active_triage_issue_ids")
+    if not isinstance(raw, list):
+        raise TriageScopeCorrupt(
+            f"active_triage_issue_ids is {type(raw).__name__}, not a list"
+        )
+    for entry in raw:
+        if not isinstance(entry, str) or not entry.strip():
+            raise TriageScopeCorrupt(
+                "active_triage_issue_ids has a "
+                f"{type(entry).__name__} entry, not a non-empty string"
+            )
+    frozen: list[str] = []
+    seen: set[str] = set()
+    for entry in raw:
+        issue_id = entry.strip()
+        if issue_id not in seen:
+            seen.add(issue_id)
+            frozen.append(issue_id)
+    return frozen
+
+
 def _normalized_issue_id_list(raw_ids: object) -> list[str]:
     normalized: list[str] = []
     seen: set[str] = set()
@@ -49,12 +107,17 @@ def plan_review_ids(plan: PlanModel) -> list[str]:
 
 
 def coverage_open_ids(plan: PlanModel, state: StateModel | Mapping[str, Any]) -> set[str]:
-    """Return the frozen or live open review IDs covered by this triage run."""
+    """Return the frozen or live open review IDs covered by this triage run.
+
+    Q17: protected ids are subtracted on every path, including the
+    frozen path — a protected finding inside the freeze is excluded
+    from automated triage scope entirely, matching the other readers.
+    """
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     protected_ids = protected_review_issue_ids(plan)
-    active_ids = _normalized_issue_id_list(meta.get("active_triage_issue_ids"))
-    if "active_triage_issue_ids" in meta:
-        return set(active_ids)
+    frozen = _validated_frozen_issue_ids(meta)
+    if frozen is not None:
+        return set(frozen) - protected_ids
     has_completed_scan = bool(state.get("last_scan"))
     review_ids = triage_open_review_ids(plan, state)
     if not has_completed_scan and not review_ids:
@@ -65,11 +128,15 @@ def coverage_open_ids(plan: PlanModel, state: StateModel | Mapping[str, Any]) ->
 def active_triage_issue_ids(
     plan: PlanModel, state: StateModel | Mapping[str, Any] | None = None
 ) -> set[str]:
-    """Return the frozen review issue set for the current triage run."""
+    """Return the frozen review issue set for the current triage run.
+
+    Raises ``TriageScopeCorrupt`` when the persisted freeze is corrupt
+    (Q7) — never silently falls back to the live set.
+    """
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    active_ids = _normalized_issue_id_list(meta.get("active_triage_issue_ids"))
-    if "active_triage_issue_ids" in meta:
-        return set(active_ids)
+    frozen = _validated_frozen_issue_ids(meta)
+    if frozen is not None:
+        return set(frozen)
     if state is None:
         return set()
     return coverage_open_ids(plan, state)
@@ -77,7 +144,10 @@ def active_triage_issue_ids(
 
 def _explicit_active_triage_issue_ids(plan: PlanModel) -> set[str]:
     meta = coerce_mapping(plan.get("epic_triage_meta"))
-    return set(_normalized_issue_id_list(meta.get("active_triage_issue_ids"))) - protected_review_issue_ids(plan)
+    frozen = _validated_frozen_issue_ids(meta)
+    if frozen is None:
+        return set()
+    return set(frozen) - protected_review_issue_ids(plan)
 
 
 def live_active_triage_issue_ids(
@@ -207,17 +277,32 @@ class TriageSnapshot:
 
 
 def build_triage_snapshot(plan: PlanModel, state: StateModel) -> TriageSnapshot:
-    """Build a canonical triage snapshot from plan and state."""
+    """Build a canonical triage snapshot from plan and state.
+
+    Display/derivation snapshot: a corrupt frozen scope (Q7) degrades to
+    "unfrozen + stale" instead of raising — queue serving and phase
+    derivation must not crash on a corrupt freeze. Triage *decisions*
+    still refuse fail-closed via the validated readers; the triage
+    command converts ``TriageScopeCorrupt`` to a gate refusal.
+    """
     meta = coerce_mapping(plan.get("epic_triage_meta"))
     protected_ids = protected_review_issue_ids(plan)
     triaged_ids = set(_normalized_issue_id_list(meta.get("triaged_ids"))) - protected_ids
-    frozen_ids = _explicit_active_triage_issue_ids(plan) & triage_open_review_ids(plan, state)
     live_open = triage_open_review_ids(plan, state)
+    try:
+        frozen_ids = _explicit_active_triage_issue_ids(plan) & live_open
+        in_scope_ids = coverage_open_ids(plan, state)
+        undispositioned = undispositioned_triage_issue_ids(plan, state)
+        scope_corrupt = False
+    except TriageScopeCorrupt:
+        frozen_ids = set()
+        in_scope_ids = live_open
+        undispositioned = []
+        scope_corrupt = True
     known_ids = triaged_ids | frozen_ids
     # No baseline on record (first cycle) means nothing is known yet, so the
     # subtraction yields every live open review issue as the untriaged delta.
     new_since = live_open - known_ids
-    in_scope_ids = coverage_open_ids(plan, state)
     organized_count, total_in_scope, _clusters = triage_coverage(
         plan,
         open_review_ids=in_scope_ids,
@@ -228,17 +313,19 @@ def build_triage_snapshot(plan: PlanModel, state: StateModel) -> TriageSnapshot:
         frozen_issue_ids=frozenset(frozen_ids),
         live_open_ids=frozenset(live_open),
         new_since_triage_ids=frozenset(new_since),
-        undispositioned_ids=frozenset(undispositioned_triage_issue_ids(plan, state)),
+        undispositioned_ids=frozenset(undispositioned),
         organized_count=organized_count,
         total_in_scope=total_in_scope,
         has_triage_in_queue=bool(set(coerce_sequence(plan.get("queue_order"))) & TRIAGE_IDS),
-        is_triage_stale=bool(new_since),
-        cycle_active=bool(frozen_ids),
+        is_triage_stale=bool(new_since) or scope_corrupt,
+        cycle_active=False if scope_corrupt else bool(frozen_ids),
         triage_has_run=bool(triaged_ids),
     )
 
 
 __all__ = [
+    "TriageScopeCorrupt",
+    "frozen_scope_or_raise",
     "TriageSnapshot",
     "active_triage_issue_ids",
     "build_triage_snapshot",

@@ -19,10 +19,10 @@ from amussis.engine._plan.schema.version_upgrades import (
 )
 from amussis.engine.plan_state import load_plan
 
+# ``active_triage_issue_ids`` exempt (Q7) — see test_plan_meta_container_repair.
 LEGACY_META_ID_LIST_KEYS = (
     "synthesized_ids",
     "dismissed_ids",
-    "active_triage_issue_ids",
     "undispositioned_issue_ids",
 )
 
@@ -65,6 +65,15 @@ def test_every_legacy_id_list_container_is_guarded(key) -> None:
 
     assert plan["epic_synthesis_meta"][key] == []
     assert f"epic_synthesis_meta[{key}]" in report.replaced
+
+
+def test_legacy_frozen_scope_container_is_exempt_from_repair() -> None:
+    plan = {"epic_synthesis_meta": {"active_triage_issue_ids": "corrupt"}}
+
+    report = ensure_container_types(plan)
+
+    assert plan["epic_synthesis_meta"]["active_triage_issue_ids"] == "corrupt"
+    assert "epic_synthesis_meta[active_triage_issue_ids]" not in report.replaced
 
 
 def test_a_valid_legacy_container_is_untouched_and_not_reported() -> None:
