@@ -1,0 +1,42 @@
+# Weekly dependency updates for the CI supply chain.
+#
+# Two ecosystems, both grouped so a bump lands as one reviewable change:
+#   - github-actions: keeps the SHA-pinned `uses:` references current
+#     (the trailing `# vX.Y.Z` comment records the tag each SHA resolves to).
+#   - pip: bumps the exact pins in requirements/ci.txt.
+#
+# Nothing here auto-merges. A red bump is a reviewed, revertable change,
+# which is exactly the point: upstream breakage surfaces in a Dependabot
+# pull request, not in a contributor's CI run.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # Scoped to /requirements so the frozen pins in requirements/ci.txt are
+  # the direct target, not an inferred first-level-subdirectory scan under
+  # a root configuration. pyproject's dependency floors are out of scope.
+  - package-ecosystem: "pip"
+    directory: "/requirements"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    commit-message:
+      prefix: "ci"
+    groups:
+      python-dev:
+        patterns:
+          - "*"

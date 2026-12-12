@@ -333,12 +333,16 @@ Depth routing — read these before non-trivial work in their area:
   optional dependency group (containment, not exact-set equality).
 - **pip + venv + make** is the development interface on POSIX and Windows
   (Git-bash make; `package-smoke` is POSIX-only). No Node/Bun/uv needed.
-- **CI topology** (`.github/workflows/ci.yml`): lint, typecheck,
-  arch-contracts, ci-contracts, blob-scan, tests-core, tests-full,
-  tests-windows, package-smoke — all required per `dev/ci_plan.md` except
-  `tests-windows`. `integration.yml` (Roslyn, arch-timing) is
-  scheduled/non-blocking; `codeql.yml` is manual-only. Workflow↔contract
-  coherence is itself test-pinned.
+- **CI topology** (`.github/workflows/ci.yml`): the 8 required contexts on
+  `main` are lint, typecheck, arch-contracts, ci-contracts, blob-scan,
+  tests-core, tests-full, package-smoke (`dev/ci_plan.md` is the contract
+  of record); `tests-windows` and `tests-py313` (Python 3.13 early-warning) run the full suite but are not required.
+  `integration.yml` (Roslyn, arch-timing) is scheduled/non-blocking and
+  opens a deduplicated issue on scheduled failure; `codeql.yml` runs on
+  push/pull_request/weekly schedule (reporting, never required). All
+  action references are SHA-pinned and `requirements/ci.txt` is fully
+  `==`-frozen (Dependabot-maintained, `.github/dependabot.yml`).
+  Workflow↔contract coherence is itself test-pinned.
 - **Never commit `.amussis/`** — it is per-project scan state. Never run
   `amussis scan` against this repository root in a check (it writes
   `.amussis/`); use a fixture under `tmp_path` with `--path`.

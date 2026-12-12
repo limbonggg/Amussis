@@ -32,6 +32,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
   fixes and recommends a rescan to verify they stay fixed under
   re-measurement — it never claims the number is frozen at scan time.
 
+- CI supply chain is pinned end to end: every GitHub Actions reference is a
+  full-length commit SHA (version tag kept as a trailing comment),
+  `requirements/ci.txt` freezes the full toolchain closure to exact pins
+  including `pip` itself, the packaging smoke install runs under the same
+  constraints, and Dependabot proposes weekly grouped updates for actions
+  and pip. CodeQL runs again on push, pull requests and a weekly schedule.
+  Test jobs publish counts to the job summary, artifact retention is bounded
+  (JUnit 14 days, distributions 30), and a failed scheduled integration run
+  opens a deduplicated issue.
+
+
 - Workflow observability: every command attempt — success, gate refusal,
   usage error (including argparse-level bad flags), failure, interrupt —
   now appends a privacy-safe `command_attempt` event to progression.jsonl
