@@ -587,6 +587,7 @@ class TestBanditExcludeIntegration:
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
     _run_jscpd_command,
+    _windows_shim_argv,
     _jscpd_timeout_seconds,
     detect_with_jscpd,
 )
@@ -647,6 +648,26 @@ class TestJscpdAdapter:
             mock_td.return_value.__exit__.return_value = None
             assert detect_with_jscpd(tmp_path) == []
 
+    def test_windows_shim_wraps_spaced_cmd_path_double_quoted(self):
+        """A spaced ``.CMD`` shim wraps for ``cmd.exe`` with Windows quoting.
+
+        ``shlex.quote`` (POSIX) would single-quote the path, which
+        ``cmd.exe`` treats literally and splits at the space — the
+        canonical ``Program Files`` install would fail. The wrap must
+        use the ``list2cmdline`` dialect: double-quoted first token.
+        Callable on any platform; the wrapper itself is pure.
+        """
+        wrapped = _windows_shim_argv(
+            [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
+        )
+        assert wrapped[:4] == ["cmd.exe", "/d", "/s", "/c"]
+        assert wrapped[4].startswith('"C:\\Program Files\\nodejs\\npx.CMD"')
+        assert "'" not in wrapped[4].split('"')[0]
+
+    def test_windows_shim_passes_pe_executable_through(self):
+        cmd = [r"C:\tools\jscpd.exe", "--reporters", "json"]
+        assert _windows_shim_argv(cmd) == cmd
+
     def test_timeout_kills_jscpd_process_group(self):
         class FakeProc:
             pid = 4321
@@ -661,9 +682,17 @@ class TestJscpdAdapter:
             def communicate(self, timeout=None):
                 self.calls += 1
                 if timeout is not None:
+                    # The terminator's own taskkill spawn (Windows) also
+                    # lands here; only the tool spawn times out.
                     raise subprocess.TimeoutExpired(["jscpd"], timeout)
                 self.returncode = -9
                 return "", ""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
 
         fake_proc = FakeProc()
         with patch(
@@ -684,10 +713,20 @@ class TestJscpdAdapter:
             with pytest.raises(subprocess.TimeoutExpired):
                 _run_jscpd_command(["jscpd"], timeout=1)
 
-        popen.assert_called_once()
-        assert popen.call_args.kwargs["start_new_session"] is True
-        killpg.assert_called_once()
-        assert killpg.call_args.args[0] == 9876
+        # Platform-correct spawn contract: POSIX gets a new session
+        # (killpg terminates the group); Windows gets a new process
+        # group (taskkill /T terminates the tree). The terminator's own
+        # taskkill spawn also passes through the patched Popen, so the
+        # assertions key on the tool spawn (first call).
+        assert popen.call_count >= 1
+        first_kwargs = popen.call_args_list[0].kwargs
+        if os.name == "nt":
+            assert "creationflags" in first_kwargs
+            assert fake_proc.killed is True
+        else:
+            assert first_kwargs["start_new_session"] is True
+            killpg.assert_called_once()
+            assert killpg.call_args.args[0] == 9876
 
     def _detect_capturing_env(self, tmp_path, prefix, monkeypatch):
         """Run detect_with_jscpd with a fake runner; return captured kwargs."""

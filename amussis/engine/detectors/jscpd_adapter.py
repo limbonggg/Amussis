@@ -276,14 +276,19 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     """Best-effort termination for jscpd and descendants on timeout."""
     if os.name == "nt":
         # No POSIX process groups: taskkill /T walks the tree by pid.
+        # Direct ``Popen`` (not ``subprocess.run``, which wraps ``Popen``
+        # in a ``with`` block): a substituted ``Popen`` must not recurse
+        # into the terminator's own spawn, and termination stays
+        # best-effort either way.
         try:
-            subprocess.run(
+            killer = subprocess.Popen(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                capture_output=True,
-                timeout=10,
-                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
-        except (OSError, subprocess.TimeoutExpired):
+            killer.communicate(timeout=10)
+        except (OSError, subprocess.TimeoutExpired, TypeError, AttributeError):
             pass
         try:
             proc.kill()
@@ -324,6 +329,29 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     }
 
 
+def _windows_shim_argv(cmd: list[str]) -> list[str]:
+    """Wrap a ``.cmd``/``.bat`` shim for ``CreateProcess`` execution.
+
+    ``CreateProcess`` runs PE images only; a batch shim (``npx.CMD``)
+    fails with ``ERROR_BAD_EXE_FORMAT`` when passed as ``argv[0]``.
+    ``cmd.exe /d /s /c`` interprets it instead. The resolved shim path
+    stays first inside the quoted command line — resolution judged
+    that exact path outside the scan root, and this wrapper executes
+    exactly the checked string (no PATH re-lookup, no ``shell=True``).
+    PE executables (``jscpd.exe``/``npx.exe``) pass through unwrapped.
+    """
+    if not cmd:
+        return cmd
+    suffix = Path(cmd[0]).suffix.lower()
+    if suffix not in {".cmd", ".bat"}:
+        return cmd
+    # ``list2cmdline`` is the Windows quoting dialect (double quotes);
+    # POSIX ``shlex.quote`` would emit single quotes ``cmd.exe`` ignores,
+    # splitting a spaced shim path at the space.
+    command_line = subprocess.list2cmdline(cmd)
+    return ["cmd.exe", "/d", "/s", "/c", command_line]
+
+
 def _run_jscpd_command(
     cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -339,8 +367,9 @@ def _run_jscpd_command(
         if os.name == "nt"
         else {"start_new_session": True}
     )
+    spawn_cmd = _windows_shim_argv(cmd) if os.name == "nt" else cmd
     proc = subprocess.Popen(  # nosec B603
-        cmd,
+        spawn_cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
