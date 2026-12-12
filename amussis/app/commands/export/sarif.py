@@ -28,6 +28,19 @@ Mapping decisions (packet-fixed where noted):
   :func:`amussis.base.coercions.coerce_line_numbers`, the same reader
   the terminal surfaces use. No valid line -> no ``region`` key at all:
   a file-level location is valid SARIF.
+* A codebase-wide finding carries the scan-scope sentinel ``file="."``
+  (see ``engine/detectors/test_coverage/discovery.py``) and an empty
+  ``file`` carries no path at all. Neither is a usable artifact URI --
+  SARIF consumers reject junk URIs like ``"."`` -- so both omit
+  ``artifactLocation`` and emit no ``locations`` (a result without a
+  location is valid SARIF; a result pointing at ``"."`` is not).
+* A blank detector reads as ``"unknown"`` so ``ruleId`` always names a
+  declared rule; the schema normalizer does the same on load, and the
+  builder coerces here too because direct callers feed raw mappings.
+* ``provenance`` is the normalized work-item origin
+  (:func:`~amussis.engine.contracts.issues.normalized_work_item_origin`),
+  not the raw persisted value: a review-imported record missing the
+  ``origin`` key still reports ``review_import``.
 * ``properties`` carries the Amussis record fields a SARIF consumer
   cannot recover from the result itself: status, dimension (via
   ``get_dimension_for_detector``), confidence, tier, zone, provenance
@@ -44,7 +57,11 @@ from typing import Any
 from amussis.base.coercions import coerce_line_numbers, coerce_mapping
 from amussis.base.enums import Status, canonical_issue_status
 from amussis.base.registry import DETECTORS
+from amussis.engine.contracts.issues import normalized_work_item_origin
 from amussis.state_scoring import get_dimension_for_detector
+
+UNKNOWN_DETECTOR = "unknown"
+_NON_ARTIFACT_URIS = frozenset({"", "."})
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 SARIF_VERSION = "2.1.0"
@@ -105,40 +122,52 @@ def _rule_for_detector(detector: str) -> dict[str, Any]:
     }
 
 
+def _detector_id(issue: Mapping[str, Any]) -> str:
+    """Detector id for *issue*; blank/missing reads as ``"unknown"``."""
+    detector = str(issue.get("detector") or "").strip()
+    return detector or UNKNOWN_DETECTOR
+
+
 def _result_for_issue(issue: Mapping[str, Any]) -> dict[str, Any]:
     """One SARIF result object for one exportable work item."""
-    detector = str(issue.get("detector") or "")
+    detector = _detector_id(issue)
     detail = coerce_mapping(issue.get("detail"))
     file_value = str(issue.get("file") or "")
     # Persisted paths are project-relative with OS separators possible on
     # Windows; SARIF artifact URIs are posix relative URIs.
     uri = file_value.replace("\\", "/")
-    physical_location: dict[str, Any] = {"artifactLocation": {"uri": uri}}
-    start_line = _start_line(detail)
-    if start_line is not None:
-        physical_location["region"] = {"startLine": start_line}
+    result: dict[str, Any] = {
+        "ruleId": detector,
+        "level": level_for_tier(issue.get("tier")),
+        "message": {"text": str(issue.get("summary") or "")},
+    }
+    # ``"."`` is the codebase-wide scan-scope sentinel and ``""`` names no
+    # file: neither is a usable artifact URI, so the result carries no
+    # location rather than a junk one.
+    if uri not in _NON_ARTIFACT_URIS:
+        physical_location: dict[str, Any] = {"artifactLocation": {"uri": uri}}
+        start_line = _start_line(detail)
+        if start_line is not None:
+            physical_location["region"] = {"startLine": start_line}
+        result["locations"] = [{"physicalLocation": physical_location}]
 
     properties: dict[str, Any] = {
         "id": str(issue.get("id") or ""),
         "status": str(issue.get("status") or Status.OPEN.value),
         "confidence": str(issue.get("confidence") or ""),
-        "tier": issue.get("tier"),
-        "provenance": str(issue.get("origin") or ""),
+        "provenance": normalized_work_item_origin(issue),
     }
+    tier = issue.get("tier")
+    if isinstance(tier, int) and not isinstance(tier, bool):
+        properties["tier"] = tier
     dimension = get_dimension_for_detector(detector)
     if dimension is not None:
         properties["dimension"] = dimension.name
     zone = issue.get("zone")
     if zone:
         properties["zone"] = str(zone)
-
-    return {
-        "ruleId": detector,
-        "level": level_for_tier(issue.get("tier")),
-        "message": {"text": str(issue.get("summary") or "")},
-        "locations": [{"physicalLocation": physical_location}],
-        "properties": properties,
-    }
+    result["properties"] = properties
+    return result
 
 
 def build_sarif_document(
@@ -156,13 +185,13 @@ def build_sarif_document(
     ordered = sorted(
         issues,
         key=lambda item: (
-            str(item.get("detector") or ""),
+            _detector_id(item),
             str(item.get("file") or ""),
             str(item.get("id") or ""),
         ),
     )
-    detector_ids = sorted({str(item.get("detector") or "") for item in ordered})
-    rules = [_rule_for_detector(detector) for detector in detector_ids if detector]
+    detector_ids = sorted({_detector_id(item) for item in ordered})
+    rules = [_rule_for_detector(detector) for detector in detector_ids]
     results = [_result_for_issue(item) for item in ordered]
     return {
         "$schema": SARIF_SCHEMA,
@@ -188,6 +217,7 @@ __all__ = [
     "SARIF_VERSION",
     "TOOL_INFORMATION_URI",
     "TOOL_NAME",
+    "UNKNOWN_DETECTOR",
     "build_sarif_document",
     "is_exportable",
     "level_for_tier",

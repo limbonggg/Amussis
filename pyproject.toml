@@ -116,6 +116,7 @@ files = [
   "amussis/app/output/dimensions.py",
   "amussis/app/output/presentation.py",
   "amussis/app/commands/plan/",
+  "amussis/app/commands/export/",
   "amussis/engine/_state/",
   "amussis/engine/_work_queue/",
   "amussis/engine/scan.py",
