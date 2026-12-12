@@ -28,7 +28,12 @@ from amussis.app.commands.export.sarif import (
 )
 from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.registry import get_command_handlers
-from amussis.base.exception_sets import EXIT_BLOCKED, EXIT_USAGE, UsageError
+from amussis.base.exception_sets import (
+    EXIT_BLOCKED,
+    EXIT_USAGE,
+    CommandError,
+    UsageError,
+)
 from amussis.base.registry import DETECTORS
 from amussis.cli import create_parser
 
@@ -130,6 +135,28 @@ class TestSarifStructure:
         assert result_ids <= rule_ids
         assert "retired_detector" in rule_ids
 
+    @pytest.mark.parametrize("file_value", [".", ""])
+    def test_codebase_wide_finding_has_no_junk_uri(self, file_value):
+        """``file="."`` is the test-coverage rollup sentinel and ``""``
+        names no file; both must omit locations instead of emitting an
+        artifact URI code-scanning consumers reject."""
+        doc = build_sarif_document(
+            [_issue(file=file_value, detail={"line": 3})], tool_version="1.0"
+        )
+        result = doc["runs"][0]["results"][0]
+        assert "locations" not in result
+
+    @pytest.mark.parametrize("detector", ["", "   ", None])
+    def test_blank_detector_reads_as_unknown_rule(self, detector):
+        """A blank detector must still name a declared rule."""
+        doc = build_sarif_document(
+            [_issue(detector=detector)], tool_version="1.0"
+        )
+        [result] = doc["runs"][0]["results"]
+        rule_ids = {r["id"] for r in doc["runs"][0]["tool"]["driver"]["rules"]}
+        assert result["ruleId"] == "unknown"
+        assert "unknown" in rule_ids
+
     def test_empty_document_is_wellformed(self):
         doc = build_sarif_document([], tool_version="1.0")
         assert doc["runs"][0]["results"] == []
@@ -196,6 +223,20 @@ class TestProperties:
         assert props["provenance"] == "scan"
         assert props["dimension"] == "Code quality"
         assert props["zone"] == "production"
+
+    def test_provenance_infers_review_origin_without_key(self):
+        """A review record missing ``origin`` still reports its origin."""
+        issue = _issue(detector="review")
+        del issue["origin"]
+        doc = build_sarif_document([issue], tool_version="1.0")
+        props = doc["runs"][0]["results"][0]["properties"]
+        assert props["provenance"] == "review_import"
+
+    def test_unreadable_tier_property_is_omitted(self):
+        doc = build_sarif_document([_issue(tier="3")], tool_version="1.0")
+        props = doc["runs"][0]["results"][0]["properties"]
+        assert "tier" not in props
+        assert doc["runs"][0]["results"][0]["level"] == "note"
 
     def test_missing_dimension_and_zone_are_omitted(self):
         doc = build_sarif_document(
@@ -327,6 +368,34 @@ class TestCmdExport:
         assert excinfo.value.exit_code == EXIT_USAGE
         assert capsys.readouterr().out == ""
         assert output_path.read_text(encoding="utf-8") == "keep me"
+
+    def test_unwritable_output_is_a_command_error(self, monkeypatch, tmp_path, capsys):
+        state = _scanned_state(**{"unused::src/a.py::x": _issue()})
+        monkeypatch.setattr(
+            export_cmd_mod,
+            "command_runtime",
+            lambda args: _runtime(state),
+        )
+
+        def _denied(*_args, **_kwargs):
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(export_cmd_mod, "safe_write_text", _denied)
+        output_path = tmp_path / "results.sarif"
+        with pytest.raises(CommandError, match="Could not write") as excinfo:
+            cmd_export(_args(output=str(output_path)))
+        assert excinfo.value.exit_code == 1
+        assert capsys.readouterr().out == ""
+        assert not output_path.exists()
+
+    def test_tool_version_fallback_is_unknown(self, monkeypatch):
+        from importlib.metadata import PackageNotFoundError
+
+        def _missing(_name):
+            raise PackageNotFoundError("amussis")
+
+        monkeypatch.setattr(export_cmd_mod, "get_version", _missing)
+        assert export_cmd_mod._tool_version() == "unknown"
 
     def test_two_runs_are_byte_identical(self, monkeypatch, capsys):
         issues = {
