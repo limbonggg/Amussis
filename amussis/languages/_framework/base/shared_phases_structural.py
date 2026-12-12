@@ -21,6 +21,7 @@ from amussis.engine.detectors.orphaned import (
     OrphanedDetectionOptions,
     detect_orphaned_files,
 )
+from amussis.engine.detectors.satd import detect_satd
 from amussis.engine.detectors.single_use import detect_single_use_abstractions
 from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.structural import (
@@ -39,6 +40,7 @@ from amussis.languages._framework.issue_factories import (
     make_cycle_issues,
     make_flat_dir_issues,
     make_orphaned_issues,
+    make_satd_issues,
     make_single_use_issues,
 )
 from amussis.state_io import Issue
@@ -143,7 +145,7 @@ def run_structural_phase(
     god_rules=None,
     god_extractor_fn=None,
 ) -> tuple[list[Issue], dict[str, int]]:
-    """Run large/complexity/flat-directory detectors for a language."""
+    """Run large/complexity/flat-directory/SATD detectors for a language."""
     structural: dict[str, dict[str, Any]] = {}
 
     large_entries, file_count = detect_large_files(
@@ -197,9 +199,16 @@ def run_structural_phase(
     )
     results.extend(make_flat_dir_issues(flat_entries, log_fn))
 
+    satd_entries, satd_examined = detect_satd(
+        path, lang.file_finder if lang.file_finder is not None else (lambda _p: [])
+    )
+    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
+    results.extend(make_satd_issues(satd_entries, log_fn))
+
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
         "flat_dirs": analyzed_dir_count,
+        "satd": adjust_potential(lang.zone_map, satd_examined),
     }
     return results, potentials
 

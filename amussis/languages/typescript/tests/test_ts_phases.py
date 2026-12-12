@@ -79,7 +79,9 @@ def test_phase_structural_uses_lang_thresholds(monkeypatch, tmp_path: Path):
     assert potentials["structural"] == 0
     assert potentials["props"] == 0
     assert potentials["flat_dirs"] == 0
-    assert set(potentials.keys()) == {"structural", "props", "flat_dirs"}
+    # "satd" joins the structural phase potentials (SATD detector).
+    assert potentials["satd"] == 0
+    assert set(potentials.keys()) == {"structural", "props", "flat_dirs", "satd"}
     assert all(isinstance(v, int) and v >= 0 for v in potentials.values())
 
     assert len(captured) == 2

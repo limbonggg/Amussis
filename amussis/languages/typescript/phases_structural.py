@@ -9,14 +9,15 @@ from amussis.engine.detectors import complexity as complexity_detector_mod
 from amussis.engine.detectors import flat_dirs as flat_dirs_detector_mod
 from amussis.engine.detectors import gods as gods_detector_mod
 from amussis.engine.detectors import large as large_detector_mod
+from amussis.engine.detectors import satd as satd_detector_mod
 from amussis.engine.contracts.issues import make_issue
-from amussis.engine.contracts.zones import adjust_potential
+from amussis.engine.contracts.zones import adjust_potential, filter_entries
 from amussis.languages._framework.base.structural import (
     add_structural_signal,
     merge_structural_signals,
 )
 from amussis.languages._framework.base.types import LangRuntimeContract
-from amussis.languages._framework.issue_factories import make_flat_dir_issues
+from amussis.languages._framework.issue_factories import make_flat_dir_issues, make_satd_issues
 import amussis.languages.typescript.detectors.concerns as concerns_detector_mod
 import amussis.languages.typescript.detectors.props as props_detector_mod
 from amussis.languages.typescript.extractors_components import (
@@ -164,6 +165,13 @@ def _detect_passthrough(path: Path) -> list[Issue]:
     return results
 
 
+def _detect_satd(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], int]:
+    """Detect self-admitted technical debt markers."""
+    satd_entries, examined = satd_detector_mod.detect_satd(path, lang.file_finder)
+    satd_entries = filter_entries(lang.zone_map, satd_entries, "satd")
+    return make_satd_issues(satd_entries, log), examined
+
+
 def phase_structural(
     path: Path, lang: LangRuntimeContract
 ) -> tuple[list[Issue], dict[str, int]]:
@@ -171,11 +179,13 @@ def phase_structural(
     flat_results, dir_count = _detect_flat_dirs(path, lang)
     props_results, prop_count = _detect_props_bloat(path, lang)
     passthrough_results = _detect_passthrough(path)
+    satd_results, satd_examined = _detect_satd(path, lang)
 
-    results = structural_results + flat_results + props_results + passthrough_results
+    results = structural_results + flat_results + props_results + passthrough_results + satd_results
     potentials = {
         "structural": adjust_potential(lang.zone_map, file_count),
         "flat_dirs": dir_count,
+        "satd": adjust_potential(lang.zone_map, satd_examined),
         "props": max(prop_count, len(passthrough_results)) if prop_count else len(passthrough_results),
     }
     return results, potentials
@@ -185,6 +195,7 @@ __all__ = [
     "_detect_flat_dirs",
     "_detect_passthrough",
     "_detect_props_bloat",
+    "_detect_satd",
     "_detect_structural_signals",
     "phase_structural",
 ]

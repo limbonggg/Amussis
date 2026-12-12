@@ -808,7 +808,9 @@ def test_run_structural_phase_merges_large_complexity_and_flat_dirs(monkeypatch)
     assert len(issues) == 2
     assert any(issue["detector"] == "flat_dirs" for issue in issues)
     assert lang.complexity_map["src/complex.py"] == 21
-    assert potentials == {"structural": 3, "flat_dirs": 7}
+    # "satd": 1 — the file_finder returns one file ("src/a.py"), which does
+    # not exist under Path("."), so SATD examines it and finds no markers.
+    assert potentials == {"structural": 3, "flat_dirs": 7, "satd": 1}
 
 
 def test_run_coupling_phase_wires_single_cycles_orphaned_and_post_process(monkeypatch) -> None:

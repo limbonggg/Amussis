@@ -418,7 +418,7 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
     )
 
     for phase in (_make_structural_phase(), _make_structural_phase(JS_SPEC)):
-        assert set(phase.detector_ids) == {"structural", "flat_dirs"}
+        assert set(phase.detector_ids) == {"structural", "flat_dirs", "satd"}
     assert set(_make_coupling_phase(lambda _path: {}).detector_ids) == {
         "single_use",
         "cycles",
@@ -479,6 +479,7 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         assert set(structural.detector_ids) == {
             "structural",
             "flat_dirs",
+            "satd",
             "props",
         }, config.name
     for config in (
@@ -495,6 +496,7 @@ def test_every_shipped_phase_declares_the_detector_ids_it_emits():
         assert set(structural.detector_ids) == {
             "structural",
             "flat_dirs",
+            "satd",
         }, config.name
 
     custom = DetectorPhase("Custom detector", lambda _path, _lang: ([], {}))

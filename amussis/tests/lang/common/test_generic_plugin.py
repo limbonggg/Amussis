@@ -946,8 +946,8 @@ class TestDynamicRegistration:
             "reset_runtime_state()\n"
             "assert '_cold_probe_reg' not in DETECTORS\n"
             "assert '_cold_probe_reg' not in pc.DETECTOR_SCORING_POLICIES\n"
-            "assert len(DETECTORS) == 49, len(DETECTORS)\n"
-            "assert len(pc.DETECTOR_SCORING_POLICIES) == 49, "
+            "assert len(DETECTORS) == 50, len(DETECTORS)\n"
+            "assert len(pc.DETECTOR_SCORING_POLICIES) == 50, "
             "len(pc.DETECTOR_SCORING_POLICIES)\n"
         )
         from amussis.tests._hermetic_state import child_sandbox_env
