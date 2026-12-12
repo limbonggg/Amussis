@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 40 -->
+<!-- amussis-skill-version: 41 -->
 
 # Amussis
 
@@ -181,7 +181,7 @@ gate runs.
 
 Scores blend two pools whose weights adapt to what has actually been reviewed. `amussis status` prints the live split under **Score recipe**:
 
-- **Mechanical pool**: auto-detected issues — duplication, dead code, smells, unused imports, security. Fixed by changing code and rescanning.
+- **Mechanical pool**: auto-detected issues — duplication, dead code, smells, unused imports, security, and self-admitted debt markers (TODO/FIXME/HACK/XXX in comments). Fixed by changing code and rescanning.
 - **Test health is static**: coverage maps test files to production files by imports and naming; the scan never runs tests. A sub-path scan can also use the language's project-root test directories and `test_roots` globs outside the scan path. The coverage summary reports how many external test files were considered; that count is discovery, not proof that each file mapped to a module.
 - **Subjective pool**: design quality review — naming, error handling, abstractions, clarity. Dimensions you haven't reviewed carry **zero weight**, not 0% — they don't count against you until assessed. The scan tells you when a review is needed.
 - **No subjective assessment yet**: `Score recipe (objective-only): overall = 100% mechanical` — the overall score is just the mechanical pool average.
@@ -219,7 +219,7 @@ Return machine-readable JSON for review imports:
   "provenance": {
     "kind": "blind_review_batch_import",
     "blind": true,
-    "runner": "claude",
+    "runner": "external",
     "packet_sha256": "<same sha256 as above>",
     "packet_hmac": "<hmac printed by prepare when the anchor key was set>",
     "packet_path": "<blind packet path printed by prepare>"
@@ -254,7 +254,7 @@ Return machine-readable JSON for review imports:
 }
 ```
 
-`provenance` is required for trusted score imports (`--attested-external`; runner must be `claude`). For attested trust the hard requirements are a valid `packet_sha256`, a verifiable `packet_hmac`, and the same `AMUSSIS_REVIEW_ANCHOR_KEY` set at import time — without a verifiable `packet_hmac` the packet is unauthenticated and trust fails closed. `packet_path` is the one optional field: when absent the importer falls back to the legacy retained blind packet, so copy the block prepare prints verbatim (including `packet_path`) whenever it is printed, but an omitted `packet_path` alone does not reject an otherwise valid attested import. Omit `provenance` only for an issues-only `--import` (findings land without subjective scores).
+`provenance` is required for trusted score imports (`--attested-external`; `runner` is self-reported metadata — any lowercase harness token passes, and trust comes from the packet hash/HMAC plus the attestation, not from the runner name). For attested trust the hard requirements are a valid `packet_sha256`, a verifiable `packet_hmac`, and the same `AMUSSIS_REVIEW_ANCHOR_KEY` set at import time — without a verifiable `packet_hmac` the packet is unauthenticated and trust fails closed. `packet_path` is the one optional field: when absent the importer falls back to the legacy retained blind packet, so copy the block prepare prints verbatim (including `packet_path`) whenever it is printed, but an omitted `packet_path` alone does not reject an otherwise valid attested import. Omit `provenance` only for an issues-only `--import` (findings land without subjective scores).
 
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
@@ -335,6 +335,7 @@ amussis next --cluster <name>                  # drill into a cluster
 amussis backlog --count 5                      # top 5 backlog items outside execution
 amussis show <pattern>                         # filter by file/detector/ID
 amussis show '*' --status open --no-budget     # all open findings (bypasses the noise budget)
+amussis export --format sarif --output findings.sarif # SARIF 2.1.0 for code-scanning integrations
 amussis plan skip --permanent "<id>" --note "reason" --attest "..." # accept debt
 amussis exclude <path> --attest "I reviewed <path>; not gaming the score"  # exclude a directory from scanning
 amussis config show                            # show all config including excludes
