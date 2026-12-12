@@ -1,5 +1,6 @@
 {
   "concerns": [],
+  "framework": [],
   "plan": [
     "amussis.engine._state.progression -> amussis.engine._plan.refresh_lifecycle",
     "amussis.engine._state.progression -> amussis.engine._plan.refresh_lifecycle.current_lifecycle_phase",
@@ -91,10 +92,7 @@
     "amussis.engine.scorecard.projection -> amussis.engine._scoring.subjective.core",
     "amussis.engine.scorecard.projection -> amussis.engine._scoring.subjective.core.DISPLAY_NAMES",
     "amussis.engine.scorecard.rows -> amussis.engine._scoring.policy.core",
-    "amussis.engine.scorecard.rows -> amussis.engine._scoring.policy.core.DIMENSIONS",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core.DetectorScoringPolicy",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core.register_scoring_policy"
+    "amussis.engine.scorecard.rows -> amussis.engine._scoring.policy.core.DIMENSIONS"
   ],
   "state": [
     "amussis.engine._concerns.generators -> amussis.engine._state.schema",
