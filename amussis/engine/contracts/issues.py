@@ -153,6 +153,9 @@ SCORING_EXCLUDED_DETECTORS: frozenset[str] = frozenset(
         "unused_enums",
         "signature",
         "stale_wontfix",
+        # Zero-weight backlog (D-B): forced clippy groups stay visible in
+        # show/backlog with per-lint clustering but never enter a score pool.
+        "clippy_pedantic",
     }
 )
 

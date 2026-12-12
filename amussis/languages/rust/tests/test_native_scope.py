@@ -33,24 +33,32 @@ def workspace(tmp_path):
     return tmp_path
 
 
-def diagnostic(filename, *, level="warning", line=1):
-    return json.dumps({
-        "reason": "compiler-message",
-        "message": {
-            "level": level,
-            "message": "example diagnostic",
-            "spans": [{
-                "file_name": str(filename), "line_start": line, "is_primary": True,
-            }],
-        },
-    })
+def diagnostic(filename, *, level="warning", line=1, code="clippy::unwrap_used"):
+    message = {
+        "level": level,
+        "message": "example diagnostic",
+        "spans": [{
+            "file_name": str(filename), "line_start": line, "is_primary": True,
+        }],
+    }
+    if code is not None:
+        message["code"] = {"code": code}
+    return json.dumps({"reason": "compiler-message", "message": message})
+
+
+_PARSER_CODES = {
+    "parse_clippy_messages": "clippy::unwrap_used",
+    "parse_cargo_errors": "E0425",
+    "parse_rustdoc_messages": "rustdoc::broken_intra_doc_links",
+}
 
 
 @pytest.mark.parametrize("parser", [
     parse_clippy_messages, parse_cargo_errors, parse_rustdoc_messages,
 ])
 def test_native_paths_are_workspace_based_but_scan_relative(workspace, parser):
-    output = "\n".join(diagnostic(name, level="error") for name in (
+    code = _PARSER_CODES[parser.__name__]
+    output = "\n".join(diagnostic(name, level="error", code=code) for name in (
         "a/src/lib.rs", "b/src/lib.rs", "external/dependency/src/lib.rs",
         workspace / "a/src/other.rs", workspace.parent / "outside.rs",
         "a/../b/src/lib.rs",

@@ -174,7 +174,11 @@ def test_rustdoc_consolidated_unparsed_failure_keeps_attribution(tmp_path):
     output = json.dumps({
         "reason": "compiler-message",
         "package_id": "b-id",
-        "message": {"level": "error", "message": "boom", "spans": []},
+        "message": {
+            "level": "error", "message": "boom",
+            "code": {"code": "rustdoc::broken_intra_doc_links"},
+            "spans": [],
+        },
     })
 
     def runner(args, **kwargs):
@@ -186,8 +190,13 @@ def test_rustdoc_consolidated_unparsed_failure_keeps_attribution(tmp_path):
     result = run_rustdoc_result(workspace, run_subprocess=runner)
 
     assert result.status == "error"
-    assert result.error_kind == "tool_failed_unparsed_output"
-    assert result.entries == []
+    # §2: spanless rustdoc-namespace error drives tool_failed via
+    # attribution; the spanless pseudo-entry targets the emitting
+    # manifest (b), which the consolidated filter drops (no such span
+    # on disk in fixture) — failure status + attribution are the
+    # contract here. (A codeless spanless error would mint no doc item
+    # but still attributes via package_id — see failures parser.)
+    assert result.error_kind == "tool_failed"
     assert result.message.startswith("b: ")
 
 
@@ -296,6 +305,79 @@ def test_consolidated_rustdoc_command_scopes_to_member(tmp_path):
     assert scope_cargo_command(RUSTDOC_CONSOLIDATED_CMD, workspace) == (
         RUSTDOC_CONSOLIDATED_CMD
     )
+
+
+def test_rustdoc_nested_member_scan_does_not_leak_ancestor_package(tmp_path):
+    """§7.1: scan inside a nested member selects only that member."""
+    from amussis.languages.rust.tools import _extract_workspace_rustdoc_packages
+
+    root = tmp_path / "ws"
+    inner = root / "outer" / "inner"
+    other = root / "other"
+    for pkg in (root / "outer", inner, other):
+        (pkg / "src").mkdir(parents=True)
+        (pkg / "Cargo.toml").write_text('[package]\nname = "x"\n')
+    payload = {
+        "workspace_members": ["outer-id", "inner-id", "other-id"],
+        "packages": [
+            {"id": "outer-id", "name": "outer", "manifest_path": str(root / "outer/Cargo.toml"),
+             "targets": [{"kind": ["lib"], "crate_types": ["lib"]}]},
+            {"id": "inner-id", "name": "inner", "manifest_path": str(inner / "Cargo.toml"),
+             "targets": [{"kind": ["lib"], "crate_types": ["lib"]}]},
+            {"id": "other-id", "name": "other", "manifest_path": str(other / "Cargo.toml"),
+             "targets": [{"kind": ["lib"], "crate_types": ["lib"]}]},
+        ],
+    }
+    assert _extract_workspace_rustdoc_packages(payload, inner / "src") == ["inner"]
+    assert _extract_workspace_rustdoc_packages(payload, other / "src") == ["other"]
+
+
+def test_rustdoc_multi_failure_names_all_packages(tmp_path):
+    """§7.3: consolidated failure names every failing package."""
+    workspace = workspace_with_members(tmp_path / "workspace")
+    metadata = _two_member_metadata(workspace)
+    output = "\n".join([
+        _rustdoc_diagnostic("a/src/lib.rs", package_id="a-id", level="error"),
+        _rustdoc_diagnostic("b/src/lib.rs", package_id="b-id", level="error"),
+    ])
+
+    def runner(args, **kwargs):
+        command = argv_text(args)
+        if command.startswith("cargo metadata"):
+            return subprocess.CompletedProcess(args, 0, json.dumps(metadata), "")
+        return subprocess.CompletedProcess(args, 101, output, "")
+
+    result = run_rustdoc_result(workspace, run_subprocess=runner)
+    assert result.status == "error"
+    assert result.message.startswith("a, b: ")
+
+
+def test_no_enclosing_manifest_is_reduced_coverage_not_clean(tmp_path):
+    """§2-scope: no manifest → tool_failed, never a false clean zero."""
+    from amussis.languages.rust.tools import CLIPPY_WARNING_CMD as CMD
+    from amussis.languages.rust.tools import run_cargo_result
+    from amussis.languages.rust.tools_messages import parse_clippy_messages
+
+    plain = tmp_path / "plain" / "sub"
+    plain.mkdir(parents=True)
+
+    def runner(args, **kwargs):
+        raise AssertionError("cargo must not run without a manifest")
+
+    result = run_cargo_result(CMD, plain, parse_clippy_messages, run_subprocess=runner)
+    assert result.status == "error"
+    assert result.error_kind == "tool_failed"
+    assert "no enclosing Cargo.toml" in result.message
+
+
+def test_explicit_rust_tool_timeout_bounds_consolidated_rustdoc(tmp_path, monkeypatch):
+    """§7.2/§12: explicit AMUSSIS_RUST_TOOL_TIMEOUT bounds the phase budget."""
+    from amussis.languages.rust.tools import _rustdoc_phase_budget_seconds
+
+    monkeypatch.setenv("AMUSSIS_RUST_TOOL_TIMEOUT", "30")
+    monkeypatch.delenv("AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS", raising=False)
+    budget, err = _rustdoc_phase_budget_seconds(30.0)
+    assert err is None and budget == 30.0
 
 
 def test_rustdoc_metadata_failure_is_not_hidden(tmp_path):
