@@ -42,19 +42,19 @@ def test_link_out_of_the_project_is_refused(tmp_path):
 def test_plain_directory_is_the_normal_case(tmp_path):
     project, _ = _project(tmp_path)
     (project / ".amussis").mkdir()
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_absent_directory_is_allowed(tmp_path):
     project, _ = _project(tmp_path)
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_link_inside_the_project_is_allowed(tmp_path):
     project, _ = _project(tmp_path)
     (project / "store").mkdir()
     (project / ".amussis").symlink_to(project / "store", target_is_directory=True)
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_dangling_link_is_refused(tmp_path):
@@ -124,7 +124,7 @@ def test_a_child_link_inside_the_project_is_allowed(tmp_path):
     (project / ".amussis" / "progression.jsonl").symlink_to(
         project / "store" / "progression.jsonl"
     )
-    cli_mod._refuse_untrusted_state_dir(project)
+    assert cli_mod._refuse_untrusted_state_dir(project) is None
 
 
 def test_the_plugins_entry_is_not_a_containment_exemption(tmp_path):

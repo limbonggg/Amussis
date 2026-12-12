@@ -31,6 +31,9 @@ class _HermeticStateModule(Protocol):
     def set_guard_active(
         self, active: bool, *, test_id: str | None = None
     ) -> None: ...
+    def child_sandbox_env(self) -> dict[str, str]: ...
+
+    SANDBOX_ENV_MARKER: str
 
 
 _hermetic_state: _HermeticStateModule | None = None
@@ -63,7 +66,6 @@ _HOSTILE_ENV = (
     "AMUSSIS_OPERATOR_CONFIG",
     "AMUSSIS_REVIEW_ANCHOR_KEY",
     "AMUSSIS_PMD_THREADS",
-    "AMUSSIS_REVIEW_ANCHOR_KEY",
     "AMUSSIS_ROOT",
     "AMUSSIS_RUST_TOOL_TIMEOUT",
     "AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS",
@@ -95,6 +97,27 @@ def pytest_configure(config: pytest.Config) -> None:
         _hermetic_state.install_state_write_guard()
         _hermetic_state.set_guard_active(True, test_id="<collection>")
         _hermetic_state.activate_session_sandbox(_SESSION_SANDBOX)
+        # Export the sandbox marker so explicit ``env={**os.environ, ...}``
+        # children inherit a *value* to attest with.  This export alone does
+        # NOT make a child safe: the spawn-time audit check treats implicit
+        # ``env=None`` inheritance as unattested and refuses in-tree Python
+        # children (``-m amussis`` / ``-c`` probes) unless the caller passed
+        # the marker explicitly via ``child_sandbox_env()``.  tmp-rooted
+        # children pass on their root alone.  See ``_hermetic_state``.
+    elif os.environ.get("AMUSSIS_ALLOW_UNGUARDED_TESTS") != "1":
+        # H5: the wheel fallback used to degrade *silently* to a no-op --
+        # plugin execution at collection and real-.amussis writes returned
+        # with no warning.  Fail loudly instead: running this suite against
+        # an installed wheel without the test helper is a broken invocation,
+        # not a supported mode.  ``AMUSSIS_ALLOW_UNGUARDED_TESTS=1`` is the
+        # explicit opt-out for a packager that truly only wants collection.
+        raise RuntimeError(
+            "amussis.tests._hermetic_state is unavailable: this conftest "
+            "shipped in the wheel but the test helper did not. Refusing to "
+            "run the suite unguarded (real .amussis writes would be "
+            "possible). Install from a source checkout, or set "
+            "AMUSSIS_ALLOW_UNGUARDED_TESTS=1 to opt out explicitly."
+        )
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     """Drop the collection sandbox and disarm the guard."""
@@ -151,9 +174,17 @@ def isolated_state_directory(tmp_path: Path, request):
         return
     _hermetic_state.install_state_write_guard()
     _hermetic_state.set_guard_active(True, test_id=request.node.nodeid)
+    marker = _hermetic_state.SANDBOX_ENV_MARKER
+    previous_marker = os.environ.get(marker)
     try:
-        yield _hermetic_state.activate_state_sandbox(tmp_path)
+        sandbox = _hermetic_state.activate_state_sandbox(tmp_path)
+        os.environ[marker] = str(sandbox)
+        yield sandbox
     finally:
+        if previous_marker is None:
+            os.environ.pop(marker, None)
+        else:
+            os.environ[marker] = previous_marker
         _hermetic_state.set_guard_active(True, test_id="<between tests>")
         _hermetic_state.deactivate_state_sandbox()
 

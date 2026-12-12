@@ -73,26 +73,32 @@ def test_external_tests_map_to_javascript_without_expanding_production_scope(
         "root": Path("."),
         "absolute_root": tmp_path,
     }[scan_scope]
+    # Reload re-fires the plugin body for this test's context; restore the
+    # module afterwards in a finally so a failure mid-test cannot strand a
+    # half-reloaded javascript package for later tests (C4).
     importlib.reload(javascript)
-    cfg = get_lang("javascript")
-    files = cfg.file_finder(scan_path)
-    run = make_lang_run(cfg)
-    run.zone_map = FileZoneMap(files, cfg.zone_rules, rel_fn=rel)
-    production = set(run.zone_map.include_only(files, Zone.PRODUCTION, Zone.SCRIPT))
-    assert production == {"public/tested.js", "public/untested.js"}
-    already_in_graph = scan_scope in {"root", "absolute_root"} and test_extension in {
-        ".js",
-        ".jsx",
-        ".mjs",
-        ".cjs",
-    }
-    assert _find_external_test_files(scan_path, run) == (
-        set() if already_in_graph else {str(test)}
-    )
+    try:
+        cfg = get_lang("javascript")
+        files = cfg.file_finder(scan_path)
+        run = make_lang_run(cfg)
+        run.zone_map = FileZoneMap(files, cfg.zone_rules, rel_fn=rel)
+        production = set(run.zone_map.include_only(files, Zone.PRODUCTION, Zone.SCRIPT))
+        assert production == {"public/tested.js", "public/untested.js"}
+        already_in_graph = scan_scope in {"root", "absolute_root"} and test_extension in {
+            ".js",
+            ".jsx",
+            ".mjs",
+            ".cjs",
+        }
+        assert _find_external_test_files(scan_path, run) == (
+            set() if already_in_graph else {str(test)}
+        )
 
-    issues, _potential = phase_test_coverage(scan_path, run)
+        issues, _potential = phase_test_coverage(scan_path, run)
 
-    by_file = {issue["file"] for issue in issues}
-    assert "public/tested.js" not in by_file
-    assert "public/untested.js" in by_file
-    assert by_file <= set(files)
+        by_file = {issue["file"] for issue in issues}
+        assert "public/tested.js" not in by_file
+        assert "public/untested.js" in by_file
+        assert by_file <= set(files)
+    finally:
+        importlib.reload(javascript)

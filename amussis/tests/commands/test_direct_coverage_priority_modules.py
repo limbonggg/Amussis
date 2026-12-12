@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 import amussis.app.commands.helpers.issue_id_display as display_mod
 import amussis.app.commands.next as next_pkg
@@ -57,6 +60,7 @@ def _modules_after(import_statements: str) -> set[str]:
     )
     completed = subprocess.run(  # nosec B603
         [sys.executable, "-c", script],
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         check=True,
@@ -125,6 +129,7 @@ def test_importing_language_packages_does_not_mutate_the_registry():
     )
     completed = subprocess.run(  # nosec B603
         [sys.executable, "-c", script],
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         check=True,

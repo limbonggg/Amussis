@@ -127,7 +127,7 @@ def test_verify_disappeared_survives_nonstring_file(bad_file):
 def test_verify_disappeared_survives_nonstring_detector(bad_detector):
     existing = {"i1": _raw_item(detector=bad_detector)}
 
-    verify_disappeared(
+    result = verify_disappeared(
         existing,
         set(),
         {"smells"},
@@ -138,6 +138,8 @@ def test_verify_disappeared_survives_nonstring_detector(bad_detector):
         zone_map=None,
         confirmed_detectors=set(),
     )
+
+    assert result[0] == 0
 
 
 def test_auto_resolved_nonstring_note_does_not_crash_backfill():

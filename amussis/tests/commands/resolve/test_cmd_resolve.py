@@ -827,7 +827,7 @@ class TestCmdSuppress:
             path = "."
             runtime = fake_runtime
 
-        cmd_suppress(FakeArgs())
+        assert cmd_suppress(FakeArgs()) is None
 
 
 class TestResolveHelperModules:

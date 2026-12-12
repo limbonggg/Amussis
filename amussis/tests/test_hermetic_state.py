@@ -70,6 +70,55 @@ def _names_state_directory(node: ast.AST) -> bool:
     )
 
 
+def _string_constant_table(tree: ast.Module) -> dict[str, str]:
+    """Module-level ``NAME = "literal"`` bindings (constant propagation).
+
+    H6: the tree already carries the seed spelling --
+    ``engine/_state/persistence_paths.py`` binds ``_STATE_DIR_NAME =
+    ".amussis"``.  A construction ``root / _STATE_DIR_NAME`` built from that
+    variable escaped the literal-site ratchet completely.  Only simple
+    module-level string assignments are propagated (no control flow, no
+    mutation analysis): enough to close the variable spelling without
+    pretending to be a dataflow engine.
+    """
+    table: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
+                and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    table[target.id] = node.value.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Constant) \
+                and isinstance(node.value.value, str) \
+                and isinstance(node.target, ast.Name):
+            table[node.target.id] = node.value.value
+    return table
+
+
+def _constant_string_value(node: ast.AST, table: dict[str, str]) -> str | None:
+    """Fold *node* to a string via literals, ``+`` concat and *table*."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return table.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _constant_string_value(node.left, table)
+        right = _constant_string_value(node.right, table)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _names_state_directory_resolved(
+    node: ast.AST, table: dict[str, str]
+) -> bool:
+    """True when *node* folds (via *table*) to the state directory name."""
+    value = _constant_string_value(node, table)
+    return value is not None and (
+        value == ".amussis" or value.startswith((".amussis/", ".amussis\\"))
+    )
+
+
 def _fstring_names_state_directory(node: ast.JoinedStr) -> bool:
     """True when a literal part of *node* is ``/.amussis`` or below.
 
@@ -86,7 +135,7 @@ def _fstring_names_state_directory(node: ast.JoinedStr) -> bool:
     return False
 
 
-def _builds_state_path(node: ast.AST) -> bool:
+def _builds_state_path(node: ast.AST, table: dict[str, str] | None = None) -> bool:
     """True for ``x / ".amussis"`` and ``Path(".amussis/...")`` forms.
 
     Matching only the ``/`` join left a real construction invisible:
@@ -98,7 +147,12 @@ def _builds_state_path(node: ast.AST) -> bool:
     if isinstance(node, ast.JoinedStr):
         return _fstring_names_state_directory(node)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return any(_names_state_directory(side) for side in (node.left, node.right))
+        resolved_table = table or {}
+        return any(
+            _names_state_directory(side)
+            or _names_state_directory_resolved(side, resolved_table)
+            for side in (node.left, node.right)
+        )
     if not isinstance(node, ast.Call):
         return False
     func = node.func
@@ -111,8 +165,10 @@ def _builds_state_path(node: ast.AST) -> bool:
     )
     if name not in _PATH_CONSTRUCTORS:
         return False
+    resolved_table = table or {}
     return any(
         _names_state_directory(inner)
+        or _names_state_directory_resolved(inner, resolved_table)
         for argument in node.args
         for inner in ast.walk(argument)
     )
@@ -169,8 +225,9 @@ def _production_literal_sites() -> set[tuple[str, str]]:
         if "/tests/" in f"/{relative}" or path.name == "conftest.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        table = _string_constant_table(tree)
         for node in ast.walk(tree):
-            if _builds_state_path(node):
+            if _builds_state_path(node, table):
                 sites.add((relative, _enclosing_scope(tree, node)))
     return sites
 
@@ -410,6 +467,7 @@ def test_aliased_resolver_imports_follow_the_sandbox(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-c", _ALIASED_RESOLVER_PROBE, str(tmp_path)],
         cwd=REPO_ROOT,
+        env={**os.environ, **_hermetic_state.child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,
@@ -706,7 +764,11 @@ def test_collection_phase_cannot_execute_a_user_plugin(tmp_path: Path) -> None:
         text=True,
         timeout=180,
         check=False,
-        env={**os.environ, "AMUSSIS_TRUST_PLUGINS": "1"},
+        env={
+            **os.environ,
+            **_hermetic_state.child_sandbox_env(),
+            "AMUSSIS_TRUST_PLUGINS": "1",
+        },
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip().endswith("OK"), result.stdout
@@ -921,3 +983,194 @@ def test_guard_refuses_os_open_through_a_dir_fd(
     finally:
         os.close(ordinary_fd)
     assert (ordinary / "allowed.tmp").exists()
+
+
+def test_builds_state_path_sees_constant_variable_and_concat_spellings() -> None:
+    """H6: ``root / _STATE_DIR_NAME``, concat folds and joinpath variables.
+
+    The module-level constant exists in the tree
+    (``persistence_paths._STATE_DIR_NAME``); a construction through the
+    variable, a ``".amu" + "ssis"`` concatenation, or a ``joinpath`` variable
+    must be classified like the literal -- ``_string_constant_table`` is the
+    simple constant-propagation pass that resolves them.
+    """
+    table = {"_STATE_DIR_NAME": ".amussis", "STATE_DIR": ".amussis/plan.json"}
+    assert _builds_state_path(_first_expression("root / _STATE_DIR_NAME"), table)
+    assert _builds_state_path(_first_expression('root / (".amu" + "ssis")'), table)
+    assert _builds_state_path(
+        _first_expression("Path(root).joinpath(STATE_DIR)"), table
+    )
+    assert not _builds_state_path(
+        _first_expression("root / _STATE_DIR_NAME"), {}
+    )
+    assert not _builds_state_path(_first_expression("root / other_name"), table)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="hardlink semantics are POSIX")
+def test_guard_refuses_a_hardlink_out_of_real_state(tmp_path: Path) -> None:
+    """H2: ``os.link`` must check the source end, like ``os.rename`` does.
+
+    Checking only the destination let a hardlink exfiltrate the real inode
+    to a tmp path, after which writes through the alias mutated real state
+    through a path outside every state dir -- unaudited by construction.
+    """
+    fake = tmp_path / "fake_state"
+    fake.mkdir()
+    victim = fake / "plan.json"
+    victim.write_text('{"real": 1}', encoding="utf-8")
+    outside = tmp_path / "outside.json"
+
+    # The victim is created above, before the guard is pointed at the dir,
+    # so the setup write itself is not the thing under test -- mirror the
+    # dir_fd pin's monkeypatch shape.
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", fake.resolve())
+        monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR_LINK", fake)
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            os.link(victim, outside)
+    finally:
+        monkeypatch.undo()
+    assert not outside.exists()
+    assert victim.read_text(encoding="utf-8") == '{"real": 1}'
+
+
+@pytest.mark.skipif(os.name != "posix", reason="/proc/self/fd is POSIX-only")
+def test_guard_refuses_ftruncate_through_an_int_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H3 (cheap half): ``os.ftruncate(fd)`` resolves via ``/proc/self/fd``.
+
+    The audit event for ``os.ftruncate`` carries only the integer fd; waving
+    int paths through left any descriptor opened before the guard armed
+    truncatable for the whole session.  The residual (``os.write``/``mmap``/
+    C-level channels, descriptors opened while inactive) is documented in
+    ``_hermetic_state``'s module docstring.
+    """
+    fake = tmp_path / "fake_state"
+    fake.mkdir()
+    victim = fake / "plan.json"
+    # Created before the guard is pointed at this directory (the dir_fd
+    # pin's shape): the setup write is not the thing under test.
+    victim.write_text('{"real": true}', encoding="utf-8")
+
+    # Open the descriptor *before* pointing the guard at this directory:
+    # ``os.open`` itself is a guarded write, and the channel under test is
+    # the pre-opened fd (the H3 latent shape).
+    fd = os.open(victim, os.O_RDWR)
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR", fake.resolve())
+    monkeypatch.setattr(_hermetic_state, "REPO_STATE_DIR_LINK", fake)
+    try:
+        with pytest.raises(StateWriteViolation, match="writes real user state"):
+            os.ftruncate(fd, 0)
+    finally:
+        os.close(fd)
+    assert victim.read_text(encoding="utf-8") == '{"real": true}'
+
+
+def test_spawn_guard_blocks_an_unmarked_in_tree_child(tmp_path: Path) -> None:
+    """H1: an in-tree Python child without explicit sandbox env fails."""
+    marker = _hermetic_state.SANDBOX_ENV_MARKER
+    clean_env = {k: v for k, v in os.environ.items() if k != marker}
+    with pytest.raises(StateWriteViolation, match="spawned Python child"):
+        subprocess.run(
+            [sys.executable, "-c", "print('should not run')"],
+            cwd=REPO_ROOT,
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    # env=None inheritance never attests safety either.
+    with pytest.raises(StateWriteViolation, match="spawned Python child"):
+        subprocess.run(
+            [sys.executable, "-c", "print('should not run')"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+def test_spawn_guard_allows_a_tmp_rooted_child(tmp_path: Path) -> None:
+    """H1 control: the ``followup_scan`` shape (cwd=tmp) stays legal."""
+    marker = _hermetic_state.SANDBOX_ENV_MARKER
+    clean_env = {k: v for k, v in os.environ.items() if k != marker}
+    result = subprocess.run(
+        [sys.executable, "-c", "print('tmp child ok')"],
+        cwd=tmp_path,
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "tmp child ok"
+
+
+def test_spawn_guard_allows_a_marked_in_tree_child(tmp_path: Path) -> None:
+    """H1 control: explicit ``child_sandbox_env()`` attests an in-tree child."""
+    result = subprocess.run(
+        [sys.executable, "-c", "print('marked ok')"],
+        cwd=REPO_ROOT,
+        env={**os.environ, **_hermetic_state.child_sandbox_env()},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "marked ok"
+
+
+def test_sandbox_pointer_follows_the_submitting_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H4: a worker inheriting the submitter's context reads its sandbox."""
+    import contextvars
+    import threading
+
+    sandbox_a = tmp_path / "a"
+    sandbox_b = tmp_path / "b"
+    _hermetic_state.activate_state_sandbox(sandbox_a)
+    seen: list[Path | None] = []
+
+    def probe() -> None:
+        seen.append(_hermetic_state._current_sandbox())
+
+    ctx = contextvars.copy_context()
+    home = threading.Thread(target=lambda: ctx.run(probe))
+    home.start()
+    home.join(timeout=10)
+    assert not home.is_alive()
+    assert seen == [sandbox_a / ".amussis"]
+
+    # Switch the ambient sandbox; a fresh thread without a copied context
+    # must not read sandbox_a through the module global alone.
+    _hermetic_state.activate_state_sandbox(sandbox_b)
+    seen.clear()
+    worker = threading.Thread(target=probe)
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    # No copied context: the thread's ContextVar is unset, so the module
+    # fallback (last written = session/b) governs -- never test A's value
+    # through a stale sibling-test global.  Either b or the session dir is
+    # acceptable here; a's value is the failure.
+    assert seen != [sandbox_a / ".amussis"]
+
+
+def test_missing_hermetic_helper_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H5: no helper + no opt-out must raise, not silently degrade."""
+    from amussis import conftest as suite_conftest
+
+    real_helper = suite_conftest._hermetic_state
+    monkeypatch.setattr(suite_conftest, "_hermetic_state", None)
+    monkeypatch.delenv("AMUSSIS_ALLOW_UNGUARDED_TESTS", raising=False)
+    try:
+        with pytest.raises(RuntimeError, match="unavailable"):
+            suite_conftest.pytest_configure(None)  # type: ignore[arg-type]
+    finally:
+        # Restore before the autouse fixture teardown reads the helper.
+        suite_conftest._hermetic_state = real_helper

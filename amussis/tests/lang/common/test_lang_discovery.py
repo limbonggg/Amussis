@@ -21,6 +21,33 @@ from amussis.engine._scoring.policy.core import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _registry_restored_on_failure():
+    """C4: reset+load_all in teardown, even when the test body fails.
+
+    The reset tests end with a manual ``reset_runtime_state(); load_all()``
+    pair; an assertion failure between the two left the process registry
+    empty for every later test, presenting as unrelated failures elsewhere.
+    This autouse fixture snapshots the registry and restores it in a
+    ``finally``, so a failing reset test fails *itself*, loudly, and nothing
+    downstream inherits the empty registry.  Tests that already restore
+    explicitly are unaffected (restore is idempotent via load_all).
+    """
+    yield
+    try:
+        # Only restore when the registry was actually emptied mid-test (the
+        # failure-unsafe shape).  A healthy test -- including the fake-
+        # importer tests, whose monkeypatched import still owns loading --
+        # already ends with a populated registry or restores explicitly;
+        # an unconditional reset+load here would re-fire plugin bodies
+        # under a still-patched importer and corrupt the next test.
+        if not registry_state.all_keys():
+            discovery_mod.reset_runtime_state()
+            discovery_mod.load_all()
+    except Exception:  # teardown must never mask the test's own failure
+        pass
+
+
 def test_raise_load_errors_includes_module_name_and_exception_type(monkeypatch):
     monkeypatch.setattr(registry_state._STATE, "load_errors", {".dummy": ImportError("boom")})
 

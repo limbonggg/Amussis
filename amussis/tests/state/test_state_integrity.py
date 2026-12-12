@@ -761,9 +761,10 @@ class TestMutateState:
         def nested(state):
             with pytest.raises(TimeoutError, match="state lock"):
                 mutate_state(lambda s: s, path, timeout=0.2)
-            return None
+            return "nested-refused"
 
-        mutate_state(nested, path, timeout=5.0)
+        assert mutate_state(nested, path, timeout=5.0) == "nested-refused"
+        assert path.is_file()
 
     def test_plan_mutate_round_trips(self, tmp_path):
         path = tmp_path / "plan.json"
