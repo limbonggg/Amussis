@@ -117,7 +117,7 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
     monkeypatch, capsys
 ):
     """End to end: hostile names from state.json + plan.json inside the
-    ``INSTRUCTIONS FOR LLM`` block all reach the channel neutralised."""
+    ``INSTRUCTIONS FOR AGENTS`` block all reach the channel neutralised."""
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     monkeypatch.setattr(
         agent_context,
@@ -136,9 +136,9 @@ def test_print_llm_summary_sanitizes_every_repo_controlled_field(
 
 
 def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch, capsys):
-    """Outside a recognised agent harness the instructions gate off, but the
-    scan must not stay silent about it: a one-line stderr pointer tells the
-    operator how to enable them, and stdout carries nothing."""
+    """Outside a recognised agent harness the full manual gates off, but a
+    minimal stdout pointer still prints (F7: stdout-only harnesses never
+    see stderr), alongside the stderr reminder."""
     for var in (
         "AGENT",
         "CLAUDECODE",
@@ -153,7 +153,8 @@ def test_print_llm_summary_points_non_agent_harnesses_to_the_env_var(monkeypatch
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
     assert "AMUSSIS_AGENT=1" in captured.err
-    assert captured.out == ""
+    assert "AMUSSIS_AGENT=1" in captured.out
+    assert "amussis next" in captured.out
 
 
 def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, capsys):
@@ -162,7 +163,7 @@ def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, c
     state = {"dimension_scores": {"naming_quality": _hostile_dim_payload()}}
     agent_context.print_llm_summary(state, badge_path=None, narrative=None)
     captured = capsys.readouterr()
-    assert "INSTRUCTIONS FOR LLM" in captured.out
+    assert "INSTRUCTIONS FOR AGENTS" in captured.out
     assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
 
 

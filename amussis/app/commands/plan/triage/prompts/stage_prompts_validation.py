@@ -33,14 +33,16 @@ def _validation_requirements(stage: str) -> str:
             "- Report must cite at least 10% of issue IDs (or 5, whichever is smaller)\n"
             "- Every assessment entry must have: recognized verdict (genuine/false-positive/exaggerated/over-engineering/not-worth-it), non-empty verdict_reasoning, non-empty files_read, non-empty recommendation\n"
             "- Stage must be confirmed with an 80+ char attestation mentioning dimension names\n"
+            "- With zero issues to analyse, recording and confirmation pass vacuously (attestation naming is skipped when no dimensions exist)\n"
         )
     if stage == "reflect":
         return (
             "## Validation Requirements\n"
             "- Stage must be recorded with a 100+ char report\n"
             "- Report must mention recurring dimension names (if any exist)\n"
-            "- Report must include a `## Coverage Ledger` section\n"
+            "- Report must include a `## Coverage Ledger` section (format guidance — advisory, not heading-checked by the validator)\n"
             "- Report must account for every open review issue exactly once (no missing or duplicate hashes)\n"
+            "- With zero open review issues the accounting passes vacuously\n"
             "- Stage must be confirmed with an 80+ char attestation\n"
         )
     if stage == "organize":
@@ -60,11 +62,11 @@ def _validation_requirements(stage: str) -> str:
     if stage == "enrich":
         return (
             "## Validation Requirements (ALL BLOCKING — not advisory)\n"
-            "- Every step needs --detail with 80+ chars INCLUDING a file path\n"
+            "- Every step needs --detail: refused only when under 80 chars AND naming no file path (80+ chars alone, or any length with a path, passes the vagueness check)\n"
             "- Every step needs --issue-refs linking to review issue(s)\n"
             "- Every step needs --effort tag (trivial/small/medium/large)\n"
             "- No bad file paths in step details (must exist on disk)\n"
-            "- No steps referencing skipped/wontfixed issues\n"
+            "- No steps referencing skipped/wontfix issues\n"
             "- Stage must be recorded and confirmed\n"
         )
     if stage == "sense-check":

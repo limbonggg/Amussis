@@ -1106,8 +1106,11 @@ _PLAN_REFUSAL_ROWS = [
         None,
     ),
     (
+        # F9: with work uncommitted, HEAD detection is reached and its
+        # usage refusal (exit 2) still pins. The empty-selection case is
+        # now an exit-3 gate refusal checked before HEAD (separate test).
         "commit-log record without a resolvable SHA",
-        "fixture",
+        "plan",
         ["plan", "commit-log", "record"],
         "Cannot detect HEAD",
         "git-ceiling",
@@ -1185,6 +1188,23 @@ def test_exit_2_plan_refusal_matrix(
     assert result.returncode == 2, f"{label}: {result.stdout + result.stderr}"
     assert expected_fragment in result.stderr, label
     assert result.stdout == "", label
+
+
+def test_exit_3_commit_log_record_empty_refusal(tmp_path: Path) -> None:
+    """F9: recording with nothing uncommitted is a gate refusal (3).
+
+    Exit 0 here read as "commits recorded"; the emptiness check now runs
+    before HEAD detection, so even a non-git fixture gets the remedy,
+    never the HEAD usage error.
+    """
+    root = _fixture_project(tmp_path)
+
+    result = _run_cli(tmp_path, root, "plan", "commit-log", "record")
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "Nothing to record" in result.stderr
+    assert "amussis next" in result.stderr
+    assert result.stdout == ""
 
 
 def test_exit_3_skip_protected_refusal(tmp_path: Path) -> None:

@@ -111,6 +111,7 @@ def cluster_action_commands(cluster_name: str) -> dict[str, str]:
             '--note "<what you did (min 50 chars)>" --confirm'
         ),
         "drill_in": f"amussis next --cluster {cluster_name} --count 10",
+        "focus": f"amussis plan focus {cluster_name}",
         "skip": f"amussis plan skip {cluster_name}",
     }
 
@@ -119,6 +120,7 @@ def _render_optional_cluster_commands(cluster_name: str) -> None:
     commands = cluster_action_commands(cluster_name)
     print(colorize(f"\n  Skip:          {commands['skip']}", "dim"))
     print(colorize(f"  Drill in:      {commands['drill_in']}", "dim"))
+    print(colorize(f"  Focus:         {commands['focus']}", "dim"))
     print(
         colorize(
             f"  Resolve all:   {commands['resolve_all']}",
@@ -135,6 +137,7 @@ def _render_required_cluster_commands(cluster_name: str) -> None:
             "dim",
         )
     )
+    print(colorize(f"  Focus:         {commands['focus']}", "dim"))
     print(colorize(f"  Drill in:      {commands['drill_in']}", "dim"))
     print(colorize(f"  Skip cluster:  {commands['skip']}", "dim"))
 

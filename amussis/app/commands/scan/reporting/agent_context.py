@@ -289,6 +289,15 @@ def print_llm_summary(
             "set AMUSSIS_AGENT=1 and rescan to print the full agent "
             "workflow instructions."
         )
+        # F7: harnesses that capture stdout only never see the stderr
+        # pointer above. Print a minimal unconditional pointer on stdout
+        # so the next step is discoverable either way; the full manual
+        # still prints only inside a recognized agent environment.
+        print(
+            "Agent workflow: run `amussis next` for your next task. "
+            "Set AMUSSIS_AGENT=1 and rescan to print the full agent "
+            "workflow instructions."
+        )
         return
 
 
@@ -348,13 +357,16 @@ def _llm_summary_empty(scores: state_mod.ScoreSnapshot, dim_scores: dict[str, An
 
 
 def _print_llm_header() -> None:
-    """Print the LLM instruction block header for agent-facing scan output.
+    """Print the agent instruction block header for scan output.
 
-    Side-effect only: prints framing text that tells LLM agents how to
-    present scan results. Called from print_llm_summary.
+    Side-effect only: prints framing text that tells agents how to
+    present scan results. Called from print_llm_summary. The header
+    spelling matches SKILL.md ("INSTRUCTIONS FOR AGENTS") so a
+    grep-driven harness extracting the block by its documented name
+    finds it (F7).
     """
     print("─" * 60)
-    print("INSTRUCTIONS FOR LLM")
+    print("INSTRUCTIONS FOR AGENTS")
     print("IMPORTANT: ALWAYS present ALL scores to the user after a scan.")
     print("Show overall health (lenient + strict), ALL dimension scores,")
     print("AND all subjective dimension scores in a markdown table.")

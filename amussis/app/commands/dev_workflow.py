@@ -20,14 +20,13 @@ from amussis.base.output.emit import emit_document
 from amussis.engine.plan_state import load_plan
 from amussis.state_ops import load_progression
 
-PRODUCTIVE_ACTIONS = frozenset({"resolve", "done"})
+PRODUCTIVE_ACTIONS = frozenset({"resolve", "done", "focus"})
 BOOKKEEPING_ACTIONS = frozenset({
     "cluster_create",
     "cluster_add",
     "cluster_update",
     "cluster_remove",
     "reorder",
-    "focus",
     "promote",
 })
 
@@ -81,6 +80,7 @@ def _aggregate(
     outcomes: Counter[str] = Counter()
     blocked_by_error_code: Counter[str] = Counter()
     blocked_by_stage_error_code: Counter[str] = Counter()
+    blocked_by_stage: dict[str, dict[str, Any]] = {}
     timestamps: list[datetime] = []
 
     for event in attempts:
@@ -102,6 +102,21 @@ def _aggregate(
             # the plain breakdown collapses every gate into one bucket; the
             # stage-qualified key keeps per-stage refusals distinguishable.
             blocked_by_stage_error_code[f"{stage}|{code}"] += 1
+            # F12: carry the gate's short message (first line) so the
+            # table can name the blocker without re-running the command.
+            block = blocked_by_stage.setdefault(
+                stage, {"count": 0, "code": code, "message": ""}
+            )
+            block["count"] += 1
+            message = event.get("message")
+            if (
+                isinstance(message, str)
+                and message.strip()
+                and not block["message"]
+            ):
+                first_line = message.strip().splitlines()[0].strip()
+                if first_line:
+                    block["message"] = first_line[:200]
         parsed = _event_ts(event)
         if parsed is not None:
             timestamps.append(parsed)
@@ -132,6 +147,7 @@ def _aggregate(
         "blocked_by_stage_error_code": dict(
             sorted(blocked_by_stage_error_code.items())
         ),
+        "blocked_by_stage": dict(sorted(blocked_by_stage.items())),
         "median_gap_seconds": _median_gap_seconds(timestamps),
         "bookkeeping": {
             "productive": productive,
@@ -246,6 +262,12 @@ def _render_section(title: str, section: dict[str, Any]) -> list[str]:
             for key, count in section["blocked_by_stage_error_code"].items()
         )
         lines.append(f"  blocked (exit 3) by stage+code: {blocked_stage}")
+        for stage, block in section.get("blocked_by_stage", {}).items():
+            message = block.get("message") or ""
+            if message:
+                lines.append(
+                    f"  top blocker {stage} ({block.get('count', 0)}x): {message}"
+                )
     bookkeeping = section["bookkeeping"]
     lines.append(
         f"  bookkeeping: productive={bookkeeping['productive']}"

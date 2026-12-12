@@ -69,6 +69,7 @@ class QueueViewInvocation:
 
     args: argparse.Namespace
     state: dict
+    config: ConfigView
     plan_for_queue: dict
     plan_data: dict | None
     ctx: object
@@ -251,7 +252,9 @@ def _render_empty_queue_view(*, inv: QueueViewInvocation) -> None:
     lang_name = lang.name if lang else None
     narrative = compute_narrative(
         state,
-        context=NarrativeContext(lang=lang_name, command=command_name, plan=plan_data),
+        context=NarrativeContext(
+            lang=lang_name, command=command_name, plan=plan_data, config=inv.config
+        ),
     )
     payload = _write_next_payload(
         queue=queue,
@@ -462,7 +465,9 @@ def _render_non_empty_queue(*, inv: QueueViewInvocation) -> None:
     lang_name = lang.name if lang else None
     narrative = compute_narrative(
         state,
-        context=NarrativeContext(lang=lang_name, command=view.command_name, plan=plan_data),
+        context=NarrativeContext(
+            lang=lang_name, command=view.command_name, plan=plan_data, config=inv.config
+        ),
     )
     payload = _write_next_payload(
         queue=queue,
@@ -557,6 +562,7 @@ def _build_and_render_queue_view(
     inv = QueueViewInvocation(
         args=args,
         state=state,
+        config=config,
         plan_for_queue=plan_for_queue,
         plan_data=plan_data,
         ctx=ctx,
