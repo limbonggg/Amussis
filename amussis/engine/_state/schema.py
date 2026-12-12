@@ -649,6 +649,14 @@ def _normalize_work_item(
     issue.setdefault("first_seen", state.get("created") or utc_now())
     issue.setdefault("last_seen", issue["first_seen"])
     issue.setdefault("resolved_at", None)
+    # ``last_reopened_at`` has no default to seed: it is written only by
+    # a reopen door, so an absent key must keep reading as "never
+    # reopened (or reopened before the stamp existed)".
+    raw_last_reopened_at = issue.get("last_reopened_at")
+    if raw_last_reopened_at is not None and not isinstance(raw_last_reopened_at, str):
+        issue.pop("last_reopened_at", None)
+        if report is not None:
+            report.fields_fixed.append((str(issue_id), "last_reopened_at"))
     raw_reopen_count = issue.get("reopen_count", 0)
     issue["reopen_count"] = _as_non_negative_int(raw_reopen_count, default=0)
     if (
@@ -790,6 +798,9 @@ def validate_work_item(issue_id: str, issue: object) -> list[str]:
     reopen_count = issue.get("reopen_count")
     if not isinstance(reopen_count, int) or reopen_count < 0:
         problems.append("invalid reopen_count")
+    last_reopened_at = issue.get("last_reopened_at")
+    if last_reopened_at is not None and not isinstance(last_reopened_at, str):
+        problems.append("invalid last_reopened_at")
     return problems
 
 

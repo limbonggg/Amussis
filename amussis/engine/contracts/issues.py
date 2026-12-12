@@ -35,6 +35,7 @@ class WorkItem(TypedDict):
     resolved_at: str | None
     resolution_kind: NotRequired[str | None]
     reopen_count: int
+    last_reopened_at: NotRequired[str | None]
     suppressed: NotRequired[bool]
     suppressed_at: NotRequired[str | None]
     suppression_pattern: NotRequired[str | None]

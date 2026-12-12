@@ -881,6 +881,7 @@ def upsert_issues(
                     continue
             previous_status = previous["status"]
             previous["reopen_count"] = previous.get("reopen_count", 0) + 1
+            previous["last_reopened_at"] = now
             previous.pop("resolution_attestation", None)
             previous.update(
                 status=Status.OPEN,
@@ -933,6 +934,7 @@ def upsert_issues(
             duplicate = existing[issue_id]
             duplicate.pop("resolution_attestation", None)
             duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
+            duplicate["last_reopened_at"] = now
             duplicate.update(
                 status="open",
                 resolved_at=None,

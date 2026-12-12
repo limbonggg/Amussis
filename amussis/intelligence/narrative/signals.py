@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_count, coerce_mapping, coerce_text
 from amussis.base.config import (
     DEFAULT_TARGET_STRICT_SCORE,
     MAX_TARGET_STRICT_SCORE,
@@ -28,11 +28,13 @@ from amussis.engine._state.issue_semantics import (
 )
 from amussis.engine._state.schema import work_items_of
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
+from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
 from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import (
     BadgeStatus,
     DebtAnalysis,
     PrimaryAction,
+    ScoreTemporality,
     StrategyResult,
     RiskFlag,
     StrictTarget,
@@ -313,6 +315,93 @@ def compute_risk_flags(state: StateModel, debt: DebtAnalysis) -> list[RiskFlag]:
     return flags
 
 
+def compute_score_temporality(
+    state: StateModel,
+    issues: dict,
+    plan: Mapping[str, Any] | None,
+) -> ScoreTemporality:
+    """State what the on-record estimate covers and what awaits verification.
+
+    Every resolve recomputes the persisted aggregates from the current
+    inventory (``recompute_stats``), so the live estimate already
+    reflects resolutions recorded after the last scan — claiming the
+    number is frozen at scan time would be false. What a rescan alone
+    verifies is narrower: that fixed items stay absent, denominators
+    and coverage are re-measured, and nothing reopened unnoticed. This
+    block says exactly that: ``measured_at`` is the last completed scan
+    (``last_scan``/``scan_count``), ``resolved_since_scan`` counts, by
+    issue id, the *fixed* resolutions recorded after it (manual
+    resolves stamp ``resolved_at`` on a ``fixed``/``auto_resolved``
+    record; plan execution-log entries count only under the canonical
+    fixed-resolve rule — action ``resolve`` with no explicit non-fixed
+    ``detail.status``), and ``rescan_recommended`` flags that the
+    post-scan fixes still await scan verification. Dispositions that
+    are not fixes (wontfix, false positive) never count as progress
+    awaiting verification.
+
+    Without a parseable ``last_scan`` there is no scan boundary to
+    count since, so the block stays measured-at-nothing: zero counted,
+    no recommendation, no message — never an inverted claim that every
+    historical resolution is "since scan".
+    """
+    measured_at = coerce_text(state.get("last_scan")) or None
+    measured_dt = parse_review_timestamp(measured_at)
+    scan_count = coerce_count(state.get("scan_count")) if measured_at else None
+
+    resolved_ids: set[str] = set()
+    if measured_dt is not None:
+        for issue_id, issue in issues.items():
+            if not isinstance(issue, Mapping):
+                continue
+            if issue.get("status") not in ("fixed", "auto_resolved"):
+                continue
+            resolved_dt = parse_review_timestamp(issue.get("resolved_at"))
+            if resolved_dt is not None and resolved_dt > measured_dt:
+                resolved_ids.add(str(issue_id))
+
+        if isinstance(plan, Mapping):
+            for entry in plan.get("execution_log") or []:
+                if not isinstance(entry, Mapping):
+                    continue
+                if entry.get("action") != "resolve":
+                    continue
+                detail = entry.get("detail")
+                if isinstance(detail, Mapping) and detail.get("status") not in (
+                    None,
+                    "fixed",
+                ):
+                    continue
+                stamp_dt = parse_review_timestamp(entry.get("timestamp"))
+                if stamp_dt is None or stamp_dt <= measured_dt:
+                    continue
+                for issue_id in entry.get("issue_ids") or []:
+                    if isinstance(issue_id, str) and issue_id:
+                        resolved_ids.add(issue_id)
+
+    resolved_since = len(resolved_ids)
+    if measured_dt is None:
+        message = None
+    elif resolved_since:
+        fix_word = "fix" if resolved_since == 1 else "fixes"
+        message = (
+            f"Live estimate reflects {resolved_since} {fix_word} "
+            f"recorded since the scan at {measured_at}; "
+            "rescan recommended to verify they stay fixed."
+        )
+    else:
+        message = (
+            f"Live estimate reflects the scan at {measured_at}; "
+            "rescan verifies coverage and denominators."
+        )
+    return {
+        "measured_at": measured_at if measured_dt is not None else None,
+        "scan_count": scan_count if measured_dt is not None else None,
+        "resolved_since_scan": resolved_since,
+        "rescan_recommended": resolved_since > 0,
+        "message": message,
+    }
+
+
 def history_for_lang(raw_history: list[dict], lang: str | None) -> list[dict]:
     if not lang:
         return raw_history
@@ -329,6 +418,7 @@ __all__ = [
     "compute_badge_status",
     "compute_primary_action",
     "compute_risk_flags",
+    "compute_score_temporality",
     "compute_strict_target",
     "compute_verification_step",
     "compute_why_now",

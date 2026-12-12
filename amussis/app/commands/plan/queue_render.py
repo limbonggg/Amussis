@@ -33,6 +33,7 @@ from amussis.engine.work_queue import (
     cluster_exists,
     collapse_clusters,
     filter_cluster_focus,
+    item_temporal,
     queue_context,
 )
 
@@ -167,6 +168,8 @@ def _build_rows(display_items: list[dict], new_ids: set[str] | None = None) -> l
 
         prefix = "* " if item.get("id") in _new else ""
         suffix = " [skip]" if item.get("plan_skipped") else ""
+        if kind in (None, "issue") and item_temporal(item)["provenance"] == "reopened":
+            suffix += f" [reopened ×{item_temporal(item)['reopen_count']}]"
         summary_display = _truncate(prefix + safe_display(summary, limit=0), 48) + suffix
         rows.append([pos, conf_str, detector, summary_display, cluster_name])
     return rows

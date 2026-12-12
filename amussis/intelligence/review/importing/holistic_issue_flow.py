@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.engine.contracts.issues import make_issue
+from amussis.engine.contracts.issues import make_issue, utc_now
 import amussis.engine._state.filtering as _state_filtering
 from amussis.engine.state_api import Issue, StateModel
 from amussis.intelligence.review.dimensions import normalize_dimension_name
@@ -333,6 +333,7 @@ def _restore_reported_merged_duplicates(
         ):
             continue
         duplicate["reopen_count"] = duplicate.get("reopen_count", 0) + 1
+        duplicate["last_reopened_at"] = utc_now()
         duplicate.pop("resolution_attestation", None)
         duplicate.update(
             status="open",

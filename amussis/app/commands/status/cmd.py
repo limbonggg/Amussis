@@ -27,7 +27,7 @@ from amussis.base.coercions import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.exception_sets import CommandError, UsageError
 from amussis.base.tooling import check_config_staleness
-from amussis.intelligence.narrative.signals import compute_strict_target
+from amussis.intelligence.narrative.signals import compute_score_temporality, compute_strict_target, scoped_issues
 from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize, safe_display
 from amussis.base.rounding import display_score
@@ -39,6 +39,7 @@ from amussis.engine.scorecard.projection import (
 )
 from amussis.state_scoring import measured_score_snapshot, suppression_metrics
 from amussis.state_io import load_state
+from amussis.engine.plan_state import load_plan
 
 from .flow import render_terminal_status
 
@@ -132,6 +133,7 @@ def cmd_status(args: argparse.Namespace) -> None:
                     measured_score_snapshot(state).strict,
                     settings,
                 ),
+                plan=load_plan(),
             )
         )
         return
@@ -300,6 +302,7 @@ def _status_envelope(**values: object) -> dict[str, object]:
         "languages": [],
         "aggregate": None,
         "strict_target": None,
+        "score_temporality": None,
     }
     payload.update(values)
     return payload
@@ -314,9 +317,11 @@ def _status_json_payload(
     suppression: dict,
     *,
     strict_target: dict | None = None,
+    plan: dict | None = None,
 ) -> dict:
     scores = measured_score_snapshot(state)
     issues = (work_items_of(state) or coerce_mapping(state.get("issues")))
+    score_temporality = compute_score_temporality(state, scoped_issues(state), plan)
     open_scope = (
         open_scope_breakdown(issues, state.get("scan_path"))
         if isinstance(issues, dict)
@@ -344,6 +349,7 @@ def _status_json_payload(
         languages=[],
         aggregate=None,
         strict_target=strict_target,
+        score_temporality=score_temporality,
     )
 
 

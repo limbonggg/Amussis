@@ -21,7 +21,7 @@ from amussis.state_ops import is_review_defect_work_item
 from amussis.engine.scorecard.projection import (
     scorecard_subjective_entries,
 )
-from amussis.engine.work_queue import group_queue_items, is_auto_fix_item
+from amussis.engine.work_queue import group_queue_items, is_auto_fix_item, item_temporal, temporal_label
 from amussis.intelligence.integrity import subjective_review_open_breakdown
 
 
@@ -423,6 +423,8 @@ def render_compact_item(item: dict, idx: int, total: int) -> None:
             "dim",
         )
     )
+    if item.get("kind") in (None, "issue"):
+        print(colorize(f"         Temporal: {temporal_label(item_temporal(item))}", "dim"))
 
 
 __all__ = [
