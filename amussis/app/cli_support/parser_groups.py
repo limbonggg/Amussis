@@ -121,7 +121,7 @@ examples:
     p_scan.add_argument(
         "--force-resolve",
         action="store_true",
-        help="Bypass suspect-detector protection (use when a detector legitimately went to 0)",
+        help="Bypass suspect-detector protection for confirmed detectors only (detectors with reduced coverage or no run evidence stay protected)",
     )
     p_scan.add_argument(
         "--no-badge",

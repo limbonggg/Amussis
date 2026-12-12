@@ -173,6 +173,7 @@ class TestMergeScan:
             "last_seen": "2026-01-01T00:00:00+00:00",
             "resolved_at": None,
             "reopen_count": 0,
+            "lang": "python",
         }
         state["stats"]["open"] = 1
         diff = merge_scan(

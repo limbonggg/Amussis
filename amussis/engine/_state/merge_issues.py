@@ -137,11 +137,19 @@ def _mark_scan_verified(
     note: str,
     attestation_text: str,
 ) -> bool:
-    """Record detector corroboration and return whether it adds new evidence."""
+    """Record detector corroboration and return whether it adds new evidence.
+
+    A wontfix record keeps the operator's rationale in ``note`` (convoy M6):
+    the corroboration boilerplate must not clobber it. The evidence is still
+    recorded on the attestation, where every consumer can read it; no
+    ``resolution_kind`` is stamped for wontfix because scoring charges it in
+    every mode and no consumer reads a verified kind for that status.
+    """
     issue["suppressed"] = False
     issue["suppressed_at"] = None
     issue["suppression_pattern"] = None
-    issue["note"] = note
+    if issue.get("status") != Status.WONTFIX:
+        issue["note"] = note
     existing = issue.get("resolution_attestation")
     if not isinstance(existing, dict):
         existing = {}
@@ -211,7 +219,9 @@ def apply_semantic_corrections(
     detector output, and produced by a confirmed non-suspect detector.
     """
 
-    if scan_path != "." or not corrections:
+    # ``None``/``""``/``"."`` all mean full scope, matching
+    # ``verify_disappeared`` and ``scope.issue_in_scan_scope`` (convoy M10).
+    if scan_path not in (None, "", ".") or not corrections:
         return set()
 
     corrected_issue_ids: set[str] = set()
@@ -243,7 +253,10 @@ def apply_semantic_corrections(
             or str(detail.get("line", "")) != correction_line
         ):
             continue
-        if lang and previous.get("lang") not in (None, lang):
+        # Same total lang predicate as ``verify_disappeared`` (convoy M5):
+        # a lang-scoped scan never touches another language's — or a
+        # lang-less legacy — record, corrections included.
+        if lang and previous.get("lang") != lang:
             continue
         rule = str(correction.get("rule", "")).strip()
         evidence = str(correction.get("evidence", "")).strip()
@@ -274,6 +287,14 @@ _RESOLUTION_KIND_BY_NOTE = (
     ("absent from latest detector output", _SCAN_ABSENT_KIND),
 )
 
+# Exact merge-written boilerplate prefixes. A legacy note matching one of
+# these verbatim is merge output, not operator prose (convoy M7).
+_NOTE_PREFIX_BY_KIND = {
+    "file_deleted": "Auto-resolved: source file no longer exists",
+    "zone_policy": "Auto-resolved: zone policy now skips",
+    _SCAN_ABSENT_KIND: "Auto-resolved: absent from latest detector output",
+}
+
 
 def _backfill_resolution_kinds(existing: dict) -> None:
     """Stamp the current `resolution_kind` vocabulary on records from before it.
@@ -298,11 +319,27 @@ def _backfill_resolution_kinds(existing: dict) -> None:
 
 
 def _backfill_auto_resolution_kind(previous: dict) -> None:
+    """Recover a legacy kind only with corroborating evidence (convoy M7).
+
+    Free-text notes alone must not manufacture a VERIFIED kind: an operator
+    note merely containing a fragment exempted the record forever. A record
+    earns its kind back only when the attestation already carries scan
+    verification evidence (``scan_verified`` with its timestamp/text), or
+    when the note is the exact boilerplate the merge itself wrote.
+    """
     if previous.get("resolution_kind") is not None:
         return
+    attestation = previous.get("resolution_attestation")
+    has_evidence = (
+        isinstance(attestation, dict)
+        and attestation.get("scan_verified") is True
+        and bool(attestation.get("scan_verified_at"))
+        and bool(attestation.get("scan_verification_text"))
+    )
     note = coerce_text(previous.get("note"))
     for fragment, kind in _RESOLUTION_KIND_BY_NOTE:
-        if fragment in note:
+        boilerplate = note.startswith(_NOTE_PREFIX_BY_KIND[kind])
+        if fragment in note and (has_evidence or boilerplate):
             previous["resolution_kind"] = kind
             break
 
@@ -347,6 +384,11 @@ def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> N
     previous["resolved_at"] = now
     previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
     previous["note"] = _exclusion_resolution_note(attested)
+    # The record left the open population: suppression state must not
+    # contradict the resolution (convoy M4).
+    previous["suppressed"] = False
+    previous["suppressed_at"] = None
+    previous["suppression_pattern"] = None
 
 
 def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[str, ...]) -> int:
@@ -372,6 +414,9 @@ def _attest_stranded_scan_exclusions(existing: dict, attested_excludes: tuple[st
             continue
         previous["resolution_kind"] = "excluded"
         previous["note"] = _exclusion_resolution_note(True)
+        previous["suppressed"] = False
+        previous["suppressed_at"] = None
+        previous["suppression_pattern"] = None
         promoted += 1
     return promoted
 
@@ -451,7 +496,13 @@ def verify_disappeared(
         ):
             continue
 
-        if lang and previous.get("lang") and previous["lang"] != lang:
+        # Lang scoping is total (convoy M5): a record naming another
+        # language — or no language at all — is not this scan's to
+        # disappearance-process. ``DetectorMeta`` carries no lang, so no
+        # owning language can be derived for a lang-less record; assigning
+        # one from the detector would be a guess dressed as evidence.
+        # Lang-less records are processed only by lang-less merges.
+        if lang and previous.get("lang") != lang:
             skipped_other_lang += 1
             continue
 
@@ -521,7 +572,22 @@ def verify_disappeared(
                 resolved += 1
                 continue
 
-        if detector_key in suspect_detectors:
+        # The suspect wall is detector-granular but exemptions are
+        # record-granular (convoy M9): a mixed-origin detector (``concerns``)
+        # is seeded suspect by its import-origin records, yet its
+        # scan-origin records carry their own confirmation. Lift the wall
+        # per record when the record is not import-only and a confirmed
+        # detector ran this scan; import-only records stay behind the wall.
+        # Never on an import merge: the import door publishes ``concerns``
+        # potentials, but an import must not absence-resolve anything —
+        # that is the scan door's evidence to give (deletion-probe
+        # precedent above).
+        if detector_key in suspect_detectors and not (
+            not import_merge
+            and not is_import_only_work_item(previous)
+            and confirmed_detectors is not None
+            and detector_key in confirmed_detectors
+        ):
             continue
 
         if previous_status != Status.OPEN and (
@@ -532,8 +598,12 @@ def verify_disappeared(
 
         if scan_path and scan_path != ".":
             prefix = scan_path.rstrip("/") + "/"
+            # ``file == "."`` reads in-scope here exactly as scoring's
+            # ``issue_in_scan_scope`` reads it (convoy M5): one predicate,
+            # two consumers, no divergence.
             if (
-                not previous_file.startswith(prefix)
+                previous_file != "."
+                and not previous_file.startswith(prefix)
                 and previous_file != scan_path
             ):
                 if previous_status != Status.OPEN:
@@ -554,7 +624,14 @@ def verify_disappeared(
         # collect ``_mark_scan_verified`` evidence from a scan that skipped it.
         if excluded is None:
             excluded = exclusions.matches(previous_file)
+        # The import-only OPEN exemption carried from the early guard
+        # (convoy M4): a scan-time exclusion must not auto-resolve
+        # user-held review work, even under --force-resolve — and the
+        # record stays held open here rather than falling through to
+        # absence inference below.
         if excluded:
+            if previous_status == Status.OPEN and is_import_only_work_item(previous):
+                continue
             if previous_status == Status.OPEN:
                 attested = attested_exclusions.matches(previous_file)
                 _stamp_excluded_resolution(previous, attested=attested, now=now)
@@ -570,6 +647,9 @@ def verify_disappeared(
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = "zone_policy"
                 previous["note"] = f"Auto-resolved: zone policy now skips {detector} for this file"
+                previous["suppressed"] = False
+                previous["suppressed_at"] = None
+                previous["suppression_pattern"] = None
                 resolved_detectors.add(detector or "unknown")
                 resolved += 1
                 continue
@@ -578,6 +658,9 @@ def verify_disappeared(
                 previous["resolved_at"] = now
                 previous["resolution_kind"] = _SCAN_ABSENT_KIND
                 previous["note"] = "Auto-resolved: absent from latest detector output"
+                previous["suppressed"] = False
+                previous["suppressed_at"] = None
+                previous["suppression_pattern"] = None
                 resolved_detectors.add(detector)
                 resolved += 1
                 continue
