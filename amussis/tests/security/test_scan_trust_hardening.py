@@ -59,7 +59,7 @@ def test_preflight_warns_on_build_rs_and_proc_macro_and_cargo_config(
     text = combined + out
     assert "build.rs" in text
     assert "proc-macro" in text
-    assert ".cargo/config.toml" in text
+    assert ".cargo/config.toml" in text.replace("\\", "/")
 
 
 def test_preflight_silent_without_rust_build_surface(tmp_path: Path, capsys) -> None:

@@ -41,8 +41,26 @@ _RUFF_AVAILABLE = (
 )
 needs_ruff = pytest.mark.skipif(not _RUFF_AVAILABLE, reason="ruff not installed")
 
-_JSCPD_AVAILABLE = shutil.which("jscpd") is not None or shutil.which("npx") is not None
-needs_jscpd = pytest.mark.skipif(not _JSCPD_AVAILABLE, reason="jscpd/npx not installed")
+# Gate on what the adapter can actually resolve outside the scan root
+# (SEC-S3), not on bare PATH presence: an npx shim on PATH wins the old
+# check but refuses to run from this module's import context on Windows,
+# and a repo-root npx is refused by design. Resolution is the contract
+# the real-run tests exercise; when it fails the adapter returns None
+# and the reduced-coverage contract applies instead.
+try:
+    from amussis.base.exec_resolution import resolve_tool_path as _resolve_tool
+
+    _JSCPD_AVAILABLE = (
+        _resolve_tool("jscpd", ".") is not None
+        or _resolve_tool("npx", ".") is not None
+    )
+except Exception:  # pragma: no cover - resolution must never break collection
+    _JSCPD_AVAILABLE = False
+needs_jscpd = pytest.mark.skipif(
+    not _JSCPD_AVAILABLE,
+    reason="jscpd/npx not resolvable outside the scan root; "
+    "adapter reduced-coverage contract applies",
+)
 
 _JS_BLOCK = """function computeTotal(items) {
   let total = 0;

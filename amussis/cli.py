@@ -508,6 +508,9 @@ def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object
     return None
 
 
+_DEVNULL_SINK = None
+
+
 def _silence_stream_after_broken_pipe(stream) -> None:
     """Redirect *stream*'s fd to devnull so shutdown flush stays quiet.
 
@@ -515,12 +518,32 @@ def _silence_stream_after_broken_pipe(stream) -> None:
     otherwise flush at interpreter shutdown and raise a second, noisy
     ``BrokenPipeError``/``OSError`` (``Exception ignored`` … exit 120).
     Pointing the fd at devnull makes that final flush a no-op success.
+
+    A stream object with no real fd (replaced/third-party) cannot be
+    redirected that way, and the interpreter still flushes the object
+    itself at shutdown — so such a stream is swapped for a devnull file
+    object instead. ``stream`` is the caller's ``sys`` attribute, so the
+    swap is by identity. The swap only happens on the dead-channel path
+    where the caller already decided the stream is unusable; the
+    replacement is anchored process-wide so it is never collected or
+    closed under the interpreter during shutdown.
     """
+    global _DEVNULL_SINK
     try:
         devnull_fd = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull_fd, stream.fileno())
+        return
     except (OSError, ValueError, AttributeError):
         pass
+    try:
+        replacement = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    _DEVNULL_SINK = replacement
+    if stream is sys.stdout:
+        sys.stdout = replacement
+    elif stream is sys.stderr:
+        sys.stderr = replacement
 
 
 def _silence_stdout_after_broken_pipe() -> None:

@@ -274,6 +274,22 @@ def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | N
 
 def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
     """Best-effort termination for jscpd and descendants on timeout."""
+    if os.name == "nt":
+        # No POSIX process groups: taskkill /T walks the tree by pid.
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        return
     try:
         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         return
@@ -311,13 +327,22 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
 def _run_jscpd_command(
     cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
+    # ``start_new_session`` is POSIX ``setsid``; on Windows CPython raises
+    # ``ValueError`` for it, which the caller's arms would misread as a
+    # tool failure. The Windows equivalent is a new process group so the
+    # timeout path can still terminate the tree.
+    popen_kwargs: dict = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
     proc = subprocess.Popen(  # nosec B603
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        start_new_session=True,
         env=env,
+        **popen_kwargs,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout)

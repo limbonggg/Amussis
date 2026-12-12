@@ -29,6 +29,12 @@ from amussis.base.exception_sets import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+#: Real dead-channel device probes need POSIX; injection covers Windows.
+needs_dev_full = pytest.mark.skipif(
+    sys.platform.startswith("win") or not Path("/dev/full").exists(),
+    reason="/dev/full is POSIX-only; portable injection covers Windows",
+)
+
 _NOTE = "Reviewed the synthetic finding against its fixture evidence"
 _ATTEST = "I have actually reviewed this finding and I am not gaming the score."
 
@@ -243,26 +249,50 @@ class TestC1BrokenPipe:
     def test_funnel_broken_pipe_exits_1_no_traceback(
         self, tmp_path: Path
     ):
-        """``status --json >/dev/full`` must be rc 1, stderr one line only.
+        """Dead stdout must be rc 1 with one stderr line, never a traceback.
 
-        ``/dev/null`` absorbs writes silently, so the dead-channel probe
-        must target ``/dev/full`` (ENOSPC, as the lens report used).
+        Portable form: the child replaces ``sys.stdout`` with an object
+        whose writes fail before dispatch, so the funnel's OSError arm is
+        exercised on every platform. The POSIX mirror below keeps the
+        real-device integration evidence where ``/dev/full`` exists.
         """
         root = _scanned_project(tmp_path)
-        with open("/dev/full", "wb") as full:
-            result = subprocess.run(
-                [sys.executable, "-B", "-m", "amussis", "status", "--json"],
-                cwd=root, env=_cli_env(root, tmp_path), text=True,
-                encoding="utf-8", stdout=full, stderr=subprocess.PIPE,
-                timeout=120, check=False,
-            )
-        assert result.returncode == 1
+        code = (
+            "import runpy, sys\n"
+            "class _Dead:\n"
+            "    encoding = 'utf-8'\n"
+            "    errors = 'strict'\n"
+            "    def write(self, text):\n"
+            "        raise BrokenPipeError(32, 'Broken pipe')\n"
+            "    def flush(self):\n"
+            "        raise BrokenPipeError(32, 'Broken pipe')\n"
+            "    def writable(self):\n"
+            "        return True\n"
+            "    def isatty(self):\n"
+            "        return False\n"
+            "    def fileno(self):\n"
+            "        raise OSError('no fd')\n"
+            "sys.argv = ['amussis', 'status', '--json']\n"
+            "sys.stdout = _Dead()\n"
+            "try:\n"
+            "    runpy.run_module('amussis', run_name='__main__')\n"
+            "except SystemExit as exc:\n"
+            "    sys.exit(exc.code)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            cwd=root, env=_cli_env(root, tmp_path), text=True,
+            encoding="utf-8", stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, timeout=120, check=False,
+        )
+        assert result.returncode == 1, result.stderr
         assert "Traceback" not in result.stderr
         lines = [line for line in result.stderr.splitlines() if line.strip()]
         assert len(lines) == 1
 
 
 class TestC1Enospc:
+    @needs_dev_full
     def test_status_json_to_dev_full(self, tmp_path: Path):
         root = _scanned_project(tmp_path)
         with open("/dev/full", "wb") as full:
@@ -717,22 +747,43 @@ class TestResolveJsonDocument:
     ):
         """C12 on the new surface: dead stderr must not fail a success.
 
-        The prose replay is a courtesy; exit 0 + exactly one document is
-        the contract when stderr is /dev/full.
+        Portable form: the child replaces ``sys.stderr`` with an object
+        whose writes and flush fail, and leaves a partial line buffered,
+        before dispatch — the exact conditions under which a dead channel
+        used to convert exit 0 into interpreter-shutdown rc 120. The
+        POSIX mirror at ``TestC1Enospc`` keeps the real-device evidence.
         """
         root, issue_id = _plan_project(tmp_path)
-        with open("/dev/full", "wb") as full:
-            result = subprocess.run(
-                [
-                    sys.executable, "-B", "-m", "amussis",
-                    "plan", "resolve", issue_id,
-                    "--note", _NOTE, "--attest", _ATTEST, "--json",
-                ],
-                cwd=root, env=_cli_env(root, tmp_path), text=True,
-                encoding="utf-8", stdout=subprocess.PIPE, stderr=full,
-                timeout=120, check=False,
-            )
-        assert result.returncode == 0
+        code = (
+            "import runpy, sys\n"
+            "class _Dead:\n"
+            "    encoding = 'utf-8'\n"
+            "    errors = 'strict'\n"
+            "    def write(self, text):\n"
+            "        raise BrokenPipeError(32, 'Broken pipe')\n"
+            "    def flush(self):\n"
+            "        raise BrokenPipeError(32, 'Broken pipe')\n"
+            "    def writable(self):\n"
+            "        return True\n"
+            "    def isatty(self):\n"
+            "        return False\n"
+            "    def fileno(self):\n"
+            "        raise OSError('no fd')\n"
+            "sys.argv = ['amussis', 'plan', 'resolve', sys.argv[1], "
+            "'--note', sys.argv[2], '--attest', sys.argv[3], '--json']\n"
+            "sys.stderr = _Dead()\n"
+            "try:\n"
+            "    runpy.run_module('amussis', run_name='__main__')\n"
+            "except SystemExit as exc:\n"
+            "    sys.exit(exc.code)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code, issue_id, _NOTE, _ATTEST],
+            cwd=root, env=_cli_env(root, tmp_path), text=True,
+            encoding="utf-8", stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=120, check=False,
+        )
+        assert result.returncode == 0, result.stdout
         payload = json.loads(result.stdout)
         assert payload["resolved"] == [issue_id]
 

@@ -588,15 +588,34 @@ def _spawned_child_is_unsafe(
         exe_text = os.fsdecode(executable) if executable is not None else ""
     except (TypeError, ValueError):
         exe_text = ""
-    exe_base = Path(exe_text.replace("\\", "/")).name.lower() if exe_text else ""
     argv_text = ""
     if argv is not None:
         try:
-            argv_text = " ".join(
-                os.fsdecode(a) if not isinstance(a, str) else a for a in argv
-            )
+            if isinstance(argv, (str, bytes, bytearray, os.PathLike)):
+                # Windows ``subprocess.Popen`` audits the ``list2cmdline``
+                # *string* (CPython converts list args before the audit
+                # call), while POSIX audits the list. Iterating a string
+                # would join its characters and hide ``-c``/``-m amussis``
+                # from the scope test below, leaving the guard inert.
+                argv_text = os.fsdecode(argv)
+            else:
+                argv_text = " ".join(
+                    os.fsdecode(a) if not isinstance(a, str) else a for a in argv
+                )
         except (TypeError, ValueError):
             argv_text = ""
+    if not exe_text and argv_text:
+        # Windows passes ``executable=None`` for list-form spawns (only
+        # POSIX fills it from ``args[0]``); the program name then lives
+        # only in the command-line string. Derive it from the first
+        # token, which ``list2cmdline`` quotes when it carries spaces.
+        first_token = argv_text.lstrip()
+        if first_token.startswith('"'):
+            closing = first_token.find('"', 1)
+            exe_text = first_token[1:closing] if closing > 0 else first_token[1:]
+        else:
+            exe_text = first_token.split(None, 1)[0] if first_token else ""
+    exe_base = Path(exe_text.replace("\\", "/")).name.lower() if exe_text else ""
     is_python = exe_base.startswith("python") or "python" in exe_base
     argv_parts = argv_text.split()
     launches_amussis = "-m amussis" in argv_text or "amussis" in argv_parts[:3]
