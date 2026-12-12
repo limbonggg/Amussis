@@ -1,5 +1,7 @@
 """Bloated prop interface detection (>14 props = prop drilling signal)."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import logging

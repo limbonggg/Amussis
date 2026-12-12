@@ -6,6 +6,8 @@ Catches:
 - Template-literal tags: console.log(`${TAG_VAR} ...`) where TAG_VAR = '[Tag]'
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import logging

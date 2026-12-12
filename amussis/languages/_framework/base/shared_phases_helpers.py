@@ -17,7 +17,6 @@ from amussis.engine.contracts.zones import Zone, classify_file, should_skip_issu
 from amussis.languages._framework.base.types import (
     DetectorCoverageRecord,
     DetectorCoverageStatus,
-    DetectorEntry,
     DetectorPhase,
     LangRuntimeContract,
 )

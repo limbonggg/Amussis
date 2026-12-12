@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_engine import supported_fixers

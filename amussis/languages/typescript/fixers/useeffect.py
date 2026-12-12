@@ -1,5 +1,7 @@
 """Dead useEffect fixer: deletes useEffect calls with empty/comment-only bodies."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any
 

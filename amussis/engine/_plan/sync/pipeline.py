@@ -32,10 +32,10 @@ from amussis.engine._plan.policy.stale import (
 from amussis.engine._plan.operations.promoted_ids import has_promoted_execution_candidate
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
 from amussis.engine._plan.lifecycle.mode import (
-    _set_lifecycle_phase,
     has_live_triaged_execution_board,
     user_facing_mode,
 )
+from amussis.engine._plan.lifecycle.refresh_markers import _set_lifecycle_phase
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions

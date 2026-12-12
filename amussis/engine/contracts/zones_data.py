@@ -1,5 +1,7 @@
 """Detector policy sets used by zone classification."""
 
+from __future__ import annotations
+
 SKIP_ALL_DETECTORS = frozenset(
     {
         "unused",

@@ -11,7 +11,7 @@ Stdlib only. No runtime imports.
 
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 CoverageStatus = Literal["full", "reduced"]
 

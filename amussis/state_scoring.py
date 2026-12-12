@@ -9,6 +9,8 @@ so callers never reach into ``amussis.engine._scoring`` or
 patching its getters is the one monkeypatch seam every importer shares.
 """
 
+from __future__ import annotations
+
 from amussis.engine._scoring.detection import merge_potentials
 from amussis.engine._scoring.policy.core import (
     DIMENSIONS,

@@ -11,7 +11,7 @@ module directly.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -19,7 +19,6 @@ from typing import Any, cast
 from amussis.engine.contracts.issues import utc_now
 from amussis.base.coercions import (
     coerce_count,
-    coerce_mapping,
     coerce_number,
     coerce_percent,
     rename_key,

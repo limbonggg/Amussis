@@ -11,7 +11,7 @@ from amussis.languages.rust._source_cache import (
     read_rust_text,
     stripped_of,
 )
-from amussis.languages.rust.support import describe_rust_file, find_rust_files, strip_rust_comments
+from amussis.languages.rust.support import describe_rust_file, find_rust_files
 
 from ._shared import (
     _entry,

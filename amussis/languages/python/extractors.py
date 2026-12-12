@@ -1,5 +1,7 @@
 """Python extraction: function bodies, class structure, param patterns."""
 
+from __future__ import annotations
+
 import ast
 import hashlib
 import logging

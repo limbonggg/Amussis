@@ -13,7 +13,7 @@ pure-shape leaf.
 
 from __future__ import annotations
 
-from typing import Any, NotRequired, Required, TypedDict
+from typing import Any, Required, TypedDict
 
 PLAN_VERSION = 8
 

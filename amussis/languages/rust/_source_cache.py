@@ -24,7 +24,6 @@ from collections import OrderedDict
 from pathlib import Path
 import os
 
-from amussis.base.discovery.file_paths import resolve_path
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.discovery.source import is_file_cache_enabled, read_file_text
 from amussis.languages.rust.support_manifest import read_text_or_none as _direct_read

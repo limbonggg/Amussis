@@ -8,6 +8,8 @@ in ``__all__``; ``work_items_of`` and ``recompute_stats`` stay importable only
 for the engine's single ``_plan`` state adapter.
 """
 
+from __future__ import annotations
+
 from amussis.engine.contracts.issues import make_issue
 from amussis.engine._state.filtering import (
     is_ignored,

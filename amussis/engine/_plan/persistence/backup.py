@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from amussis.base.discovery.backup_rotation import (
     atomic_backup,

@@ -9,7 +9,7 @@ there is no filtering. See :func:`_git_ignored_relpaths`.
 
 Scope boundary: this filtering covers amussis's own enumeration -- the
 ``os.walk`` in :func:`_find_source_files_cached` behind ``find_source_files``
-/ ``find_py_files`` / ``find_ts_files`` and the language finders that
+/ ``find_py_files`` / ``find_ts_and_tsx_files`` and the language finders that
 delegate to them, plus external tools handed that discovered file list
 (e.g. bandit's discovered-targets mode) -- and tools that re-enumerate
 the tree themselves but are handed the computed set:

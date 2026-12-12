@@ -13,7 +13,6 @@ __all__ = [
 ]
 
 from amussis.base.coercions import coerce_number
-from amussis.engine.contracts.state_types import StateModel
 
 _SUPPRESSION_FIELDS = frozenset({"ignored", "raw_issues", "suppressed_pct", "ignore_patterns"})
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.operations.cluster.semantics import cluster_is_active
@@ -20,13 +18,6 @@ from amussis.engine._plan.lifecycle.phase import derive_display_phase as _derive
 from amussis.engine._plan.lifecycle.phase import user_facing_mode
 from amussis.engine._plan.lifecycle.signals import LifecycleSignals
 from amussis.engine._plan.lifecycle.refresh_markers import (
-    _LEGACY_PHASE_TO_MODE,
-    _LIFECYCLE_PHASE_KEY,
-    _VALID_PHASES,
-    _raw_refresh_state,
-    _refresh_state,
-    _set_lifecycle_phase,
-    _touches_objective_issue,
     current_lifecycle_phase,
     invalidate_postflight_scan,
     mark_postflight_scan_completed,
