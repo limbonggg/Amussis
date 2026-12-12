@@ -1,0 +1,169 @@
+"""Auth-enforcement scope helpers for TypeScript edge handlers."""
+
+from __future__ import annotations
+
+import re
+
+from amussis.languages._framework.base.signal_patterns import AUTH_LOOKUP_TOKEN_RE
+from amussis.languages.typescript.detectors.security.patterns import _AUTH_CHECK_RE
+
+_AUTH_DENIAL_RE = re.compile(
+    r"\b(?:401|403|unauthori[sz]ed|forbidden)\b"
+    r"|NextResponse\.redirect\b|\bredirect\s*\("
+    r"|\bthrow\b"
+    r"|new\s+Response\s*\([^)]*status\s*:\s*(?:401|403)",
+    re.IGNORECASE,
+)
+_NEGATED_AUTH_BRANCH_RE = re.compile(
+    r"\bif\s*\(\s*!\s*([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?\s*\)",
+    re.IGNORECASE,
+)
+_NULL_AUTH_BRANCH_RE = re.compile(
+    r"\b(?:if\s*\(\s*)?([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*)?\s*={2,3}\s*(?:null|undefined)\b",
+    re.IGNORECASE,
+)
+_AUTH_BINDING_RE = re.compile(
+    r"\b(?:const|let|var)\s+(?:\{([^}]*)\}|([A-Za-z_]\w*))\s*=\s*await\b"
+    r"|\b([A-Za-z_]\w*)\s*=\s*await\b"
+)
+# Method/getter/setter shorthand: a name (optionally preceded by modifiers)
+# directly followed by a parameter list and a block body. Requiring the
+# preceding `{`/`;`/`}`/newline keeps ordinary calls (`helper() {`) out.
+_METHOD_BODY_RE = re.compile(
+    r"(?:^|[;{}\n])\s*(?:(?:public|private|protected|static|async|get|set)\s+)*"
+    r"(?:\"[^\"]+\"|[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^)]*\)\s*\{"
+)
+
+
+def _matching_brace(source: str, opening: int) -> int | None:
+    """Return the matching close brace for opening, if one is present."""
+    depth = 0
+    for i in range(opening, len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _auth_lookup_bindings(content: str) -> list[str]:
+    """Return identifiers bound by the nearest assignment awaiting a lookup.
+
+    For each lookup token, the binding must be the closest ``= await``
+    before it with no statement boundary between the binding and the token,
+    so an earlier awaited value cannot vouch for the lookup's branch.
+    """
+    bindings: list[str] = []
+    for match in AUTH_LOOKUP_TOKEN_RE.finditer(content):
+        start = match.start()
+        nearest: "re.Match[str] | None" = None
+        for binding in _AUTH_BINDING_RE.finditer(content, max(0, start - 240), start):
+            if binding.end() <= start:
+                nearest = binding
+        if nearest is None:
+            continue
+        if re.search(r"[;{}]", content[nearest.end() : start]):
+            continue
+        destructured, plain, bare = nearest.group(1), nearest.group(2), nearest.group(3)
+        if destructured is not None:
+            for part in destructured.split(","):
+                alias = part.rpartition(":")[2].strip().strip("?").split("=")[0].strip()
+                if re.fullmatch(r"[A-Za-z_]\w*", alias):
+                    bindings.append(alias)
+        else:
+            bindings.append(plain or bare)
+    return bindings
+
+
+def _branch_window(content: str, start: int) -> str:
+    """Return the consequent text guarded by a branch ending at ``start``."""
+    pos = start
+    while pos < len(content) and content[pos].isspace():
+        pos += 1
+    if pos < len(content) and content[pos] == "{":
+        close = _matching_brace(content, pos)
+        return content[pos : close + 1] if close is not None else content[pos:]
+    end = len(content)
+    for delimiter in (";", "\n"):
+        found = content.find(delimiter, pos)
+        if found != -1:
+            end = min(end, found + 1)
+    return content[pos:end]
+
+
+def _has_auth_enforcement(content: str) -> bool:
+    """Return True when handler code actually enforces auth, not just looks it up."""
+    if _AUTH_CHECK_RE.search(content):
+        return True
+    if not AUTH_LOOKUP_TOKEN_RE.search(content) or not _AUTH_DENIAL_RE.search(content):
+        return False
+    bindings = set(_auth_lookup_bindings(content))
+    for pattern in (_NEGATED_AUTH_BRANCH_RE, _NULL_AUTH_BRANCH_RE):
+        for match in pattern.finditer(content):
+            if match.group(1) not in bindings:
+                continue
+            if _AUTH_DENIAL_RE.search(_branch_window(content, match.end())):
+                return True
+    return False
+
+
+def _blank_nested_function_bodies(source: str) -> str:
+    """Blank nested function/arrow/method bodies; outer scope survives.
+
+    Auth evidence inside a nested helper must not vouch for the outer handler.
+    Offsets are preserved (newlines kept), matching the masking convention.
+    """
+    masked = list(source)
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"\bfunction\b", source):
+        body_open = source.find("{", match.end())
+        if body_open == -1:
+            continue
+        body_close = _matching_brace(source, body_open)
+        if body_close is not None:
+            spans.append((body_open, body_close + 1))
+    for match in re.finditer(r"=>", source):
+        pos = match.end()
+        while pos < len(source) and source[pos].isspace():
+            pos += 1
+        if pos >= len(source):
+            continue
+        if source[pos] == "{":
+            body_close = _matching_brace(source, pos)
+            if body_close is not None:
+                spans.append((pos, body_close + 1))
+        else:
+            end = pos
+            depth = 0
+            while end < len(source):
+                char = source[end]
+                if char in "([{":
+                    depth += 1
+                elif char in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif char in ";," and depth == 0:
+                    break
+                end += 1
+            if end > pos:
+                spans.append((pos, end))
+    for match in _METHOD_BODY_RE.finditer(source):
+        body_open = match.end() - 1
+        body_close = _matching_brace(source, body_open)
+        if body_close is not None:
+            spans.append((body_open, body_close + 1))
+    for start, end in spans:
+        for index in range(start, min(end, len(masked))):
+            if masked[index] != "\n":
+                masked[index] = " "
+    return "".join(masked)
+
+
+__all__ = [
+    "_blank_nested_function_bodies",
+    "_has_auth_enforcement",
+    "_matching_brace",
+]

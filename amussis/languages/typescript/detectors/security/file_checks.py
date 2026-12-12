@@ -5,29 +5,21 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from amussis.languages._framework.base.signal_patterns import AUTH_LOOKUP_TOKEN_RE
+from amussis.languages.typescript.detectors.security.auth_scope import (
+    _blank_nested_function_bodies,
+    _has_auth_enforcement,
+    _matching_brace,
+)
 from amussis.languages.typescript.detectors.security.entries import (
     _make_security_entry,
 )
 from amussis.languages.typescript.detectors.security.patterns import (
-    _AUTH_CHECK_RE,
     _CREATE_VIEW_RE,
     _EDGE_ENTRYPOINT_RE,
     _JSON_DEEP_CLONE_RE,
     _JSON_PARSE_RE,
     _SECURITY_INVOKER_RE,
     _SERVE_ASYNC_RE,
-)
-
-_AUTH_DENIAL_RE = re.compile(
-    r"\b(?:401|403|unauthori[sz]ed|forbidden)\b"
-    r"|NextResponse\.redirect\b|\bredirect\s*\("
-    r"|new\s+Response\s*\([^)]*status\s*:\s*(?:401|403)",
-    re.IGNORECASE,
-)
-_NEGATED_AUTH_BRANCH_RE = re.compile(
-    r"\bif\s*\(\s*!\s*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\s*\)",
-    re.IGNORECASE,
 )
 
 
@@ -46,14 +38,22 @@ def _file_level_security_issues(
         return file_issues
 
     if _looks_like_edge_handler(normalized_path, content):
-        if not _handler_has_auth_check(content):
+        checked, unchecked = _classify_handler_bodies(content)
+        if unchecked or not checked:
+            summary = "Edge function serves requests without authentication check"
+            if unchecked:
+                offsets = ", ".join(str(offset) for offset in unchecked)
+                summary += (
+                    f" ({len(unchecked)} of {len(checked) + len(unchecked)}"
+                    f" handlers unchecked; unchecked handler offset(s): {offsets})"
+                )
             file_issues.append(
                 _make_security_entry(
                     filepath,
                     1,
                     content.splitlines()[0] if lines else "",
                     check_id="edge_function_missing_auth",
-                    summary="Edge function serves requests without authentication check",
+                    summary=summary,
                     severity="high",
                     confidence="medium",
                     remediation="Add authentication check (e.g., requireAuth, getServerSession, authenticateRequest, auth.getUser, verifyToken)",
@@ -67,52 +67,59 @@ def _file_level_security_issues(
 def _looks_like_edge_handler(normalized_path: str, content: str) -> bool:
     """Detect edge-function style handlers without relying on index.ts naming."""
     in_edge_tree = "/functions/" in normalized_path.replace("\\", "/")
+    masked = _mask_typescript_non_code(content)
     has_edge_entrypoint = bool(
-        _SERVE_ASYNC_RE.search(content) or _EDGE_ENTRYPOINT_RE.search(content)
+        _SERVE_ASYNC_RE.search(masked) or _EDGE_ENTRYPOINT_RE.search(masked)
     )
     return in_edge_tree and has_edge_entrypoint
 
 
+def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
+    """Return (entrypoint offset, masked body) for every handler."""
+    masked = _mask_typescript_non_code(content)
+    matches = list(_SERVE_ASYNC_RE.finditer(masked))
+    matches += _EDGE_ENTRYPOINT_RE.finditer(masked)
+    bodies: list[tuple[int, str]] = []
+    for match in sorted(matches, key=lambda item: item.start()):
+        brace_pos = masked.find("{", match.end())
+        if brace_pos == -1:
+            continue
+        close = _matching_brace(masked, brace_pos)
+        if close is not None:
+            bodies.append((match.start(), masked[brace_pos : close + 1]))
+    return bodies
+
+
 def _extract_handler_body(content: str) -> str | None:
     """Extract body of first serve() or exported handler function."""
-    match = _SERVE_ASYNC_RE.search(content) or _EDGE_ENTRYPOINT_RE.search(content)
-    if not match:
-        return None
-
-    start = match.end()
-    brace_pos = content.find("{", start)
-    if brace_pos == -1:
-        return None
-
-    depth = 0
-    for i in range(brace_pos, len(content)):
-        ch = content[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return content[brace_pos : i + 1]
-    return None
+    bodies = _extract_handler_bodies(content)
+    return bodies[0][1] if bodies else None
 
 
 def _handler_has_auth_check(content: str) -> bool:
     """Check if auth patterns exist inside handler body, not just file-level."""
-    handler_body = _extract_handler_body(content)
-    if handler_body is None:
-        return _has_auth_enforcement(content)
-    return _has_auth_enforcement(handler_body)
+    checked, unchecked = _classify_handler_bodies(content)
+    return bool(checked) and not unchecked
 
 
-def _has_auth_enforcement(content: str) -> bool:
-    """Return True when handler code actually enforces auth, not just looks it up."""
-    if _AUTH_CHECK_RE.search(content):
-        return True
-    return bool(
-        AUTH_LOOKUP_TOKEN_RE.search(content)
-        and _NEGATED_AUTH_BRANCH_RE.search(content)
-        and _AUTH_DENIAL_RE.search(content)
-    )
+def _classify_handler_bodies(content: str) -> tuple[list[int], list[int]]:
+    """Split handler entrypoint offsets into checked and unchecked."""
+    bodies = _extract_handler_bodies(content)
+    if not bodies:
+        masked = _blank_nested_function_bodies(_mask_typescript_non_code(content))
+        if _has_auth_enforcement(masked):
+            return [0], []
+        return [], [0]
+    checked: list[int] = []
+    unchecked: list[int] = []
+    for offset, body in bodies:
+        own_scope = _blank_nested_function_bodies(body)
+        inner = own_scope[1:-1] if own_scope.startswith("{") else own_scope
+        if _has_auth_enforcement(inner):
+            checked.append(offset)
+        else:
+            unchecked.append(offset)
+    return checked, unchecked
 
 
 def _mask_typescript_non_code(source: str) -> str:
@@ -155,17 +162,6 @@ def _mask_typescript_non_code(source: str) -> str:
     return "".join(masked)
 
 
-def _matching_brace(source: str, opening: int) -> int | None:
-    """Return the matching close brace for opening, if one is present."""
-    depth = 0
-    for i in range(opening, len(source)):
-        if source[i] == "{":
-            depth += 1
-        elif source[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-    return None
 
 
 def _inside_function_body(source: str, start: int, target: int) -> bool:
@@ -251,20 +247,54 @@ def _is_in_try_scope(
     return False
 
 
+_VIEW_NAME_RE = re.compile(
+    r"\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"((?:\"(?:[^\"]|\"\")+\"|[A-Za-z_][\w$]*)"
+    r"(?:\s*\.\s*(?:\"(?:[^\"]|\"\")+\"|[A-Za-z_][\w$]*))*)"
+)
+_ALTER_VIEW_RE = re.compile(r"\bALTER\s+VIEW\b", re.IGNORECASE)
+
 _SQL_COMMENT_RE = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def _strip_sql_comments(text: str) -> str:
-    """Remove SQL comments before looking for a view's own clauses.
-
-    A commented-out future fix ("-- TODO: enable security_invoker = true")
-    satisfied the check and hid the real bypass. Removing comments can only
-    reveal a finding, never suppress one. A "--" inside a string literal is not
-    modelled (this check reads prose-level SQL, not a parsed statement), so it
-    ends the simulated comment early — again the revealing direction only for
-    the clause lookup, since the invoker clause precedes any view body.
-    """
+    """Strip SQL comments so a commented-out clause cannot vouch."""
     return _SQL_COMMENT_RE.sub(" ", text)
+
+
+def _view_name_key(raw: str) -> str:
+    """Normalize a (possibly qualified/quoted) view name for comparison."""
+    parts = [
+        segment.strip().strip('"').lower()
+        for segment in raw.split(".")
+        if segment.strip().strip('"')
+    ]
+    return ":".join(parts)
+
+
+def _view_is_secured(
+    stripped: str,
+    match: "re.Match[str]",
+    next_start: int,
+) -> bool:
+    """Return True when this view's own text or its ALTER carries the clause."""
+    name_match = _VIEW_NAME_RE.match(stripped, match.end())
+    if name_match is None:
+        return False
+    view_key = _view_name_key(name_match.group(1))
+    own_end = stripped.find(";", match.start())
+    create_end = next_start if own_end == -1 else min(own_end + 1, next_start)
+    if _SECURITY_INVOKER_RE.search(stripped[match.start() : create_end]):
+        return True
+    for alter in _ALTER_VIEW_RE.finditer(stripped):
+        alter_name = _VIEW_NAME_RE.match(stripped, alter.end())
+        if alter_name is None or _view_name_key(alter_name.group(1)) != view_key:
+            continue
+        alter_end = stripped.find(";", alter.end())
+        alter_end = len(stripped) if alter_end == -1 else alter_end + 1
+        if _SECURITY_INVOKER_RE.search(stripped[alter.start() : alter_end]):
+            return True
+    return False
 
 
 def _line_occurrences(count: int) -> list[str | None]:
@@ -324,11 +354,12 @@ def _check_rls_bypass(
     entries: list[dict[str, object]],
 ) -> None:
     """Check for CREATE VIEW without security_invoker in SQL files."""
+    stripped = _strip_sql_comments(content)
     unguarded_by_line: dict[int, int] = defaultdict(int)
-    matches = list(_CREATE_VIEW_RE.finditer(content))
+    matches = list(_CREATE_VIEW_RE.finditer(stripped))
     for index, match in enumerate(matches):
-        next_start = matches[index + 1].start() if index + 1 < len(matches) else len(content)
-        if _SECURITY_INVOKER_RE.search(_strip_sql_comments(content[match.start() : next_start])):
+        next_start = matches[index + 1].start() if index + 1 < len(matches) else len(stripped)
+        if _view_is_secured(stripped, match, next_start):
             continue
         unguarded_by_line[content[: match.start()].count("\n") + 1] += 1
     for line_num, count in unguarded_by_line.items():
@@ -345,13 +376,10 @@ def _check_rls_bypass(
                     confidence="medium",
                     remediation=(
                         "Add 'WITH (security_invoker = true)' to the view "
-                        "definition. Coverage note: the check reasons per "
-                        "window (from one CREATE VIEW to the next, last one "
-                        "to end-of-file) and the clause test is name-blind — "
-                        "ANY security_invoker = true in this view's window "
-                        "clears it, including an ALTER VIEW naming a "
-                        "different view. Confirm the clause is on this view's "
-                        "own definition."
+                        "definition, or an ALTER VIEW naming this view with "
+                        "SET (security_invoker = true). The clause is bound "
+                        "to this view's name: a clause on another view does "
+                        "not clear it."
                     ),
                     occurrence=occurrence,
                 )
