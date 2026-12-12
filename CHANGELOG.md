@@ -18,6 +18,31 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Review evidence is now dimension-curated instead of family-identical.
+  Dimensions sharing a collector family previously received the exact same
+  ordered `evidence_files` list (on the measured pytest fixture, six
+  dimensions each received 54 files — 67% of the codebase — byte-identical).
+  Each dimension now reranks its family's pool by signals its own rubric
+  judges (type violations for `type_safety`, pass-through wrappers for
+  `abstraction_fitness`, cycle/deferred-import density for
+  `dependency_health`, and so on) and keeps at most half the pool
+  (at most 25 files);
+  `evidence_files_truncated` counts every pool file the dimension did not
+  receive. The 100-file family cap is unchanged. No scoring change: this
+  only changes which files each reviewer is handed.
+- Cross-dimension duplicate findings are now visible at review import.
+  When two dimensions file near-identical summaries on the same file, both
+  findings carry a `cross_dimension_flags` annotation in their `detail`
+  and the import output prints a warning line. This is warn-only: both
+  findings import and score independently, and duplicate merging remains
+  the explicit `review --merge` decision (which never merges across
+  dimensions).
+- The authorization evidence collector now falls back to auth-pattern
+  files when a corpus has no web routes, service-role usage, or RLS
+  tables. `authorization_consistency` previously received an empty
+  evidence list on route-less corpora even when files carried auth
+  guard/usage signals; pattern-bearing runtime files now enter the list
+  (strongest first), still subject to the same path filters.
 - Engine-internal schema access now goes through typed contracts-layer
   ports (`engine.contracts.state_types`, `state_reads`,
   `coverage_types`, `plan_types`, `plan_annotations`) instead of the

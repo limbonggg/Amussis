@@ -84,6 +84,11 @@ _FINGERPRINT_EXCLUDED_DETAIL_KEYS = {
     "path",
     "related_files",
     "source",
+    # Informational-only import metadata (cross-dimension duplicate
+    # visibility): never part of a finding's identity, so annotating a
+    # finding cannot churn its suppression fingerprint.
+    "cross_dimension_flags",
+    "cross_dimension_duplicate_of",
 }
 
 

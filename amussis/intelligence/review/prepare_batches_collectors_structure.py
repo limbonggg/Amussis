@@ -97,6 +97,34 @@ def _authorization_files(
                     if not isinstance(filepath, str) or not is_auth_runtime_path(filepath):
                         continue
                     auth_files.append({"file": filepath})
+
+    # Auth-pattern fallback: a corpus without web routes (library, CLI, or
+    # service code) yields no route coverage, no service-role hits, and no
+    # RLS tables, yet files can still carry guard/lookup signals. The
+    # ``auth_patterns`` section (guard+usage counts per file) is the only
+    # evidence such a corpus can offer the authorization dimension, so
+    # pattern-bearing files enter here — strongest first, still gated by
+    # ``is_auth_runtime_path``. When the route/service/RLS signals already
+    # produced evidence, pattern files only append (never displace); when
+    # they produced nothing, patterns alone keep the list honest-nonempty.
+    pattern_counts: dict[str, int] = {}
+    for key in ("auth_guard_patterns", "auth_patterns", "auth_usage_patterns"):
+        section = auth_ctx.get(key, {})
+        if not isinstance(section, dict):
+            continue
+        for rpath, count in section.items():
+            if not isinstance(rpath, str):
+                continue
+            value = _to_int(count)
+            if value > pattern_counts.get(rpath, 0):
+                pattern_counts[rpath] = value
+    for rpath, _count in sorted(
+        pattern_counts.items(), key=lambda item: (-item[1], item[0])
+    ):
+        if not is_auth_runtime_path(rpath):
+            continue
+        auth_files.append({"file": rpath})
+
     return _collect_unique_files([auth_files], max_files=max_files)
 
 

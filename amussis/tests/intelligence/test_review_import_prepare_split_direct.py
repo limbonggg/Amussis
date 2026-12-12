@@ -748,6 +748,41 @@ def test_authorization_collector_excludes_guidance_like_runtime_paths() -> None:
     assert files == ["src/routes/admin.py", "src/lib/supabase.ts", "db/schema.sql"]
 
 
+def test_authorization_collector_falls_back_to_auth_patterns_without_routes() -> None:
+    """No route/service/RLS corpus: pattern-bearing files still surface.
+
+    A library or CLI corpus carries guard/lookup signals without web
+    routes; the authorization dimension must not receive an empty list
+    while ``auth_patterns`` names files. Strongest pattern count first.
+    """
+    ctx = SimpleNamespace(
+        authorization={
+            "route_auth_coverage": {},
+            "service_role_usage": [],
+            "rls_coverage": {},
+            "auth_patterns": {"src/check.py": 2, "src/guard.py": 5},
+            "auth_guard_patterns": {"src/guard.py": 4},
+        }
+    )
+
+    files = collectors_structure_mod._authorization_files(ctx, max_files=10)
+
+    assert files == ["src/guard.py", "src/check.py"]
+
+
+def test_authorization_collector_stays_empty_when_no_auth_signal_exists() -> None:
+    """Truly nothing auth-bearing: empty stays honest, never padded."""
+    ctx = SimpleNamespace(
+        authorization={
+            "route_auth_coverage": {},
+            "service_role_usage": [],
+            "rls_coverage": {},
+        }
+    )
+
+    assert collectors_structure_mod._authorization_files(ctx, max_files=10) == []
+
+
 def test_prepare_batches_core_path_normalization_rules() -> None:
     assert prepare_batches_core_mod._normalize_file_path(" src/app.py ") == "src/app.py"
     assert prepare_batches_core_mod._normalize_file_path('"README",') == "README"
