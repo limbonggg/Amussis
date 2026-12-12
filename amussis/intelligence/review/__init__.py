@@ -4,15 +4,18 @@ Amussis prepares structured review data (context + file batches + prompts)
 for an AI agent to evaluate. The agent returns structured issues that are
 imported back into state like any other detector.
 
-Ownership boundary:
-- ``app.commands.review`` keeps command orchestration, CLI policy, and
-  terminal rendering, as thin shells around the policy cores that live here.
-- ``intelligence.review`` owns the review-policy slice, imported by module
-  path (no root-facade imports, no command orchestration): importing
-  ``importing.parse`` / ``importing.policy``, ``packet.policy`` and the
-  ``packet.build`` core, ``runtime.paths``,
-  ``dimensions.parse``, ``coordinator``, ``blind_packet``,
-  ``assessment_integrity``, ``state_payloads``, and ``merge_decision``.
+This package is the sanctioned import surface for the review-policy
+slice: ``app.commands.review`` keeps command orchestration, CLI policy,
+and terminal rendering as thin shells around the policy cores here, and
+callers reach those cores through this package — either by importing a
+submodule by path (``intelligence.review.importing.policy``,
+``intelligence.review.packet.build``, ``intelligence.review.dimensions.parse``,
+and the rest of the policy modules) or through the lazy facade below,
+which re-exports the shared review types and builders (dimensions,
+personas, packet preparation, selection hashing, and the sibling
+``intelligence.integrity`` subjective-review helpers). The facade
+performs no orchestration and no command policy; it only names the
+public surface.
 
 No LLM calls happen here — this package is pure Python domain logic.
 

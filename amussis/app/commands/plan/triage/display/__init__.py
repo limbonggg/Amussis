@@ -18,7 +18,6 @@ from .primitives import print_stage_progress
 from .progress import _print_progress
 
 __all__ = [
-    "_print_progress",
     "cmd_triage_dashboard",
     "print_action_guidance",
     "print_dashboard_header",

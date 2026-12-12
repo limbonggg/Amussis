@@ -17,12 +17,17 @@ from pathlib import Path
 import pytest
 
 from amussis.base.config import CONFIG_SCHEMA, ConfigView, OPERATOR_SCOPE_KEYS, load_config
+from amussis.base.discovery import source as source_mod
 from amussis.base.discovery.source import (
     SourceDiscoveryOptions,
     clear_source_file_cache_for_tests,
     file_cache_scope,
+    find_js_ts_and_tsx_files,
     find_py_files,
     find_source_files,
+    find_sql_files,
+    find_ts_and_tsx_files,
+    find_tsx_files,
     get_respect_gitignore,
     set_respect_gitignore,
 )
@@ -147,6 +152,59 @@ def test_config_key_is_project_scoped_with_opt_out(git_repo: Path) -> None:
         assert find_py_files(git_repo) == ["ignored.py", "kept.py"]
     finally:
         set_respect_gitignore(True)
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "exts"),
+    [
+        (find_ts_and_tsx_files, [".ts", ".tsx"]),
+        (find_tsx_files, [".tsx"]),
+        (find_sql_files, [".sql"]),
+        (find_js_ts_and_tsx_files, [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"]),
+        (find_py_files, [".py"]),
+    ],
+)
+def test_find_wrappers_match_find_source_files(
+    tmp_path: Path, set_project_root: Path, wrapper, exts: list[str]
+) -> None:
+    """Each ``find_*`` wrapper returns exactly what ``find_source_files``
+    returns for its extensions, with and without an explicit runtime."""
+    for name in ("a.ts", "a.tsx", "a.js", "a.jsx", "a.mjs", "a.cjs", "a.sql", "a.py"):
+        _write(tmp_path, name)
+
+    expected = find_source_files(tmp_path, exts)
+    assert wrapper(tmp_path) == expected
+    runtime = RuntimeContext()
+    assert wrapper(tmp_path, runtime=runtime) == find_source_files(
+        tmp_path, exts, runtime=runtime
+    )
+
+
+def test_find_wrappers_forward_runtime_to_find_source_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The collapsed wrappers pass ``runtime=`` through on every call."""
+    seen: list[object] = []
+
+    def fake_find_source_files(path, exts, *, runtime=None):
+        seen.append(runtime)
+        return [f"{path}:{','.join(exts)}"]
+
+    monkeypatch.setattr(source_mod, "find_source_files", fake_find_source_files)
+    runtime = RuntimeContext()
+    for wrapper in (
+        find_ts_and_tsx_files,
+        find_tsx_files,
+        find_sql_files,
+        find_js_ts_and_tsx_files,
+        find_py_files,
+    ):
+        seen.clear()
+        assert wrapper(tmp_path, runtime=runtime)
+        assert seen == [runtime]
+        seen.clear()
+        assert wrapper(tmp_path)
+        assert seen == [None]
 
 
 def test_subdirectory_root_applies_root_and_nested_gitignore(git_repo: Path) -> None:

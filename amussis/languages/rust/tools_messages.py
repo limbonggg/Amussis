@@ -354,7 +354,6 @@ def _parse_cargo_messages(
     allowed_levels: set[str],
     skip_inline_cfg_test_modules: bool = False,
     code_filter: str = "all",
-    backlog_clippy: bool = False,
 ) -> list[dict[str, Any]]:
     """Parse cargo JSON diagnostics partitioned by code namespace (§2).
 
@@ -362,12 +361,9 @@ def _parse_cargo_messages(
     only), ``rustc`` (non-clippy/non-rustdoc, warning+error), ``rustdoc``
     (rustdoc::* only). The three phases are disjoint by construction:
     one compiler error mints exactly one item in exactly one detector.
-    ``backlog_clippy`` routes by run (D-B): the backlog command forces
-    only the pedantic/cargo/restriction groups (`-A clippy::all` first),
-    so every `clippy::*` diagnostic it emits belongs to the zero-weight
-    detector — pedantic lints keep per-lint clustering there while
-    default-warn lints, silenced by `-A clippy::all`, never double-file
-    into both detectors. Scored clippy drops no lint by name.
+    Scored clippy drops no lint by name; the backlog run routes by run
+    (D-B) because its command already limited output to the forced
+    groups — see :func:`parse_clippy_backlog_messages`.
     """
     entries: list[dict[str, Any]] = []
     seen: set[tuple[str, int, int, str, str]] = set()
@@ -566,7 +562,6 @@ def parse_clippy_backlog_messages(output: str, scan_path: Path) -> list[dict[str
         allowed_levels={"warning", "error"},
         skip_inline_cfg_test_modules=True,
         code_filter="clippy",
-        backlog_clippy=True,
     )
 
 
