@@ -180,6 +180,7 @@ class SerializedClusterMember(TypedDict, total=False):
     summary: str | None
     status: str | None
     primary_command: str | None
+    behavioral_hotspot: float
     temporal: ItemTemporal
 
 

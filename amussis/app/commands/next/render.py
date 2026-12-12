@@ -33,6 +33,7 @@ from amussis.engine.work_queue import (
 
 from .render_scoring import render_item_explain as _render_item_explain_impl
 from .render_scoring import render_score_impact as _render_score_impact_impl
+from .render_support import behavioral_hotspot_note as _render_behavioral_hotspot_note
 from .render_support import is_auto_fix_command
 from .render_support import render_cluster_item as _render_cluster_item
 from .render_support import render_compact_item as _render_compact_item
@@ -229,22 +230,6 @@ _KIND_RENDERERS = {
     "workflow_stage": _render_workflow_stage,
     "workflow_action": _render_workflow_action,
 }
-
-
-def _render_behavioral_hotspot_note(item: dict) -> None:
-    """Explain a >1.0 behavioral-hotspot boost on the queue item."""
-    multiplier = item.get("behavioral_hotspot")
-    if not isinstance(multiplier, (int, float)) or isinstance(multiplier, bool):
-        return
-    if multiplier <= 1.0:
-        return
-    print(
-        colorize(
-            f"  Behavioral hotspot: frequently-changed file with several "
-            f"open findings ({multiplier:.2f}x priority)",
-            "dim",
-        )
-    )
 
 
 def _render_item_type(item: dict) -> None:

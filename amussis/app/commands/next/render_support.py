@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 from amussis.base.enums import Status
 
 if TYPE_CHECKING:
@@ -50,6 +51,45 @@ def is_auto_fix_command(command: str | None) -> bool:
     return cmd.startswith("amussis autofix ") and "--dry-run" in cmd
 
 
+def behavioral_hotspot_multiplier(item: Mapping[str, Any]) -> float | None:
+    """Boosted ``behavioral_hotspot`` stamp, or ``None`` when unboosted.
+
+    The queue stamps the key only above 1.0 (see
+    ``engine._work_queue.ranking.enrich_with_impact``); anything else —
+    absent, neutral, bool, or non-numeric — carries no boost to explain.
+    """
+    multiplier = item.get("behavioral_hotspot")
+    if isinstance(multiplier, bool) or not isinstance(multiplier, (int, float)):
+        return None
+    if multiplier <= 1.0:
+        return None
+    return float(multiplier)
+
+
+def behavioral_hotspot_tag(item: Mapping[str, Any]) -> str:
+    """Inline marker for one-line surfaces (grouped view, cluster drills)."""
+    multiplier = behavioral_hotspot_multiplier(item)
+    if multiplier is None:
+        return ""
+    return f" [hotspot {multiplier:.2f}x]"
+
+
+def behavioral_hotspot_note(
+    item: Mapping[str, Any], *, colorize_fn=colorize
+) -> None:
+    """Explain a behavioral-hotspot boost on the full issue-item card."""
+    multiplier = behavioral_hotspot_multiplier(item)
+    if multiplier is None:
+        return
+    print(
+        colorize_fn(
+            f"  Behavioral hotspot: frequently-changed file with several "
+            f"open findings ({multiplier:.2f}x priority)",
+            "dim",
+        )
+    )
+
+
 def effort_tag(item: dict) -> str:
     """Return a short effort/type tag for a queue item."""
     if is_review_defect_work_item(item):
@@ -70,6 +110,7 @@ def render_grouped(items: list[dict], group: str) -> None:
             print(
                 f"    [{confidence}]{tag_str} "
                 f"{safe_display(item.get('summary', ''), limit=0)}"
+                f"{behavioral_hotspot_tag(item)}"
             )
 
 
@@ -98,7 +139,10 @@ def _render_cluster_sample(members: list[dict]) -> None:
     print(colorize("\n  Sample:", "dim"))
     for member in members[:3]:
         summary = member.get("summary") or member.get("id", "")
-        print(f"    - {safe_display(summary, limit=0)}")
+        print(
+            f"    - {safe_display(summary, limit=0)}"
+            f"{behavioral_hotspot_tag(member)}"
+        )
     if len(members) > 3:
         print(colorize(f"    ... and {len(members) - 3} more", "dim"))
 
@@ -416,6 +460,7 @@ def render_compact_item(item: dict, idx: int, total: int) -> None:
     print(
         f"  [{idx + 1}/{total}] [{confidence}]{tag_str} "
         f"{safe_display(item.get('summary', ''), limit=0)}"
+        f"{behavioral_hotspot_tag(item)}"
     )
     print(
         colorize(
@@ -430,6 +475,9 @@ def render_compact_item(item: dict, idx: int, total: int) -> None:
 __all__ = [
     "CLUSTER_TYPE_LABELS",
     "ClusterTypeLabels",
+    "behavioral_hotspot_multiplier",
+    "behavioral_hotspot_note",
+    "behavioral_hotspot_tag",
     "cluster_action_commands",
     "effort_tag",
     "is_auto_fix_command",
