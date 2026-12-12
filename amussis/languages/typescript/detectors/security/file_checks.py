@@ -75,24 +75,66 @@ def _looks_like_edge_handler(normalized_path: str, content: str) -> bool:
     return in_edge_tree and has_edge_entrypoint
 
 
+def _matching_paren(source: str, opening: int) -> int | None:
+    """Return the matching close paren for opening, if one is present."""
+    depth = 0
+    for i in range(opening, len(source)):
+        if source[i] == "(":
+            depth += 1
+        elif source[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
 def _extract_handler_bodies(content: str) -> list[tuple[int, str]]:
     """Return (entrypoint offset, raw body) for every handler.
 
-    Brace positions come from the masked copy (so braces inside literals do
-    not truncate), but the slice itself is raw so downstream scope blanking
-    can still see quoted method names.
+    Brace/paren positions come from the masked copy (so braces inside
+    literals do not truncate), but the slice itself is raw so downstream
+    scope blanking can still see quoted method names. The body starts after
+    the parameter list, so a ``= {}`` default does not masquerade as the
+    body; an expression-body arrow yields its expression text instead.
     """
     masked = _mask_typescript_non_code(content)
     matches = list(_SERVE_ASYNC_RE.finditer(masked))
     matches += _EDGE_ENTRYPOINT_RE.finditer(masked)
     bodies: list[tuple[int, str]] = []
     for match in sorted(matches, key=lambda item: item.start()):
-        brace_pos = masked.find("{", match.end())
-        if brace_pos == -1:
+        paren_pos = masked.find("(", match.end())
+        if paren_pos == -1:
             continue
-        close = _matching_brace(masked, brace_pos)
-        if close is not None:
-            bodies.append((match.start(), content[brace_pos : close + 1]))
+        paren_close = _matching_paren(masked, paren_pos)
+        if paren_close is None:
+            continue
+        pos = paren_close + 1
+        while pos < len(masked) and masked[pos].isspace():
+            pos += 1
+        if masked.startswith("=>", pos):
+            pos += 2
+            while pos < len(masked) and masked[pos].isspace():
+                pos += 1
+        if pos < len(masked) and masked[pos] == "{":
+            close = _matching_brace(masked, pos)
+            if close is not None:
+                bodies.append((match.start(), content[pos : close + 1]))
+            continue
+        end = pos
+        depth = 0
+        while end < len(masked):
+            char = masked[end]
+            if char in "([{":
+                depth += 1
+            elif char in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif char == ";" and depth == 0:
+                break
+            end += 1
+        if end > pos:
+            bodies.append((match.start(), content[pos:end]))
     return bodies
 
 
@@ -226,8 +268,19 @@ _SQL_COMMENT_RE = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def _strip_sql_comments(text: str) -> str:
-    """Strip SQL comments so a commented-out clause cannot vouch."""
-    return _SQL_COMMENT_RE.sub(" ", text)
+    """Blank SQL comments so a commented-out clause cannot vouch.
+
+    Length and newlines are preserved (as in ``_mask_typescript_non_code``)
+    so offsets in the stripped text still index the original: a collapsed
+    multi-line comment would otherwise shift every later CREATE VIEW line
+    number and its issue ID.
+    """
+    return _SQL_COMMENT_RE.sub(
+        lambda match: "".join(
+            "\n" if char == "\n" else " " for char in match.group(0)
+        ),
+        text,
+    )
 
 
 def _view_name_key(raw: str) -> str:

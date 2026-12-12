@@ -90,11 +90,20 @@ def _branch_window(content: str, start: int) -> str:
     if pos < len(content) and content[pos] == "{":
         close = _matching_brace(content, pos)
         return content[pos : close + 1] if close is not None else content[pos:]
-    end = len(content)
-    for delimiter in (";", "\n"):
-        found = content.find(delimiter, pos)
-        if found != -1:
-            end = min(end, found + 1)
+    depth = 0
+    end = pos
+    while end < len(content):
+        char = content[end]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif char == ";" and depth == 0:
+            end += 1
+            break
+        end += 1
     return content[pos:end]
 
 

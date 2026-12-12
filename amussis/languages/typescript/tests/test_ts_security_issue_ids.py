@@ -560,3 +560,65 @@ def test_quoted_name_method_auth_does_not_clear_outer_handler() -> None:
     )
 
     assert _kinds(_edge_entries(content)) == ["edge_function_missing_auth"]
+
+def test_rls_line_numbers_survive_preceding_comments() -> None:
+    content = (
+        "/* migration note\n"
+        "   spanning lines */\n"
+        "CREATE VIEW first_unsafe AS SELECT 1;\n"
+        "-- TODO: secure the next one\n"
+        "CREATE VIEW second_unsafe AS SELECT 2;\n"
+    )
+    entries: list[dict[str, object]] = []
+
+    file_checks_mod._check_rls_bypass(
+        "db/schema.sql", content, content.splitlines(), entries
+    )
+
+    assert [entry["detail"]["line"] for entry in entries] == [3, 5]
+
+
+def test_expression_body_serve_handler_with_auth_is_not_flagged() -> None:
+    content = "Deno.serve(async (req) => requireAuth(req) && new Response('ok'))\n"
+
+    assert _edge_entries(content) == []
+
+
+def test_expression_body_serve_handler_without_auth_is_flagged() -> None:
+    content = "Deno.serve(async (req) => new Response('ok'))\n"
+
+    assert _kinds(_edge_entries(content)) == ["edge_function_missing_auth"]
+
+
+def test_default_parameter_braces_do_not_truncate_handler_body() -> None:
+    content = (
+        "export async function GET(req = {}) {\n"
+        "  requireAuth(req);\n"
+        "  return new Response('ok');\n"
+        "}\n"
+    )
+
+    assert _edge_entries(content) == []
+
+
+def test_typed_default_parameter_handler_without_auth_is_flagged() -> None:
+    content = (
+        "export async function GET(req: Request = {}) {\n"
+        "  return new Response('ok');\n"
+        "}\n"
+    )
+
+    assert _kinds(_edge_entries(content)) == ["edge_function_missing_auth"]
+
+
+def test_multiline_braceless_denial_clears_handler() -> None:
+    content = (
+        "Deno.serve(async (req) => {\n"
+        "  const session = await getServerSession(req);\n"
+        "  if (!session) return new Response(\n"
+        "    'x', { status: 401 });\n"
+        "  return new Response('ok');\n"
+        "});\n"
+    )
+
+    assert _edge_entries(content) == []
