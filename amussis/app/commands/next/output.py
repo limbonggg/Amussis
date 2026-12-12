@@ -136,6 +136,13 @@ def _serialize_issue_item_base(item: WorkQueueItem) -> SerializedQueueItem:
     temporal = _temporal_of(item)
     if temporal is not None:
         serialized["temporal"] = temporal
+    hotspot = item.get("behavioral_hotspot")
+    if (
+        isinstance(hotspot, (int, float))
+        and not isinstance(hotspot, bool)
+        and hotspot > 1.0
+    ):
+        serialized["behavioral_hotspot"] = float(hotspot)
     return serialized
 
 

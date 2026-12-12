@@ -667,3 +667,62 @@ def test_drill_header_denominator_counts_plan_items_in_view(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "2 of 1 remaining" not in out
     assert "2 of 2 remaining" in out
+
+
+# --- behavioral hotspot explainability ------------------------------------
+
+
+def test_render_hotspot_note_when_stamped(monkeypatch, capsys) -> None:
+    """A >1.0 behavioral_hotspot stamp explains why the item ranks early."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item(behavioral_hotspot=1.32)
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert (
+        "Behavioral hotspot: frequently-changed file with several "
+        "open findings (1.32x priority)" in out
+    )
+
+
+def test_render_no_hotspot_note_when_unstamped(monkeypatch, capsys) -> None:
+    """No stamp (the common case) must render no hotspot line."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item()
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert "Behavioral hotspot" not in out
+
+
+def test_render_no_hotspot_note_at_neutral_multiplier(monkeypatch, capsys) -> None:
+    """A 1.0 stamp carries no boost, so no line may claim one."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item(behavioral_hotspot=1.0)
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert "Behavioral hotspot" not in out
+
+
+def test_serialize_item_carries_hotspot_only_when_boosted() -> None:
+    """JSON output carries the stamp only when the boost actually applies."""
+    from amussis.app.commands.next.output import serialize_item
+
+    boosted = serialize_item(_issue_item(behavioral_hotspot=1.5))
+    assert boosted["behavioral_hotspot"] == 1.5
+
+    unboosted = serialize_item(_issue_item(behavioral_hotspot=1.0))
+    assert "behavioral_hotspot" not in unboosted
+
+    unstamped = serialize_item(_issue_item())
+    assert "behavioral_hotspot" not in unstamped

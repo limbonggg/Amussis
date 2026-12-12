@@ -207,6 +207,7 @@ class SerializedQueueItem(TypedDict, total=False):
     plan_skip_reason: str
     action_type: str
     member_count: int
+    behavioral_hotspot: float
     members: list["SerializedClusterMember"]
     temporal: ItemTemporal
     cluster_name: str

@@ -231,6 +231,22 @@ _KIND_RENDERERS = {
 }
 
 
+def _render_behavioral_hotspot_note(item: dict) -> None:
+    """Explain a >1.0 behavioral-hotspot boost on the queue item."""
+    multiplier = item.get("behavioral_hotspot")
+    if not isinstance(multiplier, (int, float)) or isinstance(multiplier, bool):
+        return
+    if multiplier <= 1.0:
+        return
+    print(
+        colorize(
+            f"  Behavioral hotspot: frequently-changed file with several "
+            f"open findings ({multiplier:.2f}x priority)",
+            "dim",
+        )
+    )
+
+
 def _render_item_type(item: dict) -> None:
     if is_review_defect_work_item(item):
         print(colorize("  Type: Design review (requires judgment)", "dim"))
@@ -301,6 +317,7 @@ def _render_item(
         f"  {colorize(safe_display(item.get('summary', ''), limit=0), 'yellow')}"
     )
     _render_item_type(item)
+    _render_behavioral_hotspot_note(item)
 
     detail = _render_issue_detail(
         item, single_item=single_item, header_showed_plan=header_showed_plan,
