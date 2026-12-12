@@ -22,7 +22,7 @@ def test_typescript_io_helpers_filter_and_resolve_paths(monkeypatch, tmp_path: P
             "node_modules/pkg/index.ts",
         ],
     )
-    assert io_mod.iter_typescript_sources(tmp_path) == ["src/app.ts", "src/widget.tsx"]
+    assert io_mod.list_typescript_sources(tmp_path) == ["src/app.ts", "src/widget.tsx"]
 
     monkeypatch.setattr(io_mod, "get_project_root", lambda: tmp_path)
     relative = io_mod.resolve_typescript_source("src/app.ts")

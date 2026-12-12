@@ -172,11 +172,11 @@ def test_runtime_exclusions_are_respected(tmp_path):
 
 def test_typescript_file_finder_drops_d_ts(tmp_path, monkeypatch):
     monkeypatch.setenv("AMUSSIS_ROOT", str(tmp_path))
-    from amussis.languages.typescript.detectors.io import iter_typescript_sources
+    from amussis.languages.typescript.detectors.io import list_typescript_sources
 
     _touch(tmp_path, "apps/x/__tests__/types.d.ts")
     keep = _touch(tmp_path, "apps/x/__tests__/a.test.ts")
-    found = _find(tmp_path, _lang(["apps/*/__tests__/**"], file_finder=iter_typescript_sources))
+    found = _find(tmp_path, _lang(["apps/*/__tests__/**"], file_finder=list_typescript_sources))
     assert found == {keep}
 
 

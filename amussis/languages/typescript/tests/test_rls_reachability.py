@@ -26,7 +26,7 @@ import pytest
 from amussis.base.discovery.source import find_sql_files
 from amussis.languages._framework.runtime_support.runtime import make_lang_run
 from amussis.languages.typescript import TypeScriptConfig
-from amussis.languages.typescript.detectors.io import iter_typescript_sources
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 
 UNGUARDED_VIEW = "CREATE VIEW public.users_public AS SELECT * FROM users;\n"
 
@@ -158,6 +158,6 @@ def test_sql_files_are_outside_the_typescript_feed(project):
     """Documents why a supplementary feed exists at all."""
     assert find_sql_files(project) == ["supabase/migrations/0001_init.sql"]
 
-    ts_feed = iter_typescript_sources(project)
+    ts_feed = list_typescript_sources(project)
     assert "src/app/page.tsx" in ts_feed
     assert "supabase/migrations/0001_init.sql" not in ts_feed

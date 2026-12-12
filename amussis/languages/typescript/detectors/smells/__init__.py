@@ -37,7 +37,7 @@ from .assets import (
 )
 from .catalog import TS_SMELL_CHECKS
 from amussis.languages.typescript.detectors.io import (
-    iter_typescript_sources,
+    list_typescript_sources,
     resolve_typescript_source,
 )
 
@@ -67,7 +67,7 @@ def detect_smells(path: Path) -> tuple[list[dict], int]:
     """Detect TypeScript/React smell patterns across project sources."""
     checks = TS_SMELL_CHECKS
     smell_counts: dict[str, list[dict]] = {s["id"]: [] for s in checks}
-    files = iter_typescript_sources(path)
+    files = list_typescript_sources(path)
 
     for filepath in files:
         try:

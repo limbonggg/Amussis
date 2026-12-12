@@ -22,7 +22,7 @@ def should_skip_typescript_source(filepath: str) -> bool:
     return False
 
 
-def iter_typescript_sources(path: Path) -> list[str]:
+def list_typescript_sources(path: Path) -> list[str]:
     """Return normalized source candidates for TypeScript detectors."""
     return [
         filepath
@@ -39,7 +39,7 @@ def resolve_typescript_source(filepath: str) -> Path:
 
 
 __all__ = [
-    "iter_typescript_sources",
+    "list_typescript_sources",
     "resolve_typescript_source",
     "should_skip_typescript_source",
 ]

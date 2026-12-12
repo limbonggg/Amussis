@@ -48,7 +48,7 @@ from amussis.languages.typescript.phases_basic import (
 from amussis.languages.typescript.phases_coupling import phase_coupling
 from amussis.languages.typescript.phases_smells import phase_smells
 from amussis.languages.typescript.phases_structural import phase_structural
-from amussis.languages.typescript.detectors.io import iter_typescript_sources
+from amussis.languages.typescript.detectors.io import list_typescript_sources
 from amussis.languages.typescript.review import (
     HOLISTIC_REVIEW_DIMENSIONS as TS_HOLISTIC_REVIEW_DIMENSIONS,
     MIGRATION_MIXED_EXTENSIONS as TS_MIGRATION_MIXED_EXTENSIONS,
@@ -240,7 +240,7 @@ class TypeScriptConfig(LangConfig):
                 BoundaryRule("shared/", "tools/", "shared→tools"),
             ],
             typecheck_cmd="npx tsc --noEmit",
-            file_finder=iter_typescript_sources,
+            file_finder=list_typescript_sources,
             large_threshold=TS_LARGE_THRESHOLD,
             complexity_threshold=TS_COMPLEXITY_THRESHOLD,
             default_scan_profile="full",
