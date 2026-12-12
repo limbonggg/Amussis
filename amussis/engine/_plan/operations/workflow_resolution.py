@@ -7,6 +7,7 @@ own the plan mutations and gate decisions behind ``plan resolve``.
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Mapping
 from typing import cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
@@ -218,16 +219,48 @@ def ensure_triage_queue(plan: PlanModel) -> bool:
     return True
 
 
+def lifecycle_scan_count(state: Mapping[str, object]) -> int:
+    """Raw ``scan_count`` with measurement-only scans folded back out.
+
+    Measurement scans advance the raw counter (cadence consumers key off
+    it) but are not lifecycle scans, so every lifecycle comparison —
+    scan gate, postflight marker, skip resurfacing — must read the
+    folded count. Only the current side folds: a baseline recorded raw
+    already includes any measurements before it.
+    """
+    raw_value = state.get("scan_count", 0)
+    raw = raw_value if isinstance(raw_value, int) and not isinstance(raw_value, bool) else 0
+    metadata = coerce_mapping(state.get("scan_metadata"))
+    measured = metadata.get("measure_only_scans_since_baseline")
+    folded = int(measured) if isinstance(measured, int) and not isinstance(measured, bool) else 0
+    return max(0, raw - max(0, folded))
+
+
 def scan_gate_status(
-    plan: PlanModel, current_scan_count: int
+    plan: PlanModel,
+    current_scan_count: int,
+    *,
+    measure_only_scans: int = 0,
 ) -> tuple[bool, int, int] | None:
-    """Return ``(scan_ran, start_count, current_count)`` or None without a cycle."""
+    """Return ``(scan_ran, start_count, current_count)`` or None without a cycle.
+
+    ``measure_only_scans`` counts measurement-only scans recorded since
+    the cycle baseline; they advance the raw counter but are not the
+    cycle's post-plan scan, so they fold back out of both sides of the
+    comparison. The returned counts are the folded (lifecycle) counts.
+    """
     scan_count_at_start = plan.get("scan_count_at_plan_start")
     if scan_count_at_start is None:
         return None
     start = int(scan_count_at_start)
-    current = int(current_scan_count)
-    return current > start, start, current
+    # Only the current side folds (see ``lifecycle_scan_count``): folding
+    # both sides by the same count cancels and a measures-only cycle
+    # would still read as ``scan_ran``.
+    lifecycle_current = max(0, int(current_scan_count) - max(0, int(measure_only_scans or 0)))
+    lifecycle_start = start if start > 0 else 0
+    if lifecycle_start > lifecycle_current:
+        lifecycle_start = lifecycle_current
+    return lifecycle_current > lifecycle_start, lifecycle_start, lifecycle_current
 
 
 def blocked_triage_stages(plan: PlanModel) -> dict[str, list[str]]:
@@ -307,6 +340,7 @@ __all__ = [
     "missing_triage_stages",
     "required_triage_stages",
     "resolvable_synthetic_ids",
+    "lifecycle_scan_count",
     "scan_gate_status",
     "split_synthetic_patterns",
     "triage_gate_stage_order",

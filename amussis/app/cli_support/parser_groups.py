@@ -146,6 +146,15 @@ examples:
         help="Bypass queue completion check (requires --attest)",
     )
     p_scan.add_argument(
+        "--measure-only",
+        action="store_true",
+        help=(
+            "Refresh mechanical findings without lifecycle semantics: no "
+            "phase transition, no plan-start consumption, no provisional "
+            "expiry. Cannot be combined with --force-rescan."
+        ),
+    )
+    p_scan.add_argument(
         "--attest",
         type=str,
         default=None,

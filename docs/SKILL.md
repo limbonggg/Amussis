@@ -114,6 +114,8 @@ amussis plan skip <pat>              # defer — hide from next
 
 Trust the plan and execute. Don't rescan mid-queue — finish the queue first. (The escape hatch exists — `amussis scan --force-rescan --attest "I understand this is not the right time to rescan..."` — but reaching for it mid-queue forfeits the verified-fix loop; finish the queue instead.)
 
+Need scan-verified proof of partial progress without ending the cycle? `amussis scan --measure-only` refreshes mechanical findings mid-queue: structural reconciliation still runs (resolved mechanics leave the queue), staleness markers still stamp, but no lifecycle semantics fire — plan-start scores stay frozen, the phase does not advance, the scan gate stays blocked, and provisional expiries wait for the next full scan. It is measurement, not a cycle boundary: a full `scan` still owns the transition when the queue drains.
+
 **Branch first.** Create a dedicated branch — never commit health work directly to main:
 ```bash
 git checkout -b amussis/code-health    # or amussis/<focus-area>

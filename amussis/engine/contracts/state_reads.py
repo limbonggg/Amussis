@@ -45,6 +45,24 @@ def _coerce_scan_source(
     return "empty"
 
 
+def carry_measurement_metadata(
+    normalized: ScanMetadataModel,
+    metadata: Mapping[str, Any],
+) -> None:
+    """Carry measurement-lane scan_metadata keys into ``normalized``.
+
+    The schema rebuilds scan_metadata from scratch on every load; without
+    this carry the freshness marker and the lifecycle fold counter are
+    dropped on the first round-trip. Malformed values drop to absent.
+    """
+    last_measurement = metadata.get("last_measurement_scan")
+    if isinstance(last_measurement, str) and last_measurement:
+        normalized["last_measurement_scan"] = last_measurement
+    measure_count = metadata.get("measure_only_scans_since_baseline")
+    if isinstance(measure_count, int) and not isinstance(measure_count, bool) and measure_count > 0:
+        normalized["measure_only_scans_since_baseline"] = measure_count
+
+
 def scan_source(state: Mapping[str, Any]) -> str:
     """Return the normalized source that backs the current runtime state."""
     metadata = state.get("scan_metadata")

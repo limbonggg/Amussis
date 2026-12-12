@@ -201,6 +201,21 @@ def warn_cargo_build_execution(scan_path: Path) -> None:
 
 def scan_queue_preflight(args: argparse.Namespace) -> None:
     """Warn and gate scan when queue has unfinished items."""
+    if getattr(args, "measure_only", False):
+        # The measurement lane is exempt by construction: it refreshes
+        # mechanical truth without touching lifecycle state, so there is
+        # no cycle to protect. The flag must be explicit — a plain scan
+        # never silently becomes a measurement.
+        print(
+            colorize(
+                "  --measure-only: refreshing mechanical findings without "
+                "lifecycle semantics. Queue, plan-start scores and phase "
+                "are untouched; provisional expiries do not run.",
+                "yellow",
+            )
+        )
+        _log_preflight(None, "allowed", "measure-only lane", 0)
+        return
     if getattr(args, "force_rescan", False):
         attest = getattr(args, "attest", None) or ""
         if not validate_attestation(attest, required_phrases=("i understand",)):

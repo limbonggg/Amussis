@@ -12,6 +12,7 @@ from amussis.engine._plan.operations.cluster.semantics import (
 )
 from amussis.engine._plan.operations.cluster_ops import add_to_cluster, sync_manual_cluster_statuses
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
+from amussis.engine._plan.operations.workflow_resolution import lifecycle_scan_count
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.skip import resurface_stale_skips
 from amussis.engine._plan.policy.stale import id_kept_from_other_language
@@ -307,7 +308,8 @@ def reconcile_plan_after_scan(
     # Resurface BEFORE the cluster sync (Q16): a resurfaced member flips
     # deferred -> open here, so the shared sync below reactivates its
     # done cluster in this same scan instead of the next one.
-    scan_count = state.get("scan_count", 0)
+    # Folded count: a measurement must not age a skip past its threshold.
+    scan_count = lifecycle_scan_count(state)
     resurfaced = resurface_stale_skips(plan, scan_count)
     if resurfaced:
         result.resurfaced = resurfaced

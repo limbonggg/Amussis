@@ -15,6 +15,7 @@ from amussis.base.config import target_strict_for_state
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_ops import (
     invalidate_postflight_scan,
+    lifecycle_scan_count,
 )
 from amussis.engine.plan_ops import reconcile_plan
 from amussis.engine.plan_triage import (
@@ -296,8 +297,14 @@ def _scan_gate_locked(args: argparse.Namespace) -> None:
 
     resolved_state_path = state_path(args)
     state_data = load_state(resolved_state_path)
-    current_scan_count = int(state_data.get("scan_count", 0) or 0)
-    scan_ran = current_scan_count > scan_count_at_start
+    # Folded lifecycle count (see ``scan_gate_status``).
+    lifecycle_current = lifecycle_scan_count(state_data)
+    lifecycle_start = scan_count_at_start if scan_count_at_start > 0 else 0
+    if lifecycle_start > lifecycle_current:
+        lifecycle_start = lifecycle_current
+    current_scan_count = lifecycle_current
+    scan_ran = lifecycle_current > lifecycle_start
+    scan_count_at_start = lifecycle_start
     scan_skipped = plan.get("scan_gate_skipped", False)
 
     if not skip:

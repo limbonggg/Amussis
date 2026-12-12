@@ -46,9 +46,7 @@ from amussis.app.commands.scan.reporting.summary import (  # noqa: F401
     show_diff_summary,
     show_score_delta,
 )
-from amussis.app.commands.scan.workflow import (
-    ScanRuntime,
-    ScanStateContractError,
+from amussis.app.commands.scan.workflow import (ScanRuntime, refuse_measure_only_conflicts, ScanStateContractError,
     ScanTargetUnscannableError,
     merge_scan_results,
     persist_reminder_history,
@@ -363,6 +361,7 @@ def _validate_scan_target(args: argparse.Namespace) -> None:
     unsupported key must refuse before the preflight writes.
     ``prepare_scan_runtime`` repeats the checks for library callers.
     """
+    refuse_measure_only_conflicts(args)
     refuse_empty_target_args(args)
     if getattr(args, "lang", None) is not None:
         resolve_lang(args)

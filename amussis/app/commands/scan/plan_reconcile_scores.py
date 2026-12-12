@@ -44,6 +44,9 @@ def _seed_plan_start_scores(plan: dict[str, object], state: state_mod.StateModel
         clear_score_communicated_sentinel(plan)
     clear_create_plan_sentinel(plan)
     plan.pop("scan_gate_skipped", None)
+    # Seed the raw counter; ``scan_gate_status`` folds measurement scans
+    # back out on both sides, so a baseline recorded mid-measurement-run
+    # still compares correctly against a later full scan.
     plan["scan_count_at_plan_start"] = int(state.get("scan_count", 0) or 0)
     return True
 

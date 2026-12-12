@@ -94,6 +94,7 @@ class ScanHistoryEntry(TypedDict, total=False):
     dimension_scores: dict[str, dict[str, float | None]] | None
     score_confidence: ScoreConfidenceModel | None
     score_attribution: dict[str, Any] | None
+    measure_only: bool
 
 
 __all__ = [

@@ -174,6 +174,11 @@ def write_status_query(request: StatusQueryRequest) -> None:
             "stats": stats,
             "scan_count": state["scan_count"],
             "last_scan": state["last_scan"],
+            "last_measurement_scan": (
+                (state.get("scan_metadata") or {}).get("last_measurement_scan")
+                if isinstance(state.get("scan_metadata"), dict)
+                else None
+            ),
             "scan_metadata": coerce_mapping(state.get("scan_metadata")),
             "score_confidence": coerce_optional_mapping(
                 state.get("score_confidence")

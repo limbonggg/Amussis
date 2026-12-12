@@ -62,6 +62,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Added
 
+- `amussis scan --measure-only` refreshes mechanical findings mid-cycle
+  without lifecycle semantics: structural plan reconciliation still runs
+  (resolved mechanics leave the queue, staleness markers still stamp),
+  but plan-start scores are never consumed, no phase transition or
+  postflight mark fires, the scan gate stays blocked, and provisional
+  expiries wait for the next full scan. The lane is exempt from the
+  mid-queue scan gate, conflicts with `--force-rescan` (exit `2`), and
+  records a distinct `measure_only_scan_completed` progression event;
+  `status` shows when the last measurement is newer than the last full
+  scan. Use it for scan-verified proof of partial progress without
+  draining the queue or force-rescanning.
+
 - Temporal provenance is now visible where work is picked up: every
   concrete queue item in `next`/backlog JSON carries a `temporal` block
   (never-resolved vs reopened, first/last seen, last reopened moment,

@@ -43,6 +43,8 @@ class ScanMetadataModel(TypedDict, total=False):
     source: Required[str]
     plan_queue_available: bool
     reconstructed_issue_count: int
+    last_measurement_scan: str
+    measure_only_scans_since_baseline: int
 
 
 class ScoringIntegrity(TypedDict, total=False):
