@@ -176,12 +176,11 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         )
 
 
-MAX_RUNTIME_UPWARD_EDGES = 25
+MAX_RUNTIME_UPWARD_EDGES = 24
 
 RUNTIME_UPWARD_BY_TARGET = {
     "amussis.engine._state.filtering": 17,
     "amussis.engine.hook_registry": 1,
-    "amussis.engine._scoring.policy.core": 1,
     "amussis.intelligence.review.dimensions.data": 2,
     "amussis.engine._state.schema_types_issues": 2,
     "amussis.intelligence.integrity": 1,
@@ -194,7 +193,7 @@ def test_runtime_upward_edge_ratchet(graph) -> None:
 
     Cycle count cannot catch this: an upward edge is a *direction* defect and
     can exist with zero SCCs, which is exactly the state after the
-    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 25 upward edges).
+    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 24 upward edges).
     """
     adjacency, scopes = graph
     data = arch_graph.report(adjacency, scopes, scope_filter="runtime")
@@ -511,14 +510,13 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
     editing one silently widens what passes. dev/ARCHITECTURE.md §3 tabulates
     the same numbers; a change here must move the doc table in the same commit.
     """
-    assert MAX_RUNTIME_UPWARD_EDGES == 25, (
+    assert MAX_RUNTIME_UPWARD_EDGES == 24, (
         "upward-edge ceiling changed — update dev/ARCHITECTURE.md §3 "
-        "(the ≤25 cap and the direction-rule prose) in the same change"
+        "(the ≤24 cap and the direction-rule prose) in the same change"
     )
     assert RUNTIME_UPWARD_BY_TARGET == {
         "amussis.engine._state.filtering": 17,
         "amussis.engine.hook_registry": 1,
-        "amussis.engine._scoring.policy.core": 1,
         "amussis.intelligence.review.dimensions.data": 2,
         "amussis.engine._state.schema_types_issues": 2,
         "amussis.intelligence.integrity": 1,
