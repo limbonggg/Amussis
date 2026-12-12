@@ -18,7 +18,7 @@ tree.
 
 ## 1. What is enforced, and by what
 
-Four mechanisms, and they do **not** overlap. Do not claim a rule is enforced
+Five mechanisms, and they do **not** overlap. Do not claim a rule is enforced
 because it appears in prose; match it to a row here.
 
 | Mechanism | Command | What it actually enforces | Where |
@@ -26,6 +26,7 @@ because it appears in prose; match it to a row here.
 | import-linter | `make arch` | **Three** contracts: runtime may not import `amussis.tests`; `engine` may not import `app`; `intelligence` may not import `app` | `.github/importlinter.ini` |
 | arch boundary ratchets | `make tests` (the file is in `pyproject.toml` `testpaths`) | the 7-layer model: no cross-layer runtime cycles, cycle budgets, ≤24 runtime upward edges, per-layer root-edge budgets, entry points pinned at L6 | `tools/arch/test_arch_boundaries.py` |
 | facade ratchet | `make tests` (`test_facade_bypass_ratchet`) | private packages are reachable only through their facades, with a baseline that may only shrink | `tools/arch/facade_lint.py`, `facade_baseline.json` |
+| module-size ratchet | `make tests` (`test_filesize_ratchet`) | production modules under `amussis/` stay ≤500 physical lines unless grandfathered in a baseline that may only shrink (§4) | `tools/arch/filesize_lint.py`, `filesize_baseline.json` |
 | targeted AST boundary tests | `make tests` | **zero tolerance** (no budget) for two specific directions: `engine/detectors/` never imports `amussis.languages`, and `engine/planning/` never imports `amussis.engine._plan` | `amussis/tests/lang/common/test_import_boundaries.py`, `amussis/tests/engine/test_planning_public_contract_direct.py` |
 
 The layer model itself is defined in code, not in this file:
@@ -33,9 +34,9 @@ The layer model itself is defined in code, not in this file:
 If this document and that function disagree, **that function wins**.
 
 `make arch` is necessary but not sufficient: it enforces three explicit
-import prohibitions, not the seven-layer model, cycle budgets or facades.
-Those and the two zero-tolerance directions are held by pytest through
-`make tests`.
+import prohibitions, not the seven-layer model, cycle budgets, facades
+or module size. Those and the two zero-tolerance directions are held
+by pytest through `make tests`.
 
 ---
 
@@ -214,6 +215,26 @@ budget: the umbrella `amussis.state` re-exports only the 25 names with live
 importers (see `state_umbrella_baseline.json`); every other canonical-door
 name is reached through its door (`state_io`, `state_ops`, `state_scoring`,
 `state_score_snapshot`) or, inside the engine, through `engine.state_api`.
+
+**Module size.** The ≤500-line convention for production modules (the
+structural-split guidance in `AGENTS.md`) is enforced the same way:
+`tools/arch/filesize_lint.py` measures total physical lines
+(`splitlines()` length, comments and blanks included — the simplest
+honest measure, matching what `wc -l` cites) over `*.py` under
+`amussis/` excluding any `tests`/`data`/`__pycache__` path component.
+Modules over 500 lines are violations unless grandfathered in
+`filesize_baseline.json` at or below their recorded size: a new
+oversized module fails, a grandfathered module that grows past its
+recorded size fails, and a baseline entry whose file dropped to ≤500
+(or disappeared) is stale and fails until the baseline is regenerated
+— the two-way discipline of the expected-skip manifest. Regenerate
+with `python tools/arch/filesize_lint.py --write-baseline` and review
+the diff; the entry count is pinned at 55 (`MAX_BASELINE_FILES` in
+`test_filesize_ratchet.py`) and may only shrink as modules are split,
+and each file's recorded size is pinned by a per-file ceiling
+(`MAX_BASELINE_LINES`, the analogue of the facade `MAX_BASELINE_PAIRS`)
+so regeneration alone can never legitimize growth — raising a
+recorded size requires editing the pin in the same change.
 
 ---
 
@@ -428,6 +449,7 @@ next  ←── build_work_queue ←── plan.json + state.json ←── tria
 | layer membership per package | nothing checks this *document*. A new `engine/*` or `languages/*` package is classified automatically and its edges count against the budgets; a new **top-level** package is ROOT as a *source*, which no ratchet sees — placing it is a review-time obligation, and `test_entry_points_are_l6_and_root_still_means_unplaced` only pins `layer_of` |
 | ≤24 upward edges / 0 cross-layer runtime cycles | `test_runtime_upward_edge_ratchet`, `test_runtime_scope_has_no_cross_layer_import_cycles` |
 | facade budgets | `test_facade_bypass_ratchet` (`facade_lint.py --check`) |
+| ≤500-line production modules / module-size baseline | `test_filesize_ratchet` (`filesize_lint.py --check`); count pinned by `test_filesize_baseline_size_does_not_grow` |
 | three import-linter contracts (runtime ↛ tests, engine ↛ app, intelligence ↛ app) | `make arch` |
 | `detectors/` never imports `languages/`; `planning/` never imports `_plan/` | `test_detectors_layer_does_not_import_lang_layer`, `test_planning_avoids_private_plan_imports` (AST scans, zero tolerance) |
 | 31 language plugins (8 full + 23 generic) | `test_lang_manifest_matches_registry` compares `LANG_NAMES` against the live registry |

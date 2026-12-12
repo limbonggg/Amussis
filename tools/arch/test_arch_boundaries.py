@@ -611,6 +611,12 @@ RATCHET_TESTS = frozenset(
         "test_root_edge_budgets_match_the_architecture_record",
         "test_facade_budgets_match_the_architecture_record",
         "test_state_umbrella_surface_is_pinned",
+        "test_filesize_ratchet",
+        "test_filesize_baseline_lives_beside_its_linter",
+        "test_filesize_baseline_entries_are_honest",
+        "test_filesize_baseline_size_does_not_grow",
+        "test_filesize_limit_matches_the_convention",
+        "test_filesize_verdict_flags_new_grown_and_stale",
     }
 )
 
@@ -622,6 +628,8 @@ def test_ratchet_assertions_still_exist() -> None:
     so a name here could never be observed by the required check.  The state
     umbrella pin lives in ``test_state_umbrella_ratchet.py`` (also in
     ``testpaths``) and is checked here by name so deleting it fails too.
+    The module-size pins live in ``test_filesize_ratchet.py`` (also in
+    ``testpaths``) on the same terms.
     """
     defined = {name for name in globals() if name.startswith("test_")}
     umbrella_tests = Path(
@@ -631,6 +639,14 @@ def test_ratchet_assertions_still_exist() -> None:
         name
         for name in RATCHET_TESTS
         if f"def {name}(" in umbrella_tests
+    }
+    filesize_tests = Path(
+        TOOLS / "test_filesize_ratchet.py"
+    ).read_text(encoding="utf-8")
+    defined |= {
+        name
+        for name in RATCHET_TESTS
+        if f"def {name}(" in filesize_tests
     }
     missing = sorted(RATCHET_TESTS - defined)
     assert not missing, (
