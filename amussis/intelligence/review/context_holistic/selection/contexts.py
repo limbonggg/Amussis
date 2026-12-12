@@ -22,7 +22,7 @@ from amussis.intelligence.review._context.patterns import (
 from amussis.intelligence.review.context import dep_graph_lookup, file_excerpt, importer_count
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
 
 
 def architecture_context(lang: LangRuntimeContract, file_contents: dict[str, str]) -> dict[str, Any]:

@@ -7,11 +7,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, cast
 
-from amussis.languages._framework.base.signal_patterns import (
+from amussis.languages.framework import (
     DEPRECATION_MARKER_RE,
     MIGRATION_TODO_RE,
+    get_lang,
 )
-from amussis.languages.framework import get_lang
 
 
 class MigrationLangConfig(Protocol):

@@ -11,15 +11,12 @@ from amussis.engine.plan_triage import (
     confirm_strategy_valid,
     confirmed_text_or_error,
     evaluate_completion_readiness as _engine_completion_readiness,
-    find_all_trivial_clusters,
     note_cites_new_issues_or_error,
     require_prior_strategy_for_confirm,
-    required_completion_stages_valid,
     resolve_completion_strategy,
     resolve_confirm_existing_strategy,
     resolve_strategy_input,
     strategy_valid_or_error,
-    validate_cluster_dependency_cycles,
 )
 
 from ..display.dashboard import show_plan_summary
@@ -64,21 +61,6 @@ def _completion_clusters_valid(plan: dict, state: dict | None = None) -> bool:
         state,
         emit=render_decision_message,
     )
-
-
-def _required_completion_stages_valid(stages: dict) -> tuple[bool, str]:
-    """Validate that the triage completion stages are present and confirmed."""
-    return required_completion_stages_valid(stages)
-
-
-def _validate_cluster_dependency_cycles(clusters: dict) -> tuple[bool, str]:
-    """Reject self-referential cluster dependencies."""
-    return validate_cluster_dependency_cycles(clusters)
-
-
-def _find_all_trivial_clusters(clusters: dict) -> list[str]:
-    """Return manual clusters whose action steps are all marked trivial."""
-    return find_all_trivial_clusters(clusters)
 
 
 def evaluate_completion_readiness(
@@ -193,7 +175,6 @@ __all__ = [
     "_require_organize_stage_for_complete",
     "_require_prior_strategy_for_confirm",
     "_require_sense_check_stage_for_complete",
-    "_required_completion_stages_valid",
     "_resolve_completion_strategy",
     "_resolve_confirm_existing_strategy",
     "evaluate_completion_readiness",

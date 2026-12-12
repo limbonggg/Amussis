@@ -27,7 +27,7 @@ from amussis.engine._scoring.state_integration import (
 )
 from amussis.engine._scoring.subjective.core import (
     DISPLAY_NAMES,
-    _placeholder_assessment as placeholder_assessment,
+    placeholder_assessment,
 )
 from amussis.state_score_snapshot import (
     ScoreSnapshot,

@@ -184,6 +184,7 @@ not real.
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
 | `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot` | enforced, may only shrink; nothing exempt | 272 bypass pairs |
 | `engine._scoring` | `state_scoring` | enforced, may only shrink; nothing exempt | 46 bypass pairs |
+| `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
 `facade_lint.py --check` prints the current count beside each one and fails on

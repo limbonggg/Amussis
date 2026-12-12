@@ -43,7 +43,7 @@ from amussis.intelligence.review.prepare_holistic_orchestration import (
 )
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
     from amussis.state_io import StateModel
 
 logger = logging.getLogger(__name__)

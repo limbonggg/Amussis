@@ -272,7 +272,7 @@ class TestSubjectiveScoring:
         whose raw assessment payload still holds a measurement
         (``_measured_subjective_dimensions``) and drops the ones whose
         payload is a placeholder (``_drop_unmeasured_subjective_dimensions``).
-        Both readers key on ``_placeholder_assessment`` over the raw
+        Both readers key on ``placeholder_assessment`` over the raw
         payload, so a corrupt ``{"score": "n/a"}`` — neither a measurement
         nor an explicit placeholder flag — used to slip past both: the
         drop kept the row and the republish carried its stale 80.0 at full
