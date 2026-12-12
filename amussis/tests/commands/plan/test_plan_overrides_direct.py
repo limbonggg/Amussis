@@ -161,6 +161,47 @@ def test_override_resolve_cmd_confirm_allows_small_cluster(monkeypatch) -> None:
     assert delegated[0].attest.startswith("I have actually resolved the small cluster")
 
 
+def test_override_resolve_cmd_plan_load_failure_logs_warning(monkeypatch, caplog) -> None:
+    import logging
+
+    state = {"issues": {}}
+    delegated: list[argparse.Namespace] = []
+
+    def _bad_load():
+        raise OSError("synthetic plan read failure")
+
+    monkeypatch.setattr(
+        override_resolve_cmd_mod,
+        "command_runtime",
+        lambda _args: SimpleNamespace(state=state),
+    )
+    monkeypatch.setattr(override_resolve_cmd_mod, "load_plan", _bad_load)
+    monkeypatch.setattr(override_resolve_cmd_mod, "cmd_resolve", delegated.append)
+    caplog.set_level(logging.WARNING, logger=override_resolve_cmd_mod.logger.name)
+
+    override_resolve_cmd_mod.cmd_plan_resolve(
+        argparse.Namespace(
+            patterns=["unused::src/a.py::X"],
+            attest="I have actually resolved this and am not gaming the score",
+            note="resolved this issue by applying the reviewed fix now",
+            confirm=False,
+            force_resolve=False,
+            state=None,
+            lang=None,
+            path=".",
+            exclude=None,
+        )
+    )
+
+    assert len(delegated) == 1
+    assert any(
+        record.levelno == logging.WARNING
+        and "continuing without plan guards" in record.getMessage()
+        and record.exc_info is not None
+        for record in caplog.records
+    )
+
+
 def test_override_resolve_cmd_confirm_requires_note(capsys) -> None:
     args = argparse.Namespace(
         patterns=["unused::src/a.py::X"],

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import amussis.base.config.schema as config_schema
 
 
@@ -34,3 +36,63 @@ def test_private_coerce_target_strict_score_reports_validity() -> None:
     assert config_schema._coerce_target_strict_score("42") == (42, True)
     assert config_schema._coerce_target_strict_score("bad") == (0, False)
     assert config_schema._coerce_target_strict_score(150) == (150, False)
+
+
+def test_typed_fallback_warns_once_per_key_and_value(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+    view = config_schema.ConfigView.from_mapping({"review_max_age_days": "many"})
+
+    assert view.review_max_age_days == 30
+    assert view.review_max_age_days == 30
+    assert view.review_max_age_days == 30
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and "review_max_age_days" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "many" in caplog.text
+
+
+def test_typed_wrong_type_warns_and_uses_schema_default(caplog) -> None:
+    config_schema._reset_typed_fallback_warnings_for_tests()
+    caplog.set_level(logging.WARNING, logger="amussis.base.config.schema")
+    view = config_schema.ConfigView.from_mapping({"review_max_age_days": True})
+
+    assert view.review_max_age_days == 30
+    assert any(
+        record.levelno == logging.WARNING and "review_max_age_days" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_coerce_target_strict_score_invalid_logs_debug(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="amussis.base.config.schema")
+
+    assert config_schema._coerce_target_strict_score("bad") == (0, False)
+    assert "bad" in caplog.text
+
+
+def test_coerce_target_score_invalid_string_logs_debug(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="amussis.base.config.schema")
+
+    assert config_schema.coerce_target_score("bad", fallback=97.0) == 97.0
+    assert "bad" in caplog.text
+
+
+def test_coerce_target_score_absent_sentinels_do_not_log(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="amussis.base.config.schema")
+
+    assert config_schema.coerce_target_score(None) == 85.0
+    assert config_schema.coerce_target_score("  ") == 85.0
+    assert config_schema._coerce_target_strict_score(None) == (0, False)
+    assert caplog.records == []
+
+
+def test_coerce_target_score_invalid_type_logs_debug(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="amussis.base.config.schema")
+
+    assert config_schema.coerce_target_score({"bad": 1}, fallback=88.0) == 88.0
+    assert "bad" in caplog.text
