@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from amussis.engine.contracts.issues import make_issue
 import amussis.engine._state.filtering as _state_filtering
-from amussis.engine._state.schema import Issue, StateModel
+from amussis.state_io import Issue, StateModel
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.importing.contracts_types import (
     ReviewIssuePayload,
@@ -450,7 +450,7 @@ def auto_resolve_stale_holistic(
     # Rows may live under the legacy ``issues`` key (migrated to
     # ``work_items`` by the resolution passes below, after this scan),
     # so resolve through the same accessor those passes use.
-    from amussis.engine._state.schema import work_items_of
+    from amussis.state_io import work_items_of
 
     _work_items_for_groups: dict = work_items_of(state) or {}
     if not _work_items_for_groups:

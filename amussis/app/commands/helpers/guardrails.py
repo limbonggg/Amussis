@@ -14,7 +14,7 @@ from amussis.base.output.terminal import colorize
 from amussis.engine.plan_triage import has_objective_backlog, is_mid_cycle
 from amussis.state_io import work_items_of
 from amussis.engine.plan_state import load_plan
-from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
+from amussis.engine.plan_triage import TriageScopeCorrupt
 from amussis.engine.plan_triage import (
     TriageSnapshot,
     build_triage_snapshot,

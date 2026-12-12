@@ -6,7 +6,7 @@ import argparse
 
 from amussis.app.commands.helpers.state import require_issue_inventory
 from amussis.base.exception_sets import PlanGateBlockedError
-from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
+from amussis.engine.plan_triage import TriageScopeCorrupt
 
 from .services import default_triage_services
 from .workflow import run_triage_workflow

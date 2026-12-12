@@ -49,6 +49,7 @@ from amussis.engine._plan.triage.playbook import (
     triage_stage_prompt_command,
 )
 from amussis.engine._plan.triage.snapshot import (
+    TriageScopeCorrupt,
     TriageSnapshot,
     active_triage_issue_ids,
     build_triage_snapshot,
@@ -378,6 +379,8 @@ __all__ = [
     "clear_protected_triage_artifacts",
     "current_unscored_ids",
     "TriageProgress",
+    "TriageScopeCorrupt",
+    "TriageScopeCorrupt",
     "TriageSnapshot",
     "active_triage_issue_ids",
     "TRIAGE_STAGE_ORDER",
