@@ -250,6 +250,16 @@ jobs:
 
 `--profile ci` skips slow and subjective phases and bypasses the scan queue gate; `--no-badge` skips the scorecard image. `status --json` writes the strict and objective scores to stdout for your own threshold. See [exit codes](reference/cli.md#exit-codes) for the codes a workflow should branch on, and [CI usage](reference/ci.md) for profiles, badge control, and thresholds.
 
+## Scanning untrusted code
+
+Amussis analyzes code it did not write. Scanning a Rust workspace runs
+`cargo clippy`/`check`/`doc`, which compiles and executes that workspace's
+`build.rs` scripts and proc-macro crates — the same code execution as
+running `cargo check` yourself. Scan prints a preflight warning listing any
+`build.rs`, proc-macro crates, and `.cargo/config.toml` it found; do not
+scan a Rust tree you would not build. See the
+[trust model](reference/trust.md#repository-build-code-executed-by-scans).
+
 ## When not to use it
 
 - **You want a diff-only linter.** Amussis scans a whole project and compares runs; incremental scanning is not supported.

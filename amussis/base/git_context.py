@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import subprocess  # nosec B404
 from dataclasses import dataclass
+from pathlib import Path
+
+from amussis.base.exec_resolution import resolve_tool_path
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +24,7 @@ class GitContext:
 
 
 def _run_git_command(*args: str) -> subprocess.CompletedProcess[str]:
-    git_path = shutil.which("git")
+    git_path = resolve_tool_path("git", Path.cwd())
     if not git_path:
         raise FileNotFoundError("git not found")
     return subprocess.run(  # nosec B603
@@ -74,7 +76,7 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
     if not paths:
         return set()
     try:
-        git_path = shutil.which("git")
+        git_path = resolve_tool_path("git", cwd)
         if not git_path:
             raise FileNotFoundError("git not found")
         result = subprocess.run(  # nosec B603
@@ -95,7 +97,7 @@ def git_ignored_paths(paths: list[str], cwd: str) -> set[str]:
 def update_pr_body(pr_number: int, body: str) -> bool:
     """Update PR description via ``gh pr edit``.  Returns True on success."""
     try:
-        gh_path = shutil.which("gh")
+        gh_path = resolve_tool_path("gh", Path.cwd())
         if not gh_path:
             raise FileNotFoundError("gh not found")
         result = subprocess.run(

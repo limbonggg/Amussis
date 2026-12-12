@@ -253,7 +253,7 @@ def _capture_jscpd_cmd(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
         )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda: ["jscpd"])
+    monkeypatch.setattr(jscpd_adapter, "_resolve_jscpd_command", lambda *_a, **_k: ["jscpd"])
     monkeypatch.setattr(jscpd_adapter, "_run_jscpd_command", _run)
     return captured
 

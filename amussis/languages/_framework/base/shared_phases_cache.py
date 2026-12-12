@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
-import shutil
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from amussis.base.discovery.file_paths import resolve_scan_file
+from amussis.base.discovery.paths import get_project_root
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.tooling import compute_tool_hash
 from amussis.languages._framework.base.shared_phases_helpers import _coverage_to_dict
 from amussis.languages._framework.base.types import (
@@ -137,7 +138,7 @@ _SECURITY_EXTERNAL_TOOLS: dict[str, tuple[str, ...]] = {
 _TOOL_KEY_CACHE_KEY = "_shared_review_detector_tool_key"
 
 
-def _probe_tool_identity(tool: str) -> str:
+def _probe_tool_identity(tool: str, scan_root: Path | None = None) -> str:
     """Cheap identity for one external tool: distribution version, else the
     resolved executable path + its mtime, else a 'missing' marker."""
     try:
@@ -146,7 +147,9 @@ def _probe_tool_identity(tool: str) -> str:
         version = None
     if version:
         return f"{tool}:{version}"
-    resolved = shutil.which(tool)
+    resolved = resolve_tool_path(
+        tool, scan_root if scan_root is not None else get_project_root()
+    )
     if resolved:
         try:
             stat = Path(resolved).stat()
@@ -156,7 +159,9 @@ def _probe_tool_identity(tool: str) -> str:
     return f"{tool}:missing"
 
 
-def _detector_tool_key(lang: object, tools: tuple[str, ...]) -> str:
+def _detector_tool_key(
+    lang: object, tools: tuple[str, ...], scan_root: Path | None = None
+) -> str:
     """Tool identity for one scan invocation, memoized on lang.runtime_cache.
 
     compute_tool_hash() (memoized per scan by tool_hash_memo_scope) identifies
@@ -170,16 +175,19 @@ def _detector_tool_key(lang: object, tools: tuple[str, ...]) -> str:
         if isinstance(cached, str):
             return cached
     key = "|".join(
-        [compute_tool_hash(), *[_probe_tool_identity(tool) for tool in tools]]
+        [
+            compute_tool_hash(),
+            *[_probe_tool_identity(tool, scan_root) for tool in tools],
+        ]
     )
     if isinstance(runtime_cache, dict):
         runtime_cache[cache_key] = key
     return key
 
 
-def _security_tool_key(lang: object) -> str:
+def _security_tool_key(lang: object, scan_root: Path | None = None) -> str:
     external = _SECURITY_EXTERNAL_TOOLS.get(str(getattr(lang, "name", "")), ())
-    return _detector_tool_key(lang, external)
+    return _detector_tool_key(lang, external, scan_root)
 
 
 def _hash_file_into(hasher: Any, resolved: Path, buffer: bytearray) -> None:

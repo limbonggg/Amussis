@@ -50,9 +50,13 @@ def resolve_tool_path(
     Windows ``ruff`` -> ``ruff.exe`` step work -- and what makes it testable
     off Windows by setting ``PATHEXT`` in the environment.
 
-    Returns the fully resolved absolute path, so the string the caller
-    executes is the string that was checked -- never a relative spelling or
-    a symlink whose target was not judged.
+    Returns the candidate spelling (absolute ``PATH entry`` + name), not
+    its realpath: multi-call binaries dispatch on ``argv[0]`` basename
+    (rustup's ``cargo`` shim is a symlink to ``rustup`` — executing the
+    realpath would run ``rustup metadata`` instead of ``cargo metadata``),
+    so the judged spelling is returned with the realpath check applied
+    to its target. Callers execute exactly the checked string; a symlink
+    hop back into the tree is still refused via the realpath test.
     """
     if not _is_bare_name(tool):
         return None
@@ -85,7 +89,7 @@ def resolve_tool_path(
                 continue
             if _at_or_inside(resolved, root):
                 continue
-            return resolved
+            return os.path.abspath(candidate)
     return None
 
 

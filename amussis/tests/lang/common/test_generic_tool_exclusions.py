@@ -50,7 +50,7 @@ def test_nested_scan_filters_tool_findings_using_project_exclusions(
         if consumer == "phase":
             phase = make_tool_phase(
                 "swiftlint",
-                "swiftlint lint --reporter json",
+                "/bin/true lint --reporter json",
                 "json",
                 "swiftlint_violation",
                 2,
@@ -62,7 +62,7 @@ def test_nested_scan_filters_tool_findings_using_project_exclusions(
             ]
             assert potentials == {"swiftlint_violation": 2}
         else:
-            detect = make_detect_fn("swiftlint lint --reporter json", parse_json)
+            detect = make_detect_fn("/bin/true lint --reporter json", parse_json)
             findings = detect(scan_path)
             assert [finding["message"] for finding in findings] == [
                 "source",
@@ -86,7 +86,7 @@ def test_only_excluded_diagnostics_do_not_report_tool_failure(tmp_path: Path):
 
     with runtime_scope(runtime):
         result = run_tool_result(
-            "swiftlint lint --reporter json",
+            "/bin/true lint --reporter json",
             tmp_path / "ios",
             parse_json,
             run_subprocess=lambda *_args, **_kwargs: output,
@@ -120,7 +120,7 @@ def test_already_project_relative_parser_paths_are_not_rebased_twice(tmp_path: P
 
     with runtime_scope(runtime):
         result = run_tool_result(
-            "next lint --format json",
+            "/bin/true lint --format json",
             tmp_path / "apps/web",
             parse_next_lint,
             run_subprocess=lambda *_args, **_kwargs: output,

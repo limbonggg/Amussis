@@ -52,7 +52,7 @@ class TestKnipAdapter:
         mock_result.stderr = stderr
         mock_result.returncode = returncode
         with patch(
-            "amussis.languages.typescript.detectors.knip_adapter.shutil.which",
+            "amussis.languages.typescript.detectors.knip_adapter.resolve_tool_path",
             return_value=which,
         ), patch("subprocess.run", return_value=mock_result, side_effect=side_effect):
             return detect_with_knip_result(path)

@@ -78,7 +78,7 @@ def kotlin_project(tmp_path):
         yield tmp_path, files
 
 
-def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project):
+def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project, monkeypatch):
     from amussis.languages.kotlin import fixers
 
     root, files = kotlin_project
@@ -94,6 +94,9 @@ def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project):
         assert argv[argv.index("--stdin-path") + 1] == str(files["Example.kt"])
         return subprocess.CompletedProcess(argv, 0, formatted if "--format" in argv else "", "[]")
 
+    monkeypatch.setattr(
+        fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
+    )
     fixer = fixers.make_ktlint_fixer(get_lang("kotlin").file_finder, run_subprocess=run)
     entries = [{"file": str(files[name]), "line": 1} for name in (
         "Example.kt", "generated/Bindings.kt", "build/Generated.kt",
@@ -109,7 +112,7 @@ def test_formatter_never_receives_excluded_or_unselected_files(kotlin_project):
 
 
 @pytest.mark.parametrize("failure", ["empty", "bad-json", "timeout", "missing-tool"])
-def test_formatter_failures_preserve_source(kotlin_project, failure):
+def test_formatter_failures_preserve_source(kotlin_project, failure, monkeypatch):
     from amussis.languages.kotlin import fixers
 
     root, files = kotlin_project
@@ -124,6 +127,9 @@ def test_formatter_failures_preserve_source(kotlin_project, failure):
         stdout = "" if failure == "empty" else "fun sample() = Unit\n"
         return subprocess.CompletedProcess(argv, 0, stdout, "not JSON")
 
+    monkeypatch.setattr(
+        fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
+    )
     fixer = fixers.make_ktlint_fixer(get_lang("kotlin").file_finder, run_subprocess=run)
     result = fixer.fix(
         [{"file": str(source), "line": 1}],
@@ -200,6 +206,11 @@ def test_detect_outside_the_project_root_is_refused(
     from amussis.languages._framework.generic_parts import tool_runner
 
     monkeypatch.setattr(tool_runner.subprocess, "run", run)
+    monkeypatch.setattr(
+        tool_runner,
+        "resolve_tool_path",
+        lambda *_a, **_k: "/usr/bin/ktlint",
+    )
     detect = get_lang("kotlin").detect_commands["ktlint_violation"]
 
     with pytest.raises(UsageError) as exc_info:
@@ -223,6 +234,11 @@ def test_detect_inside_the_project_root_reports_findings(kotlin_project, monkeyp
     from amussis.languages._framework.generic_parts import tool_runner
 
     monkeypatch.setattr(tool_runner.subprocess, "run", run)
+    monkeypatch.setattr(
+        tool_runner,
+        "resolve_tool_path",
+        lambda *_a, **_k: "/usr/bin/ktlint",
+    )
     detect = get_lang("kotlin").detect_commands["ktlint_violation"]
 
     entries = detect(argparse.Namespace(path=str(root)))
@@ -242,6 +258,9 @@ def test_concurrent_source_change_is_preserved(kotlin_project, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, "fun sample() = Unit\n" if "--format" in argv else "", "[]")
 
     monkeypatch.setattr(fixers.subprocess, "run", run)
+    monkeypatch.setattr(
+        fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
+    )
     result = get_lang("kotlin").fixers["ktlint-violation"].fix(
         [{"file": str(source), "line": 1}],
     )
@@ -321,7 +340,7 @@ def test_uncorrectable_violations_are_not_auto_resolved(kotlin_project):
     assert source.read_text() == 'fun BAD_NAME() {\n    println("hello")\n}\n'
 
 
-def test_format_source_routes_both_passes_through_the_injected_runner(tmp_path):
+def test_format_source_routes_both_passes_through_the_injected_runner(tmp_path, monkeypatch):
     """Both ktlint invocations share one runner door, not two bare subprocess calls."""
     from amussis.languages.kotlin import fixers
 
@@ -334,13 +353,16 @@ def test_format_source_routes_both_passes_through_the_injected_runner(tmp_path):
             return subprocess.CompletedProcess(argv, 0, "formatted\n", "")
         return subprocess.CompletedProcess(argv, 0, "[]", "")
 
+    monkeypatch.setattr(
+        fixers, "resolve_tool_path", lambda *_a, **_k: "/usr/bin/ktlint"
+    )
     result = fixers._format_source(
         filepath, "raw\n", tmp_path, run_subprocess=run
     )
     assert result == ("formatted\n", True)
     assert len(calls) == 2
     argv, options = calls[0]
-    assert argv[0] == "ktlint"
+    assert argv[0] == "/usr/bin/ktlint"
     assert "--format" in argv
     assert argv[argv.index("--stdin-path") + 1] == str(filepath)
     assert options["input"] == "raw\n"

@@ -21,7 +21,6 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import signal
 import subprocess  # nosec B404
 import tempfile
@@ -35,7 +34,14 @@ from amussis.base.discovery.source import (
     get_gitignore_exclude_relpaths,
 
 )
+from amussis.base.exec_resolution import resolve_tool_path
 from amussis.base.output.fallbacks import warn_best_effort
+
+# Pinned fallback (SEC-S3): ``npx --yes jscpd`` would fetch whatever the
+# registry calls latest at scan time — mutable supply-chain code. The
+# npx arm names an exact version instead. Bump deliberately, never to a
+# floating range.
+_JSCPD_NPX_PIN = "jscpd@5.4.3"
 
 logger = logging.getLogger(__name__)
 
@@ -245,20 +251,24 @@ def _parse_jscpd_report(report: dict, scan_path: Path) -> list[dict]:
     return entries
 
 
-def _resolve_jscpd_command() -> list[str] | None:
+def _resolve_jscpd_command(scan_root: Path | str | None = None) -> list[str] | None:
     """Return the best available command prefix for running jscpd.
 
     Prefers a locally/globally installed ``jscpd`` executable over ``npx``.
-    Returns ``None`` when neither ``jscpd`` nor ``npx`` can be found.
+    Both are resolved outside *scan_root* (SEC-S3: a repo-shipped
+    ``jscpd``/``npx`` at the scan root must never win on Windows). The
+    npx fallback is pinned to an exact version — never ``--yes jscpd``
+    (mutable registry latest). Returns ``None`` when neither resolves.
     """
-    jscpd_path = shutil.which("jscpd")
+    root: Path | str = scan_root if scan_root is not None else Path.cwd()
+    jscpd_path = resolve_tool_path("jscpd", root)
     if jscpd_path:
         logger.debug("jscpd: using installed executable at %s", jscpd_path)
         return [jscpd_path]
-    npx_path = shutil.which("npx")
+    npx_path = resolve_tool_path("npx", root)
     if npx_path:
-        logger.debug("jscpd: falling back to npx at %s", npx_path)
-        return [npx_path, "--yes", "jscpd"]
+        logger.debug("jscpd: falling back to pinned npx at %s", npx_path)
+        return [npx_path, "--yes", _JSCPD_NPX_PIN]
     return None
 
 
@@ -286,7 +296,7 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     """
     if not cmd_prefix or "jscpd" not in Path(cmd_prefix[-1]).name:
         return None
-    if not any(Path(part).name == "npx" for part in cmd_prefix):
+    if not any(Path(part).name.lower().startswith("npx") for part in cmd_prefix):
         return None
     for key in os.environ:
         if key.upper().replace("-", "_") == "NPM_CONFIG_PREFER_OFFLINE":
@@ -328,7 +338,7 @@ def _run_jscpd_command(
 
 def detect_with_jscpd(path: Path) -> list[dict] | None:
     """Run jscpd on *path* and return duplication entries, or None on failure."""
-    cmd_prefix = _resolve_jscpd_command()
+    cmd_prefix = _resolve_jscpd_command(path)
     if cmd_prefix is None:
         warn_best_effort(
             "Boilerplate duplication detection skipped: jscpd/npx not found. "

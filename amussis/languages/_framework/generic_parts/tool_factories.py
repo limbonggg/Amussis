@@ -24,6 +24,7 @@ from amussis.languages._framework.generic_parts.tool_runner import (
     SubprocessRun,
     ToolParser,
     ToolRunResult,
+    is_unresolvable_argv,
     resolve_command_argv,
     run_tool_result,
 )
@@ -198,9 +199,12 @@ def make_generic_fixer(
         if not path:
             raise ValueError("generic fixers need the scan path to run their tool")
         runner = run_subprocess or subprocess.run
+        fix_argv = resolve_command_argv(fix_cmd, scan_root=path)
+        if is_unresolvable_argv(fix_argv):
+            return FixResult(entries=[], skip_reasons={"tool_unavailable": len(entries)})
         try:
             runner(
-                resolve_command_argv(fix_cmd),
+                fix_argv,
                 shell=False,
                 cwd=str(path),
                 capture_output=True,

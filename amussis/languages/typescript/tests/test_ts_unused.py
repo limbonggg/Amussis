@@ -135,7 +135,7 @@ class TestDenoFallback:
             recorded["timeout"] = kwargs["timeout"]
             return _Result()
 
-        monkeypatch.setattr(ts_unused_mod.shutil, "which", lambda _name: npx_path)
+        monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: npx_path)
         monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
         tsconfig = tmp_path / "tsconfig.amussis.json"
         result = ts_unused_mod._run_tsc_unused_check(tmp_path, tsconfig)
@@ -154,7 +154,7 @@ class TestDenoFallback:
         assert recorded["timeout"] == 120
 
     def test_run_tsc_unused_check_raises_without_npx(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(ts_unused_mod.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(ts_unused_mod, "resolve_tool_path", lambda *_a, **_k: None)
 
         with pytest.raises(OSError, match="TypeScript compiler not found"):
             ts_unused_mod._run_tsc_unused_check(tmp_path, tmp_path / "tsconfig.json")
@@ -232,9 +232,9 @@ class TestDenoFallback:
             return _Result()
 
         monkeypatch.setattr(
-            ts_unused_mod.shutil,
-            "which",
-            lambda name: "/opt/homebrew/bin/npx" if name == "npx" else None,
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
         monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
         entries, total = detect_unused(tmp_path / "src")
@@ -262,9 +262,9 @@ class TestDenoFallback:
             return _Result()
 
         monkeypatch.setattr(
-            ts_unused_mod.shutil,
-            "which",
-            lambda name: "/opt/homebrew/bin/npx" if name == "npx" else None,
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
         monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
 
@@ -303,9 +303,9 @@ class TestDenoFallback:
             return _Result()
 
         monkeypatch.setattr(
-            ts_unused_mod.shutil,
-            "which",
-            lambda name: "/opt/homebrew/bin/npx" if name == "npx" else None,
+            ts_unused_mod,
+            "resolve_tool_path",
+            lambda name, *_a, **_k: "/opt/homebrew/bin/npx" if name == "npx" else None,
         )
         monkeypatch.setattr(ts_unused_mod._proc_runtime, "run", _fake_run)
         entries, total = detect_unused(tmp_path / "src")

@@ -156,8 +156,8 @@ class TestPrintFixSummary:
 
         fixer = FixerConfig(
             label="unused imports",
-            detect=lambda: None,
-            fix=lambda: None,
+            detect=lambda *_a, **_k: None,
+            fix=lambda *_a, **_k: None,
             detector="unused",
             verb="Removed",
             dry_verb="Would remove",
@@ -174,8 +174,8 @@ class TestPrintFixSummary:
 
         fixer = FixerConfig(
             label="unused imports",
-            detect=lambda: None,
-            fix=lambda: None,
+            detect=lambda *_a, **_k: None,
+            fix=lambda *_a, **_k: None,
             detector="unused",
             verb="Removed",
             dry_verb="Would remove",
@@ -191,8 +191,8 @@ class TestPrintFixSummary:
 
         fixer = FixerConfig(
             label="README doctest harnesses",
-            detect=lambda: None,
-            fix=lambda: None,
+            detect=lambda *_a, **_k: None,
+            fix=lambda *_a, **_k: None,
             detector="rust_doctest",
             verb="Added",
             dry_verb="Would add",
@@ -294,7 +294,7 @@ class TestToolBackedFixers:
 
         applied = {}
         monkeypatch.setattr(cmd_mod, "resolve_fixer_config", lambda _a, _n: (None, fixer))
-        monkeypatch.setattr(cmd_mod, "_warn_uncommitted_changes", lambda: None)
+        monkeypatch.setattr(cmd_mod, "_warn_uncommitted_changes", lambda *_a, **_k: None)
         monkeypatch.setattr(cmd_mod, "show_fix_dry_run_samples", lambda *_a: None)
         monkeypatch.setattr(cmd_mod, "_report_dry_run", lambda *_a: None)
         monkeypatch.setattr(

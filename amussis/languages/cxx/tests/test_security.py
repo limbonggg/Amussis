@@ -26,8 +26,8 @@ def test_detect_cxx_security_falls_back_to_regex_with_reduced_coverage_when_tool
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda _cmd: None),
+        "resolve_tool_path",
+        lambda *_a, **_k: None,
         raising=False,
     )
 
@@ -68,8 +68,8 @@ def test_detect_cxx_security_normalizes_clang_tidy_findings_when_compile_command
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=_fake_which),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=False,
     )
     monkeypatch.setattr(
@@ -115,8 +115,8 @@ def test_detect_cxx_security_uses_cppcheck_when_clang_tidy_missing_without_reduc
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=_fake_which),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=False,
     )
     monkeypatch.setattr(
@@ -152,8 +152,8 @@ def test_detect_cxx_security_retries_cppcheck_per_file_after_batch_timeout(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/cppcheck.exe" if cmd == "cppcheck" else None,
         raising=False,
     )
 
@@ -211,8 +211,8 @@ def test_detect_cxx_security_retries_clang_tidy_per_file_after_batch_failure(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=False,
     )
 
@@ -270,8 +270,8 @@ def test_detect_cxx_security_keeps_reduced_coverage_when_partial_clang_tidy_retr
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=False,
     )
 
@@ -330,8 +330,8 @@ def test_detect_cxx_security_uses_unique_names_for_same_kind_same_line_findings(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=False,
     )
 
@@ -379,8 +379,8 @@ def test_detect_cxx_security_prefers_clang_tidy_for_duplicate_same_line(tmp_path
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=_fake_which),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=False,
     )
     monkeypatch.setattr(
@@ -416,8 +416,8 @@ def test_detect_cxx_security_falls_back_to_regex_when_scan_root_detection_fails(
     )
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda _cmd: None),
+        "resolve_tool_path",
+        lambda *_a, **_k: None,
         raising=False,
     )
 
@@ -442,8 +442,8 @@ def test_detect_cxx_security_falls_back_to_regex_for_header_only_scan(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=False,
     )
 
@@ -468,8 +468,8 @@ def test_detect_cxx_security_keeps_distinct_same_line_tool_findings(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=lambda cmd: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: "C:/tools/clang-tidy.exe" if cmd == "clang-tidy" else None,
         raising=False,
     )
 
@@ -651,8 +651,8 @@ def test_detect_cxx_security_ignores_findings_outside_scoped_files(
 
     monkeypatch.setattr(
         security_tools_mod,
-        "shutil",
-        SimpleNamespace(which=_fake_which),
+        "resolve_tool_path",
+        lambda cmd, *_a, **_k: _fake_which(cmd),
         raising=False,
     )
     monkeypatch.setattr(

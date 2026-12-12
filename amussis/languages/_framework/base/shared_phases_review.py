@@ -144,7 +144,7 @@ def phase_boilerplate_duplication(
         fingerprint = _file_fingerprint(
             scan_root=path,
             files=detector_files,
-            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',))}",
+            salt=f"boilerplate:{getattr(lang, 'name', '')}:{_detector_tool_key(lang, ('jscpd',), path)}",
         )
     entries: list[dict[str, Any]] | None = (
         _load_cached_boilerplate_entries(cache, fingerprint=fingerprint)
@@ -300,7 +300,7 @@ def phase_security(
             files=files,
             zone_map=zone_map,
             include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang)}",
+            salt=f"security:{getattr(lang, 'name', '')}:{_security_tool_key(lang, path)}",
         )
     review_cache = getattr(lang, "review_cache", None)
     lang_name = str(getattr(lang, "name", ""))
