@@ -3,15 +3,18 @@
 # CodeQL is the automated reader of dangerous execution patterns in the
 # Python tree; the test suite exercises behaviour, it does not audit it.
 # github/codeql-action is GitHub's own and free for public repositories.
-#
-# Automatic triggers are disabled before public launch: code scanning needs
-# GitHub Advanced Security on a non-public repository, and this repository
-# does not have it. Re-enable the push/pull_request/schedule triggers at
-# launch. Until then only a deliberate manual dispatch runs the workflow.
+# This is a public repository, so code scanning is available without a
+# paid plan. Results report to the code scanning dashboard when enabled
+# under repository settings; the workflow reports, it does not gate merges.
 
 name: CodeQL
 
 on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "43 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -31,16 +34,16 @@ jobs:
       matrix:
         language: [python]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
           build-mode: none
 
       - name: Analyze
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: "/language:${{ matrix.language }}"

@@ -1,22 +1,68 @@
-# CI toolchain constraints.
+# CI toolchain.
 #
 # Used two ways by .github/workflows/ci.yml:
 #   python -m pip install -r requirements/ci.txt          # install the tools
 #   python -m pip install -e ".[full]" -c requirements/ci.txt   # constrain extras
 #
-# Regenerate the exact pins with:
-#   python -m pip freeze | grep -Ei '^(pytest|mypy|ruff|import-linter|build|twine|pyyaml)=='
+# Every line is an exact `==` pin of the full resolved closure, so a CI run
+# installs precisely what was frozen and a red build is bisectable against
+# this file. The freeze was produced in a Python 3.11 venv with:
+#   python -m pip install --upgrade pip pytest mypy ruff import-linter build twine PyYAML
+#   python -m pip freeze
+# `pip` is pinned so bootstrap installs the frozen pip instead of floating;
+# the build backend is not listed because pyproject.toml's build-system
+# resolves it under build isolation, outside this constraints file.
 #
-# Exact pins are only recorded for packages whose version was read back from a
-# working environment.  The remaining tools carry the version band this project
-# supports instead of an invented pin; freeze them to `==` before relying on a
-# red build being bisectable.
+# Regenerate after a deliberate bump (install the new versions, then):
+#   python -m pip freeze | grep -Ei '^[a-zA-Z0-9_.-]+=='
+# and commit the refreshed list. Dependabot proposes bumps to this file
+# weekly (.github/dependabot.yml); review them like any code change.
 
+pip==26.3.1
 pytest==9.2.0
 PyYAML==6.0.4
-
-mypy>=2.4,<3
-ruff>=0.6,<1
-import-linter>=2.0,<3
-build>=1.2,<2
-twine>=7,<8
+mypy==2.4.1
+ruff==0.17.7
+import-linter==2.17
+build==1.6.1
+twine==7.0.0
+ast_serialize==0.13.1
+backports.tarfile==1.2.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==51.0.1
+docutils==0.23.1
+grimp==3.21
+id==1.6.1
+idna==3.22
+importlib_metadata==10.2.0
+iniconfig==2.3.1
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
+jeepney==0.9.0
+keyring==25.7.0
+lazy-importer==0.1.0
+librt==0.17.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+more-itertools==11.2.1
+mypy_extensions==1.2.0
+nh3==0.3.8
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+pycparser==3.12
+Pygments==2.21.0
+pyproject_hooks==1.3.3
+readme_renderer==46.0
+requests==2.34.2
+requests-toolbelt==1.0.0
+rfc3986==2.0.0
+rich==15.0.0
+SecretStorage==3.5.0
+typing_extensions==4.16.0
+urllib3==2.8.0
+zipp==4.1.2

@@ -40,10 +40,25 @@ Additional jobs:
   suite is proven where contributors actually run it.
 
 Artifacts uploaded:
-- `pytest-core-report`
-- `pytest-full-report`
-- `pytest-windows-report`
-- `dist-packages`
+- `pytest-core-report` (retention 14 days)
+- `pytest-full-report` (retention 14 days)
+- `pytest-windows-report` (retention 14 days)
+- `dist-packages` (retention 30 days)
+
+Each test job also publishes its test counts (tests/failures/errors/skipped
+from the JUnit report) to the job summary (`$GITHUB_STEP_SUMMARY`), so triage
+does not require downloading artifacts.
+
+## Dependency Updates and Supply Chain
+
+Every third-party action reference is pinned to a full-length commit SHA with
+its version tag in a trailing comment, and `requirements/ci.txt` freezes the
+full CI toolchain closure (including `pip` itself) to exact `==` pins.
+Dependabot (`.github/dependabot.yml`) proposes weekly grouped updates for
+both the `github-actions` and `pip` ecosystems; nothing auto-merges, so an
+upstream breakage surfaces in a reviewable pull request rather than in a
+contributor's CI run. The pip cache key includes `requirements/ci.txt`
+alongside `pyproject.toml`, so a pin bump busts the cache.
 
 ### 2) Integration (`.github/workflows/integration.yml`)
 
@@ -63,14 +78,23 @@ Jobs:
 Notes:
 - Integration workflow is intentionally separate from required PR checks.
 - Failures should be triaged, but do not block normal merges by policy.
+- On a scheduled run, a failed lane opens (or comments on) one deduplicated
+  issue via the `report-failures` job, so a silently rotting nightly lane
+  surfaces where a human looks. That job alone holds `issues: write`.
 
 ### 3) CodeQL (`.github/workflows/codeql.yml`)
 
 Triggers:
-- `workflow_dispatch` only until public launch. Code scanning requires GitHub
-  Advanced Security on a non-public repository, and this repository does not
-  have it, so a dispatched run fails with "code scanning is not enabled".
-  Re-enable the automatic triggers at launch.
+- `push` to `main`
+- `pull_request`
+- Weekly schedule (Monday 05:43 UTC)
+- manual (`workflow_dispatch`)
+
+This is a public repository, where code scanning is available without a paid
+plan. The workflow file reports normally; results reach the code scanning
+dashboard once code scanning is enabled under repository settings (a
+repository-settings step, separate from this file). Until that setting is on,
+runs report that code scanning is not enabled for the repository.
 
 Job:
 - `analyze`
@@ -103,23 +127,31 @@ its allowlist or the workflows that run it.
 
 ## Branch Protection Policy (`main`)
 
-Required status checks:
-- `CI / lint`
-- `CI / typecheck`
-- `CI / arch-contracts`
-- `CI / ci-contracts`
-- `CI / blob-scan`
-- `CI / tests-core`
-- `CI / tests-full`
-- `CI / package-smoke`
+Required status checks (the context strings GitHub matches verbatim are the
+bare job names):
+- `lint`
+- `typecheck`
+- `arch-contracts`
+- `ci-contracts`
+- `blob-scan`
+- `tests-core`
+- `tests-full`
+- `package-smoke`
 
-Pull request policy:
-- Require PRs before merging
-- Require at least 1 approving review
-- Dismiss stale approvals on new commits
-- Require conversation resolution
+Pull request policy (as currently enforced on `main`):
+- Require PRs before merging (a direct push to `main` is rejected)
+- Require the 8 status checks above
+
+Deviation from the earlier draft policy, deliberate for a solo-maintainer
+repository: no approving review is required (a lone maintainer cannot approve
+their own pull requests), conversation resolution is not required, and admin
+enforcement is off so the maintainer can recover a broken `main`. Tighten
+these if a second maintainer joins.
 
 Enforcement notes:
+- Branch protection is active on `main` with the 8 required contexts above;
+  there is no separate ruleset. GitHub matches the bare job-name strings
+  verbatim (no `CI / ` prefix).
 - Admin enforcement can be enabled later after workflow stability is proven.
 
 ## Local Parity Commands

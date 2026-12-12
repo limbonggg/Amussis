@@ -59,12 +59,12 @@ install-hooks:
 	@echo "Git hooks installed."
 
 install-ci-tools: install-hooks
-	$(PIP) install --upgrade pip
-	$(PIP) install -e . pytest mypy ruff import-linter build twine pyyaml
+	$(PIP) install -r requirements/ci.txt
+	$(PIP) install -e . -c requirements/ci.txt
 
 install-full-tools: install-hooks
-	$(PIP) install --upgrade pip
-	$(PIP) install -e ".[full]" pytest ruff
+	$(PIP) install -r requirements/ci.txt
+	$(PIP) install -e ".[full]" -c requirements/ci.txt
 
 # A check must not mutate the environment.  Gate targets depend on this;
 # `make setup` is the one target allowed to install.
@@ -116,9 +116,8 @@ package-smoke: check-tools
 	twine check dist/*
 	python -m venv .pkg-smoke
 	. .pkg-smoke/$(VENV_BIN)/activate && \
-		python -m pip install --upgrade pip && \
 		WHEEL=$$(python -c "import glob,os; print(max(glob.glob('dist/amussis-*.whl'), key=os.path.getmtime))") && \
-		python -m pip install "$$WHEEL[full]" && \
+		python -m pip install "$$WHEEL[full]" -c requirements/ci.txt && \
 		python -c "from importlib.resources import files; from pathlib import Path; docs=Path('docs'); bundled=files('amussis.data.global'); names=sorted(p.name for p in docs.glob('*.md')); assert names; missing=[name for name in names if not bundled.joinpath(name).is_file()]; assert not missing, f'missing bundled docs: {missing}'; mismatched=[name for name in names if bundled.joinpath(name).read_text(encoding='utf-8') != (docs / name).read_text(encoding='utf-8')]; assert not mismatched, f'mismatched bundled docs: {mismatched}'" && \
 		python -c "import importlib.metadata as m,sys; extras=set(m.metadata('amussis').get_all('Provides-Extra') or []); required={'full','treesitter','python-security','scorecard'}; missing=required-extras; print('missing extras metadata:', sorted(missing)) if missing else None; sys.exit(1 if missing else 0)" && \
 		amussis --help > /dev/null
