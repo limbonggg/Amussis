@@ -98,6 +98,58 @@ def test_bare_host_omits_phases_that_never_apply(monkeypatch):
     assert missing[-1].startswith("tree-sitter extras")
 
 
+def test_not_yet_imported_state_is_probed_not_reported_absent(monkeypatch):
+    """A report before any tree-sitter import answers from a real attempt.
+
+    The probe records the state; the fake importer proves the import ran.
+    ``has_tree_sitter_language_pack`` then agrees with the recorded answer
+    instead of defaulting unknown to absent (False).
+    """
+    from amussis.languages._framework.base import phase_registry
+
+    probed = {"n": 0}
+
+    def fake_probe() -> None:
+        probed["n"] += 1
+        phase_registry.set_treesitter_extras_state(True, None)
+
+    monkeypatch.setattr(phase_registry, "set_treesitter_probe", lambda _p: None)
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", fake_probe)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 0)
+
+    assert capabilities.has_tree_sitter_language_pack() is True
+    assert probed["n"] == 1
+    # Second read hits the recorded state; no re-probe.
+    assert capabilities.has_tree_sitter_language_pack() is True
+    assert probed["n"] == 1
+
+
+def test_genuinely_absent_state_reports_absent_without_coverage_synthesis(monkeypatch):
+    """Recorded absence stays absent; unknown synthesizes nothing."""
+    from amussis.languages._framework.base import phase_registry
+
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", (False, None))
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+
+    assert capabilities.has_tree_sitter_language_pack() is False
+    assert capabilities._treesitter_unknown() is False
+    assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go"))
+
+
+def test_unknown_state_synthesizes_no_reduced_coverage(monkeypatch):
+    """No recorded answer (never probed) must not invent absent-extras losses."""
+    from amussis.languages._framework.base import phase_registry
+
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+
+    assert capabilities._treesitter_unknown() is True
+    assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go")) == []
+
+
 def test_bare_host_full_depth_plugin_omits_unused_imports(monkeypatch):
     monkeypatch.setattr(capabilities, "has_tree_sitter_language_pack", lambda: False)
 

@@ -945,6 +945,48 @@ class TestOperatorConfigContainment:
         assert config["target_strict_score"] == 100
         assert config["badge_path"] == "docs/badge.svg"
 
+    def test_repository_root_repurpose_invalidates_without_manual_clear(
+        self, set_project_root, monkeypatch
+    ):
+        """``git init`` / ``.git`` removal must flip the cached containment answer.
+
+        The memo revalidates by stat fingerprint, so repurposing the scan root
+        in-process re-probes; an unchanged tree still hits the cache (no
+        shell-out second time) -- the probe count proves which happened.
+        """
+        import shutil
+        import subprocess
+
+        from amussis.base.config import operator as op_mod
+
+        probes = {"n": 0}
+        real_find = op_mod._find_repository_root
+
+        def counting_find(root: str):
+            probes["n"] += 1
+            return real_find(root)
+
+        monkeypatch.setattr(op_mod, "_find_repository_root", counting_find)
+        op_mod.clear_repository_root_cache_for_tests()
+        root = set_project_root
+        assert op_mod._repository_root() is None
+        assert op_mod._repository_root() is None
+        assert probes["n"] == 1, "unchanged tree must hit the memo"
+
+        if shutil.which("git") is None:
+            pytest.skip("git not available")
+        proc = subprocess.run(
+            ["git", "init", "-q", str(root)], capture_output=True, text=True
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert op_mod._repository_root() == root.resolve()
+        assert probes["n"] == 2, "git init must invalidate the memo"
+
+        shutil.rmtree(root / ".git")
+        assert op_mod._repository_root() is None
+        assert probes["n"] == 3, ".git removal must invalidate again"
+        op_mod.clear_repository_root_cache_for_tests()
+
     def test_save_refuses_to_write_inside_the_tree(self, set_project_root, monkeypatch):
         """The operator's own command must not plant the file.
 

@@ -14,6 +14,29 @@ from amussis.languages._framework.base import phase_registry
 from amussis.languages._framework.base.types import DetectorCoverageStatus, LangConfig
 
 
+_PROBE_ATTEMPTS = 0
+
+
+def _probe_treesitter_extras() -> tuple[bool, str | None] | None:
+    """Real import probe, once; ``None`` only when even that recorded nothing.
+
+    ``treesitter_extras_state()`` probes on a miss once the package registered
+    its probe; when it did not, import the package here (its ``__init__`` runs
+    the same real import) so a not-yet-imported host answers from an attempt
+    instead of defaulting unknown to absent. One attempt per process.
+    """
+    state = phase_registry.treesitter_extras_state()
+    global _PROBE_ATTEMPTS
+    if state is None and _PROBE_ATTEMPTS == 0:
+      _PROBE_ATTEMPTS += 1
+      try:
+          import amussis.languages._framework.treesitter as _ts  # noqa: F401
+      except Exception:  # pragma: no cover - degraded host; stays unknown
+          pass
+      state = phase_registry.treesitter_extras_state()
+    return state
+
+
 def has_tree_sitter_language_pack() -> bool:
     """Return True when the tree-sitter extras are installed *and* importable.
 
@@ -24,13 +47,18 @@ def has_tree_sitter_language_pack() -> bool:
 
     ``find_spec`` is not a substitute: a module can be findable and still fail
     to import (a half-installed native dependency does exactly that), and such
-    a host must not be told to install what it already has. ``None`` means the
-    package has not been imported, so no import has been attempted; a plugin
-    only reaches this report through its tree-sitter surface, which imports the
-    package, so that is not a false "absent" for a reportable language.
+    a host must not be told to install what it already has. This read probes
+    the real import first (see :func:`_probe_treesitter_extras`), so a report
+    before any tree-sitter import still answers from a real attempt; the
+    synthesizers treat a still-unknown answer as "do not synthesize".
     """
-    state = phase_registry.treesitter_extras_state()
+    state = _probe_treesitter_extras()
     return bool(state[0]) if state is not None else False
+
+
+def _treesitter_unknown() -> bool:
+    """True when no real import attempt has recorded an answer yet."""
+    return _probe_treesitter_extras() is None
 
 
 SHARED_PHASE_LABELS = frozenset(
@@ -81,17 +109,13 @@ def noop_extract_functions(path: Path) -> list[Any]:
 def generic_zone_rules(extensions: list[str]) -> list[ZoneRule]:
     """Minimal zone rules: test dirs -> test, vendor/node_modules -> vendor, plus common."""
     del extensions
-    return [
-        ZoneRule(Zone.VENDOR, ["/node_modules/"]),
-    ] + COMMON_ZONE_RULES
+    return [ZoneRule(Zone.VENDOR, ["/node_modules/"])] + COMMON_ZONE_RULES
 
 
 AST_SMELLS_LABEL = "AST smells"
 COHESION_LABEL = "Responsibility cohesion"
 UNUSED_IMPORTS_LABEL = "Unused imports"
-TREESITTER_PHASE_LABELS = frozenset(
-    {AST_SMELLS_LABEL, COHESION_LABEL, UNUSED_IMPORTS_LABEL}
-)
+TREESITTER_PHASE_LABELS = frozenset({AST_SMELLS_LABEL, COHESION_LABEL, UNUSED_IMPORTS_LABEL})
 COMPLEXITY_SIGNALS_LABEL = "tree-sitter complexity signals"
 EXTRACTION_FALLBACK_LABEL = "tree-sitter function extraction (regex fallback)"
 
@@ -357,7 +381,9 @@ def _missing_optional_phases(cfg: Any) -> list[str]:
     present = {phase.label for phase in getattr(cfg, "phases", ()) or ()}
     missing = [label for label in expected.phases if label not in present]
 
-    extras_absent = not has_tree_sitter_language_pack()
+    # Unknown (never probed) is not absent: do not synthesize the
+    # extras-absent losses below from a missing answer.
+    extras_absent = not has_tree_sitter_language_pack() and not _treesitter_unknown()
     if extras_absent and expected.complexity_signals:
         missing.append(COMPLEXITY_SIGNALS_LABEL)
     if extras_absent and expected.extraction_fallback:
@@ -419,7 +445,7 @@ def treesitter_extras_coverage_records(cfg: Any) -> list[DetectorCoverageStatus]
     pack is installed (per-phase grammar records own that failure mode) or
     when nothing the plugin declared is missing.
     """
-    if has_tree_sitter_language_pack():
+    if has_tree_sitter_language_pack() or _treesitter_unknown():
         return []
 
     expected = _expected_treesitter_capability(cfg)
@@ -427,73 +453,47 @@ def treesitter_extras_coverage_records(cfg: Any) -> list[DetectorCoverageStatus]
     remediation = _extras_remediation()
     records: list[DetectorCoverageStatus] = []
 
+    def reduced(coverage, summary, impact, reason):
+        detector, confidence = coverage
+        return DetectorCoverageStatus(
+            detector=detector, status="reduced", confidence=confidence,
+            summary=summary, impact=impact, remediation=remediation, reason=reason,
+        )
+
     for label in expected.phases:
         coverage = _TREESITTER_PHASE_COVERAGE.get(label)
         if coverage is None or label in present:
             continue
-        detector, confidence = coverage
-        records.append(
-            DetectorCoverageStatus(
-                detector=detector,
-                status="reduced",
-                confidence=confidence,
-                summary=(
-                    f"{label} did not run: the tree-sitter extras are not "
-                    "installed, so its phase was never registered."
-                ),
-                impact=(
-                    f"{label} findings are missing from this scan; their clean "
-                    "result is not evidence of clean code."
-                ),
-                remediation=remediation,
-                reason=TREESITTER_EXTRAS_UNAVAILABLE_REASON,
-            )
-        )
-
+        records.append(reduced(
+            coverage,
+            f"{label} did not run: the tree-sitter extras are not "
+            "installed, so its phase was never registered.",
+            f"{label} findings are missing from this scan; their clean "
+            "result is not evidence of clean code.",
+            TREESITTER_EXTRAS_UNAVAILABLE_REASON,
+        ))
     if expected.complexity_signals:
-        detector, confidence = _COMPLEXITY_SIGNALS_COVERAGE
-        records.append(
-            DetectorCoverageStatus(
-                detector=detector,
-                status="reduced",
-                confidence=confidence,
-                summary=(
-                    "Tree-sitter complexity signals did not run: the tree-sitter "
-                    "extras are not installed, so structural analysis used its "
-                    "regex signals only."
-                ),
-                impact=(
-                    "Nesting depth, long-function, cyclomatic-complexity, "
-                    "parameter-count and callback-depth findings are missing "
-                    "from this scan."
-                ),
-                remediation=remediation,
-                reason=TREESITTER_EXTRAS_FALLBACK_REASON,
-            )
-        )
-
+        records.append(reduced(
+            _COMPLEXITY_SIGNALS_COVERAGE,
+            "Tree-sitter complexity signals did not run: the tree-sitter "
+            "extras are not installed, so structural analysis used its "
+            "regex signals only.",
+            "Nesting depth, long-function, cyclomatic-complexity, "
+            "parameter-count and callback-depth findings are missing "
+            "from this scan.",
+            TREESITTER_EXTRAS_FALLBACK_REASON,
+        ))
     if expected.extraction_fallback:
-        detector, confidence = _EXTRACTION_FALLBACK_COVERAGE
-        records.append(
-            DetectorCoverageStatus(
-                detector=detector,
-                status="reduced",
-                confidence=confidence,
-                summary=(
-                    "Function extraction ran on the regex fallback: the "
-                    "tree-sitter extras are not installed, so declarations "
-                    "were recovered without a grammar."
-                ),
-                impact=(
-                    "Signature and structural conclusions rest on regex-extracted "
-                    "declarations, which miss call- and nesting-shaped declarations "
-                    "a grammar resolves."
-                ),
-                remediation=remediation,
-                reason=TREESITTER_EXTRAS_FALLBACK_REASON,
-            )
-        )
-
+        records.append(reduced(
+            _EXTRACTION_FALLBACK_COVERAGE,
+            "Function extraction ran on the regex fallback: the "
+            "tree-sitter extras are not installed, so declarations "
+            "were recovered without a grammar.",
+            "Signature and structural conclusions rest on regex-extracted "
+            "declarations, which miss call- and nesting-shaped "
+            "declarations a grammar resolves.",
+            TREESITTER_EXTRAS_FALLBACK_REASON,
+        ))
     return records
 
 

@@ -16,11 +16,11 @@ attestation and no audit entry -- the very gates ``amussis suppress`` and
 The fix is a scope split, not a new check:
 
 * **Project scope** -- presentational and language tuning. Lives in the repo.
-  Fine to be attacker-controlled, because it only affects output shape.
+    Fine to be attacker-controlled, because it only affects output shape.
 * **Operator scope** -- anything that changes *behaviour*, *reach* or *score
-  threshold*. Lives outside the repository, in a file the scan target cannot
-  write. ``OPERATOR_SCOPE_KEYS`` is the list, and it is the single source of
-  truth for every enforcement point.
+    threshold*. Lives outside the repository, in a file the scan target cannot
+    write. ``OPERATOR_SCOPE_KEYS`` is the list, and it is the single source of
+    truth for every enforcement point.
 
 Location resolution, highest precedence first:
 
@@ -136,6 +136,7 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     ),
 }
 
+
 class OperatorConfigInTreeError(PermissionError):
     """Deliberate refusal: the operator config would land inside the scanned tree.
 
@@ -211,7 +212,10 @@ _CONTAINMENT_WARNED: set[str] = set()
 
 _ZONE_OVERRIDES_WARNED: set[tuple[str, tuple[tuple[str, str], ...]]] = set()
 
-_REPO_ROOT_CACHE: dict[str, Path | None] = {}
+# Git toplevel per project root, revalidated by stat fingerprint (root +
+# ``.git`` at root and at the cached toplevel): repurposing a directory
+# in-process flips a component and re-probes; no shell-out on a hit.
+_REPO_ROOT_CACHE: dict[str, tuple[Path | None, tuple | None]] = {}
 
 
 def operator_config_in_project(path: Path | None = None) -> bool:
@@ -252,11 +256,10 @@ def _repository_root() -> Path | None:
     and containment checked only against it would let the repository's own
     operator config through as if it were an operator-side file.
 
-    Memoised per project root: containment is now asked on every config load,
-    and shelling out to ``git`` each time would be the expensive half of a
-    check that cannot change during a run. The memo is process-scoped state:
-    a long-lived caller that turns a directory into a work tree (or moves one)
-    clears it with :func:`clear_repository_root_cache_for_tests`.
+    Memoised per project root (containment is asked on every config load;
+    shelling out to ``git`` each time would be the expensive half), revalidated
+    cheaply on every hit: a directory repurposed in-process (``git init`` /
+    ``.git`` removal) re-probes instead of serving a stale answer.
     """
     try:
         from amussis.base.discovery.paths import get_project_root
@@ -264,10 +267,30 @@ def _repository_root() -> Path | None:
         key = str(Path(get_project_root()).resolve())
     except (OSError, ValueError, ImportError):  # pragma: no cover - defensive
         return None
-    if key in _REPO_ROOT_CACHE:
-        return _REPO_ROOT_CACHE[key]
-    _REPO_ROOT_CACHE[key] = _find_repository_root(key)
-    return _REPO_ROOT_CACHE[key]
+    cached = _REPO_ROOT_CACHE.get(key)
+    if cached is not None and cached[1] == _repository_fingerprint(key, cached[0]):
+        return cached[0]
+    found = _find_repository_root(key)
+    _REPO_ROOT_CACHE[key] = (found, _repository_fingerprint(key, found))
+    return found
+
+
+def _stat_sig(path: str) -> tuple:
+    """``(exists, ino, mtime_ns)`` for ``path``; zeros when it cannot be stat'ed."""
+    try:
+      st = os.stat(path)
+    except OSError:
+      return (False, 0, 0)
+    return (True, st.st_ino, st.st_mtime_ns)
+
+
+def _repository_fingerprint(root: str, toplevel: Path | None) -> tuple:
+    """Root + ``.git`` stats (plus toplevel stats when cached). Repurpose flips a part."""
+    parts = [_stat_sig(root), _stat_sig(os.path.join(root, ".git"))]
+    if toplevel is not None:
+      top = str(toplevel)
+      parts += [_stat_sig(top), _stat_sig(os.path.join(top, ".git"))]
+    return tuple(parts)
 
 
 def _find_repository_root(root: str) -> Path | None:
@@ -282,11 +305,7 @@ def _find_repository_root(root: str) -> Path | None:
     """
     try:
         import subprocess
-
-        from amussis.base.exec_resolution import (
-            prepare_spawn_command,
-            resolve_tool_path,
-        )
+        from amussis.base.exec_resolution import prepare_spawn_command, resolve_tool_path
     except ImportError:  # pragma: no cover - stdlib is always present
         return None
     git = resolve_tool_path("git", root)
@@ -295,16 +314,10 @@ def _find_repository_root(root: str) -> Path | None:
     try:
         proc = subprocess.run(
             prepare_spawn_command([git, "rev-parse", "--show-toplevel"]),
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
+            cwd=root, capture_output=True, text=True, timeout=5, check=False,
         )
-        if proc.returncode == 0:
-            top = proc.stdout.strip()
-            if top:
-                return Path(top)
+        top = proc.stdout.strip() if proc.returncode == 0 else ""
+        return Path(top) if top else None
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         log_best_effort_failure(
             logger, "probe git repository root for operator-config containment", exc
@@ -315,11 +328,9 @@ def _find_repository_root(root: str) -> Path | None:
 def _default_operator_config_path() -> Path:
     """Return the standard user-level location, ignoring the env override."""
     if sys.platform == "win32":
-        appdata = os.environ.get("APPDATA")
-        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
-        return (base / "amussis" / "config.json").resolve()
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config").expanduser()
     return (base / "amussis" / "config.json").resolve()
 
 
@@ -380,9 +391,7 @@ def _read_operator_document(p: Path) -> dict[str, Any]:
     """Read and parse the operator config at *p*, ``{}`` when absent or broken.
 
     The read half of :func:`load_operator_config`, shared with the locked
-    writers: a corrupt operator file must not stop a scan, but it must be
-    visible -- the warning is the only signal that a security decision was
-    silently dropped.
+    writers: corrupt input must not stop a scan, but must stay visible.
     """
     if not p.is_file():
         return {}
@@ -404,6 +413,7 @@ def _read_operator_document(p: Path) -> dict[str, Any]:
     drop_removed_agent_steering_keys(payload, source=str(p.resolve()))
     return payload
 
+
 def load_operator_config(path: Path | None = None) -> dict[str, Any]:
     """Load the operator config, returning ``{}`` when it is absent or broken.
 
@@ -414,17 +424,18 @@ def load_operator_config(path: Path | None = None) -> dict[str, Any]:
 
 _OPERATOR_LOCK_TIMEOUT: float = 30.0
 
+
 def _operator_lock_path(p: Path) -> Path:
     """The sidecar lock guarding *p*, beside the file like the state/plan locks."""
     return p.with_suffix(".json.lock")
 
+
 def _in_tree_refusal(p: Path) -> OperatorConfigInTreeError:
     """The deliberate in-tree refusal for writing the operator config to *p*."""
     return OperatorConfigInTreeError(
-        f"refusing to write operator config to {p}: it is inside the "
-        f"scanned tree, so the repository could edit it. Point "
-        f"{OPERATOR_CONFIG_ENV} at a path outside the project, or unset it "
-        f"to use {_default_operator_config_path()}."
+        f"refusing to write operator config to {p}: it is inside the scanned tree, "
+        f"so the repository could edit it. Point {OPERATOR_CONFIG_ENV} outside "
+        f"the project, or unset it to use {_default_operator_config_path()}."
     )
 
 
@@ -471,6 +482,7 @@ def _save_operator_config_unlocked(p: Path, config: dict[str, Any]) -> None:
         pass
     safe_write_text(p, content, durable=True)
 
+
 def save_operator_config(config: dict[str, Any], path: Path | None = None) -> None:
     """Merge *config*'s operator-scoped keys into the operator config, atomically.
 
@@ -510,11 +522,9 @@ def save_operator_config(config: dict[str, Any], path: Path | None = None) -> No
         _operator_lock_path(p), timeout=_OPERATOR_LOCK_TIMEOUT, label="operator config"
     ):
         current = _read_operator_document(p)
-        merged = {
-            **current,
-            **{k: v for k, v in config.items() if k in OPERATOR_SCOPE_KEYS},
-        }
+        merged = {**current, **{k: v for k, v in config.items() if k in OPERATOR_SCOPE_KEYS}}
         _save_operator_config_unlocked(p, merged)
+
 
 def mutate_operator_config(
     mutator: Callable[[dict[str, Any]], T], path: Path | None = None
@@ -556,23 +566,18 @@ def mutate_operator_config(
 def _authorized_operator_document() -> dict[str, Any]:
     """The operator document when it carries authority, ``{}`` otherwise.
 
-    The one place the containment gate is applied for reads: a file the
-    repository can write is the repository speaking, whichever key it names.
-    Shared by :func:`operator_scope_overrides` and
-    :func:`operator_zone_override_view` so the flat seam and the raw view can
-    never disagree about whether the file is authoritative.
+    The one place the containment gate applies for reads (shared by the flat
+    seam and the raw view, so they cannot disagree).
     """
     stored = load_operator_config()
     if not stored:
         return {}
     if operator_config_in_project():
         logger.warning(
-            "Ignoring every operator-scoped setting: the operator config (%s) "
-            "is inside the scanned tree, so the repository controls it. Move it "
-            "outside the project (unset %s to use %s).",
-            operator_config_path(),
-            OPERATOR_CONFIG_ENV,
-            _default_operator_config_path(),
+            "Ignoring every operator-scoped setting: the operator config (%s) is inside "
+            "the scanned tree, so the repository controls it. Move it outside the "
+            "project (unset %s to use %s).",
+            operator_config_path(), OPERATOR_CONFIG_ENV, _default_operator_config_path(),
         )
         return {}
     return stored
@@ -607,23 +612,12 @@ def clear_zone_override_warning_cache_for_tests() -> None:
 
 
 def clear_containment_warning_cache_for_tests() -> None:
-    """Reset the in-tree operator-config warning de-duplication state.
-
-    Same shape as :func:`clear_zone_override_warning_cache_for_tests`: the
-    cache keys on the resolved config path, so ``tmp_path`` isolates it per
-    test, but a pin counting firings must own its own state. Also reset by
-    ``clear_operator_scope_warning_cache_for_tests``.
-    """
+    """Reset the in-tree operator-config warning de-duplication state."""
     _CONTAINMENT_WARNED.clear()
 
 
 def clear_repository_root_cache_for_tests() -> None:
-    """Drop the memoised git-toplevel probes.
-
-    The memo in :data:`_REPO_ROOT_CACHE` is process-scoped; a test that
-    re-purposes a directory (or any long-lived caller, per
-    :func:`_repository_root`) uses this as the reset boundary.
-    """
+    """Drop the memoised git-toplevel probes (test reset boundary)."""
     _REPO_ROOT_CACHE.clear()
 
 
@@ -665,15 +659,8 @@ def operator_scope_overrides() -> dict[str, Any]:
 def operator_zone_override_view() -> ZoneOverrideView:
     """Return the raw parsed zone-override view for authorized operator scope.
 
-    ``zone show`` needs the storage scopes, not just the flat effective map:
-    which entries belong to this project, which are global, how many another
-    project holds, and which parts of a hand-edited envelope were ignored. The
-    return value is a pure parse of the operator document's ``zone_overrides``
-    value; it is never written back.
-
-    Empty when the operator config is absent, sets no overrides, or resolves
-    inside the scanned tree -- the same authority rule as
-    :func:`operator_scope_overrides`, applied by the same helper.
+    ``zone show`` needs storage scopes, not just the flat map. Pure parse;
+    never written back. Empty when absent or in-tree (same authority rule).
     """
     stored = _authorized_operator_document()
     if not stored:

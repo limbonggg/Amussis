@@ -11,7 +11,7 @@ Two facts live here, both pushed by the tree-sitter package:
 
 * spec name -> phase labels (:func:`register_spec_phases`);
 * whether the tree-sitter extras imported, and why not when they are broken
-  (:func:`set_treesitter_extras_state`).
+    (:func:`set_treesitter_extras_state`).
 """
 
 from __future__ import annotations
@@ -73,6 +73,15 @@ def set_treesitter_extras_state(usable: bool, detail: str | None = None) -> None
     _TREESITTER_EXTRAS = (bool(usable), detail)
 
 
+_PROBE_TREESITTER: Callable[[], None] | None = None
+
+
+def set_treesitter_probe(probe: Callable[[], None]) -> None:
+    """Register the import probe that records the extras state on a miss."""
+    global _PROBE_TREESITTER
+    _PROBE_TREESITTER = probe
+
+
 def treesitter_extras_state() -> tuple[bool, str | None] | None:
     """Return ``(usable, detail)`` for the tree-sitter extras, or ``None``.
 
@@ -81,7 +90,14 @@ def treesitter_extras_state() -> tuple[bool, str | None] | None:
     that answer: a module can be findable and still fail to import, and the two
     disagreeing is the defect this fact exists to remove.
     """
-    return _TREESITTER_EXTRAS
+    state = _TREESITTER_EXTRAS
+    if state is None and _PROBE_TREESITTER is not None:
+        try:
+            _PROBE_TREESITTER()
+        except Exception as exc:  # pragma: no cover - a broken probe must not break reporting
+            log_best_effort_failure(logger, "probe tree-sitter extras state", exc)
+        state = _TREESITTER_EXTRAS
+    return state
 
 
 __all__ = [
@@ -89,5 +105,6 @@ __all__ = [
     "registered_spec_phase_labels",
     "set_phase_publisher",
     "set_treesitter_extras_state",
+    "set_treesitter_probe",
     "treesitter_extras_state",
 ]

@@ -4,6 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+from .script_caches import (
+    _LUAU_ALIAS_CACHE,
+    _LUAU_MODULE_INDEX_CACHE,
+    _MAX_LUAU_CACHE_ENTRIES,
+    _MAX_PHP_COMPOSER_CACHE_ENTRIES,
+    _MAX_PHP_FILE_CACHE_ENTRIES,
+    _PHP_COMPOSER_CACHE,
+    _PHP_FILE_CACHE,
+    bounded_put as _bounded_put,
+    touch as _touch,
+)
 
 
 def resolve_ruby_import(import_text: str, source_file: str, scan_path: str) -> str | None:
@@ -24,14 +35,12 @@ def resolve_ruby_import(import_text: str, source_file: str, scan_path: str) -> s
     return None
 
 
-_PHP_FILE_CACHE: dict[tuple[str, str], str | None] = {}
-
-
 def reset_script_import_caches(scan_path: str | None = None) -> None:
     """Reset cached script import resolution state globally or for one scan path."""
     if scan_path is None:
         _PHP_FILE_CACHE.clear()
         _PHP_COMPOSER_CACHE.clear()
+        reset_luau_import_caches(None)
         return
 
     normalized_scan_path = os.path.normpath(scan_path)
@@ -42,12 +51,16 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     for key in stale_file_keys:
         _PHP_FILE_CACHE.pop(key, None)
     _PHP_COMPOSER_CACHE.pop(normalized_scan_path, None)
+    # Luau keeps its own reset: scan boundaries clear it through here too,
+    # so one seam owns every script-import cache.
+    reset_luau_import_caches(scan_path)
 
 
 def _find_php_file(filename: str, scan_path: str) -> str | None:
-    """Search common PHP source roots for *filename*, cached."""
+    """Search common PHP source roots for *filename*, cached (bounded LRU)."""
     key = (filename, scan_path)
     if key in _PHP_FILE_CACHE:
+        _touch(_PHP_FILE_CACHE, key)
         return _PHP_FILE_CACHE[key]
     for root in ("app", "src", "lib"):
         root_dir = os.path.join(scan_path, root)
@@ -56,13 +69,10 @@ def _find_php_file(filename: str, scan_path: str) -> str | None:
         for dirpath, _dirs, files in os.walk(root_dir):
             if filename in files:
                 result = os.path.join(dirpath, filename)
-                _PHP_FILE_CACHE[key] = result
+                _bounded_put(_PHP_FILE_CACHE, key, result, _MAX_PHP_FILE_CACHE_ENTRIES)
                 return result
-    _PHP_FILE_CACHE[key] = None
+    _bounded_put(_PHP_FILE_CACHE, key, None, _MAX_PHP_FILE_CACHE_ENTRIES)
     return None
-
-
-_PHP_COMPOSER_CACHE: dict[str, dict[str, str]] = {}
 
 
 def _read_composer_psr4(scan_path: str) -> dict[str, str]:
@@ -72,12 +82,13 @@ def _read_composer_psr4(scan_path: str) -> dict[str, str]:
     """
     normalized_scan_path = os.path.normpath(scan_path)
     if normalized_scan_path in _PHP_COMPOSER_CACHE:
+        _touch(_PHP_COMPOSER_CACHE, normalized_scan_path)
         return _PHP_COMPOSER_CACHE[normalized_scan_path]
 
     mappings: dict[str, str] = {}
     composer_path = os.path.join(normalized_scan_path, "composer.json")
     if not os.path.isfile(composer_path):
-        _PHP_COMPOSER_CACHE[normalized_scan_path] = mappings
+        _bounded_put(_PHP_COMPOSER_CACHE, normalized_scan_path, mappings, _MAX_PHP_COMPOSER_CACHE_ENTRIES)
         return mappings
     try:
         with open(composer_path) as f:
@@ -91,7 +102,7 @@ def _read_composer_psr4(scan_path: str) -> dict[str, str]:
                     mappings[prefix] = dirs[0]
     except (OSError, ValueError, TypeError, AttributeError):
         return mappings
-    _PHP_COMPOSER_CACHE[normalized_scan_path] = mappings
+    _bounded_put(_PHP_COMPOSER_CACHE, normalized_scan_path, mappings, _MAX_PHP_COMPOSER_CACHE_ENTRIES)
     return mappings
 
 
@@ -192,26 +203,8 @@ def resolve_bash_source(import_text: str, source_file: str, scan_path: str) -> s
 
 
 _PERL_SKIP_MODULES = frozenset(
-    {
-        "strict",
-        "warnings",
-        "utf8",
-        "lib",
-        "constant",
-        "Exporter",
-        "Carp",
-        "POSIX",
-        "English",
-        "Data::Dumper",
-        "Storable",
-        "Encode",
-        "overload",
-        "parent",
-        "base",
-        "vars",
-        "feature",
-        "mro",
-    }
+    "strict warnings utf8 lib constant Exporter Carp POSIX English "
+    "Data::Dumper Storable Encode overload parent base vars feature mro".split()
 )
 _PERL_SKIP_PREFIXES = ("File::", "List::", "Scalar::", "Getopt::", "IO::", "Test::")
 
@@ -256,9 +249,6 @@ def resolve_r_import(import_text: str, source_file: str, scan_path: str) -> str 
 
 
 _LUAU_EXTENSIONS: tuple[str, ...] = (".luau", ".lua")
-
-_LUAU_ALIAS_CACHE: dict[str, dict[str, str]] = {}
-_LUAU_MODULE_INDEX_CACHE: dict[str, dict[str, list[str]]] = {}
 
 
 def reset_luau_import_caches(scan_path: str | None = None) -> None:
@@ -336,6 +326,7 @@ def _read_luaurc_aliases(scan_path: str) -> dict[str, str]:
     normalized = os.path.normpath(scan_path)
     cached = _LUAU_ALIAS_CACHE.get(normalized)
     if cached is not None:
+        _touch(_LUAU_ALIAS_CACHE, normalized)
         return cached
 
     aliases: dict[str, str] = {}
@@ -353,7 +344,7 @@ def _read_luaurc_aliases(scan_path: str) -> dict[str, str]:
     except (OSError, ValueError, UnicodeDecodeError):
         aliases = {}
 
-    _LUAU_ALIAS_CACHE[normalized] = aliases
+    _bounded_put(_LUAU_ALIAS_CACHE, normalized, aliases, _MAX_LUAU_CACHE_ENTRIES)
     return aliases
 
 
@@ -369,6 +360,7 @@ def _luau_module_index(scan_path: str) -> dict[str, list[str]]:
     normalized = os.path.normpath(scan_path)
     cached = _LUAU_MODULE_INDEX_CACHE.get(normalized)
     if cached is not None:
+        _touch(_LUAU_MODULE_INDEX_CACHE, normalized)
         return cached
 
     index: dict[str, list[str]] = {}
@@ -388,7 +380,7 @@ def _luau_module_index(scan_path: str) -> dict[str, list[str]]:
             for start in range(len(segments)):
                 index.setdefault("/".join(segments[start:]), []).append(abs_path)
 
-    _LUAU_MODULE_INDEX_CACHE[normalized] = index
+    _bounded_put(_LUAU_MODULE_INDEX_CACHE, normalized, index, _MAX_LUAU_CACHE_ENTRIES)
     return index
 
 
