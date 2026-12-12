@@ -491,6 +491,21 @@ def test_organize_rendering_keeps_canonical_enrichment_gap_bytes(monkeypatch, ca
     assert capsys.readouterr().out == ""
 
 
+def test_unknown_disposition_decision_refuses_organize_exit3() -> None:
+    plan = {"epic_triage_meta": {"issue_dispositions": {
+        "review::src/app.py::deadbeef": {"decision": "bogus", "target": "nowhere"},
+    }}}
+    with pytest.raises(PlanGateBlockedError) as excinfo:
+        organize_rendering._validate_organize_against_ledger_or_error(
+            plan=plan, stages={}
+        )
+    assert excinfo.value.exit_code == 3
+    message = str(excinfo.value)
+    assert "deadbeef" in message
+    assert "bogus" in message
+    assert "Re-run reflect" in message
+
+
 def _stub_ledger_mismatch(monkeypatch, mismatch) -> None:
     monkeypatch.setattr(
         organize_rendering,

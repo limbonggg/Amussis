@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 from amussis import state as state_mod
 from amussis.base.discovery.file_paths import count_lines, resolve_scan_file
@@ -16,6 +19,19 @@ from amussis.base.output.terminal import colorize
 from amussis.languages import framework as lang_api
 
 logger = logging.getLogger(__name__)
+
+
+class _ScanLang(Protocol):
+    """The language surface scan helpers read.
+
+    Both ``LangConfig`` (resolve_scan_profile) and ``LangRun`` (collect /
+    warn) forward to the config, so the helpers annotate the narrow
+    protocol instead of naming only the config type.
+    """
+
+    name: str
+    file_finder: Callable[[Path], list[str]] | None
+    default_scan_profile: str
 
 
 def audit_excluded_dirs(
@@ -81,11 +97,11 @@ def audit_excluded_dirs(
 
 
 def collect_codebase_metrics(
-    lang,
+    lang: _ScanLang | None,
     path: Path,
     *,
     files: list[str] | None = None,
-) -> dict | None:
+) -> dict[str, int] | None:
     """Collect LOC/file/directory counts for the configured language."""
     if not lang:
         return None
@@ -117,14 +133,17 @@ def collect_codebase_metrics(
     }
 
 
-def _resolve_scan_files(lang, path: Path, *, files: list[str] | None = None) -> list[str]:
+def _resolve_scan_files(lang: _ScanLang, path: Path, *, files: list[str] | None = None) -> list[str]:
     """Return discovered source files, preferring an explicit precomputed list."""
     if files is not None:
         return files
-    return lang.file_finder(path)
+    file_finder = lang.file_finder
+    if file_finder is None:
+        return []
+    return file_finder(path)
 
 
-def resolve_scan_profile(profile: str | None, lang) -> str:
+def resolve_scan_profile(profile: str | None, lang: _ScanLang | None) -> str:
     """Resolve effective scan profile from CLI and language defaults."""
     if profile in {"objective", "full", "ci"}:
         return profile
@@ -145,7 +164,7 @@ def _format_hidden_by_detector(hidden_by_detector: dict[str, int]) -> str:
 
 
 def warn_explicit_lang_with_no_files(
-    args, lang, path: Path, metrics: dict | None
+    args: argparse.Namespace, lang: _ScanLang | None, path: Path, metrics: dict[str, int] | None
 ) -> None:
     """Warn when user explicitly selected a language but scan found zero files."""
     explicit_lang = getattr(args, "lang", None)

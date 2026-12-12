@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory, state_path
@@ -167,29 +166,27 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
         state: StateModel,
         plan: PlanModel,
     ) -> tuple[list[str], int]:
-        state_map: Any = state
-        plan_map: Any = plan
         reopened: list[str] = []
         for pattern in patterns:
-            reopened.extend(resolve_issues(state_map, pattern, Status.OPEN))
+            reopened.extend(resolve_issues(state, pattern, Status.OPEN))
         if not reopened:
             raise UsageError(
                 "No resolved issues matching: " + " ".join(patterns)
             )
 
         try:
-            protected_ids = require_protected_review_issue_ids(plan_map)
+            protected_ids = require_protected_review_issue_ids(plan)
         except ProtectedIdsCorrupt as exc:
             raise PlanGateBlockedError(
                 "Protected review holds are unreadable; nothing was "
                 f"reopened. {protection_refusal_detail(exc.detail)}"
             ) from exc
-        clear_protected_triage_artifacts(plan_map, state_map)
-        purge_uncommitted_ids(plan_map, reopened)
+        clear_protected_triage_artifacts(plan, state)
+        purge_uncommitted_ids(plan, reopened)
 
-        skipped = plan_map.get("skipped", {})
+        skipped = plan.get("skipped", {})
         count = 0
-        order = set(plan_map.get("queue_order", []))
+        order = set(plan.get("queue_order", []))
         for fid in reopened:
             if fid in protected_ids:
                 continue
@@ -197,30 +194,30 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
                 skipped.pop(fid)
                 count += 1
             if fid not in order:
-                plan_map["queue_order"].append(fid)
+                plan["queue_order"].append(fid)
                 order.add(fid)
                 count += 1
 
-        append_log_entry(plan_map, "reopen", issue_ids=reopened, actor="user")
+        append_log_entry(plan, "reopen", issue_ids=reopened, actor="user")
         # Reopened members are open in state above; sync reactivates any
         # done cluster that gains a genuinely open member, at the write.
         # Scoped to clusters holding the reopened ids.
         sync_manual_cluster_statuses(
-            plan_map,
-            state_map,
+            plan,
+            state,
             actor="user",
-            only_names=clusters_holding(plan_map, reopened),
+            only_names=clusters_holding(plan, reopened),
         )
         executable_reopened = [fid for fid in reopened if fid not in protected_ids]
         if executable_reopened and invalidate_postflight_scan(
-            plan_map,
+            plan,
             issue_ids=executable_reopened,
-            state=state_map,
+            state=state,
         ):
             reconcile_plan(
-                plan_map,
-                state_map,
-                target_strict=target_strict_for_state(state_map),
+                plan,
+                state,
+                target_strict=target_strict_for_state(state),
             )
         return reopened, count
 

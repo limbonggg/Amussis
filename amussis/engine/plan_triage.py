@@ -227,6 +227,7 @@ _LAZY_EXPORT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "amussis.engine._plan.triage.validation.organize_policy",
         (
+            "UnknownDispositionDecision",
             "validate_backlog_promotions_executed",
             "validate_organize_against_dispositions",
             "validate_organize_against_reflect_ledger",

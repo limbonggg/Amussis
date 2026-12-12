@@ -2,16 +2,36 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal
 
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.operations.cluster.semantics import cluster_is_active
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine._plan.triage.validation.backlog_decisions import BacklogDecision
-from amussis.engine._plan.triage.validation.reflect_accounting import DecisionKind, ReflectDisposition
+from amussis.engine._plan.triage.validation.reflect_accounting import ReflectDisposition, decision_kind_or_none
 from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+
+logger = logging.getLogger(__name__)
+
+
+class UnknownDispositionDecision(ValueError):
+    """A persisted disposition carries a decision outside cluster/permanent_skip.
+
+    Raised by the organize validators instead of casting the raw string into
+    the typed ledger: an unknown value can never match, so organize must
+    refuse (fail-closed) rather than proceed.
+    """
+
+    def __init__(self, issue_id: str, raw_decision: object) -> None:
+        self.issue_id = issue_id
+        self.raw_decision = raw_decision
+        super().__init__(
+            f"persisted disposition for {issue_id!r} has unknown decision "
+            f"{raw_decision!r} (expected cluster/permanent_skip)"
+        )
 
 
 @dataclass(frozen=True)
@@ -121,13 +141,23 @@ def validate_organize_against_dispositions(
     mismatches: list[LedgerMismatch] = []
 
     for issue_id, disp in decided:
-        decision = disp["decision"]
-        target = disp.get("target", "")
-        reflect_decision = "permanent_skip" if decision == "skip" else decision
+        decision_kind = decision_kind_or_none(disp.get("decision"))
+        if decision_kind is None:
+            # Reflect only writes cluster/permanent_skip, so any other
+            # persisted value is stale or hand-edited plan data. Refuse
+            # organize (fail-closed) instead of casting the raw string:
+            # _disposition_matches would return False for it, and the caller
+            # turns this refusal into an actionable exit-3 message.
+            logger.warning(
+                "persisted disposition for %s has unknown decision %r; refusing",
+                issue_id,
+                disp.get("decision"),
+            )
+            raise UnknownDispositionDecision(issue_id, disp.get("decision"))
         intended = ReflectDisposition(
             issue_id=issue_id,
-            decision=cast(DecisionKind, reflect_decision),
-            target=target,
+            decision=decision_kind,
+            target=str(disp.get("target") or ""),
         )
         actual = actuals.get(issue_id, unplaced)
         if not _disposition_matches(intended, actual):
@@ -146,7 +176,24 @@ def validate_organize_against_reflect_ledger(
     if not raw_ledger:
         return []
 
-    ledger = [ReflectDisposition.from_dict(d) for d in raw_ledger]
+    ledger: list[ReflectDisposition] = []
+    for entry in raw_ledger:
+        if isinstance(entry, ReflectDisposition):
+            ledger.append(entry)
+            continue
+        raw_decision = coerce_mapping(entry).get("decision")
+        if decision_kind_or_none(raw_decision) is None:
+            # from_dict silently defaults unknown decisions to "cluster";
+            # the ledger validator must refuse instead (fail-closed).
+            logger.warning(
+                "reflect ledger entry for %s has unknown decision %r; refusing",
+                coerce_mapping(entry).get("issue_id"),
+                raw_decision,
+            )
+            raise UnknownDispositionDecision(
+                str(coerce_mapping(entry).get("issue_id") or ""), raw_decision
+            )
+        ledger.append(ReflectDisposition.from_dict(entry))
     actuals = _build_actual_disposition_index(plan)
     unplaced = ActualDisposition(kind="unplaced")
 
@@ -202,6 +249,7 @@ def validate_backlog_promotions_executed(
 __all__ = [
     "ActualDisposition",
     "LedgerMismatch",
+    "UnknownDispositionDecision",
     "validate_backlog_promotions_executed",
     "validate_organize_against_dispositions",
     "validate_organize_against_reflect_ledger",

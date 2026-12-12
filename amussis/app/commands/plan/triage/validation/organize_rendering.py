@@ -19,6 +19,7 @@ from amussis.engine.plan_triage import (
     unenriched_clusters,
 )
 from amussis.engine.plan_triage import (
+    UnknownDispositionDecision,
     validate_organize_against_dispositions,
     validate_organize_against_reflect_ledger,
 )
@@ -148,12 +149,24 @@ def _validate_organize_against_ledger_or_error(
     stages: dict,
 ) -> bool:
     """Refuse organize when plan state diverges from the reflect plan."""
-    mismatches = validate_organize_against_dispositions(plan=plan)
-    if not mismatches:
-        mismatches = validate_organize_against_reflect_ledger(
-            plan=plan,
-            stages=stages,
-        )
+    try:
+        mismatches = validate_organize_against_dispositions(plan=plan)
+        if not mismatches:
+            mismatches = validate_organize_against_reflect_ledger(
+                plan=plan,
+                stages=stages,
+            )
+    except UnknownDispositionDecision as exc:
+        raise refuse_blocked(
+            f"Cannot organize: persisted disposition for "
+            f"{safe_display(exc.issue_id.rsplit('::', 1)[-1], limit=0)} "
+            f"has unknown decision "
+            f"{safe_display(str(exc.raw_decision), limit=0)} "
+            f"(expected cluster/permanent_skip).\n"
+            "\n"
+            "  Re-run reflect to rewrite the ledger, or fix the persisted "
+            "disposition in plan.json."
+        ) from exc
     if not mismatches:
         return True
 

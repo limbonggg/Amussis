@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from amussis.engine.plan_state import PlanModel
+from amussis.engine.plan_state import ActionStep, Cluster, PlanModel
 from amussis.base.exception_sets import UsageError
 from amussis.base.output.terminal import colorize
 from amussis.engine.plan_state import (
@@ -45,7 +46,7 @@ def _import_yaml_module() -> Any:
     return yaml
 
 
-def _load_steps_from_file(steps_file: str) -> list[dict]:
+def _load_steps_from_file(steps_file: str) -> list[ActionStep]:
     path = Path(steps_file)
     if not path.is_file():
         raise UsageError(f"Steps file not found: {steps_file}")
@@ -59,7 +60,7 @@ def _load_steps_from_file(steps_file: str) -> list[dict]:
     return parsed
 
 
-def _load_cluster_import_entries(file_path: str, *, yaml_module) -> list[dict]:
+def _load_cluster_import_entries(file_path: str, *, yaml_module: Any) -> list[Mapping[str, Any]]:
     path = Path(file_path)
     if not path.is_file():
         raise UsageError(f"File not found: {file_path}")
@@ -76,15 +77,15 @@ def _load_cluster_import_entries(file_path: str, *, yaml_module) -> list[dict]:
     return entries
 
 
-def _imported_cluster_steps(entry: dict) -> list[dict]:
-    imported_steps: list[dict] = []
+def _imported_cluster_steps(entry: Mapping[str, Any]) -> list[ActionStep]:
+    imported_steps: list[ActionStep] = []
     for step in coerce_sequence(entry.get("steps")):
         if isinstance(step, str):
             imported_steps.append({"title": step})
             continue
         if not isinstance(step, dict):
             continue
-        imported: dict = {"title": step.get("title", "")}
+        imported: ActionStep = {"title": step.get("title", "")}
         if "detail" in step:
             imported["detail"] = step["detail"]
         if "refs" in step:
@@ -95,7 +96,7 @@ def _imported_cluster_steps(entry: dict) -> list[dict]:
     return imported_steps
 
 
-def _set_cluster_import_fields(cluster: dict, entry: dict) -> None:
+def _set_cluster_import_fields(cluster: Cluster, entry: Mapping[str, Any]) -> None:
     if "description" in entry:
         cluster["description"] = entry["description"]
     if "priority" in entry:
@@ -106,7 +107,7 @@ def _set_cluster_import_fields(cluster: dict, entry: dict) -> None:
     cluster["updated_at"] = utc_now()
 
 
-def _print_cluster_import_preview(entries: list[dict], clusters: dict) -> None:
+def _print_cluster_import_preview(entries: list[Mapping[str, Any]], clusters: Mapping[str, Cluster]) -> None:
     for entry in entries:
         if not isinstance(entry, dict) or "name" not in entry:
             print(colorize(f"  Skipping entry without 'name': {entry!r}", "yellow"))
@@ -117,7 +118,7 @@ def _print_cluster_import_preview(entries: list[dict], clusters: dict) -> None:
     print(colorize("  (dry run — no changes saved)", "dim"))
 
 
-def _import_cluster_entry(plan: PlanModel, clusters: dict, entry: dict) -> tuple[bool, dict] | None:
+def _import_cluster_entry(plan: PlanModel, clusters: Mapping[str, Cluster], entry: Mapping[str, Any]) -> tuple[bool, Cluster] | None:
     if not isinstance(entry, dict) or "name" not in entry:
         print(colorize(f"  Skipping entry without 'name': {entry!r}", "yellow"))
         return None
