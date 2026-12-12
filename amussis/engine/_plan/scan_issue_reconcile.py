@@ -8,14 +8,12 @@ from datetime import UTC, datetime, timedelta
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine._plan.annotations import get_issue_note
-from amussis.engine._plan.cluster_semantics import (
-    EXECUTION_STATUS_ACTIVE,
-    EXECUTION_STATUS_DONE,
-    cluster_is_active,
-    infer_cluster_execution_status,
-)
+from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
 from amussis.engine._plan.constants import SYNTHETIC_PREFIXES
-from amussis.engine._plan.operations.cluster import add_to_cluster
+from amussis.engine._plan.operations.cluster import (
+    add_to_cluster,
+    sync_manual_cluster_statuses,
+)
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.skip import resurface_stale_skips
@@ -373,41 +371,23 @@ def _complete_empty_manual_clusters(
         result.changes += 1
 
 
-_RESOLVED_STATUSES = frozenset({Status.FIXED, Status.AUTO_RESOLVED, Status.WONTFIX})
-
-
-def _reconcile_active_clusters_by_item_status(
+def _sync_cluster_statuses(
     plan: PlanModel,
     state: StateModel,
     *,
     result: ReconcileResult,
 ) -> None:
-    """Mark active clusters as done when all their items are resolved."""
-    clusters = coerce_mapping(plan["clusters"])
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    for name, cluster in clusters.items():
-        if not cluster_is_active(cluster):
-            continue
-        issue_ids = coerce_sequence(cluster.get("issue_ids"))
-        if not issue_ids:
-            continue
-        all_resolved = all(
-            coerce_mapping(issues.get(fid)).get("status") in _RESOLVED_STATUSES
-            for fid in issue_ids
-        )
-        if not all_resolved:
-            continue
-        cluster["execution_status"] = EXECUTION_STATUS_DONE
-        result.clusters_completed.append(name)
-        append_log_entry(
-            plan,
-            "cluster_done",
-            issue_ids=issue_ids,
-            cluster_name=name,
-            actor="system",
-            detail={"reason": "all items resolved in state"},
-        )
-        result.changes += 1
+    """Sync manual-cluster execution status via the shared write-door rule.
+
+    One call per reconcile (after epic membership is final): active
+    clusters with all members resolved complete; done clusters with
+    genuinely open members reactivate. Epic clusters are excluded here —
+    ``_reconcile_epic_clusters`` owns their membership and status.
+    """
+    completed, reactivated = sync_manual_cluster_statuses(plan, state)
+    result.clusters_completed.extend(completed)
+    result.clusters_reactivated.extend(reactivated)
+    result.changes += len(completed) + len(reactivated)
 
 
 def _restore_reappeared_superseded_ids(
@@ -452,47 +432,6 @@ def _restore_reappeared_superseded_ids(
             continue
         add_to_cluster(plan, origin, [fid])
 
-
-def _reactivate_done_clusters_with_actionable_members(
-    plan: PlanModel,
-    state: StateModel,
-    *,
-    result: ReconcileResult,
-) -> None:
-    """Reopen DONE manual clusters only for genuinely open members.
-
-    A scan can report a member as open again after auto-resolution, but a
-    deferred or triaged-out member is deliberately parked and must not
-    override the cluster's completion authority. Durable skips remain inert
-    even if an inconsistent state still reports them as open. Auto-cluster
-    execution status is owned by auto-cluster sync and left untouched.
-    """
-    clusters = coerce_mapping(plan["clusters"])
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    for name, cluster in clusters.items():
-        if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
-            continue
-        if infer_cluster_execution_status(cluster) != EXECUTION_STATUS_DONE:
-            continue
-        actionable = [
-            fid
-            for fid in coerce_sequence(cluster.get("issue_ids"))
-            if coerce_mapping(issues.get(fid)).get("status") == Status.OPEN
-            and not _has_durable_skip(plan, fid)
-        ]
-        if not actionable:
-            continue
-        cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
-        result.clusters_reactivated.append(name)
-        result.changes += 1
-        append_log_entry(
-            plan,
-            "cluster_reactivated",
-            issue_ids=actionable,
-            cluster_name=name,
-            actor="system",
-            detail={"reason": "cluster members actionable again"},
-        )
 
 
 def _reconcile_epic_clusters(
@@ -657,7 +596,6 @@ def reconcile_plan_after_scan(
     )
     _restore_reappeared_superseded_ids(plan, state, result=result)
     _complete_empty_manual_clusters(plan, pre_sizes=pre_sizes, result=result)
-    _reconcile_active_clusters_by_item_status(plan, state, result=result)
     _reconcile_epic_clusters(
         plan,
         state,
@@ -665,7 +603,9 @@ def reconcile_plan_after_scan(
         known_ids=known_ids,
         has_unreadable_sibling=has_unreadable_sibling,
     )
-    _reactivate_done_clusters_with_actionable_members(plan, state, result=result)
+    # One shared sync handles both completion and reactivation after epic
+    # membership is final (see _sync_cluster_statuses).
+    _sync_cluster_statuses(plan, state, result=result)
 
     clear_focus_if_cluster_empty(plan)
 
