@@ -279,17 +279,22 @@ def _capture_jscpd_cmd(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
 
 @contextmanager
 def _jscpd_diagnostics(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict]:
-    """Call-through wrapper capturing the raw report + stderr for Windows CI diagnosis."""
+    """Call-through wrapper capturing report/stderr (or the failure) for diagnosis."""
     diag: dict = {}
     real_run = jscpd_adapter._run_jscpd_command
 
     def _run(
         cmd: list[str], *, timeout: int, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
-        result = real_run(cmd, timeout=timeout, env=env)
+        diag["cmd"] = list(cmd)
+        try:
+            result = real_run(cmd, timeout=timeout, env=env)
+        except BaseException as exc:  # capture, then let the adapter arm handle it
+            diag["exception"] = f"{type(exc).__name__}: {exc!s}"[:1000]
+            diag["stderr"] = (getattr(exc, "stderr", "") or "")[:2000]
+            raise
         output = Path(cmd[cmd.index("--output") + 1])
         report = output / "jscpd-report.json"
-        diag["cmd"] = list(cmd)
         diag["report"] = report.read_text(encoding="utf-8")[:4000] if report.exists() else "<missing>"
         diag["stderr"] = (result.stderr or "")[:2000]
         return result
@@ -340,8 +345,10 @@ def test_jscpd_real_run_excludes_ignored_keeps_tracked_matching(
         entries = detect_with_jscpd(git_repo)
     print("DIAG report:", diag.get("report", "<none>")[:1500])
     print("DIAG stderr:", diag.get("stderr", "")[:500])
+    print("DIAG exception:", diag.get("exception", "<none>")[:1000])
+    print("DIAG cmd:", diag.get("cmd", "<none>"))
 
-    assert entries is not None
+    assert entries is not None, diag.get("exception", "<no exception captured>")
     files = {loc["file"] for entry in entries for loc in entry["locations"]}
     if "forced.js" not in files:
         print("DIAG files:", sorted(files))
@@ -386,8 +393,10 @@ def test_jscpd_real_run_keeps_tracked_same_suffix_collisions(
         entries = detect_with_jscpd(git_repo)
     print("DIAG report:", diag.get("report", "<none>")[:1500])
     print("DIAG stderr:", diag.get("stderr", "")[:500])
+    print("DIAG exception:", diag.get("exception", "<none>")[:1000])
+    print("DIAG cmd:", diag.get("cmd", "<none>"))
 
-    assert entries is not None
+    assert entries is not None, diag.get("exception", "<no exception captured>")
     files = {loc["file"] for entry in entries for loc in entry["locations"]}
     assert files.isdisjoint({"src/req.gen.js", "a/gen/x.js", "a/gen/y.js"})
     assert {"other/src/req.gen.js", "x/a/gen/keep.js"} <= files

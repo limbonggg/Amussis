@@ -306,6 +306,24 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
         return
 
 
+def _reason_text(exc: BaseException) -> str:
+    """One-line failure reason for user-facing warnings: strerror only.
+
+    Reduced-coverage honesty: a skipped optional tool must name *why* it
+    skipped, or the warning teaches nothing. The text is the exception's
+    ``strerror`` only — never ``str(exc)`` (for ``CalledProcessError``
+    that embeds the full command line: scan paths and ``--ignore``
+    globs), never a traceback, never raw tool output (same discipline
+    as ``log_best_effort_failure``). Exceptions without a ``strerror``
+    contribute their type name only; callers fold in richer facts
+    (exit codes) themselves.
+    """
+    strerror = getattr(exc, "strerror", None)
+    if isinstance(strerror, str) and strerror:
+        return " ".join(strerror.split())[:200]
+    return type(exc).__name__
+
+
 def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     """Child env for the npx path: skip npm's per-invocation registry re-check.
 
@@ -329,25 +347,39 @@ def _jscpd_env(cmd_prefix: list[str]) -> dict[str, str] | None:
     }
 
 
-def _windows_shim_argv(cmd: list[str]) -> list[str]:
-    """Wrap a ``.cmd``/``.bat`` shim for ``CreateProcess`` execution.
+def _windows_shim_command_line(cmd: list[str]) -> str:
+    """One raw command line for a ``.cmd``/``.bat`` shim under ``cmd.exe``.
 
     ``CreateProcess`` runs PE images only; a batch shim (``npx.CMD``)
     fails with ``ERROR_BAD_EXE_FORMAT`` when passed as ``argv[0]``.
-    ``cmd.exe /d /s /c`` interprets it instead. The resolved shim path
-    stays first inside the quoted command line — resolution judged
-    that exact path outside the scan root, and this wrapper executes
-    exactly the checked string (no PATH re-lookup, no ``shell=True``).
-    PE executables (``jscpd.exe``/``npx.exe``) pass through unwrapped.
+    ``cmd.exe /d /s /c`` interprets it instead. The line is passed to
+    ``Popen`` as a *single string* so ``CreateProcess`` receives it
+    verbatim: a list-form argv would be re-escaped by
+    ``list2cmdline``, turning the inner double quotes into ``\\"``
+    sequences ``cmd.exe`` does not unescape the same way. The whole
+    ``/c`` payload is wrapped in one pair of quotes (the shape
+    ``cmd.exe /s`` preserves), and each argument inside is
+    ``list2cmdline``-quoted (double quotes) — POSIX ``shlex.quote``
+    would single-quote, which ``cmd.exe`` treats literally. The
+    resolved shim path stays first — resolution judged that exact
+    path outside the scan root; no PATH re-lookup, no ``shell=True``.
+    """
+    inner = subprocess.list2cmdline(cmd)
+    return f'cmd.exe /d /s /c "{inner}"'
+
+
+def _windows_shim_argv(cmd: list[str]) -> list[str]:
+    """List-form wrapper kept for callers/tests that inspect argv shape.
+
+    Kept distinct from :func:`_windows_shim_command_line` (the raw
+    string the spawn actually uses) so tests can pin both the argv
+    shape and the exact string ``cmd.exe`` receives.
     """
     if not cmd:
         return cmd
     suffix = Path(cmd[0]).suffix.lower()
     if suffix not in {".cmd", ".bat"}:
         return cmd
-    # ``list2cmdline`` is the Windows quoting dialect (double quotes);
-    # POSIX ``shlex.quote`` would emit single quotes ``cmd.exe`` ignores,
-    # splitting a spaced shim path at the space.
     command_line = subprocess.list2cmdline(cmd)
     return ["cmd.exe", "/d", "/s", "/c", command_line]
 
@@ -367,7 +399,10 @@ def _run_jscpd_command(
         if os.name == "nt"
         else {"start_new_session": True}
     )
-    spawn_cmd = _windows_shim_argv(cmd) if os.name == "nt" else cmd
+    if os.name == "nt" and cmd and Path(cmd[0]).suffix.lower() in {".cmd", ".bat"}:
+        spawn_cmd: list[str] | str = _windows_shim_command_line(cmd)
+    else:
+        spawn_cmd = cmd
     proc = subprocess.Popen(  # nosec B603
         spawn_cmd,
         stdout=subprocess.PIPE,
@@ -443,26 +478,29 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
                 timeout=timeout_seconds,
                 env=_jscpd_env(cmd_prefix),
             )
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
             warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd/npx not found. "
+                "Boilerplate duplication detection skipped: jscpd/npx not found "
+                f"({type(exc).__name__}: {_reason_text(exc)}). "
                 "Install with `npm install -g jscpd`."
             )
             logger.debug("jscpd: command not found at runtime — skipping")
             return None
         except subprocess.CalledProcessError as exc:
             warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd exited with errors."
+                "Boilerplate duplication detection skipped: jscpd exited with "
+                f"errors (exit {exc.returncode})."
             )
             logger.debug(
                 "jscpd: non-zero exit (%s): %s",
                 exc.returncode,
-                (exc.stderr or "").strip(),
+                (exc.stderr or "").strip()[:500],
             )
             return None
         except OSError as exc:
             warn_best_effort(
-                "Boilerplate duplication detection skipped: jscpd failed to run."
+                "Boilerplate duplication detection skipped: jscpd failed to run "
+                f"({type(exc).__name__}: {_reason_text(exc)})."
             )
             logger.debug("jscpd: OS error running jscpd: %s", exc)
             return None
@@ -485,6 +523,10 @@ def detect_with_jscpd(path: Path) -> list[dict] | None:
         try:
             report = json.loads(report_file.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+            warn_best_effort(
+                "Boilerplate duplication detection skipped: jscpd report "
+                f"unreadable ({type(exc).__name__}: {_reason_text(exc)})."
+            )
             logger.debug("jscpd: failed to parse report: %s", exc)
             return None
 

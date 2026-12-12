@@ -586,8 +586,10 @@ class TestBanditExcludeIntegration:
 
 from amussis.engine.detectors.jscpd_adapter import (  # noqa: E402
     _parse_jscpd_report,
+    _reason_text,
     _run_jscpd_command,
     _windows_shim_argv,
+    _windows_shim_command_line,
     _jscpd_timeout_seconds,
     detect_with_jscpd,
 )
@@ -667,6 +669,32 @@ class TestJscpdAdapter:
     def test_windows_shim_passes_pe_executable_through(self):
         cmd = [r"C:\tools\jscpd.exe", "--reporters", "json"]
         assert _windows_shim_argv(cmd) == cmd
+
+    def test_windows_shim_raw_line_is_the_string_cmd_receives(self):
+        """The spawn passes ONE raw string so no second escaping layer exists.
+
+        List-form argv would be re-escaped by ``list2cmdline`` at the
+        ``CreateProcess`` boundary, turning inner quotes into ``\\"``
+        sequences ``cmd.exe`` does not parse back. The raw line must
+        carry the spaced shim path double-quoted exactly once.
+        """
+        line = _windows_shim_command_line(
+            [r"C:\Program Files\nodejs\npx.CMD", "--yes", "jscpd@x"]
+        )
+        assert line.startswith('cmd.exe /d /s /c "')
+        assert '"C:\\Program Files\\nodejs\\npx.CMD"' in line
+        assert "\\\"" not in line
+
+    def test_reason_text_never_embeds_the_command_line(self):
+        """``CalledProcessError`` reasons carry no cmdline (paths/globs)."""
+        exc = subprocess.CalledProcessError(
+            2, [r"C:\scan\secret.py", "--ignore", "**/*.gen.py"], stderr="boom"
+        )
+        reason = _reason_text(exc)
+        assert "secret" not in reason
+        assert "gen.py" not in reason
+        assert reason == "CalledProcessError"
+        assert _reason_text(PermissionError(13, "Permission denied")) == "Permission denied"
 
     def test_timeout_kills_jscpd_process_group(self):
         class FakeProc:
