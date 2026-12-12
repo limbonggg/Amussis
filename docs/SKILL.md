@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 37 -->
+<!-- amussis-skill-version: 38 -->
 
 # Amussis
 
@@ -106,7 +106,7 @@ amussis plan                          # see the living plan details
 amussis plan queue                    # compact execution queue view
 amussis plan reorder <pat> top        # reorder — what unblocks the most?
 amussis plan cluster create <name>    # group related issues to batch-fix
-amussis plan focus <cluster>          # scope next to one cluster
+amussis plan focus <cluster>          # scope to one cluster; its members resolve in any order
 amussis plan skip <pat>              # defer — hide from next
 ```
 
@@ -150,14 +150,14 @@ exit **0** is the only code that means the item was resolved.
 
 **Working a cluster out of queue order:** if the item `next` surfaces is not the
 cluster you are working, the resolve guard refuses with exit 3
-("Queue order violation"). The unblocker is
-`amussis plan reorder <cluster-or-item> top` — it moves that cluster's members
-(or the named item) to the front of the persisted queue order, after which the
-same resolve passes. `amussis plan focus <cluster>` only scopes `next`/`plan queue`
-display to that cluster (clear with `amussis plan focus --clear`); it does not
-bypass the queue-order guard — the guard still checks the global front of the
-queue when a focus is set, so focusing alone will not unblock a resolve. (The
-cluster cards in `next` print the focus command as the view-scoping step.)
+("Queue order violation"). Two unblockers, by scope:
+`amussis plan focus <cluster>` scopes the work to one cluster — its members may
+then resolve in **any order** while the focus is set (clear with
+`amussis plan focus --clear`); everything outside the focused cluster stays
+fully guarded. Use focus when you intend to work that cluster to completion.
+`amussis plan reorder <cluster-or-item> top` instead moves the cluster's members
+(or the named item) to the front of the persisted queue order — use reorder when
+the plan's priority itself was wrong, since it rewrites the queue for everyone.
 If triage is stale and a gate refuses with exit 3, the one bypass spelling
 everywhere is `amussis plan resolve <pat> --force-resolve --note "<reason (min 50 chars)>" --confirm`
 — `--confirm` synthesizes the required attestation from the note. There is no

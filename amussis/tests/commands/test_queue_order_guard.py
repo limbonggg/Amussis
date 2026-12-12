@@ -581,3 +581,52 @@ def test_dependency_explanation_does_not_relax_later_resolve_guard(
     assert _check_queue_order_guard(state, ["a"], "fixed") is False
     assert _check_queue_order_guard(state, ["c"], "fixed") is True
     assert "Queue order violation" in capsys.readouterr().out
+
+
+def _manual_cluster(name: str, members: list[str]) -> dict:
+    return {
+        "name": name,
+        "auto": False,
+        "issue_ids": members,
+        "execution_status": "active",
+        "user_modified": True,
+    }
+
+
+def test_focused_cluster_member_resolves_in_any_order(tmp_path, monkeypatch):
+    """With a cluster focused, its members resolve in any order — focus is an
+    explicit operator scoping decision."""
+    state = _state_with_issues("a", "x1", "x2")
+    _setup_plan(
+        tmp_path, monkeypatch,
+        ["a", "x1", "x2"],
+        clusters={"manual/focus-work": _manual_cluster("manual/focus-work", ["x1", "x2"])},
+    )
+    import amussis.engine._plan.persistence as persist_mod
+    plan_file = tmp_path / "plan.json"
+    from amussis.engine._plan.persistence import load_plan
+    plan = load_plan(plan_file)
+    plan["active_cluster"] = "manual/focus-work"
+    save_plan(plan, plan_file)
+
+    # x2 sits behind x1 and behind `a` in the queue — blocked without focus,
+    # allowed inside the focused cluster.
+    assert _check_queue_order_guard(state, ["x2"], "fixed") is False
+
+
+def test_focus_does_not_exempt_unfocused_items(tmp_path, monkeypatch, capsys):
+    """Focus relaxes order only inside the focused cluster."""
+    state = _state_with_issues("a", "b", "x1", "x2")
+    _setup_plan(
+        tmp_path, monkeypatch,
+        ["a", "b", "x1", "x2"],
+        clusters={"manual/focus-work": _manual_cluster("manual/focus-work", ["x1", "x2"])},
+    )
+    plan_file = tmp_path / "plan.json"
+    from amussis.engine._plan.persistence import load_plan
+    plan = load_plan(plan_file)
+    plan["active_cluster"] = "manual/focus-work"
+    save_plan(plan, plan_file)
+
+    # `b` is outside the focused cluster and behind `a` — still blocked.
+    assert _check_queue_order_guard(state, ["b"], "fixed") is True
