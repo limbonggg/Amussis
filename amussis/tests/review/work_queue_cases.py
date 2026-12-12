@@ -647,13 +647,19 @@ def test_unassessed_subjective_visible_with_objective_backlog():
 
 def test_high_impact_subjective_before_low_impact_mechanical():
     """A subjective dimension with high headroom sorts before a mechanical
-    issue in a near-perfect dimension."""
+    issue in a near-perfect dimension.
+
+    Under D-C a dimension's per-point value is its coverage-scaled share,
+    so the fixture uses High elegance (weight 22/123) rather than the
+    weight-2 naming nudge, whose ~1.2% share no longer outranks even a
+    small mechanical issue — that is the intended D-C behavior.
+    """
     from amussis.engine._work_queue.ranking import enrich_with_impact, item_sort_key
 
     subj_item = {
-        "id": "subjective::naming",
+        "id": "subjective::high_level_elegance",
         "kind": "subjective_dimension",
-        "detail": {"dimension_name": "Naming quality", "strict_score": 43.0},
+        "detail": {"dimension_name": "High elegance", "strict_score": 43.0},
         "confidence": "medium",
     }
     mech_item = {
@@ -665,12 +671,15 @@ def test_high_impact_subjective_before_low_impact_mechanical():
     }
 
     dimension_scores = {
-        "Naming quality": {
+        "High elegance": {
             "score": 43.0,
             "strict": 43.0,
             "failing": 3,
             "detectors": {
-                "subjective_assessment": {"dimension_key": "naming_quality"},
+                "subjective_assessment": {
+                    "dimension_key": "high_level_elegance",
+                    "configured_weight": 22.0,
+                },
             },
         },
         "Code quality": {

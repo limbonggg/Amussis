@@ -880,9 +880,24 @@ class TestScoringIntegrity:
         assert loaded["scoring_integrity"]["unscored_detectors"] == {}
 
     def test_resolved_findings_do_not_count_as_unscored(self, tmp_path):
+        """A scan-corroborated ``fixed`` synthesizes nothing (S1 boundary).
+
+        An *unverified* fixed is verified-channel debt and does synthesize
+        (see ``test_verified_only_resolutions_synthesize``); a corroborated
+        one passes verified, so a detector carrying only corroborated
+        resolutions stays unflagged.
+        """
         state = self._state_with(
             {"python": {"unused_import": 10}},
-            {"b": _item("b", detector="mystery_detector", status="fixed")},
+            {
+                "b": _item(
+                    "b",
+                    detector="mystery_detector",
+                    status="fixed",
+                    resolution_kind="scan_corroborated",
+                    resolution_attestation={"scan_verified": True},
+                )
+            },
         )
         save_state(state, tmp_path / "state.json")
 

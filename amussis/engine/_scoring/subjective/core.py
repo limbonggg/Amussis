@@ -254,6 +254,7 @@ def _subjective_dimension_entry(
     )
     reset_pending = _placeholder_assessment(assessment)
     unreadable = _is_unreadable_assessment(assessment, has_assessment)
+    placeholder = reset_pending or unreadable or not has_assessment
     components: list[str] = []
     component_scores: dict[str, float] = {}
     if isinstance(assessment, dict):
@@ -270,11 +271,23 @@ def _subjective_dimension_entry(
                 "failing": issue_count,
                 "weighted_failures": round(SUBJECTIVE_CHECKS * (1 - pass_rate), 4),
                 "assessment_score": display_score(assessment_score),
-                "placeholder": reset_pending or unreadable or not has_assessment,
+                "placeholder": placeholder,
                 "dimension_key": dim_name,
-                "configured_weight": round(
-                    _dimension_weight(dim_name, lang_name=lang_name),
-                    6,
+                # A placeholder is unmeasured: it carries zero weight here so
+                # every consumer of this row (the bundle aggregates, the
+                # materialized state) agrees it contributes nothing. Zeroing
+                # only in materialization left the bundle's headline capped
+                # at the mechanical fraction and mutated the bundle in place
+                # (S3). The configured weight still governs D-C coverage:
+                # ``subjective.pool_fraction`` reads the *assessed* rows'
+                # weights against the configured total, never placeholders.
+                "configured_weight": (
+                    0.0
+                    if placeholder
+                    else round(
+                        _dimension_weight(dim_name, lang_name=lang_name),
+                        6,
+                    )
                 ),
                 "components": components,
                 **({"component_scores": component_scores} if component_scores else {}),

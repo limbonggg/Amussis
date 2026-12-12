@@ -238,6 +238,12 @@ def _materialize_dimension_scores(
 
     prev_dim_scores = dict(coerce_mapping(state.get("dimension_scores")))
 
+    # Copy the detector payloads: ``coerce_mapping`` returns the bundle's own
+    # dicts, so writing through them mutated the caller's bundle (S3).
+    # Placeholder weights are already zero at the source
+    # (``subjective.core._subjective_dimension_entry``); the zeroing below is
+    # a defensive restatement for rows that arrive weighted anyway, applied
+    # to the copies so the bundle is never touched.
     state["dimension_scores"] = {
         name: dict(
             score=lenient_scores[name]["score"],
@@ -247,8 +253,20 @@ def _materialize_dimension_scores(
             failing=lenient_scores[name]["failing"],
             strict_failing=strict_scores[name]["failing"],
             tier=lenient_scores[name]["tier"],
-            detectors=coerce_mapping(lenient_scores[name].get("detectors")),
-            strict_detectors=coerce_mapping(strict_scores[name].get("detectors")),
+            detectors={
+                det: dict(meta)
+                for det, meta in coerce_mapping(
+                    lenient_scores[name].get("detectors")
+                ).items()
+                if isinstance(meta, dict)
+            },
+            strict_detectors={
+                det: dict(meta)
+                for det, meta in coerce_mapping(
+                    strict_scores[name].get("detectors")
+                ).items()
+                if isinstance(meta, dict)
+            },
         )
         for name in lenient_scores
     }

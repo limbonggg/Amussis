@@ -11,8 +11,22 @@ from amussis.engine._scoring.policy.core import (
     MECHANICAL_WEIGHT_FRACTION,
     MIN_SAMPLE,
     SUBJECTIVE_WEIGHT_FRACTION,
+    subjective_pool_fraction,
 )
 from amussis.base.rounding import display_score
+from amussis.engine.contracts.review_dimensions.metadata import (
+    DISPLAY_NAMES,
+    dimension_weight,
+)
+
+# Display name -> canonical key, for the rows whose display name is not the
+# title-cased key ("High elegance" -> ``high_level_elegance``). A bare
+# ``dimension_weight(display)`` returns the 1.0 default for those rows, so
+# the subjective average underweighted elegance/contracts/abstraction by
+# using 1.0 instead of their configured weights (S9/D-C groundwork).
+_SUBJECTIVE_KEY_BY_DISPLAY = {
+    display.lower(): key for key, display in DISPLAY_NAMES.items()
+}
 
 
 class _DimensionRow(TypedDict, total=False):
@@ -86,7 +100,14 @@ def _subjective_dimension_weight(name: str, data: dict) -> float:
     if isinstance(configured, (int, float)) and is_numeric(configured):
         return max(0.0, float(configured))
 
-    return 1.0
+    # No persisted weight: resolve the display name to its canonical key
+    # first ("High elegance" -> ``high_level_elegance``), because the
+    # metadata registry is keyed by canonical key and a display-name lookup
+    # silently defaults those dimensions to 1.0.
+    key = _SUBJECTIVE_KEY_BY_DISPLAY.get(name.lower())
+    if key is not None:
+        return dimension_weight(key)
+    return dimension_weight(name)
 
 
 def _empty_health_breakdown() -> HealthBreakdown:
@@ -192,15 +213,24 @@ def _fallback_score(data: dict, score_key: str) -> object:
 
     Only *missing* keys fall back: a present-but-corrupt field resolves
     through ``coerce_percent`` to the per-field absent default 0.0 in its
-    own channel, so a corrupt strict next to a readable verified (or a
-    corrupt lenient next to a readable strict) can still invert the
-    aggregate. That is the documented exception — recorded values are
-    never rewritten to manufacture an ordering — pinned in
-    ``TestVerifiedStrictInvariant``.
+    own channel. ``_categorize_dimension_row`` then clamps the row to the
+    channel below (verified rows to the strict-resolved value, strict rows
+    to the lenient value), so per-dimension nesting holds even beside a
+    corrupt neighbour — and the breakdown entries, which carry the clamped
+    row score, reconcile with the headline. Recorded values are never
+    rewritten; the clamp lives only in the row the aggregate reads.
     """
     if score_key == "verified_strict_score":
         return data.get("strict", data.get("score", 0.0))
     return data.get("score", 0.0)
+
+
+def _resolve_channel_score(data: dict, score_key: str) -> float:
+    """One channel's value for a row: missing-key ladder, then 0.0 if corrupt."""
+    resolved = coerce_percent(
+        data.get(score_key, _fallback_score(data, score_key))
+    )
+    return 0.0 if resolved is None else resolved
 
 
 def _categorize_dimension_row(
@@ -208,9 +238,24 @@ def _categorize_dimension_row(
     data: dict,
     *,
     score_key: str,
+    enforce_channel_ordering: bool = True,
 ) -> tuple[str, _DimensionRow]:
-    score = coerce_percent(data.get(score_key, _fallback_score(data, score_key)))
-    score = 0.0 if score is None else score
+    score = _resolve_channel_score(data, score_key)
+    if enforce_channel_ordering:
+        # Clamp down the ladder so the row itself never inverts — a corrupt
+        # strict beside a readable verified (or corrupt lenient beside a
+        # readable strict) resolves the lower channel to 0.0 and higher
+        # rows follow it down, transitively (verified follows strict follows
+        # lenient). Clamping the row (not just the aggregate) keeps
+        # breakdown entries summing to the headline.
+        if score_key == "verified_strict_score":
+            strict_resolved = min(
+                _resolve_channel_score(data, "strict"),
+                _resolve_channel_score(data, "score"),
+            )
+            score = min(score, strict_resolved)
+        elif score_key == "strict":
+            score = min(score, _resolve_channel_score(data, "score"))
     if "subjective_assessment" in coerce_mapping(data.get("detectors")):
         configured = max(0.0, _subjective_dimension_weight(name, data))
         pool, row = "subjective", _subjective_row(name, score, configured)
@@ -245,12 +290,53 @@ def _pool_average(
 def _pool_fractions(
     mechanical_weight: float,
     subjective_avg: float | None,
+    *,
+    assessed_subjective_weight: float = 0.0,
 ) -> tuple[float, float]:
-    if subjective_avg is None:
+    """Pool shares of the headline under D-C coverage scaling.
+
+    The subjective pool spends ``SUBJECTIVE_WEIGHT_FRACTION`` scaled by the
+    assessed share of the configured subjective weight
+    (:func:`subjective_pool_fraction`); the remainder renormalizes to the
+    mechanical pool. With no assessed weight there is no subjective pool
+    (100% mechanical), and with no mechanical weight the score is 100%
+    subjective regardless of coverage. Assessing every configured
+    dimension restores the full 25/75 split exactly.
+    """
+    if subjective_avg is None or assessed_subjective_weight <= 0:
         return 1.0, 0.0
     if mechanical_weight == 0:
         return 0.0, 1.0
-    return MECHANICAL_WEIGHT_FRACTION, SUBJECTIVE_WEIGHT_FRACTION
+    subjective_fraction = subjective_pool_fraction(
+        assessed_subjective_weight
+    )
+    return 1.0 - subjective_fraction, subjective_fraction
+
+
+def _channel_ceiling(
+    dimension_scores: dict,
+    *,
+    score_key: str,
+) -> float | None:
+    """The aggregate a stricter channel may not exceed, or ``None``.
+
+    ``verified_strict_score`` is capped by the ``strict`` aggregate and
+    ``strict`` by the lenient (``score``) aggregate. The cap is computed
+    over the same dimension set with the same weights — only the channel
+    key differs — so per-dimension nesting (plus the missing-key ladder)
+    already orders readable payloads; the cap only bites where a
+    present-but-corrupt field resolved to the per-field 0.0 in the channel
+    below while a higher channel kept a readable value, which would
+    otherwise invert the tuple (S2 residual). ``score`` itself has no
+    channel below it and is never capped.
+    """
+    if score_key == "verified_strict_score":
+        below_key = "strict"
+    elif score_key == "strict":
+        below_key = "score"
+    else:
+        return None
+    return compute_health_score(dimension_scores, score_key=below_key)
 
 
 def _overall_health_score(
@@ -346,8 +432,16 @@ def compute_health_breakdown(
     dimension_scores: dict,
     *,
     score_key: str = "score",
+    _enforce_channel_ordering: bool = True,
 ) -> HealthBreakdown:
-    """Return pool averages and weighted contribution breakdown for score transparency."""
+    """Return pool averages and weighted contribution breakdown for score transparency.
+
+    ``_enforce_channel_ordering`` clamps a stricter channel's aggregate to
+    the channel below it (S2 residual). Score-impact simulation opts out:
+    it deliberately builds a mixed payload (one channel's score, another's
+    hypothetical improvement) whose delta must stay visible, and clamping
+    there would erase the very channel distinction the estimate reports.
+    """
     if not dimension_scores:
         return _empty_health_breakdown()
 
@@ -359,7 +453,12 @@ def compute_health_breakdown(
     subjective_rows: list[_DimensionRow] = []
 
     for name, data in dimension_scores.items():
-        pool, row = _categorize_dimension_row(name, data, score_key=score_key)
+        pool, row = _categorize_dimension_row(
+            name,
+            data,
+            score_key=score_key,
+            enforce_channel_ordering=_enforce_channel_ordering,
+        )
         score = float(row["score"])
         effective = float(row["effective_weight"])
         if pool == "subjective":
@@ -377,6 +476,7 @@ def compute_health_breakdown(
     mechanical_fraction, subjective_fraction = _pool_fractions(
         mech_weight,
         subj_avg,
+        assessed_subjective_weight=subj_weight,
     )
     overall_score = _overall_health_score(
         mech_avg,
@@ -384,6 +484,10 @@ def compute_health_breakdown(
         mechanical_fraction=mechanical_fraction,
         subjective_fraction=subjective_fraction,
     )
+    if _enforce_channel_ordering:
+        ceiling = _channel_ceiling(dimension_scores, score_key=score_key)
+        if ceiling is not None and overall_score > ceiling:
+            overall_score = ceiling
     entries = _breakdown_entries(
         mechanical_rows,
         subjective_rows,
@@ -407,12 +511,15 @@ def compute_health_score(
     dimension_scores: dict,
     *,
     score_key: str = "score",
+    _enforce_channel_ordering: bool = True,
 ) -> float:
     """Budget-weighted blend of mechanical and subjective dimension scores."""
     return float(
-        compute_health_breakdown(dimension_scores, score_key=score_key)[
-            "overall_score"
-        ]
+        compute_health_breakdown(
+            dimension_scores,
+            score_key=score_key,
+            _enforce_channel_ordering=_enforce_channel_ordering,
+        )["overall_score"]
     )
 
 

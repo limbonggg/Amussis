@@ -197,6 +197,24 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Score-channel correctness (convoy S1–S9 + D-C): verified-only debt now gets
+  a synthesized denominator (an unverified `fixed`/`false_positive` with no
+  published potential previously scored verified 100.0 with no integrity
+  warning); the verified ≤ strict ≤ lenient aggregate ordering now holds even
+  for present-but-corrupt dimension fields (aggregate clamp; recorded values
+  untouched); `compute_score_bundle` aggregates exclude placeholder weights
+  and read the documented 100.0 on an empty inventory instead of 0.0, and
+  materialization no longer mutates the caller's bundle; by-language averages
+  share one common subset so display cannot manufacture verified > strict;
+  `compute_score_impact` refuses the verified channel until verified
+  detector payloads exist. The subjective pool fraction is now scaled by
+  assessed coverage (`0.75 * assessed_weight / 123`, remainder to mechanical;
+  all-20-assessed keeps 0.75 exactly), so a single low-weight review nudges
+  rather than claims the budget — this changes headline scores for partially
+  reviewed projects (e.g. one naming-quality review at 80 now reads 99.8 with
+  a clean mechanical 100, not 85.0). `docs/scoring.md` documents the
+  coverage scaling, the `test_coverage` confidence exemption, partial-scan
+  monotone-max denominators, and partial-pool renormalization.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

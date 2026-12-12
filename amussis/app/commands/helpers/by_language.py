@@ -159,12 +159,25 @@ def _was_scanned(row: dict[str, object]) -> bool:
 def aggregate_language_scores(rows: list[dict[str, object]]) -> dict[str, object] | None:
     """Return an equal-weight average over scanned language states.
 
-    Each score averages only the languages that actually have that
-    measurement. A language whose state has never produced a score contributes
-    nothing rather than a fabricated ``0.0``: averaging a missing score as zero
-    reports "the codebase is broken" when the truth is "nothing measured it",
-    and one unscored language dragged every aggregate down with it. A key no
-    language measured is ``None``, which the renderers show as ``n/a``.
+    The lenient/strict/verified channels are nested
+    (``verified <= strict <= overall`` per language), so they must average
+    over one common subset: averaging each channel over only the languages
+    where that channel is readable manufactures ``verified > strict`` at
+    display time when a legacy language state lacks the verified channel
+    (S5). A language missing any of the three ordered channels therefore
+    contributes to none of them, while ``objective_score`` — which has no
+    ordering against the others — still averages over every language that
+    measured it. When no language carries the full ordered triple, the
+    ordered channels fall back to each channel's own readable subset with
+    the aggregate clamped to the channel below (``verified <= strict <=
+    overall``), so a display can never invert even on mixed-era states.
+
+    A language whose state has never produced a score contributes nothing
+    rather than a fabricated ``0.0``: averaging a missing score as zero
+    reports "the codebase is broken" when the truth is "nothing measured
+    it", and one unscored language dragged every aggregate down with it.
+    A key no language measured is ``None``, which the renderers show as
+    ``n/a``.
 
     Counts follow the same rule: a total is only reported when every scanned
     language's count is readable, because a sum with an unknown addend is
@@ -174,15 +187,40 @@ def aggregate_language_scores(rows: list[dict[str, object]]) -> dict[str, object
     if not scanned:
         return None
 
-    def avg(key: str) -> float | None:
+    ordered_keys = ("overall_score", "strict_score", "verified_strict_score")
+    common = [
+        row
+        for row in scanned
+        if all(coerce_percent(row.get(key)) is not None for key in ordered_keys)
+    ]
+
+    def avg(key: str, population: list[dict[str, object]]) -> float | None:
         values = [
             value
-            for row in scanned
+            for row in population
             if (value := coerce_percent(row.get(key))) is not None
         ]
         if not values:
             return None
         return display_score(sum(values) / len(values))
+
+    if common:
+        ordered = {key: avg(key, common) for key in ordered_keys}
+    else:
+        ordered = {key: avg(key, scanned) for key in ordered_keys}
+        # No common subset: clamp down the ladder so the display ordering
+        # holds even though each channel averaged a different subset.
+        if ordered["strict_score"] is not None and ordered["overall_score"] is not None:
+            ordered["strict_score"] = min(
+                ordered["strict_score"], ordered["overall_score"]
+            )
+        if (
+            ordered["verified_strict_score"] is not None
+            and ordered["strict_score"] is not None
+        ):
+            ordered["verified_strict_score"] = min(
+                ordered["verified_strict_score"], ordered["strict_score"]
+            )
 
     open_counts = [coerce_count(row.get("open")) for row in scanned]
     open_total: int | None
@@ -194,10 +232,10 @@ def aggregate_language_scores(rows: list[dict[str, object]]) -> dict[str, object
     return {
         "method": "equal_weight_per_scanned_language",
         "language_count": len(scanned),
-        "overall_score": avg("overall_score"),
-        "objective_score": avg("objective_score"),
-        "strict_score": avg("strict_score"),
-        "verified_strict_score": avg("verified_strict_score"),
+        "overall_score": ordered["overall_score"],
+        "objective_score": avg("objective_score", scanned),
+        "strict_score": ordered["strict_score"],
+        "verified_strict_score": ordered["verified_strict_score"],
         "open": open_total,
     }
 

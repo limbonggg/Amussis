@@ -12,8 +12,9 @@ The overall health score blends two independent pools of dimensions:
 | **Subjective** | 75% | AI code review assessments (architecture, elegance, contracts, etc.) |
 
 25/75 is a **budget**, not a fixed split. A pool only spends its budget when it has
-something measured to say, so the split a given project actually gets is one of
-three cases:
+something measured to say, and the subjective pool only spends in proportion
+to how much of its configured weight was actually assessed, so the split a
+given project actually gets is one of these cases:
 
 - **No subjective assessment yet** -- `amussis review` has not imported a score
   for any subjective dimension: the score is **100% mechanical**. The empty 75%
@@ -22,12 +23,21 @@ three cases:
 - **No mechanical weight left to spend** -- every mechanical dimension carries
   zero effective weight (no checks ran in any of them): the score is
   **100% subjective**.
-- **Both pools carry measurements** -- the configured **25% mechanical + 75%
-  subjective** budget applies.
+- **Partial subjective assessment** -- only some dimensions carry a verdict.
+  The subjective share is scaled by the assessed share of the configured
+  weight: `subjective_fraction = 0.75 * assessed_weight / total_configured_weight`
+  (the configured weights below sum to 123), and the remainder renormalizes
+  to the mechanical pool. Reviewing one weight-2.0 dimension at 0 therefore
+  moves the headline by about a point, not by the full 75 points it used to
+  cost; assessing every dimension restores the full **25% mechanical + 75%
+  subjective** budget exactly.
+- **Both pools fully measured** -- all twenty subjective dimensions assessed:
+  the configured **25% mechanical + 75% subjective** budget applies.
 
 The score surfaces print the split that was applied, not the budget: the scan
-report's `Score recipe` line reads `100% mechanical`, `100% subjective`, or
-`25% mechanical + 75% subjective` depending on which case the state is in. Only
+report's `Score recipe` line reads `100% mechanical`, `100% subjective`, or the
+scaled percentages (for example `98.8% mechanical + 1.2% subjective` after a
+single low-weight review) depending on which case the state is in. Only
 a state with no dimension scores at all falls back to printing the configured
 budget, because there is no measured split to report.
 
@@ -36,6 +46,11 @@ below), each scaled by how much evidence backs it. A dimension where no checks r
 contributes nothing to its pool; a dimension whose sample size is unknown is carried
 at full weight rather than dropped, because dropping it would leave the pool
 weightless and make an empty-pool default stand in for a real measurement.
+Within the subjective pool, weights apply **among assessed dimensions**: the
+pool average renormalizes over the dimensions that carry a verdict, so one
+assessed dimension is 100% of its pool average — but under the coverage
+scaling above it commands only its share of the headline, which is what keeps
+a single "nudge" dimension from claiming the whole subjective budget.
 
 ## Mechanical dimensions
 
@@ -156,6 +171,13 @@ Each detected issue has a confidence level that determines how heavily it counts
 | Low | 0.3 |
 
 A low-confidence issue pulls the score down only 30% as much as a high-confidence one. This means uncertain detections have a lighter touch on your score.
+
+One exception: `test_coverage`, the only loc-weighted detector, charges each
+finding its file's loc weight (capped per file) instead of a confidence
+weight, so confidence does not fold into its charge — a low-confidence
+coverage gap on a weight-10 file counts the same as a high-confidence one.
+The charge unit is loc because that is the unit its potential is counted in;
+confidence would make the numerator's unit differ from the denominator's.
 
 ## When a detector cannot run
 
@@ -322,7 +344,11 @@ The substitute is a lower bound on the checks that ran, counted in the detector'
 
 Because the checks that ran are never fewer than the findings they produced, the pass rate that comes out can only sit below the true one: it is pessimistic, never flattering. It is not automatically 0% -- the numerator is confidence-weighted (1.0 high, 0.7 medium and the same for an absent confidence, 0.3 low), so N findings of weight w score `1 - mean(w)`: 0% only when every finding is high-confidence. The guarantee that holds for every class is the one that matters: a detector with counted findings can never report a perfect 100.
 
-"Counted finding" is the same test the numerator uses. The finding has to fail in lenient or strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted -- it must not be suppressed, it must sit in a zone that detector scores, and its detector must not be one of the deliberately-unscored ones. This is a question about the *detector's own measurement*, so it is judged on lenient/strict: the extra charges the verified channel adds for an unattested `fixed` are about attestation, not about whether the detector's numbers count.
+"Counted finding" is the same test the numerator uses. The finding has to fail in lenient, strict, or verified-strict mode -- so an `auto_resolved` finding carrying one of the verified kinds above is not counted, and neither is a scan-corroborated `fixed` (which passes verified) -- it must not be suppressed, it must sit in a zone that detector scores, and its detector must not be one of the deliberately-unscored ones. An unverified `fixed`/`false_positive` *is* counted: it is exactly the unattested debt the verified channel charges, so a detector whose only findings are unverified manual resolutions still gets a denominator and verified can never read a perfect 100 over it. (The denominator *unit* is unchanged — findings, files, or loc weight of the counted records.)
+
+### Partial scans keep the widest denominator
+
+A scan of a subdirectory (`scan --path <subdir>`) refreshes only its scope, but the headline always scores the full known inventory. Replacing denominators with the sub-scope counts would divide full-inventory debt by sub-scope checks and clamp carried detectors to 0%. So on a partial merge each detector's potential becomes the **maximum** of the previous and the newly reported value; denominators only shrink again on a full-scope scan, which re-measures them wholesale. Repeated narrowed scans therefore never shrink a denominator: a finding in scope is read against the widest denominator the detector has ever published, until a full scan re-measures it.
 
 What the reader sees is the `Score Integrity` block the scan report prints (`show_post_scan_analysis` -> `show_score_integrity`; `status` does not print it): a warning naming up to three of the affected detectors ("N detectors reported findings without a scan denominator", with "+K more" past three) and a dim line saying their scores use a synthesized denominator and should be treated as a lower bound. The same fact is persisted as `state["scoring_integrity"]`:
 
