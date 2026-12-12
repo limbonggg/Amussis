@@ -35,14 +35,13 @@ def zone_show(args: argparse.Namespace):
 
     path = Path(args.path)
     config = command_runtime(args).settings
-    effective = _zone_overrides(config)
-    overrides = effective
+    overrides = _zone_overrides(config)
     view = _operator_zone_view()
-    ignored_values = _ignored_zone_entries(view, effective)
+    ignored_values = _ignored_zone_entries(view, overrides)
     if ignored_values:
         overrides = {
             key: value
-            for key, value in effective.items()
+            for key, value in overrides.items()
             if isinstance(key, str) and _is_valid_zone_value(value)
         }
         count = len(ignored_values)
@@ -89,7 +88,7 @@ def zone_show(args: argparse.Namespace):
         global_value = _global_zone_value(view, key)
         if global_value is None or not _is_valid_zone_value(global_value):
             continue
-        if key in effective and _is_valid_zone_value(effective[key]):
+        if key in overrides and _is_valid_zone_value(overrides[key]):
             continue
         print(
             colorize(

@@ -36,4 +36,4 @@ def resolve_fixer_config(args, fixer_name: str) -> tuple[LangConfig, FixerConfig
     return lang, fixer_config
 
 
-__all__ = ["_COMMAND_POST_FIX", "resolve_fixer_config"]
+__all__ = ["resolve_fixer_config"]

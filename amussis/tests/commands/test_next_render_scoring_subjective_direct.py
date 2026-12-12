@@ -15,7 +15,7 @@ def _colorize(text: str, _tone: str | None = None) -> str:
 def test_low_subjective_dimensions_ignores_placeholders_and_sorts(monkeypatch) -> None:
     monkeypatch.setattr(
         subjective_mod,
-        "_scorecard_subjective_impl",
+        "scorecard_subjective",
         lambda _state, _dims: [
             {"name": "Naming quality", "strict": 92.0, "failing": 1},
             {"name": "Error consistency", "score": 81.0, "failing": 4},
@@ -31,14 +31,15 @@ def test_low_subjective_dimensions_ignores_placeholders_and_sorts(monkeypatch) -
     ]
 
 
-def test_scorecard_subjective_passthrough(monkeypatch) -> None:
-    expected = [{"name": "Naming quality"}]
+def test_low_subjective_dimensions_uses_module_level_scorecard_seam(monkeypatch) -> None:
+    expected = [{"name": "Naming quality", "strict": 90.0, "failing": 1}]
     monkeypatch.setattr(
         subjective_mod,
-        "_scorecard_subjective_impl",
+        "scorecard_subjective",
         lambda _state, _scores: expected,
     )
-    assert subjective_mod._scorecard_subjective({}, {}) is expected
+    low = subjective_mod._low_subjective_dimensions({}, {}, threshold=95.0)
+    assert low == [("Naming quality", 90.0, 1)]
 
 
 def test_render_dimension_context_prints_dimension_details(capsys) -> None:
