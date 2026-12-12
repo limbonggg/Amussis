@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from amussis.languages._framework.generic_support import capabilities
+from amussis.languages._framework.generic_support import treesitter_probe
 from amussis.languages._framework.generic_support.capabilities import (
     AST_SMELLS_LABEL,
     COHESION_LABEL,
@@ -121,7 +122,7 @@ def test_not_yet_imported_state_is_probed_not_reported_absent(monkeypatch):
     monkeypatch.setattr(phase_registry, "set_treesitter_probe", lambda _p: None)
     monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
     monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", fake_probe)
-    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 0)
+    monkeypatch.setattr(treesitter_probe, "_PROBE_ATTEMPTS", 0)
 
     assert capabilities.has_tree_sitter_language_pack() is True
     assert probed["n"] == 1
@@ -136,7 +137,7 @@ def test_genuinely_absent_state_reports_absent_without_coverage_synthesis(monkey
 
     monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", (False, None))
     monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
-    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+    monkeypatch.setattr(treesitter_probe, "_PROBE_ATTEMPTS", 1)
 
     assert capabilities.has_tree_sitter_language_pack() is False
     assert capabilities._treesitter_unknown() is False
@@ -149,7 +150,7 @@ def test_unknown_state_synthesizes_no_reduced_coverage(monkeypatch):
 
     monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
     monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
-    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+    monkeypatch.setattr(treesitter_probe, "_PROBE_ATTEMPTS", 1)
 
     assert capabilities._treesitter_unknown() is True
     assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go")) == []
@@ -200,3 +201,21 @@ def test_bare_host_full_depth_plugin_omits_unused_imports(monkeypatch):
     assert AST_SMELLS_LABEL in missing
     assert COHESION_LABEL in missing
     assert UNUSED_IMPORTS_LABEL not in missing
+
+
+def test_registry_clear_rearms_the_one_shot_probe(monkeypatch):
+    """A registry clear re-arms the fallback import probe so a later-importable host is probed again."""
+    from amussis.languages._framework.base import phase_registry
+    from amussis.languages._framework.registry import state as registry_state
+
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
+    monkeypatch.setattr(treesitter_probe, "_PROBE_ATTEMPTS", 1)
+
+    registry_state.clear()
+
+    # The clear listener re-armed the attempt; the next probe runs the
+    # fallback import path again instead of staying unknown forever.
+    assert treesitter_probe._PROBE_ATTEMPTS == 0
+    treesitter_probe.probe_treesitter_extras()
+    assert treesitter_probe._PROBE_ATTEMPTS == 1

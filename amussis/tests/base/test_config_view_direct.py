@@ -109,3 +109,17 @@ def test_config_view_is_frozen() -> None:
 
     with pytest.raises(FrozenInstanceError):
         view._values = {}
+
+
+def test_egress_copies_do_not_leak_mutations():
+    """Mutating a container read from the view must not change the view."""
+    view = ConfigView.from_mapping({"exclude": ["build/"]})
+
+    view.exclude.append("mutated/")
+    assert view.exclude == ["build/"]
+
+    view["exclude"].append("also-mutated/")
+    assert view["exclude"] == ["build/"]
+
+    view.as_mapping()["exclude"].append("mapping-mutated/")
+    assert view.as_mapping()["exclude"] == ["build/"]

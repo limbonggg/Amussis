@@ -210,8 +210,15 @@ class ConfigView(Mapping[str, Any]):
                     merged[key] = copy.deepcopy(value)
         return cls(_values=merged)
 
+    @staticmethod
+    def _egress(value: Any) -> Any:
+        """Return a detached copy of mutable containers; scalars pass through."""
+        if isinstance(value, (dict, list, set)):
+            return copy.deepcopy(value)
+        return value
+
     def __getitem__(self, key: str) -> Any:
-        return self._values[key]
+        return self._egress(self._values[key])
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._values)
@@ -220,13 +227,13 @@ class ConfigView(Mapping[str, Any]):
         return len(self._values)
 
     def as_mapping(self) -> dict[str, Any]:
-        """Return a plain dict copy for serializers and packet builders."""
-        return dict(self._values)
+        """Return a detached plain dict copy for serializers and packet builders."""
+        return copy.deepcopy(dict(self._values))
 
     def _typed(self, key: str, matches: Callable[[object], bool]) -> Any:
         value = self._values[key]
         if matches(value):
-            return value
+            return self._egress(value)
         if CONFIG_SCHEMA[key].type is int and isinstance(value, str):
             try:
                 return int(value)

@@ -11,30 +11,10 @@ from amussis.base.discovery.source import SourceDiscoveryOptions, find_source_fi
 from amussis.base.optional_deps import TREESITTER_EXTRAS_HINT
 from amussis.engine.contracts.zones import COMMON_ZONE_RULES, Zone, ZoneRule
 from amussis.languages._framework.base import phase_registry
+from amussis.languages._framework.generic_support.treesitter_probe import (
+    probe_treesitter_extras,
+)
 from amussis.languages._framework.base.types import DetectorCoverageStatus, LangConfig
-
-
-_PROBE_ATTEMPTS = 0
-
-
-def _probe_treesitter_extras() -> tuple[bool, str | None] | None:
-    """Real import probe, once; ``None`` only when even that recorded nothing.
-
-    ``treesitter_extras_state()`` probes on a miss once the package registered
-    its probe; when it did not, import the package here (its ``__init__`` runs
-    the same real import) so a not-yet-imported host answers from an attempt
-    instead of defaulting unknown to absent. One attempt per process.
-    """
-    state = phase_registry.treesitter_extras_state()
-    global _PROBE_ATTEMPTS
-    if state is None and _PROBE_ATTEMPTS == 0:
-        _PROBE_ATTEMPTS += 1
-        try:
-            import amussis.languages._framework.treesitter as _ts  # noqa: F401
-        except Exception:  # pragma: no cover - degraded host; stays unknown
-            pass
-        state = phase_registry.treesitter_extras_state()
-    return state
 
 
 def has_tree_sitter_language_pack() -> bool:
@@ -48,17 +28,17 @@ def has_tree_sitter_language_pack() -> bool:
     ``find_spec`` is not a substitute: a module can be findable and still fail
     to import (a half-installed native dependency does exactly that), and such
     a host must not be told to install what it already has. This read probes
-    the real import first (see :func:`_probe_treesitter_extras`), so a report
+    the real import first (see :func:`probe_treesitter_extras`), so a report
     before any tree-sitter import still answers from a real attempt; the
     synthesizers treat a still-unknown answer as "do not synthesize".
     """
-    state = _probe_treesitter_extras()
+    state = probe_treesitter_extras()
     return bool(state[0]) if state is not None else False
 
 
 def _treesitter_unknown() -> bool:
     """True when no real import attempt has recorded an answer yet."""
-    return _probe_treesitter_extras() is None
+    return probe_treesitter_extras() is None
 
 
 SHARED_PHASE_LABELS = frozenset(
