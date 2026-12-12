@@ -42,6 +42,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- TypeScript edge-handler auth detection no longer misses unauthenticated
+  handlers or clears unsafe ones by accident: every `serve()`/exported
+  handler body is checked (previously only the first), the lookup fallback
+  requires the negated/null branch to guard the identifier bound by the
+  awaited auth lookup (with the denial inside that branch), all searches
+  run on comment/string-masked source with preserved offsets, and SQL
+  `security_invoker` clauses bind to the view they name instead of clearing
+  any later view in the same window.
 - Review score trust is harness-agnostic again: `--attested-external` no
   longer requires a `claude` provenance runner (the allowlist made the
   trust gate harness-specific, against the skill-only integration
