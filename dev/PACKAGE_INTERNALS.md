@@ -82,11 +82,13 @@ layer instead.
 
 **Import direction**: an inner layer imports only from layers below or equal to
 its own; an edge to a strictly higher layer is an *upward* edge. Runtime upward
-edges are capped at 27 with a per-target breakdown that may only shrink. Inside
+edges are capped at 25 with a per-target breakdown that may only shrink. Inside
 a layer there is no direction rule — `_state`, `_plan` and `_scoring` are one
 deliberate cluster. Detectors needing language-specific behavior use
-`engine.hook_registry.get_lang_hook(...)`, which is why three detector modules
-are allowed to reach L4.
+`engine.hook_registry` (currently the test-coverage detector's
+`resolve_lang_hook(lang, "test_coverage")` call), which is the single
+budgeted L1→L4 crossing for that purpose; hook registration itself lives
+in the language framework registry state, not in the seam module.
 
 **What enforces it**: `make arch` (import-linter) enforces three contracts —
 runtime code must not import `amussis.tests`, `engine` must not import `app`,
@@ -95,7 +97,7 @@ upward-edge cap and facade ratchet are enforced by
 `tools/arch/test_arch_boundaries.py`, which runs under `make tests`. Two
 directions are held at **zero** by AST scans: `engine/detectors/` never imports
 `amussis.languages`, and `engine/planning/` never imports `engine._plan`. See
-[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the 27
+[`ARCHITECTURE.md`](ARCHITECTURE.md) for the full decision table, the 25
 budgeted exceptions and the facade budgets.
 
 ## Domain Glossary
