@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from typing import Literal
 
-from amussis.languages._framework.registry import state as registry_state
+from amussis.languages import framework as _framework
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def register_lang_hooks(
     test_coverage: object | None = None,
 ) -> None:
     """Register optional detector hook modules for a language."""
-    registry_state.register_lang_hooks(
+    _framework.register_lang_hooks(
         lang_name,
         test_coverage=test_coverage,
     )
@@ -115,7 +115,7 @@ def resolve_lang_hook(
     if not lang_name:
         return HookResolution(None, "no_language", lang_name, hook_name)
 
-    hook = registry_state.get_hook(lang_name, hook_name)
+    hook = _framework.get_hook(lang_name, hook_name)
     if hook is not None:
         return HookResolution(hook, "ok", lang_name, hook_name)
 
@@ -123,7 +123,7 @@ def resolve_lang_hook(
     if error is not None:
         return HookResolution(None, "unavailable", lang_name, hook_name, error=error)
 
-    hook = registry_state.get_hook(lang_name, hook_name)
+    hook = _framework.get_hook(lang_name, hook_name)
     if hook is None:
         return HookResolution(None, "absent", lang_name, hook_name)
     return HookResolution(hook, "ok", lang_name, hook_name)
@@ -144,7 +144,7 @@ def get_lang_hook(
 
 def clear_lang_hooks() -> None:
     """Clear registered language hooks."""
-    registry_state.clear_hooks()
+    _framework.clear_hooks()
     _BOOTSTRAP_FAILURES_LOGGED.clear()
 
 

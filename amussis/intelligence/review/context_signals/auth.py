@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from amussis.base.discovery.file_paths import is_server_only_path
-from amussis.languages._framework.base.signal_patterns import (
+from amussis.languages.framework import (
     AUTH_GUARD_TOKEN_RE,
     AUTH_LOOKUP_TOKEN_RE,
     SERVICE_ROLE_TOKEN_RE,

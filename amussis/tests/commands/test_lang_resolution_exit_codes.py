@@ -28,7 +28,7 @@ def _install_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lang_helpers.lang_api, "get_lang", _raise_unknown)
     monkeypatch.setattr(lang_helpers.lang_api, "available_langs", lambda: ["python"])
     monkeypatch.setattr(
-        lang_helpers.lang_api.registry_state, "get_load_errors", lambda: {}
+        lang_helpers.lang_api, "get_load_errors", lambda: {}
     )
 
 
@@ -53,7 +53,7 @@ def test_broken_plugin_is_failure_error(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(lang_helpers.lang_api, "get_lang", _raise_unknown)
     monkeypatch.setattr(lang_helpers.lang_api, "available_langs", lambda: ["python"])
     monkeypatch.setattr(
-        lang_helpers.lang_api.registry_state,
+        lang_helpers.lang_api,
         "get_load_errors",
         lambda: {".broken": RuntimeError("boom")},
     )
@@ -73,7 +73,7 @@ def test_single_file_plugin_failure_key_is_recognised(
     monkeypatch.setattr(lang_helpers.lang_api, "get_lang", _raise_unknown)
     monkeypatch.setattr(lang_helpers.lang_api, "available_langs", lambda: ["python"])
     monkeypatch.setattr(
-        lang_helpers.lang_api.registry_state,
+        lang_helpers.lang_api,
         "get_load_errors",
         lambda: {".plugin_rust": RuntimeError("boom")},
     )
@@ -90,7 +90,7 @@ def test_metadata_returns_none_for_broken_plugin(
     monkeypatch.setattr(lang_helpers.lang_api, "get_lang", _raise_unknown)
     monkeypatch.setattr(lang_helpers.lang_api, "available_langs", lambda: ["python"])
     monkeypatch.setattr(
-        lang_helpers.lang_api.registry_state,
+        lang_helpers.lang_api,
         "get_load_errors",
         lambda: {".broken": RuntimeError("boom")},
     )

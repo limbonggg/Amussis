@@ -149,7 +149,7 @@ def _default_dimensions(allowed: set[str] | None) -> list[str]:
     return default_dimensions
 
 
-def _placeholder_assessment(payload: object) -> bool:
+def placeholder_assessment(payload: object) -> bool:
     """Whether a raw assessment payload carries no live verdict.
 
     Three spellings withdraw a verdict: the explicit ``placeholder`` flag
@@ -180,7 +180,7 @@ def _normalized_assessments(
         dim = normalize_dimension_name(raw_dim)
         if not dim:
             continue
-        if _placeholder_assessment(payload) and allowed is not None and dim not in allowed:
+        if placeholder_assessment(payload) and allowed is not None and dim not in allowed:
             continue
         assessed[dim] = payload
     return assessed
@@ -252,7 +252,7 @@ def _subjective_dimension_entry(
         assessment,
         has_assessment,
     )
-    reset_pending = _placeholder_assessment(assessment)
+    reset_pending = placeholder_assessment(assessment)
     unreadable = _is_unreadable_assessment(assessment, has_assessment)
     placeholder = reset_pending or unreadable or not has_assessment
     components: list[str] = []
@@ -356,4 +356,5 @@ def append_subjective_dimensions(
 __all__ = [
     "DISPLAY_NAMES",
     "append_subjective_dimensions",
+    "placeholder_assessment",
 ]

@@ -10,19 +10,18 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from amussis.languages.framework import (
+    REQUIRED_DIRS,
+    REQUIRED_FILES,
     LangConfig,
     auto_detect_lang,
     available_langs,
     get_lang,
     make_lang_config,
-)
-from amussis.languages._framework.contract_validation import validate_lang_contract
-from amussis.languages._framework.policy import REQUIRED_DIRS, REQUIRED_FILES
-from amussis.languages._framework.registry.registration import (
+    register,
     register_lang_class,
+    validate_lang_contract,
+    validate_lang_structure,
 )
-from amussis.languages._framework.registry.state import register
-from amussis.languages._framework.structure_validation import validate_lang_structure
 
 T = TypeVar("T")
 

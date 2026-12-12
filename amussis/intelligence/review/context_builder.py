@@ -14,7 +14,7 @@ from amussis.engine._state.schema import StateModel, work_items_of
 from amussis.intelligence.review._context.models import ReviewContext
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
 
 
 @dataclass(frozen=True)

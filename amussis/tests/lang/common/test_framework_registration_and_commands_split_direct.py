@@ -79,7 +79,8 @@ def test_framework_root_contract_is_types_only_and_explicit() -> None:
 def test_public_framework_facade_exposes_operational_accessors(monkeypatch) -> None:
     """The facade must expose working accessors, not just re-export the names."""
     assert public_framework_mod.get_lang("python").name == "python"
-    assert "python" in public_framework_mod.registry_state.all_keys()
+    assert "python" in dict(public_framework_mod.all_items())
+    assert "registry_state" not in public_framework_mod.__all__
 
     import amussis.languages._framework.treesitter as treesitter_pkg
 

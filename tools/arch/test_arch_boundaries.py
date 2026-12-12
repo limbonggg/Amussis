@@ -385,6 +385,7 @@ MAX_BASELINE_PAIRS = {
     "state": 272,
     "scoring": 46,
     "concerns": 0,
+    "framework": 0,
 }
 
 
@@ -578,6 +579,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
         "plan": 64,
         "state": 272,
         "scoring": 46,
+        "framework": 0,
     }, (
         "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
         "(the Budget column) in the same change"

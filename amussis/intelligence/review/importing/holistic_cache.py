@@ -172,7 +172,7 @@ def update_holistic_review_cache(
 def _assessed_dimension_keys(state: StateModel) -> set[str]:
     """Return dimension keys that have real (non-placeholder) assessments.
 
-    Mirrors ``_placeholder_assessment`` in
+    Mirrors ``placeholder_assessment`` in
     ``amussis.engine._scoring.subjective.core``: a payload whose ``score``
     cannot be read as a 0-100 number carries no verdict, so it must not
     count as covering its dimension here — the score weights it zero as a
