@@ -17,9 +17,7 @@ from amussis.languages.rust.support import (
     find_manifest_dir,
     find_rust_files,
     find_workspace_root,
-    mask_rust_string_literals_preserve_lines,
     read_text_or_none,
-    strip_rust_comments,
 )
 
 from ._shared import (

@@ -502,6 +502,11 @@ def _phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
     return tuple(ids)
 
 
+def phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
+    """Return the registered detector ids ``phase`` declares (no label fallback)."""
+    return _phase_detector_ids(phase)
+
+
 def record_phase_failure(
     lang: LangRuntimeContract | None,
     phase: DetectorPhase,
@@ -558,6 +563,8 @@ def record_phase_failure(
 
 __all__ = [
     "_coverage_to_dict",
+    "_phase_detector_ids",
+    "phase_detector_ids",
     "_entries_to_issues",
     "_filter_boilerplate_entries_by_zone",
     "_find_external_test_files",

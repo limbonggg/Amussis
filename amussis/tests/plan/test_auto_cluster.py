@@ -851,8 +851,8 @@ def _stale_state(*dim_keys: str, score: float = 50.0) -> dict:
     }
 
 
-def test_initial_review_cluster_created():
-    """Unscored dims are grouped into auto/initial-review."""
+def test_initial_review_never_clusters_retired_rows():
+    """Unscored dims are no longer grouped: retired rows never cluster."""
     plan = empty_plan()
     plan["queue_order"] = [
         "subjective::design_coherence",
@@ -861,35 +861,27 @@ def test_initial_review_cluster_created():
     state = _unscored_state("design_coherence", "error_consistency")
 
     changes = auto_cluster_issues(plan, state)
-    assert changes >= 1
-    assert "auto/initial-review" in plan["clusters"]
 
-    cluster = plan["clusters"]["auto/initial-review"]
-    assert cluster["auto"] is True
-    assert cluster["cluster_key"] == "subjective::unscored"
-    assert set(cluster["issue_ids"]) == {
-        "subjective::design_coherence",
-        "subjective::error_consistency",
-    }
-    assert "Initial review" in cluster["description"]
-    assert "2 unscored" in cluster["description"]
-    assert "amussis review --prepare --dimensions" in cluster["action"]
+    assert "auto/initial-review" not in plan["clusters"]
+    assert "auto/stale-review" not in plan["clusters"]
+    assert changes == 0
+    assert plan["queue_order"] == []
 
 
-def test_single_unscored_dim_creates_cluster():
-    """Even 1 unscored dim creates an initial-review cluster (min size 1)."""
+def test_single_unscored_dim_creates_no_cluster():
+    """A single unscored dim creates no cluster under retirement."""
     plan = empty_plan()
     plan["queue_order"] = ["subjective::design_coherence"]
     state = _unscored_state("design_coherence")
 
     changes = auto_cluster_issues(plan, state)
-    assert changes >= 1
-    assert "auto/initial-review" in plan["clusters"]
-    assert len(plan["clusters"]["auto/initial-review"]["issue_ids"]) == 1
+
+    assert changes == 0
+    assert plan["clusters"] == {}
 
 
-def test_stale_and_unscored_separate_clusters():
-    """Unscored and stale dims create two disjoint clusters."""
+def test_stale_and_unscored_create_no_clusters():
+    """Unscored and stale dims create no subjective clusters."""
     plan = empty_plan()
     plan["queue_order"] = [
         "subjective::design_coherence",
@@ -902,22 +894,10 @@ def test_stale_and_unscored_separate_clusters():
     state["subjective_assessments"].update(stale["subjective_assessments"])
 
     changes = auto_cluster_issues(plan, state)
-    assert changes >= 2
 
-    assert "auto/initial-review" in plan["clusters"]
-    initial = plan["clusters"]["auto/initial-review"]
-    assert initial["issue_ids"] == ["subjective::design_coherence"]
-
-    assert "auto/stale-review" in plan["clusters"]
-    stale_cluster = plan["clusters"]["auto/stale-review"]
-    assert set(stale_cluster["issue_ids"]) == {
-        "subjective::error_consistency",
-        "subjective::convention_drift",
-    }
-
-    initial_set = set(initial["issue_ids"])
-    stale_set = set(stale_cluster["issue_ids"])
-    assert initial_set.isdisjoint(stale_set)
+    assert changes == 0
+    assert plan["clusters"] == {}
+    assert plan["queue_order"] == []
 
 
 def test_repair_ghost_cluster_refs():
@@ -1152,8 +1132,8 @@ def _under_target_state(*dim_keys: str, score: float = 70.0) -> dict:
     }
 
 
-def test_stale_cluster_uses_actual_stale_ids():
-    """Under-target (not stale) IDs must NOT appear in auto/stale-review."""
+def test_stale_dims_create_no_cluster():
+    """Stale dims no longer group: retired rows never enter a cluster."""
     plan = empty_plan()
     plan["queue_order"] = [
         "subjective::design_coherence",
@@ -1179,19 +1159,13 @@ def test_stale_cluster_uses_actual_stale_ids():
 
     auto_cluster_issues(plan, state)
 
-    assert "auto/stale-review" in plan["clusters"]
-    stale_cluster = plan["clusters"]["auto/stale-review"]
-    stale_members = set(stale_cluster["issue_ids"])
-    assert stale_members == {
-        "subjective::convention_drift",
-        "subjective::naming_quality",
-    }
-    assert "subjective::design_coherence" not in stale_members
-    assert "subjective::error_consistency" not in stale_members
+    assert "auto/stale-review" not in plan["clusters"]
+    assert "auto/initial-review" not in plan["clusters"]
+    assert "auto/under-target-review" not in plan["clusters"]
 
 
-def test_under_target_not_evicted_by_auto_cluster():
-    """auto_cluster_sync no longer evicts under-target IDs — sync_stale owns eviction."""
+def test_under_target_rows_never_enter_queue_or_cluster():
+    """Under-target dims are not queue rows: sync and clustering leave them out."""
     from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 
     plan = empty_plan()
@@ -1200,12 +1174,11 @@ def test_under_target_not_evicted_by_auto_cluster():
     state_no_obj = {**ut, "issues": {}}
     sync_subjective_dimensions(plan, state_no_obj)
 
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
+    assert "subjective::design_coherence" not in plan["queue_order"]
+    assert "subjective::error_consistency" not in plan["queue_order"]
 
     auto_cluster_issues(plan, state_no_obj)
-    assert "auto/under-target-review" in plan["clusters"]
+    assert "auto/under-target-review" not in plan["clusters"]
 
     state_with_obj = {
         **ut,
@@ -1216,13 +1189,12 @@ def test_under_target_not_evicted_by_auto_cluster():
     }
     auto_cluster_issues(plan, state_with_obj)
 
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
+    assert "subjective::design_coherence" not in plan["queue_order"]
+    assert "subjective::error_consistency" not in plan["queue_order"]
 
 
-def test_stale_ids_not_evicted_by_auto_cluster():
-    """auto_cluster_sync no longer evicts stale IDs — sync_stale owns eviction."""
+def test_stale_rows_never_survive_auto_cluster():
+    """Stale rows are pruned at load and never re-enter via clustering."""
     plan = empty_plan()
     stale_state = _stale_state("design_coherence", "error_consistency", score=50.0)
     plan["queue_order"] = [
@@ -1232,9 +1204,7 @@ def test_stale_ids_not_evicted_by_auto_cluster():
 
     state_no_obj = {**stale_state, "issues": {}}
     auto_cluster_issues(plan, state_no_obj)
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
+    assert plan["queue_order"] == []
 
     state_with_obj = {
         **stale_state,
@@ -1245,27 +1215,22 @@ def test_stale_ids_not_evicted_by_auto_cluster():
     }
     auto_cluster_issues(plan, state_with_obj)
 
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
+    assert "subjective::design_coherence" not in plan["queue_order"]
+    assert "subjective::error_consistency" not in plan["queue_order"]
 
 
-def test_under_target_lifecycle_with_sync_stale():
-    """Full lifecycle: under-target reviews defer only mid-cycle, then reappear."""
+def test_under_target_lifecycle_never_queues_rows():
+    """Under-target dims complete by re-review import, never by queue rows."""
     from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 
     plan = empty_plan()
     ut = _under_target_state("design_coherence", "error_consistency", score=70.0)
 
-    state_empty = {**ut, "issues": {}}
-    sync_subjective_dimensions(plan, state_empty)
+    sync_subjective_dimensions(plan, {**ut, "issues": {}})
+    assert plan["queue_order"] == []
 
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
-
-    auto_cluster_issues(plan, state_empty)
-    assert "auto/under-target-review" in plan["clusters"]
+    auto_cluster_issues(plan, {**ut, "issues": {}})
+    assert plan["clusters"] == {}
 
     plan["plan_start_scores"] = {"strict": 70.0}
     state_obj = {
@@ -1276,17 +1241,10 @@ def test_under_target_lifecycle_with_sync_stale():
         },
     }
     sync_subjective_dimensions(plan, state_obj)
+    assert plan["queue_order"] == []
 
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" not in order
-    assert "subjective::error_consistency" not in order
-
-    state_empty2 = {**ut, "issues": {}}
-    sync_subjective_dimensions(plan, state_empty2)
-
-    order = plan["queue_order"]
-    assert "subjective::design_coherence" in order
-    assert "subjective::error_consistency" in order
+    sync_subjective_dimensions(plan, {**ut, "issues": {}})
+    assert plan["queue_order"] == []
 
 
 def test_judgment_required_issues_do_not_auto_cluster():

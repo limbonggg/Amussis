@@ -155,15 +155,16 @@ def test_queue_remaining_blocks_scan():
 
 
 def test_queue_with_only_subjective_items_blocks_scan():
-    """Subjective review items are remaining work, not an empty queue.
+    """Subjective review work is remaining work, not an empty queue.
 
-    ``live_planned_queue_empty`` treats ``subjective::`` ids as synthetic, so
-    it used to let the scan through here — which is precisely how a second
-    scan ran mid-review, regenerated issue IDs, cleared ``plan_start_scores``
-    and printed "Queue cycle complete!" while twenty dimensions were still
-    unassessed.  The gate's own comment says PHASE_TRANSITION blocks; the
-    hatches now honour that instead of answering "is the planned queue
-    empty" when the real question is "is there anything to act on".
+    The scan-side defects this pin originally guarded (ID regeneration,
+    ``plan_start_scores`` loss) were fixed independently by merge
+    precedence; what remains protected is cycle churn: a plain rescan
+    mid-review restarts the review cycle instead of letting the
+    operator finish it. The single exception is the provisional-expiry
+    scan — stale-only queues with a pending expiry (see
+    ``test_stale_canonical_requests_clear_when_provisional_expiry_pending``).
+    Unassessed/initial reviews never clear.
     """
     from amussis.app.commands.helpers.queue_progress import QueueBreakdown
 
@@ -190,6 +191,84 @@ def test_queue_with_only_subjective_items_blocks_scan():
         with pytest.raises(ScanQueueBlockedError) as exc_info:
             scan_queue_preflight(args)
     assert exc_info.value.exit_code == 3
+
+
+def _preflight_with_canonical_queue(items, assessments, scan_count=5):
+    """Run preflight against a canonical-only queue shape."""
+    from amussis.app.commands.helpers.queue_progress import QueueBreakdown
+
+    args = SimpleNamespace(profile=None, force_rescan=False, state=None, lang="python")
+    plan = {"plan_start_scores": {"strict": 80.0}, "queue_order": []}
+    breakdown = QueueBreakdown(queue_total=len(items), subjective=len(items), workflow=0)
+    state = {
+        "issues": {},
+        "scan_count": scan_count,
+        "subjective_assessments": assessments,
+    }
+    with (
+        patch(
+            "amussis.app.commands.scan.preflight.resolve_plan_load_status",
+            return_value=_plan_status(plan),
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.state_path",
+            return_value="/tmp/test-state.json",
+        ),
+        patch("amussis.app.commands.scan.preflight.state_mod") as mock_state_mod,
+        patch(
+            "amussis.app.commands.scan.preflight.plan_aware_queue_breakdown",
+            return_value=breakdown,
+        ),
+        patch(
+            "amussis.app.commands.scan.preflight.build_execution_queue",
+            return_value={"items": items},
+        ),
+        patch("amussis.app.commands.scan.preflight._log_preflight"),
+    ):
+        mock_state_mod.load_state.return_value = state
+        return scan_queue_preflight(args)
+
+
+def test_stale_canonical_requests_clear_when_provisional_expiry_pending() -> None:
+    """The expiry scan must pass: stale-only queue + pending provisional."""
+    stale_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "detail": {"dimension": "naming_quality", "reason": "stale"},
+    }
+    pending = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 6}
+    }
+    assert _preflight_with_canonical_queue([stale_item], pending) is None
+
+
+def test_unassessed_canonical_requests_block_even_with_expiry_pending() -> None:
+    """Initial reviews never clear the gate, expiry pending or not."""
+    initial_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "initial_review": True,
+        "detail": {"dimension": "naming_quality", "reason": "unassessed"},
+    }
+    pending = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 6}
+    }
+    with pytest.raises(ScanQueueBlockedError):
+        _preflight_with_canonical_queue([initial_item], pending)
+
+    stale_item = {
+        "id": "subjective_review::.::naming_quality",
+        "detector": "subjective_review",
+        "kind": "issue",
+        "detail": {"dimension": "naming_quality", "reason": "stale"},
+    }
+    future = {
+        "naming_quality": {"provisional_override": True, "provisional_until_scan": 9}
+    }
+    with pytest.raises(ScanQueueBlockedError):
+        _preflight_with_canonical_queue([stale_item], future)
 
 
 def test_queue_with_only_workflow_items_blocks_scan():

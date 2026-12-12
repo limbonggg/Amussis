@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from amussis import state as state_mod
 from amussis.languages.framework import (
+    PHASE_FAILURE_REASON,
     DetectorCoverageRecord,
     LangRun,
     normalize_coverage_record,
@@ -91,6 +92,46 @@ def reduced_detector_ids(lang: LangRun | None) -> frozenset[str]:
         if detector_id:
             reduced.add(detector_id)
     return frozenset(reduced)
+
+
+def declared_detector_ids(
+    lang: LangRun | None, *, include_slow: bool = True, profile: str = "full"
+) -> frozenset[str]:
+    """Detector ids this scan's selected phase set declares.
+
+    Mirrors the phase selection in ``engine/scan.py``: slow phases drop
+    when ``include_slow`` is false or the profile is ``ci``; subjective
+    phases drop under ``objective``/``ci`` profiles. A phase that omits
+    ``detector_ids`` contributes nothing — its label is never mapped to
+    a detector id here, so a crashed undeclared phase cannot confirm a
+    detector through carryover (the merge intersects with this set).
+    Partial runtimes without ``phases`` read as declaring nothing.
+    """
+    if lang is None:
+        return frozenset()
+    phases = getattr(lang, "phases", None)
+    if not phases:
+        return frozenset()
+    declared: set[str] = set()
+    for phase in phases:
+        if (not include_slow or profile == "ci") and getattr(phase, "slow", False):
+            continue
+        if profile in {"objective", "ci"}:
+            label = str(getattr(phase, "label", "") or "").lower()
+            run_name = str(getattr(getattr(phase, "run", None), "__name__", "") or "").lower()
+            if "subjective" in label or "review" in label or run_name == "phase_subjective_review":
+                continue
+        raw_ids = getattr(phase, "detector_ids", ()) or ()
+        if isinstance(raw_ids, str):
+            raw_ids = (raw_ids,)
+        try:
+            iterator = iter(raw_ids)
+        except TypeError:
+            continue
+        for raw in iterator:
+            if isinstance(raw, str) and raw.strip():
+                declared.add(raw.strip())
+    return frozenset(declared)
 
 
 def seed_runtime_coverage_warnings(lang: LangRun | None) -> list[DetectorCoverageRecord]:
@@ -211,11 +252,55 @@ def persist_scan_coverage(
     }
 
 
+def unexecuted_detector_ids(lang: LangRun | None) -> frozenset[str]:
+    """Real detector ids left unconfirmed by a crashed phase this scan.
+
+    A crashed phase records reduced coverage under each declared id (or
+    under its label when it declares none). Only declared ids count
+    here: the label key is never an id, and the merge additionally
+    intersects carryover with the declared set, so an undeclared
+    crashed phase cannot confirm anything. Partial runtimes without
+    coverage read as empty.
+    """
+    if lang is None:
+        return frozenset()
+    coverage = getattr(lang, "detector_coverage", None)
+    if not isinstance(coverage, dict):
+        return frozenset()
+    declared: set[str] = set()
+    for phase in getattr(lang, "phases", None) or ():
+        raw_ids = getattr(phase, "detector_ids", ()) or ()
+        if isinstance(raw_ids, str):
+            raw_ids = (raw_ids,)
+        try:
+            iterator = iter(raw_ids)
+        except TypeError:
+            continue
+        for raw in iterator:
+            if isinstance(raw, str) and raw.strip():
+                declared.add(raw.strip())
+    unexecuted: set[str] = set()
+    for detector, payload in coverage.items():
+        detector_id = _coerce_text(detector) or _coerce_text(
+            payload.get("detector") if isinstance(payload, dict) else None
+        )
+        if not detector_id or detector_id not in declared:
+            continue
+        normalized = normalize_coverage_warning(payload)
+        if normalized is None or normalized.get("status") != "reduced":
+            continue
+        if normalized.get("reason") == PHASE_FAILURE_REASON:
+            unexecuted.add(detector_id)
+    return frozenset(unexecuted)
+
+
 __all__ = [
     "coerce_float",
     "coerce_int",
+    "declared_detector_ids",
     "normalize_coverage_warning",
     "persist_scan_coverage",
     "reduced_detector_ids",
+    "unexecuted_detector_ids",
     "seed_runtime_coverage_warnings",
 ]

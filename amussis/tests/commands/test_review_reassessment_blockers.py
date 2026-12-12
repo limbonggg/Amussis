@@ -315,7 +315,7 @@ def test_initial_review_retains_priority_over_ready_blockers(
 ):
     state, plan, a, b, strategy, _unrelated = _case()
     plan["plan_start_scores"] = {}
-    plan["queue_order"].insert(0, "subjective::logic_clarity")
+    plan["queue_order"].insert(0, "subjective_review::.::logic_clarity")
     state["subjective_assessments"]["logic_clarity"] = {"score": 0, "placeholder": True}
     state["dimension_scores"][DISPLAY_NAMES["logic_clarity"]] = {
         "score": 0,
@@ -332,10 +332,10 @@ def test_initial_review_retains_priority_over_ready_blockers(
     ctx = _context(monkeypatch, state, plan)
     assert ctx.snapshot.phase == "review_initial"
     served = {item["id"] for item in ctx.snapshot.execution_items}
-    assert "subjective::logic_clarity" in served
+    assert "subjective_review::.::logic_clarity" in served
     assert {a["id"], b["id"]} <= served
     assert strategy["id"] not in served
-    policy = SimpleNamespace(unscored_ids={"subjective::logic_clarity"})
+    policy = SimpleNamespace(unscored_ids={"subjective_review::.::logic_clarity"})
     assert (
         _resolve_reconcile_display_phase(
             plan, state, result=ReconcileResult(), policy=policy

@@ -259,6 +259,7 @@ def test_completion_banner_survives_a_real_phase_transition(tmp_path: Path) -> N
             "plan_start_scores": {"strict": 75.0},
         },
         issue_status="fixed",
+        subjective=False,
     )
 
     status_out = _run_cli(root, tmp_path, "status").stdout

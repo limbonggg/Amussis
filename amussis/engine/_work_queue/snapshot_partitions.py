@@ -9,7 +9,7 @@ calls.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from amussis.engine.plan_state import PlanModel
 
@@ -116,13 +116,10 @@ def _all_cluster_issue_ids(plan: PlanModel | None) -> set[str]:
 
 
 def _queued_work_ids(plan: PlanModel | None) -> set[str]:
-    """Return live ``queue_order`` entries, synthetic review units included.
+    """Return live ``queue_order`` entries.
 
-    ``live_planned_queue_ids`` deliberately excludes synthetic prefixes so
-    ownership overrides and clusters cannot expand the live queue. Execution,
-    however, must serve the synthetic ``subjective::`` units the plan queued:
-    the plan is the single source of truth for what ``next`` executes, and a
-    queued ID the surface hides is silent work loss.
+    Retired ``subjective::*`` dimension mirrors are excluded even when a
+    legacy plan still carries them, so they can never gate or serve work.
     """
     if not isinstance(plan, dict):
         return set()
@@ -130,30 +127,11 @@ def _queued_work_ids(plan: PlanModel | None) -> set[str]:
     return {
         str(issue_id)
         for issue_id in coerce_sequence(plan.get("queue_order"))
-        if isinstance(issue_id, str) and issue_id and issue_id not in skipped_ids
+        if isinstance(issue_id, str)
+        and issue_id
+        and issue_id not in skipped_ids
+        and not issue_id.startswith(SUBJECTIVE_PREFIX)
     }
-
-
-def _assessment_request_queue_id(item: WorkQueueItem) -> str:
-    """Return the ``subjective::<slug>`` ID an assessment request stands for."""
-    detail = coerce_mapping(item.get("detail"))
-    dimension = detail.get("dimension")
-    if not isinstance(dimension, str) or not dimension.strip():
-        return ""
-    return f"{SUBJECTIVE_PREFIX}{slugify(dimension.strip().lower())}"
-
-
-def _assessment_item_queue_id(item: WorkQueueItem) -> str:
-    """Return the queue ID that makes an assessment item executable.
-
-    Synthetic dimension items own their ID. State-side assessment requests are
-    never queued themselves (the plan queues the synthetic unit); they are
-    executable only when their dimension's synthetic ID is queued.
-    """
-    item_id = str(item.get("id", ""))
-    if item_id.startswith(SUBJECTIVE_PREFIX):
-        return item_id
-    return _assessment_request_queue_id(item)
 
 
 def _merge_execution_candidates(
@@ -274,13 +252,10 @@ def _subjective_partitions(
     threshold: float,
     plan: PlanModel | None,
 ) -> tuple[list[WorkQueueItem], list[WorkQueueItem]]:
+    """Split canonical assessment requests into initial/postflight lanes."""
     candidates = build_subjective_items(
         state, scoped_issues, threshold=threshold, plan=plan
     )
-    skipped_ids = set(coerce_mapping((plan or {}).get("skipped")).keys())
-    candidates = [
-        item for item in candidates if item.get("id", "") not in skipped_ids
-    ]
     initial = [item for item in candidates if item.get("initial_review")]
     postflight = [item for item in candidates if not item.get("initial_review")]
     return initial, postflight
@@ -330,7 +305,6 @@ class _Partitions(NamedTuple):
     triage_items: list[WorkQueueItem]
     explicit_queue_items: list[WorkQueueItem]
     anchored_execution_items: list[WorkQueueItem]
-    queued_synthetic_subjective_items: list[WorkQueueItem]
 
 
 def _build_item_partitions(
@@ -397,13 +371,6 @@ def _build_item_partitions(
         threshold=target_strict,
         plan=effective_plan,
     )
-    queued_ids = _queued_work_ids(effective_plan)
-    queued_synthetic_items = [
-        item
-        for item in (*initial_review_items, *subjective_postflight_items)
-        if str(item.get("id", "")) in queued_ids
-    ]
-
     explicit_queue_items, anchored_execution_items = _merge_execution_candidates(
         all_issue_items=all_issue_items,
         explicit_objective_items=explicit_objective_items,
@@ -416,14 +383,28 @@ def _build_item_partitions(
         },
     )
 
-    postflight_assessment_items = [
-        item
-        for item in subjective_postflight_items
-        if not (
-            item.get("kind") == "subjective_dimension"
-            and int((coerce_mapping(item.get("detail"))).get("open_review_issues", 0)) > 0
-        )
-    ] + list(assessment_request_items_list)
+    _seen_assessment_ids: set[str] = set()
+    postflight_assessment_items = []
+    for _item in subjective_postflight_items:
+        if (
+            _item.get("kind") == "subjective_dimension"
+            and int(
+                (coerce_mapping(_item.get("detail"))).get("open_review_issues", 0)
+            )
+            > 0
+        ):
+            continue
+        _item_id = str(_item.get("id", ""))
+        if _item_id and _item_id in _seen_assessment_ids:
+            continue
+        _seen_assessment_ids.add(_item_id)
+        postflight_assessment_items.append(_item)
+    for _item in assessment_request_items_list:
+        _item_id = str(_item.get("id", ""))
+        if _item_id and _item_id in _seen_assessment_ids:
+            continue
+        _seen_assessment_ids.add(_item_id)
+        postflight_assessment_items.append(_item)
     postflight_review_items = list(executable_review_items)
     triage_in_queue = bool(
         isinstance(effective_plan, dict)
@@ -474,5 +455,4 @@ def _build_item_partitions(
         triage_items=triage_items,
         explicit_queue_items=explicit_queue_items,
         anchored_execution_items=anchored_execution_items,
-        queued_synthetic_subjective_items=queued_synthetic_items,
     )

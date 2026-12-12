@@ -194,11 +194,16 @@ class MergeScanOptions:
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
     #: Detector ids this scan's selected phase set declares.
-    #: When supplied, clean-zero carryover is intersected with it, so a
-    #: detector deselected between scans is not confirmed from last scan's
-    #: inventory. ``None`` (direct callers, review doors) keeps the legacy
-    #: carryover; scan-side plumbing is a follow-up in the w6 report.
+    #: Clean-zero carryover is intersected with it, so a detector
+    #: deselected between scans is not confirmed from last scan's
+    #: inventory. The scan workflow always supplies it; ``None`` (direct
+    #: callers, review doors) keeps the legacy carryover.
     declared_detectors: frozenset[str] | None = None
+    #: Detector ids a crashed phase could not confirm this scan, by real
+    #: id (never phase label). Carryover excludes them even when the
+    #: declared set includes them: declaring a phase's ids does not prove
+    #: a crashed run executed.
+    unexecuted_detectors: frozenset[str] = frozenset()
     record_scan: bool = True
     import_merge: bool = False
 
@@ -300,13 +305,18 @@ def merge_scan(
         # Carryover is evidence-bounded: it only confirms ids
         # still registered globally (``DetectorMeta`` has no lang, so the
         # registry cannot prove this language's phase set — ids deregistered
-        # everywhere drop here) and, when the caller declares this scan's
-        # phase set, only ids in that set. Without a declared set the legacy
-        # behaviour stands for direct/review callers; the label-fallback
-        # crash arm stays open pending scan-side plumbing (see w6 report).
+        # everywhere drop here), only ids in the declared phase set when
+        # one is supplied, and never ids a crashed phase left unexecuted
+        # (``unexecuted_detectors``, by real id). The scan workflow
+        # supplies both sets from its selected phases, so the label
+        # fallback (a crashed phase recorded under its label) cannot
+        # confirm: undeclared ids intersect out, declared-but-crashed
+        # ids are unexecuted. Without a declared set the legacy
+        # behaviour stands for direct/review callers.
         declared = resolved_options.declared_detectors
+        unexecuted = frozenset(resolved_options.unexecuted_detectors)
         for detector in previous_potentials.get(resolved_options.lang, {}):
-            if detector in unconfirmed_detectors:
+            if detector in unconfirmed_detectors or detector in unexecuted:
                 continue
             if is_scoring_excluded_detector(detector):
                 continue

@@ -9,7 +9,7 @@ from amussis.engine._work_queue.snapshot import build_queue_snapshot
 from amussis.engine._work_queue.plan_policy import build_execution_queue
 
 DIMENSION_KEY = "design_coherence"
-SUBJECTIVE_ID = f"subjective::{DIMENSION_KEY}"
+SUBJECTIVE_ID = f"subjective_review::.::{DIMENSION_KEY}"
 
 
 def _stale_subjective_state(*, with_mechanical_issue: bool) -> dict:
@@ -102,5 +102,7 @@ def test_skipped_stale_assessment_does_not_hide_pending_scan() -> None:
     )
 
     assert snapshot.phase == "scan"
-    assert [item["id"] for item in snapshot.execution_items] == [WORKFLOW_RUN_SCAN_ID]
-    assert [item["id"] for item in queue["items"]] == [WORKFLOW_RUN_SCAN_ID]
+    assert [item["id"] for item in snapshot.execution_items] == [
+        "workflow::deferred-disposition"
+    ]
+    assert [item["id"] for item in queue["items"]] == ["workflow::deferred-disposition"]

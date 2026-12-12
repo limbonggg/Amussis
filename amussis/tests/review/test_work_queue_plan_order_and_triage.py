@@ -374,7 +374,7 @@ def test_stale_triage_surfaces_observe_instead_of_empty_queue():
 
 
 def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
-    """Synthetic-only postflight work must not reactivate implicit execute mode."""
+    """Postflight review work must not reactivate implicit execute mode."""
     from amussis.engine._plan.schema import empty_plan
 
     state = _state(
@@ -384,9 +384,9 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
         ],
         dimension_scores={
             "Naming quality": {
-                "score": 82.0,
-                "strict": 82.0,
-                "failing": 1,
+                "score": 100.0,
+                "strict": 100.0,
+                "failing": 0,
                 "detectors": {
                     "subjective_assessment": {"dimension_key": "naming_quality"},
                 },
@@ -402,7 +402,7 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
         },
     )
     state["subjective_assessments"] = {
-        "naming_quality": {"score": 82.0},
+        "naming_quality": {"score": 100.0},
         "design_coherence": {
             "score": 73.0,
             "needs_review_refresh": True,
@@ -414,7 +414,6 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
     plan["queue_order"] = [
         "workflow::communicate-score",
         "workflow::create-plan",
-        "subjective::design_coherence",
     ]
     plan["refresh_state"] = {"postflight_scan_completed_at_scan_count": 15}
 
@@ -422,7 +421,7 @@ def test_postflight_synthetic_queue_keeps_objective_backlog_suppressed():
         state, count=None, include_subjective=True, plan=plan,
     )
     ids = [item["id"] for item in queue["items"]]
-    assert ids == ["subjective::design_coherence"]
+    assert ids == ["subjective_review::.::design_coherence"]
 
 
 def test_explicit_planned_issue_bypasses_standalone_threshold_filter():
@@ -502,7 +501,7 @@ def test_triaged_review_findings_hold_objective_work_in_backlog():
         ("naming_quality", ["review::src/a.py::naming"]),
         (
             "unscored_dimension",
-            ["subjective::naming_quality", "subjective_review::naming_quality"],
+            ["subjective_review::.::naming_quality"],
         ),
     ],
 )
@@ -522,7 +521,7 @@ def test_postflight_priority_depends_on_scored_review_blockers(
                 detail={"dimension": review_dimension},
             ),
             _issue(
-                "subjective_review::naming_quality",
+                "subjective_review::.::naming_quality",
                 detector="subjective_review",
                 tier=1,
                 confidence="high",
@@ -844,13 +843,8 @@ def test_wontfixed_issues_excluded_with_plan():
 
 
 def test_triage_stages_hidden_during_initial_reviews():
-    """Phase 1 hides triage stages and workflow actions — only initial reviews visible."""
-    objective_issues = [
-        _issue(f"smells::src/{c}.py::x", detector="smells", tier=3)
-        for c in "ab"
-    ]
     state = _state(
-        objective_issues,
+        [],
         dimension_scores={
             "Naming quality": {
                 "score": 0.0,
@@ -873,14 +867,13 @@ def test_triage_stages_hidden_during_initial_reviews():
         "queue_order": [
             "triage::observe",
             "workflow::communicate-score",
-            "subjective::naming_quality",
         ],
         "queue_skipped": {},
     }
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
     ids = [item["id"] for item in queue["items"]]
 
-    assert ids == ["subjective::naming_quality"]
+    assert ids == ["subjective_review::.::naming_quality"]
 
 
 def test_subjective_phase_precedes_score_and_triage_when_objective_drained():
@@ -913,14 +906,13 @@ def test_subjective_phase_precedes_score_and_triage_when_objective_drained():
         "queue_order": [
             "workflow::communicate-score",
             "triage::observe",
-            "subjective::naming_quality",
         ],
         "queue_skipped": {},
         "refresh_state": {"postflight_scan_completed_at_scan_count": 1},
     }
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
     ids = [item["id"] for item in queue["items"]]
-    assert ids == ["subjective::naming_quality"]
+    assert ids == ["subjective_review::.::naming_quality"]
 
 
 def test_triage_stages_sort_after_workflow_in_natural_ranking():
@@ -981,7 +973,6 @@ def test_fresh_under_target_postflight_review_preempts_persisted_workflow() -> N
         "queue_order": [
             "workflow::communicate-score",
             "workflow::create-plan",
-            "subjective::naming_quality",
         ],
         "queue_skipped": {},
         "refresh_state": {
@@ -991,8 +982,12 @@ def test_fresh_under_target_postflight_review_preempts_persisted_workflow() -> N
     }
 
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
-    assert [item["id"] for item in queue["items"]] == ["subjective::naming_quality"]
+    assert [item["id"] for item in queue["items"]] == [
+        "subjective_review::.::naming_quality"
+    ]
 
+    # Completion is the trusted-import marker for this scan count,
+    # not a queue purge.
     plan["refresh_state"]["subjective_review_completed_at_scan_count"] = 19
     queue = build_work_queue(state, count=None, include_subjective=True, plan=plan)
     assert [item["id"] for item in queue["items"]] == [

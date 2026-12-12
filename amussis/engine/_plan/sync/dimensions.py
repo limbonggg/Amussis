@@ -1,16 +1,9 @@
-"""Sync subjective dimensions into the plan queue.
+"""Retire subjective dimensions from the plan queue.
 
-Single-pass sync for all three subjective categories:
-
-- **unscored** — placeholder dimensions never yet reviewed.  Injected at cycle
-  boundaries only; pruned mid-cycle.
-- **stale** — dimensions whose assessment needs a review refresh.
-- **under_target** — scored below target but not stale.
-
-Invariant: stale reviews are non-deferrable. If a stale dimension is not
-skipped, its ``subjective::`` ID stays in ``queue_order`` and is promoted to
-the subjective lane immediately after workflow/triage items. Under-target
-dimensions retain deferral and escalation behavior.
+Dimensions surface through status/score and canonical
+``subjective_review::`` assessment requests in state; they complete by
+re-review import. This module only prunes retired ``subjective::*``
+rows and exposes the current dimension id sets for phase gating.
 """
 
 from __future__ import annotations
@@ -19,28 +12,12 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
-from amussis.engine._plan.constants import (
-    SUBJECTIVE_PREFIX,
-    QueueSyncResult,
-    is_triage_id,
-    is_workflow_id,
-)
+from amussis.engine._plan.constants import SUBJECTIVE_PREFIX, QueueSyncResult
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.schema import (
-    PlanModel,
-    ensure_plan_defaults,
-    live_planned_queue_ids,
-)
+from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
 from amussis.engine._state.schema import StateModel
 
-from .context import has_objective_backlog, is_mid_cycle
-from .defer_policy import (
-    DeferEscalationOptions,
-    DeferUpdateOptions,
-    should_escalate_defer_state,
-    update_defer_state,
-)
 
 
 _DEFER_META_KEY = "subjective_defer_meta"
@@ -120,103 +97,8 @@ def _prune_skipped_subjective_ids(
         pruned.append(fid)
 
 
-def _inject_subjective_ids(
-    order: list[str],
-    *,
-    inject_ids: set[str],
-    injected: list[str],
-) -> None:
-    """Inject subjective IDs into *order* if not already present.
-
-    Always appends to the back — new items never reorder existing queue.
-    """
-    existing = set(order)
-    for sid in sorted(inject_ids):
-        if sid not in existing:
-            order.append(sid)
-            injected.append(sid)
-
-
 def _clear_defer_meta(plan: PlanModel) -> None:
     cast(dict[str, Any], plan).pop(_DEFER_META_KEY, None)
-
-
-def _promote_subjective_ids(order: list[str], ids: list[str]) -> int:
-    """Move subjective IDs ahead of objective backlog while preserving order.
-
-    Inserts after any workflow/triage items at the front of the queue.
-    """
-    target_ids: list[str] = []
-    seen: set[str] = set()
-    for fid in ids:
-        sid = str(fid).strip()
-        if not sid or sid in seen:
-            continue
-        target_ids.append(sid)
-        seen.add(sid)
-    if not target_ids:
-        return 0
-
-    insert_at = 0
-    while insert_at < len(order):
-        current = str(order[insert_at])
-        if not (is_workflow_id(current) or is_triage_id(current)):
-            break
-        insert_at += 1
-
-    changes = 0
-    for sid in target_ids:
-        existing_idx = order.index(sid) if sid in order else None
-        target_idx = min(insert_at, len(order))
-        if existing_idx is not None:
-            if existing_idx == target_idx:
-                insert_at += 1
-                continue
-            order.pop(existing_idx)
-            if existing_idx < target_idx:
-                target_idx -= 1
-        order.insert(target_idx, sid)
-        insert_at = target_idx + 1
-        changes += 1
-    return changes
-
-
-def _update_deferral(
-    plan: PlanModel,
-    state: StateModel,
-    *,
-    injectable_ids: set[str],
-    stale_ids: set[str],
-    under_target_ids: set[str],
-    skipped_ids: set[str],
-) -> bool:
-    """Update defer-meta and return True if escalation threshold is reached."""
-    stale_deferred = sorted(stale_ids - skipped_ids)
-    under_target_deferred = sorted(under_target_ids - skipped_ids)
-
-    view = cast(dict[str, Any], plan)
-    defer_state = update_defer_state(
-        view.get(_DEFER_META_KEY),
-        state=state,
-        deferred_ids=injectable_ids,
-        options=DeferUpdateOptions(deferred_ids_field=_DEFER_IDS_FIELD),
-    )
-    defer_state["deferred_stale_ids"] = stale_deferred
-    defer_state["deferred_under_target_ids"] = under_target_deferred
-
-    escalated = should_escalate_defer_state(
-        defer_state,
-        state=state,
-        options=DeferEscalationOptions(deferred_ids_field=_DEFER_IDS_FIELD),
-    )
-
-    if escalated:
-        defer_state[_FORCE_IDS_KEY] = sorted(injectable_ids)
-    else:
-        defer_state.pop(_FORCE_IDS_KEY, None)
-
-    view[_DEFER_META_KEY] = defer_state
-    return escalated
 
 
 def sync_subjective_dimensions(
@@ -225,98 +107,33 @@ def sync_subjective_dimensions(
     *,
     policy: SubjectiveVisibility | None = None,
 ) -> QueueSyncResult:
-    """Single-pass sync for all subjective dimensions in the plan queue.
+    """Retire synthetic subjective dimension rows from the plan queue.
 
-    Handles three categories with unified prune/inject logic:
-
-    - **unscored**: placeholder dimensions not yet reviewed.  Injected at cycle
-      boundaries; pruned mid-cycle.
-    - **stale**: dimensions needing review refresh.
-    - **under_target**: scored below target but not stale.
-
-    Stale/under-target paths diverge:
-
-    1. **stale** — never deferred; always promoted after workflow/triage and
-       before objective items unless explicitly skipped.
-    2. **under_target** — deferred mid-cycle while objective backlog exists,
-       then force-promoted after repeated deferrals.
-
-    Unscored injection is unconditional at cycle boundaries, independent of
-    backlog state.
+    Subjective dimensions no longer occupy ``queue_order``: health is
+    visible in status/score and canonical ``subjective_review::`` requests
+    in state, and a dimension completes by re-review import. This sync
+    only prunes retired ``subjective::*`` rows (and their skip/promotion
+    residue) so those ids can never reappear as resolvable queue work.
+    The deferral meta that paced under-target re-review is dropped with
+    them; visibility policy still computes the id sets for phase gating.
     """
     ensure_plan_defaults(plan)
     result = QueueSyncResult()
     order: list[str] = plan["queue_order"]
-    mid_cycle = is_mid_cycle(plan)
-    initial_review_allowed = not mid_cycle or not live_planned_queue_ids(plan)
-
-    unscored_ids = current_unscored_ids(state)
-    stale_ids = stale_policy_mod.current_stale_ids(
-        state, subjective_prefix=SUBJECTIVE_PREFIX,
+    _clear_defer_meta(plan)
+    _prune_skipped_subjective_ids(
+        order,
+        skipped_ids=_skipped_subjective_ids(plan),
+        pruned=result.pruned,
     )
-    under_target_ids = current_under_target_ids(state)
-    skipped_ids = _skipped_subjective_ids(plan)
-    covered_ids = stale_policy_mod.open_review_dimension_ids(state)
-    stale_injectable = stale_ids - skipped_ids - covered_ids
-    under_target_injectable = under_target_ids - skipped_ids - covered_ids
-
-    if initial_review_allowed:
-        skipped_dict = coerce_mapping(plan["skipped"])
-        for sid in sorted(unscored_ids & skipped_ids):
-            skipped_dict.pop(sid, None)
-            result.resurfaced.append(sid)
-        skipped_ids -= unscored_ids
-
-    _prune_skipped_subjective_ids(order, skipped_ids=skipped_ids, pruned=result.pruned)
-
-    objective_backlog = has_objective_backlog(state, policy)
-    should_defer_under_target = objective_backlog and mid_cycle
-    escalated = False
-    if should_defer_under_target and under_target_injectable:
-        escalated = _update_deferral(
-            plan, state,
-            injectable_ids=under_target_injectable,
-            stale_ids=set(),
-            under_target_ids=under_target_ids,
-            skipped_ids=skipped_ids,
-        )
-    else:
-        _clear_defer_meta(plan)
-
-    evicting_under_target = should_defer_under_target and not escalated
-    if evicting_under_target:
-        keep_ids = stale_injectable
-    else:
-        keep_ids = stale_injectable | under_target_injectable
-    if initial_review_allowed:
-        keep_ids |= unscored_ids
-    else:
-        keep_ids |= unscored_ids & set(order)
-    _prune_subjective_ids(order, keep_ids=keep_ids, pruned=result.pruned)
-
-    if initial_review_allowed:
-        _inject_subjective_ids(
-            order,
-            inject_ids=unscored_ids - skipped_ids,
-            injected=result.injected,
-        )
-
-    existing_before = set(order)
-    if stale_injectable:
-        _promote_subjective_ids(order, sorted(stale_injectable))
-        for sid in sorted(stale_injectable):
-            if sid not in existing_before:
-                result.injected.append(sid)
-
-    if escalated:
-        _promote_subjective_ids(order, sorted(under_target_injectable))
-    elif not evicting_under_target and under_target_injectable:
-        _inject_subjective_ids(
-            order,
-            inject_ids=under_target_injectable,
-            injected=result.injected,
-        )
-
+    _prune_subjective_ids(order, keep_ids=set(), pruned=result.pruned)
+    if result.pruned:
+        pruned_set = set(result.pruned)
+        promoted = plan.get("promoted_ids")
+        if isinstance(promoted, list):
+            plan["promoted_ids"] = [
+                issue_id for issue_id in promoted if issue_id not in pruned_set
+            ]
     return result
 
 

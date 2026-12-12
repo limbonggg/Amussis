@@ -102,6 +102,7 @@ if TYPE_CHECKING:
     )
     from amussis.engine._plan.workflow_resolution import (
         WORKFLOW_GATE_IDS,
+        _refuse_retired_subjective_ids,
         blocked_triage_stages,
         ensure_triage_queue,
         expand_synthetic_patterns,
@@ -168,6 +169,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "WORKFLOW_GATE_IDS": (
         "amussis.engine._plan.workflow_resolution",
         "WORKFLOW_GATE_IDS",
+    ),
+    "_refuse_retired_subjective_ids": (
+        "amussis.engine._plan.workflow_resolution",
+        "_refuse_retired_subjective_ids",
     ),
     "blocked_triage_stages": (
         "amussis.engine._plan.workflow_resolution",
@@ -333,6 +338,7 @@ __all__ = [
     "sync_plan_after_review_import",
     "unskip_items",
     "WORKFLOW_GATE_IDS",
+    "_refuse_retired_subjective_ids",
     "blocked_triage_stages",
     "ensure_triage_queue",
     "expand_synthetic_patterns",

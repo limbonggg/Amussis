@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from amussis.languages.rust._source_cache import masked_views_of
+from amussis.languages.rust._source_cache import masked_views_of, stripped_of
 from amussis.languages.rust.support import (
     RustProductionFileIndex,
     build_production_file_index,
@@ -19,7 +19,6 @@ from amussis.languages.rust.support import (
     iter_use_specs,
     iter_include_files,
     match_production_candidate,
-    mask_rust_string_literals_preserve_lines,
     normalize_rust_body,
     read_text_or_none,
     resolve_barrel_targets,
@@ -27,7 +26,6 @@ from amussis.languages.rust.support import (
     resolve_use_spec,
     resolve_include_file,
     read_text_or_none,
-    strip_rust_comments,
 )
 
 ASSERT_PATTERNS = [
@@ -78,7 +76,7 @@ def has_testable_logic(filepath: str, content: str) -> bool:
         or "/benches/" in path
     ):
         return False
-    return bool(_LOGIC_RE.search(strip_rust_comments(content)))
+    return bool(_LOGIC_RE.search(stripped_of(content)))
 
 
 def promote_owner_covered_files(
@@ -370,7 +368,7 @@ def strip_test_markers(basename: str) -> str | None:
 
 def strip_comments(content: str) -> str:
     """Strip Rust comments while preserving literals best-effort."""
-    return strip_rust_comments(content)
+    return stripped_of(content)
 
 
 @functools.lru_cache(maxsize=8)

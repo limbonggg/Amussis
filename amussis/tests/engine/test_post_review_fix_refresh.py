@@ -8,7 +8,7 @@ from amussis.engine._work_queue.synthetic import build_subjective_items
 
 IMPORT_TIME = "2026-01-01T10:00:00+00:00"
 FIX_TIME = "2026-01-01T10:20:00+00:00"
-DIMENSION_ID = "subjective::naming_quality"
+DIMENSION_ID = "subjective_review::.::naming_quality"
 
 
 def _state():

@@ -49,7 +49,10 @@ def format_queue_item_sections(
         lines.append(f"### `{display_path}` ({len(file_items)} issues)")
         lines.append("")
         for item in file_items:
-            if item.get("kind") == "subjective_dimension":
+            if item.get("kind") == "subjective_dimension" or (
+                item.get("kind") == "issue"
+                and item.get("detector") == "subjective_review"
+            ):
                 lines.append(f"- [ ] [subjective] {item.get('summary', '')}")
                 lines.append(f"      `{item.get('id', '')}`")
                 if item.get("primary_command"):

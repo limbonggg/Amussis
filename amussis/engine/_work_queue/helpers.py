@@ -48,11 +48,11 @@ def is_subjective_queue_item(item: WorkQueueItem | dict[str, Any]) -> bool:
     """True for subjective work items, including collapsed subjective clusters."""
     if item.get("kind") == "subjective_dimension":
         return True
+    if is_assessment_request(item):
+        return True
     if item.get("kind") == "cluster":
         members = cast(list[WorkQueueItem], item.get("members", []))
-        return bool(members) and all(
-            m.get("kind") == "subjective_dimension" for m in members
-        )
+        return bool(members) and all(is_subjective_queue_item(m) for m in members)
     return False
 
 

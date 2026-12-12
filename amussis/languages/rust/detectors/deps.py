@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.engine.detectors.graph import finalize_graph
-from amussis.languages.rust._source_cache import read_rust_stripped_lines
+from amussis.languages.rust._source_cache import rust_text_views
 from amussis.languages.rust.support import (
     build_local_dependency_alias_index,
     build_production_file_index,
@@ -16,11 +16,9 @@ from amussis.languages.rust.support import (
     iter_include_files,
     iter_mod_targets,
     iter_use_specs,
-    mask_rust_string_literals_preserve_lines,
     resolve_mod_declaration,
     resolve_include_file,
     resolve_use_spec,
-    strip_rust_comments,
 )
 
 
@@ -47,10 +45,9 @@ def build_dep_graph(
     package_index = build_workspace_package_index(path)
     alias_by_manifest: dict[Path, dict[str, Path]] = {}
     for filepath in files:
-        stripped = read_rust_stripped_lines(filepath)
-        if stripped is None:
+        _raw, stripped, masked = rust_text_views(filepath)
+        if stripped is None or masked is None:
             continue
-        masked = mask_rust_string_literals_preserve_lines(stripped)
         context = describe_rust_file(filepath)
         aliases = alias_by_manifest.get(context.manifest_dir)
         if aliases is None:
@@ -61,7 +58,7 @@ def build_dep_graph(
 
         if include_mod_declarations:
             for module_name, declared_path in iter_mod_targets(
-                stripped, stripped=strip_rust_comments(stripped)
+                stripped, stripped=stripped
             ):
                 resolved = resolve_mod_declaration(
                     module_name,

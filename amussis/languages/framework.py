@@ -195,6 +195,15 @@ def record_detector_coverage(
     _record_detector_coverage(lang, coverage)
 
 
+def phase_detector_ids(phase: DetectorPhase) -> tuple[str, ...]:
+    """Return the registered detector ids ``phase`` declares (no label fallback)."""
+    from amussis.languages._framework.base.shared_phases_helpers import (
+        phase_detector_ids as _phase_detector_ids,
+    )
+
+    return _phase_detector_ids(phase)
+
+
 def drop_excluded_entries(
     entries: list[dict[str, Any]],
     run_path: Path,
@@ -242,6 +251,7 @@ __all__ = [
     "make_lang_config",
     "prewarm_review_phase_detectors",
     "record_detector_coverage",
+    "phase_detector_ids",
     "record_phase_failure",
     "reset_script_import_caches",
     "registry_state",

@@ -245,7 +245,7 @@ def _build_import_sync_inputs(
         has_review_issue_delta=_review_delta_present(diff),
         assessment_keys=frozenset(assessment_keys),
         covered_ids=tuple(
-            f"subjective::{dim_key}"
+            f"subjective_review::.::{dim_key}"
             for dim_key in sorted(assessment_keys)
         ),
     )
@@ -351,7 +351,18 @@ def _prune_covered_subjective_ids_from_plan(
     covered = {
         issue_id
         for issue_id in covered_ids
-        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
+        if isinstance(issue_id, str)
+        and (
+            issue_id.startswith("subjective::")
+            or issue_id.startswith("subjective_review::.::")
+        )
+    }
+    # Legacy plans may still carry retired mirror rows (pre-load plans
+    # in tests/tools); prune those spellings for covered dimensions.
+    covered |= {
+        "subjective::" + issue_id.removeprefix("subjective_review::.::")
+        for issue_id in list(covered)
+        if issue_id.startswith("subjective_review::.::")
     }
     if not covered:
         return []

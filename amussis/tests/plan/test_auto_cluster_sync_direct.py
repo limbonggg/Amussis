@@ -102,7 +102,7 @@ def test_sync_issue_clusters_respects_user_modified_clusters() -> None:
     assert plan["overrides"]["unused::b"]["cluster"] == "auto/unused"
 
 
-def test_sync_subjective_clusters_creates_optional_under_target_cluster() -> None:
+def test_sync_subjective_clusters_creates_no_under_target_cluster() -> None:
     plan = {
         "queue_order": [
             "subjective::naming",
@@ -137,20 +137,14 @@ def test_sync_subjective_clusters_creates_optional_under_target_cluster() -> Non
         policy=policy,
     )
 
-    assert changes >= 2
-    assert "subjective::unscored" in active_auto_keys
-    assert "subjective::under-target" in active_auto_keys
-
-    under_target = clusters["auto/under-target-review"]
-    assert under_target["optional"] is True
-    assert set(under_target["issue_ids"]) == {
-        "subjective::architecture",
-        "subjective::api_surface",
-    }
+    assert changes == 0
+    assert clusters == {}
+    assert "subjective::unscored" not in active_auto_keys
+    assert "subjective::under-target" not in active_auto_keys
 
 
-def test_sync_subjective_clusters_no_eviction_when_objective_exists() -> None:
-    """auto_cluster_sync no longer evicts under_target IDs — sync_stale owns that."""
+def test_sync_subjective_clusters_never_evicts_or_clusters_retired_rows() -> None:
+    """Retired rows are pruned at load; sync neither keeps nor clusters them."""
     plan = {
         "queue_order": [
             "subjective::architecture",
@@ -184,20 +178,25 @@ def test_sync_subjective_clusters_no_eviction_when_objective_exists() -> None:
         policy=policy,
     )
 
-    assert "subjective::architecture" in plan["queue_order"]
-    assert "subjective::api_surface" in plan["queue_order"]
-    assert "unused::x" in plan["queue_order"]
+    assert plan["queue_order"] == [
+        "subjective::architecture",
+        "subjective::api_surface",
+        "unused::x",
+    ]
     assert "auto/under-target-review" not in plan["clusters"]
+    assert "auto/stale-review" not in plan["clusters"]
+    assert "auto/initial-review" not in plan["clusters"]
 
 
-def test_sync_stale_escalates_after_repeated_defers() -> None:
-    """Escalation is now owned by sync_subjective_dimensions, not auto_cluster_sync."""
+def test_sync_stale_drops_defer_meta_under_retirement() -> None:
+    """Deferral pacing died with the queue rows: sync clears the meta."""
     from amussis.engine._plan.schema import empty_plan
     from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 
     plan = empty_plan()
     plan["queue_order"] = ["unused::x"]
     plan["plan_start_scores"] = {"strict": 50.0}
+    plan["subjective_defer_meta"] = {"defer_count": 3, "deferred_review_ids": ["subjective::architecture"]}
 
     issues = {"unused::x": _unused_issue("unused::x")}
     policy = SubjectiveVisibility(
@@ -229,35 +228,9 @@ def test_sync_stale_escalates_after_repeated_defers() -> None:
     }
 
     sync_subjective_dimensions(plan, state, policy=policy)
-    assert plan["subjective_defer_meta"]["defer_count"] == 1
-    assert plan["subjective_defer_meta"]["deferred_review_ids"] == [
-        "subjective::api_surface",
-    ]
-    assert plan["subjective_defer_meta"]["deferred_stale_ids"] == []
-    assert plan["subjective_defer_meta"]["deferred_under_target_ids"] == [
-        "subjective::api_surface",
-    ]
-    assert "force_visible_ids" not in plan["subjective_defer_meta"]
-    assert plan["queue_order"] == ["subjective::architecture", "unused::x"]
 
-    state["scan_count"] = 2
-    state["last_scan"] = "2026-03-02T00:00:00+00:00"
-    sync_subjective_dimensions(plan, state, policy=policy)
-    assert plan["subjective_defer_meta"]["defer_count"] == 2
-    assert plan["queue_order"] == ["subjective::architecture", "unused::x"]
-
-    state["scan_count"] = 3
-    state["last_scan"] = "2026-03-03T00:00:00+00:00"
-    sync_subjective_dimensions(plan, state, policy=policy)
-
-    defer_meta = plan["subjective_defer_meta"]
-    assert defer_meta["defer_count"] == 3
-    assert defer_meta["force_visible_ids"] == ["subjective::api_surface"]
-    assert plan["queue_order"][:2] == [
-        "subjective::api_surface",
-        "subjective::architecture",
-    ]
-    assert "unused::x" in plan["queue_order"]
+    assert "subjective_defer_meta" not in plan
+    assert plan["queue_order"] == ["unused::x"]
 
 
 def test_subjective_state_sets_fallback_uses_module_helpers(monkeypatch) -> None:
