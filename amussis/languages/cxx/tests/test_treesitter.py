@@ -204,6 +204,10 @@ def test_phases_use_runtime_file_finder_once_per_grammar(tmp_path, monkeypatch):
     ]
     calls = []
 
+    def record_single_pass(file_list, spec):
+        calls.append(("smells", spec.grammar, file_list))
+        return [], [], len(file_list)
+
     def record(detector):
         def detect(file_list, spec):
             calls.append((detector, spec.grammar, file_list))
@@ -211,8 +215,7 @@ def test_phases_use_runtime_file_finder_once_per_grammar(tmp_path, monkeypatch):
 
         return detect
 
-    monkeypatch.setattr(smells, "detect_empty_catches", record("catches"))
-    monkeypatch.setattr(smells, "detect_unreachable_code", record("unreachable"))
+    monkeypatch.setattr(smells, "detect_smells_single_pass", record_single_pass)
     monkeypatch.setattr(cohesion, "detect_responsibility_cohesion", record("cohesion"))
     lang = SimpleNamespace(file_finder=lambda _path: files, zone_map=None)
     assert _phase("AST smells").run(tmp_path, lang) == ([], {"smells": 4})
@@ -220,7 +223,7 @@ def test_phases_use_runtime_file_finder_once_per_grammar(tmp_path, monkeypatch):
         tmp_path, lang
     ) == ([], {"responsibility_cohesion": 4})
 
-    for detector in ("catches", "unreachable", "cohesion"):
+    for detector in ("smells", "cohesion"):
         assert [call[1:] for call in calls if call[0] == detector] == [
             ("c", files[:2]),
             ("cpp", files[2:]),

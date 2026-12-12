@@ -197,6 +197,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Scan performance (duplicates): the near-duplicate pass now bucket-prefilters
+  candidates by token-prefix overlap instead of enumerating every pair in the
+  1.5x LOC band, so cold scans on function-dense workspaces no longer scale
+  quadratically (measured cold dupes on a 5,000-function adversarial shape:
+  ~104 s → ~0.2 s, identical clusters). Cache-cap truncation of near pairs is
+  now surfaced as reduced `dupes` coverage instead of silently diverging
+  between cold and warm scans.
+- Scan performance (cargo): the cargo clippy/check/rustdoc phases now launch
+  as one serialized background task at scan start (cargo's target-dir lock
+  serializes concurrent builds anyway) and are consumed at their phase slots,
+  hiding warm-rescan trio latency behind the Python phases. Each cargo
+  subprocess still runs exactly once per scan.
+
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

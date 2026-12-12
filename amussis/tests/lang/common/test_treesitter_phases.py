@@ -51,8 +51,11 @@ def test_specs_do_not_require_hashable_resolvers(
         calls.append((file_list, file_spec))
         return [], len(file_list)
 
-    monkeypatch.setattr(smells, "detect_empty_catches", detect)
-    monkeypatch.setattr(smells, "detect_unreachable_code", detect)
+    def detect_single_pass(file_list, file_spec):
+        calls.append((file_list, file_spec))
+        return [], [], len(file_list)
+
+    monkeypatch.setattr(smells, "detect_smells_single_pass", detect_single_pass)
     monkeypatch.setattr(cohesion, "detect_responsibility_cohesion", detect)
     phase = factory(spec, spec_for_file=(lambda _: spec) if dispatch else None)
 
@@ -64,7 +67,7 @@ def test_specs_do_not_require_hashable_resolvers(
     assert phase.run(
         tmp_path, SimpleNamespace(file_finder=lambda _: files, zone_map=None)
     ) == ([], expected)
-    assert calls == [(files, spec)] * (2 if factory is make_ast_smells_phase else 1)
+    assert calls == [(files, spec)]
 
 
 @pytest.mark.parametrize("factory", [make_ast_smells_phase, make_cohesion_phase])
@@ -102,13 +105,9 @@ def test_population_comes_from_the_analyzer_not_the_file_list(
     ``len(file_list)`` — the fabrication that gave a declining language a clean
     100 % denominator for files it never looked at.
     """
-    for module, name in (
-        (smells, "detect_empty_catches"),
-        (smells, "detect_unreachable_code"),
-        (cohesion, "detect_responsibility_cohesion"),
-        (unused_imports, "detect_unused_imports"),
-    ):
-        monkeypatch.setattr(module, name, lambda *_a, **_k: ([], 0))
+    monkeypatch.setattr(smells, "detect_smells_single_pass", lambda *_a, **_k: ([], [], 0))
+    monkeypatch.setattr(cohesion, "detect_responsibility_cohesion", lambda *_a, **_k: ([], 0))
+    monkeypatch.setattr(unused_imports, "detect_unused_imports", lambda *_a, **_k: ([], 0))
 
     files = [str(tmp_path / f"f{i}.py") for i in range(3)]
     lang = SimpleNamespace(

@@ -183,11 +183,8 @@ def test_make_ast_smells_phase_run_with_no_issues():
     mock_lang.zone_map = None
 
     with patch(
-        "amussis.languages._framework.treesitter.analysis.smells.detect_empty_catches",
-        return_value=([], 1),
-    ), patch(
-        "amussis.languages._framework.treesitter.analysis.smells.detect_unreachable_code",
-        return_value=([], 1),
+        "amussis.languages._framework.treesitter.analysis.smells.detect_smells_single_pass",
+        return_value=([], [], 1),
     ):
         issues, potentials = phase.run("/tmp", mock_lang)
     assert issues == []
@@ -209,11 +206,8 @@ def test_make_ast_smells_phase_run_with_catches_and_unreachable():
     unreachable = [{"file": "/tmp/test.cs", "line": 20, "after": "return"}]
 
     with patch(
-        "amussis.languages._framework.treesitter.analysis.smells.detect_empty_catches",
-        return_value=(catches, 1),
-    ), patch(
-        "amussis.languages._framework.treesitter.analysis.smells.detect_unreachable_code",
-        return_value=(unreachable, 1),
+        "amussis.languages._framework.treesitter.analysis.smells.detect_smells_single_pass",
+        return_value=(catches, unreachable, 1),
     ):
         issues, potentials = phase.run("/tmp", mock_lang)
 

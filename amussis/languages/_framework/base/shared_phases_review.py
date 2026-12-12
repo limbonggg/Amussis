@@ -98,6 +98,38 @@ def _filter_typed_detector_entries(
 
 
 
+def _record_dupes_truncation_coverage(
+    lang: LangRuntimeContract, truncated_pairs: int
+) -> None:
+    """Surface cache-cap pair loss as reduced dupes coverage."""
+    if truncated_pairs <= 0:
+        return
+    _record_detector_coverage(
+        lang,
+        DetectorCoverageStatus(
+            detector="dupes",
+            status="reduced",
+            confidence=0.95,
+            summary=(
+                f"Duplicates near-pair cache truncated {truncated_pairs} "
+                "pair(s) at the 20,000-pair cap; cold and warm scans can "
+                "report different duplicate clusters."
+            ),
+            impact=(
+                "Duplicate-cluster evidence is incomplete: pairs beyond "
+                "the cache cap are not replayed on warm rescans."
+            ),
+            remediation=(
+                "Raise the workspace's effective pair volume below the cap "
+                "(fewer near-duplicate functions) or accept the reduced "
+                "coverage; the cap bounds detector-cache size."
+            ),
+            tool="dupes",
+            reason="near_pair_truncation",
+        ),
+    )
+
+
 def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dict[str, int]]:
     """Shared phase runner: detect duplicate functions via lang.extract_functions."""
     functions = _resolve_review_functions(path, lang)
@@ -113,11 +145,17 @@ def phase_dupes(path: Path, lang: LangRuntimeContract) -> tuple[list[Issue], dic
         if excluded:
             log(f"         zones: {excluded} functions excluded (non-production)")
 
+    scan_stats: dict[str, object] = {}
     entries, total_functions = detect_duplicates(
         functions,
         cache=_dupes_cache(
             getattr(lang, "review_cache", None), str(getattr(lang, "name", ""))
         ),
+        scan_stats=scan_stats,
+    )
+    truncated_value = scan_stats.get("truncated_pairs")
+    _record_dupes_truncation_coverage(
+        lang, truncated_value if isinstance(truncated_value, int) else 0
     )
     issues = make_dupe_issues(entries, log)
     return issues, {"dupes": total_functions}

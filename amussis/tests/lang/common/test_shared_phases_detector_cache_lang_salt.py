@@ -201,7 +201,12 @@ class TestAlternatingLanguagesUnderOnePinnedState:
             Path("."), _lang("typescript", review_cache, function_sets=[b_functions])
         )
 
-        assert matcher_calls["count"] == 3
+        # B compares against its own empty baseline: the matcher runs for
+        # B's one viable pair (helper/helper2); gamma is disjoint and the
+        # prefilter correctly never constructs a matcher for it. The salt
+        # property is that the matcher runs at all instead of replaying
+        # A's cached pair.
+        assert matcher_calls["count"] == 1
         slots = review_cache["detectors"]["dupes"]
         assert set(slots) == {"python", "typescript"}
         assert slots["python"].get("near_pairs")
