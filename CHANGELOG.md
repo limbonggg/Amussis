@@ -42,6 +42,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- An unknown persisted disposition decision now refuses `plan triage
+  --confirm organize` with an actionable exit-3 message naming the issue
+  and the remedy, instead of passing through a cast.
+- Tree-sitter capability reporting probes the real import before claiming
+  the extras are absent, and an unanswered probe is treated as unknown
+  rather than absent.
+- Operator-config containment revalidates its memoised repository root via
+  a git fingerprint (including ancestor repositories), so a directory
+  repurposed in-process cannot serve a stale answer.
+- A locally installed `jscpd` is version-probed once and warns when its
+  major/minor differs from the pinned npx version (the binary used does
+  not change).
 - TypeScript edge-handler auth detection no longer misses unauthenticated
   handlers or clears unsafe ones by accident: every `serve()`/exported
   handler body is checked (previously only the first), the lookup fallback
