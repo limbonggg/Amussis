@@ -1396,7 +1396,7 @@ def test_backlog_keeps_pedantic_doc_markdown_and_scored_respects_allow(tmp_path)
     assert "clippy::unwrap_used" not in scored_codes
 
 
-# --- Wave-7 §1/§2/§5 pins (pre-fix failing, post-fix passing) ---
+# --- Diagnostic identity and namespace partition pins (pre-fix failing, post-fix passing) ---
 
 
 def _diag(code, level, col, msg, line=10, file="src/lib.rs"):

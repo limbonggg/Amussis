@@ -52,7 +52,7 @@ def test_write_packet_snapshot_redacts_target_from_blind_packet(tmp_path):
 
     blind_payload = json.loads(written_blind.read_text())
 
-    # NW-2(a): no full packet is written at all — the score-carrying copy
+    # no full packet is written at all — the score-carrying copy
     # has no on-disk reader (prepare republishes the in-memory packet as
     # query.json), so nothing globbable beside the blind packet leaks.
     assert list(review_packet_dir.glob("holistic_packet_*.json")) == []
@@ -234,7 +234,7 @@ def test_two_prepares_get_distinct_blind_packets(tmp_path, capsys):
     on_disk = sorted(packet_dir.glob("review_packet_blind_*.json"))
     assert len(on_disk) == 2
     assert set(on_disk) == {first_path, second_path}
-    # NW-2(a): no full packet is written anywhere — a reviewer globbing
+    # no full packet is written anywhere — a reviewer globbing
     # the packet dir (or the state dir) finds only blind packets.
     assert list(packet_dir.glob("holistic_packet_*.json")) == []
     assert list((tmp_path / ".amussis").glob("**/holistic_packet_*.json")) == []

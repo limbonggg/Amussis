@@ -65,7 +65,7 @@ def _render_next(args: argparse.Namespace) -> None:
     if getattr(args, "format", "terminal") == "terminal":
         # Payload-to-file mode contracts stdout empty, so the advisory
         # belongs on stderr there; in terminal flow it stays on stdout
-        # where the queue renders (convoy-cli C10, mirroring ``show``).
+        # where the queue renders .
         print_triage_guardrail_info(
             plan=plan,
             state=state,

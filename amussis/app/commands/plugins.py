@@ -117,7 +117,7 @@ def _plugins_trust(args: argparse.Namespace) -> None:
     except ValueError as exc:
         raise CommandError(str(exc), exit_code=EXIT_USAGE) from exc
     except LockTimeoutError:
-        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 
@@ -140,7 +140,7 @@ def _plugins_untrust(args: argparse.Namespace) -> None:
         with translate_operator_config_error():
             removed = untrust_plugin_path(raw)
     except LockTimeoutError:
-        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
     target = Path(raw).expanduser().resolve()

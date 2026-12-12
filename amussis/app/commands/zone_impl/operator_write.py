@@ -245,7 +245,7 @@ def _mutate_zone_overrides(transform: Callable[[Any], dict]) -> None:
             "then rerun; rewriting it would discard operator data."
         ) from exc
     except LockTimeoutError:
-        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

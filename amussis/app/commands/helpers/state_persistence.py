@@ -24,7 +24,7 @@ def mutate_state_or_exit(
         # Contention is exit 3 (blocked), never the generic failure this
         # wrapper otherwise reports: ``LockTimeoutError`` is an ``OSError``
         # by design, so it must be named before the broad catch below
-        # (convoy-cli C2).
+        # .
         raise
     except OSError as exc:
         raise CommandError(f"could not save state: {exc}") from exc

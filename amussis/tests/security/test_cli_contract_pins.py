@@ -1,4 +1,4 @@
-"""W8 CLI contract pins (convoy-cli C1..C12 + agentux F6 machine-output).
+"""W8 CLI contract pins .
 
 Each test names the finding it pins. Fixtures drive the real code paths
 (subprocess for stream/exit contracts); nothing is monkeypatched inside a

@@ -170,7 +170,7 @@ def test_non_coverage_review_refusal_emits_error_document(tmp_path: Path) -> Non
     assert error["exit_code"] == 2
     assert result.stdout.count('"error"') == 1
     # ``--format json`` outside ``--coverage`` is refused up front
-    # (convoy-cli C9): the refusal names the only JSON mode instead of
+    # : the refusal names the only JSON mode instead of
     # reaching the import door's missing-file error.
     assert "--coverage" in result.stderr
 

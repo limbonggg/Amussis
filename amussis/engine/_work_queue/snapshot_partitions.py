@@ -1,6 +1,6 @@
 """Item and partition derivation for the canonical queue snapshot.
 
-Split from ``amussis.engine._work_queue.snapshot`` (wave-2, item 5): the
+Split from ``amussis.engine._work_queue.snapshot``: the
 item/partition derivation cluster lives here; that module stays the facade
 for phase resolution and snapshot assembly and imports only the helpers it
 calls.

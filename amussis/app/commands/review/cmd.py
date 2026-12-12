@@ -172,7 +172,7 @@ def _refuse_json_outside_coverage(args: argparse.Namespace, opts: ReviewOptions)
 
     Only ``--coverage`` publishes a machine document; the other modes are
     prose-only, so silently accepting the flag made an agent parse prose
-    expecting JSON (convoy-cli C9 / agentux F6.2). Refusing with exit 2
+    expecting JSON . Refusing with exit 2
     matches the argparse contract for a flag combination the command does
     not offer; the coverage mode keeps honoring the flag.
     """

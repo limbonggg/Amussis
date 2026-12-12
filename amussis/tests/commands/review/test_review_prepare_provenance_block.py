@@ -75,7 +75,7 @@ def _run_prepare(
     """Run ``do_prepare`` hermetically; return (write_query payload, stdout+stderr).
 
     The anchor-key warning is a diagnostic, so it belongs on stderr
-    (convoy-cli C9: warnings never ride the payload stream). The harness
+    . The harness
     returns both channels so provenance-block assertions on stdout keep
     their meaning while the warning pin reads stderr.
     """

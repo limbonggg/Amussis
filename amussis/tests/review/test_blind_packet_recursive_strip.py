@@ -1,4 +1,4 @@
-"""NW-2(b): the blind packet must not leak score anchors at any depth.
+"""The blind packet must not leak score anchors at any depth.
 
 ``build_blind_packet`` used to drop only eight top-level keys. Nested
 anchors survived inside ``investigation_batches[]``, ``review_context``,
@@ -152,7 +152,7 @@ def test_reviewer_needed_fields_survive() -> None:
 def test_existing_issues_dropped_under_allowlist() -> None:
     """RV-P0-1/D-G: prior-verdict sections are excluded by construction.
 
-    Supersedes the NW-2(b) survival pin: ``review_context.existing_issues``
+    Supersedes the earlier survival pin: ``review_context.existing_issues``
     names prior verdicts, so the blind copy drops the section wholesale
     (the file-derived convention sections stay).
     """

@@ -57,7 +57,7 @@ def _scored(potentials, items=(), assessments=None):
 # ---------------------------------------------------------------- S1
 
 @pytest.mark.parametrize("status", ["fixed", "false_positive"])
-def test_s1_unverified_resolution_only_detector_gets_a_denominator(status):
+def test_unverified_resolution_only_detector_gets_a_denominator(status):
     """An unverified fixed/false_positive is verified debt and needs a denominator.
 
     The detector published no potential, so without synthesis it was skipped
@@ -75,7 +75,7 @@ def test_s1_unverified_resolution_only_detector_gets_a_denominator(status):
     assert state["strict_score"] == 100.0
 
 
-def test_s1_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
+def test_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
     """The loc-weighted detector synthesizes in its own unit too (S1).
 
     ``_loc_weight_denominator`` gates on its modes' failure sums and counts
@@ -98,7 +98,7 @@ def test_s1_loc_weighted_verified_only_debt_synthesizes_loc_denominator():
     assert state["verified_strict_score"] < 100.0
 
 
-def test_s1_scan_corroborated_resolution_does_not_synthesize():
+def test_scan_corroborated_resolution_does_not_synthesize():
     """A scan-corroborated fixed passes verified, so it is not counted debt."""
     issue = _item(
         "a",
@@ -111,7 +111,7 @@ def test_s1_scan_corroborated_resolution_does_not_synthesize():
     assert state["verified_strict_score"] == 100.0
 
 
-def test_s1_verified_only_charge_matches_open_sibling_denominator():
+def test_verified_only_charge_matches_open_sibling_denominator():
     """The verified charge is per-record: a fixed-only detector charges its
     one unverified resolution against its synthesized denominator, and an
     added open sibling charges both records (denominator 2, verified debt 2).
@@ -144,10 +144,10 @@ def test_s1_verified_only_charge_matches_open_sibling_denominator():
         {"score": 90.0},
     ],
 )
-def test_s2_aggregate_ordering_holds_for_corrupt_and_missing_fields(dim):
+def test_aggregate_ordering_holds_for_corrupt_and_missing_fields(dim):
     """verified <= strict <= overall at the aggregate, whatever the payload.
 
-    Wave-5 fixed the missing-key ladder. The remaining gap was a
+    The missing-key ladder is fixed. The remaining gap was a
     present-but-corrupt field resolving to 0.0 in its own channel while a
     neighbouring channel kept a readable value, inverting the tuple. The
     aggregate now clamps each channel to the channel below it.
@@ -159,7 +159,7 @@ def test_s2_aggregate_ordering_holds_for_corrupt_and_missing_fields(dim):
     assert verified <= strict <= overall
 
 
-def test_s2_corrupt_strict_clamps_verified_but_keeps_lenient():
+def test_corrupt_strict_clamps_verified_but_keeps_lenient():
     dims = {
         "Dim": {
             "score": 40.0,
@@ -183,7 +183,7 @@ def test_s2_corrupt_strict_clamps_verified_but_keeps_lenient():
         {"score": "x", "strict": "y", "verified_strict_score": 80.0},
     ],
 )
-def test_s2_breakdown_entries_reconcile_with_clamped_headline(dim):
+def test_breakdown_entries_reconcile_with_clamped_headline(dim):
     """Entries carry the clamped row score, so they sum to the headline.
 
     The aggregate-only clamp left the verified breakdown printing a 0.0
@@ -198,7 +198,7 @@ def test_s2_breakdown_entries_reconcile_with_clamped_headline(dim):
         assert entries_sum == pytest.approx(bd["overall_score"], abs=0.15), key
 
 
-def test_s2_every_corrupt_spelling_clamps_not_just_strings():
+def test_every_corrupt_spelling_clamps_not_just_strings():
     for corrupt in ("x", None, True, float("nan"), float("inf"), 150, -5):
         dims = {
             "Dim": {
@@ -215,7 +215,7 @@ def test_s2_every_corrupt_spelling_clamps_not_just_strings():
 
 # ---------------------------------------------------------------- S3
 
-def test_s3_bundle_matches_persisted_path_for_unassessed_pool():
+def test_bundle_matches_persisted_path_for_unassessed_pool():
     bundle = compute_score_bundle(
         {"a": _item("a", status="open")}, {"unused": 100}
     )
@@ -226,7 +226,7 @@ def test_s3_bundle_matches_persisted_path_for_unassessed_pool():
     assert bundle.verified_strict_score == 99.0
 
 
-def test_s3_empty_inventory_bundle_reads_perfect_not_zero():
+def test_empty_inventory_bundle_reads_perfect_not_zero():
     bundle = compute_score_bundle({}, {})
     assert bundle.overall_score == 100.0
     assert bundle.objective_score == 100.0
@@ -235,7 +235,7 @@ def test_s3_empty_inventory_bundle_reads_perfect_not_zero():
     assert compute_health_score({}) == 100.0
 
 
-def test_s3_bundle_placeholder_rows_carry_zero_weight():
+def test_bundle_placeholder_rows_carry_zero_weight():
     bundle = compute_score_bundle(
         {"a": _item("a", status="open")},
         {"unused": 10},
@@ -253,7 +253,7 @@ def test_s3_bundle_placeholder_rows_carry_zero_weight():
     assert naming["configured_weight"] == 2.0
 
 
-def test_s3_materialize_does_not_mutate_the_bundle():
+def test_materialize_does_not_mutate_the_bundle():
     from amussis.engine._scoring.state_integration_dimensions import (
         _materialize_dimension_scores,
     )
@@ -270,7 +270,7 @@ def test_s3_materialize_does_not_mutate_the_bundle():
 
 # ---------------------------------------------------------------- S5
 
-def test_s5_by_language_channels_share_one_subset():
+def test_by_language_channels_share_one_subset():
     rows = [
         {
             "language": "python",
@@ -297,7 +297,7 @@ def test_s5_by_language_channels_share_one_subset():
     assert agg["strict_score"] <= agg["overall_score"]
 
 
-def test_s5_language_without_verified_channel_keeps_its_other_channels():
+def test_language_without_verified_channel_keeps_its_other_channels():
     rows = [
         {
             "language": "python",
@@ -357,7 +357,7 @@ def _impact_dims():
     }
 
 
-def test_s8_verified_impact_refuses_until_verified_payloads_exist():
+def test_verified_impact_refuses_until_verified_payloads_exist():
     dims = _impact_dims()
     assert (
         compute_score_impact(
@@ -503,7 +503,7 @@ def test_dc_end_to_end_single_assessment_moves_headline_only_slightly():
 
 # ---------------------------------------------------------------- S6 (doc pin)
 
-def test_s6_loc_weighted_charge_ignores_confidence_by_design():
+def test_loc_weighted_charge_ignores_confidence_by_design():
     """test_coverage charges the file's loc weight; confidence does not fold in.
 
     Pinned so the documented exemption in docs/scoring.md stays true: if a

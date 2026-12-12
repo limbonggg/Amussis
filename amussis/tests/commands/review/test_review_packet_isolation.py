@@ -1,4 +1,4 @@
-"""NW-2(a): the full packet must not be written where a reviewer can glob it.
+"""The full packet must not be written where a reviewer can glob it.
 
 ``write_packet_snapshot`` used to write the full (score-carrying) packet into
 the same ``review_packets/`` directory as the blind packet, under the same
@@ -55,7 +55,7 @@ def test_no_full_packet_written_anywhere(tmp_path: Path) -> None:
 
 
 def test_no_full_packet_resolver_remains() -> None:
-    """The isolated full-packet location was removed with the write (NW-2a):
+    """The isolated full-packet location was removed with the write —
     there is no ``full_packet_path`` resolver and no ``full_packets/`` tree."""
     import amussis.intelligence.review.runtime.paths as paths_mod
 

@@ -83,7 +83,7 @@ class CommandError(Exception):
         # the matching machine ``code``: consumers branch on ``error.code``,
         # so ``CommandError("...", exit_code=EXIT_USAGE)`` answering
         # ``code="failure"`` told them a fixable usage error was an
-        # unfixable failure (convoy-cli C4). Classes with a deliberate
+        # unfixable failure . Classes with a deliberate
         # non-failure default keep their category even under a bespoke
         # override (``ScanQueueBlockedError`` at exit 9 stays
         # ``blocked``); only failure-default classes -- ``CommandError``

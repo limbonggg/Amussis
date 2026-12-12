@@ -1,19 +1,18 @@
-"""Wave-6 (W6d/W6e) regression pins for review-import integrity findings.
+"""Regression pins for review-import integrity.
 
-Every pin here failed before its fix (captured pre-fix in the worker report)
-and passes after. Grouped by convoy finding:
+Every pin here failed before its fix and passes after. Coverage:
 
-- P0-3  auto-resolve quarantine / --resolve-missing gate / outcome lists
-- P0-4  provisional expiry scan_count+2 + provisional excluded from coverage
-- P1-1  str -> [str] normalization for evidence/related_files
-- P1-5  reset_on_scan governs existing keys / stale-weighted share
-- P2-1  judgment presence for trusted/attested / high-score note / thresholds
-- P2-2  session-baseline drift guard wired into attested import; SHA identity
-- P2-3  per-dimension prev_score/delta persisted + outcome diff
-- P2-4  explicit kind field replaces positive-prefix skip heuristic
-- P2-5  sweep/per-dimension duplicate-identifier warning; persona by family
-- SEC-S5 packet_binding recorded on coverage entries + surfaced in JSON
-- P0-1  blind packet allowlist (nested anchors) + retrospective separation
+- auto-resolve quarantine / --resolve-missing gate / outcome lists
+- provisional expiry scan_count+2 + provisional excluded from coverage
+- str -> [str] normalization for evidence/related_files
+- reset_on_scan governs existing keys / stale-weighted share
+- judgment presence for trusted/attested / high-score note / thresholds
+- session-baseline drift guard wired into attested import; SHA identity
+- per-dimension prev_score/delta persisted + outcome diff
+- explicit kind field replaces positive-prefix skip heuristic
+- sweep/per-dimension duplicate-identifier warning; persona by family
+- packet_binding recorded on coverage entries + surfaced in JSON
+- blind packet allowlist (nested anchors) + retrospective separation
 """
 
 from __future__ import annotations

@@ -91,7 +91,7 @@ def cmd_status(args: argparse.Namespace) -> None:
     alike), because the CLI funnel deliberately stays out once the handler
     has started -- a second document would corrupt stdout. The pre-gate
     refusals used to raise bare, leaving ``status --json`` stdout empty
-    (convoy-cli C3).
+    .
     """
     json_mode = bool(getattr(args, "json", False))
     try:

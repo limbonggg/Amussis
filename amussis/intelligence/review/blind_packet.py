@@ -212,7 +212,7 @@ def blind_workflow(workflow: list[Any]) -> list[Any]:
 def _strip_score_anchors(node: Any) -> Any:
     """Recursively remove score-anchor keys from *node* (dicts and lists).
 
-    NW-2(b): the old transform dropped only eight top-level keys, so nested
+    The old transform dropped only eight top-level keys, so nested
     anchors inside ``investigation_batches[]``, ``review_context``,
     ``dimension_contexts`` insights and ``prepared_packet_contract`` leaked
     to the reviewer. The walk drops the anchor set plus the score-value set

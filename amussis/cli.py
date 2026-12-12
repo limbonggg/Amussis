@@ -364,8 +364,7 @@ def _wants_error_document(
         # ``dev workflow --json`` publishes a metrics document; its
         # handler-time failures belong to the funnel (the handler emits no
         # error document of its own), so a JSON refusal still answers with
-        # exactly one document instead of prose-only stdout (convoy-cli
-        # C11). ``dev scaffold-lang`` never publishes JSON, so it stays out.
+        # exactly one document instead of prose-only stdout . ``dev scaffold-lang`` never publishes JSON, so it stays out.
         if getattr(args, "dev_action", None) != "workflow":
             return False
         return bool(getattr(args, "json", False)) or (
@@ -586,7 +585,7 @@ def main() -> None:
     if not args.command:
         # A missing required command is a usage error, not success: help
         # goes to stderr and the exit code is 2, matching argparse's own
-        # refusal for a missing subcommand (convoy-cli C7). ``--help``
+        # refusal for a missing subcommand . ``--help``
         # still exits 0 on stdout via argparse before this point.
         parser.print_help(sys.stderr)
         sys.exit(EXIT_USAGE)
@@ -654,7 +653,7 @@ def main() -> None:
                 # A dead payload channel (closed pipe, full disk) is the one
                 # failure the handler cannot report on stdout: the write
                 # itself failed there. One guarded stderr line names it and
-                # the process exits 1 -- never a traceback (convoy-cli C1).
+                # the process exits 1 -- never a traceback .
                 # ``CommandError`` subclasses that are also ``OSError``
                 # (``LockTimeoutError``) must keep the taxonomy path below,
                 # so they are re-raised untouched.
@@ -685,7 +684,7 @@ def main() -> None:
         except (BrokenPipeError, OSError) as write_exc:
             # The refusal document itself could not reach stdout (pipe
             # closed / disk full): the stderr line below is the last word,
-            # and the taxonomy exit code still wins (convoy-cli C1/C12).
+            # and the taxonomy exit code still wins .
             _silence_stdout_after_broken_pipe()
             emit_error(f"Could not write output: {write_exc}")
         emit_error(exc.message)

@@ -69,7 +69,7 @@ def _setup_queue_plan(tmp_path, monkeypatch, queue_order, clusters=None):
     ))
 
 
-def test_f2_queue_guard_remedy_names_focus(tmp_path, monkeypatch, capsys):
+def test_queue_guard_remedy_names_focus(tmp_path, monkeypatch, capsys):
     """F2: exit-3 remedy must offer `plan focus <cluster>` (pre-fix: absent)."""
     monkeypatch.setattr(queue_guard_mod, "colorize", lambda t, _s=None: t)
     _setup_queue_plan(tmp_path, monkeypatch, ["a", "b"])
@@ -80,7 +80,7 @@ def test_f2_queue_guard_remedy_names_focus(tmp_path, monkeypatch, capsys):
     assert "plan reorder" in out  # existing remedies stay
 
 
-def test_f2_cluster_card_names_focus(monkeypatch, capsys):
+def test_cluster_card_names_focus(monkeypatch, capsys):
     """F2: cluster cards must offer `plan focus <cluster>` (pre-fix: absent)."""
     monkeypatch.setattr(support_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(next_render_mod, "colorize", lambda t, _s=None: t)
@@ -99,7 +99,7 @@ def test_f2_cluster_card_names_focus(monkeypatch, capsys):
     assert "auto/dead-code" in out
 
 
-def test_f2_cluster_action_commands_keyed():
+def test_cluster_action_commands_keyed():
     cmds = support_mod.cluster_action_commands("auto/dead-code")
     assert cmds["focus"] == "amussis plan focus auto/dead-code"
 
@@ -112,7 +112,7 @@ _BYPASS_NOTE = (
 )
 
 
-def test_f3_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys):
+def test_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, capsys):
     """F3: Gate A must accept --force-resolve --note (50+) --confirm synthesis.
 
     Pre-fix Gate A required --attest 30+ and printed an --attest template
@@ -147,7 +147,7 @@ def test_f3_gate_a_bypass_accepts_unified_note_confirm_contract(monkeypatch, cap
     assert "bypassed" in capsys.readouterr().out.lower()
 
 
-def test_f3_gate_a_refusal_prints_unified_contract_not_attest_template():
+def test_gate_a_refusal_prints_unified_contract_not_attest_template():
     """F3: refusal text must print the note contract, never --attest template."""
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
@@ -173,7 +173,7 @@ def test_f3_gate_a_refusal_prints_unified_contract_not_attest_template():
     assert '--attest "I understand' not in msg
 
 
-def test_f3_gate_a_accepts_handwritten_attestation_with_valid_phrases():
+def test_gate_a_accepts_handwritten_attestation_with_valid_phrases():
     """F3: phrase-valid attestation with a different joiner must pass.
 
     The pre-validator predicate is phrases, not byte-equality to the
@@ -208,7 +208,7 @@ def test_f3_gate_a_accepts_handwritten_attestation_with_valid_phrases():
     assert result is None
 
 
-def test_f3_gate_a_attest_only_bypass_no_longer_accepted():
+def test_gate_a_attest_only_bypass_no_longer_accepted():
     """F3: the old --attest-only bypass spelling must not pass the gate."""
     state = {
         "last_scan": "2026-03-12T10:00:00Z",
@@ -237,7 +237,7 @@ def test_f3_gate_a_attest_only_bypass_no_longer_accepted():
 
 # ---------------------------------------------------------------- F4 (owned half)
 
-def test_f4_cli_reference_is_two_step_not_attestation_on_stage():
+def test_cli_reference_is_two_step_not_attestation_on_stage():
     """F4: printed reference must show --stage then --confirm (two-step)."""
     ref = shared_mod.format_cli_reference()
     assert "--stage reflect --report" in ref
@@ -252,7 +252,7 @@ def test_f4_cli_reference_is_two_step_not_attestation_on_stage():
     assert '--stage observe --report "<analysis>" --attestation' not in ref
 
 
-def test_f4_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
+def test_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
     """F4 owned half: cmd_stage_prompt honors stage_prompt_output_only.
 
     Pre-fix the handler ignores the dest entirely (self_record always).
@@ -295,7 +295,7 @@ def test_f4_cmd_stage_prompt_honours_output_only_flag(monkeypatch, capsys):
 
 # ---------------------------------------------------------------- F6.3b
 
-def test_f6_3b_narrative_contexts_carry_config(monkeypatch):
+def test_3b_narrative_contexts_carry_config(monkeypatch):
     """F6.3b: both NarrativeContext sites pass config (85-vs-95 divergence).
 
     Source-level pin: build_stage_prompt-style runtime construction is
@@ -314,7 +314,7 @@ def test_f6_3b_narrative_contexts_carry_config(monkeypatch):
 
 # ---------------------------------------------------------------- F7
 
-def test_f7_non_agent_stdout_carries_minimal_pointer(monkeypatch, capsys):
+def test_non_agent_stdout_carries_minimal_pointer(monkeypatch, capsys):
     """F7: non-agent scan must print a stdout pointer (pre-fix: stderr only)."""
     for var in (
         "AGENT", "CLAUDECODE", "AMUSSIS_AGENT", "GEMINI_CLI",
@@ -331,7 +331,7 @@ def test_f7_non_agent_stdout_carries_minimal_pointer(monkeypatch, capsys):
     assert "amussis next" in captured.out
 
 
-def test_f7_header_matches_skill_name(monkeypatch, capsys):
+def test_header_matches_skill_name(monkeypatch, capsys):
     """F7: printed header must be INSTRUCTIONS FOR AGENTS (SKILL.md spelling)."""
     monkeypatch.setenv("AMUSSIS_AGENT", "1")
     state = {"dimension_scores": {"naming_quality": {
@@ -359,7 +359,7 @@ def _record_args(**kw):
     return argparse.Namespace(**base)
 
 
-def test_f9_empty_record_with_open_queue_exits_blocked(monkeypatch, capsys):
+def test_empty_record_with_open_queue_exits_blocked(monkeypatch, capsys):
     """F9: nothing to record + open queue -> exit 3 remedy (pre-fix: silent 0)."""
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(commit_log_mod, "detect_git_context", _git_ok)
@@ -375,7 +375,7 @@ def test_f9_empty_record_with_open_queue_exits_blocked(monkeypatch, capsys):
     assert "amussis next" in str(exc.value)
 
 
-def test_f9_empty_checked_before_head_detection(monkeypatch, capsys):
+def test_empty_checked_before_head_detection(monkeypatch, capsys):
     """F9: empty selection wins over HEAD detection (pre-fix: HEAD error first)."""
     monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s=None: t)
     monkeypatch.setattr(commit_log_mod, "detect_git_context", _git_none)
@@ -407,14 +407,14 @@ def _briefing(name: str = "nope_not_a_dimension") -> dict:
     }
 
 
-def test_f10_invented_focus_dimension_refused():
+def test_invented_focus_dimension_refused():
     """F10: unknown focus-dimension name refused, listing valid keys."""
     scores = {"naming_quality": {"score": 40.0}, "Code quality": {"score": 80.0}}
     with pytest.raises(CommandError):
         strategize_mod._validate_focus_dimensions(_briefing(), scores)
 
 
-def test_f10_known_focus_dimension_accepted():
+def test_known_focus_dimension_accepted():
     scores = {"naming_quality": {"score": 40.0}}
     # Contract: ``None`` on acceptance, raise on an unknown dimension — reaching
     # the assertion proves acceptance; the value pins the contract shape.
@@ -424,7 +424,7 @@ def test_f10_known_focus_dimension_accepted():
     )
 
 
-def test_f10_empty_registry_vacuous_accept():
+def test_empty_registry_vacuous_accept():
     """F10 vacuity: no dimension knowledge -> accept (matches observe style)."""
     assert (
         strategize_mod._validate_focus_dimensions(_briefing("anything"), {})
@@ -434,7 +434,7 @@ def test_f10_empty_registry_vacuous_accept():
 
 # ---------------------------------------------------------------- F11 (requirements truth)
 
-def test_f11_reflect_requirements_do_not_claim_heading_check():
+def test_reflect_requirements_do_not_claim_heading_check():
     """F11: requirements must not claim a heading check the validator lacks."""
     text = validation_mod.format_validation_requirements("reflect")
     assert "## Coverage Ledger" in text  # still taught as format guidance
@@ -442,12 +442,12 @@ def test_f11_reflect_requirements_do_not_claim_heading_check():
     assert "not heading-checked" in text.lower()
 
 
-def test_f11_observe_requirements_note_zero_issue_vacuity():
+def test_observe_requirements_note_zero_issue_vacuity():
     text = validation_mod.format_validation_requirements("observe")
     assert "zero" in text.lower()
 
 
-def test_f11_enrich_detail_wording_matches_and_semantics():
+def test_enrich_detail_wording_matches_and_semantics():
     """F11/enrich: detail rule is 80+ OR a path (vagueness), paths must exist."""
     text = validation_mod.format_validation_requirements("enrich")
     assert "80+ chars INCLUDING a file path" not in text
@@ -456,13 +456,13 @@ def test_f11_enrich_detail_wording_matches_and_semantics():
 
 # ---------------------------------------------------------------- F12
 
-def test_f12_focus_is_productive_not_bookkeeping():
+def test_focus_is_productive_not_bookkeeping():
     """F12: focus reclassified productive (pre-fix: in BOOKKEEPING_ACTIONS)."""
     assert "focus" in dev_workflow_mod.PRODUCTIVE_ACTIONS
     assert "focus" not in dev_workflow_mod.BOOKKEEPING_ACTIONS
 
 
-def test_f12_blocker_message_carried_into_metrics():
+def test_blocker_message_carried_into_metrics():
     """F12: top blocker message per stage+code surfaces in metrics."""
     events = [
         {"event_type": "command_attempt", "timestamp": "2026-01-01T00:00:00+00:00",

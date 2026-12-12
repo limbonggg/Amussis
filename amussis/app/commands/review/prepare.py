@@ -109,7 +109,7 @@ def do_prepare(
             msg += "\nHint: pass --path <dir> matching the path used during scan."
         # No files at the named path is pure user input (the wrong --path
         # was scanned last): exit 2 like every other missing-path refusal,
-        # not the malformed-packet failure above (convoy-cli C5).
+        # not the malformed-packet failure above .
         raise UsageError(msg) from exc
 
     stamp = run_identity()

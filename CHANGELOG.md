@@ -457,7 +457,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   in operator scope, and `config set` refuses all three with a pointer
   (edit the operator config for the Hermes keys).
 - Blind-review leak the full score-carrying packet is no longer
-- Blind-review leak (NW-2): the full score-carrying packet is no longer
+- Blind-review leak: the full score-carrying packet is no longer
   written beside the blind packet in `review_packets/` (it has no on-disk
   reader — prepare republishes the in-memory packet as `query.json` — so
   it is not written at all), and the blind

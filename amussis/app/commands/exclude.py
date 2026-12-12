@@ -111,7 +111,7 @@ def cmd_exclude(args: argparse.Namespace) -> None:
         with translate_operator_config_error():
             config_mod.mutate_operator_config(_add_pattern)
     except LockTimeoutError:
-        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
+        raise  # taxonomy: lock contention keeps exit 3 
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

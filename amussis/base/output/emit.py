@@ -39,7 +39,7 @@ def _stderr_best_effort(text: str) -> None:
     closed or redirected to a full device, ``print`` raises
     ``BrokenPipeError``/``OSError(ENOSPC)`` and the diagnostic would escape
     the funnel's ``CommandError`` handler, masking the taxonomy exit code
-    with interpreter rc 1 (convoy-cli C12). Stderr prose is best-effort by
+    with interpreter rc 1 . Stderr prose is best-effort by
     definition; the exit code and any stdout document carry the contract.
     """
     try:

@@ -1,4 +1,4 @@
-"""Queue completion-authority regression pins (convoy-queue Q1..Q17).
+"""Queue completion-authority regression pins .
 
 Spec: dev/QUEUE_LIFECYCLE.md — only explicit user actions (plan resolve,
 plan skip --permanent, plan reopen) complete queue-tracked work. Scans,
@@ -68,7 +68,7 @@ def _plan_with_cluster(members: list[str], name: str = "c") -> dict:
 # --- Q18: backlog respawn loop (D-loop) -------------------------------------
 
 
-def test_q18_small_new_batch_after_completed_triage_defers_not_injects() -> None:
+def test_small_new_batch_after_completed_triage_defers_not_injects() -> None:
     from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
     from amussis.engine._plan.sync.triage import sync_triage_needed
 
@@ -86,7 +86,7 @@ def test_q18_small_new_batch_after_completed_triage_defers_not_injects() -> None
     assert bool(plan["epic_triage_meta"].get("triage_recommended"))
 
 
-def test_q18_stable_deferred_batch_escalates_after_three_scans() -> None:
+def test_stable_deferred_batch_escalates_after_three_scans() -> None:
     from amussis.engine._plan.sync.triage import sync_triage_needed
 
     state = _state_with({f"review::{c}": "open" for c in "abcd"})
@@ -110,7 +110,7 @@ def test_q18_stable_deferred_batch_escalates_after_three_scans() -> None:
     assert third.injected
 
 
-def test_q18_large_new_batch_after_completed_triage_still_injects() -> None:
+def test_large_new_batch_after_completed_triage_still_injects() -> None:
     from amussis.engine._plan.sync.triage import sync_triage_needed
 
     entries = {f"review::{c}": "open" for c in "abcdefg"}
@@ -127,7 +127,7 @@ def test_q18_large_new_batch_after_completed_triage_still_injects() -> None:
     assert result.injected
 
 
-def test_q18_backlog_never_reopens_already_resolved_ids(monkeypatch) -> None:
+def test_backlog_never_reopens_already_resolved_ids(monkeypatch) -> None:
     import argparse
     from types import SimpleNamespace
 
@@ -202,7 +202,7 @@ def test_q18_backlog_never_reopens_already_resolved_ids(monkeypatch) -> None:
 # --- Q1: log-replay resurrection -------------------------------------------
 
 
-def test_q1_superseded_member_not_resurrected_by_normalization() -> None:
+def test_superseded_member_not_resurrected_by_normalization() -> None:
     plan = _plan_with_cluster(["x"])
     # Resolve-style history: add then system restore-add (net verdict member).
     plan["execution_log"].append(
@@ -224,7 +224,7 @@ def test_q1_superseded_member_not_resurrected_by_normalization() -> None:
     assert plan["superseded"]["x"]["status"] == "superseded"
 
 
-def test_q1_scan_supersede_writes_cluster_remove_and_reconcile_idempotent() -> None:
+def test_scan_supersede_writes_cluster_remove_and_reconcile_idempotent() -> None:
     plan = _plan_with_cluster(["x"])
     state = _state_with({"x": "fixed"})
     first = reconcile_plan_after_scan(plan, state)
@@ -250,7 +250,7 @@ def test_q1_scan_supersede_writes_cluster_remove_and_reconcile_idempotent() -> N
 # --- Q2: autofix routes through living-plan resolve ------------------------
 
 
-def test_q2_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
+def test_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None:
     from amussis.base.discovery.file_paths import rel
     from pathlib import Path
 
@@ -293,7 +293,7 @@ def test_q2_autofix_resolution_purges_plan_and_completes_steps(tmp_path) -> None
 # --- Q3: add_to_cluster guards skipped -------------------------------------
 
 
-def test_q3_add_to_cluster_never_queues_skipped_issue() -> None:
+def test_add_to_cluster_never_queues_skipped_issue() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     create_cluster(plan, "c")
@@ -307,7 +307,7 @@ def test_q3_add_to_cluster_never_queues_skipped_issue() -> None:
 # --- Q4: move_items skip semantics + promoted demotion ---------------------
 
 
-def test_q4_reorder_refuses_protected_skip_and_never_pops_it() -> None:
+def test_reorder_refuses_protected_skip_and_never_pops_it() -> None:
     plan = _plan_with_cluster(["a", "b"])
     skip_items(plan, ["b"], kind="permanent", note="deliberate",
                attestation=_ATTEST)
@@ -319,7 +319,7 @@ def test_q4_reorder_refuses_protected_skip_and_never_pops_it() -> None:
     assert "b" not in plan["queue_order"]
 
 
-def test_q4_promote_unskips_temporary_and_marks_promoted() -> None:
+def test_promote_unskips_temporary_and_marks_promoted() -> None:
     plan = _plan_with_cluster(["a", "b"])
     skip_items(plan, ["b"], kind="temporary")
     count = move_items(plan, ["b"], "top")
@@ -329,7 +329,7 @@ def test_q4_promote_unskips_temporary_and_marks_promoted() -> None:
     assert plan["queue_order"][0] == "b"
 
 
-def test_q4_reorder_bottom_demotes_promoted() -> None:
+def test_reorder_bottom_demotes_promoted() -> None:
     plan = _plan_with_cluster(["a", "b"])
     move_items(plan, ["b"], "top")
     assert "b" in plan["promoted_ids"]
@@ -337,7 +337,7 @@ def test_q4_reorder_bottom_demotes_promoted() -> None:
     assert "b" not in plan["promoted_ids"]
 
 
-def test_q4_move_cluster_skips_durable_members() -> None:
+def test_move_cluster_skips_durable_members() -> None:
     plan = _plan_with_cluster(["a", "b"])
     skip_items(plan, ["b"], kind="false_positive", attestation=_ATTEST)
     count = move_cluster(plan, "c", "top")
@@ -348,7 +348,7 @@ def test_q4_move_cluster_skips_durable_members() -> None:
 # --- Q5: durable downgrade refusal + _supersede_id honors durable ----------
 
 
-def test_q5_reskip_refuses_durable_downgrade_without_force() -> None:
+def test_reskip_refuses_durable_downgrade_without_force() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     skip_items(plan, ["x"], kind="permanent", note="deliberate",
@@ -359,7 +359,7 @@ def test_q5_reskip_refuses_durable_downgrade_without_force() -> None:
     assert plan["skipped"]["x"]["note"] == "deliberate"
 
 
-def test_q5_reskip_with_downgrade_flag_replaces() -> None:
+def test_reskip_with_downgrade_flag_replaces() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     skip_items(plan, ["x"], kind="permanent", note="deliberate",
@@ -369,7 +369,7 @@ def test_q5_reskip_with_downgrade_flag_replaces() -> None:
     assert plan["skipped"]["x"]["kind"] == "temporary"
 
 
-def test_q5_scan_never_supersedes_durable_skip() -> None:
+def test_scan_never_supersedes_durable_skip() -> None:
     plan = _plan_with_cluster(["x"])
     skip_items(plan, ["x"], kind="permanent", note="deliberate",
                attestation=_ATTEST)
@@ -384,14 +384,14 @@ def test_q5_scan_never_supersedes_durable_skip() -> None:
 # --- Q6: unified resolved set + absent member -------------------------------
 
 
-def test_q6_false_positive_completes_at_scan_boundary() -> None:
+def test_false_positive_completes_at_scan_boundary() -> None:
     plan = _plan_with_cluster(["a"])
     state = _state_with({"a": "false_positive"})
     reconcile_plan_after_scan(plan, state)
     assert plan["clusters"]["c"]["execution_status"] == "done"
 
 
-def test_q6_absent_member_superseded_and_cluster_completes_same_scan() -> None:
+def test_absent_member_superseded_and_cluster_completes_same_scan() -> None:
     plan = _plan_with_cluster(["a", "b"])
     state = _state_with({"a": "fixed"})
     reconcile_plan_after_scan(plan, state, known_ids=set())
@@ -404,7 +404,7 @@ def test_q6_absent_member_superseded_and_cluster_completes_same_scan() -> None:
 # --- Q7: frozen scope corrupt / empty / overwrite ---------------------------
 
 
-def test_q7_corrupt_frozen_scope_fails_closed() -> None:
+def test_corrupt_frozen_scope_fails_closed() -> None:
     from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
     from amussis.engine._plan.triage.stages.helpers import active_triage_issue_scope
 
@@ -414,7 +414,7 @@ def test_q7_corrupt_frozen_scope_fails_closed() -> None:
         active_triage_issue_scope(plan, None)
 
 
-def test_q7_empty_freeze_never_readiness_true_with_live_open() -> None:
+def test_empty_freeze_never_readiness_true_with_live_open() -> None:
     from amussis.engine._plan.triage.validation.completion_decisions import (
         evaluate_completion_readiness,
     )
@@ -438,7 +438,7 @@ def _frozen_scope_plan() -> tuple[dict, dict]:
     return plan, state
 
 
-def test_q7_ensure_freeze_does_not_overwrite_mid_run() -> None:
+def test_ensure_freeze_does_not_overwrite_mid_run() -> None:
     from amussis.engine._plan.triage.lifecycle import (
         ensure_active_triage_issue_ids,
     )
@@ -450,7 +450,7 @@ def test_q7_ensure_freeze_does_not_overwrite_mid_run() -> None:
     assert plan["epic_triage_meta"]["active_triage_issue_ids"] == ["review::a"]
 
 
-def test_q7_empty_freeze_written_on_clean_tree_unifies_to_no_freeze() -> None:
+def test_empty_freeze_written_on_clean_tree_unifies_to_no_freeze() -> None:
     from amussis.engine._plan.triage.lifecycle import (
         ensure_active_triage_issue_ids,
     )
@@ -476,7 +476,7 @@ def _plan_with_step(refs: list[str]) -> dict:
     return plan
 
 
-def test_q8_deferred_member_blocks_step_completion() -> None:
+def test_deferred_member_blocks_step_completion() -> None:
     plan = _plan_with_step(["a", "b"])
     resolved, open_refs = _step_ref_sets(
         _state_with({"b": "deferred"}), ["a"]
@@ -486,7 +486,7 @@ def test_q8_deferred_member_blocks_step_completion() -> None:
     assert plan["clusters"]["c"]["action_steps"][0].get("done") in (None, False)
 
 
-def test_q8_suffix_match_must_land_on_segment_boundary() -> None:
+def test_suffix_match_must_land_on_segment_boundary() -> None:
     # Q8 tightening: suffix matching survives only at a ``::`` boundary.
     # ``c/a.py::x`` is a mid-segment substring of the fixed id — no match.
     plan = _plan_with_step(["c/a.py::x"])
@@ -498,7 +498,7 @@ def test_q8_suffix_match_must_land_on_segment_boundary() -> None:
     assert not plan["clusters"]["c"]["action_steps"][0].get("done")
 
 
-def test_q8_boundary_suffix_still_matches() -> None:
+def test_boundary_suffix_still_matches() -> None:
     plan = _plan_with_step(["src/a.py::x"])
     plan["execution_log"].append(
         {"action": "resolve", "issue_ids": ["detector::src/a.py::x"],
@@ -509,7 +509,7 @@ def test_q8_boundary_suffix_still_matches() -> None:
     assert plan["clusters"]["c"]["action_steps"][0]["done"] is True
 
 
-def test_q8_exact_id_completes_step() -> None:
+def test_exact_id_completes_step() -> None:
     plan = _plan_with_step(["detector::src/a.py::x"])
     plan["execution_log"].append(
         {"action": "resolve", "issue_ids": ["detector::src/a.py::x"],
@@ -519,7 +519,7 @@ def test_q8_exact_id_completes_step() -> None:
     assert plan["clusters"]["c"]["action_steps"][0]["done"] is True
 
 
-def test_q8_legacy_detail_empty_counts_as_fixed() -> None:
+def test_legacy_detail_empty_counts_as_fixed() -> None:
     plan = _plan_with_step(["legacy::x"])
     plan["execution_log"].append(
         {"action": "resolve", "issue_ids": ["legacy::x"], "actor": "user",
@@ -529,7 +529,7 @@ def test_q8_legacy_detail_empty_counts_as_fixed() -> None:
     assert plan["clusters"]["c"]["action_steps"][0]["done"] is True
 
 
-def test_q8_wontfixed_resolve_does_not_complete_step() -> None:
+def test_wontfixed_resolve_does_not_complete_step() -> None:
     plan = _plan_with_step(["w::x"])
     plan["execution_log"].append(
         {"action": "resolve", "issue_ids": ["w::x"], "actor": "user",
@@ -542,7 +542,7 @@ def test_q8_wontfixed_resolve_does_not_complete_step() -> None:
 # --- Q9: cluster ops guard done; focus normalization; no hijack ------------
 
 
-def test_q9_add_to_done_cluster_reactivates() -> None:
+def test_add_to_done_cluster_reactivates() -> None:
     plan = _plan_with_cluster(["a"])
     plan["clusters"]["c"]["execution_status"] = "done"
     add_to_cluster(plan, "c", ["b"])
@@ -550,7 +550,7 @@ def test_q9_add_to_done_cluster_reactivates() -> None:
     assert "b" in plan["queue_order"]
 
 
-def test_q9_merge_into_done_target_reactivates() -> None:
+def test_merge_into_done_target_reactivates() -> None:
     plan = _plan_with_cluster(["a"], name="target")
     plan["clusters"]["target"]["execution_status"] = "done"
     create_cluster(plan, "source")
@@ -561,7 +561,7 @@ def test_q9_merge_into_done_target_reactivates() -> None:
     assert plan["clusters"]["target"]["execution_status"] == "active"
 
 
-def test_q9_set_focus_normalizes_done_casing() -> None:
+def test_set_focus_normalizes_done_casing() -> None:
     from amussis.engine._plan.operations.lifecycle import set_focus
 
     plan = _plan_with_cluster(["a"])
@@ -570,7 +570,7 @@ def test_q9_set_focus_normalizes_done_casing() -> None:
         set_focus(plan, "c")
 
 
-def test_q9_set_focus_refuses_review_and_deferred() -> None:
+def test_set_focus_refuses_review_and_deferred() -> None:
     from amussis.engine._plan.operations.lifecycle import set_focus
 
     for status in ("review", "deferred"):
@@ -580,7 +580,7 @@ def test_q9_set_focus_refuses_review_and_deferred() -> None:
         assert plan["active_cluster"] == "c"
 
 
-def test_q9_clear_focus_when_all_members_skipped() -> None:
+def test_clear_focus_when_all_members_skipped() -> None:
     plan = _plan_with_cluster(["a", "b"])
     skip_items(plan, ["a", "b"], kind="temporary")
     plan["active_cluster"] = "c"
@@ -595,7 +595,7 @@ def test_q9_clear_focus_when_all_members_skipped() -> None:
 # --- Q10: review-import prune authority ------------------------------------
 
 
-def test_q10_import_prune_writes_superseded_and_respects_durable() -> None:
+def test_import_prune_writes_superseded_and_respects_durable() -> None:
     from amussis.engine._plan.schema import validate_plan
 
     plan = _plan_with_cluster(["review::a", "review::b"])
@@ -622,7 +622,7 @@ def test_q10_import_prune_writes_superseded_and_respects_durable() -> None:
 # --- Q11: user_modified propagation + membership sync ----------------------
 
 
-def test_q11_add_merge_promote_user_modified() -> None:
+def test_add_merge_promote_user_modified() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     create_cluster(plan, "manual")
@@ -641,7 +641,7 @@ def test_q11_add_merge_promote_user_modified() -> None:
     assert plan2["clusters"]["dst"].get("user_modified") is True
 
 
-def test_q11_user_modified_members_sync_prunes_and_promotes() -> None:
+def test_user_modified_members_sync_prunes_and_promotes() -> None:
     from amussis.engine._plan.auto_cluster_sync_issue import (
         _sync_user_modified_cluster_members,
     )
@@ -664,7 +664,7 @@ def test_q11_user_modified_members_sync_prunes_and_promotes() -> None:
     assert plan["clusters"]["auto/x"]["execution_status"] == "active"
 
 
-def test_q11_promoted_before_detector_loss_not_evicted() -> None:
+def test_promoted_before_detector_loss_not_evicted() -> None:
     from amussis.engine._plan.auto_cluster import _evictable_auto_cluster_issue_ids
 
     plan = empty_plan()
@@ -680,7 +680,7 @@ def test_q11_promoted_before_detector_loss_not_evicted() -> None:
 # --- Q12: phase cleanup prunes promoted + focus ----------------------------
 
 
-def test_q12_phase_cleanup_prunes_promoted_and_focus() -> None:
+def test_phase_cleanup_prunes_promoted_and_focus() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     plan["queue_order"] = ["workflow::x", "a"]
@@ -699,7 +699,7 @@ def test_q12_phase_cleanup_prunes_promoted_and_focus() -> None:
 # --- Q13: protection sanitation scope --------------------------------------
 
 
-def test_q13_protection_keeps_manual_membership_and_override_prose() -> None:
+def test_protection_keeps_manual_membership_and_override_prose() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     plan["epic_triage_meta"]["protected_review_issue_ids"] = ["review::p"]
@@ -730,7 +730,7 @@ def test_q13_protection_keeps_manual_membership_and_override_prose() -> None:
     assert state["work_items"]["review::p"]["status"] == "open"
 
 
-def test_q13_protection_strips_automation_owned_placement() -> None:
+def test_protection_strips_automation_owned_placement() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     plan["epic_triage_meta"]["protected_review_issue_ids"] = ["review::p"]
@@ -760,7 +760,7 @@ def test_q13_protection_strips_automation_owned_placement() -> None:
 # --- Q14: move_items duplicates + non-contiguous up/down -------------------
 
 
-def test_q14_noncontiguous_up_shifts_one_slot_only() -> None:
+def test_noncontiguous_up_shifts_one_slot_only() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["a", "b", "c", "d", "e"]
     move_items(plan, ["b", "d"], "up", offset=1)
@@ -768,7 +768,7 @@ def test_q14_noncontiguous_up_shifts_one_slot_only() -> None:
     assert plan["queue_order"] == ["b", "a", "d", "c", "e"]
 
 
-def test_q14_duplicate_queue_entry_collapsed_on_offset_move() -> None:
+def test_duplicate_queue_entry_collapsed_on_offset_move() -> None:
     # Offset path must dedupe too (not just block moves): restoring the
     # original order verbatim would re-insert one copy per occurrence.
     plan = empty_plan()
@@ -784,7 +784,7 @@ def test_q14_duplicate_queue_entry_collapsed_on_offset_move() -> None:
     assert plan["queue_order"] == ["b", "c", "a"]
 
 
-def test_q7_corrupt_freeze_survives_load_and_snapshot_degrades() -> None:
+def test_corrupt_freeze_survives_load_and_snapshot_degrades() -> None:
     # Q7 load path: disk corruption must reach the validated readers
     # (no silent repair to []), while display snapshots degrade.
     import json
@@ -821,7 +821,7 @@ def test_q7_corrupt_freeze_survives_load_and_snapshot_degrades() -> None:
     assert not result.injected
 
 
-def test_q7_corrupt_freeze_round_trips_through_disk(tmp_path) -> None:
+def test_corrupt_freeze_round_trips_through_disk(tmp_path) -> None:
     import json
 
     from amussis.engine._plan.persistence import load_plan as _load
@@ -847,7 +847,7 @@ def test_q7_corrupt_freeze_round_trips_through_disk(tmp_path) -> None:
         pass
 
 
-def test_q9_absent_member_blocks_focus_completion() -> None:
+def test_absent_member_blocks_focus_completion() -> None:
     # Focus retention follows incompletion: absent member = unresolved
     # (blocks completion, matching the shared sync rule); all-resolved
     # = complete. (Pre-existing sequential-resolve contract pins the
@@ -866,7 +866,7 @@ def test_q9_absent_member_blocks_focus_completion() -> None:
     assert _cluster_has_open_member(plan, state2, "c") is False  # type: ignore[arg-type]
 
 
-def test_q14_duplicate_queue_entry_collapsed_on_move() -> None:
+def test_duplicate_queue_entry_collapsed_on_move() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["a", "b", "a", "c"]
     move_items(plan, ["a"], "bottom")
@@ -874,7 +874,7 @@ def test_q14_duplicate_queue_entry_collapsed_on_move() -> None:
     assert plan["queue_order"] == ["b", "c", "a"]
 
 
-def test_q14_down_one_shifts_one_slot() -> None:
+def test_down_one_shifts_one_slot() -> None:
     plan = empty_plan()
     plan["queue_order"] = ["a", "b", "c", "d", "e"]
     move_items(plan, ["b", "d"], "down", offset=1)
@@ -885,7 +885,7 @@ def test_q14_down_one_shifts_one_slot() -> None:
 # --- Q15: epic audit record -------------------------------------------------
 
 
-def test_q15_epic_wontfix_member_superseded_with_origin() -> None:
+def test_epic_wontfix_member_superseded_with_origin() -> None:
     plan = empty_plan()
     ensure_plan_defaults(plan)
     plan["queue_order"] = ["epic-member"]
@@ -902,7 +902,7 @@ def test_q15_epic_wontfix_member_superseded_with_origin() -> None:
 # --- Q16: reactivation same scan as resurface -------------------------------
 
 
-def test_q16_resurfaced_member_reactivates_done_cluster_same_scan() -> None:
+def test_resurfaced_member_reactivates_done_cluster_same_scan() -> None:
     plan = _plan_with_cluster(["a"])
     plan["clusters"]["c"]["execution_status"] = "done"
     state = _state_with({"a": "deferred"})
@@ -917,7 +917,7 @@ def test_q16_resurfaced_member_reactivates_done_cluster_same_scan() -> None:
     assert state["work_items"]["a"]["status"] == "open"
 
 
-def test_q15_supersede_skips_durable_skip_records_unchanged() -> None:
+def test_supersede_skips_durable_skip_records_unchanged() -> None:
     plan = _plan_with_cluster(["a"])
     plan["skipped"]["a"] = {"issue_id": "a", "kind": "temporary"}
     state = _state_with({"a": "wontfix"})
@@ -929,14 +929,14 @@ def test_q15_supersede_skips_durable_skip_records_unchanged() -> None:
 # --- Q17: frozen-scope protected divergence ---------------------------------
 
 
-def test_q17_coverage_open_ids_excludes_protected() -> None:
+def test_coverage_open_ids_excludes_protected() -> None:
     plan, state = _frozen_scope_plan()
     plan["epic_triage_meta"]["active_triage_issue_ids"] = ["review::a"]
     plan["epic_triage_meta"]["protected_review_issue_ids"] = ["review::a"]
     assert coverage_open_ids(plan, state) == set()
 
 
-def test_q6_sync_unified_resolved_set_includes_false_positive() -> None:
+def test_sync_unified_resolved_set_includes_false_positive() -> None:
     plan = _plan_with_cluster(["a"])
     state = _state_with({"a": "false_positive"})
     completed, _ = sync_manual_cluster_statuses(plan, state)
