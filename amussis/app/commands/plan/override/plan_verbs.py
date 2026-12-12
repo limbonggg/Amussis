@@ -33,6 +33,8 @@ from amussis.engine.plan_ops import (
     annotate_issue,
     append_log_entry,
     clear_focus,
+    clusters_holding,
+    sync_manual_cluster_statuses,
     describe_issue,
     set_focus,
 )
@@ -200,6 +202,15 @@ def cmd_plan_reopen(args: argparse.Namespace) -> None:
                 count += 1
 
         append_log_entry(plan_map, "reopen", issue_ids=reopened, actor="user")
+        # Reopened members are open in state above; sync reactivates any
+        # done cluster that gains a genuinely open member, at the write.
+        # Scoped to clusters holding the reopened ids.
+        sync_manual_cluster_statuses(
+            plan_map,
+            state_map,
+            actor="user",
+            only_names=clusters_holding(plan_map, reopened),
+        )
         phase: str | None = None
         executable_reopened = [fid for fid in reopened if fid not in protected_ids]
         if executable_reopened and invalidate_postflight_scan(

@@ -175,13 +175,41 @@ def _dimension_carried_forward(data: dict) -> bool:
     return bool(data.get("carried_forward")) or data.get("status") == "carried_forward"
 
 
+def _fallback_score(data: dict, score_key: str) -> object:
+    """The persisted value a missing ``score_key`` falls back to.
+
+    The channels are nested — lenient >= strict >= verified-strict — so the
+    fallback must never read *up* the ladder: a dimension persisted without
+    ``verified_strict_score`` (a legacy payload, or one the carry path did
+    not backfill) read its lenient ``score`` as its verified score and the
+    verified aggregate exceeded the strict one it is supposed to sit under.
+    A missing verified value therefore resolves to the strict value, and a
+    missing strict value to the lenient one. When both neighbours are
+    missing the chain reaches the lenient value directly, but the strict
+    channel resolves to that same lenient value, so the two aggregates
+    still agree (equal, never inverted). ``score_key="score"`` has nothing
+    below it and keeps its own default.
+
+    Only *missing* keys fall back: a present-but-corrupt field resolves
+    through ``coerce_percent`` to the per-field absent default 0.0 in its
+    own channel, so a corrupt strict next to a readable verified (or a
+    corrupt lenient next to a readable strict) can still invert the
+    aggregate. That is the documented exception — recorded values are
+    never rewritten to manufacture an ordering — pinned in
+    ``TestVerifiedStrictInvariant``.
+    """
+    if score_key == "verified_strict_score":
+        return data.get("strict", data.get("score", 0.0))
+    return data.get("score", 0.0)
+
+
 def _categorize_dimension_row(
     name: str,
     data: dict,
     *,
     score_key: str,
 ) -> tuple[str, _DimensionRow]:
-    score = coerce_percent(data.get(score_key, data.get("score", 0.0)))
+    score = coerce_percent(data.get(score_key, _fallback_score(data, score_key)))
     score = 0.0 if score is None else score
     if "subjective_assessment" in coerce_mapping(data.get("detectors")):
         configured = max(0.0, _subjective_dimension_weight(name, data))

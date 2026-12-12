@@ -197,6 +197,76 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Documentation contract (skill v33): the SKILL Phase-2 triage examples now
+  pass the gates they document — every stage points at
+  `plan triage --stage-prompt <stage>` with its required block (observe
+  `- hash:` verdict entries, reflect `## Coverage Ledger` accounting every
+  open review issue exactly once, enrich `--detail`/`--issue-refs`/`--effort`
+  with existing paths, sense-check `## Decision Ledger`), instead of
+  one-line summaries that failed every gate; the enrich vagueness rule is
+  stated correctly (under 80 chars **and** no path). README and SKILL Phase 1
+  now require setting `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ chars, operator
+  environment) before the first scan/review. The review output contract
+  documents the fail-closed list-type rule for `evidence`/`related_files`
+  (non-empty lists, 100-entry / 4000-char caps), the importer-optional packet
+  extras (`dimension_judgment`, `context_updates`,
+  `issues_preventing_higher_score` above 85), and narrows `provenance`
+  "every field mandatory" (`packet_path` falls back to the legacy packet).
+  `reference/cli.md` corrects the `query.json` row (read-only commands such
+  as `status`/`next` rewrite it); `--operator-attested` × `--allow-partial`
+  is documented as a refusal in SKILL, `cli.md` and `trust.md`, alongside the
+  full six-key `config set` refusal list; the `script` zone is documented as
+  scored but finding-removing and attest-gated. Execute docs name
+  `plan reorder <cluster-or-item> top` as the remedy for a queue-order-guard
+  refusal when working a cluster out of order (`plan focus` scopes display
+  only and does not bypass the guard).
+- Score honesty: a missing verified-strict score no longer inverts the
+  score tuple. A dimension persisted without `verified_strict_score`
+  (a legacy payload, or one the carry-forward path did not backfill)
+  resolved its missing verified value to the lenient `score` instead of
+  the strict value, so the verified aggregate exceeded the strict score
+  it verifies (100.0 verified vs 40.0 strict in the reproducer). The
+  aggregate now falls back down the ladder — verified reads strict,
+  strict reads lenient — and the carry path backfills the missing keys
+  so the persisted row states the same value. A *present-but-corrupt*
+  field keeps its documented per-field 0.0 in its own channel only, so a
+  corrupt strict beside a readable verified (or a corrupt lenient beside
+  a readable strict) can still invert the aggregate; recorded values are
+  not rewritten to manufacture an ordering. Separately, a subjective
+  assessment whose `score` cannot be read as a 0-100 number (missing, a
+  string, `null`, out of domain) is now a placeholder (unmeasured, zero
+  weight) instead of a measured 0.0, so one corrupt review file no
+  longer costs up to the full 75-point subjective budget of the
+  headline; a readable `0` stays a measured zero.
+- Trust boundary `hermes_enabled`, `hermes_models` and
+  `transition_messages` are now operator-scoped. A scanned repository's
+  `.amussis/config.json` could previously enable the Hermes control API,
+  choose the models switched mid-run, and inject transition messages that
+  are printed as guidance and re-sent as user messages to the operator's
+  running agent. Project values for the three keys are now ignored
+  (operator value or schema default); `directives set/unset` writes them
+  in operator scope, and `config set` refuses all three with a pointer
+  (edit the operator config for the Hermes keys).
+- Blind-review leak the full score-carrying packet is no longer
+  written beside the blind packet in `review_packets/` (it has no on-disk
+  reader — prepare republishes the in-memory packet as `query.json` — so
+  it is not written at all), and the blind
+  transform strips score anchors recursively — nested
+  `score_snapshot`/`strict_target`/`strict_score` keys inside batches,
+  review context and dimension contexts no longer reach a reviewer.
+- Cluster completion now happens at the disposition write instead of
+  only at the next scan: permanently skipping (or false-positive
+  marking) the last open member of a manual cluster transitions it to
+  `done` immediately, and reopen/unskip/backlog symmetrically
+  reactivate a `done` cluster that gains a genuinely open member.
+  Previously such a cluster stayed `active` with zero open issues and
+  swept into triage enrichment as stale-active history, forcing bulk
+  re-enrichment of completed work. The scan-boundary reconcile, the
+  resolve living-plan, and the skip/unskip/reopen/backlog write doors
+  now share one completion rule (canonical resolved set plus
+  durable-skip inertness; missing members block completion), and the
+  frozen-scope enrichment gate independently excludes zero-open
+  clusters even if their status is stale.
 - Score honesty: degraded tree-sitter coverage is now recorded, and
   narrowed rescans can no longer inflate the headline. When the
   `amussis[treesitter]` extras are absent, the AST-smells,

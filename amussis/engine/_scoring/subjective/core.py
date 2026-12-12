@@ -43,14 +43,23 @@ def _compute_dimension_score(
 ) -> tuple[float, float, float]:
     """Compute (score, pass_rate, assessment_score) for a dimension.
 
-    Three inputs decide the result, and only the first is scored:
+    Four inputs decide the result, and only the first is scored:
 
-    * a live assessment: its own 0-100 score is the dimension score and
-      ``score / 100`` is its pass rate, which the caller multiplies by
-      ``SUBJECTIVE_CHECKS`` to state the shortfall in check units.
+    * a live assessment with a readable 0-100 score: its own score is the
+      dimension score and ``score / 100`` is its pass rate, which the caller
+      multiplies by ``SUBJECTIVE_CHECKS`` to state the shortfall in check
+      units.
     * an assessment marked ``placeholder`` or ``scan_reset_subjective``
       (``reset_pending``): 0.0 for both, *even when a score is present*. The
       verdict was withdrawn, so the recorded number is stale by definition.
+    * an assessment whose score cannot be read as a 0-100 number at all —
+      missing, a string, ``None``, a bool, NaN/inf, out of domain: no verdict
+      was recorded, so this is "unmeasured", not a measured zero. The entry
+      is flagged ``placeholder`` (see ``_is_unreadable_assessment``) and
+      ``state_integration`` zeroes its weight, exactly like the
+      no-assessment row below. Scoring it 0.0 instead charged one corrupt
+      file up to the full subjective fraction of the headline (75 points)
+      for a verdict nobody gave.
     * no assessment at all: 0.0 for both, and the entry is flagged
       ``placeholder`` so a reader can tell "unmeasured" from "measured zero".
 
@@ -70,7 +79,7 @@ def _compute_dimension_score(
             or assessment.get("placeholder") is True
         )
     )
-    if reset_pending:
+    if reset_pending or _is_unreadable_assessment(assessment, has_assessment):
         score = 0.0
         pass_rate = 0.0
     elif has_assessment:
@@ -80,6 +89,20 @@ def _compute_dimension_score(
         score = 0.0
         pass_rate = 0.0
     return score, pass_rate, assessment_score
+
+
+def _is_unreadable_assessment(assessment: dict | None, has_assessment: bool) -> bool:
+    """Whether an assessment exists but carries no readable 0-100 verdict.
+
+    ``coerce_percent`` is the one domain rule: inside 0-100 is a score,
+    anything else is not. A measured ``0`` is readable and stays a measured
+    zero; a missing key, a string, ``None``, a bool, NaN/inf or an
+    out-of-domain number is a corrupt payload, and a corrupt payload is an
+    unmeasured dimension — never evidence the reviewer scored it zero.
+    """
+    if not has_assessment or not isinstance(assessment, dict):
+        return False
+    return coerce_percent(assessment.get("score")) is None
 
 
 def _extract_components(assessment: dict) -> tuple[list[str], dict[str, float]]:
@@ -127,10 +150,23 @@ def _default_dimensions(allowed: set[str] | None) -> list[str]:
 
 
 def _placeholder_assessment(payload: object) -> bool:
+    """Whether a raw assessment payload carries no live verdict.
+
+    Three spellings withdraw a verdict: the explicit ``placeholder`` flag
+    and the two ``scan_reset_subjective`` provenance tokens. A fourth is a
+    payload whose ``score`` cannot be read as a 0-100 number at all
+    (``_is_unreadable_assessment``): no verdict was recorded, so the payload
+    is unmeasured exactly like a withdrawn one. Every reader of the raw
+    payload — the entry builder's ``placeholder`` flag, the nothing-measured
+    republish/drop gate in ``state_integration`` — must agree on this, or a
+    corrupt payload that the builder scores as a zero-weight placeholder
+    still republishes its prior measured row at full weight.
+    """
     return isinstance(payload, dict) and (
         payload.get("placeholder") is True
         or payload.get("source") == "scan_reset_subjective"
         or payload.get("reset_by") == "scan_reset_subjective"
+        or _is_unreadable_assessment(payload, has_assessment=True)
     )
 
 
@@ -217,6 +253,7 @@ def _subjective_dimension_entry(
         has_assessment,
     )
     reset_pending = _placeholder_assessment(assessment)
+    unreadable = _is_unreadable_assessment(assessment, has_assessment)
     components: list[str] = []
     component_scores: dict[str, float] = {}
     if isinstance(assessment, dict):
@@ -233,7 +270,7 @@ def _subjective_dimension_entry(
                 "failing": issue_count,
                 "weighted_failures": round(SUBJECTIVE_CHECKS * (1 - pass_rate), 4),
                 "assessment_score": display_score(assessment_score),
-                "placeholder": reset_pending or not has_assessment,
+                "placeholder": reset_pending or unreadable or not has_assessment,
                 "dimension_key": dim_name,
                 "configured_weight": round(
                     _dimension_weight(dim_name, lang_name=lang_name),

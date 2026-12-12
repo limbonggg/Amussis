@@ -208,7 +208,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 | `plan.json.bak`, `plan.lock` | `engine/_plan/persistence.py` | same rotation and locking |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |
 | `plugins/` | `app/commands/plugins.py` | repo-supplied plugins, trusted per file by sha256 |
-| `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), legacy `subagents/` and `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review artifacts; each `review --prepare` run owns its blind packet, and the path is published in `query.json` rather than guessed. The legacy `subagents/` and `external_review_sessions/` trees stay resolvable for existing checkouts but no command writes them any more |
+| `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), legacy `subagents/` and `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review artifacts; each `review --prepare` run owns its blind packet, and the path is published in `query.json` rather than guessed. Only the blind packet is written to disk — the full score-carrying packet has no on-disk reader (`review --prepare` republishes the in-memory packet as `query.json`) and is never written beside it. The legacy `subagents/` and `external_review_sessions/` trees stay resolvable for existing checkouts but no command writes them any more |
 | `progression.jsonl` | `engine/_state/progression.py` | append-only score history |
 | `project_policy.json`, `query.json` | `engine/_plan/policy/project.py`, `base/search/query_paths.py` | derived policy snapshot, saved search |
 
@@ -217,7 +217,8 @@ Operator configuration lives **outside** the project
 override `AMUSSIS_OPERATOR_CONFIG`) because `OPERATOR_SCOPE_KEYS` in
 `base/config/operator.py` decides what the tool *does* rather than what it
 reports: plugin trust, exclusions, score target, badge destination, issue
-suppression, zone overrides, bandit skips, and structural thresholds.
+suppression, zone overrides, bandit skips, structural thresholds, and
+agent-steering (Hermes enablement/models, transition directives).
 
 `config migrate --operator-scope` reports those keys when a repo ships them and
 refuses **all** of them (`MIGRATION_REFUSED_KEYS` is the same object, so any

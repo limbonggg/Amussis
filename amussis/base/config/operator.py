@@ -80,6 +80,15 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "bandit_skip_tests",
         "large_files_threshold",
         "props_threshold",
+        # NW-3: ``hermes_enabled`` / ``hermes_models`` drive loopback
+        # control-API commands (model switch, autoreply) and
+        # ``transition_messages`` is printed as a guidance block and
+        # re-injected as a user message to the running agent. A scanned
+        # repository steering those would inject instructions into the
+        # operator's agent, so all three are operator decisions.
+        "hermes_enabled",
+        "hermes_models",
+        "transition_messages",
     }
 )
 
@@ -133,6 +142,21 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
     "props_threshold": (
         '`amussis config set props_threshold <count> --attest '
         '"<anti-gaming attestation>"`'
+    ),
+    "hermes_enabled": (
+        "edit the operator config directly (a file outside the project, "
+        "e.g. ~/.config/amussis/config.json): set "
+        "\"hermes_enabled\": true there -- `amussis config set "
+        "hermes_enabled true` refuses because the switch steers the running agent"
+    ),
+    "hermes_models": (
+        "edit the operator config directly (a file outside the project, "
+        "e.g. ~/.config/amussis/config.json): set the phase -> "
+        "provider:model map there -- `amussis config set` cannot express a dict"
+    ),
+    "transition_messages": (
+        "`amussis directives set <phase> \"<message>\"` records the directive "
+        "in operator scope"
     ),
 }
 

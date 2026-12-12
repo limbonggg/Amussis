@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
+import pytest
+
 from amussis.engine._plan.policy.stale import (
     compute_new_issue_ids,
     current_stale_ids,
@@ -380,6 +382,38 @@ class TestCurrentUnscoredIds:
             },
         }
         assert current_unscored_ids(state) == {"subjective::naming_quality"}
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"score": "n/a"},
+            {"score": None},
+            {"score": True},
+            {"score": 150},
+            {"score": float("nan")},
+            {},
+        ],
+    )
+    def test_unreadable_score_is_unscored_not_measured(self, payload):
+        """A corrupt verdict carries no measurement, mirroring the scorer.
+
+        ``_placeholder_assessment`` in the scoring layer treats a payload
+        whose ``score`` cannot be read as a 0-100 number as a placeholder
+        (zero weight). This mirror must agree: counting it as scored here
+        would keep the dimension out of the review queue while the score
+        gives it no weight. A readable ``0`` stays measured.
+        """
+        state = {
+            "dimension_scores": {},
+            "subjective_assessments": {"naming_quality": payload},
+        }
+        assert current_unscored_ids(state) == {"subjective::naming_quality"}
+
+        measured_zero = {
+            "dimension_scores": {},
+            "subjective_assessments": {"naming_quality": {"score": 0}},
+        }
+        assert current_unscored_ids(measured_zero) == set()
 
     def test_truthy_non_true_placeholder_flag_is_not_a_placeholder(self):
         """Only a literal ``True`` marks a payload unmeasured.

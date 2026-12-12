@@ -1,9 +1,9 @@
 """Blind-review packet construction shared by app runners and intelligence.
 
-Pure transform only: deep-copy the packet, drop score-anchoring keys,
-redirect workflow steps that point at the score-carrying query artifact, and
-sanitize config hints. Lives beside the packet core so the coordinator
-hashes the exact bytes reviewers see without an app-layer import.
+Pure transform only: deep-copy the packet, drop score-anchoring keys at
+every depth, redirect workflow steps that point at the score-carrying query
+artifact, and sanitize config hints. Lives beside the packet core so the
+coordinator hashes the exact bytes reviewers see without an app-layer import.
 """
 
 from __future__ import annotations
@@ -11,15 +11,36 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+# Keys stripped at the packet root (provenance hashes, the narrative block
+# itself, and top-level score anchors). The recursive walk below applies the
+# same set at every depth, so a nested copy under a batch or context section
+# cannot resurrect an anchor the root strip removed.
 _BLIND_PACKET_DROP_KEYS = {
     "blind_packet_sha256",
     "blind_packet_hmac",
+    "blind_packet_path",
     "narrative",
     "next_command",
+    "prepared_packet_contract",
     "score_snapshot",
     "strict_target",
     "strict_target_progress",
     "subjective_at_target",
+    "subjective_defer_meta",
+}
+
+# Score-value keys whose *values* are anchors wherever they appear (prior
+# strict/overall scores, targets, progress). The bare key ``score`` is
+# deliberately absent: packet ``existing_issues[].score`` (detector severity)
+# and ``dimension_contexts`` insight ``score`` fields are review context, not
+# scorecard anchors, and import coverage never reads them as scores.
+_BLIND_SCORE_VALUE_KEYS = {
+    "strict_score",
+    "overall_score",
+    "verified_strict_score",
+    "strict_target_score",
+    "target_strict_score",
+    "target_score",
 }
 
 _BLIND_CONFIG_SCORE_HINT_KEYS = {
@@ -30,6 +51,13 @@ _BLIND_CONFIG_SCORE_HINT_KEYS = {
     "objective_score",
     "overall_score",
     "verified_strict_score",
+    # Operator-scope agent-steering keys (NW-3): the blind config projection
+    # must not carry them either. Defence in depth — ``redacted_review_config``
+    # already drops every operator key, but a packet built elsewhere could
+    # still embed one.
+    "hermes_enabled",
+    "hermes_models",
+    "transition_messages",
 }
 
 _BLIND_PACKET_REFERENCE = "this blind packet"
@@ -59,12 +87,36 @@ def blind_workflow(workflow: list[Any]) -> list[Any]:
     return redirected
 
 
+def _strip_score_anchors(node: Any) -> Any:
+    """Recursively remove score-anchor keys from *node* (dicts and lists).
+
+    NW-2(b): the old transform dropped only eight top-level keys, so nested
+    anchors inside ``investigation_batches[]``, ``review_context``,
+    ``dimension_contexts`` insights and ``prepared_packet_contract`` leaked
+    to the reviewer. The walk drops the anchor set plus the score-value set
+    at every depth. Strings are left untouched (a headline mentioning a
+    score inside a *kept* section is prose, not a structured anchor; the
+    narrative block — the prose carrier — is dropped wholesale).
+    """
+    if isinstance(node, dict):
+        return {
+            key: _strip_score_anchors(value)
+            for key, value in node.items()
+            if key not in _BLIND_PACKET_DROP_KEYS
+            and key not in _BLIND_SCORE_VALUE_KEYS
+            and str(key) not in _BLIND_PACKET_DROP_KEYS
+            and str(key) not in _BLIND_SCORE_VALUE_KEYS
+        }
+    if isinstance(node, list):
+        return [_strip_score_anchors(item) for item in node]
+    return node
+
 
 def _build_blind_packet(packet: dict[str, Any]) -> dict[str, Any]:
     """Return a blind-review packet with score anchoring metadata removed."""
-    blind = deepcopy(packet)
-    for key in _BLIND_PACKET_DROP_KEYS:
-        blind.pop(key, None)
+    blind = _strip_score_anchors(deepcopy(packet))
+    if not isinstance(blind, dict):  # pragma: no cover - packet is a dict
+        return {}
 
     workflow = blind.get("workflow")
     if isinstance(workflow, list):

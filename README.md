@@ -163,6 +163,7 @@ Install Amussis (Python 3.11+) and use it to improve this codebase.
 pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"
 printf '\n.amussis/\n' >> .gitignore
 git checkout -b amussis/code-health   # health work never lands directly on main
+export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo; set BEFORE the first scan/review
 AMUSSIS_AGENT=1 amussis scan --path .
 
 Goal: the highest honest strict score (`amussis status` shows it; the default

@@ -714,6 +714,10 @@ def test_gate_table_decides_every_operator_scope_key():
         "ignore",
         "ignore_metadata",
         "zone_overrides",
+        # NW-3: agent-steering keys are refused by ``config set``, not gated.
+        "hermes_enabled",
+        "hermes_models",
+        "transition_messages",
     }
 
 

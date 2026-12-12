@@ -188,6 +188,147 @@ class TestSubjectiveScoring:
         assert det["pass_rate"] == 0.0
         assert det["placeholder"] is True
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"score": "n/a"},
+            {"score": "eighty"},
+            {"score": None},
+            {"score": True},
+            {"score": False},
+            {"score": {}},
+            {"score": []},
+            {},
+            {"score": float("nan")},
+            {"score": float("inf")},
+            {"score": 150},
+            {"score": -10},
+        ],
+    )
+    def test_unreadable_assessment_score_is_a_placeholder_not_a_measured_zero(
+        self, payload
+    ):
+        """A corrupt verdict is unmeasured, never a measured zero.
+
+        A persisted assessment whose ``score`` cannot be read as a 0-100
+        number carries no verdict at all. Scoring it 0.0 charged one corrupt
+        file up to the full subjective fraction of the headline (75 points)
+        for a judgment nobody made, and the row was indistinguishable from
+        an honest measured zero. It now reads as a placeholder — the same
+        encoding as "no assessment" — so ``state_integration`` zeroes its
+        weight and the subjective pool renormalizes over real verdicts. A
+        readable ``0`` stays a measured zero (see ``test_assessment_zero_score``).
+        """
+        result = compute_dimension_scores(
+            {}, {}, subjective_assessments={"naming_quality": payload}
+        )
+        dim = result["Naming quality"]
+        assert dim["score"] == 0.0
+        det = dim["detectors"]["subjective_assessment"]
+        assert det["placeholder"] is True, payload
+        assert det["pass_rate"] == 0.0
+        assert det["assessment_score"] == 0.0
+
+    def test_corrupt_assessment_does_not_drag_the_headline_like_a_zero(self):
+        """One corrupt file must not cost the subjective fraction.
+
+        With perfect mechanical coverage, a measured-zero verdict costs the
+        full 75-point subjective budget (100 -> 25), while a corrupt
+        assessment — unmeasured — leaves the headline at the mechanical
+        score, exactly as having no assessment does.
+        """
+        from amussis.engine._scoring.state_integration import recompute_stats
+        from amussis.engine._state.schema import empty_state
+
+        def headline(assessments: dict | None) -> float:
+            state = empty_state()
+            state["potentials"] = {"python": {"unused": 100}}
+            if assessments is not None:
+                state["subjective_assessments"] = assessments
+            recompute_stats(state)
+            return state["overall_score"]
+
+        assert headline({"naming_quality": {"score": 0}}) == 25.0
+        assert headline({"naming_quality": {"score": "n/a"}}) == 100.0
+        assert headline({"naming_quality": {"score": "n/a"}}) == headline(None)
+        assert headline({"naming_quality": {"score": 80}}) == 85.0
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"score": "n/a"},
+            {"score": None},
+            {"score": 150},
+            {},
+        ],
+    )
+    def test_corrupt_assessment_retracts_the_prior_row_when_nothing_is_measured(
+        self, payload
+    ):
+        """The nothing-measured branch must not republish a corrupt verdict.
+
+        ``_publish_nothing_measured`` republishes prior subjective rows
+        whose raw assessment payload still holds a measurement
+        (``_measured_subjective_dimensions``) and drops the ones whose
+        payload is a placeholder (``_drop_unmeasured_subjective_dimensions``).
+        Both readers key on ``_placeholder_assessment`` over the raw
+        payload, so a corrupt ``{"score": "n/a"}`` — neither a measurement
+        nor an explicit placeholder flag — used to slip past both: the
+        drop kept the row and the republish carried its stale 80.0 at full
+        weight, even though the bundle path already scored the same payload
+        as a zero-weight placeholder. The corrupt payload now counts as a
+        placeholder everywhere, so the prior row is retracted and the
+        headline falls back to the never-measured 100. A readable ``0``
+        and a valid verdict still republish.
+        """
+        from amussis.engine._scoring.state_integration import recompute_stats
+        from amussis.engine._state.schema import empty_state
+
+        def prior_state(assessment: dict) -> dict:
+            state = empty_state()
+            state["dimension_scores"] = {
+                "Naming quality": {
+                    "score": 80.0,
+                    "strict": 80.0,
+                    "verified_strict_score": 80.0,
+                    "checks": SUBJECTIVE_CHECKS,
+                    "failing": 0,
+                    "tier": 4,
+                    "detectors": {
+                        "subjective_assessment": {
+                            "potential": SUBJECTIVE_CHECKS,
+                            "pass_rate": 0.8,
+                            "failing": 0,
+                            "weighted_failures": 2.0,
+                            "assessment_score": 80.0,
+                            "placeholder": False,
+                            "dimension_key": "naming_quality",
+                            "configured_weight": 2.0,
+                        }
+                    },
+                }
+            }
+            state["subjective_assessments"] = {"naming_quality": assessment}
+            state["potentials"] = {}
+            return state
+
+        corrupt = prior_state(payload)
+        recompute_stats(corrupt)
+        assert "Naming quality" not in corrupt["dimension_scores"]
+        assert corrupt["overall_score"] == 100.0
+        assert corrupt["verified_strict_score"] == 100.0
+
+        measured_zero = prior_state({"score": 0})
+        recompute_stats(measured_zero)
+        assert "Naming quality" in measured_zero["dimension_scores"]
+        assert measured_zero["overall_score"] == 80.0
+
+        valid = prior_state({"score": 80})
+        recompute_stats(valid)
+        assert "Naming quality" in valid["dimension_scores"]
+        assert valid["overall_score"] == 80.0
+        assert valid["dimension_scores"]["Naming quality"]["score"] == 80.0
+
     def test_assessment_score_outside_domain_reads_as_zero(self):
         """Scores outside 0-100 are *absent*, not clamped.
 

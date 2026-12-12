@@ -171,3 +171,55 @@ def test_reopened_review_in_completed_cluster_still_requires_enrichment():
     old["status"] = "open"
     plan["epic_triage_meta"]["active_triage_issue_ids"] = [old["id"]]
     assert [name for name, _ in unenriched_clusters(plan, state)] == ["past"]
+
+
+def test_stale_active_zero_open_cluster_never_enters_enrichment_scope():
+    """Pin (b): a stale-active completed cluster is excluded by content, not
+    by its stale ``execution_status`` (D-enrich: 'server-and-bin' stayed
+    active with open=0 and forced bulk re-enrichment)."""
+    plan, state, old = fixture()
+    plan["clusters"]["stale"] = {
+        "name": "stale",
+        "auto": False,
+        "issue_ids": [old["id"]],
+        "execution_status": "active",
+        "description": "Completed but never transitioned",
+        "action_steps": [],
+    }
+    assert scoped_manual_clusters_with_issues(plan, state) == []
+    assert unenriched_clusters(plan, state) == []
+
+
+def test_open_member_keeps_stale_active_cluster_in_enrichment_scope():
+    """The zero-open filter must not hide a cluster with genuinely open work."""
+    plan, state, old = fixture()
+    live = make_issue(
+        "review",
+        "src/live.py",
+        "defect",
+        tier=4,
+        confidence="high",
+        summary="Live defect",
+        detail={},
+    )
+    state["work_items"][live["id"]] = live
+    plan["clusters"]["stale"] = {
+        "name": "stale",
+        "auto": False,
+        "issue_ids": [old["id"], live["id"]],
+        "execution_status": "active",
+        "description": "Mixed history and live work",
+        "action_steps": [],
+    }
+    assert [name for name, _ in unenriched_clusters(plan, state)] == ["stale"]
+
+
+def test_zero_open_cluster_excluded_without_state_or_scope():
+    """No-scope calls (display/legacy paths) keep legacy reach; a frozen
+    scope filters zero-open clusters even when their status is stale."""
+    plan, state, old = fixture(None)
+    plan["clusters"]["past"]["execution_status"] = "active"
+    assert [name for name, _ in unenriched_clusters(plan)] == ["past"]
+    assert unenriched_clusters(plan, state) == [("past", ["action_steps"])]
+    plan["epic_triage_meta"]["active_triage_issue_ids"] = []
+    assert unenriched_clusters(plan, state) == []

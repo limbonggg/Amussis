@@ -13,11 +13,13 @@ from amussis.engine._plan.annotations import (
 )
 from amussis.engine._plan.operations.cluster import (
     add_to_cluster,
+    clusters_holding,
     create_cluster,
     delete_cluster,
     merge_clusters,
     move_cluster,
     remove_from_cluster,
+    sync_manual_cluster_statuses,
 )
 from amussis.engine._plan.operations.lifecycle import (
     clear_focus,
@@ -290,6 +292,7 @@ __all__ = [
     "clear_focus",
     "clear_score_communicated_sentinel",
     "compute_new_issue_ids",
+    "clusters_holding",
     "create_cluster",
     "current_lifecycle_phase",
     "delete_cluster",
@@ -326,6 +329,7 @@ __all__ = [
     "skip_kind_state_status",
     "step_summary",
     "sync_import_scores_needed",
+    "sync_manual_cluster_statuses",
     "sync_plan_after_review_import",
     "unskip_items",
     "WORKFLOW_GATE_IDS",

@@ -343,7 +343,14 @@ def test_non_numeric_prior_score_reads_the_same_on_every_surface():
     ] == 2.0
 
 def test_valid_numeric_prior_score_is_carried_unchanged():
-    """Normalizing must not move a readable score."""
+    """Normalizing must not move a readable score.
+
+    A legacy payload without ``verified_strict_score`` now has the key
+    backfilled from ``strict`` on the carry, so the persisted row states
+    the same value the aggregate resolves it to — previously the key stayed
+    absent and readers fell back to the lenient ``score``, inverting
+    verified > strict whenever strict < score.
+    """
     for raw, expected in ((40, 40.0), (40.5, 40.5), (0.0, 0.0), (100, 100.0)):
         state = empty_state()
         state["potentials"] = {"python": {"unused": 400}}
@@ -361,7 +368,7 @@ def test_valid_numeric_prior_score_is_carried_unchanged():
         carried = state["dimension_scores"]["File health"]
         assert carried["score"] == expected
         assert carried["strict"] == expected
-        assert "verified_strict_score" not in carried
+        assert carried["verified_strict_score"] == expected
         assert (
             compute_health_score(
                 {"File health": carried}, score_key="verified_strict_score"
@@ -712,6 +719,57 @@ def test_corrupt_strict_score_does_not_borrow_the_lenient_score():
     _update_objective_health(state, _open_unused_issue())
     carried = state["dimension_scores"]["File health"]
     assert (carried["strict"], carried["verified_strict_score"]) == (20.0, 10.0)
+
+def test_missing_verified_strict_score_never_borrows_the_lenient_score():
+    """A legacy payload without ``verified_strict_score`` must not invert.
+
+    Carried dimensions keep lenient >= strict >= verified-strict by
+    construction, but a legacy payload persisted before the verified channel
+    existed carries only ``score``/``strict``. Reading the missing verified
+    key as the lenient ``score`` made the verified aggregate exceed the
+    strict one (100.0 vs 40.0 in the reproducer) — the one ordering the
+    whole score tuple exists to state. The missing verified value resolves
+    to the strict value instead, both in the carry backfill and in the
+    aggregate's own fallback for payloads that were never carried.
+    """
+    state = empty_state()
+    state["potentials"] = {"python": {"unused": 400}}
+    state["dimension_scores"] = {
+        "File health": {
+            "score": 100.0,
+            "strict": 40.0,
+            "checks": 400,
+            "failing": 0,
+            "tier": 1,
+            "detectors": {"structural": {"potential": 400}},
+        }
+    }
+
+    _update_objective_health(state, _open_unused_issue())
+
+    carried = state["dimension_scores"]["File health"]
+    assert carried["verified_strict_score"] == 40.0
+    assert state["verified_strict_score"] == compute_health_score(
+        state["dimension_scores"], score_key="verified_strict_score"
+    )
+    assert state["verified_strict_score"] <= state["strict_score"]
+    assert state["strict_score"] <= state["overall_score"]
+
+    # The aggregate fallback alone (no carry ran) reads the same value:
+    # verified resolves one step down to strict, never two steps to lenient.
+    legacy = {
+        "File health": {
+            "score": 100.0,
+            "strict": 40.0,
+            "checks": 400,
+            "detectors": {"structural": {"potential": 400}},
+        }
+    }
+    assert compute_health_score(legacy, score_key="verified_strict_score") == 40.0
+    assert compute_health_score(legacy, score_key="verified_strict_score") <= (
+        compute_health_score(legacy, score_key="strict")
+    )
+
 
 def test_the_mark_survives_a_state_round_trip(tmp_path):
     """The disclosure must outlive the process, or a restart hides it again.

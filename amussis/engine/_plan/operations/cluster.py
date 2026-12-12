@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
-from amussis.base.coercions import coerce_sequence
+from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.base.enums import Status, resolved_statuses
+from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.cluster_semantics import (
     ACTION_TYPE_MANUAL_FIX,
     EXECUTION_POLICY_PLANNED_ONLY,
     EXECUTION_STATUS_ACTIVE,
+    EXECUTION_STATUS_DONE,
+    cluster_is_active,
+    infer_cluster_execution_status,
 )
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
+from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.operations.queue import move_items
-from amussis.engine._plan.schema import Cluster, PlanModel, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    EPIC_PREFIX,
+    Cluster,
+    PlanModel,
+    ensure_plan_defaults,
+)
+from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import guarded_protected_ids
+from amussis.state_io import StateModel, work_items_of
 from amussis.engine._state.schema import utc_now
 
 
@@ -262,11 +275,148 @@ def move_cluster(
     return move_items(plan, member_ids, position, target, offset)
 
 
+def clusters_holding(plan: PlanModel, issue_ids: list[str]) -> set[str]:
+    """Return names of clusters whose membership includes any of ``issue_ids``.
+
+    Tolerates partial plan dicts (direct-helper tests): a missing
+    ``clusters`` mapping simply holds nothing.
+    """
+    targets = set(issue_ids)
+    return {
+        name
+        for name, cluster in coerce_mapping(plan.get("clusters")).items()
+        if targets & set(cluster_issue_ids(coerce_mapping(cluster)))
+    }
+
+
+_DURABLE_SKIP_STATUSES = frozenset({Status.FALSE_POSITIVE, Status.WONTFIX})
+
+
+def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
+    entry = coerce_mapping(plan["skipped"]).get(issue_id, {})
+    return skip_kind_state_status(str(entry.get("kind", ""))) in _DURABLE_SKIP_STATUSES
+
+
+def sync_manual_cluster_statuses(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    actor: str = "system",
+    include_epic: bool = False,
+    only_names: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Sync manual-cluster execution status with member state statuses.
+
+    The one canonical completion rule, shared by the scan-boundary
+    reconcile and every disposition write door (resolve, skip, unskip,
+    reopen, backlog):
+
+    - An *active* manual cluster whose members are all resolved
+      (``resolved_statuses()``: fixed / auto_resolved / wontfix /
+      false_positive) or durably skipped (permanent / false_positive
+      skip kinds, which are inert even when state disagrees) transitions
+      to ``done``, logs ``cluster_done``, and clears the active-cluster
+      focus when it pointed at the cluster.
+    - A *done* manual cluster with a genuinely open, non-durably-skipped
+      member transitions back to ``active`` and logs
+      ``cluster_reactivated`` — the symmetric half of the same rule, so
+      reopen/unskip restore focus at the write, not at the next scan.
+    - A member absent from state blocks completion and never reactivates
+      (absence is not resolution evidence; the scan reconcile owns
+      supersession of disappeared ids).
+
+    Auto clusters own their execution status through auto-cluster sync
+    and are left untouched on both halves. Epic clusters are excluded by
+    default (membership and status are owned by epic reconciliation);
+    the resolve living-plan passes ``include_epic=True`` to preserve its
+    long-pinned epic completion on the completion half only — epic
+    reactivation stays with epic reconciliation everywhere. Pure plan
+    mutation: callers own the locks and the save
+    (``mutate_state_and_plan`` / the plan lock) — never call a write
+    door from inside a transaction that runs this.
+
+    ``only_names`` scopes the sweep to the named clusters (the resolve
+    living-plan passes the clusters affected by the current resolve, so
+    an unrelated historical cluster sharing a member is never completed
+    as a side effect). Default ``None`` sweeps every cluster.
+
+    Returns ``(completed_names, reactivated_names)`` in plan order.
+    """
+    ensure_plan_defaults(plan)
+    clusters = coerce_mapping(plan["clusters"])
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    resolved = resolved_statuses()
+    completed: list[str] = []
+    reactivated: list[str] = []
+    for name, cluster in clusters.items():
+        if only_names is not None and name not in only_names:
+            continue
+        is_epic = name.startswith(EPIC_PREFIX)
+        if cluster.get("auto") or (is_epic and not include_epic):
+            continue
+        issue_ids = coerce_sequence(cluster.get("issue_ids"))
+        if not issue_ids:
+            continue
+        issue_list = [fid for fid in issue_ids if isinstance(fid, str)]
+        if len(issue_list) != len(issue_ids):
+            # Malformed membership (non-string ids): never complete or
+            # reactivate on partial evidence — all([]) would be vacuous.
+            continue
+        if cluster_is_active(cluster):
+            all_resolved = all(
+                fid in issues
+                and (
+                    coerce_mapping(issues.get(fid)).get("status") in resolved
+                    or _has_durable_skip(plan, fid)
+                )
+                for fid in issue_list
+            )
+            if not all_resolved:
+                continue
+            cluster["execution_status"] = EXECUTION_STATUS_DONE
+            completed.append(name)
+            append_log_entry(
+                plan,
+                "cluster_done",
+                issue_ids=issue_ids,
+                cluster_name=name,
+                actor=actor,
+                detail={"reason": "all items resolved in state"},
+            )
+            if plan.get("active_cluster") == name:
+                plan["active_cluster"] = None
+        elif (
+            not is_epic
+            and infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE
+        ):
+            actionable = [
+                fid
+                for fid in issue_list
+                if coerce_mapping(issues.get(fid)).get("status") == Status.OPEN
+                and not _has_durable_skip(plan, fid)
+            ]
+            if not actionable:
+                continue
+            cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
+            reactivated.append(name)
+            append_log_entry(
+                plan,
+                "cluster_reactivated",
+                issue_ids=actionable,
+                cluster_name=name,
+                actor=actor,
+                detail={"reason": "cluster members actionable again"},
+            )
+    return completed, reactivated
+
+
 __all__ = [
     "add_to_cluster",
+    "clusters_holding",
     "create_cluster",
     "delete_cluster",
     "merge_clusters",
     "move_cluster",
     "remove_from_cluster",
+    "sync_manual_cluster_statuses",
 ]

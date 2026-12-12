@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 32 -->
+<!-- amussis-skill-version: 33 -->
 
 # Amussis
 
@@ -34,6 +34,14 @@ amussis --lang python scan --path ./backend
 Each `--path` target should be a single coherent project. Scanning a parent that contains multiple programs mixes state and path context, producing unreliable results.
 
 ### Phase 1: Scan and review — understand the codebase
+
+**Prerequisite — set the review anchor key first.** Before the first scan or review, export `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) in your own operator environment, outside the scanned repository:
+
+```bash
+export AMUSSIS_REVIEW_ANCHOR_KEY="<your-secret-32-plus-chars>"   # operator env only, never the repo
+```
+
+Without it, `review --prepare` prints an unauthenticated packet and its assessment scores can never be verified as trusted (--attested-external) scores. Recovery then is either provisional (`--manual-override`, expires on the next scan) or durable but operator-gated (`--operator-attested --attest "<reason>"` — see Import paths below). Set the key before the first prepare and keep the same value at import time.
 
 ```bash
 amussis scan --path .       # analyse the codebase
@@ -62,21 +70,31 @@ amussis plan triage --show-requirements             # per-stage validation gates
 
 # Record the stages in order. Strategize takes a JSON briefing and auto-confirms
 # on record; the five later stages each need --confirm with an 80+ char attestation.
-amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
-amussis plan triage --stage observe --report "themes and root causes..."
+# Every stage report is longer than the one-liners it replaces: run
+# `amussis plan triage --stage-prompt <stage>` first and follow its template.
+amussis plan triage --stage-prompt strategize   # JSON briefing contract (executive_summary 100+ chars; each *_guidance 50+ chars; focus_dimensions 1+ entries)
+amussis plan triage --stage strategize --report '{"score_trend":"stable","debt_trend":"stable","executive_summary":"<100+ chars of big-picture analysis>","observe_guidance":"<50+ chars>","reflect_guidance":"<50+ chars>","organize_guidance":"<50+ chars>","sense_check_guidance":"<50+ chars>","focus_dimensions":[{"name":"<dimension>"}]}'
+amussis plan triage --stage-prompt observe      # REQUIRED block per issue: - hash: <full issue ID> / verdict: / verdict_reasoning: / files_read: / recommendation:
+amussis plan triage --stage observe --report-file observe.txt   # 100+ chars (50+ when 3 or fewer issues); cite 10% of issue IDs or 5, whichever is smaller, in that block
 amussis plan triage --confirm observe --attestation "<80+ chars naming a dimension>"
-amussis plan triage --stage reflect --report "comparison against completed work..."   # 100+ chars, needs a `## Coverage Ledger`
+amussis plan triage --stage-prompt reflect      # REQUIRED `## Coverage Ledger` — every open review issue exactly once: - <issue-id> -> cluster "<name>" or -> skip "<reason>"
+amussis plan triage --stage reflect --report-file reflect.txt
 amussis plan triage --confirm reflect --attestation "<80+ chars naming a dimension or cluster>"
-amussis plan triage --stage organize --report "summary of priorities..."              # after clustering (commands below)
+amussis plan triage --stage-prompt organize     # blueprint contract: what to create, skip, promote and depend on
+amussis plan triage --stage organize --report-file organize.txt   # after clustering (commands below): 100+ chars (50+ when 3 or fewer issues), naming the clusters created
 amussis plan triage --confirm organize --attestation "<80+ chars naming a cluster>"
-amussis plan triage --stage enrich --report "summary of enrichment work done..."      # every cluster step needs --detail (80+ chars incl. a file path), --issue-refs, --effort, set via `plan cluster update --add-step/--update-step`
+amussis plan triage --stage-prompt enrich       # every step needs --detail, --issue-refs and --effort via `plan cluster update --add-step/--update-step`
+amussis plan triage --stage enrich --report-file enrich.txt      # after enriching every step; a mutating cluster update since organize is required
 amussis plan triage --confirm enrich --attestation "<80+ chars naming a cluster>"
-amussis plan triage --stage sense-check --report "summary of sense-check findings..." # 100+ chars, needs a `## Decision Ledger`
+amussis plan triage --stage-prompt sense-check  # REQUIRED `## Decision Ledger` — one `- <target> -> keep|tighten|skip` line per live queue target, plus real file paths
+amussis plan triage --stage sense-check --report-file sense-check.txt   # 100+ chars; enrich must already be confirmed
 amussis plan triage --confirm sense-check --attestation "<80+ chars naming a cluster, or describing the verification>"
-amussis plan triage --complete --strategy "execution plan..."   # strategy 200+ chars, or the literal `same`
+amussis plan triage --complete --strategy "same"   # or a strategy summary of 200+ chars describing order, clusters and verification
 ```
 
-Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimension; sense-check must name a cluster or describe the verification); the completion strategy **200+ chars** or the literal `same`. `--complete --attestation "<80+ chars naming a cluster>"` can auto-confirm organize/enrich/sense-check if you skipped their `--confirm` steps. `--stage-prompt <stage>` prints the full prompt for a stage.
+Gate minimums, as numbers: attestations **80+ chars** (observe must name a dimension; reflect must name a dimension or cluster; organize/enrich must name a cluster; sense-check must name a cluster or describe the verification); the completion strategy **200+ chars** or the literal `same`. `--complete --attestation "<80+ chars naming a cluster>"` can auto-confirm organize/enrich/sense-check if you skipped their `--confirm` steps. `--stage-prompt <stage>` prints the full prompt for a stage — copy its template exactly; a one-line summary fails every stage gate.
+
+Stage-report minimums differ by stage: observe/reflect/organize need **100+ chars** (50+ when 3 or fewer issues are in scope; sense-check always needs 100+). Observe entries that lack a recognized verdict (`genuine`/`false-positive`/`exaggerated`/`over-engineering`/`not-worth-it`), non-empty `verdict_reasoning`, non-empty `files_read`, or non-empty `recommendation` are refused at record time. Enrich detail is refused when it is **under 80 chars AND names no file path** (`src/...` or `supabase/...`); a short detail with a path passes that vagueness check, but every path in a detail must exist on disk, every step needs `--issue-refs` and `--effort`, and no step may reference a skipped/wontfixed issue. `--report-file FILE` reads a long report from a file (`--report` takes precedence).
 
 Triage is a manual staged workflow: `--stage-prompt <stage>` prints the full prompt for the next stage, and the stage commands above record and confirm what you produced. There is no automated stage runner.
 
@@ -129,15 +147,25 @@ item blocked it. Read the printed gate, clear it, then run the resolve again.
 Exit **2** means the invocation itself was wrong (short note, unknown pattern);
 exit **0** is the only code that means the item was resolved.
 
+**Working a cluster out of queue order:** if the item `next` surfaces is not the
+cluster you are working, the resolve guard refuses with exit 3
+("Queue order violation"). The proven remedy is
+`amussis plan reorder <cluster-or-item> top` — it moves that cluster's members
+(or the named item) to the front of the persisted queue order, after which the
+same resolve passes. `amussis plan focus <cluster>` only scopes `next`/`plan queue`
+display to that cluster (clear with `amussis plan focus --clear`); it does not
+bypass the queue-order guard — the guard still checks the global front of the
+queue when a focus is set, so focusing alone will not unblock a resolve.
+
 **When the queue is clear, go back to Phase 1.** New issues will surface, cascades will have resolved, priorities will have shifted. This is the cycle.
 
 ## 3. Reference
 
 ### Key concepts
 
-- **Tiers**: T1 auto-fix → T2 quick manual → T3 judgment call → T4 major refactor.
+- **Tiers**: T1 auto-fix → T2 quick manual → T3 judgment call → T4 major refactor. A dimension's tier in `status`/`plan` is the **maximum** detector tier among its findings, not a per-issue tier — a T3 dimension can still hold T1 findings.
 - **Auto-clusters**: related findings are auto-grouped in `next`. Drill in with `next --cluster <name>`.
-- **Zones**: production/script (scored), test/config/generated/vendor (not scored). Fix with `zone set` (scoped to the current project); legacy global entries need `zone adopt` or `zone clear --global`.
+- **Zones**: production/script (scored), test/config/generated/vendor (not scored). Fix with `zone set` (scoped to the current project); legacy global entries need `zone adopt` or `zone clear --global`. `script` is scored but **finding-removing**: it skips coupling/single_use/orphaned/facade detectors, so `zone set <f> script` requires `--attest` like the excluded zones — zoning a file `script` without an attestation is refused, because findings silently leaving a score is exactly what the attestation gate exists to prevent.
 - **Wontfix cost**: widens the lenient↔strict gap. Challenge past decisions when the gap grows.
 
 ### Scoring
@@ -217,12 +245,16 @@ Return machine-readable JSON for review imports:
 }
 ```
 
-`provenance` is required for trusted score imports (`--attested-external`; runner must be `claude`). Every field is mandatory: without `packet_path` the importer cannot locate the retained blind packet, without a verifiable `packet_hmac` the packet is unauthenticated, and the same `AMUSSIS_REVIEW_ANCHOR_KEY` must be set at import time. Prepare prints the exact block with real values inline — copy it verbatim. Omit `provenance` only for an issues-only `--import` (findings land without subjective scores).
+`provenance` is required for trusted score imports (`--attested-external`; runner must be `claude`). For attested trust the hard requirements are a valid `packet_sha256`, a verifiable `packet_hmac`, and the same `AMUSSIS_REVIEW_ANCHOR_KEY` set at import time — without a verifiable `packet_hmac` the packet is unauthenticated and trust fails closed. `packet_path` is the one optional field: when absent the importer falls back to the legacy retained blind packet, so copy the block prepare prints verbatim (including `packet_path`) whenever it is printed, but an omitted `packet_path` alone does not reject an otherwise valid attested import. Omit `provenance` only for an issues-only `--import` (findings land without subjective scores).
 
 
 `findings` MUST match `query.system_prompt` exactly (including `related_files`, `evidence`, and `suggestion`). Use `"findings": []` when no defects found. Import is fail-closed: invalid findings abort unless `--allow-partial` is passed. Assessment scores are applied only by the trusted import modes.
 
-`reviewed_packet`, `dimension_coverage` and `runner_usage` are optional top-level keys. Since batch bytes changed, a packet prepared before this addition must be re-prepared; its blind packet does not carry the evidence lists.
+**List-type rule (fail-closed):** `evidence` and `related_files` must each be a non-empty JSON **list** of strings — a bare string (`"evidence": "saw X"`) is rejected, it is not coerced. Caps: at most 100 entries in each list, and each `evidence` entry at most 4000 characters (summaries cap at 2000, suggestions at 4000, identifiers at 256). Write `evidence` as `["specific code observation, file:line"]`, never as a prose string.
+
+**Packet extras the packet prompt asks for:** the packet's system prompt additionally asks for `dimension_judgment` (per assessed dimension: `dimension_character` + `score_rationale`, both required by the prompt for every assessed dimension, plus optional `strengths`), `context_updates` (per dimension, the Phase-1 characteristics: `{header, description, positive?, settled?}`), and — for any assessment score above 85 — a non-empty `issues_preventing_higher_score` note in `dimension_notes`. All three are **optional at import**: the importer coerces each to `{}` when absent, so omitting them never rejects the import — it only means the stored assessment carries no judgment prose and no codebase-context notes. Emit them whenever the packet prompt asks for them; do not treat their absence as an error and do not invent diagnoses to fill them.
+
+`reviewed_packet`, `dimension_coverage`, `runner_usage`, `dimension_judgment` and `context_updates` are optional top-level keys. Since batch bytes changed, a packet prepared before this addition must be re-prepared; its blind packet does not carry the evidence lists.
 
 - `reviewed_packet.packet_sha256`: the SHA-256 printed by `review --prepare` for the exact blind packet the reviewer read. It is a binding, not proof of reading: the importer treats it as a content address over the immutable blind packets prepare retains under `.amussis/review_packets/` and joins expected evidence from the one packet whose bytes hash to exactly that value — never from `query.json`, which `status`, `next`, and other commands rewrite, so an everyday command between prepare and import cannot break the join. A packet a later prepare has superseded still joins its own evidence list: the measurement describes the exact packet the reviewer read rather than silently switching to a newer one. If the value is absent, coverage expectation is unknown without fuss; if it is malformed, conflicts with provenance (two disagreeing valid-format values never cancel into a pass), or names no retained packet, coverage is honestly recorded with unknown expected evidence (`null` count and an empty list) and a stderr warning says why — `--validate-import` refuses such a payload (exit 2) instead of reporting a pass, and `--import` never overwrites a previously measured expectation with an unknown join. Trusted provenance's `provenance.packet_sha256` is reused the same way when present. The binding is to those exact bytes, not to a prepare the operator ran: `.amussis/review_packets/` sits inside the scanned tree — and can even arrive committed inside a clone — so anyone who can write that directory can plant bytes whose hash they control. Without the HMAC below, the join is self-report, not packet authenticity.
 - `provenance.packet_hmac` (also accepted as `reviewed_packet.packet_hmac`): when `AMUSSIS_REVIEW_ANCHOR_KEY` (at least 32 characters, set in the operator's own environment outside the scanned repository) was set at prepare time, prepare prints an HMAC alongside the SHA-256. Copying it here is what turns the binding into packet authenticity: the importer recomputes the HMAC over the exact retained packet bytes with the operator key (it never reads the `.hmac` sidecar or any mutable artifact) and joins only when the digest verifies — planted bytes whose hash the writer controlled cannot produce that digest without the key. A mismatching HMAC, or any supplied HMAC while the key is unset at import time, degrades to the same honest unknown with a warning. Supplying no HMAC at all leaves the unkeyed content-address join working as usual — setting the key does not make it mandatory. The HMAC binds evidence only — it is never proof of reading and carries no score authority.
@@ -233,9 +265,9 @@ Return machine-readable JSON for review imports:
 #### Import paths
 
 - Issues only (default): `amussis review --import issues.json` — findings enter state; no subjective scores move.
-- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the next scan.
+- Provisional scores: `amussis review --import issues.json --manual-override --attest "<reason>"` — provisional until the next scan. Code requires only a non-empty attest string here (no phrase check, unlike the attested modes below), so write a real reason anyway: any string passes, including junk, and junk is what lands in the audit.
 - Attested external (legacy): `amussis review --import issues.json --attested-external --attest "I validated this review was completed without awareness of overall score and is unbiased."` — requires valid blind-packet provenance.
-- Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`/`--attested-external`. Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
+- Operator-attested recovery: `amussis review --import issues.json --operator-attested --attest "I validated this review was completed without awareness of overall score and is unbiased."` — durable scores on the operator's vouching alone, for a blind review prepared without `AMUSSIS_REVIEW_ANCHOR_KEY` whose provenance cannot verify; audit-distinct from HMAC-verified imports, never provisional, and conflicts with `--manual-override`, `--attested-external` **and `--allow-partial`** (operator-attested score imports require fully valid payloads — a partial import is a usage error). Prefer the anchored `--attested-external` path whenever the packet was prepared with the key.
 
 #### Reviewer agent prompt
 
@@ -350,10 +382,10 @@ If the fix is unclear or the change needs discussion, open an issue at `https://
 
 ## Prerequisite
 
-Amussis installs from source; there is no package index release. Requires Python 3.11+. Until the repository is publicly readable, Git access may need permission; after launch, no authentication is needed.
+Amussis installs from source; there is no package index release. Requires Python 3.11+. The repository is public, so no Git authentication is needed.
 
-`command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run: uvx --from git+https://github.com/limbonggg/Amussis.git amussis"`
+`command -v amussis >/dev/null 2>&1 && echo "amussis: installed" || echo "NOT INSTALLED — run: uvx --from \"amussis[full] @ git+https://github.com/limbonggg/Amussis.git\" amussis"`
 
-If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"` — then run `amussis` directly (the same Git access is required).
+The `[full]` extra matters: without it the binary lacks the optional tree-sitter/Pillow/bandit detectors and runs degraded. If `uvx` is not available: `pip install "amussis[full] @ git+https://github.com/limbonggg/Amussis.git"` — then run `amussis` directly.
 
 <!-- amussis-end -->
