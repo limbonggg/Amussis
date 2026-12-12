@@ -33,41 +33,6 @@ def open_review_ids(state: StateModel | Mapping[str, Any]) -> set[str]:
     }
 
 
-def open_review_dimension_ids(
-    state: StateModel,
-    *,
-    subjective_prefix: str = "subjective::",
-) -> set[str]:
-    """Return ``subjective::<slug>`` IDs whose dimension has an open review finding.
-
-    A dimension covered by open review findings is not a separate review unit:
-    the findings are the actionable work, and the queue snapshot suppresses
-    dimension items whose ``open_review_issues`` count is nonzero for the same
-    reason. Keeping the synthetic placeholder queued would make the plan track
-    work no execution surface can serve, so subjective sync excludes these IDs
-    from its keep/inject sets until the findings are resolved.
-    """
-    from amussis.engine.contracts.issues import is_review_work_item
-
-    covered: set[str] = set()
-    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-    for issue in issues.values():
-        if not isinstance(issue, dict) or issue.get("status") != Status.OPEN:
-            continue
-        if not is_review_work_item(issue):
-            continue
-        dimension = coerce_mapping(issue.get("detail")).get("dimension")
-        if not isinstance(dimension, str) or not dimension.strip():
-            continue
-        covered.add(
-            _subjective_entry_id(
-                dimension.strip().lower(),
-                subjective_prefix=subjective_prefix,
-            )
-        )
-    return covered
-
-
 def triage_open_review_ids(
     plan: PlanModel, state: StateModel | Mapping[str, Any]
 ) -> set[str]:
@@ -347,7 +312,6 @@ __all__ = [
     "current_unscored_ids",
     "id_kept_from_other_language",
     "issue_exists_in_state",
-    "open_review_dimension_ids",
     "open_review_ids",
     "review_issue_snapshot_hash",
     "triage_open_review_ids",

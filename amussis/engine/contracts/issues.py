@@ -264,10 +264,6 @@ def is_review_defect_work_item(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) == REVIEW_DEFECT
 
 
-def is_concern_finding(issue: Mapping[str, Any]) -> bool:
-    return normalized_work_item_kind(issue) == REVIEW_CONCERN
-
-
 def is_imported_confirmed_concern(issue: Mapping[str, Any]) -> bool:
     """True for a concern retained from a review import with a confirmed verdict.
 
@@ -288,16 +284,8 @@ def is_review_work_item(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) in {REVIEW_DEFECT, REVIEW_CONCERN}
 
 
-def is_triage_finding(issue: Mapping[str, Any]) -> bool:
-    return is_defect_work_item(issue)
-
-
 def is_assessment_request(issue: Mapping[str, Any]) -> bool:
     return normalized_work_item_kind(issue) == ASSESSMENT_REQUEST
-
-
-def is_non_objective_issue(issue: Mapping[str, Any]) -> bool:
-    return not is_objective_work_item(issue)
 
 
 def counts_toward_objective_backlog(issue: Mapping[str, Any]) -> bool:
@@ -334,17 +322,14 @@ __all__ = [
     "infer_work_item_kind",
     "infer_work_item_origin",
     "is_assessment_request",
-    "is_concern_finding",
     "is_defect_work_item",
     "is_imported_confirmed_concern",
     "is_import_only_work_item",
-    "is_non_objective_issue",
     "is_objective_work_item",
     "is_review_defect_work_item",
     "is_review_work_item",
     "is_scoring_excluded_detector",
     "is_synthetic_id",
-    "is_triage_finding",
     "make_issue",
     "normalized_work_item_kind",
     "normalized_work_item_origin",

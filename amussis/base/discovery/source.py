@@ -677,13 +677,6 @@ def find_source_files(
     )
 
 
-def find_ts_files(path: str | Path, *, runtime: RuntimeContext | None = None) -> list[str]:
-    """Find TypeScript ``.ts`` source files (excluding ``.tsx``)."""
-    if runtime is None:
-        return find_source_files(path, [".ts"])
-    return find_source_files(path, [".ts"], runtime=runtime)
-
-
 def find_ts_and_tsx_files(
     path: str | Path,
     *,
@@ -712,18 +705,6 @@ def find_sql_files(path: str | Path, *, runtime: RuntimeContext | None = None) -
     if runtime is None:
         return find_source_files(path, [".sql"])
     return find_source_files(path, [".sql"], runtime=runtime)
-
-
-def find_js_and_jsx_files(
-    path: str | Path,
-    *,
-    runtime: RuntimeContext | None = None,
-) -> list[str]:
-    """Find JavaScript source files across common extensions."""
-    exts = [".js", ".jsx", ".mjs", ".cjs"]
-    if runtime is None:
-        return find_source_files(path, exts)
-    return find_source_files(path, exts, runtime=runtime)
 
 
 def find_js_ts_and_tsx_files(
@@ -762,11 +743,9 @@ __all__ = [
     "read_file_text_result",
     "clear_source_file_cache_for_tests",
     "find_source_files",
-    "find_ts_files",
     "find_ts_and_tsx_files",
     "find_tsx_files",
     "find_sql_files",
-    "find_js_and_jsx_files",
     "find_js_ts_and_tsx_files",
     "find_py_files",
 ]

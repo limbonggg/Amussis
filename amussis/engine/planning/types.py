@@ -29,6 +29,4 @@ class PlanItem(TypedDict, total=False):
     detail: dict
 
 
-PlanOutput = str
-
-__all__ = ["PlanItem", "PlanOutput", "PlanState", "StateModel"]
+__all__ = ["PlanItem", "PlanState", "StateModel"]

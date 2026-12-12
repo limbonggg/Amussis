@@ -28,7 +28,6 @@ import sys
 
 __all__ = [
     "LOG_LEVEL_ENV",
-    "LOG_LEVEL_NAMES",
     "configure_logging",
     "resolve_log_level",
     "PACKAGE_LOGGER_NAME",
@@ -37,8 +36,6 @@ __all__ = [
 PACKAGE_LOGGER_NAME = "amussis"
 
 LOG_LEVEL_ENV = "AMUSSIS_LOG_LEVEL"
-
-LOG_LEVEL_NAMES: tuple[str, ...] = ("debug", "info", "warning", "error")
 
 _LOG_LEVELS: dict[str, int] = {
     "debug": logging.DEBUG,
@@ -61,7 +58,7 @@ def resolve_log_level(
 
     Precedence, highest first:
 
-    1. *explicit* (``--log-level``) — accepts a name from :data:`LOG_LEVEL_NAMES`
+    1. *explicit* (``--log-level``) — accepts a level name (``debug``/``info``/``warning``/``error`)
        or a :mod:`logging` integer.
     2. ``AMUSSIS_LOG_LEVEL`` — same vocabulary, so CI and one-off runs do not
        need to remember a flag.
