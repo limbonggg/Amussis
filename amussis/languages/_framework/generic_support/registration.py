@@ -8,10 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.registry import DetectorMeta, register_detector
-from amussis.engine._scoring.policy.core import (
-    DetectorScoringPolicy,
-    register_scoring_policy,
-)
 from amussis.engine.contracts.zones import ZoneRule
 from amussis.languages._framework.base.types import (
     DepGraphBuilder,
@@ -58,6 +54,9 @@ def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerC
     for tool in tool_specs:
         has_fixer = tool.get("fix_cmd") is not None
         fixer_name = tool["id"].replace("_", "-") if has_fixer else ""
+        # No scoring-policy call here: the policy table (L4) materializes
+        # the policy from this registration via its on_detector_registered
+        # sync, so the framework (L2) never imports upward into engine.
         register_detector(
             DetectorMeta(
                 name=tool["id"],
@@ -66,12 +65,6 @@ def _register_generic_tool_specs(tool_specs: list[ToolSpec]) -> dict[str, FixerC
                 action_type="auto_fix" if has_fixer else "manual_fix",
                 guidance=f"review and fix {tool['label']} issues",
                 fixers=(fixer_name,) if has_fixer else (),
-            )
-        )
-        register_scoring_policy(
-            DetectorScoringPolicy(
-                detector=tool["id"],
-                dimension="Code quality",
                 tier=tool["tier"],
                 file_based=True,
             )

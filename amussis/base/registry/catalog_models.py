@@ -71,6 +71,10 @@ class DetectorMeta:
     marks_dims_stale: bool = False
     subjective_dimensions: tuple[str, ...] = ()
     fixer_detail_matches: tuple[tuple[str, str, str], ...] = ()
+    # Scoring-shape facts the policy table (L4) derives from this meta via
+    # the registration callback, so registrants (L2) never import it.
+    file_based: bool = False
+    use_loc_weight: bool = False
 
 
 __all__ = ["DISPLAY_ORDER", "DetectorMeta"]

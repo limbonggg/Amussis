@@ -359,10 +359,13 @@ def test_generic_capabilities_helpers_and_report(monkeypatch) -> None:
 
 def test_generic_registration_helpers(monkeypatch, tmp_path) -> None:
     detector_calls: list[str] = []
-    scoring_calls: list[str] = []
+    captured_metas: list = []
 
-    monkeypatch.setattr(registration_mod, "register_detector", lambda meta: detector_calls.append(meta.name))
-    monkeypatch.setattr(registration_mod, "register_scoring_policy", lambda policy: scoring_calls.append(policy.detector))
+    def _capture_detector(meta) -> None:
+        detector_calls.append(meta.name)
+        captured_metas.append(meta)
+
+    monkeypatch.setattr(registration_mod, "register_detector", _capture_detector)
     monkeypatch.setattr(registration_mod, "make_generic_fixer", lambda tool: {"tool": tool["id"]})
 
     tool_specs = [
@@ -386,8 +389,14 @@ def test_generic_registration_helpers(monkeypatch, tmp_path) -> None:
 
     fixers = registration_mod._register_generic_tool_specs(tool_specs)
     assert detector_calls == ["lint_errors", "formatting"]
-    assert scoring_calls == ["lint_errors", "formatting"]
     assert set(fixers.keys()) == {"lint-errors"}
+    # The scoring facts ride on the meta now; the L4 policy table derives
+    # its policy from the registration callback instead of an upward import.
+    assert [(m.name, m.tier, m.file_based) for m in captured_metas] == [
+        ("lint_errors", 3, True),
+        ("formatting", 2, True),
+    ]
+    assert not hasattr(registration_mod, "register_scoring_policy")
 
     opts = registration_mod.GenericLangOptions(exclude=["vendor"], treesitter_spec=None)
     finder, extract_fn, dep_graph_fn, has_ts, ts_spec = registration_mod._resolve_generic_extractors(

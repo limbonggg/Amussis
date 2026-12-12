@@ -8,7 +8,9 @@ from typing import Any, Literal
 
 from amussis.base.coercions import coerce_number
 from amussis.base.enums import Status, Tier
-from amussis.base.registry import DETECTORS, on_detector_unregistered
+from amussis.base.registry import DETECTORS, DetectorMeta
+from amussis.base.registry import on_detector_registered, on_detector_unregistered
+from amussis.base.registry.catalog_entries import DETECTORS as _CATALOG_DETECTORS
 from amussis.base.registry.reset_hooks import register_reset_hook
 from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
@@ -46,6 +48,9 @@ Derived from ``Zone`` (via ``EXCLUDED_ZONE_VALUES``) so a zone rename cannot
 leave this literal silently behind.
 """
 
+# Built-in detectors keep their scoring shape here, by name, because their
+# catalog metas predate the exported flags; a registered detector instead
+# carries file_based/use_loc_weight on its DetectorMeta (generic tools).
 _FILE_BASED_POLICY_DETECTORS = frozenset(
     {
         "smells",
@@ -69,9 +74,17 @@ _NON_OBJECTIVE_DETECTORS = frozenset(
 
 
 def _build_builtin_detector_scoring_policies() -> dict[str, DetectorScoringPolicy]:
-    """Build baseline scoring policies from DetectorMeta plus policy overrides."""
+    """Build baseline scoring policies from DetectorMeta plus policy overrides.
+
+    Sources from the static catalog only, never the live registry: this
+    builder also snapshots the reset base, and a cold interpreter may have
+    registered plugin detectors before this module first loads -- those
+    must not become reset targets (they would resurrect as phantoms
+    between a reset and the next load). Runtime registrations reach the
+    table through the registration sync instead.
+    """
     policies: dict[str, DetectorScoringPolicy] = {}
-    for detector, meta in DETECTORS.items():
+    for detector, meta in _CATALOG_DETECTORS.items():
         if is_scoring_excluded_detector(detector):
             dimension: str | None = None
             tier: int | None = None
@@ -83,8 +96,12 @@ def _build_builtin_detector_scoring_policies() -> dict[str, DetectorScoringPolic
             detector=detector,
             dimension=dimension,
             tier=tier,
-            file_based=detector in _FILE_BASED_POLICY_DETECTORS,
-            use_loc_weight=detector in _LOC_WEIGHT_POLICY_DETECTORS,
+            file_based=(
+                meta.file_based or detector in _FILE_BASED_POLICY_DETECTORS
+            ),
+            use_loc_weight=(
+                meta.use_loc_weight or detector in _LOC_WEIGHT_POLICY_DETECTORS
+            ),
             excluded_zones=_EXCLUDED_ZONE_OVERRIDES.get(
                 detector,
                 _DEFAULT_EXCLUDED_ZONES,
@@ -96,6 +113,10 @@ def _build_builtin_detector_scoring_policies() -> dict[str, DetectorScoringPolic
 DETECTOR_SCORING_POLICIES: dict[str, DetectorScoringPolicy] = (
     _build_builtin_detector_scoring_policies()
 )
+# The reset base is catalog-only (see the builder above): a cold
+# interpreter may register plugin detectors before this module loads, and
+# those runtime entries must never become reset targets. The sync below,
+# run once after every derived view exists, backfills their policies.
 _BASE_DETECTOR_SCORING_POLICIES: dict[str, DetectorScoringPolicy] = dict(
     DETECTOR_SCORING_POLICIES
 )
@@ -276,9 +297,20 @@ def matches_target_score(
     return abs(score_value - target_value) <= max(0.0, tolerance)
 
 
+# Names whose policy was registered explicitly (callers/tests that own their
+# policy object), as opposed to derived from a DetectorMeta by the sync.
+_EXPLICIT_POLICY_DETECTORS: set[str] = set()
+
+
 def register_scoring_policy(policy: DetectorScoringPolicy) -> None:
-    """Register a scoring policy at runtime (used by generic plugins)."""
+    """Register a scoring policy explicitly at runtime.
+
+    Generic-plugin detectors no longer need this call: their meta carries the
+    scoring facts and the registration sync derives the policy. This door
+    remains for callers that own a policy object directly.
+    """
     DETECTOR_SCORING_POLICIES[policy.detector] = policy
+    _EXPLICIT_POLICY_DETECTORS.add(policy.detector)
     _rebuild_derived()
 
 
@@ -295,6 +327,7 @@ def unregister_scoring_policy(detector: str) -> bool:
     """
     if DETECTOR_SCORING_POLICIES.pop(detector, None) is None:
         return False
+    _EXPLICIT_POLICY_DETECTORS.discard(detector)
     _rebuild_derived()
     return True
 
@@ -302,10 +335,63 @@ def unregister_scoring_policy(detector: str) -> bool:
 on_detector_unregistered(unregister_scoring_policy)
 
 
+def _policy_from_meta(detector: str, meta: DetectorMeta) -> DetectorScoringPolicy:
+    """Derive the scoring policy for one registered detector."""
+    if is_scoring_excluded_detector(detector):
+        dimension: str | None = None
+        tier: int | None = None
+    else:
+        dimension = meta.dimension
+        tier = meta.tier
+    return DetectorScoringPolicy(
+        detector=detector,
+        dimension=dimension,
+        tier=tier,
+        file_based=meta.file_based or detector in _FILE_BASED_POLICY_DETECTORS,
+        use_loc_weight=(
+            meta.use_loc_weight or detector in _LOC_WEIGHT_POLICY_DETECTORS
+        ),
+        excluded_zones=_EXCLUDED_ZONE_OVERRIDES.get(
+            detector, _DEFAULT_EXCLUDED_ZONES
+        ),
+    )
+
+
+def _sync_scoring_policies_with_registry() -> None:
+    """Reconcile the policy table with the detector registry.
+
+    Registration callback: the framework (L2) registers detectors in
+    ``base.registry`` and must not import this L4 table, so the table pulls
+    the new meta in from the L4 side -- the mirror of the unregistration
+    cascade above. Policies registered explicitly via
+    :func:`register_scoring_policy` for names with no detector stay; a name
+    present in both keeps its explicit policy.
+    """
+
+    changed = False
+    for detector, meta in DETECTORS.items():
+        if detector in _EXPLICIT_POLICY_DETECTORS:
+            continue
+        desired = _policy_from_meta(detector, meta)
+        if DETECTOR_SCORING_POLICIES.get(detector) != desired:
+            DETECTOR_SCORING_POLICIES[detector] = desired
+            changed = True
+    for detector in tuple(DETECTOR_SCORING_POLICIES):
+        if detector not in DETECTORS and detector not in _EXPLICIT_POLICY_DETECTORS:
+            del DETECTOR_SCORING_POLICIES[detector]
+            changed = True
+    if changed:
+        _rebuild_derived()
+
+
+on_detector_registered(_sync_scoring_policies_with_registry)
+
+
 def reset_registered_scoring_policies() -> None:
     """Reset runtime-added scoring policies to built-in defaults."""
     DETECTOR_SCORING_POLICIES.clear()
     DETECTOR_SCORING_POLICIES.update(_BASE_DETECTOR_SCORING_POLICIES)
+    _EXPLICIT_POLICY_DETECTORS.clear()
     _rebuild_derived()
 
 
@@ -327,6 +413,11 @@ def _rebuild_derived() -> None:
     FILE_BASED_DETECTORS.update(
         det for det, pol in DETECTOR_SCORING_POLICIES.items() if pol.file_based
     )
+
+
+# Cold-path backfill: detectors registered before this module loaded
+# (bypassing the cli bootstrap) get their derived policies now.
+_sync_scoring_policies_with_registry()
 
 
 def detector_policy(detector: str) -> DetectorScoringPolicy:

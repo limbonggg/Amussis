@@ -109,10 +109,7 @@
     "amussis.intelligence.narrative.signals -> amussis.engine._scoring.policy.core",
     "amussis.intelligence.narrative.signals -> amussis.engine._scoring.policy.core.detector_policy",
     "amussis.intelligence.review.importing.holistic -> amussis.engine._scoring.policy.core",
-    "amussis.intelligence.review.importing.holistic -> amussis.engine._scoring.policy.core.HOLISTIC_POTENTIAL",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core.DetectorScoringPolicy",
-    "amussis.languages._framework.generic_support.registration -> amussis.engine._scoring.policy.core.register_scoring_policy"
+    "amussis.intelligence.review.importing.holistic -> amussis.engine._scoring.policy.core.HOLISTIC_POTENTIAL"
   ],
   "state": [
     "amussis.engine._concerns.generators -> amussis.engine._state.schema",
