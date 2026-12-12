@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+from amussis.base.coercions import coerce_percent
 from amussis.base.discovery.file_paths import rel_to_project
 from amussis.base.output.terminal import log
 from amussis.engine.contracts.issues import make_issue
@@ -576,10 +577,18 @@ def phase_subjective_review(
     for dim_key in default_dims:
         assessment = assessments.get(dim_key)
         if isinstance(assessment, dict):
+            # Mirrors ``_placeholder_assessment`` in
+            # ``engine._scoring.subjective.core`` (spelled here: languages
+            # must not import ``engine._scoring``): a payload whose score
+            # cannot be read as a 0-100 number carries no verdict and the
+            # score weights it zero as a placeholder, so it needs the same
+            # re-review request as a reset one — otherwise no issue is ever
+            # emitted for a dimension the score counts as unmeasured.
             is_placeholder = (
                 assessment.get("placeholder") is True
                 or assessment.get("source") == "scan_reset_subjective"
                 or assessment.get("reset_by") == "scan_reset_subjective"
+                or coerce_percent(assessment.get("score")) is None
             )
             if not is_placeholder:
                 continue

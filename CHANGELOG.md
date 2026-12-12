@@ -197,6 +197,24 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Score honesty: a missing verified-strict score no longer inverts the
+  score tuple. A dimension persisted without `verified_strict_score`
+  (a legacy payload, or one the carry-forward path did not backfill)
+  resolved its missing verified value to the lenient `score` instead of
+  the strict value, so the verified aggregate exceeded the strict score
+  it verifies (100.0 verified vs 40.0 strict in the reproducer). The
+  aggregate now falls back down the ladder — verified reads strict,
+  strict reads lenient — and the carry path backfills the missing keys
+  so the persisted row states the same value. A *present-but-corrupt*
+  field keeps its documented per-field 0.0 in its own channel only, so a
+  corrupt strict beside a readable verified (or a corrupt lenient beside
+  a readable strict) can still invert the aggregate; recorded values are
+  not rewritten to manufacture an ordering. Separately, a subjective
+  assessment whose `score` cannot be read as a 0-100 number (missing, a
+  string, `null`, out of domain) is now a placeholder (unmeasured, zero
+  weight) instead of a measured 0.0, so one corrupt review file no
+  longer costs up to the full 75-point subjective budget of the
+  headline; a readable `0` stays a measured zero.
 - Score honesty: degraded tree-sitter coverage is now recorded, and
   narrowed rescans can no longer inflate the headline. When the
   `amussis[treesitter]` extras are absent, the AST-smells,

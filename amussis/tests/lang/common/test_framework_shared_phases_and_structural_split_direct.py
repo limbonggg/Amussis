@@ -6,6 +6,8 @@ import concurrent.futures
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.languages._framework.base.shared_phases_review as review_mod
 import amussis.languages._framework.base.shared_phases_cache as cache_mod
 import amussis.languages._framework.base.shared_phases_prefetch as prefetch_mod
@@ -677,6 +679,55 @@ def test_phase_subjective_review_normalizes_cache_shape(monkeypatch) -> None:
     assert all(issue["file"] == "." for issue in issues)
     dim_keys = {issue["detail"]["dimension"] for issue in issues}
     assert dim_keys == {"naming_quality", "logic_clarity"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"score": "n/a"},
+        {"score": None},
+        {"score": True},
+        {"score": 150},
+        {"score": float("nan")},
+        {},
+    ],
+)
+def test_phase_subjective_review_unreadable_score_needs_review(monkeypatch, payload) -> None:
+    """A corrupt verdict must emit the re-review request, mirroring the scorer.
+
+    The scoring layer weights a payload whose ``score`` cannot be read as a
+    0-100 number as a zero-weight placeholder, so the scan must surface it
+    exactly like a reset one (``stale``). Before the fix only the explicit
+    placeholder/reset spellings emitted an issue, leaving a corrupt payload
+    counted as measured everywhere except the score. A readable ``0``,
+    a valid verdict and a numeric string (``coerce_percent`` accepts it,
+    matching the scorer) emit nothing.
+    """
+    monkeypatch.setattr(
+        "amussis.engine.contracts.review_dimensions.metadata.default_dimension_keys_for_lang",
+        lambda _lang_name: ("naming_quality",),
+    )
+    monkeypatch.setattr(
+        "amussis.engine.contracts.review_dimensions.metadata.dimension_display_name",
+        lambda dim_key, lang_name=None: dim_key.replace("_", " ").title(),
+    )
+    monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
+
+    lang = SimpleNamespace(
+        name="python",
+        subjective_assessments={"naming_quality": payload},
+    )
+    issues, potentials = review_mod.phase_subjective_review(Path("."), lang)
+    assert potentials == {"subjective_review": 1}
+    assert len(issues) == 1
+    assert issues[0]["detail"] == {"reason": "stale", "dimension": "naming_quality"}
+
+    for readable in ({"score": 0}, {"score": 80}, {"score": "85"}):
+        lang = SimpleNamespace(
+            name="python",
+            subjective_assessments={"naming_quality": readable},
+        )
+        assert review_mod.phase_subjective_review(Path("."), lang)[0] == []
 
 
 def test_phase_signature_reports_variance(monkeypatch) -> None:

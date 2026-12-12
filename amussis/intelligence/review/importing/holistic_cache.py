@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list
 from amussis.engine._state.resolution import coerce_assessment_score
@@ -170,7 +170,20 @@ def update_holistic_review_cache(
 
 
 def _assessed_dimension_keys(state: StateModel) -> set[str]:
-    """Return dimension keys that have real (non-placeholder) assessments."""
+    """Return dimension keys that have real (non-placeholder) assessments.
+
+    Mirrors ``_placeholder_assessment`` in
+    ``amussis.engine._scoring.subjective.core``: a payload whose ``score``
+    cannot be read as a 0-100 number carries no verdict, so it must not
+    count as covering its dimension here — the score weights it zero as a
+    placeholder, and resolving its coverage issues would close review work
+    nobody scored. ``coerce_percent`` (the scoring domain rule) is spelled
+    directly because ``intelligence`` must not import ``engine._scoring``
+    (layer rule) — deliberately not ``coerce_assessment_score``, the import
+    store's rule used by ``_usable_assessment_dimensions`` above: that rule
+    clamps out-of-domain numbers into range, so a persisted ``150`` would
+    still count as covering here while the score weights it zero.
+    """
     assessments = coerce_mapping(state.get("subjective_assessments"))
     keys: set[str] = set()
     for dim_key, payload in assessments.items():
@@ -181,6 +194,8 @@ def _assessed_dimension_keys(state: StateModel) -> set[str]:
         if payload.get("source") == "scan_reset_subjective":
             continue
         if payload.get("reset_by") == "scan_reset_subjective":
+            continue
+        if coerce_percent(payload.get("score")) is None:
             continue
         keys.add(str(dim_key))
     return keys

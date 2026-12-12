@@ -161,6 +161,15 @@ def _assessment_is_placeholder(payload: object) -> bool:
     that decides whether an import covers a dimension. A payload the scoring
     layer treats as reset-pending must not be reported as a real measurement
     here, or the plan would never queue its re-review.
+
+    The mirror spell is deliberate (``_plan`` must not import
+    ``_scoring.subjective``), so the fourth spelling — a payload whose
+    ``score`` cannot be read as a 0-100 number at all — is spelled through
+    ``coerce_percent`` here, the same domain rule the canonical predicate
+    applies. A corrupt payload carries no verdict: the score gives it zero
+    weight as a placeholder, so it must read as unscored here too, or the
+    dimension would look measured in the plan while the score counts it as
+    unmeasured. A readable ``0`` stays a measurement.
     """
     if not isinstance(payload, dict):
         return False
@@ -168,6 +177,7 @@ def _assessment_is_placeholder(payload: object) -> bool:
         payload.get("placeholder") is True
         or payload.get("source") == "scan_reset_subjective"
         or payload.get("reset_by") == "scan_reset_subjective"
+        or coerce_percent(payload.get("score")) is None
     )
 
 
