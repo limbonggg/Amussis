@@ -33,7 +33,10 @@ from amussis.engine._scoring.state_integration import (
     recompute_stats,
 )
 from amussis.engine._state.persistence import save_state
-from amussis.engine._state.schema import empty_state, ensure_state_defaults
+from amussis.engine._state.schema import (
+    empty_state,
+    ensure_state_defaults,
+)
 
 _PRIOR_FILE_HEALTH = {
     "score": 40.0,

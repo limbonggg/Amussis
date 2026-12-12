@@ -7,7 +7,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.registry import JUDGMENT_DETECTORS
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 from .constants import MIN_FILES_FOR_SMELL_PATTERN, MIN_FILES_FOR_SYSTEMIC
 from .signals import _extract_signals, _has_elevated_signals

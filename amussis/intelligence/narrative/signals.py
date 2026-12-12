@@ -25,7 +25,7 @@ from amussis.engine.contracts.issues import (
     is_review_work_item,
     normalized_work_item_origin,
 )
-from amussis.state_io import work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.state_api import detector_policy
 from amussis.intelligence.narrative._constants import STRUCTURAL_MERGE
 from amussis.intelligence.narrative.review_staleness import parse_review_timestamp
@@ -40,7 +40,8 @@ from amussis.intelligence.narrative.types import (
     StrictTarget,
     VerificationStep,
 )
-from amussis.state_io import Issue, StateModel
+from amussis.engine.contracts.issues import Issue
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import path_scoped_issues
 from amussis.state_scoring import score_snapshot
 

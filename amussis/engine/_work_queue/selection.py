@@ -9,7 +9,7 @@ from amussis.engine.state_api import (
     is_assessment_request,
     is_review_work_item,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._work_queue.helpers import scope_matches
 from amussis.engine._work_queue.inputs import gather_subjective_items
 from amussis.engine._work_queue.models import QueueBuildOptions, QueueVisibility

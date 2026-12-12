@@ -18,7 +18,7 @@ from amussis.engine._work_queue.ranking import (
     item_sort_key,
 )
 from amussis.engine._work_queue.types import WorkQueueItem
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 
 def finalize_queue(

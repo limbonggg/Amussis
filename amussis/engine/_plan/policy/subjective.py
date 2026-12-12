@@ -15,14 +15,15 @@ from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.base.enums import Status
 from amussis.base.registry import DETECTORS
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.schema import (
     executable_objective_ids as _executable_objective_ids,
 )
 from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
-from amussis.engine._state.issue_semantics import counts_toward_objective_backlog
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.issues import counts_toward_objective_backlog
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
     _SCAN_PATH_FROM_STATE,
     ScanPathOption,

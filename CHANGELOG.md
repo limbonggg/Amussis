@@ -10,6 +10,16 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Engine-internal schema access now goes through typed contracts-layer
+  ports (`engine.contracts.state_types`, `state_reads`,
+  `coverage_types`, `plan_types`, `plan_annotations`) instead of the
+  persistence-internal schema modules, which keep only defaults,
+  repair, validation, and migrations. `engine.state_api` remains the
+  engine-local umbrella over the ports. The facade bypass allowance
+  for private state internals dropped from 259 to 29 pairs, upward
+  layer edges dropped from 27 to 6, and the annotation-only cross-layer
+  import cycle is gone. No behavior change: persisted formats and
+  public doors are unchanged.
 - The legacy `amussis.state` umbrella no longer re-exports 56 names that no
   module imports through it; every remaining name stays reachable through its
   canonical door (`state_io`, `state_ops`, `state_scoring`,

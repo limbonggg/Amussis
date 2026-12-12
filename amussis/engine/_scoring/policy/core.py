@@ -16,7 +16,7 @@ from amussis.base.scoring_constants import (
     CONFIDENCE_WEIGHTS,
     HOLISTIC_MULTIPLIER,
 )
-from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
 from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
 ScoreMode = Literal["lenient", "strict", "verified_strict"]

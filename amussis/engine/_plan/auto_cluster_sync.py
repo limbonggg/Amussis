@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.sync.context import (
@@ -27,7 +27,7 @@ from amussis.engine._plan.sync.dimensions import (
     current_under_target_ids,
     current_unscored_ids,
 )
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 _MIN_CLUSTER_SIZE = 2
 _STALE_KEY = "subjective::stale"

@@ -15,8 +15,9 @@ from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
 from amussis.engine._plan.constants import SUBJECTIVE_PREFIX, QueueSyncResult
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema import ensure_plan_defaults
+from amussis.engine.contracts.state_types import StateModel
 
 
 

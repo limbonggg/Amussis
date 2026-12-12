@@ -6,7 +6,7 @@ import re
 from typing import cast
 
 from amussis.base.coercions import coerce_sequence
-from amussis.engine._plan.schema import ActionStep
+from amussis.engine.contracts.plan_types import ActionStep
 
 _STEP_HEADER_RE = re.compile(r"^(\d+)\.\s+(.+)$")
 _REFS_RE = re.compile(r"^\s*Refs?:\s*(.+)$", re.IGNORECASE)

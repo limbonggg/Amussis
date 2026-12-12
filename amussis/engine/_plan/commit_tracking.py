@@ -7,8 +7,13 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
-from amussis.engine._plan.schema import CommitRecord, PlanModel
-from amussis.engine._state.schema import StateModel, utc_now, work_items_of
+from amussis.engine.contracts.plan_types import (
+    CommitRecord,
+    PlanModel,
+)
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 def add_uncommitted_issues(plan: PlanModel, issue_ids: list[str]) -> int:

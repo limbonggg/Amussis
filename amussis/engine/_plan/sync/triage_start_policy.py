@@ -16,9 +16,11 @@ from amussis.engine._plan.policy.subjective import (
     _is_evidence_only,
     compute_subjective_visibility,
 )
-from amussis.engine._plan.schema import PlanModel, executable_objective_ids
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema import executable_objective_ids
 from amussis.engine._state.filtering import issue_in_scan_scope
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 from .context import has_objective_backlog, is_mid_cycle
 

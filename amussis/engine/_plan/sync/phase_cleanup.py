@@ -9,7 +9,8 @@ from amussis.engine._plan.constants import (
     TRIAGE_PREFIX,
     WORKFLOW_PREFIX,
 )
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema import ensure_plan_defaults
 
 
 def _phase_prefixes(phase: str) -> tuple[str, ...]:

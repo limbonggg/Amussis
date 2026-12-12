@@ -25,7 +25,7 @@ from amussis.engine._plan.refresh_lifecycle import (
     current_lifecycle_phase,
 )
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.engine._plan.sync.pipeline import (
     ReconcileResult,
     live_planned_queue_empty,

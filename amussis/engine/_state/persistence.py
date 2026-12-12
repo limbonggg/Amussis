@@ -64,19 +64,21 @@ from amussis.engine._state.recovery import (
     has_saved_plan_without_scan,
     reconstruct_state_from_saved_plan,
 )
+from amussis.engine._state.schema_scores import json_default
+from amussis.engine.contracts.state_reads import (
+    scan_source,
+    work_items_of,
+)
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._state.schema import (
     CURRENT_VERSION,
     RepairReport,
-    StateModel,
     empty_state,
     ensure_state_defaults,
     get_state_file,
-    json_default,
     migrate_state_version,
     normalize_and_repair,
-    scan_source,
     validate_state_invariants,
-    work_items_of,
 )
 
 from amussis.engine._state import persistence_io

@@ -14,7 +14,10 @@ from pathlib import Path
 import pytest
 
 from amussis import state as state_mod
-from amussis.engine._state.schema import CURRENT_VERSION, normalize_and_repair
+from amussis.engine._state.schema import (
+    CURRENT_VERSION,
+    normalize_and_repair,
+)
 from amussis.state_io import load_state
 
 

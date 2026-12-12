@@ -12,7 +12,8 @@ from amussis.engine.concerns import (
     cleanup_stale_dismissals,
     generate_concerns,
 )
-from amussis.state_io import StateModel, utc_now
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import (
     HOLISTIC_POTENTIAL,
     MergeScanOptions,

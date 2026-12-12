@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping
 from amussis.engine._plan.cluster_semantics import cluster_is_active
 from amussis.engine._plan.triage.protection import protected_review_issue_ids

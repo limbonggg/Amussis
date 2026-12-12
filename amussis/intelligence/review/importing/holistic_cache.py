@@ -10,7 +10,9 @@ from typing import TYPE_CHECKING, Any
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list
-from amussis.state_io import StateModel, utc_now, work_items_of
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import coerce_assessment_score
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang

@@ -6,7 +6,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from amussis.engine._state.issue_semantics import SYNTHETIC_PREFIXES, is_synthetic_id
+from amussis.engine.contracts.issues import (
+    SYNTHETIC_PREFIXES,
+    is_synthetic_id,
+)
 
 AUTO_PREFIX = "auto/"
 

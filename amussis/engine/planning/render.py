@@ -15,7 +15,7 @@ from amussis.base.rounding import display_score
 from amussis.base.registry import dimension_action_type
 from amussis.engine._scoring.policy.core import DIMENSIONS
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
-from amussis.engine._state.schema import work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.work_queue import (
     QueueBuildOptions,
     build_backlog_queue,

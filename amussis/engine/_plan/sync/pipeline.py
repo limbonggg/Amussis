@@ -8,7 +8,8 @@ from typing import Any, Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine._plan.auto_cluster import auto_cluster_issues
 from amussis.engine._plan.constants import (
     PRE_REVIEW_WORKFLOW_IDS,
@@ -35,7 +36,8 @@ from amussis.engine._plan.refresh_lifecycle import (
     has_live_triaged_execution_board,
     user_facing_mode,
 )
-from amussis.engine._plan.schema import PlanModel, live_planned_queue_ids
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema import live_planned_queue_ids
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.triage import sync_triage_needed
@@ -45,13 +47,8 @@ from amussis.engine._plan.sync.workflow import (
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
-from amussis.engine._state.issue_semantics import is_assessment_request
-from amussis.engine._state.issue_semantics import is_defect_work_item
-from amussis.engine.work_queue import (
-    build_issue_items,
-    review_blockers,
-    scored_dimensions,
-)
+from amussis.engine.contracts.issues import is_assessment_request
+from amussis.engine.contracts.issues import is_defect_work_item
 from amussis.state_scoring import ScoreSnapshot, measured_score_snapshot
 
 _SCAN_PHASE_WORKFLOW_IDS = {
@@ -243,6 +240,15 @@ def _resolve_reconcile_display_phase(
         and not triage_snapshot.has_triage_in_queue
         and not triage_snapshot.is_triage_stale
     ):
+        # Deferred through the public queue facade: importing the queue
+        # package at call time keeps the sync -> queue edge out of the
+        # module graph (no intra-L4 cycle) and adds no facade bypass.
+        from amussis.engine.work_queue import (
+            build_issue_items,
+            review_blockers,
+            scored_dimensions,
+        )
+
         items = build_issue_items(
             state,
             scan_path=state.get("scan_path"),

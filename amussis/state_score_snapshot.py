@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from amussis.engine._state.schema import scan_metrics_available
+from amussis.engine.contracts.state_reads import scan_metrics_available
 from amussis.engine._state.schema_scores import (
     ScoreSnapshot,
     get_objective_score,

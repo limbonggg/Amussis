@@ -5,7 +5,10 @@ from pathlib import Path
 
 from amussis.base.enums import Confidence
 from amussis.engine._state import filtering as state_query_mod
-from amussis.engine._state.issue_semantics import MECHANICAL_DEFECT, SCAN_ORIGIN
+from amussis.engine.contracts.issues import (
+    MECHANICAL_DEFECT,
+    SCAN_ORIGIN,
+)
 from amussis.engine._state.schema import CURRENT_VERSION
 from amussis.state import (
     MergeScanOptions,

@@ -27,7 +27,10 @@ from amussis.engine._plan.constants import (
 )
 from amussis.engine._plan.operations.lifecycle import purge_ids
 from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._plan.schema import EpicTriageMeta, PlanModel
+from amussis.engine.contracts.plan_types import (
+    EpicTriageMeta,
+    PlanModel,
+)
 from amussis.engine._plan.step_completion import auto_complete_steps
 from amussis.engine._plan.triage.lifecycle import (
     has_triage_in_queue,

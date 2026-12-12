@@ -17,7 +17,7 @@ from amussis.engine._plan.schema.normalize import (
 )
 from amussis.base.coercions import coerce_mapping, coerce_sequence, rename_key
 from amussis.base.repair import RepairReport
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 V7_SCHEMA_VERSION = 7
 V8_SCHEMA_VERSION = 8

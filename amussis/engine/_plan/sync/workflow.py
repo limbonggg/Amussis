@@ -23,14 +23,14 @@ from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine._plan.refresh_lifecycle import (
     subjective_review_completed_for_scan,
 )
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     PlanModel,
     PlanStartScores,
     RefreshState,
-    ensure_plan_defaults,
 )
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 from .context import has_objective_backlog
 

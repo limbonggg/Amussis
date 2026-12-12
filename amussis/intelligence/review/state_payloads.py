@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TypedDict, cast
 
-from amussis.engine.state_api import AssessmentImportAuditEntry
+from amussis.engine.contracts.state_types import AssessmentImportAuditEntry
 
 
 class SubjectiveAssessmentPayload(TypedDict, total=False):

@@ -32,7 +32,7 @@ from amussis.engine._scoring.policy.core import (
     detector_policy,
     is_failure,
 )
-from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
+from amussis.engine.contracts.issues import is_scoring_excluded_detector
 
 MAX_DETECTOR_ROWS = 16
 

@@ -15,7 +15,10 @@ from amussis.engine._state.merge_issues import (
     upsert_issues,
     verify_disappeared,
 )
-from amussis.engine._state.schema import ensure_state_defaults, validate_work_item
+from amussis.engine._state.schema import (
+    ensure_state_defaults,
+    validate_work_item,
+)
 from amussis.state import MergeScanOptions, empty_state, merge_scan
 
 NOW = "2026-01-01T00:00:00+00:00"

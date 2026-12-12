@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.output.terminal import safe_display
 from amussis.engine.contracts.issues import make_issue
-from amussis.state_io import StateModel, utc_now
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import MergeScanOptions, merge_scan
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
 from amussis.intelligence.review.importing.assessments import store_assessments

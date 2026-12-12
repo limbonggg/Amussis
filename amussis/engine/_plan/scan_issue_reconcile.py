@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
-from amussis.engine._plan.annotations import get_issue_note
+from amussis.engine.contracts.plan_annotations import get_issue_note
 from amussis.engine._plan.cluster_semantics import (
     EXECUTION_STATUS_DONE,
     infer_cluster_execution_status,
@@ -25,20 +25,18 @@ from amussis.engine._plan.policy.stale import (
     issue_exists_in_state,
 )
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,
     PlanModel,
     SupersededEntry,
-    ensure_plan_defaults,
 )
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
-from amussis.engine._state.schema import (
-    StateModel,
-    ensure_state_defaults,
-    utc_now,
-    work_items_of,
-)
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
+from amussis.engine._state.schema import ensure_state_defaults
 
 SUPERSEDED_TTL_DAYS = 90
 

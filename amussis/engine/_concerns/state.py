@@ -7,7 +7,8 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
-from amussis.engine._state.schema import StateModel, work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
+from amussis.engine.contracts.state_types import StateModel
 
 
 def _open_issues(state: StateModel) -> list[dict[str, Any]]:

@@ -8,8 +8,11 @@ repair keeps only a mapping.
 
 from __future__ import annotations
 
-from amussis.engine._state.schema import empty_state, normalize_and_repair
-from amussis.engine._state.schema_types_issues import ScanHistoryEntry
+from amussis.engine._state.schema import (
+    empty_state,
+    normalize_and_repair,
+)
+from amussis.engine.contracts.state_types import ScanHistoryEntry
 
 
 def test_scan_history_entry_declares_score_attribution() -> None:

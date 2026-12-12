@@ -16,7 +16,10 @@ from amussis.engine.contracts.review_dimensions.metadata import (
 from amussis.base.text_utils import is_numeric
 from amussis.engine._scoring.policy.core import SUBJECTIVE_CHECKS
 from amussis.base.rounding import display_score
-from amussis.engine._state.issue_semantics import _detail_dict, is_review_work_item
+from amussis.engine.contracts.issues import (
+    _detail_dict,
+    is_review_work_item,
+)
 from amussis.engine.state_lang import lang_from_issue_majority
 
 

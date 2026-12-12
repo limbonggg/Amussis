@@ -7,7 +7,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.pluralize import pluralize
-from amussis.state_io import work_items_of
+from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.state_api import compute_score_impact, merge_potentials
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_engine_routing import (

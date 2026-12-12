@@ -17,7 +17,11 @@ import pytest
 
 from amussis.base.discovery.backup_rotation import backup_path
 from amussis.engine._plan.persistence import resolve_plan_load_status
-from amussis.engine._plan.schema import PLAN_VERSION, empty_plan, validate_plan
+from amussis.engine.contracts.plan_types import PLAN_VERSION
+from amussis.engine._plan.schema import (
+    empty_plan,
+    validate_plan,
+)
 
 
 def _plan_with_kind(kind: Any) -> dict[str, Any]:

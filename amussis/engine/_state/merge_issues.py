@@ -17,7 +17,7 @@ from amussis.engine._state.filtering import (
     merge_group_representative,
 )
 import amussis.engine._state.filtering as _state_filtering
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     is_assessment_request,
     is_import_only_work_item,
 )

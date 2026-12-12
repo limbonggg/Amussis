@@ -19,7 +19,7 @@ from amussis.engine._scoring.attribution import (
     scoring_item_snapshot,
 )
 from amussis.engine._state import recompute_stats
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     ensure_work_item_semantics,
     is_scoring_excluded_detector,
 )
@@ -38,11 +38,13 @@ from amussis.engine._state.merge_issues import (
     verify_disappeared,
 )
 from amussis.engine.assessment_modes import TRUSTED_ASSESSMENT_MODES
-from amussis.engine._state.schema import (
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_types import (
     ScanDiff,
     StateModel,
+)
+from amussis.engine._state.schema import (
     ensure_state_defaults,
-    utc_now,
     validate_state_invariants,
 )
 

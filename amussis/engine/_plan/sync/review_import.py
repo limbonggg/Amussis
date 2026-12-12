@@ -8,7 +8,11 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
 from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
-from amussis.engine._plan.schema import PlanModel, SupersededEntry, ensure_plan_defaults
+from amussis.engine.contracts.plan_types import (
+    PlanModel,
+    SupersededEntry,
+)
+from amussis.engine._plan.schema import ensure_plan_defaults
 from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.sync.triage import (
     compute_new_issue_ids,

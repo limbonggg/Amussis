@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.text_utils import slugify
 from amussis.engine._state.filtering import path_scoped_issues
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     counts_toward_objective_backlog,
     is_assessment_request,
     is_review_work_item,

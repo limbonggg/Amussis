@@ -27,7 +27,10 @@ from amussis.engine._plan.operations.cluster import (
 from amussis.engine._plan.operations.queue import move_items
 from amussis.engine._plan.operations.skip import skip_items, unskip_items
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
-from amussis.engine._plan.schema import ensure_plan_defaults, validate_plan
+from amussis.engine._plan.schema import (
+    ensure_plan_defaults,
+    validate_plan,
+)
 from amussis.engine._plan.step_completion import auto_complete_steps
 from amussis.engine._plan.sync.phase_cleanup import prune_synthetic_for_phase
 from amussis.engine._plan.sync.review_import import sync_plan_after_review_import

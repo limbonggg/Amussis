@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 from amussis.base.coercions import coerce_mapping
 

@@ -13,7 +13,7 @@ is deferred to call time here.
 
 from __future__ import annotations
 
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 
 
 def recompute_stats(

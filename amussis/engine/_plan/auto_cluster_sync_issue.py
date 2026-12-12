@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.registry import DETECTORS
 from amussis.engine._plan.cluster_semantics import (

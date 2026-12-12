@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.policy.stale import review_issue_snapshot_hash
-from amussis.engine._plan.schema import (
+from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,
     VALID_EPIC_DIRECTIONS,
-    VALID_SKIP_KINDS,
+)
+from amussis.engine._plan.schema import (
     empty_plan,
     ensure_plan_defaults,
+    VALID_SKIP_KINDS,
 )
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.triage.core import collect_triage_input
@@ -57,7 +59,7 @@ class TestSchemaDefaults:
 
     def test_plan_version_is_current(self):
         plan = empty_plan()
-        from amussis.engine._plan.schema import PLAN_VERSION
+        from amussis.engine.contracts.plan_types import PLAN_VERSION
 
         assert plan["version"] == PLAN_VERSION
 

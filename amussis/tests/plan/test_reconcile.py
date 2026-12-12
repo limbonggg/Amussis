@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from amussis.engine._plan.operations.cluster import add_to_cluster, create_cluster
 from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+)
 
 
 def _plan_with_queue(*ids: str) -> dict:

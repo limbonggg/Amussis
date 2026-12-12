@@ -11,7 +11,7 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.discovery.file_paths import safe_write_text
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.prompt_text import fence_untrusted_stable, single_line
-from amussis.engine._state.schema import utc_now
+from amussis.engine.contracts.issues import utc_now
 
 
 def _default_policy_path() -> Path:

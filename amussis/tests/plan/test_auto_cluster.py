@@ -23,7 +23,10 @@ from amussis.engine._plan.operations.cluster import (
     create_cluster,
     remove_from_cluster,
 )
-from amussis.engine._plan.schema import empty_plan, ensure_plan_defaults
+from amussis.engine._plan.schema import (
+    empty_plan,
+    ensure_plan_defaults,
+)
 from amussis.engine._work_queue.core import (
     QueueBuildOptions,
     build_work_queue,
@@ -924,7 +927,7 @@ def test_repair_ghost_cluster_refs():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     repaired = _repair_ghost_cluster_refs(plan, utc_now())
 
     assert repaired == 1
@@ -951,7 +954,7 @@ def test_repair_ghost_cluster_refs_no_ghosts():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     repaired = _repair_ghost_cluster_refs(plan, utc_now())
     assert repaired == 0
 
@@ -993,7 +996,7 @@ def test_repair_missing_override_for_cluster_member():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     repaired = _repair_ghost_cluster_refs(plan, utc_now())
 
     assert repaired == 1
@@ -1028,7 +1031,7 @@ def test_repair_override_points_wrong_cluster():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     repaired = _repair_ghost_cluster_refs(plan, utc_now())
 
     assert repaired >= 1
@@ -1059,7 +1062,7 @@ def test_repair_override_not_in_any_cluster():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     repaired = _repair_ghost_cluster_refs(plan, utc_now())
 
     assert repaired == 1
@@ -1094,7 +1097,7 @@ def test_repair_manual_cluster_wins_over_auto():
         "created_at": "2025-01-01T00:00:00+00:00",
     }
 
-    from amussis.engine._state.schema import utc_now
+    from amussis.engine.contracts.issues import utc_now
     _repair_ghost_cluster_refs(plan, utc_now())
 
     assert plan["overrides"]["a"]["cluster"] == "my-manual"

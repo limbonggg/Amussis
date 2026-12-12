@@ -16,10 +16,8 @@ from amussis.engine._plan.triage.stages.evidence_parsing import (
 from amussis.engine._plan.triage.validation.organize_policy import (
     validate_organize_against_dispositions,
 )
-from amussis.engine._plan.schema import (
-    IssueDisposition,
-    empty_plan,
-)
+from amussis.engine.contracts.plan_types import IssueDisposition
+from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.skip_policy import (
     VALID_SKIP_KINDS,
     skip_kind_requires_attestation,

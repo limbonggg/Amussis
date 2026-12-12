@@ -16,7 +16,7 @@ from amussis.engine._plan.persistence import (
     resolve_plan_load_status as resolve_persisted_plan_load_status,
 )
 from amussis.engine.plan_state import PlanLoadStatus
-from amussis.engine._state.schema import StateModel
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.scan_path_option import (
     ScanPathOption,
     _ScanPathFromState,

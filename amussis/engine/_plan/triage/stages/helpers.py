@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 from amussis.base.enums import Status
-from amussis.engine._plan.schema import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.cluster_membership import cluster_issue_ids
 from amussis.engine._plan.constants import is_synthetic_id
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
-from amussis.engine._state.issue_semantics import (
-    is_review_work_item,
-)
-from amussis.engine._state.schema import work_items_of
+from amussis.engine.contracts.issues import is_review_work_item
+from amussis.engine.contracts.state_reads import work_items_of
 
 from ..review_coverage import (
     active_triage_issue_ids,

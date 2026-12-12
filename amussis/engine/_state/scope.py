@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from amussis.base.enums import Status
-from amussis.engine._state.issue_semantics import is_defect_work_item
-from amussis.engine._state.schema import Issue
+from amussis.engine.contracts.issues import is_defect_work_item
+from amussis.engine.contracts.issues import Issue
 
 
 def path_scoped_issues(

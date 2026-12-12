@@ -1,4 +1,13 @@
-"""State schema/types, constants, and validation helpers."""
+"""State schema implementation (persistence-internal).
+
+Defaults, repair, validation, and the version ladder. The document
+shapes live in the contracts read port
+(:mod:`amussis.engine.contracts.state_types`) and the shared read
+helpers in :mod:`amussis.engine.contracts.state_reads`; both are
+re-exported here for this package's own callers. Outside `_state`,
+consume the ports (or the `engine.state_api` umbrella), never this
+module directly.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +27,7 @@ from amussis.base.coercions import (
 from amussis.base.discovery.paths import get_project_root
 from amussis.base.enums import Status, canonical_issue_status, issue_status_tokens
 from amussis.base.repair import RepairReport, discarded_shape
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     ensure_work_item_semantics,
     WORK_ITEM_KINDS,
     WORK_ITEM_ORIGINS,
@@ -26,7 +35,17 @@ from amussis.engine._state.issue_semantics import (
 from amussis.engine._state.schema_scores import (
     json_default,
 )
-from amussis.engine._state.schema_types import (
+from amussis.engine.contracts.state_reads import (
+    _coerce_scan_source,
+    preserve_integrity_target,
+    scan_inventory_available,
+    scan_metadata,
+    scan_metrics_available,
+    scan_reconstructed_issue_count,
+    scan_source,
+    work_items_of,
+)
+from amussis.engine.contracts.state_types import (
     AssessmentImportAuditEntry,
     AttestationLogEntry,
     ConcernDismissal,
@@ -156,16 +175,6 @@ def _as_non_negative_int(value: Any, default: int = 0) -> int:
     if number is None:
         return default
     return int(number) if number >= 0 else 0
-
-
-def work_items_of(state: Mapping[str, Any]) -> dict[str, WorkItem]:
-    """Return the canonical work-item mapping. Never returns a copy.
-
-    This is the only sanctioned way to reach work items. ``state["issues"]`` is
-    a legacy *on-disk* name handled exclusively by :func:`migrate_state_keys`.
-    """
-    items = state.get("work_items")
-    return cast(dict[str, WorkItem], items) if isinstance(items, dict) else {}
 
 
 @dataclass(frozen=True)
@@ -907,70 +916,3 @@ def validate_state_invariants(state: StatePayload | StateModel) -> None:
         problems = validate_work_item(issue_id, issue)
         if problems:
             raise ValueError(f"issue {issue_id!r}: {', '.join(problems)}")
-
-
-def _coerce_scan_source(
-    state: Mapping[str, Any],
-    metadata: Mapping[str, Any] | None = None,
-) -> str:
-    raw_metadata = metadata if isinstance(metadata, Mapping) else state.get("scan_metadata")
-    metadata_dict = raw_metadata if isinstance(raw_metadata, Mapping) else {}
-    raw_source = metadata_dict.get("source")
-    source = raw_source if isinstance(raw_source, str) else ""
-    if state.get("last_scan"):
-        return "scan"
-    if source == "plan_reconstruction":
-        return source
-    return "empty"
-
-
-def scan_source(state: Mapping[str, Any]) -> str:
-    """Return the normalized source that backs the current runtime state."""
-    metadata = state.get("scan_metadata")
-    return _coerce_scan_source(state, metadata if isinstance(metadata, Mapping) else None)
-
-
-def scan_metadata(state: Mapping[str, Any]) -> ScanMetadataModel:
-    """Return normalized scan metadata for capability-aware command logic."""
-    raw = state.get("scan_metadata")
-    if isinstance(raw, Mapping):
-        return cast(ScanMetadataModel, raw)
-    if state.get("last_scan"):
-        return {"source": "scan"}
-    return empty_state()["scan_metadata"]
-
-
-def scan_inventory_available(state: Mapping[str, Any]) -> bool:
-    """Whether command consumers can rely on the current issue inventory."""
-    return scan_source(state) in {"scan", "plan_reconstruction"}
-
-
-def scan_metrics_available(state: Mapping[str, Any]) -> bool:
-    """Whether scan-derived metrics/timestamps are present."""
-    return scan_source(state) == "scan"
-
-
-def scan_reconstructed_issue_count(state: Mapping[str, Any]) -> int:
-    """Return the number of issues reconstructed from a saved plan, if any."""
-    if scan_source(state) != "plan_reconstruction":
-        return 0
-    metadata = scan_metadata(state)
-    value = metadata.get("reconstructed_issue_count", 0)
-    if isinstance(value, int) and not isinstance(value, bool):
-        return max(0, value)
-    return 0
-
-
-def preserve_integrity_target(state: StateModel) -> float | None:
-    """Extract the current subjective integrity target so recompute doesn't erase it."""
-    raw_integrity = cast(object, state.get("subjective_integrity"))
-    if not isinstance(raw_integrity, dict):
-        return None
-    integrity = raw_integrity
-    raw = integrity.get("target_score")
-    if raw is None:
-        return None
-    try:
-        return max(0.0, min(100.0, float(raw)))
-    except (TypeError, ValueError):
-        return None

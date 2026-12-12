@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from amussis.base.text_utils import is_numeric
-from amussis.state_io import StateModel, utc_now
+from amussis.engine.contracts.issues import utc_now
+from amussis.engine.contracts.state_types import StateModel
 from amussis.engine.state_api import coerce_assessment_score
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.base.coercions import coerce_mapping
