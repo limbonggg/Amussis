@@ -6,7 +6,7 @@ Use this module from app/engine layers instead of importing
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +86,16 @@ def get_hook(lang_name: str, hook_name: str) -> object | None:
 def clear_hooks() -> None:
     """Clear all registered language hooks."""
     _registry_state.clear_hooks()
+
+
+def register_clear_listener(listener: Callable[[], None]) -> None:
+    """Run ``listener`` at the end of every registry :func:`clear`."""
+    _registry_state.register_clear_listener(listener)
+
+
+def clear() -> None:
+    """Full registry reset: registrations, load flags, load errors, hooks."""
+    _registry_state.clear()
 
 
 def shared_phase_labels() -> set[str]:
@@ -318,7 +328,9 @@ __all__ = [
     "record_phase_failure",
     "reset_script_import_caches",
     "all_items",
+    "clear",
     "clear_hooks",
+    "register_clear_listener",
     "get_hook",
     "get_load_errors",
     "register",

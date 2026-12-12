@@ -22,16 +22,16 @@ general dependency.
 What this module deliberately is not
 -----------------------------------
 * **Not a plugin bus.** This is a lookup, not an event system: no subscriber
-  registration, no hook chaining, no ordering guarantees, no dynamic
-  discovery of new hook kinds. Adding a second hook kind means adding a
-  real, exercised consumer first -- speculative breadth here is unmaintained
-  surface by definition, and the arch budget is what keeps that honest.
+    registration, no hook chaining, no ordering guarantees, no dynamic
+    discovery of new hook kinds. Adding a second hook kind means adding a
+    real, exercised consumer first -- speculative breadth here is unmaintained
+    surface by definition, and the arch budget is what keeps that honest.
 * **Not a write door.** Registration lives with the language framework
-  (``amussis.languages._framework.registry.state.register_lang_hooks``), next
-  to the plugin registry that owns it. This module never writes hooks; it
-  only resolves them. (An earlier public write path in this module was
-  removed after an audit found zero production callers: every language
-  package already registered through the framework state.)
+    (``amussis.languages._framework.registry.state.register_lang_hooks``), next
+    to the plugin registry that owns it. This module never writes hooks; it
+    only resolves them. (An earlier public write path in this module was
+    removed after an audit found zero production callers: every language
+    package already registered through the framework state.)
 
 Residual simplification path
 ----------------------------
@@ -87,7 +87,19 @@ class HookResolution:
         return self.status == "unavailable"
 
 
+_BOOTSTRAP_FAILURE_MESSAGES: dict[str, str] = {}
 _BOOTSTRAP_FAILURES_LOGGED: set[str] = set()
+_BOOTSTRAPPED_LANGUAGES: set[str] = set()
+
+
+def _reset_bootstrap_state() -> None:
+    """Forget every bootstrap attempt; run again after a registry clear."""
+    _BOOTSTRAP_FAILURES_LOGGED.clear()
+    _BOOTSTRAP_FAILURE_MESSAGES.clear()
+    _BOOTSTRAPPED_LANGUAGES.clear()
+
+
+_framework.register_clear_listener(_reset_bootstrap_state)
 
 
 def _bootstrap_language_module(module: object) -> None:
@@ -118,17 +130,30 @@ def _bootstrap_language_hooks(lang_name: str) -> str | None:
     one WARNING per file -- measured 100 identical lines for 5 languages x 20
     files. The aggregated ``Coverage reduced (test_coverage)`` record carries the
     detail; this line only needs to say it happened once.
+
+    Bootstrap itself also runs once per language per registry epoch: a language
+    that defines the module entrypoint but not the requested hook would
+    otherwise re-run ``register_hooks()``/``register()`` on every resolve miss
+    (once per file). Success and failure both mark the language; a registry
+    ``clear()`` re-arms it via ``_reset_bootstrap_state``.
     """
+    if lang_name in _BOOTSTRAPPED_LANGUAGES:
+        # A failed attempt replays its original message so callers still see
+        # ``unavailable``, never a false ``absent``.
+        return _BOOTSTRAP_FAILURE_MESSAGES.get(lang_name)
     module_name = f"amussis.languages.{lang_name}"
     try:
         module = sys.modules.get(module_name) or importlib.import_module(module_name)
         _bootstrap_language_module(module)
     except (ImportError, ValueError, TypeError, RuntimeError, OSError) as exc:
+        _BOOTSTRAPPED_LANGUAGES.add(lang_name)
         message = str(exc) or type(exc).__name__
+        _BOOTSTRAP_FAILURE_MESSAGES[lang_name] = message
         if lang_name not in _BOOTSTRAP_FAILURES_LOGGED:
             _BOOTSTRAP_FAILURES_LOGGED.add(lang_name)
             logger.warning("Unable to bootstrap language hooks for %s: %s", lang_name, message)
         return message
+    _BOOTSTRAPPED_LANGUAGES.add(lang_name)
     return None
 
 

@@ -56,23 +56,31 @@ def _pack_is_absent(exc: BaseException) -> bool:
 
 _AVAILABLE = False
 _UNAVAILABLE_REASON: str | None = None
-try:
-    import tree_sitter_language_pack  # noqa: F401
 
-    _AVAILABLE = True
-except PARSE_INIT_ERRORS as exc:
-    if _pack_is_absent(exc):
-        log_best_effort_failure(logger, "import tree_sitter_language_pack", exc)
-    else:
-        _UNAVAILABLE_REASON = f"{type(exc).__name__}: {exc}"
-        logger.warning(
-            "tree-sitter extras are installed but unusable (%s); tree-sitter "
-            "phases and grammars are disabled for this run. Reinstall with %s.",
-            _UNAVAILABLE_REASON,
-            TREESITTER_EXTRAS_HINT,
-        )
 
-phase_registry.set_treesitter_extras_state(_AVAILABLE, _UNAVAILABLE_REASON)
+def _probe_pack() -> None:
+    """Import the pack once and record the outcome in ``phase_registry``."""
+    global _AVAILABLE, _UNAVAILABLE_REASON
+    try:
+        import tree_sitter_language_pack  # noqa: F401
+
+        _AVAILABLE = True
+    except PARSE_INIT_ERRORS as exc:
+        if _pack_is_absent(exc):
+            log_best_effort_failure(logger, "import tree_sitter_language_pack", exc)
+        else:
+            _UNAVAILABLE_REASON = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "tree-sitter extras are installed but unusable (%s); tree-sitter "
+                "phases and grammars are disabled for this run. Reinstall with %s.",
+                _UNAVAILABLE_REASON,
+                TREESITTER_EXTRAS_HINT,
+            )
+    phase_registry.set_treesitter_extras_state(_AVAILABLE, _UNAVAILABLE_REASON)
+
+
+_probe_pack()
+phase_registry.set_treesitter_probe(_probe_pack)
 
 
 def is_available() -> bool:

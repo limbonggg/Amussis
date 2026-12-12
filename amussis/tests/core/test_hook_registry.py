@@ -18,14 +18,15 @@ from amussis.engine.hook_registry import (
 
 
 def _clear_lang_hooks() -> None:
-    """Reset registered hooks + bootstrap-failure log (test-only seam).
+    """Reset registered hooks + bootstrap state (test-only seam).
 
     The engine module no longer exposes a public clear; tests reset through
     the framework registry state that owns the hooks, plus the bootstrap log
-    kept in this module.
+    kept in this module. ``clear_hooks`` alone does not re-arm bootstrap (the
+    clear seam does), so reset both here to keep each test in a fresh epoch.
     """
     registry_state.clear_hooks()
-    registry_mod._BOOTSTRAP_FAILURES_LOGGED.clear()
+    registry_mod._reset_bootstrap_state()
 
 
 def test_get_lang_hook_lazy_loads_language_hooks() -> None:
@@ -53,6 +54,7 @@ def test_get_lang_hook_bootstraps_after_test_clear_without_reload(monkeypatch) -
 
 
 def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
+    """Bootstrap runs once per epoch; a registry clear is the retry boundary."""
     _clear_lang_hooks()
 
     sentinel = object()
@@ -73,6 +75,9 @@ def test_get_lang_hook_retries_after_import_failure(monkeypatch) -> None:
     monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
 
     assert get_lang_hook("retrylang", "test_coverage") is None
+    assert get_lang_hook("retrylang", "test_coverage") is None
+    assert attempts["count"] == 1
+    registry_state.clear()
     assert get_lang_hook("retrylang", "test_coverage") is sentinel
 
 
@@ -173,6 +178,66 @@ def test_parse_test_import_specs_hook_contract_accepts_test_path() -> None:
         / "app/commands/dev_scaffold_templates.py"
     ).read_text()
     assert "def parse_test_import_specs(_content: str, _test_path: str)" in template
+
+
+def test_bootstrap_runs_once_per_language_per_epoch(monkeypatch) -> None:
+    """An absent-hook miss must not re-run register_hooks on every resolve.
+
+    Detectors resolve hooks once per file; a language defining the entrypoint
+    but not the requested hook used to re-bootstrap per file. A registry
+    clear re-arms bootstrap (the counting module runs again exactly once).
+    """
+    _clear_lang_hooks()
+    calls = {"n": 0}
+    sentinel = object()
+    real_import_module = importlib.import_module
+
+    class _Module:
+        @staticmethod
+        def register_hooks() -> None:
+            calls["n"] += 1
+            registry_state.register_lang_hooks("countlang", test_coverage=sentinel)
+
+    def _fake_import_module(name: str, package: str | None = None):
+        if name == "amussis.languages.countlang":
+            return _Module()
+        if package is None:
+            return real_import_module(name)
+        return real_import_module(name, package)
+
+    monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
+
+    assert get_lang_hook("countlang", "no_such_hook") is None
+    assert get_lang_hook("countlang", "no_such_hook") is None
+    assert calls["n"] == 1
+
+    registry_state.clear()
+    assert get_lang_hook("countlang", "no_such_hook") is None
+    assert get_lang_hook("countlang", "no_such_hook") is None
+    assert calls["n"] == 2
+
+
+def test_failed_bootstrap_replays_unavailable_without_rerunning(monkeypatch) -> None:
+    """A failed bootstrap still reports unavailable, never a false absent."""
+    _clear_lang_hooks()
+    attempts = {"n": 0}
+    real_import_module = importlib.import_module
+
+    def _fake_import_module(name: str, package: str | None = None):
+        if name == "amussis.languages.failretrylang":
+            attempts["n"] += 1
+            raise ImportError("boom-once")
+        if package is None:
+            return real_import_module(name)
+        return real_import_module(name, package)
+
+    monkeypatch.setattr(registry_mod.importlib, "import_module", _fake_import_module)
+
+    first = resolve_lang_hook("failretrylang", "test_coverage")
+    second = resolve_lang_hook("failretrylang", "test_coverage")
+    assert first.status == second.status == "unavailable"
+    assert second.error == first.error == "boom-once"
+    assert attempts["n"] == 1
 
 
 def test_legacy_parse_test_import_specs_hook_fails_loudly(

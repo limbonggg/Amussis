@@ -534,6 +534,36 @@ def test_script_import_resolver_returns_empty_psr4_mapping_on_read_error(
     assert scripts_mod._read_composer_psr4(str(tmp_path)) == {}
 
 
+def test_script_import_caches_are_bounded_and_keep_negative_hits(tmp_path: Path) -> None:
+    """Caps hold under flood; a cached miss stays a miss without a re-walk."""
+    scripts_mod.reset_script_import_caches()
+    src = tmp_path / "app"
+    src.mkdir(parents=True, exist_ok=True)
+    (src / "Present.php").write_text("<?php\n", encoding="utf-8")
+
+    for i in range(600):
+        assert scripts_mod.resolve_php_import(f"Missing{i}", "", str(tmp_path)) is None
+    assert len(scripts_mod._PHP_FILE_CACHE) <= scripts_mod._MAX_PHP_FILE_CACHE_ENTRIES
+
+    # Negative caching still works within the cache: the flooded-out entry is
+    # re-resolved (still None), the retained negative hit never re-walks.
+    assert scripts_mod.resolve_php_import("Missing599", "", str(tmp_path)) is None
+    assert scripts_mod.resolve_php_import("Present", "", str(tmp_path)) == str(src / "Present.php")
+    scripts_mod.reset_script_import_caches()
+
+
+def test_reset_script_import_caches_also_clears_luau_at_scan_boundary(tmp_path: Path) -> None:
+    """One seam owns every script cache: Luau entries die with the PHP ones."""
+    scripts_mod._LUAU_ALIAS_CACHE[str(tmp_path)] = {"shared": "src/shared"}
+    scripts_mod._LUAU_MODULE_INDEX_CACHE[str(tmp_path)] = {"mod": ["x.luau"]}
+    scripts_mod.reset_script_import_caches(str(tmp_path))
+    assert str(tmp_path) not in scripts_mod._LUAU_ALIAS_CACHE
+    assert str(tmp_path) not in scripts_mod._LUAU_MODULE_INDEX_CACHE
+    scripts_mod._LUAU_ALIAS_CACHE[str(tmp_path)] = {}
+    scripts_mod.reset_script_import_caches()
+    assert scripts_mod._LUAU_ALIAS_CACHE == {}
+
+
 def test_script_import_cache_reset_invalidates_php_lookup_state(tmp_path: Path) -> None:
     scripts_mod.reset_script_import_caches()
 

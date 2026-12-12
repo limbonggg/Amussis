@@ -14,6 +14,11 @@ the extras installed -- the false alarm these tests lock out.
 from __future__ import annotations
 
 import copy
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -96,6 +101,93 @@ def test_bare_host_omits_phases_that_never_apply(monkeypatch):
     assert COHESION_LABEL in missing
     assert UNUSED_IMPORTS_LABEL not in missing
     assert missing[-1].startswith("tree-sitter extras")
+
+
+def test_not_yet_imported_state_is_probed_not_reported_absent(monkeypatch):
+    """A report before any tree-sitter import answers from a real attempt.
+
+    The probe records the state; the fake importer proves the import ran.
+    ``has_tree_sitter_language_pack`` then agrees with the recorded answer
+    instead of defaulting unknown to absent (False).
+    """
+    from amussis.languages._framework.base import phase_registry
+
+    probed = {"n": 0}
+
+    def fake_probe() -> None:
+        probed["n"] += 1
+        phase_registry.set_treesitter_extras_state(True, None)
+
+    monkeypatch.setattr(phase_registry, "set_treesitter_probe", lambda _p: None)
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", fake_probe)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 0)
+
+    assert capabilities.has_tree_sitter_language_pack() is True
+    assert probed["n"] == 1
+    # Second read hits the recorded state; no re-probe.
+    assert capabilities.has_tree_sitter_language_pack() is True
+    assert probed["n"] == 1
+
+
+def test_genuinely_absent_state_reports_absent_without_coverage_synthesis(monkeypatch):
+    """Recorded absence stays absent; unknown synthesizes nothing."""
+    from amussis.languages._framework.base import phase_registry
+
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", (False, None))
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+
+    assert capabilities.has_tree_sitter_language_pack() is False
+    assert capabilities._treesitter_unknown() is False
+    assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go"))
+
+
+def test_unknown_state_synthesizes_no_reduced_coverage(monkeypatch):
+    """No recorded answer (never probed) must not invent absent-extras losses."""
+    from amussis.languages._framework.base import phase_registry
+
+    monkeypatch.setattr(phase_registry, "_TREESITTER_EXTRAS", None)
+    monkeypatch.setattr(phase_registry, "_PROBE_TREESITTER", None)
+    monkeypatch.setattr(capabilities, "_PROBE_ATTEMPTS", 1)
+
+    assert capabilities._treesitter_unknown() is True
+    assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go")) == []
+
+
+def test_fresh_interpreter_probes_before_reporting_absent():
+    """No treesitter import yet: the predicate probes, never defaults False.
+
+    The in-process pins monkeypatch the probe; this subprocess pin exercises
+    the real one-time package import (`_probe_treesitter_extras` fallback)
+    in a clean interpreter where nothing imported treesitter first.
+    """
+    probe = (
+        "import json\n"
+        "from amussis.languages._framework.generic_support import capabilities as c\n"
+        "print(json.dumps({'pack': c.has_tree_sitter_language_pack(),"
+        " 'unknown': c._treesitter_unknown()}))\n"
+    )
+    repo_root = str(Path(__file__).resolve().parents[4])
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                p for p in (repo_root, os.environ.get("PYTHONPATH")) if p
+            ),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    lines = [row for row in proc.stdout.splitlines() if row.strip().startswith("{")]
+    assert lines, proc.stdout[-2000:]
+    data = json.loads(lines[-1])
+    # On any host the probed answer is recorded: never (False + unknown).
+    assert not (data["pack"] is False and data["unknown"] is True), data
 
 
 def test_bare_host_full_depth_plugin_omits_unused_imports(monkeypatch):
