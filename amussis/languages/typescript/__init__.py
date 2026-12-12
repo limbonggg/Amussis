@@ -131,26 +131,18 @@ def phase_sql_security(
     map ``/migrations/`` to GENERATED, whose detector policy skips
     ``security``, so the finding would be dropped again one layer later.
 
-    What the RLS check does NOT cover (disclosed in every finding's
-    remediation as well): it reasons per window -- from one ``CREATE VIEW`` to
-    the next -- not per statement, and the vouch test is name-blind: ANY
-    ``security_invoker = true`` text inside the window clears the nearest
-    preceding ``CREATE VIEW``, whatever view that clause actually names. Two
-    consequences a reader must know:
+    The RLS vouch test is name-bound: a view is cleared only when
+    ``security_invoker = true`` appears in its own CREATE VIEW statement
+    (up to the terminating ``;`` or the next CREATE VIEW) or in an
+    ``ALTER VIEW`` naming that same view. An ALTER VIEW naming a different
+    view does not vouch for this one, so ``CREATE VIEW a`` / ``CREATE VIEW
+    b`` / ``ALTER VIEW a SET (security_invoker = true)`` clears ``a`` and
+    flags ``b``.
 
-    1. False negative: in ``CREATE VIEW a`` / ``CREATE VIEW b`` /
-       ``ALTER VIEW a SET (security_invoker = true)``, the ALTER names the
-       FIRST view but lands in b's window (the last view's window runs to
-       end-of-file). Result: guarded ``a`` is flagged because its own window
-       lacks the clause, and unguarded ``b`` is silently cleared -- no finding
-       exists to carry a caveat, which is why the caveat lives in every
-       finding instead.
-    2. A migration that the check cleared while containing ``ALTER VIEW`` is
-       unverified until the ``WITH (security_invoker = true)`` clause is
-       confirmed inline on the view's own definition.
-
-    Statement-level parsing (which view each clause names) is out of scope
-    here; until it exists, inline ``WITH`` is the only trusted spelling.
+    What the RLS check does NOT cover: full statement parsing. A
+    ``security_invoker = true`` string literal inside a view body still
+    counts as the clause, and a CREATE VIEW whose name cannot be parsed
+    (none matched above) is flagged rather than cleared.
 
     Deliberately contributes NO potential. ``_run_phases`` merges phase
     potentials with ``dict.update``, so returning ``{"security": n}`` here
