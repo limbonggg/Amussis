@@ -332,7 +332,10 @@ def _run_jscpd_command(
     # tool failure. The Windows equivalent is a new process group so the
     # timeout path can still terminate the tree.
     popen_kwargs: dict = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        # The constant exists only on Windows, so it is resolved dynamically:
+        # a static reference fails type-checking on POSIX even though this
+        # branch never executes there.
+        {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
         if os.name == "nt"
         else {"start_new_session": True}
     )
