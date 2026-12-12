@@ -321,3 +321,43 @@ class TestUnusedDetectorNeverExecutesPlantedBinary:
             assert unused_mod._try_ruff(repo, "imports") == []
 
         assert captured["prefix"] == [os.path.abspath(safe)]
+
+
+class TestWindowsSpellingOrder:
+    def test_pathext_spelling_wins_over_extensionless_on_windows(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Bare+CMD both present: on Windows the executable form must win.
+
+        The Node.js distribution ships the POSIX launcher as extensionless
+        ``npx`` beside ``npx.CMD``; a bare-first order resolves the file
+        ``CreateProcess`` cannot run (WinError 193) and the tool never
+        executes at all. Simulated off Windows by patching the platform
+        probe — the resolution path is os.path-pure, so no pathlib flavor
+        interaction applies.
+        """
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        _executable(tools / "npx")
+        shim = _executable(tools / "npx.CMD")
+        monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
+        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "nt")
+
+        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(shim)
+
+    def test_extensionless_still_wins_off_windows(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """POSIX keeps the extensionless script as the primary executable."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        bare = _executable(tools / "npx")
+        _executable(tools / "npx.CMD")
+        monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
+        monkeypatch.setattr("amussis.base.exec_resolution.os.name", "posix")
+
+        assert resolve_tool_path("npx", repo, path=str(tools)) == os.path.abspath(bare)

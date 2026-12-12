@@ -116,7 +116,17 @@ def _at_or_inside(candidate_real: str, root_real: str) -> bool:
 
 
 def _candidate_spellings(tool: str) -> list[str]:
-    """Exact name first, then ``PATHEXT`` spellings when extensionless."""
+    """``PATHEXT`` spellings first on Windows, exact name first elsewhere.
+
+    Extensionless is the only executable shape on POSIX, so the bare name
+    leads there. On Windows the bare extensionless file is almost never a
+    PE image — the Node.js distribution, for example, ships the POSIX
+    launcher as ``npx`` beside the executable ``npx.CMD`` — so a bare-first
+    order resolves a file ``CreateProcess`` cannot run (WinError 193)
+    while the runnable sibling sits unconsidered. Windows therefore tries
+    every ``PATHEXT`` spelling first, keeping the bare name as last
+    resort for a genuinely extensionless executable.
+    """
     if "." in tool:
         return [tool]
     extensions = [
@@ -126,4 +136,7 @@ def _candidate_spellings(tool: str) -> list[str]:
         )
         if ext and ext != "."
     ]
-    return [tool, *(f"{tool}{ext}" for ext in extensions)]
+    spellings = [f"{tool}{ext}" for ext in extensions]
+    if os.name == "nt":
+        return [*spellings, tool]
+    return [tool, *spellings]
