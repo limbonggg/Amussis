@@ -5,8 +5,6 @@ from __future__ import annotations
 from amussis.engine.plan_triage import (
     auto_confirm_enrich_for_complete,
     auto_confirm_stage_for_complete,
-    first_missing_recorded_stage,
-    manual_cluster_names,
     require_enrich_stage_for_complete,
     require_organize_stage_for_complete,
     require_sense_check_stage_for_complete,
@@ -14,14 +12,6 @@ from amussis.engine.plan_triage import (
 
 from ..display.decisions import render_decision_message
 from .stage_policy import confirm_stage
-
-
-def _manual_cluster_names(plan: dict) -> list[str]:
-    return manual_cluster_names(plan)
-
-
-def _first_missing_recorded_stage(stages: dict, *, through_stage: str) -> str | None:
-    return first_missing_recorded_stage(stages, through_stage=through_stage)
 
 
 def _auto_confirm_stage_for_complete(

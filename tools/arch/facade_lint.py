@@ -27,6 +27,11 @@ Rules:
   scoring     : public facade amussis.state_scoring
                 private pkg   amussis.engine._scoring
                 -> KEEP and enforce
+  framework   : public facade amussis.languages.framework
+                private pkg   amussis.languages._framework
+                -> KEEP and enforce; language plugins (L3) and the
+                framework package itself are the sanctioned direct
+                consumers, everything above L3 goes through the facade
 
 Three units are reported, and conflating them was the bug this tool had:
 
@@ -93,7 +98,47 @@ RULES: list[dict[str, object]] = [
     {
         "name": "scoring",
         "private": "amussis.engine._scoring",
-        "facades": ["amussis.state_scoring"],
+        "facades": ["amussis.state_scoring", "amussis.engine.state_api"],
+    },
+    {
+        "name": "framework",
+        "private": "amussis.languages._framework",
+        "facades": ["amussis.languages.framework"],
+        # L3 plugins build on the framework directly by design; the facade
+        # is the door for layers above the plugins (app/engine/intelligence).
+        "exempt": [
+            "amussis.languages.bash",
+            "amussis.languages.clojure",
+            "amussis.languages.csharp",
+            "amussis.languages.cxx",
+            "amussis.languages.dart",
+            "amussis.languages.elixir",
+            "amussis.languages.erlang",
+            "amussis.languages.fsharp",
+            "amussis.languages.gdscript",
+            "amussis.languages.go",
+            "amussis.languages.haskell",
+            "amussis.languages.java",
+            "amussis.languages.javascript",
+            "amussis.languages.julia",
+            "amussis.languages.kotlin",
+            "amussis.languages.lua",
+            "amussis.languages.luau",
+            "amussis.languages.nim",
+            "amussis.languages.ocaml",
+            "amussis.languages.perl",
+            "amussis.languages.php",
+            "amussis.languages.powershell",
+            "amussis.languages.python",
+            "amussis.languages.r",
+            "amussis.languages.ruby",
+            "amussis.languages.rust",
+            "amussis.languages.scala",
+            "amussis.languages.scss",
+            "amussis.languages.swift",
+            "amussis.languages.typescript",
+            "amussis.languages.zig",
+        ],
     },
 ]
 

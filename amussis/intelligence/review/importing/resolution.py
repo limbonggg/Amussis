@@ -7,12 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
-from amussis.engine._state.schema import (
-    Issue,
-    StateModel,
-    utc_now,
-    work_items_of,
-)
+from amussis.state_io import Issue, StateModel, utc_now, work_items_of
 
 if TYPE_CHECKING:
     from amussis.state_io import ScanDiff

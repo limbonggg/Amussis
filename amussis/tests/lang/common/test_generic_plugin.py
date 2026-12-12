@@ -847,6 +847,81 @@ class TestDynamicRegistration:
         cq = next(d for d in DIMENSIONS if d.name == "Code quality")
         assert name not in cq.detectors
 
+    def test_register_detector_derives_scoring_policy_from_meta(self):
+        """A registered detector gets its scoring policy derived by callback.
+
+        This is the inverted seam: the framework (L2) publishes tier and
+        file_based on DetectorMeta and the policy table (L4) derives the
+        policy, so no upward import is needed for the policy to exist.
+        """
+        from amussis.base.registry import (
+            DetectorMeta,
+            register_detector,
+            unregister_detector,
+        )
+        from amussis.engine._scoring.policy.core import (
+            DETECTOR_SCORING_POLICIES,
+            DIMENSIONS,
+            FILE_BASED_DETECTORS,
+        )
+
+        name = "_test_meta_policy_1"
+        register_detector(DetectorMeta(
+            name=name, display="probe", dimension="Code quality",
+            action_type="manual_fix", guidance="probe", tier=3,
+            file_based=True,
+        ))
+        try:
+            policy = DETECTOR_SCORING_POLICIES[name]
+            assert policy.tier == 3
+            assert policy.dimension == "Code quality"
+            assert policy.file_based is True
+            assert name in FILE_BASED_DETECTORS
+            cq = next(d for d in DIMENSIONS if d.name == "Code quality")
+            assert name in cq.detectors
+        finally:
+            unregister_detector(name)
+        assert name not in DETECTOR_SCORING_POLICIES
+
+    def test_cold_generic_registration_materializes_policy(self):
+        """Cold interpreter: register a tool before policy.core ever loads.
+
+        The cli bootstrap imports policy.core, whose import-time sync must
+        backfill the derived policy from the live registry -- and the reset
+        base must stay catalog-only, so a later reset drops the probe
+        instead of resurrecting it as a phantom. Runs in a subprocess
+        because the parent process already has policy.core loaded.
+        """
+        code = (
+            "from amussis.languages._framework.generic_support.registration "
+            "import _register_generic_tool_specs\n"
+            "_register_generic_tool_specs([{"
+            "'id': '_cold_probe_reg', 'label': 'Cold probe', 'tier': 3,"
+            " 'fix_cmd': None, 'cmd': 'x', 'fmt': 'y'}])\n"
+            "import amussis.cli\n"
+            "import amussis.engine._scoring.policy.core as pc\n"
+            "from amussis.base.registry import DETECTORS\n"
+            "policy = pc.DETECTOR_SCORING_POLICIES['_cold_probe_reg']\n"
+            "assert policy.tier == 3 and policy.file_based is True, policy\n"
+            "assert '_cold_probe_reg' not in pc._BASE_DETECTOR_SCORING_POLICIES\n"
+            "from amussis.languages._framework.registry.discovery "
+            "import reset_runtime_state\n"
+            "reset_runtime_state()\n"
+            "assert '_cold_probe_reg' not in DETECTORS\n"
+            "assert '_cold_probe_reg' not in pc.DETECTOR_SCORING_POLICIES\n"
+            "assert len(DETECTORS) == 49, len(DETECTORS)\n"
+            "assert len(pc.DETECTOR_SCORING_POLICIES) == 49, "
+            "len(pc.DETECTOR_SCORING_POLICIES)\n"
+        )
+        from amussis.tests._hermetic_state import child_sandbox_env
+
+        result = subprocess.run(
+            [os.sys.executable, "-c", code],
+            capture_output=True, text=True, timeout=120,
+            env={**os.environ, **child_sandbox_env()},
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
     def test_register_detector_auto_refreshes_narrative(self):
         """register_detector should auto-refresh DETECTOR_TOOLS via callback."""
         from amussis.base.registry import (

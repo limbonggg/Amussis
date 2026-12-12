@@ -12,9 +12,12 @@ from amussis.engine.concerns import (
     cleanup_stale_dismissals,
     generate_concerns,
 )
-from amussis.engine._scoring.policy.core import HOLISTIC_POTENTIAL
-from amussis.engine._state.merge import MergeScanOptions, merge_scan
-from amussis.engine._state.schema import StateModel, utc_now
+from amussis.state_io import StateModel, utc_now
+from amussis.engine.state_api import (
+    HOLISTIC_POTENTIAL,
+    MergeScanOptions,
+    merge_scan,
+)
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
 from amussis.intelligence.review.importing.assessments import (

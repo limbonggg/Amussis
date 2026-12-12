@@ -194,7 +194,9 @@ def test_cluster_readers_survive_a_non_object_value(tmp_path, monkeypatch) -> No
     plan = load_plan(path)
 
     assert stage_helpers.unclustered_review_issues(plan) == []
-    assert completion_stages._manual_cluster_names(plan) == ["good"]
+    from amussis.engine._plan.triage.validation.completion_decisions import manual_cluster_names
+
+    assert manual_cluster_names(plan) == ["good"]
     assert [
         name for name, _ in enrich_checks._manual_clusters_with_issues(plan)
     ] == ["good"]

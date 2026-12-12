@@ -176,12 +176,11 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         )
 
 
-MAX_RUNTIME_UPWARD_EDGES = 27
+MAX_RUNTIME_UPWARD_EDGES = 24
 
 RUNTIME_UPWARD_BY_TARGET = {
     "amussis.engine._state.filtering": 17,
-    "amussis.engine.hook_registry": 3,
-    "amussis.engine._scoring.policy.core": 1,
+    "amussis.engine.hook_registry": 1,
     "amussis.intelligence.review.dimensions.data": 2,
     "amussis.engine._state.schema_types_issues": 2,
     "amussis.intelligence.integrity": 1,
@@ -194,7 +193,7 @@ def test_runtime_upward_edge_ratchet(graph) -> None:
 
     Cycle count cannot catch this: an upward edge is a *direction* defect and
     can exist with zero SCCs, which is exactly the state after the
-    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 27 upward edges).
+    ``engine/contracts`` re-file (0 cross-layer runtime SCCs, 24 upward edges).
     """
     adjacency, scopes = graph
     data = arch_graph.report(adjacency, scopes, scope_filter="runtime")
@@ -382,9 +381,10 @@ def test_facade_bypass_ratchet() -> None:
 MAX_BASELINE_PAIRS = {
     "work_queue": 0,
     "plan": 64,
-    "state": 272,
-    "scoring": 46,
+    "state": 178,
+    "scoring": 25,
     "concerns": 0,
+    "framework": 0,
 }
 
 
@@ -510,14 +510,13 @@ def test_upward_edge_budgets_match_the_architecture_record() -> None:
     editing one silently widens what passes. dev/ARCHITECTURE.md §3 tabulates
     the same numbers; a change here must move the doc table in the same commit.
     """
-    assert MAX_RUNTIME_UPWARD_EDGES == 27, (
+    assert MAX_RUNTIME_UPWARD_EDGES == 24, (
         "upward-edge ceiling changed — update dev/ARCHITECTURE.md §3 "
-        "(the ≤27 cap and the direction-rule prose) in the same change"
+        "(the ≤24 cap and the direction-rule prose) in the same change"
     )
     assert RUNTIME_UPWARD_BY_TARGET == {
         "amussis.engine._state.filtering": 17,
-        "amussis.engine.hook_registry": 3,
-        "amussis.engine._scoring.policy.core": 1,
+        "amussis.engine.hook_registry": 1,
         "amussis.intelligence.review.dimensions.data": 2,
         "amussis.engine._state.schema_types_issues": 2,
         "amussis.intelligence.integrity": 1,
@@ -576,8 +575,9 @@ def test_facade_budgets_match_the_architecture_record() -> None:
         "work_queue": 0,
         "concerns": 0,
         "plan": 64,
-        "state": 272,
-        "scoring": 46,
+        "state": 178,
+        "scoring": 25,
+        "framework": 0,
     }, (
         "facade bypass budgets changed — update dev/ARCHITECTURE.md §4 "
         "(the Budget column) in the same change"

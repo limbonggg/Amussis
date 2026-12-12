@@ -181,7 +181,33 @@ _LAZY_EXPORT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "amussis.engine._plan.triage.validation.completion_decisions",
-        ("AutoConfirmStageRequest", "CompletionReadiness", "evaluate_completion_readiness"),
+        (
+            "AutoConfirmStageRequest",
+            "CompletionReadiness",
+            "auto_confirm_enrich_for_complete",
+            "auto_confirm_stage_for_complete",
+            "completion_clusters_valid",
+            "completion_strategy_valid",
+            "confirm_existing_stages_valid",
+            "confirm_note_valid",
+            "confirm_strategy_valid",
+            "confirmed_text_or_error",
+            "evaluate_completion_readiness",
+            "find_all_trivial_clusters",
+            "first_missing_recorded_stage",
+            "manual_cluster_names",
+            "note_cites_new_issues_or_error",
+            "require_enrich_stage_for_complete",
+            "require_organize_stage_for_complete",
+            "require_prior_strategy_for_confirm",
+            "require_sense_check_stage_for_complete",
+            "required_completion_stages_valid",
+            "resolve_completion_strategy",
+            "resolve_confirm_existing_strategy",
+            "resolve_strategy_input",
+            "strategy_valid_or_error",
+            "validate_cluster_dependency_cycles",
+        ),
     ),
     (
         "amussis.engine._plan.triage.validation.decision_messages",
@@ -222,41 +248,6 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     for module, names in _LAZY_EXPORT_GROUPS
     for name in names
 }
-# The completion-decision helpers the application adapters genuinely need: the
-# engine keeps them private, this facade owns the stable public name for each.
-_COMPLETION_DECISION_EXPORTS = (
-    "auto_confirm_enrich_for_complete",
-    "auto_confirm_stage_for_complete",
-    "completion_clusters_valid",
-    "completion_strategy_valid",
-    "confirm_existing_stages_valid",
-    "confirm_note_valid",
-    "confirm_strategy_valid",
-    "confirmed_text_or_error",
-    "find_all_trivial_clusters",
-    "first_missing_recorded_stage",
-    "manual_cluster_names",
-    "note_cites_new_issues_or_error",
-    "require_enrich_stage_for_complete",
-    "require_organize_stage_for_complete",
-    "require_prior_strategy_for_confirm",
-    "require_sense_check_stage_for_complete",
-    "resolve_completion_strategy",
-    "resolve_confirm_existing_strategy",
-    "resolve_strategy_input",
-    "required_completion_stages_valid",
-    "strategy_valid_or_error",
-    "validate_cluster_dependency_cycles",
-)
-_LAZY_EXPORTS.update(
-    {
-        name: (
-            "amussis.engine._plan.triage.validation.completion_decisions",
-            f"_{name}",
-        )
-        for name in _COMPLETION_DECISION_EXPORTS
-    }
-)
 
 
 def __getattr__(name: str) -> object:

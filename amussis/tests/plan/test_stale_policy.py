@@ -397,7 +397,7 @@ class TestCurrentUnscoredIds:
     def test_unreadable_score_is_unscored_not_measured(self, payload):
         """A corrupt verdict carries no measurement, mirroring the scorer.
 
-        ``_placeholder_assessment`` in the scoring layer treats a payload
+        ``placeholder_assessment`` in the scoring layer treats a payload
         whose ``score`` cannot be read as a 0-100 number as a placeholder
         (zero weight). This mirror must agree: counting it as scored here
         would keep the dimension out of the review queue while the score
@@ -418,7 +418,7 @@ class TestCurrentUnscoredIds:
     def test_truthy_non_true_placeholder_flag_is_not_a_placeholder(self):
         """Only a literal ``True`` marks a payload unmeasured.
 
-        The mirrored predicates (``_placeholder_assessment``,
+        The mirrored predicates (``placeholder_assessment``,
         ``_assessed_dimension_keys``) compare with ``is True``, so a persisted
         truthy non-bool such as ``"false"`` must not be read as reset-pending
         here — that would report a dimension the score does count as unscored.

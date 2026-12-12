@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.languages._framework.registry import discovery as _discovery_mod
-from amussis.languages._framework.registry import state as registry_state
+from amussis.languages._framework.registry import state as _registry_state
 from amussis.languages._framework.base.types import (
     BoundaryRule,
     DetectorCoverageRecord,
@@ -25,6 +25,13 @@ from amussis.languages._framework.base.types import (
     ScanCoverageRecord,
 )
 from amussis.languages._framework.base.types_shared import PHASE_FAILURE_REASON
+from amussis.languages._framework.base.signal_patterns import (
+    AUTH_GUARD_TOKEN_RE,
+    AUTH_LOOKUP_TOKEN_RE,
+    DEPRECATION_MARKER_RE,
+    MIGRATION_TODO_RE,
+    SERVICE_ROLE_TOKEN_RE,
+)
 from amussis.languages._framework.runtime_support.runtime import (
     LangRun,
     LangRunOverrides,
@@ -36,8 +43,49 @@ from amussis.languages._framework.registry.resolution import (
     get_lang,
     make_lang_config,
 )
+from amussis.languages._framework.contract_validation import validate_lang_contract
+from amussis.languages._framework.policy import REQUIRED_DIRS, REQUIRED_FILES
+from amussis.languages._framework.registry.registration import register_lang_class
+from amussis.languages._framework.structure_validation import validate_lang_structure
+from amussis.languages._framework.base.signal_patterns import (
+    AUTH_GUARD_TOKEN_RE,
+    AUTH_LOOKUP_TOKEN_RE,
+    DEPRECATION_MARKER_RE,
+    MIGRATION_TODO_RE,
+    SERVICE_ROLE_TOKEN_RE,
+)
 
 load_all = _discovery_mod.load_all
+
+
+def register(name: str, cfg: LangConfig) -> None:
+    """Register a language config by name."""
+    _registry_state.register(name, cfg)
+
+
+def get_load_errors() -> dict[str, BaseException]:
+    """Return plugin load errors recorded during discovery."""
+    return _registry_state.get_load_errors()
+
+
+def all_items() -> list[tuple[str, LangConfig]]:
+    """Return a snapshot of all registered ``(name, config)`` pairs."""
+    return list(_registry_state.all_items())
+
+
+def register_lang_hooks(lang_name: str, *, test_coverage: object | None = None) -> None:
+    """Register optional detector hook modules for a language."""
+    _registry_state.register_lang_hooks(lang_name, test_coverage=test_coverage)
+
+
+def get_hook(lang_name: str, hook_name: str) -> object | None:
+    """Return a previously-registered language hook, if present."""
+    return _registry_state.get_hook(lang_name, hook_name)
+
+
+def clear_hooks() -> None:
+    """Clear all registered language hooks."""
+    _registry_state.clear_hooks()
 
 
 def shared_phase_labels() -> set[str]:
@@ -224,7 +272,10 @@ def drop_excluded_entries(
 
 
 __all__ = [
+    "AUTH_GUARD_TOKEN_RE",
+    "AUTH_LOOKUP_TOKEN_RE",
     "BoundaryRule",
+    "DEPRECATION_MARKER_RE",
     "DetectorCoverageRecord",
     "LangConfig",
     "LangRun",
@@ -235,7 +286,9 @@ __all__ = [
     "FixResult",
     "LangRuntimeContract",
     "LangSecurityResult",
+    "MIGRATION_TODO_RE",
     "PHASE_FAILURE_REASON",
+    "SERVICE_ROLE_TOKEN_RE",
     "ScanCoverageRecord",
     "auto_detect_lang",
     "available_langs",
@@ -247,6 +300,16 @@ __all__ = [
     "enable_parse_cache",
     "get_lang",
     "load_all",
+    "REQUIRED_DIRS",
+    "REQUIRED_FILES",
+    "register_lang_class",
+    "AUTH_GUARD_TOKEN_RE",
+    "AUTH_LOOKUP_TOKEN_RE",
+    "DEPRECATION_MARKER_RE",
+    "MIGRATION_TODO_RE",
+    "SERVICE_ROLE_TOKEN_RE",
+    "validate_lang_contract",
+    "validate_lang_structure",
     "make_lang_run",
     "make_lang_config",
     "prewarm_review_phase_detectors",
@@ -254,7 +317,12 @@ __all__ = [
     "phase_detector_ids",
     "record_phase_failure",
     "reset_script_import_caches",
-    "registry_state",
+    "all_items",
+    "clear_hooks",
+    "get_hook",
+    "get_load_errors",
+    "register",
+    "register_lang_hooks",
     "shared_phase_labels",
     "treesitter_extras_coverage_records",
 ]

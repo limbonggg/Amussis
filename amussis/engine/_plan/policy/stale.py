@@ -153,7 +153,7 @@ def current_stale_ids(
 def _assessment_is_placeholder(payload: object) -> bool:
     """Whether a ``subjective_assessments`` payload records no measurement yet.
 
-    Mirrors ``_placeholder_assessment`` in
+    Mirrors ``placeholder_assessment`` in
     ``amussis.engine._scoring.subjective.core`` — the predicate that decides
     whether a dimension carries weight in the score — and
     ``_assessed_dimension_keys`` in

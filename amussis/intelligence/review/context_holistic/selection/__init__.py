@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from amussis.engine.contracts.zones import EXCLUDED_ZONE_VALUES
 
 if TYPE_CHECKING:
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
 
 from .contexts import (
     api_surface_context as _api_surface_context,

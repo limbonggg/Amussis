@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING, Any
 from amussis.base.coercions import coerce_mapping, coerce_percent
 from amussis.base.enums import Status
 from amussis.base.output.terminal import format_name_list
-from amussis.engine._state.resolution import coerce_assessment_score
-from amussis.engine._state.schema import StateModel, utc_now, work_items_of
+from amussis.state_io import StateModel, utc_now, work_items_of
+from amussis.engine.state_api import coerce_assessment_score
 from amussis.intelligence.review.dimensions import normalize_dimension_name
 from amussis.intelligence.review.dimensions.data import load_dimensions_for_lang
 from amussis.intelligence.review.importing.cache import refresh_review_file_cache
@@ -172,7 +172,7 @@ def update_holistic_review_cache(
 def _assessed_dimension_keys(state: StateModel) -> set[str]:
     """Return dimension keys that have real (non-placeholder) assessments.
 
-    Mirrors ``_placeholder_assessment`` in
+    Mirrors ``placeholder_assessment`` in
     ``amussis.engine._scoring.subjective.core``: a payload whose ``score``
     cannot be read as a 0-100 number carries no verdict, so it must not
     count as covering its dimension here — the score weights it zero as a

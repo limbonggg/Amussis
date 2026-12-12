@@ -615,7 +615,7 @@ def phase_subjective_review(
     for dim_key in default_dims:
         assessment = assessments.get(dim_key)
         if isinstance(assessment, dict):
-            # Mirrors ``_placeholder_assessment`` in
+            # Mirrors ``placeholder_assessment`` in
             # ``engine._scoring.subjective.core`` (spelled here: languages
             # must not import ``engine._scoring``): a payload whose score
             # cannot be read as a 0-100 number carries no verdict and the

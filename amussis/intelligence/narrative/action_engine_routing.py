@@ -6,13 +6,13 @@ from collections.abc import Callable
 from typing import Any
 
 from amussis.base.output.pluralize import pluralize
-from amussis.engine._scoring.results.core import get_dimension_for_detector
-from amussis.engine._state.issue_semantics import (
+from amussis.engine.contracts.issues import (
     ASSESSMENT_REQUEST,
-    REVIEW_DEFECT,
     REVIEW_CONCERN,
+    REVIEW_DEFECT,
     infer_work_item_kind,
 )
+from amussis.engine.state_api import get_dimension_for_detector
 from amussis.intelligence.narrative._constants import DETECTOR_TOOLS
 from amussis.intelligence.narrative.action_models import ActionItem
 from amussis.intelligence.narrative.types import DebtAnalysis

@@ -13,7 +13,7 @@ from amussis.intelligence.review._prepare.helpers import HOLISTIC_WORKFLOW
 
 if TYPE_CHECKING:
     from amussis.intelligence.review.prepare import HolisticReviewPrepareOptions
-    from amussis.languages._framework.base.types import LangRuntimeContract
+    from amussis.languages.framework import LangRuntimeContract
     from amussis.state_io import StateModel
 
 from .prepare_holistic_batches import HolisticBatchAssemblyDependencies
