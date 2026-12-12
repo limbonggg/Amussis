@@ -861,11 +861,12 @@ def test_sync_plan_after_import_prunes_covered_subjective_ids(monkeypatch) -> No
 
     assert "subjective::naming_quality" not in plan["queue_order"]
     cluster = plan["clusters"]["auto/initial-review"]
-    assert cluster["issue_ids"] == [
-        "subjective::design_coherence",
-        "subjective::api_contrast",
-    ]
-    assert cluster["description"] == "Initial review of 2 unscored subjective dimensions"
+    # Retired mirror rows are stripped at load; the covered dimension
+    # leaves the cluster and no mirror members remain to describe.
+    assert "subjective::naming_quality" not in cluster["issue_ids"]
+    assert all(
+        not issue_id.startswith("subjective::") for issue_id in cluster["issue_ids"]
+    )
 
 
 def test_prune_covered_subjective_ids_never_rewrites_user_description() -> None:

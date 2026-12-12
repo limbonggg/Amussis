@@ -1,4 +1,4 @@
-"""Synthetic skip visibility and never-reviewed dimension lifecycle regressions."""
+"""Canonical request skip visibility and phase-release regressions."""
 
 from __future__ import annotations
 
@@ -55,7 +55,6 @@ def _subjective_state(*dimension_keys: str, initial: bool = False) -> dict:
 
 def _plan_with_subjective_items(*dimension_keys: str) -> dict:
     plan = empty_plan()
-    plan["queue_order"] = [f"subjective::{key}" for key in dimension_keys]
     plan["refresh_state"] = {
         "lifecycle_phase": "plan",
         "postflight_scan_completed_at_scan_count": 5,
@@ -72,12 +71,12 @@ def _visible_ids(state: dict, plan: dict) -> set[str]:
 
 
 @pytest.mark.parametrize("initial", [True, False], ids=["initial", "postflight"])
-def test_skip_unskip_filters_only_the_matching_synthetic_dimension(initial: bool) -> None:
+def test_skip_unskip_filters_only_the_matching_canonical_dimension(initial: bool) -> None:
     state = _subjective_state("naming_quality", "error_consistency", initial=initial)
     original_state = deepcopy(state)
     plan = _plan_with_subjective_items("naming_quality", "error_consistency")
-    skipped_id = "subjective::naming_quality"
-    remaining_id = "subjective::error_consistency"
+    skipped_id = "subjective_review::.::naming_quality"
+    remaining_id = "subjective_review::.::error_consistency"
     expected_phase = (
         LIFECYCLE_PHASE_REVIEW_INITIAL
         if initial
@@ -107,11 +106,11 @@ def test_skip_unskip_filters_only_the_matching_synthetic_dimension(initial: bool
 
 
 @pytest.mark.parametrize("initial", [True, False], ids=["initial", "postflight"])
-def test_skipping_last_subjective_item_releases_phase_until_unskipped(initial: bool) -> None:
+def test_skipping_last_canonical_item_releases_phase_until_unskipped(initial: bool) -> None:
     state = _subjective_state("naming_quality", initial=initial)
     original_state = deepcopy(state)
     plan = _plan_with_subjective_items("naming_quality")
-    subjective_id = "subjective::naming_quality"
+    subjective_id = "subjective_review::.::naming_quality"
     expected_phase = (
         LIFECYCLE_PHASE_REVIEW_INITIAL
         if initial
@@ -123,8 +122,8 @@ def test_skipping_last_subjective_item_releases_phase_until_unskipped(initial: b
 
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == LIFECYCLE_PHASE_SCAN
-    assert _visible_ids(state, plan) == set()
-    assert WORKFLOW_DEFERRED_DISPOSITION_ID not in {
+    assert _visible_ids(state, plan) == {WORKFLOW_DEFERRED_DISPOSITION_ID}
+    assert WORKFLOW_DEFERRED_DISPOSITION_ID in {
         item["id"] for item in snapshot.all_scan_items
     }
     assert snapshot.subjective_initial_count == 0
@@ -139,18 +138,18 @@ def test_skipping_last_subjective_item_releases_phase_until_unskipped(initial: b
     assert state == original_state
 
 
-def test_unrelated_synthetic_skip_preserves_subjective_visibility_and_assessments() -> None:
+def test_unrelated_canonical_skip_preserves_visibility_and_assessments() -> None:
     state = _subjective_state("naming_quality", "error_consistency")
     original_state = deepcopy(state)
     plan = _plan_with_subjective_items("naming_quality", "error_consistency")
 
-    skip_items(plan, ["subjective::abstraction_fit"])
+    skip_items(plan, ["subjective_review::.::abstraction_fit"])
 
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     assert _visible_ids(state, plan) == {
-        "subjective::naming_quality",
-        "subjective::error_consistency",
+        "subjective_review::.::naming_quality",
+        "subjective_review::.::error_consistency",
     }
     assert snapshot.subjective_postflight_count == 2
     assert snapshot.assessment_postflight_count == 2
@@ -158,24 +157,35 @@ def test_unrelated_synthetic_skip_preserves_subjective_visibility_and_assessment
 
 
 @pytest.mark.parametrize("skip_kind", ["temporary", "permanent"])
-def test_fresh_cycle_reconciliation_resurfaces_skipped_never_reviewed_dimensions(
+def test_fresh_cycle_reconciliation_holds_skipped_never_reviewed_dimensions(
     skip_kind: str,
 ) -> None:
+    """A skipped canonical request stays skipped across reconcile.
+
+    Dimensions are not queue rows, so there is nothing to resurface
+    into ``queue_order``: the skip holds, the phase releases to scan,
+    and a temporary skip surfaces the deferred-disposition gate.
+    Unskipping returns the request to the served lane.
+    """
     state = _subjective_state("naming_quality", initial=True)
     original_state = deepcopy(state)
     plan = empty_plan()
-    subjective_id = "subjective::naming_quality"
-    skip_items(plan, [subjective_id], kind=skip_kind)
-    assert _visible_ids(state, plan).isdisjoint({subjective_id})
+    request_id = "subjective_review::.::naming_quality"
+    skip_items(plan, [request_id], kind=skip_kind)
+    assert _visible_ids(state, plan).isdisjoint({request_id})
 
-    result = reconcile_plan(plan, state, target_strict=95.0)
+    reconcile_plan(plan, state, target_strict=95.0)
 
     snapshot = build_queue_snapshot(state, plan=plan)
-    assert subjective_id in result.subjective.resurfaced
-    assert subjective_id not in plan["skipped"]
-    assert subjective_id in plan["queue_order"]
-    assert snapshot.phase == LIFECYCLE_PHASE_REVIEW_INITIAL
-    assert snapshot.subjective_initial_count == 1
+    assert request_id in plan["skipped"]
+    assert request_id not in plan["queue_order"]
+    assert snapshot.phase == LIFECYCLE_PHASE_SCAN
+    assert snapshot.subjective_initial_count == 0
     assert snapshot.subjective_postflight_count == 0
-    assert _visible_ids(state, plan) == {subjective_id}
+    assert request_id not in _visible_ids(state, plan)
+    if skip_kind == "temporary":
+        assert WORKFLOW_DEFERRED_DISPOSITION_ID in _visible_ids(state, plan)
+
+    unskip_items(plan, [request_id])
+    assert _visible_ids(state, plan) == {request_id}
     assert state == original_state

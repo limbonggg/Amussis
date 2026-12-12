@@ -107,10 +107,14 @@ def same_cycle_assessment_coverage(
         if not isinstance(dimensions, list):
             continue
         for item_id in dimensions:
-            if isinstance(item_id, str) and item_id.startswith("subjective::"):
-                covered.setdefault(item_id.removeprefix("subjective::"), set()).add(
-                    timestamp
-                )
+            if not isinstance(item_id, str):
+                continue
+            # Legacy logs name retired `subjective::<dimension>` rows;
+            # canonical requests key on the bare dimension.
+            dimension = item_id.removeprefix("subjective::")
+            dimension = dimension.removeprefix("subjective_review::.::")
+            if dimension and dimension != item_id:
+                covered.setdefault(dimension, set()).add(timestamp)
 
     latest_timestamp = latest_audit["timestamp"].strip()
     legacy_latest = latest_timestamp if latest_timestamp in legacy_timestamps else ""

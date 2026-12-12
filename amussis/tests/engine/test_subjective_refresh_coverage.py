@@ -63,7 +63,7 @@ def _partial_imports(*, legacy: bool = False) -> tuple[dict, dict]:
             {
                 "action": "review_import_sync",
                 "timestamp": timestamp,
-                "detail": {"covered_subjective": [f"subjective::{dimension}"]},
+                "detail": {"covered_subjective": [f"subjective_review::.::{dimension}"]},
             }
         )
     return state, plan

@@ -758,7 +758,7 @@ def test_sync_issue_clusters_handles_name_collisions_and_user_modified_clusters(
 def test_sync_workflow_helpers_inject_expected_items(monkeypatch) -> None:
     plan = {"queue_order": ["triage::observe", "review::x"]}
     state = {"issues": {"id1": {"status": "open", "detector": "unused"}}}
-    policy = SimpleNamespace(unscored_ids=set(), has_objective_backlog=True)
+    policy = SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True)
 
     r1 = sync_workflow_mod.sync_score_checkpoint_needed(plan, state, policy=policy)
     assert r1.injected == ["workflow::score-checkpoint"]
@@ -788,7 +788,7 @@ def test_sync_workflow_helpers_inject_expected_items(monkeypatch) -> None:
     r4 = sync_workflow_mod.sync_communicate_score_needed(
         plan,
         state,
-        policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
+        policy=SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True),
     )
     assert r4.auto_resolved == ["workflow::communicate-score"]
     assert plan["queue_order"] == []
@@ -822,7 +822,7 @@ def test_sync_create_plan_prunes_stale_prompt_after_completed_triage() -> None:
         "last_scan": "2026-10-12T00:00:00Z",
         "dimension_scores": {},
     }
-    policy = SimpleNamespace(unscored_ids=set(), has_objective_backlog=True)
+    policy = SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True)
 
     result = sync_workflow_mod.sync_create_plan_needed(plan, state, policy=policy)
 
@@ -840,7 +840,7 @@ def test_sync_create_plan_prunes_stale_prompt_after_completed_triage() -> None:
 def test_sync_create_plan_preserves_initial_objective_only_planning() -> None:
     plan = {"queue_order": []}
     state = {"issues": {"unused::first-cycle": {"status": "open", "detector": "unused"}}}
-    policy = SimpleNamespace(unscored_ids=set(), has_objective_backlog=True)
+    policy = SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True)
 
     result = sync_workflow_mod.sync_create_plan_needed(plan, state, policy=policy)
 
@@ -984,16 +984,20 @@ def test_sync_communicate_score_reinjects_after_trusted_score_import_when_sentin
     assert plan["plan_start_scores"]["strict"] == 74.5
 
 
-def test_sync_communicate_score_defers_when_subjective_items_still_queued() -> None:
+def test_sync_communicate_score_defers_when_subjective_work_still_owed() -> None:
     plan = {
-        "queue_order": ["subjective::naming_quality", "triage::observe"],
+        "queue_order": ["triage::observe"],
         "plan_start_scores": {"strict": 70.0},
     }
 
     result = sync_workflow_mod.sync_communicate_score_needed(
         plan,
         state={"issues": {}},
-        policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
+        policy=SimpleNamespace(
+            unscored_ids=set(),
+            stale_ids=frozenset({"subjective::naming_quality"}),
+            has_objective_backlog=True,
+        ),
         current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
@@ -1017,7 +1021,9 @@ def test_sync_communicate_score_still_auto_resolves_when_no_subjective_items_que
     result = sync_workflow_mod.sync_communicate_score_needed(
         plan,
         state={"issues": {}},
-        policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
+        policy=SimpleNamespace(
+            unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True
+        ),
         current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
@@ -1040,7 +1046,7 @@ def test_sync_communicate_score_default_behavior_ignores_subjective_queue_conten
     result = sync_workflow_mod.sync_communicate_score_needed(
         plan,
         state={"issues": {}},
-        policy=SimpleNamespace(unscored_ids=set(), has_objective_backlog=True),
+        policy=SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True),
         current_scores=ScoreSnapshot(
             strict=74.5,
             overall=74.5,
@@ -1065,7 +1071,7 @@ def test_sync_workflow_injection_removes_stale_skip_entries() -> None:
         },
     }
     state = {"issues": {"id1": {"status": "open", "detector": "unused"}}}
-    policy = SimpleNamespace(unscored_ids=set(), has_objective_backlog=True)
+    policy = SimpleNamespace(unscored_ids=set(), stale_ids=frozenset(), has_objective_backlog=True)
 
     result = sync_workflow_mod.sync_create_plan_needed(plan, state, policy=policy)
 
@@ -1118,7 +1124,7 @@ def test_queue_snapshot_enforces_phase_boundaries() -> None:
     }
     initial = snapshot_mod.build_queue_snapshot(state, plan=None)
     assert initial.phase == refresh_lifecycle_mod.LIFECYCLE_PHASE_REVIEW_INITIAL
-    assert [item["id"] for item in initial.execution_items] == ["subjective::naming_quality"]
+    assert [item["id"] for item in initial.execution_items] == ["subjective_review::.::naming_quality"]
 
     execute = snapshot_mod.build_queue_snapshot(
         {
@@ -1135,10 +1141,12 @@ def test_queue_snapshot_enforces_phase_boundaries() -> None:
                 "naming_quality": {"score": 70.0}
             },
         },
-        plan={"queue_order": ["subjective::naming_quality"], "plan_start_scores": {"strict": 75.0}},
+        plan={"queue_order": [], "plan_start_scores": {"strict": 75.0}},
     )
-    assert execute.phase == refresh_lifecycle_mod.LIFECYCLE_PHASE_SCAN
-    assert [item["id"] for item in execute.execution_items] == ["workflow::run-scan"]
+    assert execute.phase == refresh_lifecycle_mod.LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
+    assert [item["id"] for item in execute.execution_items] == [
+        "subjective_review::.::naming_quality"
+    ]
     backlog_ids = {item["id"] for item in execute.backlog_items}
     assert "unused::a" in backlog_ids
 
@@ -1197,10 +1205,10 @@ def test_queue_snapshot_skipped_subjective_item_does_not_mask_execution() -> Non
         "subjective_assessments": {"naming_quality": {"score": 70.0}},
     }
     plan = {
-        "queue_order": ["unused::a", "subjective::naming_quality"],
+        "queue_order": ["unused::a"],
         "skipped": {
-            "subjective::naming_quality": {
-                "issue_id": "subjective::naming_quality",
+            "subjective_review::.::naming_quality": {
+                "issue_id": "subjective_review::.::naming_quality",
                 "kind": "temporary",
             }
         },
@@ -1212,7 +1220,7 @@ def test_queue_snapshot_skipped_subjective_item_does_not_mask_execution() -> Non
 
     assert snapshot.phase == refresh_lifecycle_mod.LIFECYCLE_PHASE_EXECUTE
     assert [item["id"] for item in snapshot.execution_items] == ["unused::a"]
-    assert "subjective::naming_quality" not in {
+    assert "subjective_review::.::naming_quality" not in {
         item["id"] for item in snapshot.backlog_items
     }
 
@@ -1351,8 +1359,8 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
                 "summary": "review finding",
                 "detail": {"dimension": "naming_quality"},
             },
-            "subjective_review::naming_quality": {
-                "id": "subjective_review::naming_quality",
+            "subjective_review::.::naming_quality": {
+                "id": "subjective_review::.::naming_quality",
                 "detector": "subjective_review",
                 "status": "open",
                 "file": "src/a.py",
@@ -1423,7 +1431,7 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
         == refresh_lifecycle_mod.LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     )
     assert [item["id"] for item in assessment_with_review_snapshot.execution_items] == [
-        "subjective_review::naming_quality",
+        "subjective_review::.::naming_quality",
     ]
     assert "review::src/a.py::naming" in {
         item["id"] for item in assessment_with_review_snapshot.backlog_items
@@ -1440,8 +1448,8 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
         }
         | {
             "issues": {
-                "subjective_review::naming_quality": assessment_state["issues"][
-                    "subjective_review::naming_quality"
+                "subjective_review::.::naming_quality": assessment_state["issues"][
+                    "subjective_review::.::naming_quality"
                 ]
             }
         },
@@ -1456,8 +1464,7 @@ def test_queue_snapshot_orders_scan_assessment_workflow_and_triage_postflight() 
         == refresh_lifecycle_mod.LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT
     )
     assert [item["id"] for item in assessment_only_snapshot.execution_items] == [
-        "subjective::naming_quality",
-        "subjective_review::naming_quality",
+        "subjective_review::.::naming_quality",
     ]
     assert "review::src/a.py::naming" not in {
         item["id"] for item in assessment_only_snapshot.backlog_items

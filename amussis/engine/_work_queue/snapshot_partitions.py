@@ -383,14 +383,28 @@ def _build_item_partitions(
         },
     )
 
-    postflight_assessment_items = [
-        item
-        for item in subjective_postflight_items
-        if not (
-            item.get("kind") == "subjective_dimension"
-            and int((coerce_mapping(item.get("detail"))).get("open_review_issues", 0)) > 0
-        )
-    ] + list(assessment_request_items_list)
+    _seen_assessment_ids: set[str] = set()
+    postflight_assessment_items = []
+    for _item in subjective_postflight_items:
+        if (
+            _item.get("kind") == "subjective_dimension"
+            and int(
+                (coerce_mapping(_item.get("detail"))).get("open_review_issues", 0)
+            )
+            > 0
+        ):
+            continue
+        _item_id = str(_item.get("id", ""))
+        if _item_id and _item_id in _seen_assessment_ids:
+            continue
+        _seen_assessment_ids.add(_item_id)
+        postflight_assessment_items.append(_item)
+    for _item in assessment_request_items_list:
+        _item_id = str(_item.get("id", ""))
+        if _item_id and _item_id in _seen_assessment_ids:
+            continue
+        _seen_assessment_ids.add(_item_id)
+        postflight_assessment_items.append(_item)
     postflight_review_items = list(executable_review_items)
     triage_in_queue = bool(
         isinstance(effective_plan, dict)

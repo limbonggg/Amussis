@@ -7,6 +7,7 @@ queue rows: they surface as canonical assessment requests in state.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from amussis.base.enums import Status
@@ -26,7 +27,11 @@ from amussis.engine._plan.constants import (
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
 )
+from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
 from amussis.engine._plan.triage.snapshot import build_triage_snapshot
+from amussis.engine._work_queue.assessment_refresh import (
+    same_cycle_assessment_coverage,
+)
 from amussis.engine._scoring.subjective.core import DISPLAY_NAMES
 from amussis.engine._state.issue_semantics import is_review_work_item
 from amussis.engine._work_queue.synthetic_workflow import (
@@ -187,6 +192,55 @@ def build_triage_stage_items(plan: PlanModel, state: StateModel) -> list[WorkQue
     return items
 
 
+def _suppressed_same_cycle_refresh(
+    *,
+    state: dict[str, Any],
+    dimension_key: str,
+    stale: bool,
+    current_phase: str | None,
+    covered_revisions: dict[str, set[str]],
+    legacy_latest_audit_ts: str,
+) -> bool:
+    """True when this cycle's trusted refresh already covers a stale dimension."""
+    if not stale:
+        return False
+    if current_phase != "plan":
+        return False
+    assessments = coerce_mapping(state.get("subjective_assessments")) or {}
+    payload = assessments.get(dimension_key)
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("placeholder") or payload.get("provisional_override"):
+        return False
+    refresh_reason = str(payload.get("refresh_reason", "")).strip()
+    if not refresh_reason.startswith("review_issue_"):
+        return False
+    assessed_at = str(payload.get("assessed_at", "")).strip()
+    if assessed_at == "":
+        return False
+    if refresh_reason == "review_issue_fixed":
+        try:
+            assessed_time, imported_time, stale_time = (
+                datetime.fromisoformat(timestamp)
+                for timestamp in (
+                    assessed_at,
+                    legacy_latest_audit_ts,
+                    str(payload.get("stale_since", "")).strip(),
+                )
+            )
+        except (TypeError, ValueError):
+            return False
+        if any(
+            timestamp.utcoffset() is None
+            for timestamp in (assessed_time, imported_time, stale_time)
+        ):
+            return False
+        return stale_time < assessed_time and assessed_time >= imported_time
+    return assessed_at in covered_revisions.get(dimension_key, set()) or (
+        bool(legacy_latest_audit_ts) and assessed_at >= legacy_latest_audit_ts
+    )
+
+
 def build_subjective_items(
     state: StateModel,
     issues: dict,
@@ -203,7 +257,9 @@ def build_subjective_items(
     lanes); an owed dimension with no request yet — the state right
     after a fresh scan baseline, before the phase result merges —
     gets a synthesized request so ``next`` can serve the review door
-    instead of hiding the work. ``initial_review`` marks unscored
+    instead of hiding the work — unless a trusted import already
+    marked subjective review complete for the current scan, in which
+    case synthesis stays silent. ``initial_review`` marks unscored
     dimensions.
     """
     from amussis.engine._plan.policy.stale import (
@@ -211,7 +267,19 @@ def build_subjective_items(
         current_under_target_ids,
         current_unscored_ids,
     )
+    from amussis.engine._plan.refresh_lifecycle import (
+        subjective_review_completed_for_scan,
+    )
     from amussis.engine._state.issue_semantics import is_assessment_request
+
+    # A trusted import marks subjective review complete for the current
+    # scan even when scores stay below target. Honor that marker for
+    # synthesized requests so a completed review is not reopened by
+    # synthesis alone; persisted open requests in state stay
+    # authoritative (a fresh scan re-mints them when work is owed again).
+    review_completed = plan is not None and subjective_review_completed_for_scan(
+        plan, scan_count=state.get("scan_count")
+    )
 
     unscored_ids = current_unscored_ids(state)
     stale_ids = current_stale_ids(state)
@@ -221,11 +289,36 @@ def build_subjective_items(
         for issue_id in unscored_ids
         if isinstance(issue_id, str) and issue_id.startswith("subjective::")
     }
-    wanted_dims = unscored_dims | {
+    # A stale dimension re-surfaces only when it is also below target
+    # (or scoreless): staleness alone above target is bookkeeping, not
+    # owed review work (the old _needs_subjective_review contract).
+    # current_under_target_ids excludes stale entries, so below-target
+    # is computed from the projected entries directly.
+    stale_dims_all = {
         issue_id.removeprefix("subjective::")
-        for issue_id in stale_ids | under_target_ids
+        for issue_id in stale_ids
         if isinstance(issue_id, str) and issue_id.startswith("subjective::")
     }
+    under_target_dims = {
+        issue_id.removeprefix("subjective::")
+        for issue_id in under_target_ids
+        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
+    }
+    wanted_dims = unscored_dims | under_target_dims
+    from amussis.base.coercions import coerce_percent
+
+    for entry in all_subjective_entries(
+        cast(dict[str, Any], state),
+        dim_scores=coerce_mapping(state.get("dimension_scores")) or {},
+    ):
+        key = _canonical_subjective_dimension_key(str(entry.get("name", "")))
+        if key not in stale_dims_all:
+            continue
+        strict_val = coerce_percent(
+            entry["strict"] if "strict" in entry else entry.get("score")
+        )
+        if strict_val is None or strict_val < threshold:
+            wanted_dims.add(key)
     if not wanted_dims:
         return []
 
@@ -268,7 +361,57 @@ def build_subjective_items(
         )
         items.append(existing_item)
 
+    covered_revisions, legacy_latest_audit_ts = same_cycle_assessment_coverage(
+        cast(dict[str, Any], state),
+        cast(dict[str, Any] | None, plan),
+        review_completed_this_scan=review_completed,
+    )
+    current_phase = (
+        current_lifecycle_phase(cast(PlanModel, plan)) if plan is not None else None
+    )
+    stale_dims = {
+        issue_id.removeprefix("subjective::")
+        for issue_id in stale_ids
+        if isinstance(issue_id, str) and issue_id.startswith("subjective::")
+    }
+
+    # Synthesis runs even when the completion marker is set: same-cycle
+    # coverage below decides per dimension, and a marker covering only
+    # some dimensions must not hide the still-owed ones. A stale
+    # dimension whose exact assessed revision is uncovered synthesizes
+    # despite the marker; a fresh below-target dimension does not (the
+    # completed review stands until a scan re-marks it stale).
     for dim_key in sorted(wanted_dims - existing_dims):
+        if review_completed:
+            # A stale dimension synthesizes past the marker only when
+            # exact coverage proves its assessed revision uncovered;
+            # without exact timestamps the legacy fallback keeps the
+            # completed review standing.
+            payload = coerce_mapping(
+                coerce_mapping(state.get("subjective_assessments")).get(dim_key)
+            )
+            assessed_at = str(payload.get("assessed_at", "")).strip()
+            refresh_reason = str(payload.get("refresh_reason", "")).strip()
+            proven_owed = dim_key in stale_dims and (
+                payload.get("placeholder")
+                or payload.get("provisional_override")
+                or not refresh_reason.startswith("review_issue_")
+                or (
+                    bool(covered_revisions)
+                    and assessed_at not in covered_revisions.get(dim_key, set())
+                )
+            )
+            if not proven_owed and dim_key not in unscored_dims:
+                continue
+        if _suppressed_same_cycle_refresh(
+            state=cast(dict[str, Any], state),
+            dimension_key=dim_key,
+            stale=dim_key in stale_dims,
+            current_phase=current_phase,
+            covered_revisions=covered_revisions,
+            legacy_latest_audit_ts=legacy_latest_audit_ts,
+        ):
+            continue
         request_id = f"subjective_review::.::{dim_key}"
         if request_id in skipped_ids:
             continue

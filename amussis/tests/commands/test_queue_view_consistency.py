@@ -82,7 +82,7 @@ def test_plan_queue_matches_execution_target(monkeypatch, capsys, target, expect
         options=QueueBuildOptions(plan=plan, subjective_threshold=target, count=None),
     )
     assert (
-        any(item["id"] == "subjective::naming_quality" for item in next_queue["items"])
+        any(item["id"] == "subjective_review::.::naming_quality" for item in next_queue["items"])
         is expected
     )
 

@@ -331,6 +331,17 @@ def build_queue_snapshot(
             if item_id and item_id not in seen_backed_ids:
                 seen_backed_ids.add(item_id)
                 queue_backed_items.append(item)
+        # Initial-review items lead their phase: they must sort ahead
+        # of queue-ordered objectives, whose stamped plan positions
+        # would otherwise win now that retired mirrors (which carried
+        # those positions) are gone from queue_order. Postflight
+        # assessment items keep plan order behind queued findings.
+        _lane_ids = {
+            str(item.get("id", "")) for item in p.initial_review_items
+        }
+        queue_backed_items.sort(
+            key=lambda item: 0 if str(item.get("id", "")) in _lane_ids else 1
+        )
 
     phase = _phase_for_snapshot(
         effective_plan,

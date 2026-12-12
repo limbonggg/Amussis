@@ -189,15 +189,14 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
     queue_order = list(plan["queue_order"])
 
     covered_id = f"subjective::{dimension}"
-    assert covered_id in queue_order
+    assert covered_id not in queue_order
     review_ids = {
         item_id
         for item_id, item in state["work_items"].items()
         if item.get("status") == "open" and item.get("detector") == "review"
     }
     assert len(review_ids) == 2
-    subjective_ids = {i for i in queue_order if i.startswith("subjective::")}
-    assert len(subjective_ids) == 20
+    assert not any(i.startswith("subjective::") for i in queue_order)
     placeholder_dims = {
         str(entry["detectors"]["subjective_assessment"]["dimension_key"])
         for entry in state["dimension_scores"].values()
@@ -206,15 +205,21 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
         and isinstance(entry["detectors"].get("subjective_assessment"), dict)
         and entry["detectors"]["subjective_assessment"].get("placeholder") is True
     }
-    assert {i.split("::", 1)[1] for i in subjective_ids} == placeholder_dims
 
     snapshot = build_queue_snapshot(state, plan=plan)
     assert snapshot.phase == "review_initial"
     # Workflow markers are plan-level actions, not servable work items.
+    # Canonical requests for still-placeholder dimensions serve
+    # alongside queued rows; dimensions are not queue rows anymore.
     non_workflow_queue = {
         item_id for item_id in queue_order if not item_id.startswith("workflow::")
     }
-    assert {item["id"] for item in snapshot.execution_items} == non_workflow_queue
+    served_canonical = {
+        f"subjective_review::.::{dim}" for dim in placeholder_dims
+    }
+    assert {item["id"] for item in snapshot.execution_items} == (
+        non_workflow_queue | served_canonical
+    )
 
     auto_queue_detectors = {
         name
@@ -234,6 +239,13 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
                 f"detector {detector} has open findings missing from "
                 f"queue_order: {sorted(ids - set(queue_order))}"
             )
+        elif detector == "subjective_review":
+            # Canonical requests never enter queue_order; they serve
+            # from the review lane, not the backlog.
+            assert not (ids & set(queue_order))
+            assert ids <= served_canonical | {
+                item["id"] for item in snapshot.execution_items
+            }
         else:
             assert not (ids & set(queue_order)), (
                 f"planned_only detector {detector} findings must not be "
@@ -272,10 +284,8 @@ def test_scan_cluster_one_batch_import_keeps_served_equal_to_queue(
             )
         else:
             served.add(str(item["id"]))
-    assert served == non_workflow_queue
-    assert not any(
-        issue_id.startswith("subjective_review::") for issue_id in served
-    )
+    assert served == non_workflow_queue | served_canonical
+    assert not any(issue_id.startswith("subjective::") for issue_id in served)
 
 
 def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
@@ -374,9 +384,15 @@ def test_unused_refusal_degrades_loudly_and_keeps_other_families_served(
             )
     snapshot = build_queue_snapshot(state, plan=plan)
     backlog_ids = {item["id"] for item in snapshot.backlog_items}
+    execution_ids = {item["id"] for item in snapshot.execution_items}
     for detector, ids in sorted(open_ids_by_detector.items()):
         if detector in auto_queue_detectors:
             assert ids <= set(plan["queue_order"])
+        elif detector == "subjective_review":
+            # Canonical requests serve from the review lane.
+            assert ids <= execution_ids | backlog_ids, (
+                f"{detector} findings lost: {sorted(ids - execution_ids - backlog_ids)}"
+            )
         else:
             assert ids <= backlog_ids, (
                 f"{detector} findings lost: {sorted(ids - backlog_ids)}"

@@ -158,8 +158,16 @@ def _resolve_reconcile_display_phase(
     # while any dimension is unscored, derived from visibility policy
     # rather than retired ``subjective::*`` mirrors (which load-time
     # migration strips and queue gating ignores).
+    if policy is None:
+        policy = compute_subjective_visibility(
+            state, target_strict=95.0, plan=plan
+        )
     unscored_ids = set(getattr(policy, "unscored_ids", ()) or ())
     has_initial_review = bool(unscored_ids)
+    # Unscored dimensions are fresh-boundary evidence: the snapshot
+    # derivation synthesizes their canonical requests and treats
+    # initial-review presence as a fresh boundary.
+    fresh_boundary = fresh_boundary or has_initial_review
     initial_review_ids: set[str] = set()
     if not has_initial_review or not fresh_boundary:
         issues_for_review = work_items_of(state) or coerce_mapping(state.get("issues"))
@@ -170,8 +178,13 @@ def _resolve_reconcile_display_phase(
             and is_assessment_request(issue)
             and str(coerce_mapping(issue.get("detail")).get("reason", "")) == "unassessed"
         }
-        has_initial_review = has_initial_review or bool(initial_review_ids & set(order))
-        fresh_boundary = fresh_boundary or bool(initial_review_ids & set(order))
+        # Canonical requests are owed initial work in themselves; the
+        # snapshot derivation treats their presence as fresh-boundary
+        # evidence regardless of queue_order membership.
+        has_initial_review = has_initial_review or bool(
+            initial_review_ids & set(order)
+        ) or bool(initial_review_ids)
+        fresh_boundary = fresh_boundary or bool(initial_review_ids)
     has_postflight_assessment = bool(
         set(getattr(policy, "stale_ids", ()) or ())
         | set(getattr(policy, "under_target_ids", ()) or ())

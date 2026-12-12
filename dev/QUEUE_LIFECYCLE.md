@@ -57,3 +57,14 @@ Scans and review imports may:
 
 They do not silently complete open queue-tracked issues just because a detector
 stopped reporting them in the latest scan.
+
+## Provisional-Expiry Scan Path
+
+Manual-override provisional scores expire inside a scan at
+`scan_count + 2`. A queue reduced to stale canonical re-review
+requests (`subjective_review::.::<dimension>`, reason `stale`) does
+not block that scan when a provisional expiry is pending — the
+operator sees a line explaining why the scan proceeded. Unassessed
+(initial) reviews, mixed queues, and stale queues without a pending
+expiry still block a plain rescan; `--force-rescan` remains the
+attested door for everything else.

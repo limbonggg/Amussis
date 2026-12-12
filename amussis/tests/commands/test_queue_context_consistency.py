@@ -115,11 +115,18 @@ def test_policy_builders_keep_explicit_threshold_without_context(reviewed_work, 
         options=QueueBuildOptions(count=None, plan=plan, subjective_threshold=95.0),
     )
     assert contexts[0].target_strict == 95.0
-    expected = (
-        "review::src/widget.py::ownership" if builder is build_execution_queue
-        else "subjective::naming_quality"
-    )
-    assert [item["id"] for item in result["items"]] == [expected]
+    if builder is build_execution_queue:
+        # At 95 the stale naming dim (90) is below target and serves
+        # its canonical request behind the queued finding.
+        expected = [
+            "review::src/widget.py::ownership",
+            "subjective_review::.::naming_quality",
+        ]
+    else:
+        # Backlog carries unplanned work only; the finding is queued
+        # and canonical requests are execution-lane work, so empty.
+        expected = []
+    assert [item["id"] for item in result["items"]] == expected
 
 
 def test_next_and_plan_queue_agree_on_default_target(reviewed_work):

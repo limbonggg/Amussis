@@ -125,7 +125,7 @@ def test_execution_queue_defaults_to_context_target(postflight_queue, target, ex
         options=QueueBuildOptions(count=None, context=context),
     )
     assert (
-        sum(item["kind"] == "subjective_dimension" for item in queue["items"])
+        sum(item["id"].startswith("subjective_review::.::") for item in queue["items"])
         == expected
     )
     assert {item["id"] for item in queue["items"]} == {

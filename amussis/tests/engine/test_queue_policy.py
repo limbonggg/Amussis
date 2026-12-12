@@ -85,7 +85,7 @@ def test_explicit_subjective_threshold_is_preserved():
         subjective_threshold=95.0,
     )
 
-    assert _ids(state, options) == ["subjective::naming_quality"]
+    assert _ids(state, options) == ["subjective_review::.::naming_quality"]
 
 
 def test_explicit_100_threshold_is_honored_not_treated_as_unset():
@@ -103,6 +103,6 @@ def test_explicit_100_threshold_is_honored_not_treated_as_unset():
         return _ids(state, options)
 
     assert _ids_at(85.0) == ["unused::src/a.py::x"], "90 clears an 85 gate"
-    assert _ids_at(100.0) == ["subjective::naming_quality"], (
+    assert _ids_at(100.0) == ["subjective_review::.::naming_quality"], (
         "an explicit 100 gate must not be replaced by the state's 85 target"
     )
