@@ -152,7 +152,7 @@ def test_configured_target_is_forwarded_instead_of_queue_default():
         return context
 
     with patch(_QUEUE_CONTEXT, side_effect=capture_queue_context):
-        review_rerun_preflight(state, _make_args(), config=ConfigView.from_mapping(config))
+        assert review_rerun_preflight(state, _make_args(), config=ConfigView.from_mapping(config)) is None
 
     assert observed_contexts[0].target_strict == 100.0
     assert queue_context(state, plan=None).target_strict == 85.0
@@ -227,14 +227,14 @@ def test_subjective_review_backlog_is_dimension_filtered():
         _QUEUE_CONTEXT,
         return_value=_mock_queue_context_with_reviews(review_dims=("logic_clarity",)),
     ):
-        review_rerun_preflight(state, args)
+        assert review_rerun_preflight(state, args) is None
 
 
 def test_subjective_assessment_queue_items_do_not_block_targeted_rerun():
     """Visible rerun actions should not fall back to objective backlog counts."""
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        review_rerun_preflight(state, _make_args(dimensions="naming_quality"))
+        assert review_rerun_preflight(state, _make_args(dimensions="naming_quality")) is None
 
 
 def test_targeted_dimension_does_not_block_own_preparation():
@@ -246,7 +246,7 @@ def test_targeted_dimension_does_not_block_own_preparation():
     }
     args = _make_args(dimensions="mid_level_elegance")
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        review_rerun_preflight(state, args)
+        assert review_rerun_preflight(state, args) is None
 
 
 def test_blocked_message_is_concise(capsys):
@@ -264,7 +264,7 @@ def test_allowed_when_queue_empty():
     """Preflight passes silently when no open objective items remain."""
     state = _state_with_prior_review()
     with patch(_QUEUE_CONTEXT, return_value=_mock_queue_context(objective_count=0)):
-        review_rerun_preflight(state, _make_args())
+        assert review_rerun_preflight(state, _make_args()) is None
 
 
 def test_phase_parked_objective_items_do_not_block(capsys):
@@ -272,7 +272,7 @@ def test_phase_parked_objective_items_do_not_block(capsys):
     state = _state_with_prior_review()
     ctx = _mock_queue_context(objective_count=12, execution_count=0)
     with patch(_QUEUE_CONTEXT, return_value=ctx):
-        review_rerun_preflight(state, _make_args())
+        assert review_rerun_preflight(state, _make_args()) is None
 
     err = capsys.readouterr().err
     assert "Blocked" not in err
@@ -292,7 +292,7 @@ def test_force_review_rerun_bypasses_check(capsys):
 def test_no_prior_review_skips_gate():
     """First review run (no subjective scores) skips the gate entirely."""
     state = {}
-    review_rerun_preflight(state, _make_args())
+    assert review_rerun_preflight(state, _make_args()) is None
 
 
 def test_all_zero_subjective_scores_skips_gate():
@@ -303,7 +303,7 @@ def test_all_zero_subjective_scores_skips_gate():
             "logic_clarity": {"score": 0},
         }
     }
-    review_rerun_preflight(state, _make_args())
+    assert review_rerun_preflight(state, _make_args()) is None
 
 
 def test_prior_subjective_scores_enforces_gate(capsys):
@@ -413,7 +413,7 @@ def test_targeting_only_unscored_dims_skips_gate():
         }
     }
     args = _make_args(dimensions="logic_clarity")
-    review_rerun_preflight(state, args)
+    assert review_rerun_preflight(state, args) is None
 
 
 def test_targeting_scored_dim_enforces_gate(capsys):

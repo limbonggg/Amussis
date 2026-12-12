@@ -55,6 +55,30 @@ Scanning covers every module pytest is configured to run (``testpaths`` in
 a ``*_cases.py`` module re-exported by a wrapper runs its tests, so its
 assertions are scanned too.
 
+8. **No zero-assertion tests.**  A test with no ``assert``, no
+   ``pytest.raises``/``warns`` context, no ``assert*`` call and no
+   assertion-bearing helper call proves nothing -- ``try: boom() except:
+   pass`` passes while checking nothing.  Helpers reached from a test count:
+   the assertion lives in the called helper, not the caller.
+9. **No vacuous unittest/constant assertions.**  ``self.assertTrue(True)``,
+   ``self.assertTrue(callable(x))``, ``self.assertIsNotNone`` on an
+   ``import_module`` result, ``assert 1 == 1`` and ``assert x == x`` are true
+   by construction (rules 2-4 in unittest/constant spelling).
+
+Rules 2-4 and 9 are judged over *all* functions reachable from tests,
+including helpers in the same module: an assertion extracted into a
+``_check_*`` helper was previously invisible, which is how a live
+``assert callable(...)`` shipped inside a helper while this gate stayed
+green.  Rule 7 resolves module aliases (``import pytest as pt``), ``from
+pytest import mark`` spellings and ``globals()["pytestmark"] = ...`` writes.
+A module that does not parse on this interpreter (future syntax on the CI
+Python) is recorded in ``scan_failures`` naming the path, never a bare
+traceback out of the scanner.  Orphan reachability is keyed by dotted module
+path, not bare stem: two same-stem ``*_cases.py`` files must not vouch for
+each other.  ``tools/arch/test_arch_timing.py`` is deliberately outside
+``testpaths`` (see ``pyproject.toml``) and therefore outside this scan --
+its exclusion is documented there, not silent here.
+
 The self-probes at the bottom run each rule against a throwaway module and
 prove the scanner bites, so the gate cannot silently stop detecting anything.
 """
@@ -110,6 +134,10 @@ class ScanResult(NamedTuple):
     host (one module-level skip or a per-test skip); a latent guard is silent
     on healthy CI, so this static record lets the manifest gate review every
     site up front.
+
+    ``no_assertion`` maps a test id to why it asserts nothing (rule 8);
+    ``scan_failures`` maps an unparseable module path to the parse error
+    (rule: fail closed, naming the file, never a scanner traceback).
     """
 
     callable_only: dict[str, int]
@@ -119,17 +147,22 @@ class ScanResult(NamedTuple):
     callable_asserts: dict[str, list[str]]
     orphaned: dict[str, int]
     module_entry_skips: dict[str, list[str]]
+    no_assertion: dict[str, str] | None = None
+    scan_failures: dict[str, str] | None = None
+
+
+def _is_callable_call(node: ast.expr) -> bool:
+    """True for ``callable(x)`` and the attribute spelling ``builtins.callable(x)``."""
+    if not isinstance(node, ast.Call) or len(node.args) != 1 or node.keywords:
+        return False
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id == "callable"
+    return isinstance(func, ast.Attribute) and func.attr == "callable"
 
 
 def _is_callable_assert(node: ast.Assert) -> bool:
-    test = node.test
-    return (
-        isinstance(test, ast.Call)
-        and isinstance(test.func, ast.Name)
-        and test.func.id == "callable"
-        and len(test.args) == 1
-        and not test.keywords
-    )
+    return _is_callable_call(node.test)
 
 
 def _is_import_module_call(node: ast.expr) -> bool:
@@ -142,35 +175,93 @@ def _is_import_module_call(node: ast.expr) -> bool:
 
 
 def _is_always_true(expr: ast.expr) -> bool:
-    """Return whether ``expr`` is a literal that is true by construction."""
+    """Return whether ``expr`` is true by construction (no folding beyond this).
+
+    Covers the literal forms (``True``, ``1``, ``not False``), constant
+    comparisons over literals (``1 == 1``, ``len([]) == 0`` stays out --
+    ``len`` is a call, not a literal), and same-name comparisons
+    (``x == x``, ``x is x``).  Full constant folding is deliberately out of
+    scope: the point is the spelling a vacuous test actually reaches for.
+    """
     if isinstance(expr, ast.Constant):
         return bool(expr.value)
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
         operand = expr.operand
         return isinstance(operand, ast.Constant) and not operand.value
+    if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+        left, right = expr.left, expr.comparators[0]
+        op = expr.ops[0]
+        if isinstance(left, ast.Name) and isinstance(right, ast.Name) and left.id == right.id:
+            return isinstance(op, (ast.Eq, ast.Is))
+        if isinstance(left, ast.Constant) and isinstance(right, ast.Constant):
+            try:
+                if isinstance(op, ast.Eq):
+                    return bool(left.value == right.value)
+                if isinstance(op, ast.NotEq):
+                    return bool(left.value != right.value)
+                if isinstance(op, ast.Is):
+                    return left.value is right.value
+                if isinstance(op, ast.IsNot):
+                    return left.value is not right.value
+                if isinstance(op, ast.Lt):
+                    return bool(left.value < right.value)  # type: ignore[operator]
+                if isinstance(op, ast.LtE):
+                    return bool(left.value <= right.value)  # type: ignore[operator]
+                if isinstance(op, ast.Gt):
+                    return bool(left.value > right.value)  # type: ignore[operator]
+                if isinstance(op, ast.GtE):
+                    return bool(left.value >= right.value)  # type: ignore[operator]
+            except TypeError:
+                return False
     return False
 
 _PYTEST_SKIP_MARKS = frozenset({"skip", "skipif"})
 _TRY_STAR = getattr(ast, "TryStar", None)
 
 
-def _pytest_direct_call(node: ast.AST) -> str | None:
+def _pytest_aliases(tree: ast.Module) -> set[str]:
+    """Names bound to the ``pytest`` module or its ``mark`` namespace in *tree*.
+
+    ``import pytest``, ``import pytest as pt`` and ``from pytest import mark``
+    (optionally aliased) all bind a name pytest honours at module scope; a
+    scanner keyed only on the literal name ``pytest`` misses the aliased
+    spellings entirely, which is a one-line bypass of rule 7.
+    """
+    names = {"pytest"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "pytest":
+                    names.add(alias.asname or "pytest")
+        elif isinstance(node, ast.ImportFrom) and node.module == "pytest":
+            for alias in node.names:
+                if alias.name == "mark":
+                    names.add(alias.asname or "mark")
+    return names
+
+
+def _pytest_direct_call(node: ast.AST, aliases: set[str] | None = None) -> str | None:
     """Return the attribute of a direct ``pytest.<name>(...)`` call."""
     if not isinstance(node, ast.Call):
         return None
     func = node.func
+    known = aliases if aliases is not None else {"pytest"}
     if (
         isinstance(func, ast.Attribute)
         and isinstance(func.value, ast.Name)
-        and func.value.id == "pytest"
+        and func.value.id in known
     ):
+        # ``mark`` aliases reach ``mark.skip`` through the bare name; an
+        # attribute call on a mark alias is a skip-mark invocation.
+        if func.value.id in known and func.value.id != "pytest" and func.attr in _PYTEST_SKIP_MARKS:
+            return func.attr
         return func.attr
     return None
 
 
-def _module_level_skip_call(node: ast.AST) -> str | None:
+def _module_level_skip_call(node: ast.AST, aliases: set[str] | None = None) -> str | None:
     """Return the name of a module-scope ``pytest`` skip call, if any."""
-    name = _pytest_direct_call(node)
+    name = _pytest_direct_call(node, aliases)
     if name == "importorskip":
         return name
     if name != "skip" or not isinstance(node, ast.Call):
@@ -184,16 +275,24 @@ def _module_level_skip_call(node: ast.AST) -> str | None:
     return name if allow else None
 
 
-def _pytest_skip_mark(node: ast.AST) -> str | None:
+def _pytest_skip_mark(node: ast.AST, aliases: set[str] | None = None) -> str | None:
     """Return ``skip``/``skipif`` for a ``pytest.mark.<name>`` attribute."""
     if not isinstance(node, ast.Attribute) or node.attr not in _PYTEST_SKIP_MARKS:
         return None
+    known = aliases if aliases is not None else {"pytest"}
+    # ``from pytest import mark as m`` -> ``m.skip`` carries the mark directly.
+    # The mark-name set overlaps the pytest-name set by design (``mark`` is
+    # both the literal submodule name and a possible alias target); resolve
+    # positionally: a bare ``<name>.skip`` where <name> was imported from
+    # pytest is a mark, a ``pytest.mark.skip`` chain is doubly so.
+    if isinstance(node.value, ast.Name) and node.value.id in known and node.value.id != "pytest":
+        return node.attr
     mark = node.value
     if (
         isinstance(mark, ast.Attribute)
         and mark.attr == "mark"
         and isinstance(mark.value, ast.Name)
-        and mark.value.id == "pytest"
+        and mark.value.id in known
     ):
         return node.attr
     return None
@@ -236,16 +335,51 @@ def _module_entry_skip_reasons(tree: ast.Module) -> list[str]:
     covers through ordinary node ids.
     """
     reasons: list[str] = []
+    aliases = _pytest_aliases(tree)
 
     def inspect_value(value: ast.expr, *, pytestmark: bool) -> None:
         for node in ast.walk(value):
-            name = _module_level_skip_call(node)
+            name = _module_level_skip_call(node, aliases)
             if name is not None:
                 reasons.append(f"line {node.lineno}: module-level pytest.{name}()")
             if pytestmark:
-                mark = _pytest_skip_mark(node)
+                mark = _pytest_skip_mark(node, aliases)
                 if mark is not None:
                     reasons.append(f"line {node.lineno}: pytestmark = pytest.mark.{mark}")
+
+    def is_globals_pytestmark_write(target: ast.expr) -> bool:
+        """True for ``globals()["pytestmark"] = ...`` (subscript into globals())."""
+        if not isinstance(target, ast.Subscript):
+            return False
+        key = target.slice
+        if not (isinstance(key, ast.Constant) and key.value == "pytestmark"):
+            return False
+        container = target.value
+        if isinstance(container, ast.Name):
+            return container.id == "globals"
+        return (
+            isinstance(container, ast.Call)
+            and isinstance(container.func, ast.Name)
+            and container.func.id == "globals"
+        )
+
+    def scan_globals_update(stmt: ast.stmt) -> None:
+        """Flag ``globals().update(pytestmark=...)`` / dict-literal writes."""
+        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+            return
+        call = stmt.value
+        func = call.func
+        if not (
+            isinstance(func, ast.Attribute)
+            and func.attr == "update"
+            and isinstance(func.value, ast.Call)
+            and isinstance(func.value.func, ast.Name)
+            and func.value.func.id == "globals"
+        ):
+            return
+        for keyword in call.keywords:
+            if keyword.arg == "pytestmark":
+                inspect_value(keyword.value, pytestmark=True)
 
     def scan_body(body: list[ast.stmt]) -> None:
         for item in body:
@@ -256,10 +390,11 @@ def _module_entry_skip_reasons(tree: ast.Module) -> list[str]:
                 is_pytestmark = any(
                     isinstance(target, ast.Name) and target.id == "pytestmark"
                     for target in targets
-                )
+                ) or any(is_globals_pytestmark_write(t) for t in targets)
                 inspect_value(item.value, pytestmark=is_pytestmark)
             elif isinstance(item, ast.Expr):
                 inspect_value(item.value, pytestmark=False)
+                scan_globals_update(item)
             for nested in _same_scope_bodies(item):
                 scan_body(nested)
 
@@ -486,32 +621,86 @@ def _is_globals_write(target: ast.expr) -> bool:
     )
 
 
-def _reexported_stems(tree: ast.Module) -> set[str]:
-    """Return the module stems whose tests this module actually re-exports.
+def _module_dotted(path: Path, root: Path) -> str:
+    """Dotted module name for *path* relative to *root* (``pkg.sub.mod``)."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        rel = path
+    parts = list(rel.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _resolve_import_module(
+    importing_path: Path, root: Path, module: str | None, level: int
+) -> str:
+    """Resolve an ``ImportFrom`` to an absolute dotted name.
+
+    Relative imports resolve against the importing file's package; absolute
+    imports are taken as written.  ``__init__.py`` files are their package.
+    """
+    base = (module or "").strip(".")
+    if level <= 0:
+        return base
+    importing = _module_dotted(importing_path, root)
+    parts = importing.split(".") if importing else []
+    if importing_path.name == "__init__.py":
+        package = parts
+    else:
+        package = parts[:-1]
+    keep = len(package) - (level - 1)
+    if keep <= 0:
+        head = ""
+    else:
+        head = ".".join(package[:keep])
+    if head and base:
+        return f"{head}.{base}"
+    return head or base
+
+
+def _reexported_modules(
+    tree: ast.Module, importing_path: Path, root: Path
+) -> set[str]:
+    """Return dotted module names whose tests this module actually re-exports.
 
     Importing a module is not enough: pytest collects the ``Test*``/``test_*``
     names bound in *this* module's namespace.  ``from . import cases as
     _cases`` alone binds ``_cases`` and collects nothing, which is why the
-    reachability edge must be a re-export — either ``from .cases import
+    reachability edge must be a re-export -- either ``from .cases import
     TestThing`` or the ``globals()[_name] = getattr(_cases, _name)`` loop every
-    wrapper in this tree uses.
+    wrapper in this tree uses.  ``from pkg.cases import *`` with a permissive
+    ``__all__`` also re-exports (pytest collects star-imported ``Test*``
+    names); keyed by dotted path so same-stem siblings cannot vouch for
+    each other.
     """
-    aliases: dict[str, str] = {}
-    stems: set[str] = set()
+    bindings: dict[str, str] = {}
+    modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            module_stem = (node.module or "").split(".")[-1]
+            resolved = _resolve_import_module(importing_path, root, node.module, node.level)
             for alias in node.names:
-                if module_stem:
-                    aliases[alias.asname or alias.name] = module_stem
-                    if alias.name.startswith(("Test", "test")):
-                        stems.add(module_stem)
-                elif alias.asname:
-                    aliases[alias.asname] = alias.name
+                if alias.name == "*":
+                    if resolved:
+                        modules.add(resolved)
+                    continue
+                if node.module is None and node.level:
+                    # ``from . import cases``: the alias *is* the submodule.
+                    sub = _resolve_import_module(
+                        importing_path, root, alias.name, node.level
+                    )
+                    bindings[alias.asname or alias.name] = sub
+                else:
+                    if resolved:
+                        bindings[alias.asname or alias.name] = resolved
+                    if alias.name.startswith(("Test", "test")) and resolved:
+                        modules.add(resolved)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
-                    aliases[alias.asname] = alias.name.split(".")[-1]
+                    bindings[alias.asname] = alias.name
+                # ``import pkg.cases`` without alias binds ``pkg`` only.
 
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
@@ -526,10 +715,10 @@ def _reexported_stems(tree: ast.Module) -> set[str]:
             and value.args
             and isinstance(value.args[0], ast.Name)
         ):
-            stem = aliases.get(value.args[0].id)
-            if stem:
-                stems.add(stem)
-    return stems
+            target = bindings.get(value.args[0].id)
+            if target:
+                modules.add(target)
+    return modules
 
 
 def _defines_tests(tree: ast.Module) -> int:
@@ -556,6 +745,9 @@ def _orphaned_test_modules(
 
     ``trees`` lets ``_scan_cached`` share the parse it already performed; on
     its own this parses the scan roots and skips unreadable modules.
+    Reachability is keyed by dotted module path: two ``helpers_cases.py``
+    files in different packages are different modules, and a wrapper
+    re-exporting one must not vouch for the other.
     """
     if trees is None:
         trees = {}
@@ -565,27 +757,147 @@ def _orphaned_test_modules(
             except (OSError, SyntaxError, UnicodeDecodeError):
                 continue
 
-    known_stems = {path.stem for path in trees}
-    reachable = {path.stem for path in trees if path.name.startswith("test_")}
+    dotted = {path: _module_dotted(path, root) for path in trees}
+    known = set(dotted.values())
+    reachable: set[str] = {
+        dotted[path] for path in trees if path.name.startswith("test_")
+    }
     frontier = set(reachable)
     while frontier:
         discovered: set[str] = set()
         for path, tree in trees.items():
-            if path.stem not in frontier:
+            if dotted[path] not in frontier:
                 continue
-            discovered |= _reexported_stems(tree) & known_stems
+            discovered |= _reexported_modules(tree, path, root) & known
         discovered -= reachable
         reachable |= discovered
         frontier = discovered
 
     orphaned: dict[str, int] = {}
     for path, tree in trees.items():
-        if path.name.startswith("test_") or path.stem in reachable:
+        if path.name.startswith("test_") or dotted[path] in reachable:
             continue
         defined = _defines_tests(tree)
         if defined:
             orphaned[path.relative_to(root).as_posix()] = defined
     return orphaned
+
+
+
+def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
+    """Nodes in *func*'s own body, excluding nested def/class/lambda bodies."""
+    out: list[ast.AST] = []
+    stack: list[ast.AST] = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        out.append(node)
+        stack.extend(
+            child
+            for child in ast.iter_child_nodes(node)
+            if not isinstance(
+                child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+            )
+        )
+    return out
+
+
+def _call_name(node: ast.AST) -> str | None:
+    """Bare callee name for a ``Call`` (attribute or name), else ``None``."""
+    if not isinstance(node, ast.Call):
+        return None
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _has_assertion_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when *func*'s own body asserts (ast, unittest, or raises/warns)."""
+    for node in _own_nodes(func):
+        if isinstance(node, ast.Assert):
+            return True
+        if isinstance(node, ast.Call):
+            name = _call_name(node)
+            if name is not None and (name.startswith("assert") or name in {"raises", "warns", "fail"}):
+                return True
+        if isinstance(node, ast.With):
+            for item in node.items:
+                if _call_name(item.context_expr) in {"raises", "warns"}:
+                    return True
+    return False
+
+
+def _unittest_vacuity_reasons(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> list[str]:
+    """Rule 9: vacuous ``self.assert*`` spellings in one function body."""
+    reasons: list[str] = []
+    imported_names: set[str] = set()
+    for node in _own_nodes(func):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and getattr(node, "value", None) is not None:
+            if _is_import_module_call(node.value):  # type: ignore[arg-type]
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]  # type: ignore[attr-defined]
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        imported_names.add(target.id)
+    for node in _own_nodes(func):
+        if not isinstance(node, ast.Call):
+            continue
+        func_node = node.func
+        if not (
+            isinstance(func_node, ast.Attribute)
+            and isinstance(func_node.value, ast.Name)
+            and func_node.value.id == "self"
+        ):
+            continue
+        method = func_node.attr
+        if method == "assertTrue" and node.args:
+            arg = node.args[0]
+            if _is_callable_call(arg):
+                reasons.append(f"line {node.lineno}: self.assertTrue(callable(...))")
+            elif isinstance(arg, ast.Constant) and bool(arg.value):
+                reasons.append(f"line {node.lineno}: self.assertTrue({ast.unparse(arg)})")
+        elif method == "assertIsNotNone" and node.args:
+            arg = node.args[0]
+            if isinstance(arg, ast.Name) and arg.id in imported_names:
+                reasons.append(
+                    f"line {node.lineno}: self.assertIsNotNone({arg.id}) after import_module()"
+                )
+            elif isinstance(arg, ast.Name) and arg.id == "self":
+                pass
+            elif isinstance(arg, ast.Constant) and arg.value is not None:
+                reasons.append(f"line {node.lineno}: self.assertIsNotNone(constant)")
+    return reasons
+
+
+def _has_no_assertion(
+    func: ast.FunctionDef | ast.AsyncFunctionDef,
+    all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef],
+) -> str | None:
+    """Rule 8 verdict for one test, or ``None`` when it asserts something."""
+    if _has_assertion_nodes(func):
+        return None
+    by_name: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+    for fn in all_funcs:
+        by_name.setdefault(fn.name, []).append(fn)
+    for node in _own_nodes(func):
+        name = _call_name(node) if isinstance(node, ast.Call) else None
+        if name is None:
+            continue
+        for helper in by_name.get(name, []):
+            if helper is func:
+                continue
+            if _has_assertion_nodes(helper):
+                return None
+    return (
+        "test has no assertion (no assert, pytest.raises/warns, assert* call, "
+        "or assertion-bearing helper call): it cannot fail when the code "
+        "under test is emptied -- add a behavioural assertion or delete it"
+    )
 
 
 def scan(root: Path = REPO_ROOT) -> ScanResult:
@@ -599,6 +911,8 @@ def scan(root: Path = REPO_ROOT) -> ScanResult:
         {key: list(value) for key, value in cached.callable_asserts.items()},
         dict(cached.orphaned),
         {key: list(value) for key, value in cached.module_entry_skips.items()},
+        dict(cached.no_assertion or {}),
+        dict(cached.scan_failures or {}),
     )
 
 
@@ -610,6 +924,8 @@ def _scan_cached(root: Path) -> ScanResult:
     uncollectable: dict[str, str] = {}
     callable_asserts: dict[str, list[str]] = {}
     module_entry_skips: dict[str, list[str]] = {}
+    no_assertion: dict[str, str] = {}
+    scan_failures: dict[str, str] = {}
     trees: dict[Path, ast.Module] = {}
     paths = list(_iter_modules(root))
     if root == REPO_ROOT:
@@ -620,31 +936,68 @@ def _scan_cached(root: Path) -> ScanResult:
         )
     for path in paths:
         module = path.relative_to(root).as_posix().removesuffix(".py").replace("/", ".")
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            # Fail closed, naming the file: a module this interpreter cannot
+            # parse (e.g. 3.12+ syntax under CI's 3.11) would otherwise crash
+            # the whole gate with a scanner traceback instead of a finding.
+            scan_failures[path.relative_to(root).as_posix()] = (
+                f"{type(exc).__name__}: {exc}"
+            )
+            continue
         trees[path] = tree
         entry_skips = _module_entry_skip_reasons(tree)
         if entry_skips:
             module_entry_skips[module] = entry_skips
-        for qualname, func, uncollectable_reason in _iter_test_functions(path, tree=tree):
+        all_funcs: list[ast.FunctionDef | ast.AsyncFunctionDef] = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        test_rows = list(_iter_test_functions(path, tree=tree))
+        # Rules 2-4/9 are per-assertion: scan *every* function in the module,
+        # not a reachability subset.  A hop-limited expansion (the earlier
+        # 2-3 hop ``_reachable_functions``) still lets a deeper helper hide
+        # ``assert callable(x)`` from the gate; the assignment is "scan all
+        # module functions".  Census at widening: zero additional violations
+        # tree-wide (the one live helper violation had been fixed), so the
+        # wider scan costs nothing today and cannot silently regain a hole.
+        # Reachability is retained only for the rule-8 excuse
+        # (``_has_no_assertion``), where call precision matters.
+        for fn in all_funcs:
+            fn_id = f"{module}.{_qualname_for(tree, fn)}"
+            asserts = [
+                node
+                for node in _own_nodes(fn)
+                if isinstance(node, ast.Assert)
+            ]
+            per_assert = [
+                f"line {node.lineno}: {ast.unparse(node.test)}"
+                for node in asserts
+                if _is_callable_assert(node)  # type: ignore[arg-type]
+            ]
+            if per_assert:
+                callable_asserts.setdefault(fn_id, []).extend(sorted(per_assert))
+            reasons = _tautology_reasons(fn)
+            if reasons:
+                tautologies.setdefault(fn_id, []).extend(reasons)
+            constant_reasons = _constant_assert_reasons(fn)
+            if constant_reasons:
+                constants.setdefault(fn_id, []).extend(constant_reasons)
+            vacuity = _unittest_vacuity_reasons(fn)
+            if vacuity:
+                constants.setdefault(fn_id, []).extend(vacuity)
+        for qualname, func, uncollectable_reason in test_rows:
             test_id = f"{module}.{qualname}"
             if uncollectable_reason is not None:
                 uncollectable[test_id] = uncollectable_reason
             asserts = [node for node in ast.walk(func) if isinstance(node, ast.Assert)]
             if asserts and all(_is_callable_assert(node) for node in asserts):
                 callable_only[test_id] = len(asserts)
-            per_assert = [
-                f"line {node.lineno}: {ast.unparse(node.test)}"
-                for node in asserts
-                if _is_callable_assert(node)
-            ]
-            if per_assert:
-                callable_asserts[test_id] = per_assert
-            reasons = _tautology_reasons(func)
-            if reasons:
-                tautologies[test_id] = reasons
-            constant_reasons = _constant_assert_reasons(func)
-            if constant_reasons:
-                constants[test_id] = constant_reasons
+            verdict = _has_no_assertion(func, all_funcs)
+            if verdict is not None:
+                no_assertion[test_id] = verdict
     return ScanResult(
         callable_only,
         tautologies,
@@ -653,7 +1006,38 @@ def _scan_cached(root: Path) -> ScanResult:
         callable_asserts,
         _orphaned_test_modules(root, trees),
         module_entry_skips,
+        no_assertion,
+        scan_failures,
     )
+
+
+def _qualname_for(
+    tree: ast.Module, target: ast.FunctionDef | ast.AsyncFunctionDef
+) -> str:
+    """Module-relative qualname for *target* (class nesting preserved)."""
+    best: tuple[int, str] = (10**9, target.name)
+
+    def walk(body: list[ast.stmt], prefix: str) -> None:
+        nonlocal best
+        for item in body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if item is target:
+                    qual = f"{prefix}{item.name}"
+                    span = end_lineno(item) - item.lineno
+                    if span < best[0]:
+                        best = (span, qual)
+                walk(item.body, f"{prefix}{item.name}.")
+            elif isinstance(item, ast.ClassDef):
+                walk(item.body, f"{prefix}{item.name}.")
+
+    def end_lineno(node: ast.AST) -> int:
+        return max(
+            (getattr(child, "lineno", node.lineno) for child in ast.walk(node)),  # type: ignore[attr-defined]
+            default=node.lineno,  # type: ignore[attr-defined]
+        )
+
+    walk(tree.body, "")
+    return best[1]
 
 
 def test_no_callable_only_tests() -> None:
@@ -740,6 +1124,53 @@ def test_no_orphaned_test_modules() -> None:
             f"{module} ({count} tests)" for module, count in sorted(found.items())
         )
     )
+
+def test_no_zero_assertion_tests() -> None:
+    found = scan().no_assertion or {}
+
+    assert not found, (
+        "these tests assert nothing (no assert, pytest.raises/warns, assert* "
+        "call, or assertion-bearing helper call), so they cannot fail when "
+        "the code under test is emptied. Add a behavioural assertion or "
+        "delete the test:\n  "
+        + "\n  ".join(f"{test_id}: {reason}" for test_id, reason in sorted(found.items()))
+    )
+
+
+def test_no_scan_failures() -> None:
+    """An unparseable module fails the gate by name, never a scanner crash."""
+    found = scan().scan_failures or {}
+
+    assert not found, (
+        "these modules could not be parsed by this interpreter, so none of "
+        "the rules above scanned them:\n  "
+        + "\n  ".join(f"{path}: {reason}" for path, reason in sorted(found.items()))
+    )
+
+
+def test_every_module_entry_is_actually_a_module_skip() -> None:
+    """Reverse of registration: a module entry must name a real module skip.
+
+    A ``module =`` entry whose static skip is actually per-test (e.g. an
+    ``importorskip`` inside a test body) blankets every present and future
+    skip in that module without review.  This direction asserts registered
+    module entries each correspond to a scanned module-scope construct.
+    """
+    from amussis.tests.ci import skip_manifest as sm
+
+    registered = {
+        entry.key
+        for entry in sm.load_manifest(REPO_ROOT / "dev" / "expected_skips.toml")
+        if entry.is_module
+    }
+    found = set(scan().module_entry_skips)
+    stale = sorted(registered - found)
+    assert not stale, (
+        "these module entries in dev/expected_skips.toml have no module-scope "
+        "skip construct in the tree, so they pre-approve every future skip "
+        "in the module:\n  " + "\n  ".join(stale)
+    )
+
 
 def test_every_module_entry_skip_is_registered() -> None:
     """A module-level skip must be a reviewed manifest entry, not a silent one.
@@ -979,7 +1410,7 @@ def test_the_gate_accepts_tests_pytest_does_collect(tmp_path: Path) -> None:
 
     result = scan(tmp_path)
 
-    assert result == ScanResult({}, {}, {}, {}, {}, {}, {})
+    assert result == ScanResult({}, {}, {}, {}, {}, {}, {}, {}, {})
 
 
 def test_the_gate_flags_the_tautologies_removed_in_batch_f(tmp_path: Path) -> None:
@@ -1130,3 +1561,149 @@ def test_the_gate_scans_assertions_inside_control_flow_branches(tmp_path: Path) 
         "test_probe_branch_asserts.test_in_else": ["line 7: callable(os.path.join)"]
     }
     assert set(result.uncollectable) == {"test_probe_branch_asserts.test_in_else"}
+
+
+def test_the_gate_flags_a_callable_assertion_in_a_helper(tmp_path: Path) -> None:
+    """M1: an assertion extracted into a helper must not leave the gate."""
+    probe = tmp_path / "test_probe_helper.py"
+    probe.write_text(
+        "def check(x):\n"
+        "    assert callable(x)\n"
+        "\n"
+        "def test_a():\n"
+        "    check(len)\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    assert result.callable_asserts == {
+        "test_probe_helper.check": ["line 2: callable(x)"]
+    }
+
+
+def test_the_gate_flags_aliased_and_globals_module_skips(tmp_path: Path) -> None:
+    """M2: aliased ``pytest`` bindings and globals() writes are module skips."""
+    (tmp_path / "test_probe_alias.py").write_text(
+        "import pytest as pt\n"
+        "pytestmark = pt.mark.skipif(True, reason='probe')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_alias_skip.py").write_text(
+        "import pytest as p\n"
+        "p.skip('probe', allow_module_level=True)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_globals.py").write_text(
+        "import pytest\n"
+        "globals()['pytestmark'] = pytest.mark.skipif(True, reason='probe')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_from_mark.py").write_text(
+        "from pytest import mark\n"
+        "pytestmark = mark.skipif(True, reason='probe')\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    assert set(result.module_entry_skips) == {
+        "test_probe_alias",
+        "test_probe_alias_skip",
+        "test_probe_globals",
+        "test_probe_from_mark",
+    }
+
+
+def test_the_gate_flags_vacuous_spellings_and_zero_assertion_tests(
+    tmp_path: Path,
+) -> None:
+    """M3: attribute callable, constant comparisons, unittest vacuity, zero-assert."""
+    (tmp_path / "test_probe_attr.py").write_text(
+        "import builtins\n"
+        "\n"
+        "def test_a():\n"
+        "    assert builtins.callable(len)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_constcmp.py").write_text(
+        "def test_a():\n"
+        "    assert 1 == 1\n"
+        "    x = 1\n"
+        "    assert x == x\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_unittest.py").write_text(
+        "import unittest\n"
+        "\n"
+        "class TestX(unittest.TestCase):\n"
+        "    def test_a(self):\n"
+        "        self.assertTrue(callable(len))\n"
+        "        self.assertTrue(True)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_probe_zero.py").write_text(
+        "def boom():\n"
+        "    raise RuntimeError('x')\n"
+        "\n"
+        "def test_swallows():\n"
+        "    try:\n"
+        "        boom()\n"
+        "    except Exception:\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    assert result.callable_asserts == {
+        "test_probe_attr.test_a": ["line 4: builtins.callable(len)"]
+    }
+    assert set(result.constants) == {
+        "test_probe_constcmp.test_a",
+        "test_probe_unittest.TestX.test_a",
+    }
+    assert set(result.no_assertion or {}) == {"test_probe_zero.test_swallows"}
+
+
+def test_the_gate_records_an_unparseable_module_instead_of_crashing(
+    tmp_path: Path,
+) -> None:
+    """M4: a syntax error is a named scan failure, not a scanner traceback."""
+    (tmp_path / "test_probe_broken.py").write_text(
+        "def test_a(:\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "test_probe_ok.py").write_text(
+        "def test_ok():\n    assert sorted([2, 1]) == [1, 2]\n",
+        encoding="utf-8",
+    )
+
+    result = scan(tmp_path)
+
+    assert set(result.scan_failures or {}) == {"test_probe_broken.py"}
+    assert "SyntaxError" in (result.scan_failures or {})["test_probe_broken.py"]
+
+
+def test_the_gate_keys_orphan_reachability_by_dotted_path(tmp_path: Path) -> None:
+    """M5: a wrapper re-exporting one same-stem module must not vouch for both."""
+    (tmp_path / "pkg1").mkdir()
+    (tmp_path / "pkg2").mkdir()
+    (tmp_path / "pkg1" / "helpers_cases.py").write_text(
+        "class TestA:\n"
+        "    def test_a(self):\n"
+        "        assert sorted([2, 1]) == [1, 2]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pkg2" / "helpers_cases.py").write_text(
+        "class TestB:\n"
+        "    def test_b(self):\n"
+        "        assert sorted([2, 1]) == [1, 2]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_wrapper.py").write_text(
+        "from pkg1.helpers_cases import TestA\n", encoding="utf-8"
+    )
+
+    result = scan(tmp_path)
+
+    assert result.orphaned == {"pkg2/helpers_cases.py": 1}

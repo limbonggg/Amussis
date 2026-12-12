@@ -82,7 +82,11 @@ def test_planning_avoids_private_plan_imports() -> None:
 
 def test_plan_state_cluster_membership_public_import() -> None:
     """The public facade re-export must import without a private-package cycle."""
-    subprocess.run(
+    import os as _os
+
+    from amussis.tests._hermetic_state import child_sandbox_env
+
+    completed = subprocess.run(
         [
             sys.executable,
             "-c",
@@ -92,9 +96,13 @@ def test_plan_state_cluster_membership_public_import() -> None:
                 "== ['a', 'b']"
             ),
         ],
+        env={**_os.environ, **child_sandbox_env()},
+        capture_output=True,
+        text=True,
         check=True,
     )
-
+    assert completed.returncode == 0
+    assert completed.stdout == ""
 
 def _legacy_state_importers(root: Path) -> list[str]:
     """Runtime modules importing ``amussis.state``, by either import form."""

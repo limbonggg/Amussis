@@ -75,7 +75,9 @@ class TestWriteQuery:
             lambda: query_file,
         )
 
-        write_query({"data": 1})
+        outcome = write_query({"data": 1})
+        assert outcome is not None
+        assert outcome.ok is False
 
     def test_load_query_result_returns_parse_error_contract(self, tmp_path, monkeypatch):
         query_file = tmp_path / ".amussis" / "query.json"

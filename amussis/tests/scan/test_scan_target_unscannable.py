@@ -86,15 +86,23 @@ def test_bad_path_stays_a_usage_error(tmp_path):
 
 
 def test_language_without_a_file_finder_is_not_refused(tmp_path):
-    _refuse_when_target_has_no_source_files(SimpleNamespace(name="python"), tmp_path)
+    assert (
+        _refuse_when_target_has_no_source_files(
+            SimpleNamespace(name="python"), tmp_path
+        )
+        is None
+    )
 
 
 def test_finder_failure_is_not_treated_as_emptiness(tmp_path):
     def exploding_finder(path):
         raise OSError("permission denied")
 
-    _refuse_when_target_has_no_source_files(
-        SimpleNamespace(name="python", file_finder=exploding_finder), tmp_path
+    assert (
+        _refuse_when_target_has_no_source_files(
+            SimpleNamespace(name="python", file_finder=exploding_finder), tmp_path
+        )
+        is None
     )
 
 

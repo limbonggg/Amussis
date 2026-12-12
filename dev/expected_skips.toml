@@ -307,8 +307,22 @@ missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 
 [[skip]]
-module = "amussis.tests.lang.common.test_treesitter_relative_graph"
-# 4 test(s) in this module skip as a unit.
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[False-False]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[False-True]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[True-False]"
+missing = "tree-sitter-language-pack"
+reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
+
+[[skip]]
+nodeid = "amussis.tests.lang.common.test_treesitter_relative_graph.test_javascript_graph_connects_relative_and_absolute_files[True-True]"
 missing = "tree-sitter-language-pack"
 reason = "tree-sitter-language-pack (the `treesitter`/`full` extra) is not installed, so the tests that need real grammars cannot run."
 

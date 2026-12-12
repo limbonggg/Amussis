@@ -1274,7 +1274,7 @@ class TestDetectUnreadablePathRefusal:
         Pins the check to fire only when ``os.access`` denies: a directory
         reporting True walks straight through to the detector's real output.
         """
-        cmd_detect(_detect_args("large", str(py_project / "pkg")))
+        assert cmd_detect(_detect_args("large", str(py_project / "pkg"))) is None
 
     def test_existing_directory_without_source_files_stays_clean(
         self, py_project, capsys

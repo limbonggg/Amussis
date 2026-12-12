@@ -201,6 +201,12 @@ def test_unlisted_wave_budgets_do_not_grow() -> None:
     failures: list[str] = []
 
     for package, budget in WAVE_BUDGETS.items():
+        if budget == 0 and _package_is_allowlisted(package, entries):
+            # R1: the allowlist run (test_allowlist_is_clean) already proves
+            # this package clean; re-measuring it per-package cost one mypy
+            # subprocess per budget entry (~11 sequential runs in the
+            # required gate) for zero additional evidence.
+            continue
         proc = _run_mypy(
             package,
             "--follow-imports=skip",
@@ -227,3 +233,88 @@ def test_unlisted_wave_budgets_do_not_grow() -> None:
             )
 
     assert not failures, "wave budgets grew:\n" + "\n".join(failures)
+
+
+def _top_level_packages() -> list[str]:
+    """Top-level production packages under ``amussis/`` (the census grain).
+
+    The census unit is the top-level package only: a direct child of
+    ``amussis/`` that is a Python package (``base``, ``engine``, ``app``,
+    ``intelligence``, ``languages``).  This grain is deliberate:
+
+    * ``WAVE_BUDGETS`` is denominated in sub-package paths
+      (``amussis/engine/_scoring``), so a finer census (every ``__init__``
+      dir, or every ``amussis/languages/<plugin>``) would demand budgets per
+      submodule/plugin that this ratchet never charged -- verified: an
+      every-``__init__`` census flags ~111 packages and 30+ plugins today.
+    * ``amussis/tests`` (test code, held to a different bar) and
+      ``amussis/data`` (non-Python payloads plus a thin ``__init__``) are
+      excluded by explicit reviewed decision (see the census test).
+
+    What must hold: every top-level production unit is *accounted for* at
+    container grain -- an allowlist directory entry covering it, a budget
+    naming it, or (for ``languages``) its shared ``_framework`` accounted
+    for.  A new top-level package satisfying none of these was previously
+    checked by nothing; that is the hole this census closes.  It does not
+    promise per-plugin or per-submodule accounting.
+    """
+    root = REPO_ROOT / "amussis"
+    return [
+        child.relative_to(REPO_ROOT).as_posix()
+        for child in sorted(root.iterdir())
+        if child.is_dir() and (child / "__init__.py").is_file()
+    ]
+
+
+def test_every_top_level_package_is_allowlisted_or_budgeted() -> None:
+    """R1 census: every top-level production package is visible to the ratchet.
+
+    Container-grain accounting only (see ``_top_level_packages``): each
+    top-level production unit needs an allowlist directory entry covering
+    it, a budget naming it or a path inside it, or -- for ``languages`` --
+    its shared ``_framework`` accounted for.  This catches a *new* top-level
+    package checked by neither half.  It does not account per language
+    plugin or per submodule, and ``test_lang_manifest_matches_registry``
+    (LANG_NAMES vs the live registry) is not a substitute for mypy
+    visibility -- plugins remain exercised plugin-by-plugin outside this
+    census.
+    """
+    entries = _mypy_files()
+    budgeted = set(WAVE_BUDGETS)
+    failures: list[str] = []
+
+    def accounted(unit: str) -> bool:
+        if unit in budgeted:
+            return True
+        if any(b == unit or b.startswith(unit + "/") or unit.startswith(b + "/") for b in budgeted):
+            return True
+        if _package_is_allowlisted(unit, entries):
+            return True
+        return False
+
+    # ``amussis/tests`` (test code, held to a different bar) and
+    # ``amussis/data`` (non-Python payloads plus a thin ``__init__``) are
+    # deliberately outside the mypy allowlist programme (reviewed decision
+    # recorded in ``_top_level_packages``); every *production* top-level
+    # unit must be accounted for -- adding a new production package
+    # without allowlisting or budgeting it still fails.
+    excluded = {"amussis/tests", "amussis/data"}
+    for unit in _top_level_packages():
+        if unit in excluded:
+            continue
+        if unit == "amussis/languages":
+            # Accounted via the shared framework container; individual
+            # plugins inherit the framework's accounting and are not
+            # censused here (see docstring).
+            if not accounted("amussis/languages/_framework"):
+                failures.append(
+                    "amussis/languages/_framework neither allowlisted nor budgeted"
+                )
+            continue
+        if not accounted(unit):
+            failures.append(f"{unit}: neither in [tool.mypy].files nor in WAVE_BUDGETS")
+
+    assert not failures, (
+        "top-level packages invisible to the typecheck ratchet:\n"
+        + "\n".join(f"  {line}" for line in failures)
+    )

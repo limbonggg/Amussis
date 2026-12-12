@@ -553,9 +553,8 @@ class TestDisplayNames:
         """DISPLAY_NAMES covers all review dimensions."""
         from amussis.intelligence.review import DIMENSIONS as REVIEW_DIMS
 
-        for dim in REVIEW_DIMS:
-            if dim in DISPLAY_NAMES:
-                continue
+        missing = [dim for dim in REVIEW_DIMS if dim not in DISPLAY_NAMES]
+        assert missing == [], f"review dimensions without a display name: {missing}"
 
     def test_display_names_fit_scorecard(self):
         """All display names are at most 18 chars (fits ~120px monospace column)."""

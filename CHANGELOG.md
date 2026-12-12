@@ -197,6 +197,27 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Test-hermeticity and meta-gate hardening: subprocess children spawned
+  in-tree by the suite are now refused at spawn time unless explicitly
+  marked with the sandbox env (tmp-rooted and marked children unaffected);
+  hardlink creation checks the source end like rename; the sandbox pointer
+  follows the submitting context (ContextVar) instead of a module global,
+  so worker threads read their own test's sandbox; a missing test helper in
+  an installed wheel now fails loudly instead of degrading silently; the
+  integrity meta-gate scans helper functions for vacuous assertions
+  (live violation fixed), resolves aliased pytest skip spellings, refuses
+  zero-assertion tests (56 converted to behavioural asserts), and reverse-
+  checks module skip entries (one blanket entry split into per-nodeids);
+  the skip-manifest command probe allowlist is now full command strings
+  (`cargo clippy --version` only) with a contradictory-condition guard and
+  recorded sibling-param excuses; the mypy ratchet skips redundant
+  per-package re-runs for allowlisted zero-budget packages and censuses
+  top-level packages; the facade lint now judges string-literal
+  ``importlib``/``__import__`` targets; registry reset fixtures restore
+  state in ``finally``. ``os.ftruncate`` on an integer descriptor is
+  resolved through ``/proc/self/fd`` as a cheap partial close (documented
+  residual: ``os.write``/``mmap``/C-level channels on pre-opened
+  descriptors remain outside the audit hook).
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

@@ -613,7 +613,7 @@ def test_validate_import_without_packet_identity_still_passes(set_project_root, 
         dimension_coverage={"naming_quality": {"files_read": ["src/a.py"]}},
     )
 
-    do_validate_import(str(payload), _LANG)
+    assert do_validate_import(str(payload), _LANG) is None
 
 
 def test_bogus_sha_import_preserves_known_coverage_expectations(

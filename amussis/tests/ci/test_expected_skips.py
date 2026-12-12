@@ -16,6 +16,7 @@ Three layers are covered here:
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -24,6 +25,11 @@ from pathlib import Path
 
 import pytest
 
+from amussis.tests._hermetic_state import child_sandbox_env
+
+
+def _child_env() -> dict[str, str]:
+    return {**os.environ, **child_sandbox_env()}
 from amussis.tests.ci import skip_manifest as sm
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -417,6 +423,7 @@ def test_cli_gate_end_to_end(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
+        env=_child_env(),
     )
     assert failing.returncode == 1, failing.stdout + failing.stderr
     assert "UNEXPECTED suite.test_probe.test_skips" in failing.stdout
@@ -434,6 +441,7 @@ def test_cli_gate_end_to_end(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
+        env=_child_env(),
     )
     assert passing.returncode == 0, passing.stdout + passing.stderr
     assert "1 matched" in passing.stdout
@@ -490,6 +498,7 @@ def test_collection_below_the_floor_fails_even_when_every_skip_matches(
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
+        env=_child_env(),
     )
 
     assert result.returncode == 1, result.stdout + result.stderr
@@ -523,6 +532,7 @@ def test_a_manifest_without_a_collection_floor_is_refused(tmp_path: Path) -> Non
         capture_output=True,
         text=True,
         cwd=str(REPO_ROOT),
+        env=_child_env(),
     )
 
     assert result.returncode == 2, result.stdout + result.stderr
@@ -585,6 +595,18 @@ def test_every_manifest_target_still_exists_in_the_tree() -> None:
     ]
     assert not missing, f"manifest entries name tests that no longer exist: {missing}"
 
+    # S3: a [param] entry excused by a *sibling* param on a host without the
+    # conditioned distribution is recorded, and the excuse must be empty on
+    # a host where the distribution IS installed (there the exact param id
+    # either collects or the parametrization really is gone, and the JUnit
+    # STALE direction is the backstop -- late and slow by design).
+    excused = _sibling_excused_params(sm.load_manifest(MANIFEST), known)
+    if sm.dist_installed("tree-sitter-language-pack"):
+        assert not excused, (
+            "param entries excused by a sibling param on a host WITH "
+            f"tree-sitter-language-pack installed: {sorted(excused)}"
+        )
+
 
 @pytest.mark.parametrize(("dependency_present", "expected"), [(False, True), (True, False)])
 def test_module_skip_target_is_valid_only_when_dependency_is_missing(
@@ -624,8 +646,42 @@ def _entry_is_in(entry: sm.SkipEntry, known: set[str]) -> bool:
     present = entry.conditions.get("present")
     if present and entry.key.endswith("]") and not sm.dist_installed(present):
         base = entry.key[: entry.key.rindex("[")]
-        return base in known or any(test_id.startswith(f"{base}[") for test_id in known)
+        if entry.key in known:
+            return True
+        # S3 (recorded excuse): a sibling param sharing this *function*
+        # excuses the entry only on a host without the distribution, and
+        # ``_sibling_excused_params`` records that it did so.  A bare ``base``
+        # without brackets (the unparametrized id) does not excuse a [param]
+        # entry: deleting the parametrization must not pass on the function's
+        # plain id alone.
+        return any(test_id.startswith(f"{base}[") for test_id in known)
     return False
+
+
+def _sibling_excused_params(
+    entries: list[sm.SkipEntry], known: set[str]
+) -> set[str]:
+    """[param] entry keys excused by a sibling param (S3 accounting).
+
+    An entry is excused when it is not itself collected, its ``present``
+    distribution is absent on this host, and another parametrization of the
+    same function *is* collected.  The caller asserts this set is empty on
+    hosts where the distribution is installed: there, an uncollected param
+    is a deleted parametrization, not an excuse.
+    """
+    excused: set[str] = set()
+    for entry in entries:
+        if entry.key in known or any(entry.matches(t) for t in known):
+            continue
+        present = entry.conditions.get("present")
+        if not present or not entry.key.endswith("]"):
+            continue
+        if sm.dist_installed(present):
+            continue
+        base = entry.key[: entry.key.rindex("[")]
+        if any(t.startswith(f"{base}[") for t in known):
+            excused.add(entry.key)
+    return excused
 
 
 def test_suite_report_carries_three_numbers_and_the_install_profile() -> None:
@@ -641,3 +697,57 @@ def test_suite_report_carries_three_numbers_and_the_install_profile() -> None:
 def test_suite_report_refuses_to_render_without_a_known_profile(profile: str) -> None:
     with pytest.raises(ValueError, match="install profile"):
         sm.format_suite_report(10, 9, 1, profile)
+
+
+def test_manifest_rejects_a_contradictory_missing_and_present_entry(
+    tmp_path: Path,
+) -> None:
+    """S4: ``missing = X`` + ``present = X`` can never hold -- a dead entry."""
+    path = _manifest(
+        tmp_path,
+        """
+        [[skip]]
+        nodeid = "a.b.test_x"
+        missing = "ruff"
+        present = "ruff"
+        reason = "a reason long enough to pass"
+        """,
+    )
+
+    with pytest.raises(ValueError, match="contradict"):
+        sm.load_manifest(path)
+
+
+def test_manifest_rejects_a_command_probe_outside_the_full_string_allowlist(
+    tmp_path: Path,
+) -> None:
+    """S2: ``cargo build`` widens probe vocabulary; only full strings pass."""
+    path = _manifest(
+        tmp_path,
+        """
+        [[skip]]
+        nodeid = "a.b.test_x"
+        command = "cargo build"
+        reason = "a reason long enough to pass"
+        """,
+    )
+
+    with pytest.raises(ValueError, match="COMMAND_PROBE_ALLOWLIST"):
+        sm.load_manifest(path)
+
+
+def test_sibling_param_does_not_excuse_a_deleted_parametrization_on_a_full_host(
+    monkeypatch,
+) -> None:
+    """S3: with the pack installed, a [rust] entry with only [cxx] collected
+    is not excused -- the parametrization is gone, not host-shaped."""
+    monkeypatch.setattr(sm, "dist_installed", lambda _name: True)
+    entry = sm.SkipEntry(
+        "a.b.test_f[rust]",
+        False,
+        "synthetic entry for the sibling-excuse check",
+        {"present": "tree-sitter-language-pack"},
+    )
+
+    assert not _entry_is_in(entry, {"a.b.test_f[cxx]"})
+    assert _sibling_excused_params([entry], {"a.b.test_f[cxx]"}) == set()

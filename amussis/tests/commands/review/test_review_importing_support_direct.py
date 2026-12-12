@@ -143,11 +143,12 @@ def test_flags_validation_and_assessment_state_helpers() -> None:
 
 def test_sync_plan_after_import_no_living_plan(monkeypatch) -> None:
     monkeypatch.setattr(plan_sync_mod, "has_living_plan", lambda _path=None: False)
-    plan_sync_mod.sync_plan_after_import(
+    outcome = plan_sync_mod.sync_plan_after_import(
         state={},
         diff={"new": 1, "reopened": 0},
         assessment_mode="issues_only",
     )
+    assert outcome.status == "skipped"
 
 
 def test_protected_review_issue_ids_for_import_reads_living_plan(monkeypatch, tmp_path) -> None:

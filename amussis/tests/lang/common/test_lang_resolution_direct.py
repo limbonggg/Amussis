@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import os
 from pathlib import Path
+
+from amussis.tests._hermetic_state import child_sandbox_env
 from types import SimpleNamespace
 
 import pytest
@@ -25,6 +28,7 @@ def _fresh_interpreter(code: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=REPO_ROOT,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
     )

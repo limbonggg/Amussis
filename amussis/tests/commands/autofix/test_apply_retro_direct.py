@@ -57,7 +57,7 @@ def test_warn_uncommitted_changes_swallows_git_errors(monkeypatch) -> None:
 
     monkeypatch.setattr(retro_mod.shutil, "which", lambda _name: "/usr/bin/git")
     monkeypatch.setattr(retro_mod.subprocess, "run", _boom)
-    retro_mod._warn_uncommitted_changes()
+    assert retro_mod._warn_uncommitted_changes() is None
 
 
 def test_cascade_unused_import_cleanup_handles_missing_fixer(capsys) -> None:

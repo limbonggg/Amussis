@@ -458,9 +458,12 @@ def test_confirm_observe_tolerates_null_inner_fields(payload, capsys):
 def test_confirm_reflect_tolerates_null_dimension_names():
     from amussis.app.commands.plan.triage.confirmations.router import cmd_confirm_stage
 
-    cmd_confirm_stage(
-        argparse.Namespace(confirm="reflect", attestation=_ATTESTATION),
-        services=_fake_services(_corrupt_plan("reflect", {"dimension_names": None})),
+    assert (
+        cmd_confirm_stage(
+            argparse.Namespace(confirm="reflect", attestation=_ATTESTATION),
+            services=_fake_services(_corrupt_plan("reflect", {"dimension_names": None})),
+        )
+        is None
     )
 
 

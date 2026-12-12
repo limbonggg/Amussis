@@ -257,7 +257,7 @@ class TestReconcilePlanPostScan:
             post_scan_mod, "load_plan",
             lambda _path=None: (_ for _ in ()).throw(OSError("boom")),
         )
-        reconcile_mod.reconcile_plan_post_scan(_runtime())
+        assert reconcile_mod.reconcile_plan_post_scan(_runtime()) is None
 
     def test_swallows_save_plan_exception(self, monkeypatch):
         plan = empty_plan()
@@ -271,7 +271,7 @@ class TestReconcilePlanPostScan:
         monkeypatch.setattr(post_scan_mod, "save_plan",
                             lambda p, _path=None: (_ for _ in ()).throw(OSError("disk full")))
 
-        reconcile_mod.reconcile_plan_post_scan(_runtime(state=state))
+        assert reconcile_mod.reconcile_plan_post_scan(_runtime(state=state)) is None
 
     def test_resurface_claim_is_gated_on_the_save(self, monkeypatch, capsys):
         """A failed plan save must not announce a resurface it did not persist."""

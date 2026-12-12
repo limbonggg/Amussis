@@ -65,8 +65,9 @@ def test_tracker_is_clean_by_default() -> None:
 
 def test_note_helpers_are_noop_without_a_tracker() -> None:
     """Recording outside a phase must not raise or leak state."""
-    note_hook_load_failure("python", "boom")
-    note_hook_execution_failure("has_inline_tests", "src/a.py")
+    assert note_hook_load_failure("python", "boom") is None
+    assert note_hook_execution_failure("has_inline_tests", "src/a.py") is None
+    assert HookDegradationTracker().degraded is False
 
 
 def test_tracker_does_not_leak_between_phases() -> None:

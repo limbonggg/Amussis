@@ -364,8 +364,8 @@ def test_empty_state_is_refused():
 
 
 def test_empty_target_args_accepts_real_values():
-    refuse_empty_target_args(SimpleNamespace(path=".", state=None))
-    refuse_empty_target_args(SimpleNamespace(path=None, state="s.json"))
+    assert refuse_empty_target_args(SimpleNamespace(path=".", state=None)) is None
+    assert refuse_empty_target_args(SimpleNamespace(path=None, state="s.json")) is None
 
 
 def test_state_path_ignores_empty_state_string(monkeypatch):

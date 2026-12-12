@@ -23,7 +23,7 @@ def _plan_status(plan=None, *, degraded=False, error_kind=None):
 def test_ci_profile_always_passes():
     """CI profile bypasses the gate entirely."""
     args = SimpleNamespace(profile="ci", force_rescan=False)
-    scan_queue_preflight(args)
+    assert scan_queue_preflight(args) is None
 
 
 def test_ci_profile_still_requires_force_rescan_attestation():
@@ -49,7 +49,7 @@ def test_ci_profile_force_rescan_with_attest_passes():
     with patch(
         "amussis.app.commands.scan.preflight._log_preflight"
     ) as mock_log:
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
     mock_log.assert_called_once_with(
         None, "bypassed", "force-rescan with attestation", 0
     )
@@ -62,7 +62,7 @@ def test_no_plan_file_passes():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status(),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_plan_without_start_scores_passes():
@@ -72,7 +72,7 @@ def test_plan_without_start_scores_passes():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status({}),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_clear_allows_scan():
@@ -97,7 +97,7 @@ def test_queue_clear_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_drained_with_non_scan_lifecycle_allows_scan():
@@ -124,7 +124,7 @@ def test_queue_drained_with_non_scan_lifecycle_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_queue_remaining_blocks_scan():
@@ -258,7 +258,7 @@ def test_queue_with_only_run_scan_workflow_allows_scan():
         ),
     ):
         mock_state_mod.load_state.return_value = {"issues": {}}
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 def test_scan_preflight_uses_configured_target_for_queue_context():
@@ -320,7 +320,7 @@ def test_scan_preflight_uses_configured_target_for_queue_context():
     ):
         state = {"issues": {}}
         mock_state_mod.load_state.return_value = state
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
     mock_context.assert_called_once_with(
         state, config=ConfigView.from_mapping(config), plan=plan
     )
@@ -349,7 +349,7 @@ def test_force_rescan_with_valid_attest_passes(capsys):
         force_rescan=True,
         attest="I understand this is not the intended workflow",
     )
-    scan_queue_preflight(args)
+    assert scan_queue_preflight(args) is None
     out = capsys.readouterr().out
     assert "Queue reconciliation still runs." in out
     assert "will be skipped" not in out
@@ -366,7 +366,7 @@ def test_force_rescan_tolerates_missing_plan():
         "amussis.app.commands.scan.preflight.resolve_plan_load_status",
         return_value=_plan_status(),
     ):
-        scan_queue_preflight(args)
+        assert scan_queue_preflight(args) is None
 
 
 _PREFLIGHT_MATRIX = [
@@ -426,7 +426,7 @@ def test_scan_gate_verdict_per_plan_shape(shape, queue_order, blocked):
                 scan_queue_preflight(args)
             assert "remaining in your queue" in str(exc_info.value)
         else:
-            scan_queue_preflight(args)
+            assert scan_queue_preflight(args) is None
 
 
 def test_initial_review_with_open_work_blocks_scan():

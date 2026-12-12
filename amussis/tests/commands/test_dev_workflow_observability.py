@@ -142,12 +142,15 @@ def test_recorder_swallows_append_failures(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(progression_io, "append_progression_event", _boom)
     # Must not raise: observability never breaks the product.
-    record_command_attempt(
-        command="status",
-        subcommand=None,
-        outcome="success",
-        exit_code=0,
-        state_dir=state_dir,
+    assert (
+        record_command_attempt(
+            command="status",
+            subcommand=None,
+            outcome="success",
+            exit_code=0,
+            state_dir=state_dir,
+        )
+        is None
     )
 
 
