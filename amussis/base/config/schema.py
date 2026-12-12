@@ -133,12 +133,12 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
     "transition_messages": ConfigKey(
         dict,
         {},
-        "Messages shown to agents at lifecycle phase transitions {phase: message}",
+        "Messages shown to agents at lifecycle phase transitions {phase: message} (operator scope; set via `amussis directives set`)",
     ),
     "hermes_enabled": ConfigKey(
         bool,
         False,
-        "Enable Hermes agent integration (model switching, autoreply, task handoff)",
+        "Enable Hermes agent integration (model switching, autoreply, task handoff) (operator scope)",
     ),
     "hermes_models": ConfigKey(
         dict,
@@ -146,7 +146,7 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
             "execute": "openrouter:x-ai/grok-4.20-beta",
             "review": "openrouter:google/gemini-3.1-pro-preview",
         },
-        "Phase → provider:model mapping for Hermes model switching",
+        "Phase → provider:model mapping for Hermes model switching (operator scope)",
     ),
 }
 

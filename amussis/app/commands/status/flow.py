@@ -67,7 +67,7 @@ def _print_status_warnings(
     if config.hermes_enabled:
         print(colorize(
             '  ⚕ Hermes agent mode — model switching, autoreply, task handoff active'
-            '\n    To disable: set "hermes_enabled": false in config.json',
+            '\n    To disable: set "hermes_enabled": false in the operator config (outside the project)',
             "cyan",
         ))
     if config_warning:

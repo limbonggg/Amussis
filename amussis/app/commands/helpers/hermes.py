@@ -105,7 +105,7 @@ def _resolve_hermes_model(phase: str, hermes_models: dict) -> str | None:
 def switch_hermes_model(phase: str) -> bool:
     """Switch the running Hermes agent's model based on the phase.
 
-    Reads model mapping from hermes_models in config.json.
+    Reads model mapping from hermes_models in the operator config.
     Returns True if switch was triggered.
     """
     if not hermes_available():

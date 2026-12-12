@@ -42,7 +42,7 @@ def test_write_packet_snapshot_redacts_target_from_blind_packet(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    packet_path, _ = write_packet_snapshot(
+    written_blind = write_packet_snapshot(
         packet,
         stamp="20260218_160000",
         review_packet_dir=review_packet_dir,
@@ -50,12 +50,13 @@ def test_write_packet_snapshot_redacts_target_from_blind_packet(tmp_path):
         safe_write_text_fn=_safe_write,
     )
 
-    immutable_payload = json.loads(packet_path.read_text())
-    blind_payload = json.loads(blind_path.read_text())
+    blind_payload = json.loads(written_blind.read_text())
 
-    assert immutable_payload["config"]["target_strict_score"] == 98
+    # NW-2(a): no full packet is written at all — the score-carrying copy
+    # has no on-disk reader (prepare republishes the in-memory packet as
+    # query.json), so nothing globbable beside the blind packet leaks.
+    assert list(review_packet_dir.glob("holistic_packet_*.json")) == []
     assert "target_strict_score" not in blind_payload["config"]
-    assert immutable_payload["blind_packet_sha256"] == "a" * 64
     assert "blind_packet_sha256" not in blind_payload
     assert "blind_packet_hmac" not in blind_payload
     assert blind_payload["config"]["noise_budget"] == 10
@@ -231,7 +232,10 @@ def test_two_prepares_get_distinct_blind_packets(tmp_path, capsys):
     on_disk = sorted(packet_dir.glob("review_packet_blind_*.json"))
     assert len(on_disk) == 2
     assert set(on_disk) == {first_path, second_path}
-    assert len(list(packet_dir.glob("holistic_packet_*.json"))) == 2
+    # NW-2(a): no full packet is written anywhere — a reviewer globbing
+    # the packet dir (or the state dir) finds only blind packets.
+    assert list(packet_dir.glob("holistic_packet_*.json")) == []
+    assert list((tmp_path / ".amussis").glob("**/holistic_packet_*.json")) == []
     assert not (tmp_path / ".amussis" / "review_packet_blind.json").exists()
 
     out = capsys.readouterr().out

@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 
 from amussis.app.commands.helpers.command_runtime import command_runtime
-from amussis.base.config import save_config
+from amussis.app.commands.helpers.operator_config import translate_operator_config_error
+from amussis.base.config import (
+    load_operator_config,
+    mutate_operator_config,
+    operator_config_path,
+)
 from amussis.base.exception_sets import CommandError, EXIT_USAGE
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 
@@ -169,47 +174,79 @@ def _require_known_phase(phase: str) -> None:
 
 
 def _directives_set(args: argparse.Namespace) -> None:
-    """Set a directive for a lifecycle phase."""
+    """Set a directive for a lifecycle phase (operator scope).
+
+    ``transition_messages`` is operator-scoped (NW-3): the messages are
+    printed as a guidance block and re-injected as a user message to the
+    running agent, so a scanned repository must not be able to set them.
+    The write therefore lands in the operator config via
+    :func:`mutate_operator_config`, never in the project file
+    (``save_config`` strips operator keys, so routing through it would
+    silently drop the value). The runtime config copy is updated
+    in place so ``show`` in the same process sees it.
+    """
     phase = args.phase
     text = args.message
 
     _require_known_phase(phase)
 
-    config = command_runtime(args).config
-    messages = config.get("transition_messages", {})
-    if not isinstance(messages, dict):
-        messages = {}
-    messages[phase] = text
-    config["transition_messages"] = messages
+    def _apply(current: dict) -> None:
+        messages = current.get("transition_messages")
+        if not isinstance(messages, dict):
+            messages = {}
+        messages[phase] = text
+        current["transition_messages"] = messages
 
     try:
-        save_config(config)
+        with translate_operator_config_error():
+            mutate_operator_config(_apply)
     except OSError as e:
-        raise CommandError(f"could not save config: {e}") from e
+        raise CommandError(f"could not save operator config: {e}") from e
+
+    config = command_runtime(args).config
+    current = config.get("transition_messages", {})
+    if not isinstance(current, dict):
+        current = {}
+    current[phase] = text
+    config["transition_messages"] = current
     print(colorize(f"  Set directive for {phase}:", "green"))
     print(f"    {safe_display(text, limit=0)}")
+    print(
+        colorize(
+            f"  Recorded in the operator config: {operator_config_path()}"
+            " -- it applies to ALL projects scanned by this user.",
+            "dim",
+        )
+    )
 
 
 def _directives_unset(args: argparse.Namespace) -> None:
-    """Remove a directive for a lifecycle phase."""
+    """Remove a directive for a lifecycle phase (operator scope)."""
     phase = args.phase
 
     _require_known_phase(phase)
 
-    config = command_runtime(args).config
-    messages = config.get("transition_messages", {})
-    if not isinstance(messages, dict):
-        messages = {}
-
-    if phase not in messages:
+    stored = load_operator_config().get("transition_messages")
+    if not isinstance(stored, dict) or phase not in stored:
         print(colorize(f"  No directive set for {phase}", "yellow"))
         return
 
-    del messages[phase]
-    config["transition_messages"] = messages
+    def _apply(current: dict) -> None:
+        messages = current.get("transition_messages")
+        if not isinstance(messages, dict):
+            return
+        messages.pop(phase, None)
+        current["transition_messages"] = messages
 
     try:
-        save_config(config)
+        with translate_operator_config_error():
+            mutate_operator_config(_apply)
     except OSError as e:
-        raise CommandError(f"could not save config: {e}") from e
+        raise CommandError(f"could not save operator config: {e}") from e
+
+    config = command_runtime(args).config
+    current = config.get("transition_messages", {})
+    if isinstance(current, dict):
+        current.pop(phase, None)
+        config["transition_messages"] = current
     print(colorize(f"  Removed directive for {phase}", "green"))

@@ -189,7 +189,7 @@ def test_directives_show_sanitizes_config_directive_and_stale_key(capsys):
 
 
 def test_directives_set_sanitizes_message_echo(monkeypatch, capsys):
-    monkeypatch.setattr(directives_mod, "save_config", lambda _config: None)
+    monkeypatch.setattr(directives_mod, "mutate_operator_config", lambda mutator: mutator({}))
     config: dict = {}
     directives_mod.cmd_directives(
         _directive_args("set", config, phase="execute", message=_HOSTILE)

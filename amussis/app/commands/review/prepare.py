@@ -141,7 +141,7 @@ def do_prepare(
 def _write_blind_packet_snapshot(
     data: dict[str, Any], *, stamp: str, blind_path: Path
 ) -> None:
-    """Persist the packet snapshots and prove the blind copy matches the query.
+    """Persist the blind packet snapshot and prove it matches the query.
 
     ``review --prepare`` is the documented first step for every blind-review
     workflow, and the guidance a reviewer is handed points at the path this
@@ -153,7 +153,7 @@ def _write_blind_packet_snapshot(
     handed.
     """
     try:
-        _packet_path, written_blind_path = write_review_packet_snapshot(
+        written_blind_path = write_review_packet_snapshot(
             data,
             stamp=stamp,
             review_packet_dir_override=review_packet_dir(),

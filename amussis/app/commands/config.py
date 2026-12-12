@@ -185,6 +185,30 @@ _SET_REFUSALS: dict[str, str] = {
         "it read -- a raw CLI value cannot express one. Use: amussis plugins "
         "trust <path>"
     ),
+    "hermes_enabled": (
+        "cannot set 'hermes_enabled' via config set: the switch lets the tool "
+        "send loopback control-API commands (model switches, autoreply) to the "
+        "running agent, so it is an operator-scope decision, not a project "
+        "preference an attestation can buy. Edit the operator config directly "
+        "(a file outside the project, e.g. ~/.config/amussis/config.json) and "
+        "set \"hermes_enabled\": true there. Operator config: "
+        f"{operator_config_path()}"
+    ),
+    "hermes_models": (
+        "cannot set 'hermes_models' via config set: it is a dict of phase -> "
+        "provider:model routes the tool sends to the running agent's control "
+        "API, so it is operator-scope and a raw CLI value cannot express it. "
+        "Edit the operator config directly (a file outside the project, e.g. "
+        "~/.config/amussis/config.json) and set the \"hermes_models\" map "
+        f"there. Operator config: {operator_config_path()}"
+    ),
+    "transition_messages": (
+        "cannot set 'transition_messages' via config set: the messages are "
+        "printed as a guidance block and re-injected as a user message to the "
+        "running agent at lifecycle transitions, so they are operator-scope "
+        "decisions. Use: amussis directives set <phase> \"<message>\" "
+        "(records in operator scope)"
+    ),
 }
 
 _UNSET_REFUSALS: dict[str, str] = {
