@@ -170,11 +170,12 @@ def _maybe_update_pr_body(plan: PlanModel) -> None:
         )
 
 
-def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> bool:
+def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> None:
     """Record a commit: capture HEAD, move uncommitted -> committed.
 
-    Returns whether a record was written. The caller must hold the plan lock:
-    this writes the ``plan`` it was handed, which was loaded earlier.
+    The caller must hold the plan lock: this writes the ``plan`` it was
+    handed, which was loaded earlier. Failures raise before anything is
+    recorded.
     """
     sha = getattr(args, "sha", None)
     branch = getattr(args, "branch", None)
@@ -207,7 +208,6 @@ def _cmd_commit_log_record(args: argparse.Namespace, plan: PlanModel) -> bool:
     print(colorize(f"  Recorded commit {sha} with {recorded} issue(s).", "green"))
     if note:
         print(colorize(f"  Note: {note}", "dim"))
-    return True
 
 
 def _cmd_commit_log_history(args: argparse.Namespace, plan: PlanModel) -> None:
@@ -278,9 +278,8 @@ def cmd_commit_log_dispatch(args: argparse.Namespace) -> None:
     if action == "record":
         with plan_lock():
             plan = load_plan()
-            recorded = _cmd_commit_log_record(args, plan)
-        if recorded:
-            _maybe_update_pr_body(plan)
+            _cmd_commit_log_record(args, plan)
+        _maybe_update_pr_body(plan)
         return
 
     plan = load_plan()

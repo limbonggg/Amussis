@@ -115,6 +115,51 @@ def test_dispatch_routes_record_action(monkeypatch, capsys) -> None:
     assert len(saved) == 1
 
 
+def test_dispatch_record_updates_pr_body_after_success(monkeypatch, capsys) -> None:
+    """A successful record dispatch refreshes the PR body exactly once.
+
+    Pins the unconditional post-record call: the record handler raises on
+    every failure path, so dispatch must not gate the refresh on a
+    returned flag.
+    """
+    plan = _base_plan(uncommitted=["smells::a.py::fn"])
+    pr_updates: list[object] = []
+
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})
+    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
+    monkeypatch.setattr(commit_log_mod, "save_plan", lambda p: None)
+    monkeypatch.setattr(commit_log_mod, "_maybe_update_pr_body", pr_updates.append)
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+
+    args = argparse.Namespace(
+        commit_log_action="record", sha=None, branch=None, note=None, only=None,
+    )
+    commit_log_mod.cmd_commit_log_dispatch(args)
+
+    assert pr_updates == [plan]
+
+
+def test_dispatch_record_failure_skips_pr_body_update(monkeypatch, capsys) -> None:
+    """A refused record (nothing to record) never refreshes the PR body."""
+    plan = _base_plan()
+
+    monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})
+    monkeypatch.setattr(commit_log_mod, "load_plan", lambda: plan)
+    monkeypatch.setattr(
+        commit_log_mod,
+        "_maybe_update_pr_body",
+        lambda p: pytest.fail("PR body updated despite refused record"),
+    )
+    monkeypatch.setattr(commit_log_mod, "colorize", lambda t, _s: t)
+
+    args = argparse.Namespace(
+        commit_log_action="record", sha=None, branch=None, note=None, only=None,
+    )
+    with pytest.raises(Exception):
+        commit_log_mod.cmd_commit_log_dispatch(args)
+
+
 def test_status_shows_git_info(monkeypatch, capsys) -> None:
     monkeypatch.setattr(commit_log_mod, "detect_git_context", lambda: _git_context())
     monkeypatch.setattr(commit_log_mod, "load_config", lambda: {})

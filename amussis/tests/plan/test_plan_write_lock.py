@@ -186,18 +186,20 @@ def test_stage_entry_point_holds_the_plan_lock_once(stage, run) -> None:
 
 
 @pytest.mark.parametrize(
-    ("recorded", "expected"),
+    ("refuses", "expected"),
     [
-        (True, [("lock", 1), ("record", 1), ("pr_body", 0)]),
-        (False, [("lock", 1), ("record", 1)]),
+        (False, [("lock", 1), ("record", 1), ("pr_body", 0)]),
+        (True, [("lock", 1), ("record", 1)]),
     ],
     ids=["recorded", "nothing-to-record"],
 )
-def test_commit_log_record_locks_its_read_modify_write(monkeypatch, recorded, expected) -> None:
+def test_commit_log_record_locks_its_read_modify_write(monkeypatch, refuses, expected) -> None:
     """``record`` loads, mutates and saves the plan, so it must hold the lock.
 
     The PR body push shells out to ``gh`` and must run after the lock is
-    released, and only when a record was actually written.
+    released, and only after a record was actually written: the record
+    handler raises on every refusal, so the dispatcher keys the push
+    off control flow reaching past the lock, never off a return value.
     """
     from amussis.app.commands.plan.commit_log import dispatch as commit_log_mod
 
@@ -215,9 +217,10 @@ def test_commit_log_record_locks_its_read_modify_write(monkeypatch, recorded, ex
             depth -= 1
             return False
 
-    def record(_args, _plan) -> bool:
+    def record(_args, _plan) -> None:
         seen.append(("record", depth))
-        return recorded
+        if refuses:
+            raise RuntimeError("nothing to record")
 
     def pr_body(_plan) -> None:
         seen.append(("pr_body", depth))
@@ -228,7 +231,15 @@ def test_commit_log_record_locks_its_read_modify_write(monkeypatch, recorded, ex
     monkeypatch.setattr(commit_log_mod, "_cmd_commit_log_record", record)
     monkeypatch.setattr(commit_log_mod, "_maybe_update_pr_body", pr_body)
 
-    commit_log_mod.cmd_commit_log_dispatch(argparse.Namespace(commit_log_action="record"))
+    if refuses:
+        with pytest.raises(RuntimeError, match="nothing to record"):
+            commit_log_mod.cmd_commit_log_dispatch(
+                argparse.Namespace(commit_log_action="record")
+            )
+    else:
+        commit_log_mod.cmd_commit_log_dispatch(
+            argparse.Namespace(commit_log_action="record")
+        )
 
     assert seen == expected
     assert depth == 0, "the dispatcher left the plan lock held"

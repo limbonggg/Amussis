@@ -25,6 +25,7 @@ from amussis.engine._plan.policy.stale import review_issue_snapshot_hash
 from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
     LIFECYCLE_PHASE_EXECUTE,
+    LIFECYCLE_PHASE_REVIEW_INITIAL,
     LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
     LIFECYCLE_PHASE_SCAN,
     LIFECYCLE_PHASE_TRIAGE_POSTFLIGHT,
@@ -507,6 +508,50 @@ def test_pipeline_review_signal_falls_back_without_objective_work() -> None:
     assert phase == LIFECYCLE_PHASE_REVIEW_POSTFLIGHT
 
 
+def _unassessed_request(issue_id: str = "subjective_review::.::naming_quality") -> dict:
+    return {
+        "id": issue_id,
+        "detector": "subjective_review",
+        "status": "open",
+        "file": ".",
+        "tier": 4,
+        "confidence": "low",
+        "summary": issue_id,
+        "detail": {"dimension": "naming_quality", "reason": "unassessed"},
+    }
+
+
+def test_pipeline_fallback_scan_runs_on_reset_boundary_without_unscored() -> None:
+    """A reset boundary with no unscored dimensions still scans state.
+
+    The fallback guard must fire whenever no dimension is unscored —
+    including when ``plan_start_scores`` carries the reset sentinel
+    (fresh boundary) — so a persisted unassessed request resolves to the
+    initial-review phase. Regression pin for guard simplification:
+    ``if not fresh_boundary`` skipped this scan and resolved to scan.
+    The snapshot derivation diverges on this raw state (assessment), so
+    only the pipeline result is pinned here.
+    """
+    request = _unassessed_request()
+    state = {
+        "issues": {request["id"]: request},
+        "work_items": {request["id"]: dict(request)},
+        "scan_count": 5,
+    }
+    plan = empty_plan()
+    plan["plan_start_scores"] = {"strict": 80.0, "reset": True}
+    plan["queue_order"] = []
+
+    phase = _resolve_reconcile_display_phase(
+        plan,
+        state,
+        result=ReconcileResult(),
+        policy=None,
+    )
+
+    assert phase == LIFECYCLE_PHASE_REVIEW_INITIAL
+
+
 @pytest.mark.parametrize(
     ("build_case", "expected_phase"),
     [
@@ -577,6 +622,42 @@ def test_pipeline_review_signal_falls_back_without_objective_work() -> None:
                 _review_issue_state("review::a"),
             ),
             LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
+        ),
+        (
+            # Fallback path: no unscored dimension for the visibility
+            # policy (the scored dimension sits below target), but a
+            # persisted unassessed request is the only trace of owed
+            # initial review. Both derivations must agree the initial
+            # review owns the phase, queued or not.
+            lambda: (
+                {
+                    "queue_order": [],
+                    "plan_start_scores": {"strict": 80.0},
+                },
+                {
+                    "issues": {
+                        "subjective_review::.::naming_quality": _unassessed_request(),
+                    },
+                    "work_items": {
+                        "subjective_review::.::naming_quality": _unassessed_request(),
+                    },
+                    "scan_count": 5,
+                    "dimension_scores": {
+                        "Naming quality": {
+                            "score": 70.0,
+                            "strict": 70.0,
+                            "failing": 1,
+                            "checks": 1,
+                            "detectors": {
+                                "subjective_assessment": {
+                                    "dimension_key": "naming_quality"
+                                },
+                            },
+                        },
+                    },
+                },
+            ),
+            LIFECYCLE_PHASE_REVIEW_INITIAL,
         ),
     ],
 )

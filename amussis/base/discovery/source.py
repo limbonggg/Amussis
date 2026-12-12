@@ -683,14 +683,10 @@ def find_ts_and_tsx_files(
     runtime: RuntimeContext | None = None,
 ) -> list[str]:
     """Find TypeScript source files across ``.ts`` and ``.tsx`` extensions."""
-    if runtime is None:
-        return find_source_files(path, [".ts", ".tsx"])
     return find_source_files(path, [".ts", ".tsx"], runtime=runtime)
 
 
 def find_tsx_files(path: str | Path, *, runtime: RuntimeContext | None = None) -> list[str]:
-    if runtime is None:
-        return find_source_files(path, [".tsx"])
     return find_source_files(path, [".tsx"], runtime=runtime)
 
 
@@ -702,8 +698,6 @@ def find_sql_files(path: str | Path, *, runtime: RuntimeContext | None = None) -
     extension is unreachable from any ``file_finder`` feed. The TypeScript
     plugin's RLS-bypass check uses it for exactly that reason.
     """
-    if runtime is None:
-        return find_source_files(path, [".sql"])
     return find_source_files(path, [".sql"], runtime=runtime)
 
 
@@ -714,14 +708,10 @@ def find_js_ts_and_tsx_files(
 ) -> list[str]:
     """Find JavaScript + TypeScript source files across common extensions."""
     exts = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"]
-    if runtime is None:
-        return find_source_files(path, exts)
     return find_source_files(path, exts, runtime=runtime)
 
 
 def find_py_files(path: str | Path, *, runtime: RuntimeContext | None = None) -> list[str]:
-    if runtime is None:
-        return find_source_files(path, [".py"])
     return find_source_files(path, [".py"], runtime=runtime)
 
 

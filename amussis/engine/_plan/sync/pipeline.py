@@ -165,8 +165,11 @@ def _resolve_reconcile_display_phase(
     # derivation synthesizes their canonical requests and treats
     # initial-review presence as a fresh boundary.
     fresh_boundary = fresh_boundary or has_initial_review
-    initial_review_ids: set[str] = set()
-    if not has_initial_review or not fresh_boundary:
+    if not has_initial_review:
+        # Fallback scan for persisted canonical requests whose dimension
+        # has no ``dimension_scores`` entry for the policy to see: request
+        # presence alone counts as initial review (queue_order membership
+        # is irrelevant), matching the snapshot partitions.
         issues_for_review = work_items_of(state) or coerce_mapping(state.get("issues"))
         initial_review_ids = {
             str(issue_id)
@@ -175,12 +178,7 @@ def _resolve_reconcile_display_phase(
             and is_assessment_request(issue)
             and str(coerce_mapping(issue.get("detail")).get("reason", "")) == "unassessed"
         }
-        # Canonical requests are owed initial work in themselves; the
-        # snapshot derivation treats their presence as fresh-boundary
-        # evidence regardless of queue_order membership.
-        has_initial_review = has_initial_review or bool(
-            initial_review_ids & set(order)
-        ) or bool(initial_review_ids)
+        has_initial_review = bool(initial_review_ids)
         fresh_boundary = fresh_boundary or bool(initial_review_ids)
     has_postflight_assessment = bool(
         set(getattr(policy, "stale_ids", ()) or ())
