@@ -44,34 +44,23 @@ class RepairReport:
         self.replaced.update(other.replaced)
 
     def summary(self) -> str:
-        parts = [
-            f"{len(self.rekeyed)} rekeyed",
-            f"{len(self.fields_fixed)} fields fixed",
-            f"{len(self.dropped)} dropped",
-            f"{len(self.replaced)} replaced",
-        ]
-        detail: list[str] = []
-        if self.rekeyed:
-            detail.append(
-                "rekeyed: "
-                + ", ".join(f"{old}->{new}" for old, new in sorted(self.rekeyed.items()))
-            )
-        if self.fields_fixed:
-            detail.append(
-                "fields: "
-                + ", ".join(f"{item}.{name}" for item, name in self.fields_fixed)
-            )
-        if self.dropped:
-            detail.append("dropped: " + ", ".join(sorted(self.dropped)))
-        if self.replaced:
-            detail.append(
-                "replaced: "
-                + ", ".join(
-                    f"{key} ({description})"
-                    for key, description in sorted(self.replaced.items())
-                )
-            )
-        return "; ".join(parts + detail)
+        """Counts only -- never keys, ids, or field names from the document.
+
+        Repair reports are rendered to stderr and the log at WARNING, and
+        their detail entries are keyed by document-controlled strings
+        (work-item ids, dimension names, metric keys). Echoing them would
+        reproduce scanned-tree content in operator logs, so the summary
+        carries counts alone; the repaired document itself remains on disk
+        for inspection.
+        """
+        return "; ".join(
+            [
+                f"{len(self.rekeyed)} rekeyed",
+                f"{len(self.fields_fixed)} fields fixed",
+                f"{len(self.dropped)} dropped",
+                f"{len(self.replaced)} replaced",
+            ]
+        )
 
 
 __all__ = ["RepairReport", "discarded_shape"]

@@ -56,8 +56,8 @@ def test_non_dict_work_items_is_reported_and_quarantined(tmp_path, capsys):
     assert quarantined
     assert '"work_items": [' in quarantined[0].read_text()
     stderr = capsys.readouterr().err
-    assert "work_items" in stderr
-    assert "list with 2 entries discarded" in stderr
+    assert "1 replaced" in stderr
+    assert "work_items:" not in stderr
     assert str(quarantined[0]) in stderr
 
 
@@ -79,8 +79,8 @@ def test_non_list_scan_history_is_reported_and_quarantined(tmp_path, capsys):
     quarantined = _quarantined(tmp_path)
     assert quarantined
     stderr = capsys.readouterr().err
-    assert "scan_history" in stderr
-    assert "dict with 1 entry discarded" in stderr
+    assert "1 replaced" in stderr
+    assert "scan_history:" not in stderr
     assert str(quarantined[0]) in stderr
 
 
@@ -101,8 +101,8 @@ def test_scalar_scan_history_does_not_quarantine_the_whole_document(tmp_path, ca
     assert "a" in state["work_items"]
     assert state["scan_history"] == []
     stderr = capsys.readouterr().err
-    assert "scan_history" in stderr
-    assert "int discarded" in stderr
+    assert "1 replaced" in stderr
+    assert "scan_history:" not in stderr
     assert _quarantined(tmp_path)
 
 
@@ -117,8 +117,8 @@ def test_non_dict_stats_is_recorded_in_the_report():
 
     assert report.changed()
     assert report.replaced["stats"] == "list with 3 entries discarded"
-    assert "stats" in report.summary()
-    assert "3 entries" in report.summary()
+    assert "1 replaced" in report.summary()
+    assert "stats" not in report.summary()
 
 @pytest.mark.parametrize("value", [{"k": 1}, "junk", 5, None])
 def test_non_list_attestation_log_is_repaired_and_reported(value) -> None:
@@ -139,7 +139,8 @@ def test_non_list_attestation_log_is_repaired_and_reported(value) -> None:
 
     assert state["attestation_log"] == []
     assert report.replaced["attestation_log"] == discarded_shape(value)
-    assert "attestation_log" in report.summary()
+    assert "1 replaced" in report.summary()
+    assert "attestation_log" not in report.summary()
 
 def test_persisted_attestation_log_dict_loads_and_accepts_an_append(
     tmp_path, capsys
@@ -161,7 +162,9 @@ def test_persisted_attestation_log_dict_loads_and_accepts_an_append(
     state.setdefault("attestation_log", []).append({"command": "suppress"})
     assert state["attestation_log"] == [{"command": "suppress"}]
     assert "a" in state["work_items"]
-    assert "attestation_log" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "1 replaced" in err
+    assert "attestation_log:" not in err
     assert _quarantined(tmp_path)
 
 
@@ -184,6 +187,6 @@ def test_history_loss_is_one_visible_line_with_the_copy_path(tmp_path, capsys):
 
     lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
     assert len(lines) == 1
-    assert "scan_history" in lines[0]
-    assert "dict with 3 entries discarded" in lines[0]
+    assert "1 replaced" in lines[0]
+    assert "scan_history:" not in lines[0]
     assert str(_quarantined(tmp_path)[0]) in lines[0]

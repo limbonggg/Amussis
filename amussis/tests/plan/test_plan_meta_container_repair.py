@@ -84,7 +84,8 @@ def test_a_corrupt_id_list_container_is_replaced_and_reported(corrupt) -> None:
     assert plan["epic_triage_meta"]["triaged_ids"] == []
     assert report.replaced["epic_triage_meta[triaged_ids]"] == discarded_shape(corrupt)
     assert report.changed()
-    assert "epic_triage_meta[triaged_ids]" in report.summary()
+    assert "1 replaced" in report.summary()
+    assert "epic_triage_meta" not in report.summary()
 
 
 @pytest.mark.parametrize("key", META_ID_LIST_KEYS)
@@ -146,7 +147,8 @@ def test_a_corrupt_container_loads_and_the_repair_is_visible(
     assert status.plan["epic_triage_meta"]["triaged_ids"] == []
     stderr = capsys.readouterr().err
     assert "repaired" in stderr.lower()
-    assert "triaged_ids" in stderr
+    assert "1 replaced" in stderr
+    assert "triaged_ids" not in stderr
     assert len(list(tmp_path.glob("plan.json.corrupted*"))) == 1
 
 

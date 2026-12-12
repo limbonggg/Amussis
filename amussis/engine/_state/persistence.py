@@ -93,7 +93,7 @@ from amussis.engine._state.persistence_paths import (
 logger = logging.getLogger(__name__)
 
 _QUARANTINE_MESSAGES = QuarantineMessages(
-    failure="Could not preserve a pre-repair copy of {path}: {exc}",
+    failure="Could not preserve a pre-repair copy of {path}: {error_kind}",
     preserved="Preserved pre-repair state at {target}",
 )
 
@@ -225,7 +225,8 @@ def _quarantine_rename(state_path: Path) -> Path | None:
     except OSError as exc:
         _log_best_effort(
             logging.ERROR,
-            f"Failed to quarantine corrupted state file {state_path}: {exc}",
+            f"Failed to quarantine corrupted state file {state_path}:"
+            f" {type(exc).__name__}",
         )
         return None
     _log_best_effort(
@@ -390,7 +391,7 @@ def load_state(path: Path | None = None) -> StateModel:
             _log_best_effort(
                 logging.WARNING,
                 f"Primary state load failed for {state_path};"
-                f" attempting backup {backup}: {ex}",
+                f" attempting backup {backup}: {type(ex).__name__}",
             )
             try:
                 backup_data = _load_json(backup)
@@ -406,7 +407,7 @@ def load_state(path: Path | None = None) -> StateModel:
                 _log_best_effort(
                     logging.WARNING,
                     f"Backup state load failed from {backup} after corruption"
-                    f" in {state_path}: {backup_ex}",
+                    f" in {state_path}: {type(backup_ex).__name__}",
                 )
 
         if normalized_backup is not None:
@@ -422,7 +423,8 @@ def load_state(path: Path | None = None) -> StateModel:
                 f" failure at {state_path}",
             )
             _stderr_best_effort(
-                f"  ⚠ State file corrupted ({ex}), loaded from backup{preserved}."
+                f"  ⚠ State file corrupted ({type(ex).__name__}), loaded from"
+                f" backup{preserved}."
             )
             return _reconstruct_from_saved_plan_if_available(
                 state_path,
@@ -432,9 +434,11 @@ def load_state(path: Path | None = None) -> StateModel:
         _log_best_effort(
             logging.ERROR,
             f"State file load failed for {state_path} and backup recovery was"
-            f" unavailable. Falling back to empty state: {ex}",
+            f" unavailable. Falling back to empty state: {type(ex).__name__}",
         )
-        _stderr_best_effort(f"  ⚠ State file corrupted ({ex}). Starting fresh.")
+        _stderr_best_effort(
+            f"  ⚠ State file corrupted ({type(ex).__name__}). Starting fresh."
+        )
         quarantine = _quarantine_rename(state_path)
         if quarantine is None:
             preserved_copy = _quarantine_copy(state_path)
@@ -463,10 +467,11 @@ def load_state(path: Path | None = None) -> StateModel:
         _log_best_effort(
             logging.ERROR,
             f"State invariants invalid for {state_path}; quarantining and"
-            f" starting fresh: {normalize_ex}",
+            f" starting fresh: {type(normalize_ex).__name__}",
         )
         _stderr_best_effort(
-            f"  ⚠ State invariants invalid ({normalize_ex}). Starting fresh."
+            f"  ⚠ State invariants invalid ({type(normalize_ex).__name__})."
+            " Starting fresh."
         )
         quarantine = _quarantine_copy(state_path)
         if quarantine is None:

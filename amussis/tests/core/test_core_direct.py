@@ -106,6 +106,37 @@ def test_log_best_effort_failure_debugs(caplog):
     assert "Best-effort fallback failed while trying to read cache" in caplog.text
 
 
+def test_log_best_effort_failure_omits_exception_message(caplog):
+    """The formatted debug record names action + type, never the message.
+
+    Exceptions raised while loading scanned files can embed scanned content
+    (bytes, paths, credential-bearing strings). Neither the formatted
+    record (message + traceback via exc_info) nor exc_text may reproduce
+    that text: ``getMessage()`` alone excludes traceback formatting, so
+    this pin formats the record and checks every rendered surface.
+    """
+    logger = logging.getLogger("amussis.tests.core_direct")
+    marker = "postgres://u:hunter2-marker@db"
+
+    with caplog.at_level(logging.DEBUG, logger=logger.name):
+        fallbacks_mod.log_best_effort_failure(
+            logger, "load state", ValueError(f"db {marker} failed")
+        )
+
+    record = next(
+        rec
+        for rec in caplog.records
+        if rec.getMessage().startswith("Best-effort fallback failed")
+    )
+    assert record.getMessage() == (
+        "Best-effort fallback failed while trying to load state (ValueError)"
+    )
+    assert record.exc_info is None
+    formatted = logging.Formatter().format(record)
+    assert marker not in formatted
+    assert marker not in caplog.text
+
+
 def test_warn_best_effort_uses_warning_style(monkeypatch, capsys):
     styles: list[str] = []
     monkeypatch.setattr(
