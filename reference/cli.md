@@ -107,7 +107,7 @@ because its gate guidance is prose the human reads, not a machine payload.)
 | `detect --json` | Findings from one detector |
 | `review --coverage --format json` | Self-reported review coverage per dimension, runner metadata, and scan metadata |
 | `show --output FILE` | JSON issue detail written to a file |
-| `.amussis/query.json` | The latest payload, refreshed by commands that change state |
+| `.amussis/query.json` | The latest payload, refreshed by `status`/`next`/`review --prepare` and other payload-emitting commands — including read-only ones (`status` and `next` rewrite it). Never treat it as stable across commands |
 
 For `show`, `next`, and `backlog`, `--status` accepts `all`, `open`, `fixed`,
 `auto_resolved`, `wontfix`, `deferred`, `triaged_out`, and `false_positive`.
@@ -161,8 +161,10 @@ when the payload carries valid HMAC-anchored blind-packet provenance.
 awareness` and `unbiased`) applies durable scores on the operator's
 explicit attestation alone, without verified provenance — the recovery
 path for reviews prepared without `AMUSSIS_REVIEW_ANCHOR_KEY`; it conflicts
-with `--manual-override` and `--attested-external`, and the audit records
-the unverified provenance reason. See [trust](trust.md).
+with `--manual-override`, `--attested-external` **and `--allow-partial`**
+(operator-attested score imports require fully valid payloads, so a partial
+import is a usage refusal), and the audit records the unverified provenance
+reason. See [trust](trust.md).
 
 ## Related
 

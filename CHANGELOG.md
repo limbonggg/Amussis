@@ -197,6 +197,29 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Documentation contract (skill v33): the SKILL Phase-2 triage examples now
+  pass the gates they document — every stage points at
+  `plan triage --stage-prompt <stage>` with its required block (observe
+  `- hash:` verdict entries, reflect `## Coverage Ledger` accounting every
+  open review issue exactly once, enrich `--detail`/`--issue-refs`/`--effort`
+  with existing paths, sense-check `## Decision Ledger`), instead of
+  one-line summaries that failed every gate; the enrich vagueness rule is
+  stated correctly (under 80 chars **and** no path). README and SKILL Phase 1
+  now require setting `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ chars, operator
+  environment) before the first scan/review. The review output contract
+  documents the fail-closed list-type rule for `evidence`/`related_files`
+  (non-empty lists, 100-entry / 4000-char caps), the importer-optional packet
+  extras (`dimension_judgment`, `context_updates`,
+  `issues_preventing_higher_score` above 85), and narrows `provenance`
+  "every field mandatory" (`packet_path` falls back to the legacy packet).
+  `reference/cli.md` corrects the `query.json` row (read-only commands such
+  as `status`/`next` rewrite it); `--operator-attested` × `--allow-partial`
+  is documented as a refusal in SKILL, `cli.md` and `trust.md`, alongside the
+  full six-key `config set` refusal list; the `script` zone is documented as
+  scored but finding-removing and attest-gated. Execute docs name
+  `plan reorder <cluster-or-item> top` as the remedy for a queue-order-guard
+  refusal when working a cluster out of order (`plan focus` scopes display
+  only and does not bypass the guard).
 - Score honesty: degraded tree-sitter coverage is now recorded, and
   narrowed rescans can no longer inflate the headline. When the
   `amussis[treesitter]` extras are absent, the AST-smells,

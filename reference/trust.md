@@ -70,9 +70,15 @@ Except for `plugins trust` — which records a sha256 pin, not an attested choic
 must include `not gaming` and either `i have actually` or `reviewed`, it is
 recorded in the state's `attestation_log`, and it marks the project
 `needs_rescan`. A scope change makes every score already on disk stale.
-`config set` refuses the keys whose value only a dedicated command can write
-honestly (`ignore`, `ignore_metadata`, `zone_overrides`), so the route listed
-for them is the command, never the generic setter.
+`config set` refuses six keys whose value only a dedicated command (or the
+tools that change scope) can write honestly: `ignore`, `ignore_metadata`,
+`zone_overrides`, `needs_rescan`, `trust_plugins` and `trusted_plugins`
+(`needs_rescan` is managed by the scope-changing tools and clearing it by hand
+would hide the stale-scores warning; the plugin keys must go through the
+sha256-pinning `plugins trust`). `config unset` likewise refuses
+`zone_overrides` (one bucket per project — remove entries per file with
+`zone clear`) and `needs_rescan`. The route listed for each refused key is its
+dedicated command, never the generic setter.
 
 In the commands above, `--attest "..."` stands for the full anti-gaming
 sentence: it must include `not gaming` and either `i have actually` or
@@ -89,7 +95,13 @@ clear --global <file>`. A moved or cloned checkout has a new project identity,
 so re-run `zone set` there.
 
 A zone value that removes findings from any detector or excludes the file from
-scoring (`config`, `generated`, `script`, `test`, `vendor`) requires `--attest`.
+scoring requires `--attest`. The set is derived from the zone policies (any
+zone whose policy skips detectors or excludes the file from scoring), not a
+fixed name list — today that is `config`, `generated`, `script`, `test` and
+`vendor`, and a future detector-skipping zone joins it automatically. Note
+`script` is scored but still finding-removing (it skips
+coupling/single_use/orphaned/facade findings), so `zone set <f> script`
+without `--attest` is refused.
 
 ## Plugins
 
@@ -171,8 +183,10 @@ audit keeps the mode `operator_attested` distinct from every HMAC-verified
 mode and records the unverified provenance reason verbatim, so the basis
 stays visible: zero evidence beyond the operator's own vouching. These
 scores are durable, not provisional like `--manual-override` — a later scan
-does not reset them — and `--operator-attested` conflicts with both
-`--manual-override` and `--attested-external`. It is a recovery path, not
+does not reset them — and `--operator-attested` conflicts with
+`--manual-override`, `--attested-external` **and `--allow-partial`**
+(operator-attested score imports require fully valid payloads; combining it
+with `--allow-partial` is a usage refusal). It is a recovery path, not
 the default: set `AMUSSIS_REVIEW_ANCHOR_KEY` (32+ characters) before
 prepare whenever you can, so the anchored path can verify the packet
 cryptographically instead of taking the operator's word for it.
