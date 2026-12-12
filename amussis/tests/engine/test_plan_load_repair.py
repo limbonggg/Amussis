@@ -60,7 +60,13 @@ def test_corrupt_epic_triage_meta_leaves_a_durable_marker(tmp_path, capsys) -> N
 
     assert plan["epic_triage_meta"] == {}
     assert plan["epic_triage_meta_corrupt"] == "list"
-    assert "epic_triage_meta" in capsys.readouterr().err
+    # The preservation path embeds this test's own name (and with it the
+    # field name), so a bare ``in err`` assertion is vacuous. Strip the
+    # path first: the counts-only notice must remain, the document-
+    # controlled key name must not.
+    err = capsys.readouterr().err.replace(str(tmp_path), "")
+    assert "Plan file repaired" in err and "1 replaced" in err
+    assert "epic_triage_meta" not in err
 
 
 def test_non_object_log_entries_are_filtered_and_reported(tmp_path, capsys) -> None:
@@ -647,7 +653,11 @@ def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> N
     steps = plan["clusters"]["c"]["action_steps"]
     assert steps == [{"title": "kept"}, {"title": "legacy text"}]
     assert all(step.get("title") for step in steps)
-    assert "action_steps" in capsys.readouterr().err
+    # Same vacuity guard as the triage-meta pin: strip the preservation
+    # path (which embeds this test's name) before asserting on the notice.
+    err = capsys.readouterr().err.replace(str(tmp_path), "")
+    assert "Plan file repaired" in err and "1 dropped" in err
+    assert "action_steps" not in err
 
 def test_unreadable_version_field_does_not_kill_the_load(tmp_path, capsys) -> None:
     """F8: the version is compared *before* normalisation.
