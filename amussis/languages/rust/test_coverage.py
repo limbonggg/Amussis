@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from amussis.languages.rust._source_cache import masked_views_of
 from amussis.languages.rust.support import (
     RustProductionFileIndex,
     build_production_file_index,
@@ -18,6 +19,7 @@ from amussis.languages.rust.support import (
     iter_use_specs,
     iter_include_files,
     match_production_candidate,
+    mask_rust_string_literals_preserve_lines,
     normalize_rust_body,
     read_text_or_none,
     resolve_barrel_targets,
@@ -50,11 +52,15 @@ MOCK_PATTERNS = [
     ]
 ]
 SNAPSHOT_PATTERNS = [re.compile(r"\binsta::assert_")]
-TEST_FUNCTION_RE = re.compile(r"(?m)^\s*#\s*\[\s*test\s*\]")
+TEST_FUNCTION_RE = re.compile(
+    r"(?m)^\s*#\s*\[\s*(?:[A-Za-z_]\w*(?:::\w+)*::)?(?:test|rstest|test_case)(?:\s*\(|\s*\])"
+    r"|#\s*\[\s*cfg_attr\s*\([^\]]*\btest\b"
+)
 BARREL_BASENAMES: set[str] = {"lib.rs"}
 
 _INLINE_TEST_RE = re.compile(
-    r"(?m)#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]"
+    r"(?m)#\s*\[\s*(?:cfg\s*\(\s*test\s*\)"
+    r"|(?:[A-Za-z_]\w*(?:::\w+)*::)?(?:test|rstest|test_case)(?:\s*\(|\s*\]))"
 )
 _LOGIC_RE = re.compile(
     r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?"
@@ -106,7 +112,9 @@ def promote_owner_covered_files(
         owner_roots.append(path.parent if path.name == "mod.rs" else path.with_suffix(""))
 
     declared_owner: dict[str, str] = {}
+    path_declared_owner: dict[str, str] = {}
     direct_declaring_owners: set[str] = set()
+    direct_path_declaring_owners: set[str] = set()
     if production_files:
         production_index = _production_index_for(frozenset(production_files))
         for parent in production_files:
@@ -123,15 +131,34 @@ def promote_owner_covered_files(
                 )
                 if target:
                     declared_owner[target] = parent
+                    if declared_path:
+                        path_declared_owner[target] = parent
         direct_declaring_owners = {
             owner
             for target in directly_tested
             if (owner := declared_owner.get(target)) is not None
         }
+        direct_path_declaring_owners = {
+            owner
+            for target in directly_tested
+            if (owner := path_declared_owner.get(target)) is not None
+        }
+
+    def _is_crate_root(path_str: str) -> bool:
+        return PurePosixPath(path_str.replace("\\", "/")).name in {"lib.rs", "main.rs"}
 
     promoted: set[str] = set()
     for candidate in transitively_tested:
-        if declared_owner.get(candidate) in direct_declaring_owners:
+        declaring = declared_owner.get(candidate)
+        # Plain `mod` siblings keep promotion only under a non-crate-root
+        # declaring parent; a crate root declaring 20-50 top modules must not
+        # promote every sibling because one was tested. `#[path]`-declared
+        # siblings (the bin + path-mod pattern) keep promotion even under a
+        # crate root, scoped to parents that declared a tested file via #[path].
+        if declaring is not None and (
+            (not _is_crate_root(declaring) and declaring in direct_declaring_owners)
+            or path_declared_owner.get(candidate) in direct_path_declaring_owners
+        ):
             promoted.add(candidate)
             continue
         path = PurePosixPath(candidate.replace("\\", "/"))
@@ -147,19 +174,65 @@ def promote_owner_covered_files(
 
 
 def has_inline_tests(_filepath: str, content: str) -> bool:
-    """Return True when a Rust file embeds inline unit tests."""
-    return bool(_INLINE_TEST_RE.search(content))
+    """Return True when a Rust file embeds inline unit tests.
+
+    Comments and string/char literals are masked first so a commented-out
+    test or a doc-snippet string cannot credit its own file as tested.
+    """
+    masked = masked_views_of(content)[1]
+    return bool(_INLINE_TEST_RE.search(masked))
+
+
+_MAIN_FN_RE = re.compile(r"(?m)^\s*(?:pub\s+)?(?:async\s+)?fn\s+main\s*\(")
+
+
+def _has_item_level_main(content: str) -> bool:
+    """True when a masked file defines `fn main` at brace depth 0 with a body.
+
+    Trait declarations (`fn main(&self);`) and string/comment mentions are
+    excluded: comments/strings are masked first, and a declaration ending in
+    `;` (no body block) does not count as an entrypoint.
+    """
+    masked = masked_views_of(content)[1]
+    for match in _MAIN_FN_RE.finditer(masked):
+        depth = 0
+        for char in masked[: match.start()]:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth = max(0, depth - 1)
+        if depth != 0:
+            continue
+        tail = masked[match.end() :]
+        close = tail.find(")")
+        if close == -1:
+            continue
+        rest = tail[close + 1 :]
+        brace = rest.find("{")
+        semi = rest.find(";")
+        if brace != -1 and (semi == -1 or brace < semi):
+            return True
+    return False
 
 
 def is_runtime_entrypoint(filepath: str, content: str) -> bool:
-    """Best-effort Rust runtime entrypoint detection for no-tests classification."""
-    normalized = filepath.replace("\\", "/")
-    if normalized.endswith("/src/main.rs") or "/src/bin/" in normalized:
+    """Best-effort Rust runtime entrypoint detection for no-tests classification.
+
+    Path buckets (`src/main.rs`, `src/bin/`, `build.rs`) are authoritative.
+    The content fallback requires an item-level `fn main` with a body on
+    comment/string-masked text, so trait declarations and literal mentions
+    cannot exempt a file from no-tests classification.
+    """
+    normalized = filepath.replace("\\", "/").lstrip("./")
+    if (
+        normalized == "src/main.rs"
+        or normalized.endswith("/src/main.rs")
+        or "/src/bin/" in normalized
+    ):
         return True
     if normalized.endswith("/build.rs") or normalized == "build.rs":
         return True
-    body = normalize_rust_body(content)
-    return "fn main(" in body
+    return _has_item_level_main(content)
 
 
 def resolve_import_spec(
@@ -175,6 +248,7 @@ def resolve_import_spec(
         production_files,
         package_index,
         production_index=production_index,
+        allow_crate_root_fallback=False,
     )
 
 

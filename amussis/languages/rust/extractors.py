@@ -20,11 +20,15 @@ from amussis.languages._framework.treesitter import (
 from amussis.languages._framework.treesitter.analysis.extractors import (
     ts_extract_functions,
 )
+from amussis.languages.rust._source_cache import read_rust_text
 from amussis.languages.rust.support import (
     RUST_FILE_EXCLUSIONS,
     find_rust_files,
     normalize_rust_body,
-    read_text_or_none,
+)
+from amussis.languages.rust.support_text import (
+    _char_literal_end,
+    _raw_string_prefix_length,
 )
 
 
@@ -34,18 +38,62 @@ _FUNC_DECL_RE = re.compile(
     r"(?:(?:#\[[^\]]+\]\s*)*)"
     r"(?:(?:pub(?:\([^)]*\))?|async|const|unsafe|extern\s+\"[^\"]+\")\s+)*"
     r"fn\s+([A-Za-z_]\w*)"
-    r"(?:<[^>{}]+>)?\s*\(([^)]*)\)"
+    r"(?:<[^>{}]+>)?\s*\("
 )
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split on commas that are not nested in (), [], {} or <>."""
+    parts: list[str] = []
+    current: list[str] = []
+    paren = bracket = brace = angle = 0
+    for char in text:
+        if char == "(":
+            paren += 1
+        elif char == ")":
+            paren = max(0, paren - 1)
+        elif char == "[":
+            bracket += 1
+        elif char == "]":
+            bracket = max(0, bracket - 1)
+        elif char == "{":
+            brace += 1
+        elif char == "}":
+            brace = max(0, brace - 1)
+        elif char == "<":
+            angle += 1
+        elif char == ">":
+            angle = max(0, angle - 1)
+        if char == "," and not (paren or bracket or brace or angle):
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    parts.append("".join(current))
+    return parts
 
 
 def _extract_params(raw_params: str) -> list[str]:
     names: list[str] = []
-    for chunk in raw_params.split(","):
+    for chunk in _split_top_level_commas(raw_params):
         token = chunk.strip()
         if not token:
             continue
-        if ":" in token:
-            token = token.split(":", 1)[0].strip()
+        # Parameter name precedes the first top-level colon (`y` in
+        # `y: (i32, i32)`, `f` in `f: fn(i32) -> i32`); depth-aware splitting
+        # above keeps commas inside tuple/fn-pointer/generic types intact.
+        depth = 0
+        colon = -1
+        for index, char in enumerate(token):
+            if char in "([<{":
+                depth += 1
+            elif char in ")]>}":
+                depth = max(0, depth - 1)
+            elif char == ":" and depth == 0:
+                colon = index
+                break
+        if colon != -1:
+            token = token[:colon].strip()
         token = token.lstrip("&").removeprefix("mut ").strip()
         if token == "self":
             names.append(token)
@@ -55,91 +103,136 @@ def _extract_params(raw_params: str) -> list[str]:
     return names
 
 
-def _find_body_start(content: str, position: int) -> int | None:
-    depth = 0
-    in_string: str | None = None
-    i = position
-    while i < len(content):
-        char = content[i]
-        if in_string:
-            if char == "\\":
-                i += 2
+def _skip_comment(content: str, index: int) -> int | None:
+    """Return index past a comment starting at ``index`` (nested blocks ok)."""
+    length = len(content)
+    if content.startswith("//", index):
+        newline = content.find("\n", index)
+        return length if newline == -1 else newline
+    if content.startswith("/*", index):
+        depth = 1
+        cursor = index + 2
+        while cursor + 1 < length and depth:
+            if content.startswith("/*", cursor):
+                depth += 1
+                cursor += 2
                 continue
-            if char == in_string:
-                in_string = None
-            i += 1
+            if content.startswith("*/", cursor):
+                depth -= 1
+                cursor += 2
+                continue
+            cursor += 1
+        return cursor + 1 if depth == 0 else length
+    return None
+
+
+def _skip_string_or_char(content: str, index: int) -> int | None:
+    """Return index past a string/char literal at ``index``, or None.
+
+    Char literals go through the lifetime-aware recognizer in
+    ``support_text`` so a lifetime apostrophe (`&'static str`) never opens
+    a phantom literal that swallows braces up to the next real quote.
+    """
+    length = len(content)
+    char = content[index]
+    if char == "'":
+        end = _char_literal_end(content, index)
+        return end
+    raw = _raw_string_prefix_length(content, index)  # type: ignore[arg-type]
+    if raw is not None:
+        prefix_len, hash_count = raw
+        cursor = index + prefix_len
+        closing = '"' + "#" * hash_count
+        found = content.find(closing, cursor)
+        return length if found == -1 else found + len(closing)
+    if char == '"':
+        cursor = index + 1
+        while cursor < length:
+            if content[cursor] == "\\":
+                cursor += 2
+                continue
+            if content[cursor] == '"':
+                return cursor + 1
+            cursor += 1
+        return length
+    return None
+
+
+def _matching_delimiter(content: str, open_pos: int, opening: str, closing: str) -> int | None:
+    depth = 0
+    cursor = open_pos
+    length = len(content)
+    while cursor < length:
+        skipped = _skip_comment(content, cursor)
+        if skipped is not None:
+            cursor = skipped
             continue
-        if char in {'"', "'"}:
-            in_string = char
-            i += 1
+        skipped = _skip_string_or_char(content, cursor)
+        if skipped is not None:
+            cursor = skipped
             continue
-        if char == "(":
+        char = content[cursor]
+        if char == opening:
             depth += 1
-        elif char == ")":
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return cursor
+        cursor += 1
+    return None
+
+
+def _find_body_start(content: str, position: int) -> int | None:
+    """Return the first top-level `{` at/after ``position`` (body opener).
+
+    ``position`` is just past the parameter list's closing ``)``, so depth
+    starts at 0. Strings, chars (lifetime-aware), raw strings and comments
+    are skipped, so a brace inside an attribute or a string in a signature
+    cannot be mistaken for the body. A top-level `;` (trait declaration,
+    no body) returns None.
+    """
+    depth = 0
+    cursor = position
+    length = len(content)
+    while cursor < length:
+        skipped = _skip_comment(content, cursor)
+        if skipped is not None:
+            cursor = skipped
+            continue
+        skipped = _skip_string_or_char(content, cursor)
+        if skipped is not None:
+            cursor = skipped
+            continue
+        char = content[cursor]
+        if char in ("(", "["):
+            depth += 1
+        elif char in (")", "]"):
             depth = max(0, depth - 1)
         elif char == "{" and depth == 0:
-            return i
-        i += 1
+            return cursor
+        elif char == ";" and depth == 0:
+            return None
+        cursor += 1
     return None
 
 
 def _find_matching_brace(content: str, open_pos: int) -> int | None:
-    depth = 0
-    in_string: str | None = None
-    i = open_pos
-    length = len(content)
-    while i < length:
-        char = content[i]
-        if in_string:
-            if char == "\\":
-                i += 2
-                continue
-            if char == in_string:
-                in_string = None
-            i += 1
-            continue
-        if char in {'"', "'"}:
-            in_string = char
-            i += 1
-            continue
-        if char == "/" and i + 1 < length and content[i + 1] == "*":
-            i += 2
-            comment_depth = 1
-            while i + 1 < length and comment_depth > 0:
-                if content[i] == "/" and content[i + 1] == "*":
-                    comment_depth += 1
-                    i += 2
-                    continue
-                if content[i] == "*" and content[i + 1] == "/":
-                    comment_depth -= 1
-                    i += 2
-                    continue
-                i += 1
-            continue
-        if char == "/" and i + 1 < length and content[i + 1] == "/":
-            i += 2
-            while i < length and content[i] != "\n":
-                i += 1
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return None
+    return _matching_delimiter(content, open_pos, "{", "}")
 
 
 def extract_rust_functions(filepath: str) -> list[FunctionInfo]:
     """Extract Rust functions from one file using a regex fallback."""
-    content = read_text_or_none(filepath)
+    content = read_rust_text(filepath)
     if content is None:
         return []
 
     functions: list[FunctionInfo] = []
     for match in _FUNC_DECL_RE.finditer(content):
-        body_start = _find_body_start(content, match.end())
+        params_open = match.end() - 1
+        params_close = _matching_delimiter(content, params_open, "(", ")")
+        if params_close is None:
+            continue
+        body_start = _find_body_start(content, params_close + 1)
         if body_start is None:
             continue
         body_end = _find_matching_brace(content, body_start)
@@ -151,6 +244,9 @@ def extract_rust_functions(filepath: str) -> list[FunctionInfo]:
         end_line = content.count("\n", 0, body_end) + 1
         body = content[start : body_end + 1]
         normalized = normalize_rust_body(body)
+        # Short-function contract (see extract_functions): bodies under 3
+        # normalized lines are excluded from duplicate hashing only. They
+        # must still reach signature analysis via extract_all_rust_functions.
         if len(normalized.splitlines()) < 3:
             continue
 
@@ -163,14 +259,88 @@ def extract_rust_functions(filepath: str) -> list[FunctionInfo]:
                 body=body,
                 normalized=normalized,
                 body_hash=body_digest(normalized, size=12),
-                params=_extract_params(match.group(2)),
+                params=_extract_params(content[params_open + 1 : params_close]),
             )
         )
     return functions
 
 
+def extract_all_rust_functions(filepath: str) -> list[FunctionInfo]:
+    """Extract every function in one file, including 1-2 line bodies.
+
+    ``extract_rust_functions`` drops normalized bodies under 3 lines because
+    duplicate detection must not hash trivial bodies. Signature analysis,
+    however, needs short accessors (the most signature-sensitive Rust code).
+    This variant keeps them: callers that feed signatures use it, callers
+    that feed duplicate hashing keep the filtered contract above.
+    """
+    content = read_rust_text(filepath)
+    if content is None:
+        return []
+    functions: list[FunctionInfo] = []
+    for match in _FUNC_DECL_RE.finditer(content):
+        params_open = match.end() - 1
+        params_close = _matching_delimiter(content, params_open, "(", ")")
+        if params_close is None:
+            continue
+        body_start = _find_body_start(content, params_close + 1)
+        if body_start is None:
+            continue
+        body_end = _find_matching_brace(content, body_start)
+        if body_end is None:
+            continue
+        start = match.start()
+        body = content[start : body_end + 1]
+        normalized = normalize_rust_body(body)
+        functions.append(
+            make_function_info(
+                name=match.group(1),
+                file=resolve_path(filepath),
+                start_line=content.count("\n", 0, start) + 1,
+                end_line=content.count("\n", 0, body_end) + 1,
+                body=body,
+                normalized=normalized,
+                body_hash=body_digest(normalized, size=12),
+                params=_extract_params(content[params_open + 1 : params_close]),
+            )
+        )
+    return functions
+
+
+def extract_signature_functions(path: Path) -> list[FunctionInfo]:
+    """Path-level extractor for signature analysis (includes short bodies).
+
+    Registered as ``extract_signature_functions`` on ``RustConfig`` so
+    ``phase_signature`` prefers this over the duplicate-filtered
+    ``extract_functions``: 1-2 line accessors are the most
+    signature-sensitive Rust code and must not be invisible there.
+
+    Scope (honest limitation): the tree-sitter extractor
+    (``ts_extract_functions``) drops <3-line bodies for every consumer,
+    so on tree-sitter installs this function returns the TS view
+    unchanged — short accessors reach signatures only via the regex
+    fallback (no-extras installs). Fixing the shared TS extractor is
+    framework scope, outside this packet; documented in the w7 report.
+    """
+    file_list = find_rust_files(path)
+    if not file_list:
+        return []
+    tree_sitter_functions = _extract_with_tree_sitter(path, file_list)
+    if tree_sitter_functions is not None:
+        return tree_sitter_functions
+    functions: list[FunctionInfo] = []
+    for filepath in file_list:
+        functions.extend(extract_all_rust_functions(filepath))
+    return functions
+
+
 def extract_functions(path: Path) -> list[FunctionInfo]:
-    """Extract all Rust functions below a directory path."""
+    """Extract all Rust functions below a directory path.
+
+    Duplicate-detection contract: normalized bodies under 3 lines are
+    excluded (see ``extract_rust_functions``). Signature analysis uses
+    :func:`extract_signature_functions` instead, which keeps short bodies.
+    """
     file_list = find_rust_files(path)
     if not file_list:
         return []
@@ -213,7 +383,9 @@ def _extract_with_tree_sitter(
 
 __all__ = [
     "RUST_FILE_EXCLUSIONS",
+    "extract_all_rust_functions",
     "extract_functions",
     "extract_rust_functions",
+    "extract_signature_functions",
     "find_rust_files",
 ]

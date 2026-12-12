@@ -115,9 +115,16 @@ def iter_mod_declarations(content: str) -> list[str]:
     return [name for name, _ in iter_mod_targets(content)]
 
 
-def iter_mod_targets(content: str) -> list[tuple[str, str | None]]:
-    """Return `mod foo;` declarations plus optional `#[path = ...]` overrides."""
-    stripped = strip_rust_comments(content)
+def iter_mod_targets(
+    content: str, *, stripped: str | None = None
+) -> list[tuple[str, str | None]]:
+    """Return `mod foo;` declarations plus optional `#[path = ...]` overrides.
+
+    Pass a precomputed comment-stripped view (``stripped=``) to share one
+    strip across the mod/use/include iterators in dep-graph building.
+    """
+    if stripped is None:
+        stripped = strip_rust_comments(content)
     declarations: list[tuple[str, str | None]] = []
     attrs: list[str] = []
     for raw_line in stripped.splitlines():
@@ -144,14 +151,20 @@ def iter_mod_targets(content: str) -> list[tuple[str, str | None]]:
     return declarations
 
 
-def iter_use_specs(content: str) -> list[str]:
+def iter_use_specs(
+    content: str, *, stripped: str | None = None, masked: str | None = None
+) -> list[str]:
     """Return normalized Rust `use` / `pub use` specs from a file."""
-    return _iter_use_specs_with_pattern(content, USE_STATEMENT_RE)
+    return _iter_use_specs_with_pattern(
+        content, USE_STATEMENT_RE, stripped=stripped, masked=masked
+    )
 
 
-def iter_include_files(content: str) -> list[str]:
+def iter_include_files(content: str, *, stripped: str | None = None) -> list[str]:
     """Return literal Rust source files textually owned through ``include!``."""
-    return _INCLUDE_FILE_RE.findall(strip_rust_comments(content))
+    if stripped is None:
+        stripped = strip_rust_comments(content)
+    return _INCLUDE_FILE_RE.findall(stripped)
 
 
 def iter_pub_use_specs(content: str) -> list[str]:
@@ -159,15 +172,25 @@ def iter_pub_use_specs(content: str) -> list[str]:
     return _iter_use_specs_with_pattern(content, PUB_USE_STATEMENT_RE)
 
 
-def _iter_use_specs_with_pattern(content: str, pattern: re.Pattern[str]) -> list[str]:
+def _iter_use_specs_with_pattern(
+    content: str,
+    pattern: re.Pattern[str],
+    *,
+    stripped: str | None = None,
+    masked: str | None = None,
+) -> list[str]:
     """Extract `use` specs while ignoring string-literal contents.
 
     Rust files can contain natural-language strings (for example JSON tool
     descriptions) with lines that begin with "use ...". We mask string literal
     content before regex matching so import extraction only sees real code.
+    ``stripped``/``masked`` let dep-graph building share one strip+mask
+    across all three iterators instead of recomputing per iterator.
     """
-    stripped = strip_rust_comments(content, preserve_lines=True)
-    masked = mask_rust_string_literals_preserve_lines(stripped)
+    if stripped is None:
+        stripped = strip_rust_comments(content, preserve_lines=True)
+    if masked is None:
+        masked = mask_rust_string_literals_preserve_lines(stripped)
     specs: list[str] = []
     for match in pattern.finditer(masked):
         start, end = match.span(1)
@@ -325,13 +348,14 @@ def _expand_use_tree(spec: str) -> list[str]:
     if not spec:
         return []
 
-    alias_split = re.split(r"\s+as\s+", spec, maxsplit=1)
-    spec = alias_split[0].strip()
-    if not spec:
-        return []
-
+    # Aliases bind per brace item (`use foo::{bar as baz, qux};`), so the
+    # `as` split must run inside the brace recursion, not before it: splitting
+    # the whole spec first truncates `foo::{bar` and loses every later item.
     open_index = spec.find("{")
     if open_index == -1:
+        spec = re.split(r"\s+as\s+", spec, maxsplit=1)[0].strip()
+        if not spec:
+            return []
         normalized = _normalize_use_spec(spec)
         return [normalized] if normalized else []
 
