@@ -87,6 +87,7 @@ RULES: list[dict[str, object]] = [
             "amussis.state_io",
             "amussis.state_scoring",
             "amussis.state_score_snapshot",
+            "amussis.engine.state_api",
         ],
     },
     {

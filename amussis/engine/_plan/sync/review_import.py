@@ -19,8 +19,8 @@ from amussis.engine._plan.triage.protection import (
     clear_protected_triage_artifacts,
     protected_review_issue_ids,
 )
-from amussis.state_ops import is_review_work_item
-from amussis.state_io import StateModel, work_items_of
+from amussis.engine.state_api import is_review_work_item
+from amussis.engine.state_api import StateModel, work_items_of
 
 _REVIEW_DESCRIPTION_TEMPLATES = (
     ("Initial review of ", " unscored subjective dimensions"),
@@ -285,7 +285,7 @@ def _origin_cluster_of_import(plan: PlanModel, issue_id: str) -> str | None:
 
 
 def _utc_now() -> str:
-    from amussis.state_io import utc_now
+    from amussis.engine.state_api import utc_now
 
     return utc_now()
 
