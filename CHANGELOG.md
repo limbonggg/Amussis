@@ -14,6 +14,14 @@ subjective quality, then works through a persistent, prioritized fix queue.
   document for code-scanning integrations. Each result carries the detector
   as its rule id, the issue tier mapped to a SARIF level, and the recorded
   line when one exists; suppressed and resolved findings are omitted.
+- The `satd` detector counts TODO/FIXME/HACK/XXX markers in comment
+  contexts per file, scored through the Code quality dimension — the
+  self-admitted-debt channel the mechanical pool was missing.
+- Work-queue ranking now weights file-scoped items by behavioral hotness:
+  files that churn often in git history and carry several open issues rank
+  ahead of equally impactful cold files (bounded 1.5x boost on the internal
+  impact estimate; scores are unchanged). The churn read degrades to a
+  neutral multiplier when git is unavailable.
 
 ### Fixed
 
