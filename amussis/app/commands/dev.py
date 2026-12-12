@@ -188,7 +188,7 @@ def _cmd_test_hermes() -> None:
     )
 
     if not hermes_available():
-        print(colorize('Hermes not enabled. Set "hermes_enabled": true in config.json', "yellow"))
+        print(colorize('Hermes not enabled. Set "hermes_enabled": true in the operator config (outside the project, e.g. ~/.config/amussis/config.json)', "yellow"))
         return
 
     info = hermes_get("/sessions/_any")

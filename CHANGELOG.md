@@ -197,6 +197,22 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Trust boundary (NW-3): `hermes_enabled`, `hermes_models` and
+  `transition_messages` are now operator-scoped. A scanned repository's
+  `.amussis/config.json` could previously enable the Hermes control API,
+  choose the models switched mid-run, and inject transition messages that
+  are printed as guidance and re-sent as user messages to the operator's
+  running agent. Project values for the three keys are now ignored
+  (operator value or schema default); `directives set/unset` writes them
+  in operator scope, and `config set` refuses all three with a pointer
+  (edit the operator config for the Hermes keys).
+- Blind-review leak (NW-2): the full score-carrying packet is no longer
+  written beside the blind packet in `review_packets/` (it has no on-disk
+  reader — prepare republishes the in-memory packet as `query.json` — so
+  it is not written at all), and the blind
+  transform strips score anchors recursively — nested
+  `score_snapshot`/`strict_target`/`strict_score` keys inside batches,
+  review context and dimension contexts no longer reach a reviewer.
 - Score honesty: degraded tree-sitter coverage is now recorded, and
   narrowed rescans can no longer inflate the headline. When the
   `amussis[treesitter]` extras are absent, the AST-smells,

@@ -28,8 +28,19 @@ def _args(action: str, config: dict, **kwargs) -> argparse.Namespace:
 
 @pytest.fixture()
 def _no_save(monkeypatch):
-    """Keep ``set``/``unset`` from writing the real user config."""
-    monkeypatch.setattr(mod, "save_config", lambda config: None)
+    """Keep ``set``/``unset`` from writing the real user config.
+
+    ``directives set``/``unset`` write operator scope (NW-3), so the seam is
+    the operator mutate door, not ``save_config``. Applying the mutator to an
+    in-memory document exercises the real set/unset logic without touching
+    disk; the runtime copy is updated in place, which is what ``show`` reads.
+    """
+    def _fake_mutate(mutator):
+        mutator({})
+    monkeypatch.setattr(mod, "mutate_operator_config", _fake_mutate)
+    monkeypatch.setattr(mod, "load_operator_config", lambda: {
+        "transition_messages": {phase: f"directive for {phase}" for phase in PHASES}
+    })
 
 def test_accepted_phases_cover_every_lifecycle_display_phase() -> None:
     """The table must track the engine's display phases plus the postflight catch-all."""

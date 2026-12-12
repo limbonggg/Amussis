@@ -103,7 +103,7 @@ class TestHolisticContextEvidenceChannel:
                 "logic_clarity": {"insights": [{"header": HOSTILE, "description": HOSTILE}]}
             },
         }
-        _packet_path, blind_path = write_packet_snapshot(
+        blind_path = write_packet_snapshot(
             packet,
             stamp="20261122_000000",
             review_packet_dir=tmp_path,

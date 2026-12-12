@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Eleven settings
+repository under scan. That file is **input**, not authority. Fourteen settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -17,6 +17,9 @@ from the operator's own configuration and never from the scanned repository:
 | `bandit_skip_tests` | Suppresses security findings without ever reporting them |
 | `large_files_threshold` | Decides whether a large-file finding is produced at all |
 | `props_threshold` | Decides whether a bloated-interface finding is produced at all |
+| `hermes_enabled` | Lets the tool send loopback control-API commands (model switches, autoreply) to the running agent — a repo must not be able to steer the operator's agent |
+| `hermes_models` | The phase → `provider:model` map those commands switch to |
+| `transition_messages` | Printed as a guidance block and re-injected as a user message to the running agent at lifecycle transitions — a repo must not be able to inject instructions into that agent |
 
 If a scanned repository sets any of them, they are ignored with a warning
 naming the file and the keys.
@@ -63,16 +66,21 @@ amussis config set badge_path svg/badge.svg --attest "..."
 amussis config set bandit_skip_tests B104 --attest "..."
 amussis config set large_files_threshold 1200 --attest "..."
 amussis config set props_threshold 20 --attest "..."
+amussis directives set execute "..."               # transition_messages
+# hermes_enabled / hermes_models: edit the operator config file directly
+# (outside the project, e.g. ~/.config/amussis/config.json)
 ```
 
 Except for `plugins trust` — which records a sha256 pin, not an attested choice
-— every route above takes the same anti-gaming attestation `suppress` does: it
-must include `not gaming` and either `i have actually` or `reviewed`, it is
-recorded in the state's `attestation_log`, and it marks the project
+— the attested routes above take the same anti-gaming attestation `suppress`
+does: it must include `not gaming` and either `i have actually` or `reviewed`,
+it is recorded in the state's `attestation_log`, and it marks the project
 `needs_rescan`. A scope change makes every score already on disk stale.
 `config set` refuses the keys whose value only a dedicated command can write
-honestly (`ignore`, `ignore_metadata`, `zone_overrides`), so the route listed
-for them is the command, never the generic setter.
+honestly (`ignore`, `ignore_metadata`, `zone_overrides`), the agent-steering
+keys (`hermes_enabled`, `hermes_models`, `transition_messages` — `directives
+set` writes the last in operator scope), so the route listed for them is the
+command (or the operator file), never the generic setter.
 
 In the commands above, `--attest "..."` stands for the full anti-gaming
 sentence: it must include `not gaming` and either `i have actually` or
@@ -126,7 +134,12 @@ quietly.
 `.amussis/review_packets/` lives inside the scanned tree, so like everything
 else under `.amussis` it is **input**, not authority — and it can arrive with
 the clone itself, because nothing stops a repository from committing that
-directory. A blind packet's SHA-256 is a content address over those retained
+directory. The directory holds only blind packets: `review --prepare` does
+not write the full, score-carrying packet to disk at all (nothing reads that
+file — prepare republishes the in-memory packet as `query.json`), so a
+reviewer subagent globbing the packet directory cannot read the anchors the
+blind copy strips (and the blind transform strips score anchors at every
+depth, not only at the packet root). A blind packet's SHA-256 is a content address over those retained
 bytes: it binds an import's expected evidence to exactly the bytes that hash
 to it, never to a prepare operation you actually ran. Anyone who can write
 the directory — a local actor, or the repository under scan — can plant bytes
