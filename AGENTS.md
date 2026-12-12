@@ -329,7 +329,7 @@ Depth routing — read these before non-trivial work in their area:
 - **CI topology** (`.github/workflows/ci.yml`): the 8 required contexts on
   `main` are lint, typecheck, arch-contracts, ci-contracts, blob-scan,
   tests-core, tests-full, package-smoke (`dev/ci_plan.md` is the contract
-  of record); `tests-windows` runs the full suite but is not required.
+  of record); `tests-windows` and `tests-py313` (Python 3.13 early-warning) run the full suite but are not required.
   `integration.yml` (Roslyn, arch-timing) is scheduled/non-blocking and
   opens a deduplicated issue on scheduled failure; `codeql.yml` runs on
   push/pull_request/weekly schedule (reporting, never required). All
