@@ -31,7 +31,7 @@ def _state_with_resolution(status):
     )
     # Production records are lang-stamped at scan time (``scan.py``); this
     # fixture must name its owning language or the lang-scoped merge
-    # correctly skips it as other-language work (convoy M5).
+    # correctly skips it as other-language work.
     issue["lang"] = "python"
     issue.update(status=status, last_seen=EARLY, resolved_at=EARLY)
     issue["resolution_attestation"] = {

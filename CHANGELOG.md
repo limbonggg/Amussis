@@ -197,7 +197,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
-- Score-channel correctness (convoy S1–S9 + D-C): verified-only debt now gets
+- Score-channel correctness (S1–S9 audit findings + coverage-scaled pool): verified-only debt now gets
   a synthesized denominator (an unverified `fixed`/`false_positive` with no
   published potential previously scored verified 100.0 with no integrity
   warning); the verified ≤ strict ≤ lenient aggregate ordering now holds even
@@ -253,7 +253,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   documents `AMUSSIS_ROOT`, the `--force-rescan` hatch, and the unified
   bypass; `reference/cli.md` gains the `dev workflow --format json` row.
   Note: the `--stage-prompt-output-only` parser flag and the funnel-side
-  blocker-message capture are cross-owner follow-ups (see convoy report).
+  blocker-message capture are cross-owner follow-ups.
 
 - Scan trust hardening (SEC-S2/S3/S4): scanning a Rust workspace now
   prints a preflight warning listing `build.rs` scripts, proc-macro

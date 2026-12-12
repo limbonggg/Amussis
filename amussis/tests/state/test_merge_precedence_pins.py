@@ -1,4 +1,4 @@
-"""W6b state-merge precedence pins (convoy-merge M1..M10).
+"""State-merge precedence regression pins.
 
 Contract under test: operator disposition > tree evidence > absence
 inference. Each test names the defective implementation it rejects so the
@@ -193,7 +193,7 @@ def test_declared_detectors_including_detector_preserves_carryover():
 
 
 def test_label_fallback_crash_path_remains_open_pending_scan_plumbing():
-    """Characterization (convoy M1a, not yet fixed in-ownership): a phase
+    """Characterization (not yet fixed in-ownership): a phase
     that crashes without ``detector_ids`` metadata records reduced coverage
     under its *label*, so ``unconfirmed_detectors`` never names the real id
     and carryover can still confirm it. Merge has no label->id map; the fix
@@ -396,7 +396,7 @@ def test_wontfix_operator_note_preserved_on_corroboration():
     assert "Legacy module kept" in (issue.get("note") or "")
     assert issue["resolution_attestation"]["scan_verified"] is True
     # No kind is stamped for wontfix: scoring charges wontfix in every
-    # mode and no consumer reads a verified kind for it (convoy M6).
+    # mode and no consumer reads a verified kind for it.
     assert issue.get("resolution_kind") is None
     # Wontfix still charges every mode: corroboration is evidence, not exemption.
     assert is_failure(issue, "verified_strict") is True
@@ -484,7 +484,7 @@ def test_semantic_corrections_treat_none_empty_dot_as_full_scan(scan_path):
 
 
 def test_semantic_corrections_skip_langless_records_under_lang_scan():
-    """One lang predicate everywhere (convoy M5): corrections must not
+    """One lang predicate everywhere: corrections must not
     process a lang-less record a lang-scoped scan would skip."""
     issue_id = "smells::a.py::item"
     issue = _make_raw_issue(issue_id, detector="smells", file="a.py")

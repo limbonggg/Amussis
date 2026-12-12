@@ -120,7 +120,7 @@ def test_verify_disappeared_leaves_unsuspected_detectors_alone():
             "confidence": "high",
             "summary": "s",
             # Owning lang named explicitly: lang-scoped merges skip
-            # lang-less records as other-language work (convoy M5).
+            # lang-less records as other-language work.
             "lang": "python",
         }
     }

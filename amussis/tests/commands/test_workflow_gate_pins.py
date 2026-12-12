@@ -1,6 +1,6 @@
-"""W8 agent-UX convoy pins (F2/F3/F4/F6.3b/F7/F9/F10/F11/F12).
+"""Regression pins for agent-workflow gate ergonomics.
 
-Each test names the convoy finding it pins. Written fail-first: every test
+Written fail-first: every test
 below fails on the pre-fix tree for the reason stated in its docstring, and
 passes after the owned fix lands. F8/F13.1 parser loci are cross-owner
 (Sentinel partition) and are NOT pinned here.

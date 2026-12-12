@@ -31,8 +31,7 @@ def detect_async_locking(path: Path) -> tuple[list[dict], int]:
     alternative is flagging every lock expression). The `blocking_lock`
     rule fires on any `.lock()` in an async fn in a file that merely
     imports std sync locks somewhere; a file with a legacy import plus one
-    short-lived lock gets a tier-3 finding (accepted noise, noted in the
-    convoy review).
+    short-lived lock gets a tier-3 finding (accepted noise, noted in the audit).
     """
     entries: list[dict] = []
     files = find_rust_files(path)

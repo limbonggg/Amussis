@@ -243,7 +243,7 @@ def test_stale_active_fixed_member_cluster_scoping_boundary():
       says -- this is the line that stops the shipped shape from being
       swept into bulk re-enrichment once a scope exists.
 
-    The wave-5 resolve-time transition fix stops *new* stale-actives from
+    The resolve-time transition fix stops *new* stale-actives from
     being minted; this pin holds the scoping boundary for shapes already
     on disk in both modes.
     """

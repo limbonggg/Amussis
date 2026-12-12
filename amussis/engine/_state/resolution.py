@@ -34,7 +34,7 @@ from amussis.engine._state.schema import (
 # Verified ``auto_resolved`` kinds whose evidence an attested reattribution to
 # ``fixed`` may carry over (see ``reattribute_auto_resolved``). Mirrors
 # ``VERIFIED_RESOLUTION_KINDS`` in ``engine/_scoring/policy/core.py``; a pin in
-# ``test_merge_precedence_convoy.py`` fails if the two drift apart.
+# ``test_merge_precedence_precedence_pins.py`` fails if the two drift apart.
 _VERIFIED_AUTO_RESOLVED_KINDS = frozenset(
     {"file_deleted", "zone_policy", "excluded", "scan_absent"}
 )

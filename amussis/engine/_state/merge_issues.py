@@ -139,7 +139,7 @@ def _mark_scan_verified(
 ) -> bool:
     """Record detector corroboration and return whether it adds new evidence.
 
-    A wontfix record keeps the operator's rationale in ``note`` (convoy M6):
+    A wontfix record keeps the operator's rationale in ``note``:
     the corroboration boilerplate must not clobber it. The evidence is still
     recorded on the attestation, where every consumer can read it; no
     ``resolution_kind`` is stamped for wontfix because scoring charges it in
@@ -220,7 +220,7 @@ def apply_semantic_corrections(
     """
 
     # ``None``/``""``/``"."`` all mean full scope, matching
-    # ``verify_disappeared`` and ``scope.issue_in_scan_scope`` (convoy M10).
+    # ``verify_disappeared`` and ``scope.issue_in_scan_scope``.
     if scan_path not in (None, "", ".") or not corrections:
         return set()
 
@@ -253,7 +253,7 @@ def apply_semantic_corrections(
             or str(detail.get("line", "")) != correction_line
         ):
             continue
-        # Same total lang predicate as ``verify_disappeared`` (convoy M5):
+        # Same total lang predicate as ``verify_disappeared``:
         # a lang-scoped scan never touches another language's — or a
         # lang-less legacy — record, corrections included.
         if lang and previous.get("lang") != lang:
@@ -288,7 +288,7 @@ _RESOLUTION_KIND_BY_NOTE = (
 )
 
 # Exact merge-written boilerplate prefixes. A legacy note matching one of
-# these verbatim is merge output, not operator prose (convoy M7).
+# these verbatim is merge output, not operator prose.
 _NOTE_PREFIX_BY_KIND = {
     "file_deleted": "Auto-resolved: source file no longer exists",
     "zone_policy": "Auto-resolved: zone policy now skips",
@@ -319,7 +319,7 @@ def _backfill_resolution_kinds(existing: dict) -> None:
 
 
 def _backfill_auto_resolution_kind(previous: dict) -> None:
-    """Recover a legacy kind only with corroborating evidence (convoy M7).
+    """Recover a legacy kind only with corroborating evidence.
 
     Free-text notes alone must not manufacture a VERIFIED kind: an operator
     note merely containing a fragment exempted the record forever. A record
@@ -385,7 +385,7 @@ def _stamp_excluded_resolution(previous: dict, *, attested: bool, now: str) -> N
     previous["resolution_kind"] = "excluded" if attested else "scan_excluded"
     previous["note"] = _exclusion_resolution_note(attested)
     # The record left the open population: suppression state must not
-    # contradict the resolution (convoy M4).
+    # contradict the resolution.
     previous["suppressed"] = False
     previous["suppressed_at"] = None
     previous["suppression_pattern"] = None
@@ -496,7 +496,7 @@ def verify_disappeared(
         ):
             continue
 
-        # Lang scoping is total (convoy M5): a record naming another
+        # Lang scoping is total: a record naming another
         # language — or no language at all — is not this scan's to
         # disappearance-process. ``DetectorMeta`` carries no lang, so no
         # owning language can be derived for a lang-less record; assigning
@@ -573,7 +573,7 @@ def verify_disappeared(
                 continue
 
         # The suspect wall is detector-granular but exemptions are
-        # record-granular (convoy M9): a mixed-origin detector (``concerns``)
+        # record-granular: a mixed-origin detector (``concerns``)
         # is seeded suspect by its import-origin records, yet its
         # scan-origin records carry their own confirmation. Lift the wall
         # per record when the record is not import-only and a confirmed
@@ -599,7 +599,7 @@ def verify_disappeared(
         if scan_path and scan_path != ".":
             prefix = scan_path.rstrip("/") + "/"
             # ``file == "."`` reads in-scope here exactly as scoring's
-            # ``issue_in_scan_scope`` reads it (convoy M5): one predicate,
+            # ``issue_in_scan_scope`` reads it: one predicate,
             # two consumers, no divergence.
             if (
                 previous_file != "."
@@ -625,7 +625,7 @@ def verify_disappeared(
         if excluded is None:
             excluded = exclusions.matches(previous_file)
         # The import-only OPEN exemption carried from the early guard
-        # (convoy M4): a scan-time exclusion must not auto-resolve
+        #: a scan-time exclusion must not auto-resolve
         # user-held review work, even under --force-resolve — and the
         # record stays held open here rather than falling through to
         # absence inference below.

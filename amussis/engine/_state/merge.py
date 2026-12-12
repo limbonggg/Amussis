@@ -193,7 +193,7 @@ class MergeScanOptions:
     zone_map: Any | None = None
     semantic_corrections: dict[str, dict[str, str]] | None = None
     unconfirmed_detectors: frozenset[str] = frozenset()
-    #: Detector ids this scan's selected phase set declares (convoy M1).
+    #: Detector ids this scan's selected phase set declares.
     #: When supplied, clean-zero carryover is intersected with it, so a
     #: detector deselected between scans is not confirmed from last scan's
     #: inventory. ``None`` (direct callers, review doors) keeps the legacy
@@ -297,7 +297,7 @@ def merge_scan(
         # coverage this scan ran clean. Genuine failures record reduced
         # coverage (``unconfirmed_detectors``) and stay suspect.
         #
-        # Carryover is evidence-bounded (convoy M1): it only confirms ids
+        # Carryover is evidence-bounded: it only confirms ids
         # still registered globally (``DetectorMeta`` has no lang, so the
         # registry cannot prove this language's phase set — ids deregistered
         # everywhere drop here) and, when the caller declares this scan's
