@@ -56,12 +56,28 @@ def inject_triage_stages(plan: PlanModel) -> list[str]:
 
 
 def ensure_active_triage_issue_ids(plan: PlanModel, state: StateModel) -> list[str]:
-    """Freeze the current triage issue set for validation across stage reruns."""
+    """Freeze the current triage issue set for validation across stage reruns.
+
+    Q7: a freeze is write-once per run. If a valid freeze already exists
+    (the stages are mid-run), it is returned unchanged — re-freezing on
+    restart would silently drop issues dispositioned in earlier stages.
+    An empty freeze (nothing open at freeze time) is stored as *no key*,
+    unifying empty with missing so every reader agrees there is no
+    frozen scope to complete against. A corrupt existing freeze raises
+    ``TriageScopeCorrupt`` via the coverage reader instead of being
+    silently overwritten.
+    """
     clear_protected_triage_artifacts(plan, state)
     meta = ensure_triage_meta(plan)
     meta_view = cast(dict[str, Any], meta)
-    active_ids = sorted(coverage_open_ids(plan, state))
-    meta_view[_ACTIVE_TRIAGE_ISSUE_IDS_KEY] = active_ids
+    existing = coverage_open_ids(plan, state)
+    if _ACTIVE_TRIAGE_ISSUE_IDS_KEY in meta_view and existing:
+        return sorted(existing)
+    active_ids = sorted(existing)
+    if active_ids:
+        meta_view[_ACTIVE_TRIAGE_ISSUE_IDS_KEY] = active_ids
+    else:
+        meta_view.pop(_ACTIVE_TRIAGE_ISSUE_IDS_KEY, None)
     meta_view.pop(_UNDISPOSITIONED_TRIAGE_ISSUES_KEY, None)
     meta_view.pop(_UNDISPOSITIONED_TRIAGE_COUNT_KEY, None)
     return active_ids

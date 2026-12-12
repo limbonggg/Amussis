@@ -296,7 +296,10 @@ def _persisted_execute_board_with_stale_residue() -> tuple[dict, dict]:
 def test_persisted_execute_board_survives_stale_queue_residue() -> None:
     plan, state = _persisted_execute_board_with_stale_residue()
 
-    result = reconcile_plan(plan, state, target_strict=95.0)
+    # Q12: single-state callers must supply the cross-language id union;
+    # without it, absent-from-state ids fail closed (kept) instead of
+    # pruning as stale.
+    result = reconcile_plan(plan, state, target_strict=95.0, known_ids=set())
     snapshot = build_queue_snapshot(state, plan=plan)
 
     assert result.subjective is None
@@ -340,7 +343,7 @@ def test_fixed_review_queue_entry_does_not_hold_execute_mode() -> None:
     }
     state = _stale_subjective_state()
 
-    result = reconcile_plan(plan, state, target_strict=95.0)
+    result = reconcile_plan(plan, state, target_strict=95.0, known_ids=set())
 
     assert result.queue_entries_pruned == ["review::fixed"]
     assert result.lifecycle_phase == LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT

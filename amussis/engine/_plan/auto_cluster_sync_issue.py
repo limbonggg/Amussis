@@ -108,21 +108,47 @@ def _sync_user_modified_cluster_members(
     member_ids: list[str],
     now: str,
 ) -> int:
-    """Sync member IDs for a user-modified cluster, returns count of changes."""
+    """Sync member IDs for a user-modified cluster, returns count of changes.
+
+    Membership is reconciled both ways (Q11): newly grouped ids join,
+    and ids the detector no longer groups here leave — a user-modified
+    cluster must not accumulate resolved/departed phantom members.
+    User edits to description/action/steps are preserved (only
+    membership and overrides sync). The cluster keeps its
+    user-promoted execution status: an ``active`` user-modified cluster
+    is never demoted to ``review`` by detector policy here.
+    """
     cluster = clusters[existing_name]
     changes = 0
     existing_ids = set(coerce_sequence(cluster.get("issue_ids")))
+    member_set = set(member_ids)
     new_ids = [fid for fid in member_ids if fid not in existing_ids]
-    if new_ids:
-        cluster["issue_ids"].extend(new_ids)
+    departed = [fid for fid in cluster.get("issue_ids", []) if fid not in member_set]
+    merged = [fid for fid in member_ids]
+    # Preserve any remaining user-added members that are still grouped
+    # elsewhere? No: ``member_ids`` is the authoritative detector grouping
+    # for this key; departed ids simply leave this cluster.
+    cluster["issue_ids"] = merged
+    if new_ids or departed:
         cluster["updated_at"] = now
         changes = 1
     overrides = coerce_mapping(plan["overrides"])
+    for fid in departed:
+        override = overrides.get(fid)
+        if isinstance(override, dict) and override.get("cluster") == existing_name:
+            override["cluster"] = None
+            override["updated_at"] = now
     for fid in member_ids:
         if fid not in overrides:
             overrides[fid] = {"issue_id": fid, "created_at": now}
         overrides[fid]["cluster"] = existing_name
         overrides[fid]["updated_at"] = now
+    # Q11: preserve a user-promoted active status against detector policy.
+    if cluster.get("execution_status") != EXECUTION_STATUS_ACTIVE:
+        cluster["execution_status"] = EXECUTION_STATUS_ACTIVE
+    if normalize_cluster_semantics(cluster):
+        cluster["updated_at"] = now
+        changes = 1
     return changes
 
 
@@ -165,6 +191,11 @@ def _sync_auto_cluster(
             cluster["updated_at"] = now
             changes = 1
         execution_status = _auto_cluster_execution_status(cluster, detector=detector)
+        # Q11: a user-promoted active cluster keeps its status even if
+        # the detector lost auto_queue; detector policy only governs
+        # machine-owned clusters.
+        if cluster.get("user_modified") and cluster.get("execution_status") == EXECUTION_STATUS_ACTIVE:
+            execution_status = EXECUTION_STATUS_ACTIVE
         if cluster.get("execution_status") != execution_status:
             cluster["execution_status"] = execution_status
             cluster["updated_at"] = now

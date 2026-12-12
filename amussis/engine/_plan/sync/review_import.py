@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from amussis.base.coercions import coerce_mapping
+from amussis.base.coercions import coerce_mapping, coerce_sequence
+from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
+from amussis.engine._plan.operations.meta import append_log_entry
 from amussis.engine._plan.promoted_ids import prune_promoted_ids
-from amussis.engine._plan.schema import PlanModel, ensure_plan_defaults
+from amussis.engine._plan.schema import PlanModel, SupersededEntry, ensure_plan_defaults
+from amussis.engine._plan.skip_policy import skip_kind_state_status
 from amussis.engine._plan.sync.triage import (
     compute_new_issue_ids,
     compute_open_issue_ids,
@@ -170,33 +173,121 @@ def _prune_stale_review_ids_from_plan(
         return []
 
     stale_set = set(stale_ids)
+    # Q10/Q5: durable skips are inert — an import never supersedes,
+    # pops, or un-memberships them. But placement is not disposition:
+    # a durable id sitting in ``queue_order``/``promoted_ids`` while
+    # also in ``skipped`` violates the queue∩skipped invariant
+    # ``validate_plan`` enforces, so durable stale ids lose queue and
+    # promoted placement only; skip entry and cluster membership
+    # (deliberate ownership) survive untouched. The non-durable set
+    # below gets the full supersede strip.
+    skipped_map = coerce_mapping(plan["skipped"])
+    durable_ids = {
+        fid
+        for fid in stale_set
+        if skip_kind_state_status(
+            str(coerce_mapping(skipped_map.get(fid)).get("kind", ""))
+        )
+        in ("wontfix", "false_positive")
+    }
+    pruned_set = stale_set - durable_ids
     order[:] = [issue_id for issue_id in order if issue_id not in stale_set]
     prune_promoted_ids(plan, stale_set)
-    _prune_stale_triage_meta(plan, stale_ids=stale_set)
+    _prune_stale_triage_meta(plan, stale_ids=pruned_set)
 
     deferred = plan["deferred"]
     if isinstance(deferred, list):
-        plan["deferred"] = [issue_id for issue_id in deferred if issue_id not in stale_set]
+        plan["deferred"] = [issue_id for issue_id in deferred if issue_id not in pruned_set]
 
-    skipped = plan["skipped"]
-    if isinstance(skipped, dict):
-        for issue_id in stale_set:
-            skipped.pop(issue_id, None)
+    # A stale import prune is a disposition with evidence, not an
+    # erasure. Each pruned id gets a superseded record (with origin
+    # capture) so a later reappearance can restore it, exactly like the
+    # scan path.
 
-    for cluster in coerce_mapping(plan["clusters"]).values():
+    clusters = coerce_mapping(plan["clusters"])
+    now = _utc_now()
+    for fid in sorted(pruned_set):
+        origin = _origin_cluster_of_import(plan, fid)
+        entry: SupersededEntry = {
+            "original_id": fid,
+            "original_detector": "",
+            "original_file": "",
+            "original_summary": "",
+            "status": "superseded",
+            "superseded_at": now,
+            "remapped_to": None,
+            "candidates": [],
+        }
+        if origin is not None:
+            entry["origin_cluster"] = origin
+        plan["superseded"][fid] = entry
+        if isinstance(skipped_map, dict):
+            skipped_map.pop(fid, None)
+
+    for name, cluster in clusters.items():
         issue_ids = cluster.get("issue_ids")
         if not isinstance(issue_ids, list):
             continue
+        before = list(issue_ids)
         cluster["issue_ids"] = [
-            issue_id for issue_id in issue_ids if issue_id not in stale_set
+            issue_id for issue_id in issue_ids if issue_id not in pruned_set
         ]
+        removed = [fid for fid in before if fid in pruned_set]
+        for fid in removed:
+            append_log_entry(
+                plan,
+                "cluster_remove",
+                issue_ids=[fid],
+                cluster_name=name,
+                actor="system",
+                detail={"reason": "review import prune"},
+            )
         description = cluster.get("description")
         if isinstance(description, str):
             cluster["description"] = refresh_generated_description(
                 description, len(cluster["issue_ids"])
             )
+        # A cluster emptied by this prune completes now (Q10b): the
+        # scan's empty-completion must not be the only path that marks
+        # it done while the import already removed its last member.
+        if removed and not cluster["issue_ids"] and not cluster.get("auto"):
+            cluster["execution_status"] = EXECUTION_STATUS_DONE
+            append_log_entry(
+                plan,
+                "cluster_done",
+                issue_ids=removed,
+                cluster_name=name,
+                actor="system",
+                detail={"reason": "review import prune emptied cluster"},
+            )
+            if plan.get("active_cluster") == name:
+                plan["active_cluster"] = None
 
     return stale_ids
+
+
+def _origin_cluster_of_import(plan: PlanModel, issue_id: str) -> str | None:
+    """Origin cluster for a pruned id, captured before stripping (Q10)."""
+    clusters = coerce_mapping(plan["clusters"])
+    for name, cluster in clusters.items():
+        if cluster.get("auto"):
+            continue
+        if issue_id in coerce_sequence(cluster.get("issue_ids")):
+            return name
+    override = coerce_mapping(plan["overrides"]).get(issue_id)
+    if isinstance(override, dict):
+        origin = override.get("cluster")
+        if isinstance(origin, str) and origin and origin in clusters:
+            cluster = clusters[origin]
+            if not cluster.get("auto"):
+                return origin
+    return None
+
+
+def _utc_now() -> str:
+    from amussis.engine._state.schema import utc_now
+
+    return utc_now()
 
 
 def sync_plan_after_review_import(

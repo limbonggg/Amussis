@@ -8,7 +8,10 @@ from datetime import UTC, datetime, timedelta
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine._plan.annotations import get_issue_note
-from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
+from amussis.engine._plan.cluster_semantics import (
+    EXECUTION_STATUS_DONE,
+    infer_cluster_execution_status,
+)
 from amussis.engine._plan.constants import SYNTHETIC_PREFIXES
 from amussis.engine._plan.operations.cluster import (
     add_to_cluster,
@@ -85,15 +88,31 @@ def _has_durable_skip(plan: PlanModel, issue_id: str) -> bool:
 
 
 def _remove_action_references(plan: PlanModel, issue_id: str, now: str) -> None:
-    """Detach completed work without discarding its deliberate disposition."""
+    """Detach completed work without discarding its deliberate disposition.
+
+    Every cluster membership stripped here gets a matching system
+    ``cluster_remove`` execution-log entry (Q1): load-time log replay
+    rebuilds membership from later history, so a strip without a log
+    entry is undone by the next ``ensure_plan_defaults``. The durable
+    skip entry itself is never touched here — ``_supersede_id`` owns
+    the (non-durable) skip pop, and durable dispositions survive.
+    """
     order = coerce_sequence(plan["queue_order"])
     if issue_id in order:
         order.remove(issue_id)
     prune_promoted_ids(plan, {issue_id})
-    for cluster in coerce_mapping(plan["clusters"]).values():
+    for name, cluster in coerce_mapping(plan["clusters"]).items():
         ids = coerce_sequence(cluster.get("issue_ids"))
         if issue_id in ids:
             ids.remove(issue_id)
+            append_log_entry(
+                plan,
+                "cluster_remove",
+                issue_ids=[issue_id],
+                cluster_name=name,
+                actor="system",
+                detail={"reason": "scan supersession"},
+            )
         for step in coerce_sequence(cluster.get("action_steps")):
             if isinstance(step, dict):
                 refs = coerce_sequence(step.get("issue_refs"))
@@ -110,12 +129,16 @@ def _origin_cluster_of(plan: PlanModel, issue_id: str) -> str | None:
     Captured before ``_remove_action_references`` strips membership so a
     later reactivation round trip can re-attach the reappeared issue to its
     original cluster. Only manual clusters qualify: auto clusters own their
-    membership and execution status through auto-cluster sync, and epic
-    clusters through epic reconciliation.
+    membership and execution status through auto-cluster sync. Epic
+    clusters DO qualify for the origin record (Q15): their membership is
+    rebuilt by epic reconciliation from alive issues, but the origin
+    capture is the audit trail that lets a reappeared member's placement
+    be recovered. Restoration still refuses epic targets (see
+    ``_restore_reappeared_superseded_ids``).
     """
     clusters = coerce_mapping(plan["clusters"])
     for name, cluster in clusters.items():
-        if name.startswith(EPIC_PREFIX) or cluster.get("auto"):
+        if cluster.get("auto"):
             continue
         if issue_id in coerce_sequence(cluster.get("issue_ids")):
             return name
@@ -125,7 +148,7 @@ def _origin_cluster_of(plan: PlanModel, issue_id: str) -> str | None:
         if not isinstance(origin, str) or not origin:
             return None
         cluster = clusters.get(origin)
-        if cluster is None or origin.startswith(EPIC_PREFIX) or cluster.get("auto"):
+        if cluster is None or cluster.get("auto"):
             return None
         return origin
     return None
@@ -137,7 +160,16 @@ def _supersede_id(
     issue_id: str,
     now: str,
 ) -> bool:
-    """Move a disappeared issue to superseded. Returns True if changed."""
+    """Move a disappeared issue to superseded. Returns True if changed.
+
+    A durable skip (permanent / false_positive) is inert: it is a
+    deliberate user completion act, and supersession must never pop it
+    or write a superseded record over it (Q5). Callers that already
+    detached action references for a durable skip keep the skip entry —
+    only the queue/cluster placement is removed, the judgment stays.
+    """
+    if _has_durable_skip(plan, issue_id):
+        return False
     issue = (work_items_of(state) or coerce_mapping(state.get("issues"))).get(issue_id)
     detector = ""
     file = ""
@@ -172,6 +204,8 @@ def _supersede_id(
     plan["superseded"][issue_id] = entry
 
     _remove_action_references(plan, issue_id, now)
+    # Only non-durable skips reach here (guarded above): supersession
+    # pops the temporary skip bookkeeping together with the record.
     coerce_mapping(plan["skipped"]).pop(issue_id, None)
 
     return True
@@ -237,7 +271,38 @@ def _prune_existing_superseded_references(
             result.changes += 1
     superseded_ids = {
         fid for fid in coerce_mapping(plan["superseded"])
-        if isinstance(fid, str) and fid
+        if isinstance(fid, str) and fid and not _has_durable_skip(plan, fid)
+    }
+    # Dead-everywhere tombstones: an id absent from this state and not
+    # owned by any sibling drops its skip bookkeeping with the tombstone
+    # (the deliberate disposition has nothing left to protect), while
+    # the tombstone record itself is kept as audit. Durable skips for
+    # ids alive or possibly alive elsewhere stay inert (Q5).
+    for fid in list(coerce_mapping(plan["superseded"])):
+        if not (isinstance(fid, str) and fid and _has_durable_skip(plan, fid)):
+            continue
+        if issue_exists_in_state(state, fid):
+            continue
+        if id_kept_from_other_language(
+            state,
+            fid,
+            known_ids=known_ids,
+            has_unreadable_sibling=has_unreadable_sibling,
+        ):
+            continue
+        superseded_ids.add(fid)
+    # Q16 compounding: an id that is actionable again in state will be
+    # restored below — its skip bookkeeping must survive this prune so
+    # ``resurface`` can own the expiry decision in the same scan. Keep
+    # such ids out of the strip set entirely.
+    issues_map = work_items_of(state) or coerce_mapping(state.get("issues"))
+    superseded_ids = {
+        fid
+        for fid in superseded_ids
+        if not (
+            isinstance(issues_map.get(fid), dict)
+            and issues_map[fid].get("status") in _ALIVE_STATUSES
+        )
     }
     if not superseded_ids:
         return
@@ -251,6 +316,11 @@ def _prune_existing_superseded_references(
 
     skipped = coerce_mapping(plan["skipped"])
     for fid in list(skipped):
+        # Every id in the strip set drops its skip bookkeeping with the
+        # record. Durable skips for alive/unknown ids never enter the
+        # set (Q5); dead-everywhere tombstones enter deliberately
+        # above, so their (now purposeless) durable entry cleans up
+        # while the tombstone record survives as audit.
         if fid in superseded_ids:
             skipped.pop(fid, None)
             changes += 1
@@ -430,7 +500,24 @@ def _restore_reappeared_superseded_ids(
             continue
         if fid in coerce_sequence(cluster.get("issue_ids")):
             continue
+        was_done = infer_cluster_execution_status(cluster) == EXECUTION_STATUS_DONE
         add_to_cluster(plan, origin, [fid])
+        if was_done:
+            # ``add_to_cluster`` reactivates done clusters (Q9); here the
+            # shared sync owns the reactivation record, so undo the flip
+            # and let it fire with its ``cluster_reactivated`` log entry.
+            cluster["execution_status"] = EXECUTION_STATUS_DONE
+        # Log the re-attachment (Q1): the supersession strip wrote a
+        # system ``cluster_remove``; without a later ``cluster_add`` the
+        # next load-time replay would strip the restored member again.
+        append_log_entry(
+            plan,
+            "cluster_add",
+            issue_ids=[fid],
+            cluster_name=origin,
+            actor="system",
+            detail={"reason": "superseded issue reappeared"},
+        )
 
 
 
@@ -595,6 +682,21 @@ def reconcile_plan_after_scan(
         result=result,
     )
     _restore_reappeared_superseded_ids(plan, state, result=result)
+
+    # Resurface BEFORE the cluster sync (Q16): a resurfaced member flips
+    # deferred -> open here, so the shared sync below reactivates its
+    # done cluster in this same scan instead of the next one.
+    scan_count = state.get("scan_count", 0)
+    resurfaced = resurface_stale_skips(plan, scan_count)
+    if resurfaced:
+        result.resurfaced = resurfaced
+        result.changes += len(resurfaced)
+        issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+        for fid in resurfaced:
+            issue = issues.get(fid)
+            if issue and issue.get("status") == Status.DEFERRED:
+                issue["status"] = Status.OPEN
+
     _complete_empty_manual_clusters(plan, pre_sizes=pre_sizes, result=result)
     _reconcile_epic_clusters(
         plan,
@@ -608,18 +710,6 @@ def reconcile_plan_after_scan(
     _sync_cluster_statuses(plan, state, result=result)
 
     clear_focus_if_cluster_empty(plan)
-
-    scan_count = state.get("scan_count", 0)
-
-    resurfaced = resurface_stale_skips(plan, scan_count)
-    if resurfaced:
-        result.resurfaced = resurfaced
-        result.changes += len(resurfaced)
-        issues = work_items_of(state) or coerce_mapping(state.get("issues"))
-        for fid in resurfaced:
-            issue = issues.get(fid)
-            if issue and issue.get("status") == Status.DEFERRED:
-                issue["status"] = Status.OPEN
 
     pruned = _prune_old_superseded(plan, now_dt)
     result.pruned = pruned

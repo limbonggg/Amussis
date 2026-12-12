@@ -344,6 +344,18 @@ subjective quality, then works through a persistent, prioritized fix queue.
   masked) text cache with stat-fingerprint revalidation; the dependency
   graph strips/masks once per file and hoists per-file context + alias
   index out of per-spec resolution.
+- Queue completion authority (Q1–Q18): scan/import reconciliation can no
+  longer silently complete or resurrect queue-tracked work. Log-replay
+  normalization now suppresses superseded/skipped ids, autofix resolves
+  through the living-plan path, manual cluster add and reorder refuse
+  skipped/protected ids instead of corrupting save validation, durable
+  skips are never downgraded or superseded implicitly, deferred members
+  block step auto-completion, review-import prunes write superseded
+  records, user-modified clusters survive detector sync, phase cleanup
+  prunes promoted ids and focus, the frozen triage scope fails closed on
+  corruption and is write-once per run, and backlog dispositions no
+  longer reopen already-resolved ids or respawn a full mini-triage per
+  small batch.
 
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at

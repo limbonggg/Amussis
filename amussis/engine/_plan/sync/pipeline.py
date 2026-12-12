@@ -310,19 +310,31 @@ def _prune_stale_review_queue_entries(
     keeps single-state callers on the legacy prune-everything-absent rule.
     """
     live_review_ids = open_review_ids(state)
-    stale_ids = [
-        issue_id
-        for issue_id in coerce_sequence(plan["queue_order"])
-        if isinstance(issue_id, str)
-        and issue_id.startswith(("review::", "concerns::"))
-        and issue_id not in live_review_ids
-        and not id_kept_from_other_language(
+    issues = work_items_of(state) or coerce_mapping(state.get("issues"))
+    stale_ids = []
+    for issue_id in coerce_sequence(plan["queue_order"]):
+        if not isinstance(issue_id, str):
+            continue
+        if not issue_id.startswith(("review::", "concerns::")):
+            continue
+        if issue_id in live_review_ids:
+            continue
+        # Q12: an id absent from this state may be live work owned by a
+        # sibling language state. ``known_ids=None`` (single-state caller)
+        # cannot distinguish dead from foreign-owned, so fail closed:
+        # keep the queue entry. Dead ids still prune whenever the
+        # cross-language union is supplied or the id is present here
+        # with a non-open status.
+        if known_ids is None and issue_id not in issues:
+            continue
+        if id_kept_from_other_language(
             state,
             issue_id,
             known_ids=known_ids,
             has_unreadable_sibling=has_unreadable_sibling,
-        )
-    ]
+        ):
+            continue
+        stale_ids.append(issue_id)
     return remove_queue_entries(plan, stale_ids)
 
 
@@ -545,6 +557,21 @@ def reconcile_plan(
         if result.triage.injected:
             _log_gate_changes(plan, "sync_triage", {"injected": True})
 
+    # Phase cleanup runs BEFORE display-phase derivation (Q12): pruned
+    # synthetics must not inflate the persisted phase/progress for one
+    # cycle. The cleanup targets the phase the queue is transitioning
+    # into; derive it from the pre-cleanup queue first, prune, then
+    # re-derive so the persisted phase reflects the post-cleanup queue.
+    pre_cleanup_phase = _resolve_reconcile_display_phase(
+        plan,
+        state,
+        result=result,
+        policy=policy,
+        preserve_triaged_execution=preserve_triaged_execution,
+    )
+    result.phase_cleanup_pruned = prune_synthetic_for_phase(
+        plan, pre_cleanup_phase
+    )
     result.lifecycle_phase = _resolve_reconcile_display_phase(
         plan,
         state,
@@ -560,10 +587,6 @@ def reconcile_plan(
             "sync_lifecycle_phase",
             {"phase": result.lifecycle_phase},
         )
-
-    result.phase_cleanup_pruned = prune_synthetic_for_phase(
-        plan, result.lifecycle_phase
-    )
     if result.phase_cleanup_pruned:
         _log_gate_changes(
             plan,

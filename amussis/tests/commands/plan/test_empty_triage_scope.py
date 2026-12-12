@@ -55,11 +55,17 @@ def test_explicit_empty_scope_is_distinct_from_missing_scope():
 
 
 @pytest.mark.parametrize("value", [None, "bad", {"bad": "scope"}, [None], [""]])
-def test_malformed_scope_keeps_legacy_validation(value):
+def test_malformed_scope_fails_closed(value):
+    # Q7: present-but-corrupt scope raises TriageScopeCorrupt instead of
+    # silently falling back to unscoped (whole-live-set) validation.
+    from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt
+
     plan, state, old = fixture()
     plan["epic_triage_meta"]["active_triage_issue_ids"] = value
-    assert active_triage_issue_scope(plan, state) is None
-    assert [name for name, _ in unenriched_clusters(plan, state)] == ["past"]
+    with pytest.raises(TriageScopeCorrupt):
+        active_triage_issue_scope(plan, state)
+    with pytest.raises(TriageScopeCorrupt):
+        unenriched_clusters(plan, state)
 
 
 def test_explicit_empty_scope_does_not_reenrich_completed_history():

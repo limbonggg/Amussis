@@ -213,8 +213,17 @@ def evaluate_completion_readiness(
         if state is not None and triage_scope is None
         else (triage_scope or set())
     )
+    # Q7: an explicitly frozen-empty scope must never short-circuit to
+    # ready while live open review work exists outside it. Empty freeze
+    # and missing freeze are unified at the writers (no key); a legacy
+    # persisted ``[]`` still reaches here, so completeness falls back to
+    # the live open set instead of declaring victory over nothing.
     if state is not None and not in_scope_open_ids:
-        return CompletionReadiness(ok=True)
+        live_open = triage_open_review_ids_from_state(plan, state)
+        if live_open:
+            in_scope_open_ids = live_open
+        else:
+            return CompletionReadiness(ok=True)
 
     manual_clusters = scoped_manual_clusters_with_issues(plan, state)
     if not manual_clusters:

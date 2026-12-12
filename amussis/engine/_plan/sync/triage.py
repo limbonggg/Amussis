@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal, cast
+
+logger = logging.getLogger(__name__)
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.constants import (
@@ -22,6 +25,7 @@ from amussis.engine._plan.triage.lifecycle import (
     inject_triage_stages,
 )
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
+from amussis.engine._plan.triage.snapshot import TriageScopeCorrupt, frozen_scope_or_raise
 from amussis.engine._state.schema import StateModel
 
 from .defer_policy import (
@@ -264,6 +268,40 @@ def _sync_hash_change(
     if not new_since_triage and not _baseline_triage_issue_ids(meta):
         new_since_triage = stale_policy_mod.triage_open_review_ids(plan, state)
     if new_since_triage:
+        # Q18 (D-loop): a handful of newly-open findings after a completed
+        # triage (typically backlog reopens) must batch, not respawn a
+        # full 7-stage mini-triage per disposition round. Route small
+        # batches through the defer tracker; escalation (3 scans / 7
+        # days) still forces injection if nothing resolves them.
+        if meta.get("last_completed_at") and len(new_since_triage) <= 4:
+            defer_state = update_defer_state(
+                meta.get(_TRIAGE_DEFER_META_KEY),
+                state=state,
+                deferred_ids=new_since_triage,
+                options=DeferUpdateOptions(
+                    deferred_ids_field=_TRIAGE_DEFER_IDS_FIELD,
+                ),
+            )
+            escalated = should_escalate_defer_state(
+                defer_state,
+                state=state,
+                options=DeferEscalationOptions(
+                    deferred_ids_field=_TRIAGE_DEFER_IDS_FIELD,
+                ),
+            )
+            if not escalated:
+                # Do NOT advance ``issue_snapshot_hash`` while deferred:
+                # the next sync must re-enter here (hash still differs)
+                # so ``update_defer_state`` can count scans and escalate.
+                # Advancing it would freeze a stable deferred set forever.
+                return _mark_triage_deferred(plan, meta, defer_state=defer_state)
+            _mark_triage_escalated(plan, meta)
+            return _inject_triage_result(
+                order,
+                confirmed,
+                skipped=coerce_mapping(plan["skipped"]),
+                normalize=True,
+            )
         return _defer_or_inject_triage(
             plan=plan,
             state=state,
@@ -295,6 +333,32 @@ def compute_new_issue_ids(plan: PlanModel, state: StateModel) -> set[str]:
 
 
 def sync_triage_needed(
+    plan: PlanModel,
+    state: StateModel,
+    *,
+    policy: SubjectiveVisibility | None = None,
+) -> QueueSyncResult:
+    """Sync entry for scan/import reconciles: corrupt-scope safe (Q7).
+
+    A corrupt persisted freeze must not crash scan or review-import
+    reconciliation: degrade to a deferred result with a loud warning.
+    The triage *command* still refuses fail-closed with recovery text.
+    """
+    try:
+        frozen_scope_or_raise(plan)
+        return _sync_triage_needed_inner(plan, state, policy=policy)
+    except TriageScopeCorrupt as exc:
+        logger.warning(
+            "Triage sync skipped: frozen triage scope is unreadable (%s). "
+            "Repair or remove \"active_triage_issue_ids\" under "
+            "\"epic_triage_meta\" in plan.json, then run "
+            "`amussis plan triage`.",
+            exc.detail,
+        )
+        return QueueSyncResult(deferred=True)
+
+
+def _sync_triage_needed_inner(
     plan: PlanModel,
     state: StateModel,
     *,

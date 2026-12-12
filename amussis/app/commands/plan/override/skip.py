@@ -307,6 +307,26 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
 
     _warn_or_block_bulk_skip(issue_ids, confirm=bool(getattr(args, "confirm", False)))
 
+    # Q5: refuse durable downgrades at the command boundary with a gate
+    # message (the engine raises ValueError as defense in depth).
+    if skip_kind_state_status(kind) not in ("wontfix", "false_positive"):
+        _skipped_map = coerce_mapping(plan.get("skipped"))
+        _downgrades = sorted(
+            fid
+            for fid in issue_ids
+            if fid in _skipped_map
+            and skip_kind_state_status(str(coerce_mapping(_skipped_map.get(fid)).get("kind", "")))
+            in ("wontfix", "false_positive")
+        )
+        if _downgrades:
+            raise PlanGateBlockedError(
+                "Cannot downgrade durable skip disposition(s): "
+                + ", ".join(_downgrades)
+                + ". A permanent/false-positive skip is a deliberate "
+                "judgment; use `amussis plan unskip --force <id>` first "
+                "if you mean to reopen and re-disposition it."
+            )
+
     def _apply_skip(state: StateModel, plan: PlanModel) -> tuple[int, str | None]:
         _apply_state_skip_resolution(
             kind=kind,
@@ -496,7 +516,23 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             exit_code=EXIT_USAGE,
         )
 
-    removed = backlog_items(plan, issue_ids)
+    # Q18 (D-loop): backlog dispositions parked work only. Ids whose
+    # state status is already resolved (fixed/auto_resolved/wontfix/…)
+    # are not reopened and not counted — a wildcard backlog must never
+    # resurrect resolved renames into fresh triage rounds.
+    _RESOLVED_STATUSES = {
+        Status.FIXED,
+        Status.AUTO_RESOLVED,
+        Status.WONTFIX,
+        Status.FALSE_POSITIVE,
+    }
+    _issues = work_items_of(state)
+    eligible_ids = [
+        fid
+        for fid in issue_ids
+        if _issues.get(fid, {}).get("status") not in _RESOLVED_STATUSES
+    ]
+    removed = backlog_items(plan, eligible_ids)
     if not removed:
         raise CommandError(
             "No matching deferred items found for pattern(s): "
@@ -508,7 +544,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
         state: StateModel,
         plan: PlanModel,
     ) -> tuple[list[str], list[str], str | None]:
-        removed = backlog_items(plan, issue_ids)
+        removed = backlog_items(plan, eligible_ids)
         _BACKLOG_REOPEN_STATUSES = {Status.DEFERRED, Status.TRIAGED_OUT}
         issues = work_items_of(state)
         reopen_ids = [
