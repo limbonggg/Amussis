@@ -238,7 +238,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   weight) instead of a measured 0.0, so one corrupt review file no
   longer costs up to the full 75-point subjective budget of the
   headline; a readable `0` stays a measured zero.
-- Trust boundary (NW-3): `hermes_enabled`, `hermes_models` and
+- Trust boundary `hermes_enabled`, `hermes_models` and
   `transition_messages` are now operator-scoped. A scanned repository's
   `.amussis/config.json` could previously enable the Hermes control API,
   choose the models switched mid-run, and inject transition messages that
@@ -247,7 +247,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   (operator value or schema default); `directives set/unset` writes them
   in operator scope, and `config set` refuses all three with a pointer
   (edit the operator config for the Hermes keys).
-- Blind-review leak (NW-2): the full score-carrying packet is no longer
+- Blind-review leak the full score-carrying packet is no longer
   written beside the blind packet in `review_packets/` (it has no on-disk
   reader — prepare republishes the in-memory packet as `query.json` — so
   it is not written at all), and the blind
