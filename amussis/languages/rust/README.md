@@ -311,8 +311,23 @@ Current command policy:
 - Clippy and Cargo check retain all targets, all features, and JSON output.
 - Clippy uses `--no-deps` and does not promote all warnings to errors. Dependencies
   still compile, but their Clippy warnings cannot stop analysis of the selected crate.
-- Rustdoc runs once per selected library package with `cargo rustdoc -p <package>
-  --lib`, all features, and JSON output.
+- Scored Clippy runs the project's own lint configuration verbatim (no forced
+  groups — an operator `[lints]` `allow` is never overridden on the scored
+  path); the forced pedantic/cargo/restriction groups run in a separate
+  zero-weight backlog detector (`clippy_pedantic`, tier 4, excluded from
+  score pools) whose command silences every lint (`-A clippy::all`) before
+  re-warning the groups, so its inventory is exactly the forced set and
+  default-warn lints never double-file into both detectors.
+  Diagnostics partition by namespace: `clippy::*` → `clippy_warning`,
+  rustc codes (warning+error) → `cargo_error`, `rustdoc::*` →
+  `rustdoc_warning`. Compiler errors during `cargo doc` drive the rustdoc
+  phase's failure status without minting doc items.
+- Rustdoc at whole-workspace scope consolidates into one `cargo doc --workspace
+  --keep-going` run (per-package failure attribution via `package_id`);
+  subset/member scopes keep the per-package `cargo rustdoc --package <pkg>`
+  loop so out-of-scope packages are neither documented nor blamed. The whole
+  phase is bounded by `AMUSSIS_RUSTDOC_PHASE_TIMEOUT_SECONDS` (default 600s;
+  an explicitly set `AMUSSIS_RUST_TOOL_TIMEOUT` bounds it instead).
 - Native span paths are resolved from the Cargo workspace, filtered to the scan
   directory, and returned relative to that directory.
 
@@ -339,7 +354,8 @@ That case does not print the clean line. It reports
 `--json`, `"skipped": "no_library_packages"`), because nothing failed and the
 crate has no rustdoc surface to measure.
 
-Each Rust native invocation defaults to 120 seconds. For a cold selected crate,
+Each Rust native invocation defaults to 120 seconds (`cargo metadata` keeps
+its own fixed 120-second cap). For a cold selected crate,
 set `AMUSSIS_RUST_TOOL_TIMEOUT` to a positive number of seconds, for example:
 
 ```bash

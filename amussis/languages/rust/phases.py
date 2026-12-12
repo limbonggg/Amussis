@@ -24,6 +24,7 @@ from amussis.languages._framework.base.types import (
 )
 from amussis.languages._framework.generic_parts.tool_factories import (
     _record_tool_failure_coverage,
+    tool_entry_name,
 )
 from amussis.languages._framework.generic_parts.tool_runner import ToolRunResult
 from amussis.languages._framework.issue_factories import (
@@ -53,13 +54,17 @@ from amussis.languages.rust.tools import (
     RUSTDOC_WARNING_CMD as RUST_RUSTDOC_CMD,
 )
 from amussis.languages.rust.tools import (
+    CARGO_ERROR_DEFAULT_FEATURES_CMD,
+    CLIPPY_BACKLOG_CMD,
     parse_cargo_errors,
+    parse_clippy_backlog_messages,
     parse_clippy_messages,
     run_cargo_result,
     run_rustdoc_result,
 )
 
 RUST_CLIPPY_LABEL = "cargo clippy"
+RUST_CLIPPY_BACKLOG_LABEL = "cargo clippy (pedantic backlog)"
 RUST_CHECK_LABEL = "cargo check"
 RUST_RUSTDOC_LABEL = "cargo rustdoc"
 RUST_POLICY_LABEL = "Rust API + cargo policy"
@@ -233,26 +238,83 @@ def _make_rust_tool_phase(label: str, runner: ToolResultRunner, detector: str, t
             # no-library-packages skip also publishes none here; the merge may
             # still retire stale items from its previous-inventory evidence,
             # which is sound because a bin-only scope cannot emit rustdoc
-            # findings at all.
+            # findings at all. The zero-weight backlog detector publishes
+            # no potential at all (excluded from the score pool, D-B).
             meta = result.meta if isinstance(result.meta, dict) else {}
             if result.status == "error" or meta.get("skipped"):
                 return [], {}
+            if detector == "clippy_pedantic":
+                return [], {}
             return [], {detector: 0}
-        issues = [
-            make_issue(
-                detector,
-                entry["file"],
-                str(entry.get("id") or f"{detector}::{entry['line']}"),
-                tier=tier,
-                confidence="medium",
-                summary=entry["message"],
-                detail=entry.get("detail") if isinstance(entry.get("detail"), dict) else None,
+        issues = []
+        for entry in result.entries:
+            entry_tier = tier
+            detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else None
+            if detail is not None and detail.get("feature_union_only"):
+                entry_tier = 4
+            issues.append(
+                make_issue(
+                    detector,
+                    entry["file"],
+                    tool_entry_name(entry, detector),
+                    tier=entry_tier,
+                    confidence="medium",
+                    summary=entry["message"],
+                    detail=detail,
+                )
             )
-            for entry in result.entries
-        ]
+        if detector == "clippy_pedantic":
+            return issues, {}
         return issues, {detector: len(result.entries)}
 
     return DetectorPhase(label, run, detector_ids=(detector,))
+
+
+def _run_cargo_check_classified(path: Path) -> ToolResultRunner | object:
+    """All-features check + default-features classification (§6).
+
+    Returns a ``ToolResultRunner``-shaped callable. Entries that vanish
+    without ``--all-features`` carry ``detail.feature_union_only`` and
+    file at tier 4; the second run only classifies, never suppresses.
+    Failures of the classification run are ignored (primary result wins).
+    """
+    primary = run_cargo_result(RUST_CHECK_CMD, path, parse_cargo_errors)
+    if not primary.entries:
+        return primary
+    try:
+        second = run_cargo_result(
+            CARGO_ERROR_DEFAULT_FEATURES_CMD, path, parse_cargo_errors
+        )
+    except Exception:  # noqa: BLE001 - classification must never break the primary phase
+        return primary
+    if second.status == "error" or not second.entries:
+        default_keys = {
+            (e.get("file"), e.get("line")) for e in getattr(second, "entries", [])
+        } if second.status != "error" else set()
+        # A failed/empty default run cannot prove union-only status for
+        # any entry (an empty success proves all entries are union-only
+        # only when the run succeeded; an error proves nothing). Treat
+        # empty-success as all-union-only.
+        if second.status != "error" and not second.entries:
+            for entry in primary.entries:
+                detail = entry.get("detail")
+                if isinstance(detail, dict):
+                    detail["feature_union_only"] = True
+            return primary
+        if default_keys:
+            for entry in primary.entries:
+                if (entry.get("file"), entry.get("line")) not in default_keys:
+                    detail = entry.get("detail")
+                    if isinstance(detail, dict):
+                        detail["feature_union_only"] = True
+        return primary
+    default_keys = {(e.get("file"), e.get("line")) for e in second.entries}
+    for entry in primary.entries:
+        if (entry.get("file"), entry.get("line")) not in default_keys:
+            detail = entry.get("detail")
+            if isinstance(detail, dict):
+                detail["feature_union_only"] = True
+    return primary
 
 
 def tool_phase_clippy():
@@ -266,14 +328,24 @@ def tool_phase_clippy():
     )
 
 
+def tool_phase_clippy_pedantic():
+    """Zero-weight backlog phase (D-B): forced groups, tier 4, no potential."""
+    return _make_rust_tool_phase(
+        RUST_CLIPPY_BACKLOG_LABEL,
+        lambda path: run_cargo_result(
+            CLIPPY_BACKLOG_CMD, path, parse_clippy_backlog_messages
+        ),
+        "clippy_pedantic",
+        tier=4,
+    )
+
+
 def tool_phase_check():
     return _make_rust_tool_phase(
         RUST_CHECK_LABEL,
-        lambda path: run_cargo_result(
-            RUST_CHECK_CMD, path, parse_cargo_errors
-        ),
+        _run_cargo_check_classified,
         "cargo_error",
-        tier=3,
+        tier=2,
     )
 
 
@@ -289,6 +361,7 @@ def tool_phase_rustdoc():
 __all__ = [
     "RUST_CHECK_CMD",
     "RUST_CHECK_LABEL",
+    "RUST_CLIPPY_BACKLOG_LABEL",
     "RUST_CLIPPY_CMD",
     "RUST_CLIPPY_LABEL",
     "RUST_COMPLEXITY_SIGNALS",
@@ -302,5 +375,6 @@ __all__ = [
     "phase_structural",
     "tool_phase_check",
     "tool_phase_clippy",
+    "tool_phase_clippy_pedantic",
     "tool_phase_rustdoc",
 ]

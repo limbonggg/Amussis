@@ -197,6 +197,17 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Fixed
 
+- Rust diagnostic identity and namespaces (wave 7): clippy, cargo-check and
+  rustdoc diagnostics now partition by code namespace (one compiler error
+  mints one item in one detector instead of up to three across two score
+  dimensions), every tool diagnostic carries a stable per-diagnostic entry id
+  (`{code}@{line}:{column}`) so same-line diagnostics no longer collapse onto
+  one work item, scored Clippy runs the project's own lint config (forced
+  pedantic/cargo/restriction groups moved to the zero-weight tier-4
+  `clippy_pedantic` backlog detector, D-B), `cargo_error` tier aligned to the
+  catalog (2), restriction lints exempt in every non-production zone,
+  `--all-features`-only failures classified at lower tier, and scans with no
+  enclosing `Cargo.toml` report reduced coverage instead of a false clean zero.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

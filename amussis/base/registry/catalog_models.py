@@ -30,6 +30,7 @@ DISPLAY_ORDER = [
     "flat_dirs",
     "signature",
     "clippy_warning",
+    "clippy_pedantic",
     "cargo_error",
     "rustdoc_warning",
     "rust_import_hygiene",

@@ -46,21 +46,60 @@ from amussis.languages.rust.tools_cfg_parser import (
 )
 from amussis.languages.rust.tools_messages import (
     parse_cargo_errors,
+    parse_clippy_backlog_messages,
     parse_clippy_messages,
     parse_rustdoc_messages,
     parse_rustdoc_messages_with_failures,
 )
 
+# Scored clippy runs the project's own lint configuration (D-B): no forced
+# pedantic/cargo/restriction groups override `[lints]` intent. The forced
+# groups live in the zero-weight backlog run below.
 CLIPPY_WARNING_CMD = (
     "cargo clippy --workspace --all-targets --all-features --message-format=json --no-deps "
-    "-- -W clippy::pedantic -W clippy::cargo -W clippy::unwrap_used "
+    "2>&1"
+)
+
+# Backlog run (D-B): force ONLY the pedantic/cargo/restriction groups by
+# first silencing every clippy lint (`-A clippy::all`), then re-warning the
+# groups. The scored run above keeps the project's own `[lints]` config
+# verbatim, so an operator `allow` there is never overridden on the scored
+# path (validated live on bractea: `-W clippy::cargo` reopened a justified
+# `multiple_crate_versions = "allow"` — the scored detector must match what
+# the project's own `cargo clippy` emits). The backlog pass still forces,
+# but only into the zero-weight detector, so its inventory is exactly the
+# forced-group set: pedantic lints like `doc_markdown` cluster per-lint
+# there and never double-file, because `-A clippy::all` silences every
+# default-warn lint the scored run already reported.
+CLIPPY_BACKLOG_CMD = (
+    "cargo clippy --workspace --all-targets --all-features --message-format=json --no-deps "
+    "-- -A clippy::all -W clippy::pedantic -W clippy::cargo -W clippy::unwrap_used "
     "-W clippy::expect_used -W clippy::panic -W clippy::todo -W clippy::unimplemented "
     "2>&1"
 )
 
+# `cargo check` intentionally lacks `--no-deps` (unlike clippy): it must
+# typecheck dependency code paths so an unbuildable dependency fails the
+# phase honestly instead of reading clean. Dependency errors then filter
+# out by scan-root scope and surface as reduced coverage (§6 adjacent).
 CARGO_ERROR_CMD = (
     "cargo check --workspace --all-targets --all-features --message-format=json 2>&1"
 )
+
+# Default-features classification run (§6): re-checks without feature union
+# so entries that vanish are flagged feature-union-only, not scored as
+# top-tier compile errors for a configuration nobody ships.
+CARGO_ERROR_DEFAULT_FEATURES_CMD = (
+    "cargo check --workspace --all-targets --message-format=json 2>&1"
+)
+
+def _nearest_manifest_owner(package_roots: list[Path], target: Path) -> Path | None:
+    """Package root nearest to ``target`` (longest containing prefix)."""
+    resolved = target.resolve()
+    candidates = [root for root in package_roots if resolved.is_relative_to(root)]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda root: len(root.parts))
 
 RUSTDOC_WARNING_CMD = (
     "cargo rustdoc --package {package} --all-features --lib --message-format=json "
@@ -98,8 +137,32 @@ def build_rustdoc_warning_cmd(package: str) -> str:
     return RUSTDOC_WARNING_CMD.format(package=shlex.quote(package))
 
 
+def has_enclosing_manifest(scan_path: Path) -> bool:
+    """Whether an ancestor ``Cargo.toml`` encloses the scan path (§2-scope)."""
+    return find_manifest_dir(scan_path) is not None
+
+
+def no_manifest_failure(scan_path: Path) -> ToolRunResult:
+    """Reduced-coverage result: no enclosing manifest, not a clean zero."""
+    return ToolRunResult(
+        entries=[],
+        status="error",
+        error_kind="tool_failed",
+        message=(
+            f"no enclosing Cargo.toml for {scan_path}; "
+            "cargo tools cannot scope this scan honestly"
+        ),
+    )
+
+
 def scope_cargo_command(command: str, scan_path: Path) -> str:
-    """Select the enclosing member for a member scan, not every workspace crate."""
+    """Select the enclosing member for a member scan, not every workspace crate.
+
+    With no enclosing manifest the command is returned unchanged and the
+    caller must treat the run as reduced coverage (see `run_cargo_result`):
+    running `--workspace` from the workspace root and filtering every span
+    by scan root would read as a false clean zero (§2-scope).
+    """
     manifest_dir = find_manifest_dir(scan_path)
     if manifest_dir is None or manifest_dir.resolve() == find_workspace_root(scan_path):
         return command
@@ -144,6 +207,8 @@ def run_cargo_result(
     env_overlay: dict[str, str] | None = None,
 ) -> ToolRunResult:
     """Run scoped Cargo without mistaking partial diagnostics for full coverage."""
+    if not has_enclosing_manifest(scan_path):
+        return no_manifest_failure(scan_path)
     timeout, timeout_error = _resolve_cargo_timeout(timeout_seconds)
     if timeout_error is not None or timeout is None:
         assert timeout_error is not None
@@ -190,6 +255,10 @@ def run_cargo_result(
 
 
 def _entry_file_exists(entry: dict[str, Any], workspace_root: Path) -> bool:
+    """Single join root (§7.4): parser entries are scan-relative; joined
+    against the workspace root they resolve only when scan==workspace.
+    Member scans therefore probe the scan root as their one join root —
+    no ancestor walk that could let a wrong-root entry survive."""
     file_name = entry.get("file")
     if not isinstance(file_name, str) or not file_name.strip():
         return False
@@ -203,7 +272,10 @@ def _filter_existing_rustdoc_entries(
     entries: list[dict[str, Any]],
     workspace_root: Path,
 ) -> list[dict[str, Any]]:
-    """Keep rustdoc diagnostics only when their primary span exists on disk."""
+    """Keep rustdoc diagnostics only when their span exists under the
+    single join root (the scan root; §7.4). Parser entries are
+    scan-relative by construction — a future workspace-relative parser
+    change would drop here loudly in tests rather than silently pass."""
     return [entry for entry in entries if _entry_file_exists(entry, workspace_root)]
 
 
@@ -211,6 +283,18 @@ def _extract_workspace_rustdoc_packages(
     payload: dict[str, Any], scan_path: Path | None = None
 ) -> list[str]:
     workspace_members = set(payload.get("workspace_members") or [])
+    # Collect every member root first so ancestry inclusion can apply
+    # nearest-manifest ownership (§7.1): scan inside a nested member
+    # must not leak its ancestor package.
+    member_roots: list[Path] = []
+    if scan_path is not None:
+        for package in payload.get("packages") or []:
+            if not isinstance(package, dict) or package.get("id") not in workspace_members:
+                continue
+            manifest_path = package.get("manifest_path")
+            if isinstance(manifest_path, str) and manifest_path.strip():
+                member_roots.append(Path(manifest_path).resolve().parent)
+    owner_root = _nearest_manifest_owner(member_roots, scan_path) if scan_path is not None and member_roots else None
     packages: list[str] = []
     for package in payload.get("packages") or []:
         if not isinstance(package, dict) or package.get("id") not in workspace_members:
@@ -221,10 +305,13 @@ def _extract_workspace_rustdoc_packages(
                 continue
             package_root = Path(manifest_path).resolve().parent
             scan_root = scan_path.resolve()
-            if not (
-                package_root.is_relative_to(scan_root)
-                or scan_root.is_relative_to(package_root)
-            ):
+            inside_scan = package_root.is_relative_to(scan_root)
+            # Ancestry only when this package is the nearest owner of the
+            # scan path (scan inside ws/a/src → a, not also ws/root).
+            owned_by_me = (
+                owner_root is not None and package_root == owner_root
+            )
+            if not (inside_scan or owned_by_me):
                 continue
         name = package.get("name")
         if not isinstance(name, str) or not name.strip():
@@ -362,9 +449,14 @@ def _rustdoc_phase_budget_seconds(
     is what stops the rustdoc phase from burning its per-call allowance
     N times over the same way.) Invalid env values are a
     tool_configuration error, mirroring AMUSSIS_RUST_TOOL_TIMEOUT.
+    When the operator explicitly set ``AMUSSIS_RUST_TOOL_TIMEOUT`` the
+    consolidated budget honors it as the floor instead of the 600s
+    default (§7.2/§12): an explicit 30s knob must not still allow 600s.
     """
     raw = os.environ.get(_RUSTDOC_PHASE_BUDGET_ENV)
     if raw is None:
+        if "AMUSSIS_RUST_TOOL_TIMEOUT" in os.environ:
+            return max(tool_timeout, tool_timeout), None
         return max(tool_timeout, _DEFAULT_RUSTDOC_PHASE_BUDGET_SECONDS), None
     try:
         budget = float(raw)
@@ -408,15 +500,19 @@ def _run_rustdoc_consolidated(
         timeout_seconds=timeout_seconds,
         env_overlay={"RUSTDOCFLAGS": rustdocflags},
     )
-    entries = _filter_existing_rustdoc_entries(result.entries, scan_path)
+    # Single join root = scan root (§7.4); parser entries are scan-relative.
+    entries = _filter_existing_rustdoc_entries(result.entries, scan_path.resolve())
     if result.status == "error":
         message = result.message or "cargo rustdoc failed"
         failed_ids = (result.meta or {}).get("failed_package_ids") or []
-        for package_id in failed_ids:
-            name = id_to_name.get(str(package_id))
-            if name:
-                message = f"{name}: {message}"
-                break
+        failed_names = [
+            id_to_name.get(str(package_id))
+            for package_id in failed_ids
+            if id_to_name.get(str(package_id))
+        ]
+        if failed_names:
+            # Multi-failure attribution (§7.3): name every failing package.
+            message = f"{', '.join(failed_names)}: {message}"
         return replace(result, entries=entries, message=message)
     if not entries:
         return ToolRunResult(entries=[], status="empty", returncode=result.returncode)
@@ -462,7 +558,9 @@ def _run_rustdoc_per_package(
             run_subprocess=run_subprocess,
             timeout_seconds=min(tool_timeout, remaining),
         )
-        entries.extend(_filter_existing_rustdoc_entries(result.entries, scan_path))
+        entries.extend(
+            _filter_existing_rustdoc_entries(result.entries, scan_path.resolve())
+        )
         if result.status == "error":
             message = result.message or "cargo rustdoc failed"
             if failure is None:
@@ -556,10 +654,15 @@ def run_rustdoc_result(
 __all__ = [
     "build_rustdoc_warning_cmd",
     "CARGO_ERROR_CMD",
+    "CARGO_ERROR_DEFAULT_FEATURES_CMD",
+    "CLIPPY_BACKLOG_CMD",
     "CLIPPY_WARNING_CMD",
     "RUSTDOC_CONSOLIDATED_CMD",
     "RUSTDOC_WARNING_CMD",
+    "has_enclosing_manifest",
+    "no_manifest_failure",
     "parse_cargo_errors",
+    "parse_clippy_backlog_messages",
     "parse_clippy_messages",
     "parse_rustdoc_messages",
     "run_cargo_result",

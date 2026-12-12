@@ -43,16 +43,9 @@ def test_parse_clippy_messages_ignores_non_json_noise():
         ]
     )
 
-    entries = parse_clippy_messages(output, Path("."))
-
-    assert entries == [
-        {
-            "file": "src/lib.rs",
-            "line": 7,
-            "message": "unused variable: `name`",
-            "detail": {"line": 7},
-        }
-    ]
+    # §2 strict partition: a codeless rustc warning has no clippy
+    # namespace, so the clippy parser drops it (rustc parser keeps it).
+    assert parse_clippy_messages(output, Path(".")) == []
 
 
 def test_parse_clippy_messages_skips_inline_cfg_test_module_diagnostics(tmp_path):
@@ -144,6 +137,7 @@ mod tests {
                 "code": "clippy::unwrap_used",
                 "kind": "unwrap_used",
             },
+            "id": "clippy::unwrap_used@2:176e3c8b",
         }
     ]
 
@@ -191,6 +185,7 @@ mod production_only {
                 "code": "clippy::unwrap_used",
                 "kind": "unwrap_used",
             },
+            "id": "clippy::unwrap_used@4:176e3c8b",
         }
     ]
 
@@ -274,6 +269,7 @@ mod maybe_test {
                 "code": "clippy::unwrap_used",
                 "kind": "unwrap_used",
             },
+            "id": "clippy::unwrap_used@4:176e3c8b",
         }
     ]
 
@@ -360,6 +356,7 @@ mod production {
                 "code": "clippy::unwrap_used",
                 "kind": "unwrap_used",
             },
+            "id": "clippy::unwrap_used@4:176e3c8b",
         }
     ]
 
@@ -630,7 +627,8 @@ def test_parse_cargo_errors_prefers_primary_span_and_includes_error_code():
             "file": "src/lib.rs",
             "line": 11,
             "message": "[E0425] cannot find value `answer` in this scope",
-            "detail": {"line": 11, "code": "E0425"},
+            "detail": {"line": 11, "code": "E0425", "kind": "E0425"},
+            "id": "E0425@11:c55d372d",
         }
     ]
 
@@ -676,7 +674,8 @@ def test_parse_cargo_errors_collapses_a_diagnostic_re_emitted_per_target():
             "file": "src/lib.rs",
             "line": 2,
             "message": "error[E0308]: mismatched types",
-            "detail": {"line": 2, "column": 5, "code": "E0308"},
+            "detail": {"line": 2, "column": 5, "code": "E0308", "kind": "E0308"},
+            "id": "E0308@2:5",
         }
     ]
 
@@ -710,6 +709,8 @@ def test_parse_cargo_errors_keeps_diagnostics_that_differ_in_code_or_text():
 
 
 def test_parse_clippy_messages_collapses_diagnostics_across_targets():
+    # §2 partition: rustc E-codes no longer ride the clippy parser; they
+    # belong to parse_cargo_errors exclusively (one error, one detector).
     output = "\n".join(
         [
             _cargo_diag(level="warning", code="clippy::unwrap_used", text="used `unwrap()`"),
@@ -722,6 +723,8 @@ def test_parse_clippy_messages_collapses_diagnostics_across_targets():
 
     assert [e["message"] for e in entries] == [
         "error[clippy::unwrap_used]: used `unwrap()`",
+    ]
+    assert [e["message"] for e in parse_cargo_errors(output, Path("."))] == [
         "error[E0425]: cannot find value",
     ]
 
@@ -753,7 +756,12 @@ def test_parse_rustdoc_messages_includes_lint_code():
                 "[rustdoc::missing_crate_level_docs] "
                 "no documentation found for this crate's top-level module"
             ),
-            "detail": {"line": 1, "code": "rustdoc::missing_crate_level_docs"},
+            "detail": {
+                "line": 1,
+                "code": "rustdoc::missing_crate_level_docs",
+                "kind": "missing_crate_level_docs",
+            },
+            "id": "rustdoc::missing_crate_level_docs@1:a9496550",
         }
     ]
 
@@ -862,6 +870,7 @@ def test_parse_clippy_messages_preserves_actionable_detail(tmp_path):
                 "snippet": "//! are UUIDv7 (time-ordered).",
                 "suggestion": "try: `UUIDv7`",
             },
+            "id": "clippy::doc_markdown@3:43",
         }
     ]
 
@@ -988,14 +997,14 @@ def test_parse_clippy_messages_dedups_cargo_metadata_onto_owning_manifest(tmp_pa
     assert "categories" in entries[0]["message"]
     assert "description" in entries[1]["message"]
     # Distinct facts on the same manifest:line must not collapse onto
-    # one work-item id downstream.
+    # one work-item id downstream. Slugs carry the package (§8.4).
     assert [entry["id"] for entry in entries] == [
-        "clippy::cargo_common_metadata::categories",
-        "clippy::cargo_common_metadata::description",
+        "clippy::cargo_common_metadata::bractea_config::categories",
+        "clippy::cargo_common_metadata::bractea_config::description",
     ]
     assert [entry["detail"]["fact"] for entry in entries] == [
-        "categories",
-        "description",
+        "bractea_config::categories",
+        "bractea_config::description",
     ]
 
 
@@ -1100,6 +1109,7 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
     library package (bin-only members excluded by the metadata filter)."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["pkg-a", "pkg-b", "pkg-c"]\n')
     (workspace / "pkg-a" / "src").mkdir(parents=True)
     (workspace / "pkg-a" / "src" / "lib.rs").write_text("pub fn a() {}\n")
     (workspace / "pkg-c" / "src").mkdir(parents=True)
@@ -1133,6 +1143,7 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
                 "message": {
                     "level": "warning",
                     "message": "missing docs",
+                    "code": {"code": "rustdoc::missing_crate_level_docs"},
                     "spans": [
                         {
                             "is_primary": True,
@@ -1165,20 +1176,11 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
 
     assert result.status == "error"
     assert result.error_kind == "tool_failed"
-    assert result.entries == [
-        {
-            "file": "pkg-a/src/lib.rs",
-            "line": 3,
-            "message": "missing docs",
-            "detail": {"line": 3},
-        },
-        {
-            "file": "pkg-c/src/lib.rs",
-            "line": 8,
-            "message": "missing docs",
-            "detail": {"line": 8},
-        },
+    assert [e["file"] for e in result.entries] == [
+        "pkg-a/src/lib.rs",
+        "pkg-c/src/lib.rs",
     ]
+    assert [e["line"] for e in result.entries] == [3, 8]
     assert commands[0] == "cargo metadata --format-version=1 --no-deps"
     doc_commands = [c for c in commands if c.startswith("cargo doc")]
     assert len(doc_commands) == 1
@@ -1190,6 +1192,7 @@ def test_run_rustdoc_result_scans_each_workspace_library_package(tmp_path):
 def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["pkg-a"]\n')
     (workspace / "pkg-a" / "src").mkdir(parents=True)
     (workspace / "pkg-a" / "src" / "lib.rs").write_text("pub fn ok() {}\n")
 
@@ -1210,6 +1213,7 @@ def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
             "message": {
                 "level": "warning",
                 "message": "missing docs",
+                "code": {"code": "rustdoc::missing_crate_level_docs"},
                 "spans": [{"is_primary": True, "file_name": "pkg-a/src/lib.rs", "line_start": 1}],
             },
         }
@@ -1218,6 +1222,7 @@ def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
             "message": {
                 "level": "warning",
                 "message": "stale docs warning",
+                "code": {"code": "rustdoc::missing_crate_level_docs"},
                 "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}],
             },
         }
@@ -1235,14 +1240,8 @@ def test_run_rustdoc_result_filters_missing_primary_span_files(tmp_path):
 
     assert result.status == "error"
     assert result.error_kind == "tool_failed"
-    assert result.entries == [
-        {
-            "file": "pkg-a/src/lib.rs",
-            "line": 1,
-            "message": "missing docs",
-            "detail": {"line": 1},
-        }
-    ]
+    assert [e["file"] for e in result.entries] == ["pkg-a/src/lib.rs"]
+    assert result.entries[0]["line"] == 1
 
 
 def test_run_rustdoc_result_skips_binary_only_packages(tmp_path):
@@ -1298,7 +1297,10 @@ def test_run_rustdoc_result_returns_error_for_unparsed_package_failure(tmp_path)
     result = run_rustdoc_result(workspace, run_subprocess=runner)
 
     assert result.status == "error"
-    assert result.error_kind == "tool_failed_unparsed_output"
+    # §2 partition: a codeless compiler error mints no rustdoc item, so
+    # the consolidated run is tool_failed (compiler errors drive failure
+    # status without minting doc items), not unparsed-output.
+    assert result.error_kind == "tool_failed"
     assert result.message is not None
     # No error-level package_id in unparsed output -> no attribution prefix.
     assert not result.message.startswith("pkg-a:")
@@ -1306,6 +1308,12 @@ def test_run_rustdoc_result_returns_error_for_unparsed_package_failure(tmp_path)
 
 @pytest.mark.skipif(shutil.which("cargo") is None, reason="requires the Rust toolchain")
 def test_clippy_collects_diagnostics_from_dependents_after_dependency_warning(tmp_path):
+    # §3/D-B: unwrap_used is now forced only in the backlog run; the
+    # scored command respects project config (no forced groups), and
+    # dependents' diagnostics still flow through the backlog parser.
+    from amussis.languages.rust.tools import CLIPPY_BACKLOG_CMD
+    from amussis.languages.rust.tools_messages import parse_clippy_backlog_messages
+
     toolchain = subprocess.run(
         ["cargo", "clippy", "--version"], capture_output=True, text=True, check=False
     )
@@ -1325,11 +1333,241 @@ def test_clippy_collects_diagnostics_from_dependents_after_dependency_warning(tm
             "pub fn value(input: Option<usize>) -> usize { input.unwrap() }\n"
         )
     result = subprocess.run(
-        CLIPPY_WARNING_CMD, shell=True, cwd=tmp_path, capture_output=True, text=True, check=False
+        CLIPPY_BACKLOG_CMD, shell=True, cwd=tmp_path, capture_output=True, text=True, check=False
     )
-    entries = parse_clippy_messages(result.stdout, tmp_path)
+    entries = parse_clippy_backlog_messages(result.stdout, tmp_path)
     affected = {
         entry["file"] for entry in entries if "clippy::unwrap_used" in entry["message"]
     }
     assert affected == {"first/src/lib.rs", "second/src/lib.rs"}
     assert result.returncode == 0, result.stdout + result.stderr
+    # Scored command no longer forces unwrap_used.
+    scored = subprocess.run(
+        CLIPPY_WARNING_CMD, shell=True, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    assert "clippy::unwrap_used" not in scored.stdout
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="requires the Rust toolchain")
+def test_backlog_keeps_pedantic_doc_markdown_and_scored_respects_allow(tmp_path):
+    """§3/D-B live pin (Sentinel + bractea field confirmation).
+
+    Backlog routes by run (`-A clippy::all` + forced groups), so pedantic
+    `doc_markdown` survives there with per-lint kind; the scored command
+    matches the project's own `cargo clippy` output, so a `[lints]`
+    `doc_markdown = "allow"` (or `multiple_crate_versions = "allow"`,
+    the bractea reopen) is never overridden on the scored path.
+    """
+    from amussis.languages.rust.tools import CLIPPY_BACKLOG_CMD
+    from amussis.languages.rust.tools_messages import (
+        parse_clippy_backlog_messages,
+        parse_clippy_messages,
+    )
+
+    toolchain = subprocess.run(
+        ["cargo", "clippy", "--version"], capture_output=True, text=True, check=False
+    )
+    if toolchain.returncode != 0:
+        pytest.skip("requires the Clippy component")
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "w7live"\nversion = "0.1.0"\nedition = "2021"\n'
+        '[lints.clippy]\ndoc_markdown = "allow"\nmultiple_crate_versions = "allow"\n'
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(
+        "//! Crate mentioning UndefinedThing here\n"
+        "pub fn f(x: Option<usize>) -> usize { x.unwrap() }\n"
+    )
+    backlog = subprocess.run(
+        CLIPPY_BACKLOG_CMD, shell=True, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    backlog_entries = parse_clippy_backlog_messages(backlog.stdout, tmp_path)
+    kinds = {e["detail"].get("kind") for e in backlog_entries}
+    codes = {e["detail"].get("code") for e in backlog_entries}
+    assert "doc_markdown" in kinds and "clippy::doc_markdown" in codes
+    assert "unwrap_used" in kinds
+    scored = subprocess.run(
+        CLIPPY_WARNING_CMD, shell=True, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    scored_entries = parse_clippy_messages(scored.stdout, tmp_path)
+    scored_codes = {e["detail"].get("code") for e in scored_entries}
+    assert "clippy::doc_markdown" not in scored_codes
+    assert "clippy::multiple_crate_versions" not in scored_codes
+    assert "clippy::unwrap_used" not in scored_codes
+
+
+# --- Wave-7 §1/§2/§5 pins (pre-fix failing, post-fix passing) ---
+
+
+def _diag(code, level, col, msg, line=10, file="src/lib.rs"):
+    return json.dumps({
+        "reason": "compiler-message",
+        "message": {
+            "level": level, "message": msg,
+            "code": {"code": code} if code else None,
+            "rendered": f"{level}[{code}]: {msg}\n --> {file}:{line}:{col}\n",
+            "spans": [{"is_primary": True, "file_name": file,
+                       "line_start": line, "column_start": col}],
+        },
+    })
+
+
+def test_namespace_partition_one_error_one_detector():
+    err = _diag("E0425", "error", 5, "cannot find value")
+    assert len(parse_clippy_messages(err, Path("."))) == 0
+    assert len(parse_cargo_errors(err, Path("."))) == 1
+    assert len(parse_rustdoc_messages(err, Path("."))) == 0
+    warn = _diag("dead_code", "warning", 1, "never used")
+    assert len(parse_clippy_messages(warn, Path("."))) == 0
+    assert len(parse_cargo_errors(warn, Path("."))) == 1
+    entry = parse_cargo_errors(warn, Path("."))[0]
+    assert entry["detail"]["kind"] == "dead_code"
+
+
+def test_same_line_diagnostics_get_distinct_entry_ids():
+    out = "\n".join([
+        _diag("clippy::doc_markdown", "warning", 3, "missing backticks"),
+        _diag("clippy::needless_return", "warning", 20, "unneeded return"),
+        _diag("clippy::doc_markdown", "warning", 9, "different text"),
+    ])
+    entries = parse_clippy_messages(out, Path("."))
+    assert len(entries) == 3
+    assert len({e["id"] for e in entries}) == 3
+    assert entries[0]["id"] == "clippy::doc_markdown@10:3"
+
+
+def test_bare_string_code_does_not_nuke_phase():
+    bad = json.dumps({"reason": "compiler-message", "message": {
+        "level": "warning", "message": "m", "code": "clippy::x",
+        "rendered": "warning: m\n --> src/lib.rs:1:1\n",
+        "spans": [{"is_primary": True, "file_name": "src/lib.rs",
+                   "line_start": 1, "column_start": 1}]}})
+    good = _diag("clippy::y", "warning", 2, "ok")
+    entries = parse_clippy_messages(bad + "\n" + good, Path("."))
+    assert len(entries) == 2
+
+
+def test_dedup_keys_on_structured_fields_not_rendered_tail():
+    tail = json.dumps({"reason": "compiler-message", "message": {
+        "level": "warning", "message": "m", "code": {"code": "clippy::x"},
+        "rendered": "warning: m\n --> src/lib.rs:1:1\n = note: extra\n",
+        "spans": [{"is_primary": True, "file_name": "src/lib.rs",
+                   "line_start": 1, "column_start": 1}]}})
+    base = json.dumps({"reason": "compiler-message", "message": {
+        "level": "warning", "message": "m", "code": {"code": "clippy::x"},
+        "rendered": "warning: m\n --> src/lib.rs:1:1\n",
+        "spans": [{"is_primary": True, "file_name": "src/lib.rs",
+                   "line_start": 1, "column_start": 1}]}})
+    assert len(parse_clippy_messages(base + "\n" + tail, Path("."))) == 1
+
+
+def test_secondary_only_span_is_not_filed_in_wrong_file():
+    sec = json.dumps({"reason": "compiler-message", "message": {
+        "level": "error", "message": "m", "code": {"code": "E0001"},
+        "rendered": "error: m\n",
+        "spans": [{"is_primary": False, "file_name": "src/other.rs",
+                   "line_start": 3, "column_start": 1}]}})
+    assert parse_cargo_errors(sec, Path(".")) == []
+    empty_prim = json.dumps({"reason": "compiler-message", "message": {
+        "level": "error", "message": "m", "code": {"code": "E0001"},
+        "rendered": "error: m\n",
+        "spans": [{"is_primary": True, "file_name": "", "line_start": 0},
+                  {"is_primary": False, "file_name": "src/lib.rs",
+                   "line_start": 7, "column_start": 2}]}})
+    entries = parse_cargo_errors(empty_prim, Path("."))
+    # §5.5 rescue: primary marked but unusable (empty file) → first
+    # usable span wins; the diagnostic is not lost.
+    assert [e["file"] for e in entries] == ["src/lib.rs"]
+
+
+def test_codeless_partition_single_home_rustc():
+    """§2: codeless warn/error → cargo parser only; clippy/rustdoc drop."""
+    from amussis.languages.rust.tools_messages import parse_rustdoc_messages
+
+    def line(level):
+        return json.dumps({"reason": "compiler-message", "message": {
+            "level": level, "message": "m", "code": None,
+            "rendered": f"{level}: m\n --> src/lib.rs:1:1\n",
+            "spans": [{"is_primary": True, "file_name": "src/lib.rs",
+                       "line_start": 1, "column_start": 1}]}})
+
+    for level in ("warning", "error"):
+        output = line(level)
+        assert parse_clippy_messages(output, Path(".")) == []
+        assert parse_rustdoc_messages(output, Path(".")) == []
+        assert len(parse_cargo_errors(output, Path("."))) == 1
+
+
+def test_spanless_error_mints_manifest_pseudo_entry(tmp_path):
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "x"\nversion = "0.1.0"\n')
+    spanless = json.dumps({"reason": "compiler-message", "message": {
+        "level": "error", "message": "linker failed", "code": None,
+        "rendered": "error: linker failed\n", "spans": []}})
+    entries = parse_cargo_errors(spanless, tmp_path)
+    assert len(entries) == 1
+    assert entries[0]["file"] == "Cargo.toml"
+    assert entries[0]["detail"]["spanless"] is True
+
+
+def test_restriction_lints_exempt_in_non_production_zones(tmp_path):
+    for rel in ("benches/b.rs", "examples/e.rs", "fuzz/f.rs"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fn main() {}\n")
+        line = json.dumps({"reason": "compiler-message", "message": {
+            "level": "warning", "message": "used panic", "code": {"code": "clippy::panic"},
+            "rendered": f"warning: m\n --> {rel}:1:1\n",
+            "spans": [{"is_primary": True, "file_name": rel,
+                       "line_start": 1, "column_start": 1}]}})
+        assert parse_clippy_messages(line, tmp_path) == [], rel
+
+
+def test_multiple_crate_versions_retained_on_member_scan(tmp_path):
+    """§8.1: member scans keep the workspace fact (member manifest)."""
+    (tmp_path / "Cargo.toml").write_text('[workspace]\nmembers=["crates/config","crates/other"]\n')
+    for n in ("crates/config", "crates/other"):
+        d = tmp_path / n
+        (d / "src").mkdir(parents=True)
+        (d / "Cargo.toml").write_text(f'[package]\nname="{n.split("/")[-1]}"\nversion="0.1.0"\n')
+        (d / "src" / "lib.rs").write_text("pub fn f() {}\n")
+    syn = "multiple versions for dependency `syn`: 2.0.119, 3.0.10"
+    line = json.dumps({"reason": "compiler-message",
+        "manifest_path": str(tmp_path / "crates/other/Cargo.toml"),
+        "message": {"level": "warning", "message": syn,
+            "code": {"code": "clippy::multiple_crate_versions"},
+            "rendered": f"warning: {syn}\n",
+            "spans": [{"is_primary": True, "file_name": "crates/other/src/lib.rs",
+                       "line_start": 1, "column_start": 1}]}})
+    entries = parse_clippy_messages(line, tmp_path / "crates/other")
+    assert len(entries) == 1
+    assert entries[0]["file"] == "Cargo.toml"
+
+
+def test_unknown_package_metadata_falls_back_to_root_manifest(tmp_path):
+    """§8.2: unknown package never files on the emitting target."""
+    _workspace_fixture(tmp_path)
+    text = "package `renamed-pkg` is missing `package.description` metadata"
+    line = json.dumps({"reason": "compiler-message",
+        "manifest_path": str(tmp_path / "crates/other/Cargo.toml"),
+        "message": {"level": "warning", "message": text,
+            "code": {"code": "clippy::cargo_common_metadata"},
+            "rendered": f"warning: {text}\n",
+            "spans": [{"is_primary": True, "file_name": "crates/other/src/lib.rs",
+                       "line_start": 1, "column_start": 1}]}})
+    entries = parse_clippy_messages(line, tmp_path)
+    assert len(entries) == 1
+    assert entries[0]["file"] == "Cargo.toml"
+
+
+def test_cfg_test_fn_helper_inline_skip(tmp_path):
+    source = tmp_path / "src" / "lib.rs"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "#[cfg(test)]\nfn helper() { let _ = Some(1).unwrap(); }\npub fn f() {}\n"
+    )
+    line = json.dumps({"reason": "compiler-message", "message": {
+        "level": "warning", "message": "used unwrap", "code": {"code": "clippy::unwrap_used"},
+        "rendered": "warning: m\n --> src/lib.rs:2:20\n",
+        "spans": [{"is_primary": True, "file_name": "src/lib.rs",
+                   "line_start": 2, "column_start": 20}]}})
+    assert parse_clippy_messages(line, tmp_path) == []

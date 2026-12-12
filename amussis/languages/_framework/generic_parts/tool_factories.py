@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess  # nosec B404
 from collections import Counter
 from collections.abc import Callable
@@ -32,6 +33,36 @@ from amussis.languages._framework.generic_parts.tool_exclusions import (
     drop_excluded_entries,
 )
 from amussis.engine.contracts.issues import Issue, make_issue
+
+
+def tool_entry_name(entry: dict[str, Any], smell_id: str) -> str:
+    """Stable work-item name for one tool entry.
+
+    An explicit ``id`` wins. Otherwise the fallback embeds everything an
+    entry actually distinguishes on — line, column (when known), and a
+    message digest — so two different diagnostics on one line (different
+    lint, column, or text) cannot collapse onto one stored item the way
+    the old ``f"{smell_id}::{line}"`` fallback did. KtLint entries carry
+    their own ``id`` and never reach the fallback.
+    """
+    explicit = entry.get("id")
+    if explicit:
+        return str(explicit)
+    line = entry.get("line")
+    parts = [smell_id, str(line)]
+    column: Any = None
+    detail = entry.get("detail")
+    if isinstance(detail, dict):
+        column = detail.get("column")
+    if column is None:
+        column = entry.get("column")
+    if isinstance(column, int) and not isinstance(column, bool) and column > 0:
+        parts.append(str(column))
+    message = entry.get("message") or entry.get("summary") or ""
+    if message:
+        digest = hashlib.sha1(str(message).encode("utf-8")).hexdigest()[:8]
+        parts.append(digest)
+    return "::".join(parts)
 
 
 def _record_tool_failure_coverage(
@@ -102,7 +133,7 @@ def make_tool_phase(
             make_issue(
                 smell_id,
                 entry["file"],
-                str(entry.get("id") or f"{smell_id}::{entry['line']}"),
+                tool_entry_name(entry, smell_id),
                 tier=tier,
                 confidence=str(entry.get("confidence") or confidence),
                 summary=str(entry.get("summary") or entry["message"]),
@@ -243,12 +274,24 @@ def make_generic_fixer(
 
 def _issue_name(entry: dict[str, Any], smell_id: str) -> str:
     """The name part of the issue id, as make_tool_phase builds it."""
-    return str(entry.get("id") or f"{smell_id}::{entry['line']}")
+    return tool_entry_name(entry, smell_id)
 
 
 def _rule_of(name: str) -> str:
-    """An issue name without its trailing line/column parts (`rule::12::5` -> `rule`)."""
+    """An issue name without its trailing line/column/identity parts.
+
+    Strips the message-digest segment `tool_entry_name` appends
+    (`rule::12::da39a3ee`, `rule::12::5::da39a3ee`) as well as trailing
+    numeric line/column segments, so a surviving violation still maps
+    to the same rule after a formatter moves it (§1 identity format).
+    """
     parts = name.split("::")
+    if (
+        len(parts) > 2
+        and len(parts[-1]) == 8
+        and all(c in "0123456789abcdef" for c in parts[-1])
+    ):
+        parts.pop()
     while len(parts) > 1 and parts[-1].isdigit():
         parts.pop()
     return "::".join(parts)
@@ -285,5 +328,6 @@ __all__ = [
     "make_detect_fn",
     "make_generic_fixer",
     "make_tool_phase",
+    "tool_entry_name",
     "tool_failure_message",
 ]
