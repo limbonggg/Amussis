@@ -8,7 +8,7 @@ description: >
 ---
 
 <!-- amussis-begin -->
-<!-- amussis-skill-version: 33 -->
+<!-- amussis-skill-version: 34 -->
 
 # Amussis
 
@@ -308,20 +308,6 @@ amussis config set commit_tracking_enabled false  # disable guidance
 ```
 
 After resolving findings as `fixed`, the tool shows uncommitted work, committed history, and a suggested commit message. After committing externally, run `record` to move findings from uncommitted to committed and auto-update the linked PR description.
-
-### Agent directives
-
-Directives are messages shown to agents at lifecycle phase transitions — use them to switch models, set constraints, or give context-specific instructions.
-
-```bash
-amussis directives                     # show all configured directives
-amussis directives set execute "Switch to claude-sonnet-4-6. Focus on speed."
-amussis directives set triage "Switch to claude-opus-4-6. Read carefully."
-amussis directives set review "Use blind packet. Do not anchor on previous scores."
-amussis directives unset execute       # remove a directive
-```
-
-Available phases: `assessment`, `execute`, `postflight`, `review`, `review_initial`, `scan`, `triage`, `workflow`. `postflight` is the catch-all for planning-phase transitions that have no directive of their own.
 
 ### Quick reference
 

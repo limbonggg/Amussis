@@ -87,7 +87,6 @@ def _packet() -> dict:
         "config": {
             "target_strict_score": 85,
             "review_max_age_days": 30,
-            "hermes_models": {"execute": "openrouter:x"},
         },
         "narrative": {"strict_target": {"target": 85.0, "current": 72.5}},
         "score_snapshot": {"strict": 72.5},

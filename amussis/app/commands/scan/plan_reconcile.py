@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.execution_log import count_log_activity_since
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.scan.plan_reconcile_progression import (
     _append_postflight_scan_progression,
     _display_reconcile_results,
@@ -124,8 +123,6 @@ def reconcile_plan_post_scan(
                 plan,
                 mid_cycle=_is_mid_cycle_scan(plan, runtime.state) or force_rescan,
             )
-            if result.lifecycle_phase_changed:
-                emit_transition_message(result.lifecycle_phase)
         if outcome.rescan_reset_count:
             print(
                 colorize(

@@ -25,12 +25,11 @@ for what the tool reads from a scanned repository see [trust](trust.md).
 | `zone` | Show, set, clear, or adopt per-file zone classifications |
 | `config` | Show, set, or unset project configuration |
 | `plugins` | Inspect and manage which plugin files may execute |
-| `directives` | View or set agent directives for phase transitions |
 | `langs` | List language plugins with depth and tools |
 | `dev` | Developer utilities for working on Amussis itself |
 
 Run `amussis <command> --help` for that command's flags. `plan`, `config`,
-`plugins`, `zone`, `directives`, and `dev` have subcommands; `review` exposes
+`plugins`, `zone`, and `dev` have subcommands; `review` exposes
 its operations as mode flags (`--prepare`, `--import`, `--validate-import`, `--merge`, `--coverage`).
 
 Global flags: `--lang LANG` selects a language, `--exclude PATTERN` adds a

@@ -306,7 +306,7 @@ def test_exit_2_unknown_zone(tmp_path: Path) -> None:
 
     Criterion 5 says "``zone set`` keeps exiting 2". It did, and it still does;
     without a pin a future taxonomy change could quietly move it and the
-    neighbouring ``move``/``config``/``directives`` cases would not notice.
+    neighbouring ``move``/``config`` cases would not notice.
     """
     root = _fixture_project(tmp_path)
 
@@ -315,17 +315,6 @@ def test_exit_2_unknown_zone(tmp_path: Path) -> None:
     assert result.returncode == 2, result.stdout + result.stderr
     assert result.stdout == ""
 
-
-def test_exit_2_unknown_directive_phase(tmp_path: Path) -> None:
-    """An unknown phase names its valid alternatives and exits 2."""
-    root = _fixture_project(tmp_path)
-
-    result = _run_cli(tmp_path, root, "directives", "set", "nonsense", "x")
-
-    assert result.returncode == 2, result.stdout + result.stderr
-    assert result.stdout == "", result.stdout + result.stderr
-    assert "unknown phase 'nonsense'" in result.stderr
-    assert "valid phases:" in result.stderr
 
 def test_exit_2_argparse_usage_error(tmp_path: Path) -> None:
     """An unknown flag is a usage error; argparse's exit status reaches us."""

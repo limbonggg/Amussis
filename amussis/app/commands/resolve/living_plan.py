@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 from typing import NamedTuple
 
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.resolve.plan_load import warn_plan_load_degraded_once
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.config import target_strict_for_state
@@ -376,16 +375,13 @@ def update_living_plan_after_resolve(
                 add_uncommitted_issues(plan, all_resolved)
             elif args.status == Status.OPEN:
                 purge_uncommitted_ids(plan, all_resolved)
-            transition_phase: str | None = None
             invalidated = invalidate_postflight_scan(
                 plan, issue_ids=all_resolved, state=state
             )
             queue_drained = state is not None and live_planned_queue_empty(plan)
             if state is not None and (invalidated or queue_drained):
                 target_strict = target_strict_for_state(state)
-                result = reconcile_plan(plan, state, target_strict=target_strict)
-                if result.lifecycle_phase_changed:
-                    transition_phase = result.lifecycle_phase
+                reconcile_plan(plan, state, target_strict=target_strict)
             try:
                 if save_transaction is not None:
                     save_transaction(plan, plan_path)
@@ -424,8 +420,6 @@ def update_living_plan_after_resolve(
             print(
                 colorize(f"  Plan updated: {purged} item(s) removed from queue.", "dim")
             )
-        if transition_phase:
-            emit_transition_message(transition_phase)
     except PLAN_LOAD_EXCEPTIONS as exc:
         _logger.debug("plan update failed after resolve", exc_info=True)
         warn_plan_load_degraded_once(

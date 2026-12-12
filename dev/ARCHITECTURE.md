@@ -217,8 +217,7 @@ Operator configuration lives **outside** the project
 override `AMUSSIS_OPERATOR_CONFIG`) because `OPERATOR_SCOPE_KEYS` in
 `base/config/operator.py` decides what the tool *does* rather than what it
 reports: plugin trust, exclusions, score target, badge destination, issue
-suppression, zone overrides, bandit skips, structural thresholds, and
-agent-steering (Hermes enablement/models, transition directives).
+suppression, zone overrides, bandit skips, and structural thresholds.
 
 `config migrate --operator-scope` reports those keys when a repo ships them and
 refuses **all** of them (`MIGRATION_REFUSED_KEYS` is the same object, so any

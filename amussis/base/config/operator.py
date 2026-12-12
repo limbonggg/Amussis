@@ -80,15 +80,6 @@ OPERATOR_SCOPE_KEYS: frozenset[str] = frozenset(
         "bandit_skip_tests",
         "large_files_threshold",
         "props_threshold",
-        # NW-3: ``hermes_enabled`` / ``hermes_models`` drive loopback
-        # control-API commands (model switch, autoreply) and
-        # ``transition_messages`` is printed as a guidance block and
-        # re-injected as a user message to the running agent. A scanned
-        # repository steering those would inject instructions into the
-        # operator's agent, so all three are operator decisions.
-        "hermes_enabled",
-        "hermes_models",
-        "transition_messages",
     }
 )
 
@@ -143,21 +134,6 @@ MIGRATION_REFUSED_REMEDIES: dict[str, str] = {
         '`amussis config set props_threshold <count> --attest '
         '"<anti-gaming attestation>"`'
     ),
-    "hermes_enabled": (
-        "edit the operator config directly (a file outside the project, "
-        "e.g. ~/.config/amussis/config.json): set "
-        "\"hermes_enabled\": true there -- `amussis config set "
-        "hermes_enabled true` refuses because the switch steers the running agent"
-    ),
-    "hermes_models": (
-        "edit the operator config directly (a file outside the project, "
-        "e.g. ~/.config/amussis/config.json): set the phase -> "
-        "provider:model map there -- `amussis config set` cannot express a dict"
-    ),
-    "transition_messages": (
-        "`amussis directives set <phase> \"<message>\"` records the directive "
-        "in operator scope"
-    ),
 }
 
 class OperatorConfigInTreeError(PermissionError):
@@ -178,6 +154,9 @@ __all__ = [
     "OPERATOR_CONFIG_ENV",
     "OPERATOR_SCOPE_KEYS",
     "OperatorConfigInTreeError",
+    "REMOVED_AGENT_STEERING_KEYS",
+    "clear_removed_agent_steering_note_cache_for_tests",
+    "drop_removed_agent_steering_keys",
     "load_operator_config",
     "mutate_operator_config",
     "operator_config_in_project",
@@ -187,6 +166,46 @@ __all__ = [
     "require_out_of_tree_operator_config",
     "save_operator_config",
 ]
+
+REMOVED_AGENT_STEERING_KEYS: tuple[str, ...] = (
+    "hermes_enabled",
+    "hermes_models",
+    "transition_messages",
+)
+
+_REMOVED_AGENT_STEERING_NOTED: set[tuple[str, tuple[str, ...]]] = set()
+
+
+def drop_removed_agent_steering_keys(
+    payload: dict[str, Any], *, source: str
+) -> list[str]:
+    """Pop the removed agent-steering keys from *payload*, noting once.
+
+    The keys are gone from the schema, so they decide nothing; popping them
+    keeps a stale file from leaking them into consumers or back onto disk on
+    the next save. The stderr note fires once per ``(source, key set)`` --
+    loads run many times per command.
+    """
+    dropped = sorted(key for key in REMOVED_AGENT_STEERING_KEYS if key in payload)
+    if not dropped:
+        return []
+    for key in dropped:
+        del payload[key]
+    noted = (source, tuple(dropped))
+    if noted not in _REMOVED_AGENT_STEERING_NOTED:
+        _REMOVED_AGENT_STEERING_NOTED.add(noted)
+        print(
+            "note: removed agent-steering key(s) "
+            f"{', '.join(dropped)} ignored (removed in this version)",
+            file=sys.stderr,
+        )
+    return dropped
+
+
+def clear_removed_agent_steering_note_cache_for_tests() -> None:
+    """Reset the removed-key note de-duplication state."""
+    _REMOVED_AGENT_STEERING_NOTED.clear()
+
 
 _CONTAINMENT_WARNED: set[str] = set()
 
@@ -379,6 +398,7 @@ def _read_operator_document(p: Path) -> dict[str, Any]:
             "Operator config at %s is not a JSON object; ignoring it.", p
         )
         return {}
+    drop_removed_agent_steering_keys(payload, source=str(p.resolve()))
     return payload
 
 def load_operator_config(path: Path | None = None) -> dict[str, Any]:

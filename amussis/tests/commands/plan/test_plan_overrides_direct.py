@@ -722,12 +722,6 @@ def test_resolve_workflow_patterns_refusal_leaves_drained_plan_untouched(
         "maybe_append_entered_planning",
         lambda *_a, **_k: calls.append("planning"),
     )
-    monkeypatch.setattr(
-        resolve_workflow_mod,
-        "emit_transition_message",
-        lambda *_a, **_k: calls.append("transition"),
-    )
-
     args = argparse.Namespace(
         force_resolve=False, state=None, lang=None, path=".", exclude=None
     )
@@ -2088,11 +2082,6 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(fresh_state, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
     monkeypatch.setattr(override_skip_mod, "print_user_message", lambda _msg: None)
 
     override_skip_mod.cmd_plan_skip(
@@ -2110,7 +2099,6 @@ def test_cmd_plan_skip_reconciles_with_fresh_state_after_invalidation(
 
     assert ("target", fresh_state) in seen
     assert ("reconcile", fresh_state, 91.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
@@ -2165,17 +2153,11 @@ def test_cmd_plan_unskip_reconciles_with_reopened_state(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(fresh_state, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_skip_mod.cmd_plan_unskip(argparse.Namespace(patterns=["i1"], force=False))
 
     assert ("target", fresh_state) in seen
     assert ("reconcile", fresh_state, 92.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
@@ -2228,17 +2210,11 @@ def test_cmd_plan_backlog_reconciles_after_invalidation(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(state_data, plan),
     )
-    monkeypatch.setattr(
-        override_skip_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_skip_mod.cmd_plan_backlog(argparse.Namespace(patterns=["i1"]))
 
     assert ("target", state_data) in seen
     assert ("reconcile", state_data, 93.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
@@ -2286,17 +2262,11 @@ def test_cmd_plan_reopen_reconciles_after_invalidation(monkeypatch) -> None:
         "plan_state_transaction",
         lambda fn, **_kwargs: fn(state_data, plan),
     )
-    monkeypatch.setattr(
-        override_misc_mod,
-        "emit_transition_message",
-        lambda phase: seen.append(("emit", phase)),
-    )
 
     override_misc_mod.cmd_plan_reopen(argparse.Namespace(patterns=["i1"]))
 
     assert ("target", state_data) in seen
     assert ("reconcile", state_data, 94.0) in seen
-    assert ("emit", "execute") in seen
 
 
 def test_cmd_plan_reopen_keeps_protected_review_hold_out_of_queue(monkeypatch) -> None:

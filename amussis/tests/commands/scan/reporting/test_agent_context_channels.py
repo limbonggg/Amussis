@@ -1,21 +1,18 @@
 """Terminal-channel sanitisation for repo-controlled strings + score-guide pin.
 
 Contract: every repo-controlled string (``dimension_scores`` keys in
-state.json, ``active_cluster`` in plan.json, ``transition_messages`` in
-.amussis/config.json, persisted issue fields) is sanitised with
-``safe_display`` before it reaches a text channel — the scan LLM block above
-all, where a forged newline becomes an *instruction*. And every advisory
-goes to stderr so stdout stays a clean machine channel under ``--output``.
+state.json, ``active_cluster`` in plan.json, persisted issue fields) is
+sanitised with ``safe_display`` before it reaches a text channel — the scan
+LLM block above all, where a forged newline becomes an *instruction*. And
+every advisory goes to stderr so stdout stays a clean machine channel under
+``--output``.
 """
 
 from __future__ import annotations
 
-import argparse
 from types import SimpleNamespace
 
 import amussis.engine._scoring.results.core as scoring_mod
-from amussis.app.commands import directives as directives_mod
-from amussis.app.commands.helpers.command_runtime import CommandRuntime
 from amussis.app.commands.review.preflight import review_rerun_preflight
 from amussis.app.commands.scan.reporting import agent_context
 from amussis.app.output import presentation as presentation_mod
@@ -164,39 +161,6 @@ def test_print_llm_summary_prints_no_pointer_inside_agent_harness(monkeypatch, c
     captured = capsys.readouterr()
     assert "INSTRUCTIONS FOR LLM" in captured.out
     assert "set AMUSSIS_AGENT=1 and rescan" not in captured.err
-
-
-def _directive_args(action: str, config: dict, **kwargs) -> argparse.Namespace:
-    return argparse.Namespace(
-        directives_action=action,
-        runtime=CommandRuntime(config=config, state={}, state_path=None),
-        **kwargs,
-    )
-
-
-def test_directives_show_sanitizes_config_directive_and_stale_key(capsys):
-    config = {
-        "transition_messages": {
-            "execute": _HOSTILE,
-            f"rogue\x1bphase\n2": "text",
-        }
-    }
-    directives_mod.cmd_directives(_directive_args("show", config))
-    out = capsys.readouterr().out
-    _assert_neutralised(out)
-    assert "Directive:" in out
-    assert "never fire" in out
-
-
-def test_directives_set_sanitizes_message_echo(monkeypatch, capsys):
-    monkeypatch.setattr(directives_mod, "mutate_operator_config", lambda mutator: mutator({}))
-    config: dict = {}
-    directives_mod.cmd_directives(
-        _directive_args("set", config, phase="execute", message=_HOSTILE)
-    )
-    out = capsys.readouterr().out
-    _assert_neutralised(out)
-    assert config["transition_messages"]["execute"] == _HOSTILE
 
 
 def test_render_issues_sanitizes_zone_tier_confidence_detector(capsys):

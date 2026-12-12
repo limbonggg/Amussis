@@ -51,13 +51,6 @@ _BLIND_CONFIG_SCORE_HINT_KEYS = {
     "objective_score",
     "overall_score",
     "verified_strict_score",
-    # Operator-scope agent-steering keys (NW-3): the blind config projection
-    # must not carry them either. Defence in depth — ``redacted_review_config``
-    # already drops every operator key, but a packet built elsewhere could
-    # still embed one.
-    "hermes_enabled",
-    "hermes_models",
-    "transition_messages",
 }
 
 _BLIND_PACKET_REFERENCE = "this blind packet"
