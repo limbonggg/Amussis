@@ -92,6 +92,68 @@ def _count_findings_for_dimensions(
     return judgment, mechanical
 
 
+def protected_files_by_dimension(
+    state: StateModel | None,
+) -> dict[str, set[str]]:
+    """Map each subjective dimension to the files it already flags open.
+
+    The inverse of ``dimension_to_detectors`` (detector -> subjective
+    dimensions, from ``DetectorMeta.subjective_dimensions``), keyed in the
+    batch dimension keyspace (``type_safety``, ``contract_coherence``…)
+    so ``attach_evidence_manifest`` can match it against
+    ``batch["dimensions"][0]``. The mechanical-scoring keyspace
+    (``get_dimension_for_detector(...).name`` — ``Code quality``,
+    ``Security``…) never intersects the batch keys, so it cannot drive
+    protection; dimensions with no detector mapping honestly get no set.
+
+    Only canonical-open, non-suppressed items protect — the queue's own
+    filter (``canonical_issue_status(...) == Status.OPEN and not
+    suppressed``): a reopened item persists as ``open``, and a suppressed
+    row is silenced even while open, so neither a legacy ``reopened``
+    token nor a suppressed row earns its file protection. Files pass the
+    same normalization and spelling the collector pool uses
+    (``_normalize_file_path`` over the posix spelling), so a protected
+    file matches its pool entry exactly when the collector emitted it.
+    """
+    if state is None:
+        return {}
+    from amussis.base.registry import dimension_to_detectors
+
+    detector_dimensions: dict[str, set[str]] = {}
+    for dimension, detectors in dimension_to_detectors().items():
+        for detector in detectors:
+            detector_dimensions.setdefault(detector, set()).add(dimension)
+    if not detector_dimensions:
+        return {}
+
+    issues: object = state.get("work_items")
+    if not isinstance(issues, dict):
+        return {}
+
+    from amussis.base.enums import Status, canonical_issue_status
+
+    protected: dict[str, set[str]] = {}
+    for issue in issues.values():
+        if not isinstance(issue, dict):
+            continue
+        if canonical_issue_status(issue.get("status")) != Status.OPEN:
+            continue
+        if issue.get("suppressed"):
+            continue
+        dimensions = detector_dimensions.get(str(issue.get("detector", "")).strip())
+        if not dimensions:
+            continue
+        raw_file = issue.get("file", "")
+        if not isinstance(raw_file, str):
+            continue
+        normalized = _normalize_file_path(raw_file.replace("\\", "/"))
+        if normalized is None:
+            continue
+        for dimension in dimensions:
+            protected.setdefault(dimension, set()).add(normalized)
+    return protected
+
+
 def build_investigation_batches(
     holistic_ctx,
     lang: object,
@@ -174,6 +236,7 @@ def attach_evidence_manifest(
     holistic_ctx: HolisticContext | dict,
     *,
     cap: int = EVIDENCE_FILES_CAP,
+    protected_by_dimension: dict[str, set[str]] | None = None,
 ) -> None:
     """Attach per-dimension file evidence to investigation batches.
 
@@ -193,6 +256,15 @@ def attach_evidence_manifest(
     collector-pool-minus-emitted either way: quota drops are disclosed
     exactly like cap drops, so a reviewer never sees a silently shortened
     list.
+
+    ``protected_by_dimension`` (see ``protected_files_by_dimension``)
+    guarantees a dimension sees the files it already flags: protected
+    files that are in the collector pool are promoted ahead of the quota
+    cut, stable in rank order among themselves. Protected files outside
+    the pool never enter it — the pool boundary is untouched and absence
+    stays honest. When the protected set exceeds the quota, rank order
+    decides among the protected and the overflow stays disclosed through
+    ``evidence_files_truncated``.
 
     A dimension absent from the mapping (for example a synthesized custom
     dimension) gets no evidence keys at all: absence is the honest signal, and
@@ -227,6 +299,15 @@ def attach_evidence_manifest(
         # counts every file the collector emitted but this dimension did
         # not receive (cap drops and quota drops alike).
         ranked = rank_evidence_for_dimension(dimension, files, ctx)
+        if protected_by_dimension:
+            protected = protected_by_dimension.get(dimension)
+            if protected:
+                # Stable partition in rank order: protected pool members
+                # first, then the rest. Files outside the pool are
+                # ignored — protection reorders, never invents.
+                ranked = [f for f in ranked if f in protected] + [
+                    f for f in ranked if f not in protected
+                ]
         quota = _dimension_quota(len(ranked), cap)
         emitted = ranked[:quota] if len(ranked) > quota else ranked
         batch["evidence_files"] = emitted

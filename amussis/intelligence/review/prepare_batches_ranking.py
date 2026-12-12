@@ -94,8 +94,35 @@ def _score_type_safety(path: str, ctx: HolisticContext) -> float:
 
 def _score_contract_coherence(path: str, ctx: HolisticContext) -> float:
     """Rubric: return/signature/docstring divergence, getter-name mutation,
-    module-level API inconsistency, broken error contracts."""
-    return _score_type_safety(path, ctx) + _score_abstraction_fitness(path, ctx) * 0.5
+    module-level API inconsistency, broken error contracts.
+
+    Own-signal first, borrowed terms as tiebreaks only. The previous form
+    (``type_safety + 0.5 * abstraction_fitness``) made this dimension a
+    blend of two siblings, so on a large pool it received the identical
+    evidence to abstraction_fitness (measured Jaccard 1.000). Contract
+    signals in the context today: error-contract heats in ``errors``
+    (exception hotspots, kept above error_consistency's density terms so
+    a broken-contract file never ranks below a wrapper), API
+    definition-file ownership in ``api_surface`` (the module-level
+    surface whose exports can diverge), and TypedDict promise
+    violations in ``abstractions`` at *below* type_safety's weight (the
+    return lies about its declared shape — a contract defect too, but
+    cloning type_safety's primary signal at full weight reproduced the
+    collapse against that sibling). The borrowed abstraction term
+    survives only as a small tiebreak. Hotspot entries carry ``total``
+    (per-smell counts fold into it in the error cluster builder), with
+    ``count`` accepted for synthetic contexts.
+    """
+    score = 0.0
+    for entry in _items(ctx.errors, "exception_hotspots"):
+        if entry.get("file") == path:
+            score += 16.0 + _num(entry.get("total", entry.get("count")))
+    for entry in _items(ctx.abstractions, "typed_dict_violations"):
+        if entry.get("file") == path:
+            score += 6.0 + _num(entry.get("count")) * 0.5
+    if path in _paths(ctx.api_surface, "definition_files"):
+        score += 4.0
+    return score + _score_abstraction_fitness(path, ctx) * 0.1
 
 
 def _score_logic_clarity(path: str, ctx: HolisticContext) -> float:
@@ -176,7 +203,9 @@ def _score_error_consistency(path: str, ctx: HolisticContext) -> float:
     score = 0.0
     for entry in _items(ctx.errors, "exception_hotspots"):
         if entry.get("file") == path:
-            score += 12.0 + _num(entry.get("count"))
+            # Hotspot entries carry 'total' (see _build_error_hotspots);
+            # 'count' is accepted for synthetic contexts.
+            score += 12.0 + _num(entry.get("total", entry.get("count")))
     strategies = ctx.errors.get("strategy_by_directory", {})
     if isinstance(strategies, Mapping):
         parent = path.rsplit("/", 1)[0] if "/" in path else "."
