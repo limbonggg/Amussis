@@ -357,6 +357,21 @@ subjective quality, then works through a persistent, prioritized fix queue.
   longer reopen already-resolved ids or respawn a full mini-triage per
   small batch.
 
+- CLI contract hardening (exit codes, streams, machine output): a closed
+  stdout pipe or full disk now exits `1` with one stderr line instead of a
+  traceback; a dead stderr never masks the taxonomy exit code (2/3 stayed
+  2/3 instead of collapsing to 1); `LockTimeoutError` keeps exit `3` at
+  every transaction/config write boundary instead of being rewrapped to
+  `1`; the machine `error.code` now derives from the final exit code
+  (`usage` no longer answers `failure`); `status --json` emits its error
+  document for flag/language refusals too; `review --prepare` with no
+  files at the path exits `2`; bare `amussis` exits `2` with help on
+  stderr (`--help` unchanged); colour gates on the stream each line is
+  written to. New machine surfaces: `plan resolve --json` (resolved ids,
+  gate, next command), `status --json` `strict_target` block, and
+  `dev workflow --format json` refusal documents; `--format json` on
+  non-coverage `review` modes is refused (exit `2`) instead of silently
+  ignored. See `reference/cli.md`.
 - Documentation contract (skill v33): the SKILL Phase-2 triage examples now
   pass the gates they document — every stage points at
   `plan triage --stage-prompt <stage>` with its required block (observe

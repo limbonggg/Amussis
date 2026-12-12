@@ -25,7 +25,7 @@ from amussis.base.config.trust import (
     untrust_plugin_path,
 )
 from amussis.base.discovery.paths import get_project_root
-from amussis.base.exception_sets import EXIT_USAGE, CommandError
+from amussis.base.exception_sets import EXIT_USAGE, CommandError, LockTimeoutError
 from amussis.base.output.terminal import colorize
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,8 @@ def _plugins_trust(args: argparse.Namespace) -> None:
             pinned = trust_plugin_path(raw)
     except ValueError as exc:
         raise CommandError(str(exc), exit_code=EXIT_USAGE) from exc
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 
@@ -137,6 +139,8 @@ def _plugins_untrust(args: argparse.Namespace) -> None:
     try:
         with translate_operator_config_error():
             removed = untrust_plugin_path(raw)
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
     target = Path(raw).expanduser().resolve()

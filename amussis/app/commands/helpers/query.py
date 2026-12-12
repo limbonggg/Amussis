@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 from dataclasses import dataclass
@@ -26,13 +27,19 @@ class QueryWriter:
         result = self.write(data)
         if not result.ok:
             detail = result.message or "unknown write failure"
-            print(
-                colorize(
-                    f"  Warning: {context} succeeded but query artifact was not written ({detail}).",
-                    "yellow",
-                ),
-                file=sys.stderr,
-            )
+            # Best-effort must stay best-effort: a dead stderr here would
+            # raise ENOSPC through a path whose contract is "failure does
+            # not move the exit code" (final-gate C12 hole, same class as
+            # the core query writer's confirmation line).
+            with contextlib.suppress(BrokenPipeError, OSError):
+                print(
+                    colorize(
+                        f"  Warning: {context} succeeded but query artifact was not written ({detail}).",
+                        "yellow",
+                        stream=sys.stderr,
+                    ),
+                    file=sys.stderr,
+                )
         return result
 
 

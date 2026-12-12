@@ -144,8 +144,14 @@ def test_post_dispatch_failure_answers_with_exactly_one_error_document(
     assert result.stdout.count('"error"') == 1
 
 
-def test_non_coverage_review_refusal_keeps_stdout_empty(tmp_path: Path) -> None:
-    """Only the coverage mode publishes an error document on stdout."""
+def test_non_coverage_review_refusal_emits_error_document(tmp_path: Path) -> None:
+    """A JSON caller refused for a non-coverage mode still gets one document.
+
+    The old pin asserted empty stdout — the C3/C9 empty-stdout class:
+    ``--format json`` outside ``--coverage`` now refuses with the standard
+    error document (agentux F6.2) exactly once, so the machine caller
+    branches on ``error.exit_code`` instead of guessing at a crash.
+    """
     root = _fixture_project(tmp_path)
 
     result = _run_cli(
@@ -159,8 +165,14 @@ def test_non_coverage_review_refusal_keeps_stdout_empty(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 2, result.stdout + result.stderr
-    assert result.stdout == ""
-    assert "file not found" in result.stderr
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "usage"
+    assert error["exit_code"] == 2
+    assert result.stdout.count('"error"') == 1
+    # ``--format json`` outside ``--coverage`` is refused up front
+    # (convoy-cli C9): the refusal names the only JSON mode instead of
+    # reaching the import door's missing-file error.
+    assert "--coverage" in result.stderr
 
 
 def _reject_nonstandard_constant(value: str) -> object:

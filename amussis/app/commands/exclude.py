@@ -26,6 +26,7 @@ from amussis.app.commands.helpers.state_persistence import (
     save_config_or_exit,
 )
 from amussis.base import config as config_mod
+from amussis.base.exception_sets import LockTimeoutError
 from amussis.base.config.operator import (
     OPERATOR_CONFIG_ENV,
     operator_config_in_project,
@@ -109,6 +110,8 @@ def cmd_exclude(args: argparse.Namespace) -> None:
     try:
         with translate_operator_config_error():
             config_mod.mutate_operator_config(_add_pattern)
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
     except OSError as exc:
         raise CommandError(f"could not save operator config: {exc}") from exc
 

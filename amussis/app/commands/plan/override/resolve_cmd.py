@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import logging
+import sys
 
+from amussis.app.commands.helpers.query import load_query_result
+from amussis.base.log_fallbacks import log_best_effort_failure
+from amussis.base.output.emit import emit_document
 from amussis.engine.plan_state import PlanModel
 from amussis.app.commands.helpers.attestation import (
     show_attestation_requirement,
@@ -14,10 +21,10 @@ from amussis.app.commands.helpers.attestation import (
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.resolve.cmd import cmd_resolve
 from amussis.base.exception_sets import (
-    CommandError,
-    EXIT_USAGE,
     PLAN_LOAD_EXCEPTIONS,
+    CommandError,
     PlanGateBlockedError,
+    UsageError,
 )
 from amussis.engine.plan_state import STRATEGY_PREFIX
 from amussis.engine.work_queue import ATTEST_EXAMPLE
@@ -32,18 +39,101 @@ from .resolve_helpers import (
 
 from .resolve_workflow import resolve_workflow_patterns
 
+logger = logging.getLogger(__name__)
+
+
+def _replay_prose_best_effort(text: str) -> None:
+    """Replay captured prose to stderr; a dead stderr must not fail success.
+
+    Exit 0 plus the stdout document is the contract; the prose replay is a
+    courtesy for terminal readers and must never abort before the document
+    lands (final-gate C12 hole on the new surface).
+    """
+    if not text:
+        return
+    try:
+        sys.stderr.write(text)
+    except Exception as exc:  # noqa: BLE001 - diagnostics are best-effort
+        with contextlib.suppress(Exception):
+            log_best_effort_failure(logger, "replay resolve prose to stderr", exc)
+
+
+def _resolve_error_payload(exc: CommandError) -> dict[str, object]:
+    """The machine-readable refusal for a ``plan resolve --json`` request."""
+    return {
+        "error": {
+            "code": exc.code,
+            "exit_code": exc.exit_code,
+            "message": exc.message,
+            "details": dict(exc.details or {}),
+        }
+    }
+
 
 def cmd_plan_resolve(args: argparse.Namespace) -> None:
-    """Mark issues as fixed and delegate to resolve command UX."""
+    """Mark issues as fixed and delegate to resolve command UX.
+
+    ``--json`` swaps stdout for one result document (``resolved``,
+    ``gate``, ``next``) so a polling loop never scrapes colored prose
+    whose ``Resolved:`` line is unreliable (agentux F6.1): the prose flow
+    runs with stdout captured, and the document is built from the query
+    entry the resolve flow already persisted. A refusal in JSON mode
+    emits the standard error document before re-raising.
+    """
+    if getattr(args, "json", False):
+        _cmd_plan_resolve_json(args)
+        return
+    _cmd_plan_resolve_inner(args)
+
+
+def _cmd_plan_resolve_json(args: argparse.Namespace) -> None:
+    """The JSON-document form of :func:`cmd_plan_resolve`.
+
+    The document is built from the inner flow's *actual outcome* (the ids
+    it resolved and the next command it computed), never from a persisted
+    query entry: the workflow-handled path writes no query entry, and a
+    best-effort query write may silently fail after a successful mutation
+    -- either way, re-reading it would emit a stale or empty document for
+    work that did happen.
+    """
+    buffer = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buffer):
+            outcome = _cmd_plan_resolve_inner(args)
+    except CommandError as exc:
+        emit_document(_resolve_error_payload(exc))
+        raise
+    resolved = outcome["resolved"]
+    resolved_list = list(resolved) if isinstance(resolved, list) else []
+    emit_document(
+        {
+            "resolved": resolved_list,
+            "count": len(resolved_list),
+            "gate": None,
+            "next": str(outcome["next"]),
+        }
+    )
+    _replay_prose_best_effort(buffer.getvalue())
+
+
+def _cmd_plan_resolve_inner(args: argparse.Namespace) -> dict[str, object]:
+    """Run the prose resolve flow; return its actual outcome.
+
+    ``resolved`` holds the ids this invocation changed (synthetic ids on
+    the workflow-handled path, real ids on the fall-through path);
+    ``next`` is the successor hint the flow computed, read from the query
+    entry ``cmd_resolve`` just wrote *for this invocation* (the entry
+    carries the flow's own next-command derivation). The workflow path
+    writes no entry, so ``next`` defaults to ``amussis next`` there.
+    """
     patterns: list[str] = getattr(args, "patterns", [])
     attestation: str | None = getattr(args, "attest", None)
     note: str | None = getattr(args, "note", None)
 
     if getattr(args, "confirm", False):
         if not note:
-            raise CommandError(
-                "  --confirm requires --note to describe what you did.",
-                exit_code=EXIT_USAGE,
+            raise UsageError(
+                "  --confirm requires --note to describe what you did."
             )
         attestation = f"I have actually {note} and I am not gaming the score."
         args.attest = attestation
@@ -56,16 +146,10 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
     if real_patterns or not synthetic_ids:
         if not validate_note_length(note):
             show_note_length_requirement(note)
-            raise CommandError(
-                "Note does not meet the minimum length.",
-                exit_code=EXIT_USAGE,
-            )
+            raise UsageError("Note does not meet the minimum length.")
         if not validate_attestation(attestation):
             show_attestation_requirement("Plan resolve", attestation, ATTEST_EXAMPLE)
-            raise CommandError(
-                "Attestation is missing required keyword(s).",
-                exit_code=EXIT_USAGE,
-            )
+            raise UsageError("Attestation is missing required keyword(s).")
 
     save_once = None
     if synthetic_ids:
@@ -84,7 +168,7 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
                 "Workflow resolution was blocked; nothing was resolved."
             )
         if workflow_outcome.status == "handled":
-            return
+            return {"resolved": list(synthetic_ids), "next": "amussis next"}
         patterns = workflow_outcome.remaining_patterns
         save_once = workflow_outcome.save_transaction
         args.patterns = patterns
@@ -117,6 +201,12 @@ def cmd_plan_resolve(args: argparse.Namespace) -> None:
     if save_once is not None:
         resolve_args.plan_save_transaction = save_once
     cmd_resolve(resolve_args)
+    payload = load_query_result().payload or {}
+    resolved = payload.get("resolved")
+    return {
+        "resolved": list(resolved) if isinstance(resolved, list) else [],
+        "next": str(payload.get("next_command") or "amussis next"),
+    }
 
 
 __all__ = ["cmd_plan_resolve"]

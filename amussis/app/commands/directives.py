@@ -11,7 +11,7 @@ from amussis.base.config import (
     mutate_operator_config,
     operator_config_path,
 )
-from amussis.base.exception_sets import CommandError, EXIT_USAGE
+from amussis.base.exception_sets import EXIT_USAGE, CommandError, LockTimeoutError
 from amussis.base.output.terminal import colorize, format_name_list, safe_display
 
 _REVIEW_EXAMPLE_DIRECTIVE = (
@@ -200,6 +200,8 @@ def _directives_set(args: argparse.Namespace) -> None:
     try:
         with translate_operator_config_error():
             mutate_operator_config(_apply)
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
     except OSError as e:
         raise CommandError(f"could not save operator config: {e}") from e
 
@@ -241,6 +243,8 @@ def _directives_unset(args: argparse.Namespace) -> None:
     try:
         with translate_operator_config_error():
             mutate_operator_config(_apply)
+    except LockTimeoutError:
+        raise  # taxonomy: lock contention keeps exit 3 (convoy-cli C2)
     except OSError as e:
         raise CommandError(f"could not save operator config: {e}") from e
 
