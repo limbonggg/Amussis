@@ -11,6 +11,44 @@ from amussis.base.project_root import get_project_root
 from amussis.base.runtime_state import RuntimeContext
 
 
+def stat_sig(path: str) -> tuple[bool, int, int]:
+    """``(exists, ino, mtime_ns)`` for ``path``; zeros when it cannot be stat'ed."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return (False, 0, 0)
+    return (True, st.st_ino, st.st_mtime_ns)
+
+
+def ancestor_git_sigs(root: str) -> tuple[tuple[bool, int, int], ...]:
+    """Stat sigs of ``.git`` at every ancestor of ``root`` (excluding ``root``).
+
+    A ``None`` repository answer has no toplevel component, so only an
+    ancestor walk notices ``git init`` at a parent turning the scan root
+    into a repository subdirectory -- the reverse of a same-root init.
+    """
+    sigs = []
+    current = Path(root).parent
+    while True:
+        sigs.append(stat_sig(str(current / ".git")))
+        if current.parent == current:
+            break
+        current = current.parent
+    return tuple(sigs)
+
+
+def repository_fingerprint(
+    root: str, toplevel: Path | None
+) -> tuple[tuple[bool, int, int], ...]:
+    """Root/.git + ancestor .git sigs (+ toplevel sigs). Any repurpose flips a part."""
+    parts = [stat_sig(root), stat_sig(os.path.join(root, ".git"))]
+    parts.extend(ancestor_git_sigs(root))
+    if toplevel is not None:
+        top = str(toplevel)
+        parts += [stat_sig(top), stat_sig(os.path.join(top, ".git"))]
+    return tuple(parts)
+
+
 def get_default_path(
     *,
     project_root: Path | str | None = None,

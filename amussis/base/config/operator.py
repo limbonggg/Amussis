@@ -262,35 +262,17 @@ def _repository_root() -> Path | None:
     ``.git`` removal) re-probes instead of serving a stale answer.
     """
     try:
-        from amussis.base.discovery.paths import get_project_root
+        from amussis.base.discovery.paths import get_project_root, repository_fingerprint
 
         key = str(Path(get_project_root()).resolve())
     except (OSError, ValueError, ImportError):  # pragma: no cover - defensive
         return None
     cached = _REPO_ROOT_CACHE.get(key)
-    if cached is not None and cached[1] == _repository_fingerprint(key, cached[0]):
+    if cached is not None and cached[1] == repository_fingerprint(key, cached[0]):
         return cached[0]
     found = _find_repository_root(key)
-    _REPO_ROOT_CACHE[key] = (found, _repository_fingerprint(key, found))
+    _REPO_ROOT_CACHE[key] = (found, repository_fingerprint(key, found))
     return found
-
-
-def _stat_sig(path: str) -> tuple:
-    """``(exists, ino, mtime_ns)`` for ``path``; zeros when it cannot be stat'ed."""
-    try:
-      st = os.stat(path)
-    except OSError:
-      return (False, 0, 0)
-    return (True, st.st_ino, st.st_mtime_ns)
-
-
-def _repository_fingerprint(root: str, toplevel: Path | None) -> tuple:
-    """Root + ``.git`` stats (plus toplevel stats when cached). Repurpose flips a part."""
-    parts = [_stat_sig(root), _stat_sig(os.path.join(root, ".git"))]
-    if toplevel is not None:
-      top = str(toplevel)
-      parts += [_stat_sig(top), _stat_sig(os.path.join(top, ".git"))]
-    return tuple(parts)
 
 
 def _find_repository_root(root: str) -> Path | None:

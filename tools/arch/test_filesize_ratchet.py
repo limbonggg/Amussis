@@ -64,7 +64,7 @@ MAX_BASELINE_LINES: dict[str, int] = {
     "amussis/app/commands/status/render.py": 550,
     "amussis/app/output/presentation.py": 603,
     "amussis/app/output/scorecard_parts/draw.py": 528,
-    "amussis/base/config/operator.py": 668,
+    "amussis/base/config/operator.py": 650,
     "amussis/base/config/zone_scope.py": 612,
     "amussis/base/discovery/source.py": 751,
     "amussis/base/registry/catalog_entries.py": 507,

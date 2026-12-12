@@ -28,12 +28,12 @@ def _probe_treesitter_extras() -> tuple[bool, str | None] | None:
     state = phase_registry.treesitter_extras_state()
     global _PROBE_ATTEMPTS
     if state is None and _PROBE_ATTEMPTS == 0:
-      _PROBE_ATTEMPTS += 1
-      try:
-          import amussis.languages._framework.treesitter as _ts  # noqa: F401
-      except Exception:  # pragma: no cover - degraded host; stays unknown
-          pass
-      state = phase_registry.treesitter_extras_state()
+        _PROBE_ATTEMPTS += 1
+        try:
+            import amussis.languages._framework.treesitter as _ts  # noqa: F401
+        except Exception:  # pragma: no cover - degraded host; stays unknown
+            pass
+        state = phase_registry.treesitter_extras_state()
     return state
 
 

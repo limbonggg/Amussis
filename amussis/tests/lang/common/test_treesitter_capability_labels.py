@@ -14,6 +14,11 @@ the extras installed -- the false alarm these tests lock out.
 from __future__ import annotations
 
 import copy
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -148,6 +153,41 @@ def test_unknown_state_synthesizes_no_reduced_coverage(monkeypatch):
 
     assert capabilities._treesitter_unknown() is True
     assert capabilities.treesitter_extras_coverage_records(_bare_host_cfg("go")) == []
+
+
+def test_fresh_interpreter_probes_before_reporting_absent():
+    """No treesitter import yet: the predicate probes, never defaults False.
+
+    The in-process pins monkeypatch the probe; this subprocess pin exercises
+    the real one-time package import (`_probe_treesitter_extras` fallback)
+    in a clean interpreter where nothing imported treesitter first.
+    """
+    probe = (
+        "import json\n"
+        "from amussis.languages._framework.generic_support import capabilities as c\n"
+        "print(json.dumps({'pack': c.has_tree_sitter_language_pack(),"
+        " 'unknown': c._treesitter_unknown()}))\n"
+    )
+    repo_root = str(Path(__file__).resolve().parents[4])
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                p for p in (repo_root, os.environ.get("PYTHONPATH")) if p
+            ),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    lines = [row for row in proc.stdout.splitlines() if row.strip().startswith("{")]
+    assert lines, proc.stdout[-2000:]
+    data = json.loads(lines[-1])
+    # On any host the probed answer is recorded: never (False + unknown).
+    assert not (data["pack"] is False and data["unknown"] is True), data
 
 
 def test_bare_host_full_depth_plugin_omits_unused_imports(monkeypatch):
