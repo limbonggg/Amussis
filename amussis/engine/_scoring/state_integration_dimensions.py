@@ -180,6 +180,18 @@ def _carried_forward_dimension(prev_data: dict) -> dict:
     for score_key in ("strict", "verified_strict_score"):
         if score_key in carried:
             carried[score_key] = _carried_score(carried[score_key])
+    # Backfill the channel this scan could not measure from the one below it
+    # on the lenient >= strict >= verified-strict ladder. A legacy payload
+    # without ``verified_strict_score`` must never re-enter the aggregate
+    # reading its lenient ``score`` as the verified value — that is the
+    # verified > strict inversion ``results.health._fallback_score`` also
+    # guards, and the persisted copy states the same fact so no reader has
+    # to re-derive it. A *corrupt* present value stays ``_carried_score``'s
+    # documented 0.0: unreadable is not absent.
+    if "strict" not in carried:
+        carried["strict"] = score
+    if "verified_strict_score" not in carried:
+        carried["verified_strict_score"] = carried["strict"]
     checks = coerce_number(carried.get("checks"))
     if checks is not None and checks >= 0:
         carried["checks"] = int(checks) if checks.is_integer() else checks

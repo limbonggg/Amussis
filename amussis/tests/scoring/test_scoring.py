@@ -483,6 +483,189 @@ class TestComputeHealthScore:
         assert compute_health_score(scores) == 100.0
 
 
+class TestVerifiedStrictInvariant:
+    """verified <= strict <= overall for every *readable* payload shape.
+
+    The three channels are nested by construction for a fresh measurement,
+    and the *missing-key* fallbacks preserve the nesting for legacy/sparse
+    persisted rows (missing verified reads strict, missing strict reads
+    lenient). A *present-but-corrupt* field instead keeps the documented
+    per-field absent default 0.0 (``_carried_score`` / ``coerce_percent``),
+    so a corrupt strict next to a readable verified, or a corrupt lenient
+    next to a readable strict, still inverts the aggregate — the recorded
+    values are never rewritten to manufacture an ordering. Those two
+    counterexample directions are pinned explicitly in
+    ``test_corrupt_present_fields_keep_per_field_zero``.
+    """
+
+    @staticmethod
+    def _dims(rows: list[tuple[float, float, float]]) -> dict:
+        return {
+            f"Dim {index}": {
+                "score": score,
+                "strict": strict,
+                "verified_strict_score": verified,
+                "checks": 400,
+                "tier": 1,
+                "detectors": {"structural": {"potential": 400}},
+            }
+            for index, (score, strict, verified) in enumerate(rows)
+        }
+
+    def test_missing_verified_key_reads_the_strict_value(self):
+        dims = {
+            "File health": {
+                "score": 100.0,
+                "strict": 40.0,
+                "checks": 400,
+                "detectors": {"structural": {"potential": 400}},
+            }
+        }
+        assert compute_health_score(dims, score_key="verified_strict_score") == 40.0
+        assert compute_health_score(dims, score_key="verified_strict_score") <= (
+            compute_health_score(dims, score_key="strict")
+        )
+
+    def test_missing_verified_and_strict_keys_read_the_lenient_value(self):
+        dims = {
+            "File health": {
+                "score": 63.0,
+                "checks": 400,
+                "detectors": {"structural": {"potential": 400}},
+            }
+        }
+        assert compute_health_score(dims, score_key="strict") == 63.0
+        assert compute_health_score(dims, score_key="verified_strict_score") == 63.0
+
+    def test_corrupt_verified_value_reads_zero_not_the_lenient_score(self):
+        for corrupt in ("n/a", None, True, float("nan"), float("inf"), 150, -5):
+            dims = {
+                "File health": {
+                    "score": 100.0,
+                    "strict": 90.0,
+                    "verified_strict_score": corrupt,
+                    "checks": 400,
+                    "detectors": {"structural": {"potential": 400}},
+                }
+            }
+            assert (
+                compute_health_score(dims, score_key="verified_strict_score") == 0.0
+            ), corrupt
+            assert compute_health_score(
+                dims, score_key="verified_strict_score"
+            ) <= compute_health_score(dims, score_key="strict")
+
+    def test_ordering_holds_across_payload_shapes(self):
+        shapes = [
+            self._dims([(100.0, 90.0, 80.0), (60.0, 50.0, 40.0)]),
+            {
+                "A": {"score": 100.0, "checks": 400, "detectors": {}},
+                "B": {
+                    "score": 80.0,
+                    "strict": 30.0,
+                    "checks": 400,
+                    "detectors": {},
+                },
+                "C": {
+                    "score": 90.0,
+                    "strict": 70.0,
+                    "verified_strict_score": 20.0,
+                    "checks": 400,
+                    "detectors": {},
+                },
+            },
+            self._dims([(100.0, 100.0, 100.0)]),
+            self._dims([(55.0, 55.0, 55.0), (0.0, 0.0, 0.0)]),
+            {
+                "A": {
+                    "score": 100.0,
+                    "strict": 80.0,
+                    "verified_strict_score": "n/a",
+                    "checks": 400,
+                    "detectors": {},
+                }
+            },
+            {
+                "A": {
+                    "score": 100.0,
+                    "strict": "n/a",
+                    "checks": 400,
+                    "detectors": {},
+                }
+            },
+        ]
+        for dims in shapes:
+            overall = compute_health_score(dims)
+            strict = compute_health_score(dims, score_key="strict")
+            verified = compute_health_score(
+                dims, score_key="verified_strict_score"
+            )
+            assert verified <= strict <= overall, dims
+
+    def test_corrupt_present_fields_keep_per_field_zero(self):
+        """A *present-but-corrupt* field reads 0.0 in its own channel only.
+
+        The missing-key ladder (verified→strict→lenient) preserves the
+        ordering for legacy/sparse rows, but a field that is present and
+        unreadable keeps the documented per-field absent default instead of
+        borrowing a neighbour channel's value. Both inversion directions
+        are therefore still reachable from hand-edited/legacy payloads and
+        are pinned here as the known exception, not hidden:
+
+        * strict corrupt + verified readable → strict 0.0 < verified.
+        * lenient corrupt + strict readable → overall 0.0 < strict.
+        """
+        base = {"checks": 400, "detectors": {"structural": {"potential": 400}}}
+
+        strict_corrupt = {
+            "Dim": {
+                "score": 100.0,
+                "strict": "n/a",
+                "verified_strict_score": 10.0,
+                **base,
+            }
+        }
+        assert compute_health_score(strict_corrupt) == 100.0
+        assert compute_health_score(strict_corrupt, score_key="strict") == 0.0
+        assert (
+            compute_health_score(
+                strict_corrupt, score_key="verified_strict_score"
+            )
+            == 10.0
+        )
+
+        lenient_corrupt = {
+            "Dim": {
+                "score": "n/a",
+                "strict": 90.0,
+                "verified_strict_score": 80.0,
+                **base,
+            }
+        }
+        assert compute_health_score(lenient_corrupt) == 0.0
+        assert compute_health_score(lenient_corrupt, score_key="strict") == 90.0
+        assert (
+            compute_health_score(
+                lenient_corrupt, score_key="verified_strict_score"
+            )
+            == 80.0
+        )
+
+    def test_fresh_bundle_channels_are_ordered(self):
+        issues = _issues_dict(
+            _issue("unused", status="open", confidence="high"),
+            _issue("unused", status="wontfix", confidence="high"),
+            _issue("unused", status="fixed", confidence="high"),
+            _issue("unused", status="false_positive", confidence="high"),
+        )
+        bundle = compute_score_bundle(issues, {"unused": 10})
+        assert (
+            bundle.verified_strict_score
+            <= bundle.strict_score
+            <= bundle.overall_score
+        )
+
+
 class TestComputeScoreBundle:
     def test_auto_resolved_and_false_positive_have_distinct_evidence_semantics(self):
         auto_resolved = compute_score_bundle(

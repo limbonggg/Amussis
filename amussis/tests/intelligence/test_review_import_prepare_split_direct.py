@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import amussis.intelligence.review.importing.contracts_validation as contracts_validation_mod
 import amussis.intelligence.review.importing.holistic_cache as holistic_cache_mod
 import amussis.intelligence.review.importing.holistic_issue_flow as issue_flow_mod
@@ -135,6 +137,53 @@ def test_holistic_cache_update_and_resolution_helpers(monkeypatch) -> None:
         utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
     )
     assert diff["auto_resolved"] == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"score": "n/a"},
+        {"score": None},
+        {"score": True},
+        {"score": 150},
+        {},
+    ],
+)
+def test_corrupt_assessment_does_not_cover_its_dimension(payload) -> None:
+    """A corrupt verdict must not resolve coverage issues.
+
+    ``_assessed_dimension_keys`` mirrors the scoring layer's placeholder
+    predicate: a payload whose ``score`` cannot be read as a 0-100 number
+    carries no verdict and gets zero weight in the score, so counting it as
+    covering its dimension would close the dimension's open coverage issues
+    for a review nobody scored. A readable ``0`` still covers.
+    """
+    state = {
+        "issues": {
+            "subjective_review::.::naming_quality": {
+                "id": "subjective_review::.::naming_quality",
+                "detector": "subjective_review",
+                "status": "open",
+                "file": ".",
+                "detail": {"reason": "unassessed", "dimension": "naming_quality"},
+            }
+        },
+        "subjective_assessments": {"naming_quality": payload},
+    }
+
+    assert holistic_cache_mod._assessed_dimension_keys(state) == set()
+
+    diff = {"auto_resolved": 0}
+    holistic_cache_mod.resolve_holistic_coverage_issues(
+        state,
+        diff,
+        utc_now_fn=lambda: "2026-03-09T00:00:00+00:00",
+    )
+    assert diff["auto_resolved"] == 0
+    assert state["issues"]["subjective_review::.::naming_quality"]["status"] == "open"
+
+    state["subjective_assessments"] = {"naming_quality": {"score": 0}}
+    assert holistic_cache_mod._assessed_dimension_keys(state) == {"naming_quality"}
 
 
 def test_issue_flow_build_collect_and_auto_resolve_paths(monkeypatch) -> None:
