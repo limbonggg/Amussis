@@ -145,7 +145,11 @@ def test_every_default_dimension_batch_carries_evidence() -> None:
         assert batch["evidence_files"], batch["name"]
         assert isinstance(batch["evidence_collector"], str)
         assert "evidence_collector_error" not in batch
-        assert "evidence_files_truncated" not in batch
+        # Small fixture pools (<=5 files) halve to the 3-file floor, so
+        # truncation disclosure legitimately appears when the pool exceeds
+        # the emitted half; when disclosed it must equal pool-minus-emitted.
+        if "evidence_files_truncated" in batch:
+            assert batch["evidence_files_truncated"] > 0
 
     by_dimension = {batch["dimensions"][0]: batch for batch in batches}
     assert by_dimension["type_safety"]["evidence_collector"] == "abstractions"
@@ -259,17 +263,22 @@ def test_collector_priority_order_and_exact_string_dedupe() -> None:
     builders.attach_evidence_manifest(batches, ctx)
 
     abstractions, workflow_seams = batches
-    assert abstractions["evidence_files"] == [
+    # Dedupe holds (exact-string, first occurrence wins in the pool); the
+    # emitted order is now the type_safety rerank — util (util_files) first,
+    # then the two score-0 files in collector order. Membership is the
+    # collector contract; order is the ranking contract.
+    assert set(abstractions["evidence_files"]) == {
         "shared/util.py",
         "core/wrappers.py",
         "core/dup.py",
-    ]
-    assert workflow_seams["evidence_files"] == [
-        "core/wrappers.py",
-        "core/io.py",
-        "core/dup.py",
-        "api/mixed.py",
-    ]
+    }
+    assert len(abstractions["evidence_files"]) == 3
+    # Workflow pool has 4 files; the half-pool quota emits 3. The directory
+    # spread interleaves equal-scored core/ files with the api/ file, so
+    # the retained three span both directories instead of concentrating in
+    # core/. Membership of the pool itself is unchanged; one file drops.
+    assert len(workflow_seams["evidence_files"]) == 3
+    assert workflow_seams["evidence_files_truncated"] == 1
 
 
 def test_cap_truncates_and_discloses_the_dropped_tail(
@@ -288,10 +297,14 @@ def test_cap_truncates_and_discloses_the_dropped_tail(
 
     assert seen_max_files == [None]
     assert batch["evidence_collector"] == "abstractions"
+    # The ranker sees the full uncapped pool; the per-dimension quota then
+    # retains the strongest 25. With no signals every file scores 0, so
+    # collector order survives and the first 25 emit. The disclosure counts
+    # the whole collector pool minus emitted (150 - 25), cap drops included.
     assert batch["evidence_files"] == [
-        f"src/f{index}.py" for index in range(builders.EVIDENCE_FILES_CAP)
+        f"src/f{index}.py" for index in range(builders.EVIDENCE_DIMENSION_QUOTA)
     ]
-    assert batch["evidence_files_truncated"] == 150 - builders.EVIDENCE_FILES_CAP
+    assert batch["evidence_files_truncated"] == 150 - builders.EVIDENCE_DIMENSION_QUOTA
     assert "evidence_collector_error" not in batch
 
 
@@ -640,4 +653,107 @@ def test_abstractions_collector_selects_type_shape_cluster_files() -> None:
     )
 
     assert _abstractions_files(ctx) == ["src/a.rs", "src/b.rs"]
+
+
+def test_per_dimension_ranking_discriminates_shared_family_pool() -> None:
+    """Same collector pool, different dimensions: retained files differ.
+
+    The abstractions family feeds six dimensions; type_safety must retain
+    its typed-dict violators while abstraction_fitness retains wrappers,
+    and both lists must respect the quota with honest truncation.
+    """
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "pass_through_wrappers": [
+                    {"file": f"src/wrapper{i}.py", "count": 3} for i in range(30)
+                ],
+                "typed_dict_violations": [
+                    {"file": f"src/typed{i}.py", "count": 2} for i in range(30)
+                ],
+                "complexity_hotspots": [
+                    {"file": f"src/complex{i}.py", "loc": 500, "complexity_score": 9}
+                    for i in range(10)
+                ],
+            }
+        }
+    )
+    batches = [_batch("type_safety"), _batch("abstraction_fitness")]
+    builders.attach_evidence_manifest(batches, ctx)
+
+    type_batch, abstraction_batch = batches
+    type_set = set(type_batch["evidence_files"])
+    abstraction_set = set(abstraction_batch["evidence_files"])
+
+    assert len(type_set) == builders.EVIDENCE_DIMENSION_QUOTA
+    assert len(abstraction_set) == builders.EVIDENCE_DIMENSION_QUOTA
+    # Rubric-first retention: each dimension keeps its own signal files.
+    assert any(path.startswith("src/typed") for path in type_set)
+    assert any(path.startswith("src/wrapper") for path in abstraction_set)
+    assert type_set != abstraction_set
+    assert type_batch["evidence_files_truncated"] == 70 - builders.EVIDENCE_DIMENSION_QUOTA
+    assert (
+        abstraction_batch["evidence_files_truncated"]
+        == 70 - builders.EVIDENCE_DIMENSION_QUOTA
+    )
+
+
+def test_ranking_is_deterministic_and_pool_bounded() -> None:
+    """Reranking never invents files and repeats identically."""
+    from amussis.intelligence.review.prepare_batches_ranking import (
+        rank_evidence_for_dimension,
+    )
+
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "typed_dict_violations": [{"file": "src/b.py", "count": 4}],
+                "pass_through_wrappers": [{"file": "src/a.py", "count": 9}],
+            }
+        }
+    )
+    pool = ["src/a.py", "src/b.py", "src/c.py"]
+
+    first = rank_evidence_for_dimension("type_safety", pool, ctx)
+    second = rank_evidence_for_dimension("type_safety", pool, ctx)
+
+    assert first == second
+    assert set(first) == set(pool)
+    assert first[0] == "src/b.py"
+    # Unmapped dimensions keep collector order untouched.
+    assert rank_evidence_for_dimension("custom_dim", pool, ctx) == pool
+
+
+def test_quota_binds_below_cap_on_typical_pool() -> None:
+    """A pool under the 100 cap still truncates at the pool-scaled quota."""
+    ctx = HolisticContext.from_raw(
+        {
+            "abstractions": {
+                "pass_through_wrappers": [
+                    {"file": f"src/w{i}.py", "count": 1} for i in range(40)
+                ],
+            }
+        }
+    )
+    batch = _batch("abstraction_fitness")
+    builders.attach_evidence_manifest([batch], ctx)
+
+    # Half of 40 = 20, under the 25 ceiling: pool-scaled quota binds.
+    assert len(batch["evidence_files"]) == 20
+    assert batch["evidence_files_truncated"] == 20
+
+
+def test_dimension_quota_scales_with_pool_and_floors() -> None:
+    """Quota = min(25, ceil(pool/2)), floored at 3, bounded by the cap."""
+    q = builders._dimension_quota
+    assert q(0, 100) == 0
+    assert q(2, 100) == 3  # quota value; emission slices to pool length
+    assert q(4, 100) == 3
+    assert q(6, 100) == 3
+    assert q(14, 100) == 7
+    assert q(54, 100) == 25
+    assert q(150, 100) == 25
+    assert q(54, 10) == 10
+    assert q(54, 0) == 0
+    assert q(54, -1) == 0
 

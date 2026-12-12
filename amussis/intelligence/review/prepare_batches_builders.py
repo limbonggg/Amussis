@@ -11,12 +11,40 @@ from .prepare_batches_core import (
     _ensure_holistic_context,
     _normalize_file_path,
 )
+from .prepare_batches_ranking import rank_evidence_for_dimension
 
 if TYPE_CHECKING:
     from amussis.intelligence.review._context.models import HolisticContext
     from amussis.state_io import StateModel
 
 EVIDENCE_FILES_CAP: int = 100
+# Per-dimension quota below the family cap, pool-scaled: emit at most
+# ``min(EVIDENCE_DIMENSION_QUOTA, ceil(pool / 2))`` files (see
+# ``_dimension_quota``). Fixed quotas were simulated on the frozen baseline
+# protocol (pytest fixture, 81 files, pools 54/37/27/24/17/14/12/6): a fixed
+# 28 leaves four same-family groups set-identical (small pools never bind)
+# and squeaks max cross-family Jaccard under the baseline by 0.003, while
+# halving every pool discriminates at every scale — no identical groups,
+# max cross-family Jaccard 0.375 vs baseline 0.455, median 0.107 vs 0.224
+# (shipped measurement, report `local/reports/d2-completion.md`).
+# Half-pool also answers the Django-scale shape: the ranker still sees the
+# full uncapped pool, and the 25 ceiling keeps large-pool emission bounded
+# well under the 100 cap.
+EVIDENCE_DIMENSION_QUOTA: int = 25
+
+
+def _dimension_quota(pool_size: int, cap: int) -> int:
+    """Files to emit for one dimension from a pool of *pool_size*.
+
+    Half the pool (rounded up), floored at 3 so tiny pools keep a readable
+    list, capped by both the dimension quota and the family cap. A
+    non-positive cap emits nothing.
+    """
+    if pool_size <= 0 or cap <= 0:
+        return 0
+    half = (pool_size + 1) // 2
+    quota = min(EVIDENCE_DIMENSION_QUOTA, max(3, half))
+    return min(quota, cap)
 _EVIDENCE_ERROR_MAX_CHARS = 200
 _EVIDENCE_KEYS = (
     "evidence_files",
@@ -159,6 +187,13 @@ def attach_evidence_manifest(
     drops the tail (collectors emit strongest signals first) and is always
     disclosed, mirroring ``concern_signals_dropped``.
 
+    The pool is then reranked per dimension (see
+    ``prepare_batches_ranking``) and truncated to the per-dimension quota
+    when the pool exceeds it. ``evidence_files_truncated`` measures
+    collector-pool-minus-emitted either way: quota drops are disclosed
+    exactly like cap drops, so a reviewer never sees a silently shortened
+    list.
+
     A dimension absent from the mapping (for example a synthesized custom
     dimension) gets no evidence keys at all: absence is the honest signal, and
     an empty list would falsely claim the collector ran and found nothing.
@@ -187,11 +222,17 @@ def attach_evidence_manifest(
             message = f"{type(exc).__name__}: {exc}"
             batch["evidence_collector_error"] = message[:_EVIDENCE_ERROR_MAX_CHARS]
             continue
-        if len(files) > cap:
-            batch["evidence_files"] = files[:cap]
-            batch["evidence_files_truncated"] = len(files) - cap
-        else:
-            batch["evidence_files"] = files
+        # Rank the full uncapped pool, then apply quota: the cap bounds
+        # emission, never the pool the ranker sees, and the disclosure
+        # counts every file the collector emitted but this dimension did
+        # not receive (cap drops and quota drops alike).
+        ranked = rank_evidence_for_dimension(dimension, files, ctx)
+        quota = _dimension_quota(len(ranked), cap)
+        emitted = ranked[:quota] if len(ranked) > quota else ranked
+        batch["evidence_files"] = emitted
+        dropped = len(files) - len(emitted)
+        if dropped > 0:
+            batch["evidence_files_truncated"] = dropped
 
 
 def batch_concerns(
@@ -292,6 +333,7 @@ def batch_concerns(
 
 
 __all__ = [
+    "EVIDENCE_DIMENSION_QUOTA",
     "EVIDENCE_FILES_CAP",
     "attach_evidence_manifest",
     "batch_concerns",

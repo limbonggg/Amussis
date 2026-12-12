@@ -1316,3 +1316,48 @@ def test_report_review_import_outcome_reports_provisional_warning(capsys, monkey
     assert "manual override assessments are provisional" in out
 
 
+def test_report_review_import_outcome_renders_diff_warnings(capsys, monkeypatch) -> None:
+    """Cross-dimension duplicate warnings must reach the import output.
+
+    ``diff["warnings"]`` carried the annotation lines but nothing printed
+    them; this pins the renderer so a warn-only flag is never silent.
+    """
+    monkeypatch.setattr(results_mod.narrative_core, "compute_narrative", lambda *_a, **_k: {})
+    monkeypatch.setattr(results_mod, "print_skipped_validation_details", lambda *_a, **_k: None)
+    monkeypatch.setattr(results_mod, "print_assessments_summary", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        results_mod,
+        "print_open_review_summary",
+        lambda *_a, **_k: "amussis next",
+    )
+    monkeypatch.setattr(
+        results_mod,
+        "print_review_import_scores_and_integrity",
+        lambda *_a, **_k: [],
+    )
+    monkeypatch.setattr(results_mod, "show_score_with_plan_context", lambda *_a, **_k: None)
+    monkeypatch.setattr(results_mod, "write_query", lambda _payload: None)
+
+    results_mod.report_review_import_outcome(
+        state={"issues": {}},
+        lang_name="python",
+        config=ConfigView.from_mapping({}),
+        diff={
+            "new": 2,
+            "auto_resolved": 0,
+            "reopened": 0,
+            "warnings": [
+                "possible cross-dimension duplicate on src/a.py (warn-only)"
+            ],
+        },
+        prev=SimpleNamespace(overall=0),
+        label="Holistic review",
+        provisional_count=0,
+        assessment_policy=SimpleNamespace(mode="issues_only", trusted=False, reason="untrusted"),
+        scorecard_subjective_at_target_fn=lambda *_a, **_k: [],
+    )
+
+    out = capsys.readouterr().out
+    assert "Warning: possible cross-dimension duplicate on src/a.py" in out
+
+

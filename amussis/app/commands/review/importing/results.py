@@ -7,7 +7,7 @@ from amussis.app.commands.helpers.query import write_query
 from amussis.app.commands.helpers.queue_progress import show_score_with_plan_context
 from amussis.app.output import dimensions as reporting_dimensions
 from amussis.base.config import ConfigView, target_strict_score_from_config
-from amussis.base.output.terminal import colorize
+from amussis.base.output.terminal import colorize, safe_display
 from amussis.intelligence.narrative.core import NarrativeContext
 
 from .output import (
@@ -104,6 +104,14 @@ def report_review_import_outcome(
             )
         )
     print_skipped_validation_details(diff, colorize_fn=colorize)
+    _warnings = diff.get("warnings")
+    if isinstance(_warnings, list) and _warnings:
+        for _warning in _warnings:
+            print(
+                colorize(
+                    f"  Warning: {safe_display(_warning, limit=0)}", "yellow"
+                )
+            )
     print_assessments_summary(state, colorize_fn=colorize)
     next_command = print_open_review_summary(
         state,

@@ -27,6 +27,9 @@ from amussis.intelligence.review.importing.assessments import (
     store_context_updates,
 )
 from amussis.intelligence.review.importing.cache import resolve_import_project_root
+from amussis.intelligence.review.importing.cross_dimension_duplicates import (
+    annotate_cross_dimension_duplicates,
+)
 from amussis.intelligence.review.importing.contracts_types import (
     ReviewImportPayload,
     ReviewIssuePayload,
@@ -139,6 +142,11 @@ def import_holistic_issues(
         lang_name,
         project_root=resolve_import_project_root(project_root),
     )
+    # Warn-only cross-dimension duplicate visibility: annotate likely
+    # duplicates in detail metadata; disposition stays with
+    # merge_decision's dimension gate (which never merges across
+    # dimensions). Warnings ride diff["warnings"] below.
+    cross_dimension_warnings = annotate_cross_dimension_duplicates(review_issues)
     imported_dimensions = _collect_imported_dimensions(
         issues_list=issues_list,
         review_issues=review_issues,
@@ -252,7 +260,7 @@ def import_holistic_issues(
     real_skipped = [e for e in skipped if "missing" in e]
     import_warnings = [
         str(e["warning"]) for e in skipped if "warning" in e
-    ]
+    ] + cross_dimension_warnings
     for warning in import_warnings:
         logger.warning(warning)
     if import_warnings:
