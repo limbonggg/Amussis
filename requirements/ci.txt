@@ -6,7 +6,14 @@
 #
 # Every line is an exact `==` pin of the full resolved closure, so a CI run
 # installs precisely what was frozen and a red build is bisectable against
-# this file. The freeze was produced in a Python 3.11 venv with:
+# this file. The freeze was produced in a Python 3.11 (Linux) venv; four
+# pins carry explicit environment markers transcribed from the installed
+# distributions' metadata, covering platform-gated transitives the Linux
+# freeze cannot see (pywin32-ctypes, colorama on Windows) and gating
+# Linux-only ones the freeze would otherwise install unused elsewhere
+# (jeepney, SecretStorage, backports.tarfile, importlib_metadata). Without
+# them the Windows lane would resolve pywin32-ctypes/colorama fresh from
+# PyPI — green, but unpinned. The freeze was produced with:
 #   python -m pip install --upgrade pip pytest mypy ruff import-linter build twine PyYAML
 #   python -m pip freeze
 # `pip` is pinned so bootstrap installs the frozen pip instead of floating;
@@ -27,7 +34,7 @@ import-linter==2.17
 build==1.6.1
 twine==7.0.0
 ast_serialize==0.13.1
-backports.tarfile==1.2.0
+backports.tarfile==1.2.0; python_version < "3.12"
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
@@ -37,12 +44,14 @@ docutils==0.23.1
 grimp==3.21
 id==1.6.1
 idna==3.22
-importlib_metadata==10.2.0
+importlib_metadata==10.2.0; python_version < "3.12"
 iniconfig==2.3.1
 jaraco.classes==3.4.0
 jaraco.context==6.1.2
 jaraco.functools==4.6.0
-jeepney==0.9.0
+jeepney==0.9.0; sys_platform == "linux"
+pywin32-ctypes==0.2.3; sys_platform == "win32"
+colorama==0.4.6; sys_platform == "win32"
 keyring==25.7.0
 lazy-importer==0.1.0
 librt==0.17.0
@@ -62,7 +71,7 @@ requests==2.34.2
 requests-toolbelt==1.0.0
 rfc3986==2.0.0
 rich==15.0.0
-SecretStorage==3.5.0
+SecretStorage==3.5.0; sys_platform == "linux"
 typing_extensions==4.16.0
 urllib3==2.8.0
 zipp==4.1.2

@@ -82,8 +82,10 @@ Notes:
 - Integration workflow is intentionally separate from required PR checks.
 - Failures should be triaged, but do not block normal merges by policy.
 - On a scheduled run, a failed lane opens (or comments on) one deduplicated
-  issue via the `report-failures` job, so a silently rotting nightly lane
-  surfaces where a human looks. That job alone holds `issues: write`.
+  issue per exact failure combination (roslyn-only, timing-only, or both)
+  via the `report-failures` job, so a silently rotting nightly lane
+  surfaces where a human looks and each breakage shape stays distinct.
+  That job alone holds `issues: write`.
 
 ### 3) CodeQL (`.github/workflows/codeql.yml`)
 

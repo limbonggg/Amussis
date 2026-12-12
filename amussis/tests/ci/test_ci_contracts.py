@@ -150,21 +150,37 @@ def _workflow_files() -> list[Path]:
     return sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(WORKFLOWS_DIR.glob("*.yaml"))
 
 
+def _pip_install_argsets(command: str) -> list[list[str]]:
+    """Return one argument list per ``pip install`` invocation on a line.
+
+    A line may chain several commands (``&&``/``||``/``;``); each segment is
+    scanned independently, so ``pip install -r f && pip install requests``
+    reports the bare second install instead of hiding behind the first.
+    """
+    normalized = command.replace("$(PIP)", "python -m pip").rstrip().removesuffix("\\")
+    argsets: list[list[str]] = []
+    for segment in re.split(r"&&|\|\||;|\||&", normalized):
+        segment = segment.strip()
+        if "pip install" not in segment:
+            continue
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            continue
+        tokens = [token.strip("()") for token in tokens]
+        if "pip" not in tokens or "install" not in tokens:
+            continue
+        install_at = tokens.index("install")
+        if tokens.index("pip") > install_at:
+            continue
+        argsets.append(tokens[install_at + 1 :])
+    return argsets
+
+
 def _pip_install_args(command: str) -> list[str] | None:
-    """Return the argument list of a ``pip install`` invocation, if any."""
-    normalized = command.replace("$(PIP)", "python -m pip")
-    if "pip install" not in normalized:
-        return None
-    try:
-        tokens = shlex.split(normalized.rstrip().removesuffix("\\"))
-    except ValueError:
-        return None
-    if "pip" not in tokens or "install" not in tokens:
-        return None
-    install_at = tokens.index("install")
-    if tokens.index("pip") > install_at:
-        return None
-    return tokens[install_at + 1 :]
+    """Return the first ``pip install`` argument list on a line, if any."""
+    argsets = _pip_install_argsets(command)
+    return argsets[0] if argsets else None
 
 
 def _bare_packages(args: list[str]) -> list[str]:
@@ -191,7 +207,7 @@ def _bare_packages(args: list[str]) -> list[str]:
             continue
         if token in {"&&", "||", ";", "|"}:
             break
-        if token.startswith("-") or token.startswith("."):
+        if token.startswith("-") or token.startswith(".") or token in {"<", ">"}:
             continue
         if token.startswith("dist/") or "=+" in token or token.startswith("$"):
             continue
@@ -212,11 +228,9 @@ def _pin_offenders(path: Path, label: str) -> list[str]:
         else:
             logical.append((offset, line))
     for line_no, line in logical:
-        args = _pip_install_args(line)
-        if args is None:
-            continue
-        for package in _bare_packages(args):
-            offenders.append(f"{label}:{line_no} installs bare {package!r}")
+        for args in _pip_install_argsets(line):
+            for package in _bare_packages(args):
+                offenders.append(f"{label}:{line_no} installs bare {package!r}")
     return offenders
 
 
@@ -250,6 +264,52 @@ def test_bare_packages_rejects_mixed_requirement_lines() -> None:
     assert _bare_packages(args) == ["some-bare-package"]
     assert _bare_packages(["--upgrade", "pip==26.3.1"]) == []
     assert _bare_packages(["--upgrade", "pip"]) == ["pip"]
+
+
+def test_pin_contract_catches_chained_second_install(tmp_path: Path) -> None:
+    """A bare install chained after a pinned one must not evade the walk.
+
+    Regression pin: the walker once scanned only the first invocation on a
+    line, so ``pip install -r f && pip install requests`` passed.
+    """
+    probe = tmp_path / "probe.yml"
+    probe.write_text(
+        "jobs:\n"
+        "  x:\n"
+        "    steps:\n"
+        "      - run: |\n"
+        "          python -m pip install -r requirements/ci.txt && python -m pip install requests\n",
+        encoding="utf-8",
+    )
+    offenders = _pin_offenders(probe, "probe.yml")
+    assert offenders and "requests" in offenders[0], offenders
+
+
+def test_pin_contract_catches_piped_and_subshell_installs(tmp_path: Path) -> None:
+    """Regression pins for the remaining chaining shapes.
+
+    The walker splits on ``|`` and ``&`` and strips subshell parentheses,
+    so piped (``… | pip install requests``) and parenthesized
+    (``(pip install requests)``) bare installs are caught. An ``xargs pip
+    install`` indirection carries no ``pip install`` segment at all and is
+    deliberately not claimed covered — see the module contract's scope note.
+    """
+    for label, line in (
+        ("pipe", "python -m pip install -r requirements/ci.txt | pip install requests"),
+        ("subshell", "(pip install requests)"),
+        ("background", "pip install -r requirements/ci.txt & pip install requests"),
+    ):
+        probe = tmp_path / f"{label}.yml"
+        probe.write_text(
+            "jobs:\n"
+            "  x:\n"
+            "    steps:\n"
+            "      - run: |\n"
+            f"          {line}\n",
+            encoding="utf-8",
+        )
+        offenders = _pin_offenders(probe, f"{label}.yml")
+        assert offenders and "requests" in offenders[0], (label, offenders)
 
 
 def test_every_workflow_action_is_sha_pinned() -> None:
@@ -366,27 +426,35 @@ def test_windows_pytest_invocation_matches_makefile_tests() -> None:
 
 
 def test_extras_assert_blocks_are_identical() -> None:
-    """Both jobs' extras-resolution guards stay byte-identical.
+    """Every extras-resolution guard stays identical modulo its report name.
 
-    The Linux full job and the Windows job duplicate the same guard; a fix
-    applied to one copy and not the other is the classic drift shape.
+    The full job, the py313 lane and the Windows job each carry a copy of
+    the same guard; a fix applied to one copy and not the others is the
+    classic drift shape. The walk collects every job that carries the
+    guard, so a future copy cannot stay invisible to this pin.
     """
     ci = _load_yaml(CI_WORKFLOW)
     blocks = {}
-    for job_name in ("tests-full", "tests-windows"):
-        job = ci["jobs"][job_name]
+    for job_name, job in ci["jobs"].items():
         guards = [
             step["run"]
             for step in job.get("steps", [])
             if "Assert the full extras" in step.get("name", "")
         ]
+        if not guards:
+            continue
         assert len(guards) == 1, f"{job_name} extras guard count: {len(guards)}"
         blocks[job_name] = guards[0]
+    assert {"tests-full", "tests-py313", "tests-windows"} <= set(blocks), (
+        f"extras guard jobs: {sorted(blocks)}"
+    )
     normalized = {
-        name: re.sub(r"pytest-(?:full|windows)\.xml", "REPORT.xml", block)
+        name: re.sub(r"pytest-[a-z0-9-]+\.xml", "REPORT.xml", block)
         for name, block in blocks.items()
     }
-    assert normalized["tests-full"] == normalized["tests-windows"]
+    reference = normalized["tests-full"]
+    for name, block in normalized.items():
+        assert block == reference, f"{name} extras guard drifted from tests-full"
 
 
 def test_blob_scan_job_command_is_bound() -> None:

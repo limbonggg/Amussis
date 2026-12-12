@@ -11,6 +11,7 @@
 	integration-roslyn \
 	tests \
 	tests-full \
+	tests-py313 \
 	scan-blobs \
 	sync-docs \
 	package-smoke \

@@ -64,8 +64,10 @@ jobs:
         run: make arch-timing
 
   # The scheduled lane is non-required by design, so a red run here must
-  # surface somewhere a human looks. This job opens one deduplicated issue
-  # per failed lane; it is the only job in this workflow granted write
+  # surface somewhere a human looks. This job keeps one deduplicated issue
+  # per exact failure combination (roslyn-only, timing-only, or both), so
+  # each distinct breakage shape stays visible instead of collapsing into
+  # a single lane issue. It is the only job in this workflow granted write
   # access, and only to issues.
   report-failures:
     name: report-failures
@@ -83,13 +85,14 @@ jobs:
           ROSLYN_RESULT: ${{ needs.roslyn-integration.result }}
           TIMING_RESULT: ${{ needs.arch-timing.result }}
         run: |
-          failures=""
-          [ "$ROSLYN_RESULT" != "success" ] && [ "$ROSLYN_RESULT" != "skipped" ] && failures="${failures}roslyn-integration "
-          [ "$TIMING_RESULT" != "success" ] && [ "$TIMING_RESULT" != "skipped" ] && failures="${failures}arch-timing"
-          title="Integration lane failure: ${failures}"
+          failed_lanes=""
+          [ "$ROSLYN_RESULT" != "success" ] && [ "$ROSLYN_RESULT" != "skipped" ] && failed_lanes="${failed_lanes}roslyn-integration "
+          [ "$TIMING_RESULT" != "success" ] && [ "$TIMING_RESULT" != "skipped" ] && failed_lanes="${failed_lanes}arch-timing"
+          failed_lanes=$(printf %s "$failed_lanes" | sed 's/[[:space:]]*$//')
+          title="Integration lane failure: ${failed_lanes}"
           body="Scheduled integration run failed.
 
-          Failed jobs: ${failures}
+          Failed jobs: ${failed_lanes}
 
           Run: ${RUN_URL}"
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
