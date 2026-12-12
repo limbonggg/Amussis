@@ -15,7 +15,6 @@ from amussis.app.commands.helpers.attestation import (
 )
 from amussis.app.commands.helpers.command_runtime import command_runtime
 from amussis.app.commands.helpers.state import require_issue_inventory
-from amussis.app.commands.helpers.transition_messages import emit_transition_message
 from amussis.app.commands.helpers.patterns import resolve_ids_from_patterns
 from amussis.base.attestation import keyword_match_spans, phrase_present
 from amussis.base.coercions import coerce_mapping
@@ -327,7 +326,7 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
                 "if you mean to reopen and re-disposition it."
             )
 
-    def _apply_skip(state: StateModel, plan: PlanModel) -> tuple[int, str | None]:
+    def _apply_skip(state: StateModel, plan: PlanModel) -> int:
         _apply_state_skip_resolution(
             kind=kind,
             state=state,
@@ -364,18 +363,15 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
             actor="user",
             only_names=clusters_holding(plan, issue_ids),
         )
-        phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=issue_ids, state=cast(dict, state)):
-            result = reconcile_plan(
+            reconcile_plan(
                 plan,
                 state,
                 target_strict=target_strict_for_state(state),
             )
-            if result.lifecycle_phase_changed:
-                phase = result.lifecycle_phase
-        return count, phase
+        return count
 
-    count, transition_phase = _save_skip_plan_state(
+    count = _save_skip_plan_state(
         mutate=_apply_skip,
         plan_file=plan_file,
         state_file=state_file,
@@ -399,8 +395,6 @@ def cmd_plan_skip(args: argparse.Namespace) -> None:
         " plan --help` to see all available plan tools. Otherwise"
         " no need to reply, just keep going."
     )
-    if transition_phase:
-        emit_transition_message(transition_phase)
 
 
 def cmd_plan_unskip(args: argparse.Namespace) -> None:
@@ -430,7 +424,7 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
     def _apply_unskip(
         state: StateModel,
         plan: PlanModel,
-    ) -> tuple[int, list[str], list[str], list[str], str | None]:
+    ) -> tuple[int, list[str], list[str], list[str]]:
         count, need_reopen, protected_kept = unskip_items(
             plan,
             issue_ids,
@@ -456,23 +450,19 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
             actor="user",
             only_names=clusters_holding(plan, unskipped_ids),
         )
-        phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=unskipped_ids, state=cast(dict, state)):
-            result = reconcile_plan(
+            reconcile_plan(
                 plan,
                 state,
                 target_strict=target_strict_for_state(state),
             )
-            if result.lifecycle_phase_changed:
-                phase = result.lifecycle_phase
-        return count, need_reopen, protected_kept, reopened, phase
+        return count, need_reopen, protected_kept, reopened
 
     (
         count,
         need_reopen,
         protected_kept,
         reopened,
-        transition_phase,
     ) = _save_skip_plan_state(
         mutate=_apply_unskip,
         plan_file=plan_file,
@@ -491,8 +481,6 @@ def cmd_plan_unskip(args: argparse.Namespace) -> None:
                 "yellow",
             )
         )
-    if transition_phase:
-        emit_transition_message(transition_phase)
 
 
 def cmd_plan_backlog(args: argparse.Namespace) -> None:
@@ -543,7 +531,7 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
     def _apply_backlog(
         state: StateModel,
         plan: PlanModel,
-    ) -> tuple[list[str], list[str], str | None]:
+    ) -> tuple[list[str], list[str]]:
         removed = backlog_items(plan, eligible_ids)
         _BACKLOG_REOPEN_STATUSES = {Status.DEFERRED, Status.TRIAGED_OUT}
         issues = work_items_of(state)
@@ -571,18 +559,15 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
             issue_ids=removed,
             actor="user",
         )
-        phase: str | None = None
         if invalidate_postflight_scan(plan, issue_ids=removed, state=cast(dict, state)):
-            result = reconcile_plan(
+            reconcile_plan(
                 plan,
                 state,
                 target_strict=target_strict_for_state(state),
             )
-            if result.lifecycle_phase_changed:
-                phase = result.lifecycle_phase
-        return removed, reopen_ids, phase
+        return removed, reopen_ids
 
-    removed, reopen_ids, transition_phase = _save_skip_plan_state(
+    removed, reopen_ids = _save_skip_plan_state(
         mutate=_apply_backlog,
         plan_file=plan_file,
         state_file=state_file,
@@ -596,8 +581,6 @@ def cmd_plan_backlog(args: argparse.Namespace) -> None:
                 "dim",
             )
         )
-    if transition_phase:
-        emit_transition_message(transition_phase)
 
 
 __all__ = [

@@ -194,6 +194,19 @@ subjective quality, then works through a persistent, prioritized fix queue.
   had zero production importers after the LLM-runner removal, is
   deleted along with its four test files; `review --prepare` and the
   import door are the sole batch paths.
+- **BREAKING — agent-steering integration removed.** Amussis no longer
+  steers the running agent: the Hermes loopback control-API transport
+  (`amussis dev test-hermes`, model switching, autoreply, task handoff), the
+  lifecycle transition messages (printed guidance blocks re-injected as user
+  messages), and the `amussis directives` command are deleted. The
+  integration paradigm is `docs/SKILL.md` alone, agent-agnostic. The
+  config keys `hermes_enabled`, `hermes_models` and `transition_messages`
+  are removed from the schema and from operator scope; a project or
+  operator config still carrying them loads with the keys silently dropped
+  and one stderr note naming them — delete the keys from your config files
+  (they do nothing now). Product-authored guidance boxes printed by
+  `next`, triage confirmations and `resolve` (`print_user_message`) are
+  unaffected.
 
 ### Fixed
 
@@ -423,6 +436,7 @@ subjective quality, then works through a persistent, prioritized fix queue.
   in operator scope, and `config set` refuses all three with a pointer
   (edit the operator config for the Hermes keys).
 - Blind-review leak the full score-carrying packet is no longer
+- Blind-review leak (NW-2): the full score-carrying packet is no longer
   written beside the blind packet in `review_packets/` (it has no on-disk
   reader — prepare republishes the in-memory packet as `query.json` — so
   it is not written at all), and the blind

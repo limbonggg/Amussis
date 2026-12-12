@@ -17,7 +17,9 @@ from .operator import (
     MIGRATION_REFUSED_REMEDIES,
     OPERATOR_SCOPE_KEYS,
     clear_containment_warning_cache_for_tests,
+    clear_removed_agent_steering_note_cache_for_tests,
     clear_zone_override_warning_cache_for_tests,
+    drop_removed_agent_steering_keys,
     operator_scope_overrides,
 )
 from .paths import _default_config_file
@@ -185,6 +187,7 @@ def clear_operator_scope_warning_cache_for_tests() -> None:
     """
     _OPERATOR_SCOPE_WARNED.clear()
     clear_containment_warning_cache_for_tests()
+    clear_removed_agent_steering_note_cache_for_tests()
     clear_zone_override_warning_cache_for_tests()
     clear_corrupt_config_warning_cache_for_tests()
 
@@ -310,6 +313,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     config = _load_config_payload(p)
     _ignored = _ignore_operator_scope_keys(config, p)
 
+    drop_removed_agent_steering_keys(config, source=str(p.resolve()))
     _migrate_legacy_noise_keys(config)
     _fill_project_scoped_defaults(config)
 

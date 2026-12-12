@@ -1,7 +1,7 @@
 # Trust model
 
 Amussis scans code it did not write, including `.amussis/config.json` from the
-repository under scan. That file is **input**, not authority. Fourteen settings
+repository under scan. That file is **input**, not authority. Eleven settings
 decide what the tool *does* rather than what it *reports*, so they are read
 from the operator's own configuration and never from the scanned repository:
 
@@ -17,9 +17,6 @@ from the operator's own configuration and never from the scanned repository:
 | `bandit_skip_tests` | Suppresses security findings without ever reporting them |
 | `large_files_threshold` | Decides whether a large-file finding is produced at all |
 | `props_threshold` | Decides whether a bloated-interface finding is produced at all |
-| `hermes_enabled` | Lets the tool send loopback control-API commands (model switches, autoreply) to the running agent — a repo must not be able to steer the operator's agent |
-| `hermes_models` | The phase → `provider:model` map those commands switch to |
-| `transition_messages` | Printed as a guidance block and re-injected as a user message to the running agent at lifecycle transitions — a repo must not be able to inject instructions into that agent |
 
 If a scanned repository sets any of them, they are ignored with a warning
 naming the file and the keys.
@@ -66,9 +63,6 @@ amussis config set badge_path svg/badge.svg --attest "..."
 amussis config set bandit_skip_tests B104 --attest "..."
 amussis config set large_files_threshold 1200 --attest "..."
 amussis config set props_threshold 20 --attest "..."
-amussis directives set execute "..."               # transition_messages
-# hermes_enabled / hermes_models: edit the operator config file directly
-# (outside the project, e.g. ~/.config/amussis/config.json)
 ```
 
 Except for `plugins trust` — which records a sha256 pin, not an attested choice
@@ -81,10 +75,7 @@ tools that change scope) can write honestly: `ignore`, `ignore_metadata`,
 `zone_overrides`, `needs_rescan`, `trust_plugins` and `trusted_plugins`
 (`needs_rescan` is managed by the scope-changing tools and clearing it by hand
 would hide the stale-scores warning; the plugin keys must go through the
-sha256-pinning `plugins trust`). It likewise refuses the agent-steering keys
-`hermes_enabled`, `hermes_models` and `transition_messages` — those are
-operator-scope decisions (`directives set` writes the last in operator scope;
-the hermes keys are edited in the operator config file directly). `config unset`
+sha256-pinning `plugins trust`). `config unset`
 likewise refuses `zone_overrides` (one bucket per project — remove entries per
 file with `zone clear`) and `needs_rescan`. The route listed for each refused
 key is its dedicated command, never the generic setter.

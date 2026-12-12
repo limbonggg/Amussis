@@ -59,17 +59,10 @@ _logger = logging.getLogger(__name__)
 
 
 def _print_status_warnings(
-    config: ConfigView,
     state: dict,
     *,
     config_warning: str | None = None,
 ) -> None:
-    if config.hermes_enabled:
-        print(colorize(
-            '  ⚕ Hermes agent mode — model switching, autoreply, task handoff active'
-            '\n    To disable: set "hermes_enabled": false in the operator config (outside the project)',
-            "cyan",
-        ))
     if config_warning:
         print(colorize(f"  {config_warning}", "yellow"))
     tool_warning = check_tool_staleness(state)
@@ -217,7 +210,7 @@ def render_terminal_status(
     suppression: dict,
 ) -> None:
     """Render full terminal status output and write status query payload."""
-    _print_status_warnings(config, state, config_warning=config_warning)
+    _print_status_warnings(state, config_warning=config_warning)
     scores = measured_score_snapshot(state)
     by_tier = {
         tier: coerce_mapping(value)

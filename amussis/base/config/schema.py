@@ -130,24 +130,6 @@ CONFIG_SCHEMA: dict[str, ConfigKey] = {
         "Operator-approved plugin files pinned by sha256 (operator scope; "
         "written by `amussis plugins trust`)",
     ),
-    "transition_messages": ConfigKey(
-        dict,
-        {},
-        "Messages shown to agents at lifecycle phase transitions {phase: message} (operator scope; set via `amussis directives set`)",
-    ),
-    "hermes_enabled": ConfigKey(
-        bool,
-        False,
-        "Enable Hermes agent integration (model switching, autoreply, task handoff) (operator scope)",
-    ),
-    "hermes_models": ConfigKey(
-        dict,
-        {
-            "execute": "openrouter:x-ai/grok-4.20-beta",
-            "review": "openrouter:google/gemini-3.1-pro-preview",
-        },
-        "Phase → provider:model mapping for Hermes model switching (operator scope)",
-    ),
 }
 
 
@@ -329,18 +311,6 @@ class ConfigView(Mapping[str, Any]):
     @property
     def trusted_plugins(self) -> dict[str, Any]:
         return cast(dict[str, Any], self._typed("trusted_plugins", _is_dict))
-
-    @property
-    def transition_messages(self) -> dict[str, Any]:
-        return cast(dict[str, Any], self._typed("transition_messages", _is_dict))
-
-    @property
-    def hermes_enabled(self) -> bool:
-        return cast(bool, self._typed("hermes_enabled", _is_bool))
-
-    @property
-    def hermes_models(self) -> dict[str, Any]:
-        return cast(dict[str, Any], self._typed("hermes_models", _is_dict))
 
 
 def _coerce_target_strict_score(value: object) -> tuple[int, bool]:

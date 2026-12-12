@@ -407,7 +407,6 @@ _ATTEMPT_SUBCOMMAND_DESTS = (
     "zone_action",
     "config_action",
     "plugins_action",
-    "directives_action",
     "dev_action",
 )
 
