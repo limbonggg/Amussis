@@ -115,6 +115,23 @@ subjective quality, then works through a persistent, prioritized fix queue.
 
 ### Changed
 
+- Subjective dimensions are no longer queue work: the synthetic
+  `subjective::<dimension>` queue rows are retired. Dimensions surface
+  as canonical `subjective_review::.::<dimension>` assessment requests
+  in state (complete by re-review import) and dimension health in
+  `status`/score output. `plan resolve`/`skip` on a retired id now
+  refuses with the re-review door instead of printing success for work
+  that never existed; saved plans drop retired rows at load. Scan
+  preflight still blocks plain rescans while a re-review is owed —
+  `--force-rescan` remains the attested door. Initial reviews lead the
+  queue ahead of objective work on a fresh boundary, and a trusted
+  import's completion marker suppresses synthesized requests for that
+  scan so a finished review is not reopened by synthesis.
+- Clean-scan carryover now keys on the detectors the scan actually
+  declared and executed: a detector deselected between scans no longer
+  keeps confirming last scan's inventory, and a crashed detector phase
+  leaves its real issues open instead of resolving them. Both arms are
+  active in production scans (`declared_detectors` plumbing).
 - Focused-cluster guard relaxation (skill v38): with `amussis plan focus
   <cluster>` set, members of the focused cluster may resolve in any order —
   focus is an explicit operator scoping decision, so intra-cluster ordering
