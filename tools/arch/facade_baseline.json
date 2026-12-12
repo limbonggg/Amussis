@@ -1,6 +1,5 @@
 {
   "concerns": [],
-  "framework": [],
   "plan": [
     "amussis.engine._state.progression -> amussis.engine._plan.refresh_lifecycle",
     "amussis.engine._state.progression -> amussis.engine._plan.refresh_lifecycle.current_lifecycle_phase",
