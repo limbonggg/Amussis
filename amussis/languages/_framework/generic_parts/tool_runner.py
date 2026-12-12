@@ -78,7 +78,7 @@ def resolve_command_argv(
             for arg in argv
         ]
     if argv:
-        root: Path | str = scan_root if scan_root is not None else Path.cwd()
+        root: Path | str = scan_root if scan_root is not None else os.getcwd()
         resolved = resolve_tool_path(argv[0], root)
         if resolved:
             argv = [resolved, *argv[1:]]

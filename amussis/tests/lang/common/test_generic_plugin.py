@@ -531,12 +531,12 @@ class TestMakeToolPhase:
 
     def test_resolve_command_argv_windows_backslash_path_preserved(self):
         with patch("amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"):
-            argv = resolve_command_argv(r"C:\Tools\tool.exe --flag")
+            argv = resolve_command_argv(r"C:\Tools\tool.exe --flag", scan_root=".")
         assert argv == [r"C:\Tools\tool.exe", "--flag"]
 
     def test_resolve_command_argv_windows_quoted_path_unquotes_executable(self):
         with patch("amussis.languages._framework.generic_parts.tool_runner.os.name", "nt"):
-            argv = resolve_command_argv('"C:\\Program Files\\Tool\\tool.exe" --flag')
+            argv = resolve_command_argv('"C:\\Program Files\\Tool\\tool.exe" --flag', scan_root=".")
         assert argv == [r"C:\Program Files\Tool\tool.exe", "--flag"]
 
     def test_resolve_command_argv_windows_resolves_shim_via_which(self):

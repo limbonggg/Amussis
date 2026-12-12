@@ -25,9 +25,11 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
     """The state/scoring facade split is policy, not a config tweak.
 
     ``_state`` and ``_scoring`` are private by name; their public entry points
-    are the root ``state*.py`` compatibility facades.  Pinning the rule shape
-    keeps a future edit from silently dropping a facade or sanctioning a
-    private target as exempt.
+    are the root ``state*.py`` compatibility facades plus, for engine-internal
+    consumers, the engine-local ``amussis.engine.state_api`` door — added so
+    L4 modules stop paying the root-edge budget for intra-engine access.
+    Pinning the rule shape keeps a future edit from silently dropping a facade
+    or sanctioning a private target as exempt.
     """
     by_name = {str(rule["name"]): rule for rule in facade_lint.RULES}
 
@@ -38,6 +40,7 @@ def test_state_scoring_rule_contract_is_pinned() -> None:
         "amussis.state_io",
         "amussis.state_scoring",
         "amussis.state_score_snapshot",
+        "amussis.engine.state_api",
     }
     assert not by_name["state"].get("exempt")
 

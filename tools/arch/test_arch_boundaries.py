@@ -34,11 +34,14 @@ Runs in the required check through ``pyproject.toml`` ``testpaths``.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from amussis.tests._hermetic_state import child_sandbox_env
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -161,6 +164,7 @@ def test_type_checking_guards_do_not_import_at_runtime() -> None:
         proc = subprocess.run(
             [sys.executable, "-c", code],
             cwd=REPO,
+            env={**os.environ, **child_sandbox_env()},
             capture_output=True,
             text=True,
             timeout=120,
@@ -333,6 +337,7 @@ def test_lang_manifest_matches_registry() -> None:
     proc = subprocess.run(
         [sys.executable, "-c", code],
         cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,
@@ -355,6 +360,7 @@ def test_help_text_lists_every_language() -> None:
     proc = subprocess.run(
         [sys.executable, "-m", "amussis", "--help"],
         cwd=REPO,
+        env={**os.environ, **child_sandbox_env()},
         capture_output=True,
         text=True,
         timeout=120,

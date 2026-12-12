@@ -508,19 +508,27 @@ def _first_positional_command(argv: Sequence[str], handlers: Mapping[str, object
     return None
 
 
-def _silence_stdout_after_broken_pipe() -> None:
-    """Redirect stdout to devnull so interpreter-shutdown flush stays quiet.
+def _silence_stream_after_broken_pipe(stream) -> None:
+    """Redirect *stream*'s fd to devnull so shutdown flush stays quiet.
 
-    After a broken pipe the buffered remainder would otherwise flush at
-    shutdown and raise a second, noisy ``BrokenPipeError`` (or print
-    ``Exception ignored``). Pointing the fd at devnull makes that final
-    flush a no-op success.
+    After a broken pipe (or a full device) the buffered remainder would
+    otherwise flush at interpreter shutdown and raise a second, noisy
+    ``BrokenPipeError``/``OSError`` (``Exception ignored`` … exit 120).
+    Pointing the fd at devnull makes that final flush a no-op success.
     """
     try:
         devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull_fd, sys.stdout.fileno())
+        os.dup2(devnull_fd, stream.fileno())
     except (OSError, ValueError, AttributeError):
         pass
+
+
+def _silence_stdout_after_broken_pipe() -> None:
+    _silence_stream_after_broken_pipe(sys.stdout)
+
+
+def _silence_stderr_after_dead_channel() -> None:
+    _silence_stream_after_broken_pipe(sys.stderr)
 
 
 def _record_parse_usage_attempt() -> None:
@@ -704,6 +712,15 @@ def main() -> None:
     except Exception:
         _record_attempt(args, exit_code=1, state_dir=attempt_state_dir)
         raise
+    finally:
+        # A dead stderr (closed pipe / full device) must never convert a
+        # completed command into interpreter-shutdown rc 120: flush
+        # best-effort, and on failure point the fd at devnull so the
+        # shutdown flush is a no-op (mirrors the stdout broken-pipe guard).
+        try:
+            sys.stderr.flush()
+        except (OSError, ValueError):
+            _silence_stderr_after_dead_channel()
 
 
 if __name__ == "__main__":
