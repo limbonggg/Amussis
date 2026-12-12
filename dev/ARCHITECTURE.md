@@ -91,13 +91,13 @@ per-target breakdown in `RUNTIME_UPWARD_BY_TARGET`. The ratchet may only shrink.
 ### Decision table
 
 Read down the "may import" column; anything else is a violation unless it is one
-of the 25 pinned edges in §3.
+of the 24 pinned edges in §3.
 
 | Source layer | May import | Must not import |
 | --- | --- | --- |
 | L0 `base` | `base.*`, stdlib | `engine.*`, `languages.*`, `intelligence.*`, `app.*` |
 | L1 `engine.contracts` / `engine.detectors` | L0, L1 | `engine` (L4) — except the 1 pinned `hook_registry` edge; `intelligence.*` — except the 1 pinned lazy edge in §3; neither package imports `languages.*`, and for `detectors/` that is a zero-tolerance AST test, not a budget |
-| L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — except the 1 pinned L2→L4 edge (`generic_support.registration` → `_scoring.policy.core`; the `_state.filtering` ceiling is currently all headroom, 0 measured upward) and 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
+| L2 `languages/_framework` | L0, L1, L2 | L3 plugins, L4 engine — the L2→L4 registration→policy reach was inverted (policies derive from L0 metadata through a registration callback); the `_state.filtering` ceiling is currently all headroom, 0 measured upward — except 1 pinned L2→L3 edge (`languages/__init__.py` → `languages.framework`) |
 | L3 `languages/<lang>` | L0, L1, L2, L3 | L4 engine — except the 0 measured upward edges today (the `filtering` ceiling below is headroom, not measured use) |
 | L4 `engine` | L0–L4 | L5 intelligence — except 2 pinned edges; L6 app |
 | L5 `intelligence` | L0–L5 | L6 app |
@@ -114,7 +114,7 @@ Inside a layer there is no direction rule — `engine/_state`, `engine/_plan` an
 `python tools/arch/arch_graph.py --scope runtime` prints the measurements;
 budgets are ceilings, not required counts. Current measurements (the exact
 command is `python tools/arch/arch_graph.py --scope runtime`, and the count
-below is that runtime-scope measurement): **6**
+below is that runtime-scope measurement): **5**
 runtime upward edges against the **24** ceiling, **0** cross-layer runtime
 SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 
@@ -122,7 +122,6 @@ SCCs, and 1 runtime SCC holding 3 modules (largest 3).
 | --- | --- | --- |
 | `engine._state.filtering` | 17 | `make_issue` helpers used by every phase builder; the P1.2 relocation is not done |
 | `engine.hook_registry` | 1 | the test-coverage detector resolves language hooks through the documented seam; registration lives in the language framework, not here |
-| `engine._scoring.policy.core` | 1 | plugin registration asks the scoring policy for detector metadata |
 | `intelligence.review.dimensions.data` | 2 | dimension payload loading from `engine.contracts` and `_scoring` |
 | `engine._state.schema_types_issues` | 2 | Rust phases build issue TypedDicts |
 | `intelligence.integrity` | 1 | `_work_queue.synthetic` reads review staleness |
@@ -193,7 +192,7 @@ not real.
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
 | `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 178 bypass pairs |
-| `engine._scoring` | `state_scoring`, `engine.state_api` | enforced, may only shrink; nothing exempt | 28 bypass pairs |
+| `engine._scoring` | `state_scoring`, `engine.state_api` | enforced, may only shrink; nothing exempt | 25 bypass pairs |
 | `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
 
 Those numbers are the pinned baselines in `facade_baseline.json`;
