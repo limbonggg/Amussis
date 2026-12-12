@@ -10,6 +10,7 @@ from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import CommandError
+from amussis.app.commands.next.render_support import behavioral_hotspot_multiplier
 from amussis.engine.work_queue import (
     ItemTemporal,
     SerializedClusterMember,
@@ -73,6 +74,9 @@ def _serialize_cluster_member(member: WorkQueueItem) -> SerializedClusterMember:
     member_temporal = _temporal_of(member)
     if member_temporal is not None:
         serialized["temporal"] = member_temporal
+    hotspot = behavioral_hotspot_multiplier(member)
+    if hotspot is not None:
+        serialized["behavioral_hotspot"] = hotspot
     return serialized
 
 
@@ -136,6 +140,9 @@ def _serialize_issue_item_base(item: WorkQueueItem) -> SerializedQueueItem:
     temporal = _temporal_of(item)
     if temporal is not None:
         serialized["temporal"] = temporal
+    hotspot = behavioral_hotspot_multiplier(item)
+    if hotspot is not None:
+        serialized["behavioral_hotspot"] = hotspot
     return serialized
 
 
@@ -325,10 +332,13 @@ def format_markdown_for_command(
         "|------|------------|---------|---------|",
     ])
     for item in items:
-        kind = item.get("kind", "issue")
+        kind = item.get("kind", "issue") or "issue"
         conf = item.get("confidence", "medium")
-        summary = item.get("summary", "").replace("|", "\\|")
-        command = (item.get("primary_command", "") or "").replace("|", "\\|")
+        summary = str(item.get("summary") or "").replace("|", "\\|")
+        command = str(item.get("primary_command") or "").replace("|", "\\|")
+        hotspot = behavioral_hotspot_multiplier(item)
+        if hotspot is not None:
+            summary += f" (behavioral hotspot {hotspot:.2f}x priority)"
         lines.append(f"| {kind} | {conf} | {summary} | {command} |")
     lines.append("")
     return "\n".join(lines)

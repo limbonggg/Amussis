@@ -667,3 +667,144 @@ def test_drill_header_denominator_counts_plan_items_in_view(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "2 of 1 remaining" not in out
     assert "2 of 2 remaining" in out
+
+
+# --- behavioral hotspot explainability ------------------------------------
+
+
+def test_render_hotspot_note_when_stamped(monkeypatch, capsys) -> None:
+    """A >1.0 behavioral_hotspot stamp explains why the item ranks early."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item(behavioral_hotspot=1.32)
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert (
+        "Behavioral hotspot: frequently-changed file with several "
+        "open findings (1.32x priority)" in out
+    )
+
+
+def test_render_no_hotspot_note_when_unstamped(monkeypatch, capsys) -> None:
+    """No stamp (the common case) must render no hotspot line."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item()
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert "Behavioral hotspot" not in out
+
+
+def test_render_no_hotspot_note_at_neutral_multiplier(monkeypatch, capsys) -> None:
+    """A 1.0 stamp carries no boost, so no line may claim one."""
+    monkeypatch.setattr(render_mod, "read_contained_code_snippet", lambda *a, **k: None)
+    monkeypatch.setattr(render_mod, "colorize", lambda t, _s: t)
+
+    item = _issue_item(behavioral_hotspot=1.0)
+    render_mod.render_terminal_items(
+        [item], {}, {}, group="item", explain=False,
+    )
+    out = capsys.readouterr().out
+    assert "Behavioral hotspot" not in out
+
+
+def test_serialize_item_carries_hotspot_only_when_boosted() -> None:
+    """JSON output carries the stamp only when the boost actually applies."""
+    from amussis.app.commands.next.output import serialize_item
+
+    boosted = serialize_item(_issue_item(behavioral_hotspot=1.5))
+    assert boosted["behavioral_hotspot"] == 1.5
+
+    unboosted = serialize_item(_issue_item(behavioral_hotspot=1.0))
+    assert "behavioral_hotspot" not in unboosted
+
+    unstamped = serialize_item(_issue_item())
+    assert "behavioral_hotspot" not in unstamped
+
+
+def test_compact_drill_item_shows_hotspot_marker(monkeypatch, capsys) -> None:
+    """Compact drill rows (idx>0) keep the boost visible inline."""
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    support_mod.render_compact_item(
+        _issue_item(behavioral_hotspot=1.25), 1, 3
+    )
+    out = capsys.readouterr().out
+    assert "[hotspot 1.25x]" in out
+
+    support_mod.render_compact_item(_issue_item(), 1, 3)
+    out = capsys.readouterr().out
+    assert "[hotspot" not in out
+
+
+def test_grouped_view_shows_hotspot_marker(monkeypatch, capsys) -> None:
+    """Grouped terminal rows carry the marker; unstamped rows do not."""
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    items = [
+        _issue_item(id="smells::a", behavioral_hotspot=1.4),
+        _issue_item(id="smells::b"),
+    ]
+    support_mod.render_grouped(items, "detector")
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if "Function exceeds" in line]
+    assert len(lines) == 2
+    assert "[hotspot 1.40x]" in lines[0]
+    assert "[hotspot" not in lines[1]
+
+
+def test_cluster_card_sample_shows_hotspot_marker(monkeypatch, capsys) -> None:
+    """Cluster sample rows mark boosted members inline."""
+    monkeypatch.setattr(support_mod, "colorize", lambda t, _s: t)
+
+    member = _issue_item(
+        summary="Hot member issue", behavioral_hotspot=1.3
+    )
+    support_mod.render_cluster_item(_cluster_item(members=[member]))
+    out = capsys.readouterr().out
+    assert "    - Hot member issue [hotspot 1.30x]" in out.splitlines()
+
+
+def test_markdown_output_surfaces_hotspot_boost() -> None:
+    """--format md rows suffix the boost; unstamped rows stay bare."""
+    from amussis.app.commands.next.output import format_markdown_for_command
+
+    boosted = format_markdown_for_command(
+        [_issue_item(behavioral_hotspot=1.32)], command="next"
+    )
+    assert "(behavioral hotspot 1.32x priority)" in boosted
+
+    plain = format_markdown_for_command([_issue_item()], command="next")
+    assert "behavioral hotspot" not in plain
+
+    neutral = format_markdown_for_command(
+        [_issue_item(behavioral_hotspot=1.0)], command="next"
+    )
+    assert "behavioral hotspot" not in neutral
+
+
+def test_serialize_cluster_member_carries_hotspot() -> None:
+    """Cluster-member JSON carries the stamp only when boosted."""
+    from amussis.app.commands.next.output import serialize_item
+
+    cluster = {
+        "id": "auto/dead-code",
+        "kind": "cluster",
+        "summary": "Remove dead code",
+        "member_count": 2,
+        "members": [
+            _issue_item(id="m1", behavioral_hotspot=1.5),
+            _issue_item(id="m2"),
+        ],
+    }
+    serialized = serialize_item(cluster)
+    members = serialized["members"]
+
+    assert members[0]["behavioral_hotspot"] == 1.5
+    assert "behavioral_hotspot" not in members[1]

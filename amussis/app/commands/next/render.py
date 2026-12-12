@@ -33,6 +33,7 @@ from amussis.engine.work_queue import (
 
 from .render_scoring import render_item_explain as _render_item_explain_impl
 from .render_scoring import render_score_impact as _render_score_impact_impl
+from .render_support import behavioral_hotspot_note as _render_behavioral_hotspot_note
 from .render_support import is_auto_fix_command
 from .render_support import render_cluster_item as _render_cluster_item
 from .render_support import render_compact_item as _render_compact_item
@@ -301,6 +302,7 @@ def _render_item(
         f"  {colorize(safe_display(item.get('summary', ''), limit=0), 'yellow')}"
     )
     _render_item_type(item)
+    _render_behavioral_hotspot_note(item)
 
     detail = _render_issue_detail(
         item, single_item=single_item, header_showed_plan=header_showed_plan,
