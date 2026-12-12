@@ -65,7 +65,7 @@ class CommandError(Exception):
     """
 
     default_exit_code: ClassVar[int] = EXIT_FAILURE
-    code: ClassVar[str] = "failure"
+    code: str = "failure"
 
     def __init__(
         self,
@@ -79,6 +79,23 @@ class CommandError(Exception):
         self.exit_code = self.default_exit_code if exit_code is None else exit_code
         self.details = dict(details or {})
         self.document_emitted = document_emitted
+        # A failure-category error that overrides its exit code must carry
+        # the matching machine ``code``: consumers branch on ``error.code``,
+        # so ``CommandError("...", exit_code=EXIT_USAGE)`` answering
+        # ``code="failure"`` told them a fixable usage error was an
+        # unfixable failure (convoy-cli C4). Classes with a deliberate
+        # non-failure default keep their category even under a bespoke
+        # override (``ScanQueueBlockedError`` at exit 9 stays
+        # ``blocked``); only failure-default classes -- ``CommandError``
+        # itself and ``LangResolutionError``, which picks 2 vs 1 per
+        # instance -- re-derive from the final exit code.
+        if exit_code is not None and type(self).default_exit_code == EXIT_FAILURE:
+            self.code = {
+                EXIT_FAILURE: "failure",
+                EXIT_USAGE: "usage",
+                EXIT_BLOCKED: "blocked",
+                EXIT_INTERRUPTED: "interrupted",
+            }.get(exit_code, "failure")
         super().__init__(message)
 
 
@@ -90,7 +107,7 @@ class PacketValidationError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_USAGE
-    code: ClassVar[str] = "usage"
+    code: str = "usage"
 
 
 class ScanQueueBlockedError(CommandError):
@@ -102,7 +119,7 @@ class ScanQueueBlockedError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "blocked"
+    code: str = "blocked"
 
 
 class PlanGateBlockedError(CommandError):
@@ -120,7 +137,7 @@ class PlanGateBlockedError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "blocked"
+    code: str = "blocked"
 
 
 class ScanRequiredError(CommandError):
@@ -141,7 +158,7 @@ class ScanRequiredError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "blocked"
+    code: str = "blocked"
 
 
 class TargetOutsideProjectError(CommandError):
@@ -156,7 +173,7 @@ class TargetOutsideProjectError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_USAGE
-    code: ClassVar[str] = "usage"
+    code: str = "usage"
 
 
 class UntrustedStateDirectoryError(CommandError):
@@ -179,7 +196,7 @@ class UntrustedStateDirectoryError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "blocked"
+    code: str = "blocked"
 
 
 class LockTimeoutError(CommandError, TimeoutError):
@@ -198,7 +215,7 @@ class LockTimeoutError(CommandError, TimeoutError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "blocked"
+    code: str = "blocked"
 
 
 class ForwardIncompatibleWriteRefused(CommandError, ValueError):
@@ -218,7 +235,7 @@ class ForwardIncompatibleWriteRefused(CommandError, ValueError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_BLOCKED
-    code: ClassVar[str] = "forward-incompatible-write"
+    code: str = "forward-incompatible-write"
 
 
 class TriageValidationError(CommandError):
@@ -229,7 +246,7 @@ class TriageValidationError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_USAGE
-    code: ClassVar[str] = "usage"
+    code: str = "usage"
 
 class ReviewDimensionDataError(PacketValidationError):
     """The review-dimension payload on disk is missing, unreadable or invalid.
@@ -268,7 +285,7 @@ class UsageError(CommandError):
     """
 
     default_exit_code: ClassVar[int] = EXIT_USAGE
-    code: ClassVar[str] = "usage"
+    code: str = "usage"
 
 
 class GrammarUnavailable(Exception):

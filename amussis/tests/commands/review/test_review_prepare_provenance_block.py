@@ -72,7 +72,13 @@ def _run_prepare(
     anchor_key: str | None = _ANCHOR_KEY,
     packet_dir: Path | None = None,
 ) -> tuple[dict, str]:
-    """Run ``do_prepare`` hermetically; return (write_query payload, stdout)."""
+    """Run ``do_prepare`` hermetically; return (write_query payload, stdout+stderr).
+
+    The anchor-key warning is a diagnostic, so it belongs on stderr
+    (convoy-cli C9: warnings never ride the payload stream). The harness
+    returns both channels so provenance-block assertions on stdout keep
+    their meaning while the warning pin reads stderr.
+    """
     if anchor_key is None:
         monkeypatch.delenv(REVIEW_ANCHOR_ENV, raising=False)
     else:
@@ -106,7 +112,8 @@ def _run_prepare(
                 _state_path=None,
                 config={},
             )
-    return captured, capsys.readouterr().out
+    _cap = capsys.readouterr()
+    return captured, _cap.out + _cap.err
 
 
 def _extract_provenance_block(out: str) -> tuple[dict, str]:

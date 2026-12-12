@@ -83,5 +83,8 @@ def test_json_with_unknown_explicit_lang_refuses_instead_of_falling_back(
 
     captured = capsys.readouterr()
     assert exit_code == EXIT_USAGE, captured.err
-    assert captured.out == ""
+    # C3: a JSON-mode refusal owes exactly one error document on stdout;
+    # the old empty-stdout pin asserted the defect itself.
+    assert '"error"' in captured.out
+    assert "usage" in captured.out
     assert "klingon" in captured.err

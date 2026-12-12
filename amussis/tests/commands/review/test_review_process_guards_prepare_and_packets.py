@@ -137,7 +137,9 @@ def test_review_prepare_zero_files_exits_with_error(capsys):
     """Regression guard for issue #127: 0-file result must error, not silently succeed."""
     with pytest.raises(CommandError) as exc:
         _do_prepare_patched(total_files=0)
-    assert exc.value.exit_code == 1
+    # No files at the named path is bad user input (exit 2), like every
+    # other missing-path refusal -- not the malformed-packet failure (1).
+    assert exc.value.exit_code == 2
     assert "no files found" in exc.value.message.lower()
 
 

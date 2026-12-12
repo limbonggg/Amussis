@@ -20,11 +20,33 @@ to exist before the surface grows.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import sys
 from typing import Any
 
+from amussis.base.log_fallbacks import log_best_effort_failure
 from amussis.base.output.colors import colorize
+
+logger = logging.getLogger(__name__)
+
+
+def _stderr_best_effort(text: str) -> None:
+    """Write one stderr diagnostic; a dead stderr must never fail the caller.
+
+    Mirrors ``fallbacks.stderr_best_effort`` for the emit funnel: with stderr
+    closed or redirected to a full device, ``print`` raises
+    ``BrokenPipeError``/``OSError(ENOSPC)`` and the diagnostic would escape
+    the funnel's ``CommandError`` handler, masking the taxonomy exit code
+    with interpreter rc 1 (convoy-cli C12). Stderr prose is best-effort by
+    definition; the exit code and any stdout document carry the contract.
+    """
+    try:
+        print(text, file=sys.stderr)
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            log_best_effort_failure(logger, "write a diagnostic to stderr", exc)
 
 __all__ = [
     "emit_document",
@@ -70,7 +92,7 @@ def emit_error(message: str) -> None:
     error shares one emitter. Colour follows the shared ``colorize`` policy
     (TTY-gated, ``NO_COLOR`` honoured), so piped output stays clean.
     """
-    print(colorize(f"  {message}", "red", stream=sys.stderr), file=sys.stderr)
+    _stderr_best_effort(colorize(f"  {message}", "red", stream=sys.stderr))
 
 
 def emit_warning(message: str) -> None:
@@ -85,7 +107,7 @@ def emit_warning(message: str) -> None:
     unparseable. Repository-supplied input must not be able to corrupt the
     machine channel.
     """
-    print(colorize(f"  {message}", "yellow", stream=sys.stderr), file=sys.stderr)
+    _stderr_best_effort(colorize(f"  {message}", "yellow", stream=sys.stderr))
 
 
 def emit_interrupted() -> None:
@@ -94,4 +116,4 @@ def emit_interrupted() -> None:
     This used to print to stdout (``cli.py``), which corrupted any machine
     payload being emitted when the user pressed Ctrl-C.
     """
-    print("\nInterrupted.", file=sys.stderr)
+    _stderr_best_effort("\nInterrupted.")

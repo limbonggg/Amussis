@@ -28,7 +28,7 @@ JUDGMENT_ATTESTATION_ALTERNATIVES = (("i have actually", "reviewed"),)
 
 def _emit_warning(message: str) -> None:
     """Write resolve preflight warnings to stderr consistently."""
-    print(colorize(message, "yellow"), file=sys.stderr)
+    print(colorize(message, "yellow", stream=sys.stderr), file=sys.stderr)
 
 
 def _missing_attestation_keywords(
@@ -102,7 +102,10 @@ def show_attestation_requirement(
     _emit_warning(
         f"Required keywords: {_phrase_requirement_text(display_phrases, any_of_phrases)}."
     )
-    print(colorize(f'Example: --attest "{example}"', "dim"), file=sys.stderr)
+    print(
+        colorize(f'Example: --attest "{example}"', "dim", stream=sys.stderr),
+        file=sys.stderr,
+    )
 
 
 def _quote_phrase(phrase: str) -> str:

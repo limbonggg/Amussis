@@ -14,6 +14,7 @@ from amussis.app.commands.helpers.state import (
     require_scan_metrics,
 )
 from amussis.base.exception_sets import CommandError, UsageError
+from amussis.base.output.emit import emit_document
 from amussis.base.output.terminal import colorize
 from amussis.intelligence.review.runtime.paths import (
     runtime_project_root as _runtime_project_root,
@@ -163,6 +164,42 @@ def _is_default_prepare_mode(opts: ReviewOptions, mode_flags: list[bool]) -> boo
     """True when the command will run the default prepare flow (no explicit mode)."""
     return not any(mode_flags)
 
+
+def _refuse_json_outside_coverage(args: argparse.Namespace, opts: ReviewOptions) -> None:
+    """Refuse ``--format json`` on every mode except ``--coverage``.
+
+    Only ``--coverage`` publishes a machine document; the other modes are
+    prose-only, so silently accepting the flag made an agent parse prose
+    expecting JSON (convoy-cli C9 / agentux F6.2). Refusing with exit 2
+    matches the argparse contract for a flag combination the command does
+    not offer; the coverage mode keeps honoring the flag.
+    """
+    wants_json = bool(getattr(args, "json", False)) or (
+        getattr(args, "format", "terminal") == "json"
+    )
+    if wants_json and not opts.coverage:
+        exc = UsageError(
+            "--format json is only available with --coverage: the other "
+            "review modes (--prepare/--import/--validate-import/--merge) "
+            "emit prose only. Drop --format json, or run "
+            "`review --coverage --format json` for the machine document.",
+            document_emitted=True,
+        )
+        # The JSON caller is owed the standard error document on stdout
+        # (agentux F6.2), never an empty stream: emit it here and mark the
+        # exception so the funnel stays out of stdout.
+        emit_document(
+            {
+                "error": {
+                    "code": exc.code,
+                    "exit_code": exc.exit_code,
+                    "message": exc.message,
+                    "details": dict(exc.details),
+                }
+            }
+        )
+        raise exc
+
 def _run_review_mode(
     args: argparse.Namespace,
     *,
@@ -238,6 +275,7 @@ def cmd_review(args: argparse.Namespace) -> None:
     _require_lang(lang)
 
     opts = ReviewOptions.from_args(args)
+    _refuse_json_outside_coverage(args, opts)
     mode_flags = _mode_flags(opts)
     _validate_mode_selection(
         opts,

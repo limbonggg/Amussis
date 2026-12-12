@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 from amussis.app.commands.helpers.query import write_query
 from amussis.base.coercions import coerce_positive_int
 from amussis.base.discovery.file_paths import safe_write_text
-from amussis.base.exception_sets import JSON_PARSE_EXCEPTIONS, CommandError
+from amussis.base.exception_sets import (
+    EXIT_FAILURE,
+    JSON_PARSE_EXCEPTIONS,
+    CommandError,
+    UsageError,
+)
 from amussis.base.output.terminal import colorize, format_name_list
 
 from amussis.intelligence.review.packet.build import (
@@ -90,7 +96,7 @@ def do_prepare(
         if msg and not msg.startswith("no files found at path"):
             # A malformed packet or context is a tool/config failure, not a
             # wrong scan path; the --path remedy below would misdirect the fix.
-            raise CommandError(msg, exit_code=1) from exc
+            raise CommandError(msg, exit_code=EXIT_FAILURE) from exc
         if not msg:
             msg = f"no files found at path '{context.path}'. Nothing to review."
         scan_path = state.get("scan_path") if isinstance(state, dict) else None
@@ -101,7 +107,10 @@ def do_prepare(
             )
         else:
             msg += "\nHint: pass --path <dir> matching the path used during scan."
-        raise CommandError(msg, exit_code=1) from exc
+        # No files at the named path is pure user input (the wrong --path
+        # was scanned last): exit 2 like every other missing-path refusal,
+        # not the malformed-packet failure above (convoy-cli C5).
+        raise UsageError(msg) from exc
 
     stamp = run_identity()
     blind_path = blind_packet_path(stamp=stamp)
@@ -122,7 +131,9 @@ def do_prepare(
                 f"{REVIEW_ANCHOR_ENV} to at least 32 characters BEFORE running "
                 "the review, then prepare again.",
                 "yellow",
-            )
+                stream=sys.stderr,
+            ),
+            file=sys.stderr,
         )
     else:
         digest = packet_hmac_hex(blind_bytes, key)
