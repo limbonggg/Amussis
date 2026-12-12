@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.registry import DetectorMeta
-from amussis.engine._plan.constants import AUTO_PREFIX
+from amussis.engine._plan.schema.constants import AUTO_PREFIX
 from amussis.engine.contracts.issues import (
     is_review_defect_work_item,
     is_assessment_request,

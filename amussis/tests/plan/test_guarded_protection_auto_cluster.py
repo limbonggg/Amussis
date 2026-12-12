@@ -17,12 +17,12 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.engine._plan.auto_cluster import (
+from amussis.engine._plan.operations.cluster.auto import (
     _evictable_auto_cluster_issue_ids,
     _repair_ghost_cluster_refs,
     _sync_active_auto_cluster_queue_membership,
 )
-from amussis.engine._plan.auto_cluster_sync_issue import sync_issue_clusters
+from amussis.engine._plan.operations.cluster.issue_sync import sync_issue_clusters
 from amussis.engine._plan.schema import empty_plan
 
 NOW = "2026-03-08T00:00:00Z"

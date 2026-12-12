@@ -8,14 +8,14 @@ from amussis.engine.contracts.plan_annotations import (
     get_issue_note,
     get_issue_override,
 )
-from amussis.engine._plan.promoted_ids import (
+from amussis.engine._plan.operations.promoted_ids import (
     add_promoted_ids,
     has_promoted_execution_candidate,
     promoted_insertion_index,
     prune_promoted_ids,
 )
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.skip_policy import (
+from amussis.engine._plan.schema.skip_policy import (
     USER_SKIP_KINDS,
     VALID_SKIP_KINDS,
     skip_kind_from_flags,

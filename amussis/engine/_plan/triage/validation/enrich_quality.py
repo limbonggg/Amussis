@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from .enrich_checks import (
     steps_missing_issue_refs,
     steps_referencing_skipped_issues,

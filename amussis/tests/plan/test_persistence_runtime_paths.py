@@ -25,7 +25,7 @@ def test_plan_persistence_defaults_follow_runtime_project_root(tmp_path):
 
 def test_plan_persistence_honors_monkeypatched_plan_file(monkeypatch, tmp_path):
     custom_plan_file = tmp_path / "custom" / "plan.json"
-    monkeypatch.setattr(persistence_mod, "PLAN_FILE", custom_plan_file)
+    monkeypatch.setattr(persistence_mod.locking, "PLAN_FILE", custom_plan_file)
 
     plan = empty_plan()
     plan["queue_order"] = ["review::b.py::issue-2"]

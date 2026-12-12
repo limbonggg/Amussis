@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_IDS,
     recorded_unconfirmed_triage_stage_names,
 )

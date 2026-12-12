@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from amussis.state_io import StateModel
 
 from amussis.base.coercions import coerce_mapping, coerce_percent, coerce_sequence
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_state import (
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
@@ -18,12 +18,6 @@ from amussis.engine._plan.constants import (
     WORKFLOW_RUN_SCAN_ID,
     WORKFLOW_SCORE_CHECKPOINT_ID,
     is_synthetic_id,
-)
-from amussis.engine._plan.refresh_lifecycle import (
-    postflight_scan_pending,
-)
-from amussis.engine._plan.sync.workflow import (
-    pending_import_scores_meta,
 )
 from amussis.engine._work_queue.types import WorkflowActionItem
 from amussis.engine.state_api import get_strict_score, scan_metrics_available
@@ -222,7 +216,7 @@ def build_create_plan_item(
     if WORKFLOW_CREATE_PLAN_ID not in coerce_sequence(plan.get("queue_order")):
         return None
     if state is not None:
-        from amussis.engine._plan.policy.stale import open_review_ids
+        from amussis.engine.plan_triage import open_review_ids
 
         meta = coerce_mapping(plan.get("epic_triage_meta"))
         triage_was_completed = isinstance(meta, dict) and bool(
@@ -245,6 +239,8 @@ def build_import_scores_item(
     plan: PlanModel, state: StateModel
 ) -> WorkflowActionItem | None:
     """Build a synthetic work item for ``workflow::import-scores`` if queued."""
+    from amussis.engine.plan_ops import pending_import_scores_meta
+
     if WORKFLOW_IMPORT_SCORES_ID not in coerce_sequence(plan.get("queue_order")):
         return None
     meta = pending_import_scores_meta(plan, state)
@@ -307,6 +303,8 @@ def build_communicate_score_item(
 
 def build_run_scan_item(plan: PlanModel) -> WorkflowActionItem | None:
     """Build a synthetic item for the first post-flight scan step."""
+    from amussis.engine.plan_ops import postflight_scan_pending
+
     if not postflight_scan_pending(plan):
         return None
 

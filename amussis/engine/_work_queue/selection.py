@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.enums import Status
-from amussis.engine._plan.triage.protection import protected_review_issue_ids
+from amussis.engine.plan_triage import protected_review_issue_ids
 from amussis.engine.state_api import (
     is_assessment_request,
     is_review_work_item,

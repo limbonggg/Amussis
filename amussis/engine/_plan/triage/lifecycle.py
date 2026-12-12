@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_IDS,
     TRIAGE_STAGE_IDS,
     normalize_queue_workflow_and_triage_prefix,
@@ -21,7 +21,7 @@ from amussis.engine._plan.triage.plan_state_access import (
 from amussis.engine._plan.triage.protection import clear_protected_triage_artifacts
 from amussis.engine._plan.triage.snapshot import coverage_open_ids
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine.plan_state import PlanModel
+from amussis.engine.contracts.plan_types import PlanModel
 
 _ACTIVE_TRIAGE_ISSUE_IDS_KEY = "active_triage_issue_ids"
 _UNDISPOSITIONED_TRIAGE_ISSUES_KEY = "undispositioned_issue_ids"

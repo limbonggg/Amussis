@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib import import_module
 
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_IDS,
     TRIAGE_PREFIX,
     TRIAGE_STAGE_IDS,
@@ -105,15 +105,22 @@ _LAZY_EXPORT_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("ensure_execution_log", "ensure_triage_meta", "require_readable_protection"),
     ),
     (
-        "amussis.engine._plan.triage.review_coverage",
+        "amussis.engine._plan.policy.stale",
+        ("open_review_ids",),
+    ),
+    (
+        "amussis.engine._plan.triage.coverage",
         (
             "clear_active_triage_issue_tracking",
-            "ensure_active_triage_issue_ids",
             "has_open_review_issues",
             "open_review_ids_from_state",
             "sync_undispositioned_triage_meta",
             "triage_open_review_ids_from_state",
         ),
+    ),
+    (
+        "amussis.engine._plan.triage.lifecycle",
+        ("ensure_active_triage_issue_ids",),
     ),
     (
         "amussis.engine._plan.policy.subjective",
@@ -253,8 +260,8 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
 def __getattr__(name: str) -> object:
     """Lazily re-export triage names that must not load eagerly (PEP 562).
 
-    ``_plan.triage.review_coverage``, ``plan_state_access`` and friends import
-    this facade for their own shared primitives, so eager imports here would
+    ``_plan.plan_state_access`` and friends import this facade for their
+    own shared primitives, so eager imports here would
     close a loop while the facade is only partially initialized.  Deferring to
     first access keeps every module in the chain fully initialized by the time
     the name is bound.  Same pattern as ``plan_ops``.

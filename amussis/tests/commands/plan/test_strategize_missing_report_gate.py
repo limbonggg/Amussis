@@ -28,7 +28,7 @@ import amussis.app.commands.plan.triage.cmd as triage_mod
 import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.schema import empty_plan
 
 REFUSAL_HEADLINE = "--report is required for --stage strategize."

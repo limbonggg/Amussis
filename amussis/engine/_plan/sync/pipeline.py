@@ -10,8 +10,8 @@ from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.enums import Status
 from amussis.engine.contracts.state_reads import work_items_of
 from amussis.engine.contracts.state_types import StateModel
-from amussis.engine._plan.auto_cluster import auto_cluster_issues
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
+from amussis.engine._plan.schema.constants import (
     PRE_REVIEW_WORKFLOW_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,
@@ -29,9 +29,9 @@ from amussis.engine._plan.policy.stale import (
     open_review_ids,
     triage_open_review_ids,
 )
-from amussis.engine._plan.promoted_ids import has_promoted_execution_candidate
+from amussis.engine._plan.operations.promoted_ids import has_promoted_execution_candidate
 from amussis.engine._plan.policy.subjective import compute_subjective_visibility
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     _set_lifecycle_phase,
     has_live_triaged_execution_board,
     user_facing_mode,

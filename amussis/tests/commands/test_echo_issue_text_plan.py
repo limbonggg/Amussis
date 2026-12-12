@@ -539,7 +539,7 @@ def _strategize(tmp_path, monkeypatch, *, focus_name: str, issue_summary: str) -
     import json
 
     import amussis.app.commands.plan.triage.stages.strategize as strategize_mod
-    from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+    from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
     from amussis.engine._plan.persistence import load_plan, save_plan
     from amussis.engine._plan.schema import empty_plan
 

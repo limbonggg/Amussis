@@ -15,7 +15,7 @@ from amussis.app.cli_support.parser_groups_plan_impl_sections_triage_commit_scan
 from amussis.app.commands.plan.triage.stages.observe import cmd_stage_observe
 from amussis.app.commands.plan.triage.workflow import run_triage_workflow
 from amussis.base.exception_sets import PlanGateBlockedError
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_STAGE_IDS,
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,

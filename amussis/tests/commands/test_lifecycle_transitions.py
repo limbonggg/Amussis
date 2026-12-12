@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import amussis.app.commands.scan.plan_reconcile as reconcile_mod
 import amussis.engine._plan.sync.post_scan as post_scan_mod
 from amussis.engine.contracts.review_dimensions.metadata import DISPLAY_NAMES
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.schema.constants import (
     TRIAGE_STAGE_IDS,
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,

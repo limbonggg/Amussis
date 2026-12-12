@@ -5,7 +5,7 @@ from __future__ import annotations
 import amussis.app.commands.plan.triage.stages.flow_helpers as flow_stage_helpers_mod
 import amussis.engine._plan.triage.stages.helpers as stage_helpers_mod
 from amussis.engine._plan.triage.stage_queue import inject_triage_stages
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 
 
 def test_unenriched_clusters_flags_missing_requirements() -> None:

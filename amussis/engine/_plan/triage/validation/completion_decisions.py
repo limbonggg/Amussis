@@ -18,22 +18,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
+from amussis.engine._plan.schema.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.terminal import safe_display
-from amussis.engine.plan_state import cluster_issue_ids
-from amussis.engine.plan_triage import (
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.triage.parsing import extract_issue_citations
+from amussis.engine._plan.triage.playbook import (
     TRIAGE_CMD_ORGANIZE,
     TRIAGE_STAGE_LABELS,
     compute_triage_progress,
-    extract_issue_citations,
 )
-from amussis.engine._plan.triage.review_coverage import (
+from amussis.engine._plan.triage.snapshot import (
     manual_clusters_with_issues,
     triage_coverage,
-    triage_open_review_ids_from_state,
 )
+from amussis.engine._plan.triage.coverage import triage_open_review_ids_from_state
 from amussis.engine._plan.triage.stages.helpers import (
     active_triage_issue_scope,
     scoped_manual_clusters_with_issues,

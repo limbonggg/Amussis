@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping
 from amussis.base.config import DEFAULT_TARGET_STRICT_SCORE
-from amussis.engine._plan.constants import SUBJECTIVE_PREFIX, QueueSyncResult
+from amussis.engine._plan.schema.constants import SUBJECTIVE_PREFIX, QueueSyncResult
 from amussis.engine._plan.policy import stale as stale_policy_mod
 from amussis.engine._plan.policy.subjective import SubjectiveVisibility
 from amussis.engine.contracts.plan_types import PlanModel

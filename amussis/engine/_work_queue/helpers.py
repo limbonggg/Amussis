@@ -9,8 +9,7 @@ from typing import Any, cast
 from amussis.base.coercions import coerce_mapping, coerce_text
 from amussis.base.enums import issue_status_tokens
 from amussis.base.registry import DETECTORS
-from amussis.engine._plan.cluster_semantics import ACTION_TYPE_AUTO_FIX
-from amussis.engine._plan.constants import is_triage_id
+from amussis.engine.plan_state import ACTION_TYPE_AUTO_FIX, is_triage_id
 from amussis.engine.contracts.issues import (
     is_assessment_request,
     is_review_defect_work_item,

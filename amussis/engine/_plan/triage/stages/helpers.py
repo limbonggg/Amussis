@@ -5,13 +5,13 @@ from __future__ import annotations
 from amussis.base.enums import Status
 from amussis.engine.contracts.plan_types import PlanModel
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.constants import is_synthetic_id
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.schema.constants import is_synthetic_id
 from amussis.engine._plan.triage.protection import protected_review_issue_ids
 from amussis.engine.contracts.issues import is_review_work_item
 from amussis.engine.contracts.state_reads import work_items_of
 
-from ..review_coverage import (
+from ..snapshot import (
     active_triage_issue_ids,
     live_active_triage_issue_ids,
     manual_clusters_with_issues,
@@ -51,7 +51,7 @@ def _cluster_has_open_unskipped_member(
     skips (permanent / false_positive kinds) are inert; a temporary skip
     parks its member as deferred, which is likewise not open.
     """
-    from amussis.engine._plan.skip_policy import skip_kind_state_status
+    from amussis.engine._plan.schema.skip_policy import skip_kind_state_status
 
     issues = work_items_of(state) or coerce_mapping(state.get("issues"))
     skipped = coerce_mapping(plan.get("skipped"))

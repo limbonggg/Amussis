@@ -23,7 +23,7 @@ import pytest
 
 from amussis.base.repair import discarded_shape
 from amussis.engine._plan.policy.stale import compute_new_issue_ids
-from amussis.engine._plan.refresh_lifecycle import has_live_triaged_execution_board
+from amussis.engine._plan.lifecycle.mode import has_live_triaged_execution_board
 from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.sync.triage import sync_triage_needed
 from amussis.engine._plan.sync.triage_start_policy import decide_triage_start

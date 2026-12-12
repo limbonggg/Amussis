@@ -14,7 +14,7 @@ import argparse
 import pytest
 
 from amussis.base.exception_sets import EXIT_USAGE, UsageError
-from amussis.engine._plan.workflow_resolution import (
+from amussis.engine._plan.operations.workflow_resolution import (
     expand_synthetic_patterns,
     resolvable_synthetic_ids,
     split_synthetic_patterns,

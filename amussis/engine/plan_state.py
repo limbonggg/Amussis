@@ -5,8 +5,10 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.semantics import ACTION_TYPE_AUTO_FIX
+from amussis.engine._plan.schema.constants import is_triage_id
+from amussis.engine._plan.schema.constants import (
     STRATEGY_PREFIX,
     SUBJECTIVE_PREFIX,
     WORKFLOW_COMMUNICATE_SCORE_ID,
@@ -18,7 +20,7 @@ from amussis.engine._plan.constants import (
     is_synthetic_id,
     normalize_queue_workflow_and_triage_prefix,
 )
-from amussis.engine._plan.commit_tracking import (
+from amussis.engine._plan.operations.commit_tracking import (
     add_uncommitted_issues,
     commit_tracking_summary,
     filter_issue_ids_by_pattern,
@@ -75,13 +77,13 @@ from amussis.engine._plan.schema import (
 )
 
 if TYPE_CHECKING:
-    from amussis.engine._plan.cluster_semantics import EXECUTION_STATUS_DONE
+    from amussis.engine._plan.operations.cluster.semantics import EXECUTION_STATUS_DONE
     from amussis.engine._plan.policy.execution_constraints import format_constraints
     from amussis.engine._plan.policy.stale import triage_review_issue_snapshot_hash
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "EXECUTION_STATUS_DONE": (
-        "amussis.engine._plan.cluster_semantics",
+        "amussis.engine._plan.operations.cluster.semantics",
         "EXECUTION_STATUS_DONE",
     ),
     "format_constraints": (
@@ -113,6 +115,7 @@ def __getattr__(name: str) -> object:
 
 
 __all__ = [
+    "ACTION_TYPE_AUTO_FIX",
     "ActionStep",
     "Cluster",
     "CommitRecord",
@@ -152,6 +155,7 @@ __all__ = [
     "get_uncommitted_issues",
     "has_living_plan",
     "is_synthetic_id",
+    "is_triage_id",
     "load_plan",
     "load_policy",
     "load_policy_result",

@@ -23,7 +23,7 @@ def test_plan_rotation_failure_warns_and_leaves_the_primary_untouched(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    persistence_mod = importlib.import_module("amussis.engine._plan.persistence")
+    persistence_mod = importlib.import_module("amussis.engine._plan.persistence.write")
     plan_path = tmp_path / "plan.json"
     save_plan(empty_plan(), plan_path)
     original = plan_path.read_text(encoding="utf-8")

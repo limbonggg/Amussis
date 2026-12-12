@@ -201,7 +201,7 @@ not real.
 | --- | --- | --- | --- |
 | `engine._work_queue` | `engine.work_queue` | enforced, migrated; nothing exempt | **0 bypass pairs** |
 | `engine._concerns` | `engine.concerns` | enforced, migrated; nothing exempt | **0 bypass pairs** |
-| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli callers route fully through the facades, the remaining pinned pairs are engine-internal | 64 bypass pairs |
+| `engine._plan` | `engine.plan_state`, `engine.plan_ops`, `engine.plan_triage` | enforced, may only shrink; `_plan.lifecycle` is **exempt** (shared phase derivation, direct import intended); app/cli and engine-internal callers route through the facades; the single pinned pair is `_state.recovery` → skip-policy (cycle-safe) | 2 bypass pairs |
 | `engine._state` | `state`, `state_io`, `state_ops`, `state_scoring`, `state_score_snapshot`, `engine.state_api` | enforced, may only shrink; nothing exempt | 14 bypass pairs |
 | `engine._scoring` | `state_scoring`, `engine.state_api` | enforced, may only shrink; nothing exempt | 25 bypass pairs |
 | `languages._framework` | `languages.framework` | enforced, may only shrink; the 31 L3 plugin packages are **exempt** (they build on the framework by design); app/engine/intelligence route fully through the facade | **0 bypass pairs** |
@@ -261,7 +261,7 @@ Everything the tool remembers is under `.amussis/` at the project root
 | `state-<lang>.json.lock` | same | advisory lock held across read-modify-write |
 | `cache-<lang>.json` | `engine/_state/persistence.py` | detector caches (per-function metadata, near pairs, boilerplate samples, security entries) beside their state file, written under the same lock; fingerprint-keyed payloads, atomic but not fsynced, safe to delete |
 | `plan.json` | `engine/_plan/schema/` implementation (`PLAN_VERSION = 8`); document shapes in `engine/contracts/plan_types.py` | ordered queue, overrides, clusters, triage state |
-| `plan.json.bak`, `plan.lock` | `engine/_plan/persistence.py` | same rotation and locking |
+| `plan.json.bak`, `plan.lock` | `engine/_plan/persistence/` package (`backup.py`, `locking.py`) | same rotation and locking |
 | `config.json` (+ `.json.bak`) | `base/config/` | project config; corrupt primary falls back to the backup |
 | `plugins/` | `app/commands/plugins.py` | repo-supplied plugins, trusted per file by sha256 |
 | `review_packets/` (incl. `review_packet_blind_<run-identity>.json`), legacy `subagents/` and `external_review_sessions/` | `intelligence/review/runtime/paths.py` | review artifacts; each `review --prepare` run owns its blind packet, and the path is published in `query.json` rather than guessed. Only the blind packet is written to disk — the full score-carrying packet has no on-disk reader (`review --prepare` republishes the in-memory packet as `query.json`) and is never written beside it. The legacy `subagents/` and `external_review_sessions/` trees stay resolvable for existing checkouts but no command writes them any more |

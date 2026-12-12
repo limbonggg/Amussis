@@ -27,7 +27,7 @@ from amussis.app.commands.plan.triage.confirmations.router import cmd_confirm_st
 from amussis.app.commands.plan.triage.stages.observe import cmd_stage_observe
 from amussis.app.commands.plan.triage.stages.organize import _persist_organize_stage
 from amussis.app.commands.plan.triage.stages.strategize import _commit_strategize_stage
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 from amussis.engine._plan.schema import empty_plan
 from amussis.app.commands.plan.triage.stages.enrich import EnrichStageDeps
 from amussis.app.commands.plan.triage.validation.stage_policy import ReflectAutoConfirmDeps

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from amussis.engine.contracts.issues import Issue
-from amussis.engine.plan_triage import TriageInput
+from amussis.engine._plan.triage.prompt import TriageInput
 from amussis.base.coercions import coerce_mapping
 
 

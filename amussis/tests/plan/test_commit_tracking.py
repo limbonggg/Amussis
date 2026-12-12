@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.engine._plan.commit_tracking as commit_tracking_mod
+import amussis.engine._plan.operations.commit_tracking as commit_tracking_mod
 
 
 def test_record_commit_moves_uncommitted_items_into_log() -> None:

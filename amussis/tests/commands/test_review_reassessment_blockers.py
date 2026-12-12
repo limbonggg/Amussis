@@ -234,7 +234,7 @@ def test_pending_workflow_precedes_ready_blockers_and_blocked_assessment(
     monkeypatch,
     set_project_root,
 ):
-    from amussis.engine._plan.constants import WORKFLOW_CREATE_PLAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_CREATE_PLAN_ID
 
     state, plan, _a, _b, _strategy, _unrelated = _case()
     plan["queue_order"].insert(0, WORKFLOW_CREATE_PLAN_ID)
@@ -292,7 +292,7 @@ def test_pending_triage_keeps_unqueued_findings_out_of_execution(
 
 
 def test_required_scan_precedes_ready_review_blockers(monkeypatch, set_project_root):
-    from amussis.engine._plan.constants import WORKFLOW_RUN_SCAN_ID
+    from amussis.engine._plan.schema.constants import WORKFLOW_RUN_SCAN_ID
 
     state, plan, _a, _b, _strategy, _unrelated = _case()
     plan["queue_order"] = [WORKFLOW_RUN_SCAN_ID]
@@ -369,7 +369,7 @@ def test_new_pending_triage_keeps_queued_objective_work_served(
 
 
 def test_ready_triage_prerequisite_priority_uses_the_shared_phase_contract():
-    from amussis.engine._plan.refresh_lifecycle import derive_display_phase
+    from amussis.engine._plan.lifecycle.mode import derive_display_phase
 
     assert (
         derive_display_phase(

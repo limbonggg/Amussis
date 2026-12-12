@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from amussis.engine._plan.step_parser import (
+from amussis.engine._plan.operations.steps import (
     format_steps,
     normalize_step,
     parse_steps_file,

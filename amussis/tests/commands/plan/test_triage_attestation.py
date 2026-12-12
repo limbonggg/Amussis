@@ -14,7 +14,7 @@ from amussis.app.commands.plan.triage.confirmations.basic import (
 from amussis.app.commands.plan.triage.services import TriageServices
 from amussis.base.exception_sets import TriageValidationError
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.constants import TRIAGE_STAGE_IDS
+from amussis.engine._plan.schema.constants import TRIAGE_STAGE_IDS
 
 
 def _state_with_issues(*ids: str, dimension: str = "naming") -> dict:

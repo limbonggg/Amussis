@@ -134,7 +134,7 @@ def test_non_object_superseded_values_are_dropped_and_reported(tmp_path, capsys)
     """A non-dict ``superseded`` value is dropped at the load choke point."""
     from datetime import UTC, datetime
 
-    from amussis.engine._plan.scan_issue_reconcile import _prune_old_superseded
+    from amussis.engine._plan.sync.reconcile import _prune_old_superseded
     from amussis.engine.planning.render_sections import plan_superseded_section
 
     path = tmp_path / "plan.json"
@@ -177,7 +177,7 @@ def test_cluster_readers_survive_a_non_object_value(tmp_path, monkeypatch) -> No
     )
     from amussis.engine._plan.triage.validation import enrich_checks
     from amussis.base.exception_sets import PlanGateBlockedError, UsageError
-    from amussis.engine._plan import cluster_semantics
+    from amussis.engine._plan.operations.cluster import semantics as cluster_semantics
 
     path = tmp_path / "plan.json"
     _write(
@@ -488,7 +488,7 @@ def test_a_failing_salvage_still_yields_a_usable_plan(
     def _boom(payload: object) -> list[str]:
         raise RuntimeError("salvage exploded")
 
-    monkeypatch.setattr(persistence_mod, "_salvaged_protected_ids", _boom)
+    monkeypatch.setattr(persistence_mod.document, "_salvaged_protected_ids", _boom)
 
     with caplog.at_level(logging.WARNING):
         status = resolve_plan_load_status(path)

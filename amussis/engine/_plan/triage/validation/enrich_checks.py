@@ -8,7 +8,7 @@ from typing import cast
 
 from amussis.base.enums import Status
 from amussis.engine.contracts.plan_types import PlanModel
-from amussis.engine.plan_state import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.base.coercions import coerce_mapping
 
 _PATH_RE = re.compile(r"(?:[\w./-]+/)?(?:src|supabase)/[\w./-]+\.\w+(?::\d+(?:[-:]\d+)?)?")

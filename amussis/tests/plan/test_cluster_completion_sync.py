@@ -16,13 +16,13 @@ import copy
 import pytest
 
 from amussis import state as state_mod
-from amussis.engine._plan.operations.cluster import (
+from amussis.engine._plan.operations.cluster_ops import (
     add_to_cluster,
     create_cluster,
     sync_manual_cluster_statuses,
 )
 from amussis.engine._plan.schema import ensure_plan_defaults
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._state.schema import empty_state
 from amussis.engine.plan_state import empty_plan
 

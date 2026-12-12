@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Any, cast
 
 from amussis.base.exception_sets import PlanGateBlockedError
-from amussis.engine.plan_state import (
+from amussis.engine.contracts.plan_types import (
     Cluster,
     EpicTriageMeta,
     ExecutionLogEntry,
     PlanModel,
     SkipEntry,
 )
-from amussis.engine.plan_triage import (
+from amussis.engine._plan.triage.protection import (
     ProtectedIdsCorrupt,
     protection_refusal_detail,
     require_protected_review_issue_ids,

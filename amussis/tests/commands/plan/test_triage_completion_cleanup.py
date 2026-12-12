@@ -6,17 +6,17 @@ import argparse
 from types import SimpleNamespace
 
 from amussis.app.commands.plan.triage.completion_flow import apply_completion
-from amussis.engine._plan.triage.review_coverage import undispositioned_triage_issue_ids
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.triage.snapshot import undispositioned_triage_issue_ids
+from amussis.engine._plan.schema.constants import (
     TRIAGE_STAGE_IDS,
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_SCORE_CHECKPOINT_ID,
 )
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_EXECUTE,
     LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
 )
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync import reconcile_plan
 from amussis.engine._work_queue.snapshot import build_queue_snapshot

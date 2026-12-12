@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.constants import TRIAGE_IDS, is_synthetic_id
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.schema.constants import TRIAGE_IDS, is_synthetic_id
 from amussis.engine._plan.policy.stale import triage_open_review_ids
 from amussis.engine.contracts.plan_types import (
     Cluster,

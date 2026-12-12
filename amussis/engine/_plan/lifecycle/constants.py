@@ -5,7 +5,7 @@ These are SHORT display names used by ``_work_queue/snapshot.py``,
 They are **never persisted**: ``plan["refresh_state"]["lifecycle_phase"]``
 holds only the coarse mode (``"plan"`` / ``"execute"``), and the mapping from
 legacy fine-grained names to that mode lives in
-``engine._plan.refresh_lifecycle._LEGACY_PHASE_TO_MODE``.
+``engine._plan.lifecycle.refresh_markers._LEGACY_PHASE_TO_MODE``.
 """
 
 from __future__ import annotations

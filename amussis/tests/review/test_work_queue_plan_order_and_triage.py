@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.engine._plan.refresh_lifecycle import carry_forward_subjective_review
+from amussis.engine._plan.lifecycle.mode import carry_forward_subjective_review
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._work_queue.core import QueueBuildOptions
 from amussis.engine._work_queue.core import build_work_queue as _build_work_queue

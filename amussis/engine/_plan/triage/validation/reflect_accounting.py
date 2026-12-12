@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from amussis.engine.plan_triage import extract_issue_citations
+from amussis.engine._plan.triage.parsing import extract_issue_citations
 from amussis.engine._plan.triage.parsing import build_short_id_maps
 
 DecisionKind = Literal["cluster", "permanent_skip"]

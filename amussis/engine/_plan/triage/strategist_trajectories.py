@@ -76,7 +76,7 @@ def _trend_from_delta(delta: float, *, stagnant_threshold: float = 0.5) -> str:
     return "stable"
 
 
-def _dimension_name_for_issue(issue: Mapping[str, Any]) -> str:
+def dimension_name_for_issue(issue: Mapping[str, Any]) -> str:
     """Use the same dimension labels as the score trajectories.
 
     Checks both ``detail.dimension`` (review issues) and
@@ -177,7 +177,7 @@ def dimension_trajectories(
         if not isinstance(issue, dict):
             continue
         if issue.get("resolved_at") or str(issue.get("status", "")) in _ACTIVELY_RESOLVED_STATUSES:
-            investment_by_dim[_dimension_name_for_issue(issue)] += 1
+            investment_by_dim[dimension_name_for_issue(issue)] += 1
 
     names = set(historical) | {
         str(name)
@@ -256,7 +256,7 @@ def rework_loop_detection(work_items: Mapping[str, object]) -> list[ReworkLoopEn
     for issue in work_items.values():
         if not isinstance(issue, dict):
             continue
-        dimension = _dimension_name_for_issue(issue)
+        dimension = dimension_name_for_issue(issue)
         if dimension == "unknown":
             continue
         bucket = grouped[dimension]
@@ -338,6 +338,7 @@ def wontfix_debt_trajectory(
 
 
 __all__ = [
+    "dimension_name_for_issue",
     "DebtTrajectory",
     "DimensionTrajectory",
     "FileChurnEntry",

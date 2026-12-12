@@ -17,9 +17,9 @@ from amussis.engine._plan.operations.skip import (
     skip_items,
     unskip_items,
 )
-from amussis.engine._plan.scan_issue_reconcile import reconcile_plan_after_scan
+from amussis.engine._plan.sync.reconcile import reconcile_plan_after_scan
 from amussis.engine._plan.schema import empty_plan
-from amussis.engine._plan.skip_policy import (
+from amussis.engine._plan.schema.skip_policy import (
     skip_kind_needs_state_reopen,
     skip_kind_state_status,
 )

@@ -14,7 +14,7 @@ import time
 
 import amussis.engine._work_queue.plan_order as plan_order_mod
 from amussis.base.coercions import coerce_mapping, coerce_sequence
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
 from amussis.engine._work_queue.plan_order import enrich_plan_metadata
 from amussis.engine.plan_ops import (
     get_issue_description,

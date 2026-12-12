@@ -380,7 +380,7 @@ def test_facade_bypass_ratchet() -> None:
 
 MAX_BASELINE_PAIRS = {
     "work_queue": 0,
-    "plan": 64,
+    "plan": 2,
     "state": 14,
     "scoring": 25,
     "concerns": 0,
@@ -438,7 +438,7 @@ def test_deprecated_rule_set_is_pinned() -> None:
 
 REVOKED_PLAN_EXEMPTIONS = (
     "amussis.engine._plan.triage.plan_state_access",
-    "amussis.engine._plan.triage.review_coverage",
+    "amussis.engine._plan.triage.coverage",
     "amussis.engine._plan.triage.observe_batches",
     "amussis.engine._plan.triage.stage_queue",
     "amussis.engine._plan.triage.stages.records",
@@ -572,7 +572,7 @@ def test_facade_budgets_match_the_architecture_record() -> None:
     assert MAX_BASELINE_PAIRS == {
         "work_queue": 0,
         "concerns": 0,
-        "plan": 64,
+        "plan": 2,
         "state": 14,
         "scoring": 25,
         "framework": 0,

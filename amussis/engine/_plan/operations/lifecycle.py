@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.engine._plan.operations.meta import append_log_entry
-from amussis.engine._plan.promoted_ids import prune_promoted_ids
+from amussis.engine._plan.operations.promoted_ids import prune_promoted_ids
 from amussis.engine.contracts.plan_types import (
     PlanModel,
     SkipEntry,
@@ -31,7 +31,7 @@ def set_focus(plan: PlanModel, cluster_name: str) -> None:
     if cluster_name not in plan["clusters"]:
         raise ValueError(f"Cluster {cluster_name!r} does not exist")
     cluster = plan["clusters"][cluster_name]
-    from amussis.engine._plan.cluster_semantics import (
+    from amussis.engine._plan.operations.cluster.semantics import (
         EXECUTION_STATUS_DONE,
         infer_cluster_execution_status,
     )

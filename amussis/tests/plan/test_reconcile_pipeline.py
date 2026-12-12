@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from amussis.engine._plan.auto_cluster import auto_cluster_issues
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.operations.cluster.auto import auto_cluster_issues
+from amussis.engine._plan.schema.constants import (
     WORKFLOW_COMMUNICATE_SCORE_ID,
     WORKFLOW_CREATE_PLAN_ID,
     WORKFLOW_DEFERRED_DISPOSITION_ID,
@@ -22,7 +22,7 @@ from amussis.engine._plan.constants import (
     WORKFLOW_RUN_SCAN_ID,
 )
 from amussis.engine._plan.policy.stale import review_issue_snapshot_hash
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     LIFECYCLE_PHASE_ASSESSMENT_POSTFLIGHT,
     LIFECYCLE_PHASE_EXECUTE,
     LIFECYCLE_PHASE_REVIEW_POSTFLIGHT,
@@ -987,7 +987,7 @@ def test_sentinel_blocks_communicate_score_reinjection() -> None:
 
 
 def test_workflow_injected_ids_aggregates_both_gates() -> None:
-    from amussis.engine._plan.constants import QueueSyncResult
+    from amussis.engine._plan.schema.constants import QueueSyncResult
     from amussis.engine._plan.sync.pipeline import ReconcileResult
 
     result = ReconcileResult(

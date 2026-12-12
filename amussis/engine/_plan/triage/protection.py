@@ -11,14 +11,14 @@ from dataclasses import dataclass
 from typing import cast
 
 from amussis.base.enums import Status
-from amussis.engine._plan.skip_policy import SYSTEM_SKIP_KINDS
-
 PROTECTED_REVIEW_ISSUE_IDS_KEY = "protected_review_issue_ids"
 
 REVIEW_PROTECTION_PREFIXES = ("review::", "concerns::")
 
 
 EPIC_TRIAGE_META_CORRUPT_KEY = "epic_triage_meta_corrupt"
+
+from amussis.engine._plan.schema.skip_policy import SYSTEM_SKIP_KINDS
 
 
 class ProtectedIdsCorrupt(RuntimeError):

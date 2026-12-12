@@ -9,7 +9,7 @@ and resolving one refuses with the re-review door.
 
 from __future__ import annotations
 
-from amussis.engine._plan.auto_cluster_sync import sync_subjective_clusters
+from amussis.engine._plan.operations.cluster.sync import sync_subjective_clusters
 from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.schema.normalize import ensure_container_types
 from amussis.engine._plan.sync.dimensions import sync_subjective_dimensions

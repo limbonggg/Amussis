@@ -23,12 +23,11 @@ from amussis.base.coercions import (
     coerce_sequence,
 )
 from amussis.base.text_utils import slugify
-from amussis.engine._plan.constants import (
+from amussis.engine.plan_triage import (
+    build_triage_snapshot,
     confirmed_triage_stage_names,
     recorded_unconfirmed_triage_stage_names,
 )
-from amussis.engine._plan.refresh_lifecycle import current_lifecycle_phase
-from amussis.engine._plan.triage.snapshot import build_triage_snapshot
 from amussis.engine._work_queue.assessment_refresh import (
     same_cycle_assessment_coverage,
 )
@@ -267,9 +266,7 @@ def build_subjective_items(
         current_under_target_ids,
         current_unscored_ids,
     )
-    from amussis.engine._plan.refresh_lifecycle import (
-        subjective_review_completed_for_scan,
-    )
+    from amussis.engine.plan_ops import subjective_review_completed_for_scan
     from amussis.engine.state_api import is_assessment_request
 
     # A trusted import marks subjective review complete for the current
@@ -366,6 +363,8 @@ def build_subjective_items(
         cast(dict[str, Any] | None, plan),
         review_completed_this_scan=review_completed,
     )
+    from amussis.engine.plan_ops import current_lifecycle_phase
+
     current_phase = (
         current_lifecycle_phase(cast(PlanModel, plan)) if plan is not None else None
     )

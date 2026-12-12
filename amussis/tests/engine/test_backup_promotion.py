@@ -198,7 +198,7 @@ def test_failed_plan_write_keeps_the_good_backup_and_the_primary_bytes(
     def _fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(plan_persistence, "safe_write_text", _fail)
+    monkeypatch.setattr(plan_persistence.write, "safe_write_text", _fail)
 
     with pytest.raises(OSError):
         plan_persistence.mutate_plan(lambda plan: None, path)

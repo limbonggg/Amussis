@@ -798,7 +798,7 @@ class TestResolveJsonDocument:
         """
         import amussis.app.commands.plan.override.resolve_cmd as resolve_cmd_mod
         import amussis.app.commands.plan.override.resolve_workflow as workflow_mod
-        import amussis.engine._plan.workflow_resolution as workflow_resolution_mod
+        import amussis.engine._plan.operations.workflow_resolution as workflow_resolution_mod
 
         plan = {"queue_order": ["triage::observe"], "clusters": {}}
         monkeypatch.setattr(workflow_mod, "load_plan", lambda: plan)

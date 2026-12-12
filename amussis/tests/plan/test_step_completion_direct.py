@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-from amussis.engine._plan.step_completion import auto_complete_steps
+from amussis.engine._plan.operations.steps import auto_complete_steps
 
 
 def test_auto_complete_steps_marks_done_when_all_refs_have_fixed_resolves() -> None:

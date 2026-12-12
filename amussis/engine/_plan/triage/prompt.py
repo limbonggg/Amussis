@@ -28,7 +28,7 @@ from amussis.base.prompt_text import (
     format_untrusted_data_notice,
     single_line,
 )
-from amussis.engine._plan.cluster_semantics import cluster_autofix_hint
+from amussis.engine._plan.operations.cluster.semantics import cluster_autofix_hint
 from amussis.engine.contracts.plan_types import (
     EPIC_PREFIX,
     Cluster,

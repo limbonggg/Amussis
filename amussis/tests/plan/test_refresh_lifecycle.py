@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from amussis.engine._plan.refresh_lifecycle import (
+from amussis.engine._plan.lifecycle.mode import (
     _LEGACY_PHASE_TO_MODE,
     carry_forward_subjective_review,
     current_lifecycle_phase,
@@ -21,7 +21,7 @@ from amussis.engine._plan.schema import empty_plan
 from amussis.engine._plan.sync.workflow import _subjective_review_current_for_cycle
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
-_REFRESH_LIFECYCLE = _PACKAGE_ROOT / "engine" / "_plan" / "refresh_lifecycle.py"
+_REFRESH_LIFECYCLE = _PACKAGE_ROOT / "engine" / "_plan" / "lifecycle" / "refresh_markers.py"
 _PIPELINE = _PACKAGE_ROOT / "engine" / "_plan" / "sync" / "pipeline.py"
 
 

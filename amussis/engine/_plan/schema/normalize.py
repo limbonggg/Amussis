@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence, rename_key
-from amussis.engine._plan.cluster_semantics import normalize_cluster_semantics
+from amussis.engine._plan.operations.cluster.semantics import normalize_cluster_semantics
 from amussis.engine._plan.triage.protection import (
     EPIC_TRIAGE_META_CORRUPT_KEY,
     PROTECTED_REVIEW_ISSUE_IDS_KEY,

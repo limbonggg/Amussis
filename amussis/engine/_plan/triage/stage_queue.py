@@ -14,9 +14,9 @@ from amussis.engine._plan.triage.lifecycle import (
 from amussis.engine._plan.triage.protection import (
     protected_review_issue_ids_from_meta,
 )
-from amussis.engine.plan_ops import purge_ids
-from amussis.engine.plan_state import PlanModel
-from amussis.engine._plan.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
+from amussis.engine._plan.operations.lifecycle import purge_ids
+from amussis.engine.contracts.plan_types import PlanModel
+from amussis.engine._plan.schema.constants import TRIAGE_PRE_COMMIT_STAGE_NAMES
 
 # Confirmation cascade order: every stage except ``commit``, which has no
 # downstream stage to cascade into. Derived from the single vocabulary owner.

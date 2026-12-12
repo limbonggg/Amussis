@@ -11,8 +11,8 @@ from typing import cast
 
 from amussis.base.coercions import coerce_mapping, coerce_sequence
 from amussis.base.exception_sets import UsageError
-from amussis.engine._plan.cluster_membership import cluster_issue_ids
-from amussis.engine._plan.constants import (
+from amussis.engine._plan.operations.cluster.membership import cluster_issue_ids
+from amussis.engine._plan.schema.constants import (
     STRATEGY_PREFIX,
     SUBJECTIVE_PREFIX,
     TRIAGE_IDS,
@@ -31,13 +31,13 @@ from amussis.engine.contracts.plan_types import (
     EpicTriageMeta,
     PlanModel,
 )
-from amussis.engine._plan.step_completion import auto_complete_steps
+from amussis.engine._plan.operations.steps import auto_complete_steps
 from amussis.engine._plan.triage.lifecycle import (
     has_triage_in_queue,
     inject_triage_stages,
 )
 from amussis.engine._plan.triage.playbook import TRIAGE_STAGE_PREREQUISITES
-from amussis.engine._plan.state_surface import work_items_of
+from amussis.engine._plan.operations.state_surface import work_items_of
 
 WORKFLOW_GATE_IDS = frozenset({WORKFLOW_SCORE_CHECKPOINT_ID, WORKFLOW_CREATE_PLAN_ID})
 

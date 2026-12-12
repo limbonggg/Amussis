@@ -103,7 +103,7 @@ def test_engine_boundary_catches_relative_app_import(tmp_path, monkeypatch) -> N
         test_engine_does_not_import_app()
 
 
-def test_app_does_not_import_cluster_ids_from_review_coverage() -> None:
+def test_app_does_not_import_cluster_ids_from_triage_snapshot() -> None:
     assert _APP_DIR.is_dir(), f"missing {_APP_DIR}"
     offenders: list[str] = []
     for file_path in sorted(_APP_DIR.rglob("*.py")):
@@ -111,7 +111,7 @@ def test_app_does_not_import_cluster_ids_from_review_coverage() -> None:
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.ImportFrom)
-                and node.module == "amussis.engine._plan.triage.review_coverage"
+                and node.module == "amussis.engine._plan.triage.snapshot"
                 and any(alias.name == "cluster_issue_ids" for alias in node.names)
             ):
                 offenders.append(f"{file_path}:{node.lineno}")

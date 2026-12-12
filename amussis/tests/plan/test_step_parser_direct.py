@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import amussis.engine._plan.step_parser as parser_mod
+import amussis.engine._plan.operations.steps as parser_mod
 
 
 def test_flush_step_appends_detail_and_resets_state() -> None:

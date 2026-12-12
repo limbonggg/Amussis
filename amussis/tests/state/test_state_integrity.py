@@ -475,7 +475,7 @@ class TestVersionLadder:
         payload["future_field"] = {"kept": True}
         _write(path, payload)
 
-        plan = plan_persistence.empty_plan()
+        plan = plan_persistence.document.empty_plan()
         plan["queue_order"] = ["i1"]
         plan_persistence.save_plan(plan, tmp_path / "plan.json")
         assert json.loads((tmp_path / "plan.json").read_text())["queue_order"] == ["i1"]
@@ -702,11 +702,17 @@ class TestBackupRotation:
 
     def test_backup_is_not_churned_when_content_is_unchanged(self, tmp_path):
         path = tmp_path / "state.json"
-        save_state(empty_state(), path)
-        save_state(empty_state(), path)
+        # One shared state object: ``empty_state()`` embeds ``created`` from
+        # the clock, so three fresh calls are byte-identical only when they
+        # land inside the same second — the churn premise this test pins
+        # (identical content must not rotate the backup) needs genuinely
+        # identical input, not timing luck.
+        state = empty_state()
+        save_state(state, path)
+        save_state(state, path)
         first = (tmp_path / "state.json.bak").read_bytes()
 
-        save_state(empty_state(), path)
+        save_state(state, path)
 
         assert (tmp_path / "state.json.bak").read_bytes() == first
 
@@ -734,7 +740,7 @@ class TestBackupRotation:
 
     def test_plan_backup_is_atomic(self, tmp_path):
         path = tmp_path / "plan.json"
-        plan = plan_persistence.empty_plan()
+        plan = plan_persistence.document.empty_plan()
         plan_persistence.save_plan(plan, path)
         plan_persistence.save_plan(plan, path)
         assert (tmp_path / "plan.json.bak").exists()
@@ -768,7 +774,7 @@ class TestMutateState:
 
     def test_plan_mutate_round_trips(self, tmp_path):
         path = tmp_path / "plan.json"
-        plan_persistence.save_plan(plan_persistence.empty_plan(), path)
+        plan_persistence.save_plan(plan_persistence.document.empty_plan(), path)
 
         def touch(plan):
             plan["objective"] = "ship it"
@@ -799,12 +805,12 @@ class TestWriteFailureIsVisible:
             raise OSError("disk full")
 
         monkey = pytest.MonkeyPatch()
-        monkey.setattr(plan_persistence, "safe_write_text", boom)
+        monkey.setattr(plan_persistence.write, "safe_write_text", boom)
         try:
             with caplog.at_level(logging.ERROR, logger="amussis"):
                 with pytest.raises(OSError, match="disk full"):
                     plan_persistence.save_plan(
-                        plan_persistence.empty_plan(), tmp_path / "plan.json"
+                        plan_persistence.document.empty_plan(), tmp_path / "plan.json"
                     )
         finally:
             monkey.undo()

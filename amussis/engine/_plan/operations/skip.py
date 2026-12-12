@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from amussis.engine._plan.operations.lifecycle import clear_focus_if_cluster_empty
-from amussis.engine._plan.operations.queue import _remove_id_from_lists
+from amussis.engine._plan.operations.queue import remove_id_from_lists
 from amussis.base.coercions import coerce_mapping
-from amussis.engine._plan.promoted_ids import prune_promoted_ids
+from amussis.engine._plan.operations.promoted_ids import prune_promoted_ids
 from amussis.engine.contracts.plan_types import (
     PlanModel,
     SkipEntry,
 )
 from amussis.engine._plan.schema import ensure_plan_defaults
-from amussis.engine._plan.skip_policy import (
+from amussis.engine._plan.schema.skip_policy import (
     skip_kind_needs_state_reopen,
     skip_kind_state_status,
 )
@@ -61,7 +61,7 @@ def skip_items(
     skip_set = set(issue_ids)
     prune_promoted_ids(plan, skip_set)
     for fid in issue_ids:
-        _remove_id_from_lists(plan, fid)
+        remove_id_from_lists(plan, fid)
         skipped[fid] = {
             "issue_id": fid,
             "kind": kind_value,
