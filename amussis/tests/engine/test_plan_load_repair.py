@@ -52,6 +52,22 @@ def test_corrupt_container_is_repaired_reported_and_preserved(tmp_path, capsys) 
     assert "repaired" in capsys.readouterr().err.lower()
 
 
+def _repair_notice_lines(err: str, tmp_path) -> str:
+    """Only the repair-notice lines, with the preservation path stripped.
+
+    pytest's capture can interleave ``--- Logging error ---`` tracebacks
+    (handler emitting on a closed capture stream in CI); those frames carry
+    the test function's own name, which embeds the field names under test.
+    Scoping to the notice line keeps the anti-leak assertion honest: it
+    judges exactly what the product emitted, never capture noise.
+    """
+    return "\n".join(
+        line.replace(str(tmp_path), "")
+        for line in err.splitlines()
+        if "Plan file repaired" in line
+    )
+
+
 def test_corrupt_epic_triage_meta_leaves_a_durable_marker(tmp_path, capsys) -> None:
     path = tmp_path / "plan.json"
     _write(path, {"version": 8, "epic_triage_meta": [1, 2]})
@@ -64,9 +80,9 @@ def test_corrupt_epic_triage_meta_leaves_a_durable_marker(tmp_path, capsys) -> N
     # field name), so a bare ``in err`` assertion is vacuous. Strip the
     # path first: the counts-only notice must remain, the document-
     # controlled key name must not.
-    err = capsys.readouterr().err.replace(str(tmp_path), "")
+    err = capsys.readouterr().err
     assert "Plan file repaired" in err and "1 replaced" in err
-    assert "epic_triage_meta" not in err
+    assert "epic_triage_meta" not in _repair_notice_lines(err, tmp_path)
 
 
 def test_non_object_log_entries_are_filtered_and_reported(tmp_path, capsys) -> None:
@@ -522,7 +538,8 @@ def test_non_string_id_entries_are_dropped_instead_of_crashing_the_load(
     # dropped the junk, but never echoes document-controlled key names
     # into the log channel (anti-leak contract).
     assert "Plan file repaired" in stderr and "4 dropped" in stderr
-    assert "queue_order" not in stderr and "deferred" not in stderr
+    notice = _repair_notice_lines(stderr, tmp_path)
+    assert "queue_order" not in notice and "deferred" not in notice
 
     state_path = tmp_path / "state-typescript.json"
     _write(state_path, empty_state())
@@ -578,7 +595,7 @@ def test_non_string_triage_meta_ids_do_not_crash_the_triage_policy(
     assert isinstance(compute_new_issue_ids(plan, empty_state()), set)
     stderr = capsys.readouterr().err
     assert "Plan file repaired" in stderr and "3 dropped" in stderr
-    assert "triaged_ids" not in stderr
+    assert "triaged_ids" not in _repair_notice_lines(stderr, tmp_path)
 
     guarded = tmp_path / "plan.json"
     _write(
@@ -623,7 +640,7 @@ def test_one_junk_skip_value_costs_one_entry_not_the_whole_plan(
     err = capsys.readouterr().err
     assert "Plan file repaired" in err and "1 dropped" in err
     # Anti-leak: document-controlled key names never reach the log channel.
-    assert "skipped" not in err
+    assert "skipped" not in _repair_notice_lines(err, tmp_path)
 
 def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> None:
     """F7: a number in ``action_steps`` crashed every step renderer.
@@ -653,11 +670,12 @@ def test_non_object_action_steps_are_dropped_and_reported(tmp_path, capsys) -> N
     steps = plan["clusters"]["c"]["action_steps"]
     assert steps == [{"title": "kept"}, {"title": "legacy text"}]
     assert all(step.get("title") for step in steps)
-    # Same vacuity guard as the triage-meta pin: strip the preservation
-    # path (which embeds this test's name) before asserting on the notice.
-    err = capsys.readouterr().err.replace(str(tmp_path), "")
+    # Same vacuity guard as the triage-meta pin: the preservation path
+    # (which embeds this test's name) is stripped inside the notice lines
+    # before asserting on them.
+    err = capsys.readouterr().err
     assert "Plan file repaired" in err and "1 dropped" in err
-    assert "action_steps" not in err
+    assert "action_steps" not in _repair_notice_lines(err, tmp_path)
 
 def test_unreadable_version_field_does_not_kill_the_load(tmp_path, capsys) -> None:
     """F8: the version is compared *before* normalisation.
