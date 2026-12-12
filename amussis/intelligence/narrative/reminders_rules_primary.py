@@ -9,7 +9,7 @@ from datetime import datetime as _dt
 from amussis.base.coercions import coerce_mapping
 from amussis.base.output.fallbacks import log_best_effort_failure
 from amussis.base.output.pluralize import pluralize
-from amussis.engine._state.schema import work_items_of
+from amussis.state_io import work_items_of
 from amussis.intelligence.narrative._constants import _FEEDBACK_URL, STRUCTURAL_MERGE
 from amussis.state_io import StateModel
 from amussis.intelligence.narrative.action_models import ActionItem

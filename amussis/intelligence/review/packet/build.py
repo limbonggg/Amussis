@@ -10,7 +10,7 @@ from typing import Any
 
 import amussis.intelligence.narrative.core as narrative_mod
 from amussis.base.exception_sets import PLAN_LOAD_EXCEPTIONS
-from amussis.engine._state.schema import StateModel
+from amussis.engine.state_api import StateModel
 from amussis.engine.plan_state import plan_path_for_state
 from amussis.intelligence.review.dimensions.parse import (
     validate_requested_dimensions,

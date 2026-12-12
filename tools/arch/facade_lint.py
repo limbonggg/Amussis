@@ -93,7 +93,7 @@ RULES: list[dict[str, object]] = [
     {
         "name": "scoring",
         "private": "amussis.engine._scoring",
-        "facades": ["amussis.state_scoring"],
+        "facades": ["amussis.state_scoring", "amussis.engine.state_api"],
     },
 ]
 

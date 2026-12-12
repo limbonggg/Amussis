@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from amussis.base.discovery.paths import get_project_root
-from amussis.engine._state.schema import StateModel, utc_now
+from amussis.engine.state_api import StateModel, utc_now
 from amussis.intelligence.review.importing.coverage import _contained_file_identity
 from amussis.intelligence.review.importing.state_helpers import ensure_review_file_cache
 

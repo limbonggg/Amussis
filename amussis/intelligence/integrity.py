@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from amussis.base.coercions import coerce_mapping, coerce_number
-from amussis.engine._state.issue_semantics import is_assessment_request
-from amussis.engine._scoring.policy.core import (
+from amussis.engine.contracts.issues import is_assessment_request
+from amussis.engine.state_api import (
     SUBJECTIVE_TARGET_MATCH_TOLERANCE,
     matches_target_score,
 )
