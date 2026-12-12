@@ -285,12 +285,18 @@ def _zero_subjective_state() -> dict:
 
 
 def test_score_split_zero_subjective_is_blended_not_objective_only():
+    """An assessed-zero dimension is blended, at its D-C coverage share.
+
+    The fixture's naming row carries configured_weight 1.0 of the 123 total,
+    so the measured split is 99% mechanical + 1% subjective — not the old
+    fixed 25/75, and not objective-only (the dimension *was* assessed).
+    """
     split, mode = presentation_mod.score_split_for_state(
         _zero_subjective_state(),
         scoring_mod=scoring_mod,
     )
     assert mode == "blended"
-    assert split == "25% mechanical + 75% subjective"
+    assert split == "99% mechanical + 1% subjective"
 
 
 def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
@@ -298,7 +304,7 @@ def test_score_guide_zero_subjective_prints_measured_split_not_fallback():
         _zero_subjective_state(),
         scoring_mod=scoring_mod,
     )
-    assert "25% mechanical + 75% subjective" in guide[0]
+    assert "99% mechanical + 1% subjective" in guide[0]
     assert not any("no subjective dimension assessed" in line for line in guide)
     assert not any("no dimension scores measured" in line for line in guide)
 

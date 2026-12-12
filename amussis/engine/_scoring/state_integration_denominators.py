@@ -26,7 +26,18 @@ from amussis.engine._state.issue_semantics import is_scoring_excluded_detector
 from amussis.engine._state.schema import StateModel
 from amussis.engine.state_lang import resolve_state_lang
 
-_SYNTHESIS_MODES: tuple[ScoreMode, ...] = ("lenient", "strict")
+# ``verified_strict`` is included so a detector whose only counted findings
+# are unverified ``fixed``/``false_positive`` records still gets a
+# denominator: those records are exactly the debt the verified channel
+# charges, and without a denominator the detector is skipped in every
+# channel, so verified read a perfect 100 with no integrity warning (S1).
+# The exemptions inside ``is_failure`` still apply, so a scan-corroborated
+# resolution (which passes verified) never synthesizes one.
+_SYNTHESIS_MODES: tuple[ScoreMode, ...] = (
+    "lenient",
+    "strict",
+    "verified_strict",
+)
 
 def _scorecard_dimensions(state: StateModel) -> set[str] | None:
     """The subjective dimensions this language's scorecard defines, if known."""
@@ -89,7 +100,10 @@ def _active_findings_by_detector(issues: dict) -> dict[str, tuple[int, int]]:
     ``wontfix`` and ``auto_resolved`` as failures, so keying on
     ``resolved_statuses()`` alone dropped wontfix-only detectors from the
     synthesis entirely: their failures scored nothing and the strict score rose
-    as findings were wontfixed (M11).
+    as findings were wontfixed (M11). ``verified_strict`` additionally counts
+    ``fixed``/``false_positive`` until a scan corroborates them, so an
+    unverified-resolution-only detector is synthesized too (S1); a
+    scan-corroborated resolution passes verified and is not counted.
 
     Zone policy is the detector's own: the same ``excluded_zones`` filter that
     ``detection._file_based_failures_by_mode`` applies to the numerator is
@@ -203,11 +217,12 @@ def _synthesize_denominators(
       would divide a per-file sum by a file-cost figure and read *optimistic* —
       the one direction this substitution must never move.
 
-    "Counted finding" means a finding that fails in lenient or strict mode and
-    sits in a zone the detector scores — the same numerator rules the score
-    itself uses, so a denominator is never synthesized from findings that
-    contribute nothing. Either way the detector stops scoring a perfect 100
-    with open findings, and the substitution is recorded in
+    "Counted finding" means a finding that fails in lenient, strict, or
+    verified-strict mode and sits in a zone the detector scores — the same
+    numerator rules the scores themselves use, so a denominator is never
+    synthesized from findings that contribute nothing. Either way the
+    detector stops scoring a perfect 100 with counted findings (including
+    verified-only debt), and the substitution is recorded in
     ``state["scoring_integrity"]``.
     """
 

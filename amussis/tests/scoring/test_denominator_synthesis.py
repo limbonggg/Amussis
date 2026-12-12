@@ -171,20 +171,30 @@ def test_partially_assessed_state_still_queues_the_unassessed_dimensions():
     assert current_unscored_ids(state) == expected
 
 def test_assessed_dimensions_are_the_whole_subjective_pool():
-    """An assessed dimension forms the pool; unassessed ones stay out."""
+    """An assessed dimension forms the pool; unassessed ones stay out.
+
+    Under D-C the pool's *share* of the headline is scaled by the assessed
+    weight fraction (naming_quality is 2/123, so ~1.2% of the headline),
+    while the pool average itself still renormalizes over assessed
+    dimensions only. The headline therefore moves only slightly from the
+    mechanical 100, not to the old full-budget 85.
+    """
     state = _scored(
         {"python": {"dupes": 50}},
         assessments={"naming_quality": {"score": 80}},
     )
 
     assert _subjective_keys(state) == {"naming_quality"}
-    assert state["overall_score"] == 85.0
+    assert state["overall_score"] == 99.8
 
 def test_assessed_at_zero_still_counts():
     """Explicit zero is evidence; absence is not.
 
     Guards the rule from being implemented as "drop dimensions that score 0",
-    which would silently ignore a review that rated a dimension at 0.
+    which would silently ignore a review that rated a dimension at 0. Under
+    D-C a single weight-2 zero costs only its coverage-scaled share (~1.2
+    points), but it still counts: the row carries weight and the headline
+    moves, where an absent assessment would leave it at 100.
     """
     state = _scored(
         {"python": {"dupes": 50}},
@@ -192,7 +202,7 @@ def test_assessed_at_zero_still_counts():
     )
 
     assert _subjective_keys(state) == {"naming_quality"}
-    assert state["overall_score"] == 25.0
+    assert state["overall_score"] == 98.8
 
 def test_assessment_key_outside_the_scorecard_is_not_scored():
     """Assessment keys come from review payloads, so the scorecard is a whitelist.
@@ -210,7 +220,7 @@ def test_assessment_key_outside_the_scorecard_is_not_scored():
     recompute_stats(state)
 
     assert _subjective_keys(state) == {"naming_quality"}
-    assert state["overall_score"] == 85.0
+    assert state["overall_score"] == 99.8
 
 
 @pytest.mark.parametrize("status", ["wontfix", "auto_resolved"])
@@ -248,20 +258,27 @@ def test_synthesize_denominators_counts_wontfix_findings():
     assert synthesized == {"dupes": 1}
 
 @pytest.mark.parametrize("status", ["fixed", "false_positive"])
-def test_verified_only_resolutions_do_not_synthesize(status):
-    """Resolved findings are not evidence of unscored work.
+def test_verified_only_resolutions_synthesize(status):
+    """Unverified resolutions are verified-channel debt and need a denominator.
 
-    The synthesis sees statuses, not the scan's corroboration record, so it
-    cannot tell a verified resolution from an unverified one. Counting them
-    would invent a denominator for a detector that checked nothing.
+    ``is_failure(issue, "verified_strict")`` charges a ``fixed``/
+    ``false_positive`` record until a scan corroborates it, so the synthesis
+    (which keys on ``is_failure`` across all three modes) counts it: without
+    a denominator the detector is skipped in every channel and verified
+    reads a perfect 100 over unattested debt (S1). A *scan-corroborated*
+    resolution passes verified and synthesizes nothing — see
+    ``test_scan_corroborated_resolution_does_not_synthesize`` in
+    ``test_channel_correctness.py``.
     """
     state = _scored(
         {"python": {"dupes": 0}},
         (_item("a", detector="dupes", status=status),),
     )
 
-    assert state["scoring_integrity"]["degraded"] is False
-    assert state["dimension_scores"] == {}
+    assert state["scoring_integrity"]["unscored_detectors"] == {"dupes": 1}
+    assert state["verified_strict_score"] < 100.0
+    assert state["overall_score"] == 100.0
+    assert state["strict_score"] == 100.0
 
 def test_suppressed_findings_do_not_synthesize():
     suppressed = _item("b", detector="dupes", status="wontfix")
